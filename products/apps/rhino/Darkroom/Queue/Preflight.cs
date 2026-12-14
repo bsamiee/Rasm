@@ -48,7 +48,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
            from disk in Measured(doc, plan, target)
            from materials in IO.lift(() => Conversions.Rows(doc.Materials).Filter(static material => !material.IsDeleted).Strict())
            from textures in IO.lift(() => Textured(doc, materials))
-           from fonts in Annotations.MissingFonts(doc)
+           from fonts in AnnotationFonts.MissingFonts(doc)
            select Judged(target, plan, doc, named, statistics, links, prompts, channels, run, host, disk, textures, fonts);
 
     // --- [READS]
@@ -106,7 +106,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
             + links.Graph.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))
             + links.Mismatched.Choose(static row => Stored(row.Link.Target).Map<Error>(file =>
-                Fault.Of(DarkroomReason.UnitMismatch, (row.Link.Name, row.Link.UnitSystem, file, row.FileUnits))))
+                Fault.Of(DarkroomReason.UnitMismatch, (row.Link.Name, row.Link.UnitSystem, file, row.FileUnit))))
             + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))
             + fonts.RhinoCount.Filter(static count => count > 0u)
                 .Map<Error>(static count => new Fault<RhinoReason>($"Missing document fonts reported by Rhino ({count})", None)).ToSeq()

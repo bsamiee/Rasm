@@ -178,7 +178,7 @@ internal static class Sorting {
         return long.Max(shallow, deep) <= long.Min(Deepest, count) ? ((int)shallow, (int)deep) : (0, 0);
 
         long Depth(Seq<float> shares)
-            => (long)BitOperations.RoundUpToPowerOf2((ulong)shares.Fold(0L, (deepest, share) => long.Max(deepest, (long)Math.Ceiling(count * (double)share) + 1L)));
+            => (long)BitOperations.RoundUpToPowerOf2((ulong)shares.Map(share => (long)double.Ceiling(count * (double)share) + 1L).Max(0L));
     }
 
     extension(MPSGraph graph) {
@@ -204,7 +204,7 @@ internal static class Sorting {
             MPSGraphTensor bits = graph.ReinterpretCast(ranks, MPSDataType.Int32, name: null);
             MPSGraphTensor exponent = graph.BitwiseAnd(graph.BitwiseRightShift(bits, graph.Int(FractionBits), name: null), graph.Int((1 << ExponentBits) - 1), name: null);
             MPSGraphTensor significand = graph.BitwiseOr(graph.BitwiseAnd(bits, graph.Int(LeadingBit - 1), name: null), graph.Int(LeadingBit), name: null);
-            MPSGraphTensor shift = graph.Min(graph.Sub(graph.Int(Bias + FractionBits), exponent), graph.Int((sizeof(long) * 8) - 1));
+            MPSGraphTensor shift = graph.Min(graph.Sub(graph.Int(Bias + FractionBits), exponent), graph.Int(sizeof(long) * 8 - 1));
             MPSGraphTensor product = graph.Mul(graph.As(total, MPSDataType.Int64), graph.As(significand, MPSDataType.Int64));
             MPSGraphTensor numerator = nearestRank ? graph.Max(graph.Sub(product, graph.Constant(1d, MPSDataType.Int64)), graph.Constant(0d, MPSDataType.Int64)) : product;
             MPSGraphTensor raw = graph.As(graph.BitwiseRightShift(numerator, graph.As(shift, MPSDataType.Int64), name: null), MPSDataType.Int32);

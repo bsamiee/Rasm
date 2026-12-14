@@ -156,6 +156,5 @@ public sealed class SceneViewTests {
         });
 
     private static SceneView Create()
-        => new(StyleSheet.Empty, new FakeTimeProvider(), NodaTime.Duration.FromMilliseconds(16), static error => throw new InvalidOperationException(error.Message));
-
+        => new(StyleSheet.Empty, new FakeTimeProvider(), static (_, _) => IO.pure<Func<bool, IO<Unit>>>(static _ => IO.pure(unit)), static error => throw new InvalidOperationException(error.Message));
 }

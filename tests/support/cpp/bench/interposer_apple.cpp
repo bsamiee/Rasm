@@ -26,9 +26,15 @@ counted_\function:
 .endm
 counted objc_msgSend, objc_msg_send
 counted objc_msgSendSuper2, objc_msg_send
+counted objc_alloc, objc_msg_send
+counted objc_alloc_init, objc_msg_send
 counted objc_retain, objc_retain
+counted objc_retainAutoreleasedReturnValue, objc_retain
+counted objc_claimAutoreleasedReturnValue, objc_retain
+counted objc_storeStrong, objc_retain
 counted objc_release, objc_release
 counted objc_autorelease, objc_autorelease
+counted objc_autoreleaseReturnValue, objc_autorelease
 .irp register, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
 counted objc_retain_x\register, objc_retain
 counted objc_release_x\register, objc_release

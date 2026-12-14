@@ -1,6 +1,5 @@
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
-#include <magic_enum/magic_enum_switch.hpp>
 
 #include <algorithm>
 #include <array>
@@ -127,34 +126,33 @@ auto circled(const Frame& frame, const ON_3dPoint& handle) -> Constraint {
     return radius > ON_ZERO_TOLERANCE ? Constraint{ON_Circle{ON_Plane{center, axis}, radius}} : Constraint{ON_Plane{origin, axis}};
 }
 
-auto constraint_of(const rasm_rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> Constraint {
-    return magic_enum::enum_switch<Constraint>(Overloaded{
-                                                   [&](magic_enum::enum_constant<rasm_rhino_motion_kind_translate>) { return spanned(start.frame, handle); },
-                                                   [&](magic_enum::enum_constant<rasm_rhino_motion_kind_rotate>) { return start.frame.count == 1U ? circled(start.frame, handle) : Constraint{}; },
-                                                   [&](magic_enum::enum_constant<rasm_rhino_motion_kind_scale>) {
-                                                       const ON_3dPoint& origin = start.frame.plane.origin;
-                                                       return motion.components.count != 1U || start.frame.count <= 1U ? spanned(start.frame, origin)
-                                                              : handle.DistanceTo(origin) > ON_ZERO_TOLERANCE          ? Constraint{ON_Line{origin, handle}}
-                                                                                                                       : Constraint{};
-                                                   },
-                                                   [&](magic_enum::enum_constant<rasm_rhino_motion_kind_along>) { return start.rail ? Constraint{Geometric{.shape = start.rail}} : Constraint{}; },
-                                               },
-        motion.kind,
-        Constraint{});
+auto constraint_of(const rasm_rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> std::expected<Constraint, Refusal> {
+    return visit_enumerator(motion.kind,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_motion_kind_translate>) { return spanned(start.frame, handle); },
+            [&](magic_enum::enum_constant<rasm_rhino_motion_kind_rotate>) { return start.frame.count == 1U ? circled(start.frame, handle) : Constraint{}; },
+            [&](magic_enum::enum_constant<rasm_rhino_motion_kind_scale>) {
+                const ON_3dPoint& origin = start.frame.plane.origin;
+                return motion.components.count != 1U || start.frame.count <= 1U ? spanned(start.frame, origin)
+                       : handle.DistanceTo(origin) > ON_ZERO_TOLERANCE          ? Constraint{ON_Line{origin, handle}}
+                                                                                : Constraint{};
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_motion_kind_along>) { return std::expected<Constraint, Refusal>{start.rail ? Constraint{Geometric{.shape = start.rail}} : Constraint{}}; },
+        });
 }
 
 auto freedom_of(const Constraint& constraint) -> Freedom {
     return constraint.visit<Freedom>(Overloaded{
         [](const ON_Line& line) { return Direction{line.Direction()}; },
         [](const ON_Plane& plane) { return Normal{plane.zaxis}; },
-        [](const ON_Circle& circle) { return Normal{circle.plane.zaxis}; },
+        [](const std::derived_from<ON_Circle> auto& circle) { return Normal{circle.plane.zaxis}; },
         [](const Geometric& geometric) {
             ON_Plane flat;
             return borrowed(ON_Curve::Cast(geometric.shape.get()))
                 .transform([&flat](const ON_Curve& curve) { return curve.IsPlanar(&flat) ? Freedom{Normal{flat.zaxis}} : Freedom{}; })
                 .value_or(Freedom{});
         },
-        [](const auto&) { return Open{}; },
+        [](const One_of<std::monostate, ON_Sphere, ON_Cylinder, Construction_plane, Target_plane, Virtual_plane> auto&) { return Open{}; },
     });
 }
 
@@ -165,25 +163,27 @@ auto joined(const Freedom& first, const Freedom& second) -> Freedom {
             [](const Normal& plane, const Direction& line) { return line.vector.IsPerpendicularTo(plane.vector) ? Freedom{plane} : Freedom{}; },
             [](const Direction& line, const Normal& plane) { return line.vector.IsPerpendicularTo(plane.vector) ? Freedom{plane} : Freedom{}; },
             [](const Normal& left, const Normal& right) { return left.vector.IsParallelTo(right.vector) != 0 ? Freedom{left} : Freedom{}; },
-            [](const auto&, const auto&) { return Open{}; },
+            [](Open, const auto&) { return Open{}; },
+            [](const One_of<Direction, Normal> auto&, Open) { return Open{}; },
         },
         first,
         second);
 }
 
-auto shape_of(std::span<const rasm_rhino_motion> motions, std::span<const Motion_start> starts, const ON_3dPoint& handle) -> Constraint {
-    const auto constrained = std::views::zip_transform([&handle](const rasm_rhino_motion& motion, const Motion_start& start) { return constraint_of(motion, start, handle); }, motions, starts);
-    const auto shared = [&] {
-        return std::ranges::fold_left(
-            constrained, std::optional<Freedom>{}, [](const std::optional<Freedom>& held, const Constraint& next) { return std::optional{held ? joined(*held, freedom_of(next)) : freedom_of(next)}; })
-            .value_or(Freedom{})
-            .visit<Constraint>(Overloaded{
-                [](Open) { return Constraint{}; },
-                [&handle](const Normal& normal) { return ON_Plane{handle, normal.vector}; },
-                [&handle](const Direction& direction) { return ON_Line{handle, handle + direction.vector}; },
-            });
-    };
-    return motions.size() == 1U ? Constraint{constrained.front()} : shared();
+auto shared_by(std::span<const Constraint> constraints, const ON_3dPoint& handle) -> Constraint {
+    return std::ranges::fold_left_first(constraints | std::views::transform(freedom_of), joined)
+        .value_or(Freedom{})
+        .visit<Constraint>(Overloaded{
+            [](Open) { return Constraint{}; },
+            [&handle](const Normal& normal) { return ON_Plane{handle, normal.vector}; },
+            [&handle](const Direction& direction) { return ON_Line{handle, handle + direction.vector}; },
+        });
+}
+
+auto shape_of(std::span<const rasm_rhino_motion> motions, std::span<const Motion_start> starts, const ON_3dPoint& handle) -> std::expected<Constraint, Refusal> {
+    return decode_each(std::views::zip(motions, starts), [&handle](const auto& entry) {
+        return constraint_of(std::get<0>(entry), std::get<1>(entry), handle);
+    }).transform([&handle](const std::vector<Constraint>& constraints) { return constraints.size() == 1U ? constraints.front() : shared_by(constraints, handle); });
 }
 
 // --- [DECODING]
@@ -191,7 +191,7 @@ auto shape_of(std::span<const rasm_rhino_motion> motions, std::span<const Motion
 constexpr auto shaped = [](auto shape) static { return Constraint{std::move(shape)}; };
 
 auto constraint_of(const rasm_rhino_constraint& stated, std::invocable auto geometry) -> std::expected<Constraint, Refusal> {
-    return magic_enum::enum_switch<std::expected<Constraint, Refusal>>(
+    return visit_enumerator(stated.kind,
         Overloaded{
             [](magic_enum::enum_constant<rasm_rhino_constraint_kind_none>) { return Constraint{}; },
             [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_line>) { return line_of(stated.data.line).transform(shaped); },
@@ -211,9 +211,7 @@ auto constraint_of(const rasm_rhino_constraint& stated, std::invocable auto geom
             [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_virtual_plane>) {
                 return plane_of(stated.data.plane).transform([](const ON_Plane& plane) { return Constraint{Virtual_plane{.plane = plane}}; });
             },
-        },
-        stated.kind,
-        std::unexpected{Refusal::invalid});
+        });
 }
 
 auto reference_of(const rasm_rhino_point_reference& reference) -> std::expected<std::optional<CRhinoObjRef>, Refusal> {
@@ -305,7 +303,9 @@ auto settings_of(const scene::Reader& reader, std::span<const Motion_start> star
                     };
                 },
                 drag.constraint.kind == rasm_rhino_constraint_kind_none
-                    ? transform_constraint(shape_of(scene::slice(rows.motions, drag.motions), starts, motions.Inverse() * start), motions)
+                    ? shape_of(scene::slice(rows.motions, drag.motions), starts, motions.Inverse() * start).and_then([&motions](Constraint shape) {
+                          return transform_constraint(std::move(shape), motions);
+                      })
                     : constraint_of(drag.constraint,
                           [&] {
                               return std::expected<std::shared_ptr<const ON_Geometry>, Refusal>{
@@ -360,7 +360,8 @@ auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> v
     std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
     getter.PermitObjectSnap(permit(rasm_rhino_drag_flags_object_snap));
     getter.PermitOrthoSnap(permit(rasm_rhino_drag_flags_ortho));
-    std::ranges::for_each(settings.sets(rasm_rhino_drag_flags_tracking_line) ? settings.base : std::nullopt, [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
+    const auto tracked = [&] { return settings.sets(rasm_rhino_drag_flags_tracking_line) ? settings.base : std::nullopt; };
+    std::ranges::for_each(tracked(), [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
     getter.PermitFromOption(permit(rasm_rhino_drag_flags_from));
     getter.PermitTabMode(settings.sets(rasm_rhino_drag_flags_tab));
     const auto curve_marks = permit(rasm_rhino_drag_flags_curve_marks);

@@ -21,7 +21,7 @@ internal sealed class ClayMeshProvider : DefinedMeshProvider {
     private readonly UInt128 _inputs;
 
     private ClayMeshProvider(uint serial, RenderMaterial clay) : base("Clay")
-        => (_serial, _clay, _inputs) = (serial, clay, ContentKeys.Of<ClayMeshProvider>(stream => stream.Integer(clay.RenderHash)));
+        => (_serial, _clay, _inputs) = (serial, clay, ContentKeys.Of("clay-mesh", stream => stream.Integer(clay.RenderHash)));
 
     public static IO<Unit> Register(RhinoDoc document, float albedo)
         => from material in Products.Acquired(Products.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicallyBasedMaterialType, document) as RenderMaterial))

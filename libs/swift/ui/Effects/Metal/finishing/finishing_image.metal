@@ -1,266 +1,233 @@
-#include "graphics/shading/filter.h"
-#include "graphics/shading/finishing.h"
+#include <metal_stdlib>
+
+#include "graphics/effects/finishing.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "materials/finish_lighting.h"
 #include "viewport/viewport.h"
 
-using namespace finishing;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr sampler linear_pixel(coord::pixel, address::clamp_to_edge, filter::linear);
-constexpr sampler linear_uv(coord::normalized, address::clamp_to_edge, filter::linear);
-constexpr sampler nearest_pixel(coord::pixel, address::clamp_to_edge, filter::nearest);
+constexpr metal::sampler image_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr metal::sampler image_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [GEOMETRY]
-
-static inline auto relief_gradient(const texture2d<float, access::sample> relief, const float2 p, const bool normal) -> float2 {
-    const auto height = [&](const float2 at) { return relief.sample(linear_pixel, at).r; };
-    return normal ? relief.sample(linear_pixel, p).rg * 2.0F - 1.0F : 0.5F * central_difference(height, p, 1.0F);
-}
+// --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Depth>
-static inline auto depth_sample(const Depth depth, const float2 p) -> float {
-    return float4(depth.sample(nearest_pixel, p)).x;
-}
+struct Depth_field {
+    Depth texture;
+    shader_depth_range range;
+
+    auto extent() const -> uint2 { return texture_extent(texture); }
+    auto operator()(const float2 at) const -> float { return float4(texture.sample(image_nearest, at)).x; }
+    auto covers(const float depth) const -> bool { return metal::abs(depth - range.clear) > FLT_EPSILON; }
+};
 
 template <typename Depth>
-[[gnu::always_inline]] static inline auto relight_addition(const Depth depth,
-    const viewport::Camera camera,
-    const float4 options,
-    const float2 pixel,
-    const float3 point,
-    const Surface_lobes surface,
-    const float facing,
-    const constant float4* const lights,
-    const uint count) -> float3 {
-    const uint2 size = texture_extent(depth);
-    const float rim = (1.0F - facing) * (1.0F - facing);
-    const auto direct = [&](const auto& self, const float3 accumulated, const uint index) -> float3 {
-        const auto contribution = [&] {
-            const float4 source = lights[3U * index];
-            const float4 radiation = lights[3U * index + 1U];
-            const float2 controls = lights[3U * index + 2U].xy;
-            const float3 towards = source.w > 0.0F ? source.xyz - point : source.xyz;
-            const float distance = length(towards);
-            const float3 direction = towards / max(distance, FLT_MIN);
-            const float square = length_squared(towards);
-            const float reach = source.w > 0.0F ? powr(saturate(1.0F - square / (source.w * source.w)), 2.0F) / max(1.0F, square) : 1.0F;
-            const float trail = source.w > 0.0F ? min(distance, controls.x) : controls.x;
-            const auto blocked = [&](const auto step) {
-                const float fraction = float(step) / 8.0F;
-                const float4 projected = viewport::project(camera, size, point + direction * (trail * fraction * fraction));
-                const auto behind = [&] {
-                    const float sampled = depth_sample(depth, projected.xy);
-                    const float signed_delta = (projected.z - sampled) * options.z;
-                    return abs(sampled - options.y) > FLT_EPSILON && signed_delta > options.w && signed_delta < options.x;
-                };
-                return projected.w > 0.0F && projected.z > 0.0F && projected.z < 1.0F && viewport::inside(projected.xy, size) && length_squared(projected.xy - pixel) > 1.0F && behind();
+struct Relight_frame {
+    Depth_field<Depth> depth;
+    viewport::Camera camera;
+    float shadow_bias;
+    float2 pixel;
+    float3 point;
+    float facing;
+
+    auto shadowed(const float3 direction, const float trail) const -> bool {
+        const uint2 size = depth.extent();
+        const auto blocked = [&](const uint step) {
+            const float fraction = float(step) / 8.0F;
+            const float4 projected = viewport::project(camera, size, point + direction * (trail * fraction * fraction));
+            const auto behind = [&] {
+                const float sampled = depth(projected.xy);
+                const float separation = (projected.z - sampled) * depth.range.direction;
+                return depth.covers(sampled) && separation > shadow_bias && separation < depth.range.discontinuity;
             };
-            const float3 lobe = reach > 0.0F ? lit_lobe(surface, float4(direction, radiation.w)) : float3(0.0F);
-            const auto shadowed = [&] { return trail > 0.0F && (blocked(1U) || blocked(2U) || blocked(3U) || blocked(4U) || blocked(5U) || blocked(6U) || blocked(7U) || blocked(8U)); };
-            return any(lobe > 0.0F) && !shadowed() ? reach * mix(1.0F, rim, controls.y) * radiation.rgb * lobe : float3(0.0F);
+            return projected.w > 0.0F && projected.z > 0.0F && projected.z < 1.0F && viewport::inside(projected.xy, size) && metal::length_squared(projected.xy - pixel) > 1.0F && behind();
         };
-        return index < count ? self(self, accumulated + contribution(), index + 1U) : accumulated;
-    };
-    return direct(direct, float3(0.0F), 0U);
-}
+        return trail > 0.0F && (blocked(1U) || blocked(2U) || blocked(3U) || blocked(4U) || blocked(5U) || blocked(6U) || blocked(7U) || blocked(8U));
+    }
+
+    auto lit(const Surface_lobes surface, const constant shader_relight_source& light) const -> float3 {
+        const float range = light.location.w;
+        const bool positioned = range > 0.0F;
+        const float3 towards = positioned ? light.location.xyz - point : light.location.xyz;
+        const float square = metal::length_squared(towards);
+        const float distance = metal::sqrt(square);
+        const float3 direction = towards / metal::max(distance, FLT_MIN);
+        const float window = metal::saturate(1.0F - square / (range * range));
+        const float reach = positioned ? window * window / metal::max(1.0F, square) : 1.0F;
+        const float trail = positioned ? metal::min(distance, light.shadow_distance) : light.shadow_distance;
+        const float3 lobe = reach > 0.0F ? lit_lobe(surface, float4(direction, light.angular_radius)) : float3(0.0F);
+        const float rim = metal::mix(1.0F, (1.0F - facing) * (1.0F - facing), light.rim);
+        return metal::any(lobe > 0.0F) && !shadowed(direction, trail) ? reach * rim * light.radiance * lobe : float3(0.0F);
+    }
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [INLINE_EQUIVALENTS]
-
-[[kernel]] void finishing_encode_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> standard [[texture(1)]],
-    metal::texture2d<float, metal::access::read> alternate [[texture(2)]],
-    const constant float4* const settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    output.write(gain_encoded(standard.read(id), alternate.read(id), gain_map(settings), settings[5].y > 0.0F), id);
-}
-
-[[kernel]] void finishing_apply_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> standard [[texture(1)]],
-    texture2d<float, access::sample> gain [[texture(2)]],
-    const constant float4* const settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const float weight = settings[5].x;
-    const float4 base = standard.read(id);
-    const float3 gain_value = gain.sample(linear_uv, viewport::sample_position(id) / float2(texture_extent(output))).rgb;
-    const float3 sample = settings[5].y > 0.0F ? float3(gain_value.r) : gain_value;
-    output.write(weight > 0.0F ? gain_applied(base, sample, gain_map(settings), weight) : base, id);
-}
-
-[[kernel]] void finishing_leak_image(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    const constant float4* const settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const float2 size = float2(texture_extent(output));
-    output.write(leaked(source.read(id), viewport::sample_position(id) / size, size.x / size.y, settings[0], settings[1], as_type<uint>(settings[2].x)), id);
-}
-
-[[kernel]] void finishing_deband_image(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> source [[texture(1)]],
-    const constant float4& settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const auto tap = [&](const float2 at) { return source.sample(linear_pixel, at); };
-    output.write(debanded(tap, viewport::sample_position(id), {settings.x, settings.y, settings.z, 1.0F}), id);
-}
-
-[[kernel]] void finishing_edge_antialias_image(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> source [[texture(1)]],
-    texture2d<float, access::sample> mask [[texture(2)]],
-    const constant float4& settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const auto tap = [&](const float2 at) { return source.sample(nearest_pixel, at); };
-    const auto excluded = [&](const float2 at) { return settings.z > 0.0F ? mask.sample(nearest_pixel, at).r : 0.0F; };
-    output.write(edge_antialiased(tap, excluded, viewport::sample_position(id), 1.0F, {settings.x, uint(settings.y), settings.w > 0.0F}), id);
-}
-
-[[kernel]] void finishing_engrave_image(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    texture2d<float, access::sample> relief [[texture(2)]],
-    const constant float4* const settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const Engraving style = engraving(settings[0], settings[1], settings[2]);
-    const float2 at = viewport::sample_position(id);
-    const float2 shape = settings[3].x > 0.0F ? relief_gradient(relief, at, settings[3].x > 1.0F) : float2(0.0F);
-    output.write(engraved(source.read(id), at, shape, 1.0F, style), id);
-}
 
 // --- [DEPTH_RELIGHT]
 
 template <typename Depth>
-[[kernel]] void relight_depth(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void depth_relight(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    Depth depth [[texture(2)]],
-    metal::texture2d<float, metal::access::read> normal [[texture(3)]],
+    Depth texture [[texture(2)]],
+    metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
-    const constant float4* const words [[buffer(0)]],
+    const constant float4* const view [[buffer(0)]],
+    constant shader_relight& record [[buffer(1)]],
+    const constant shader_relight_source* const lights [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const auto camera = viewport::camera(words);
-    const float4 depth_options = words[10];
-    const float4 material = words[11];
+    const Depth_field<Depth> depth{texture, record.depth};
     const float2 at = viewport::sample_position(id);
     const float4 original = source.read(id);
-    const float center = depth_sample(depth, at);
-    const auto illuminate = [&] {
-        const auto filtered_depth = [&](const float2 p) {
-            const float value = depth_sample(depth, p);
-            return float2(value, abs(value - depth_options.y) > FLT_EPSILON ? abs(value - center) : INFINITY);
+    const float center = depth(at);
+    const auto illuminated = [&] {
+        const auto neighbor = [&](const float2 step) {
+            const float value = depth(at + step);
+            return float2(value, depth.covers(value) ? metal::abs(value - center) : INFINITY);
         };
-        const float2 north = filtered_depth(at - float2(0.0F, 1.0F));
-        const float2 south = filtered_depth(at + float2(0.0F, 1.0F));
-        const float2 west = filtered_depth(at - float2(1.0F, 0.0F));
-        const float2 east = filtered_depth(at + float2(1.0F, 0.0F));
-        const float2 nearest = float2(min(west.y, east.y), min(north.y, south.y));
-        const float2 farthest = float2(max(west.y, east.y), max(north.y, south.y));
-        const auto shade = [&] {
-            const uint2 size = texture_extent(depth);
-            const auto point_at = [&](const float2 p, const float d) { return viewport::unproject(camera, size, float3(p, d)); };
-            const float3 point = point_at(at, center);
-            const float3 view = -depth_options.z * viewport::view_ray(camera, size, at).direction;
+        const float2 x(1.0F, 0.0F);
+        const float2 west = neighbor(-x);
+        const float2 east = neighbor(x);
+        const float2 north = neighbor(-x.yx);
+        const float2 south = neighbor(x.yx);
+        const float2 nearest = float2(metal::min(west.y, east.y), metal::min(north.y, south.y));
+        const auto shaded = [&] {
+            const viewport::Camera camera = viewport::camera(view);
+            const uint2 size = depth.extent();
+            const auto point_at = [&](const float2 step, const float value) { return viewport::unproject(camera, size, float3(at + step, value)); };
+            const float3 point = point_at(float2(0.0F), center);
+            const float3 facing_view = -record.depth.direction * viewport::view_ray(camera, size, at).direction;
             const auto derived = [&] {
-                const float3 dx = west.y < east.y ? point - point_at(at - float2(1.0F, 0.0F), west.x) : point_at(at + float2(1.0F, 0.0F), east.x) - point;
-                const float3 dy = north.y < south.y ? point - point_at(at - float2(0.0F, 1.0F), north.x) : point_at(at + float2(0.0F, 1.0F), south.x) - point;
-                return safe_normalize(cross(dy, dx));
+                const float3 across = west.y < east.y ? point - point_at(-x, west.x) : point_at(x, east.x) - point;
+                const float3 down = north.y < south.y ? point - point_at(-x.yx, north.x) : point_at(x.yx, south.x) - point;
+                return metal::cross(down, across);
             };
-            const float3 axis = material.y > 0.0F ? safe_normalize(normal.read(id).xyz) : derived();
-            const float3 facing = dot(axis, view) < 0.0F ? -axis : axis;
-            const float3 estimated = unpremultiply(original).rgb / max(words[12].x, FLT_MIN);
-            const float3 base = clamp(material.z > 0.0F ? unpremultiply(albedo.read(id)).rgb : estimated, 0.0F, 1.0F);
-            const Surface_lighting surface{facing, viewport::across(facing), base, view, material.x, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)};
-            const float3 lighting = relight_addition(depth, camera, depth_options, at, point, surface_lobes(surface), saturate(dot(facing, view)), words + 13, uint(material.w));
-            const float jump = max(farthest.x, farthest.y);
-            const float edge = 1.0F - smoothstep(0.5F * depth_options.x, depth_options.x, jump);
-            return float4(original.rgb + edge * lighting * original.a, original.a);
+            const float3 axis = safe_normalize(metal::is_null_texture(normals) ? derived() : normals.read(id).xyz);
+            const float3 normal = metal::dot(axis, facing_view) < 0.0F ? -axis : axis;
+            const float3 base = metal::is_null_texture(albedo) ? unpremultiply(original).rgb / metal::max(record.prior_illumination, FLT_MIN) : unpremultiply(albedo.read(id)).rgb;
+            const Surface_lobes surface =
+                surface_lobes({normal, viewport::across(normal), metal::saturate(base), facing_view, record.roughness, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)});
+            const Relight_frame<Depth> frame{depth, camera, record.shadow_bias, at, point, metal::saturate(metal::dot(normal, facing_view))};
+            const auto gathered = [&](const auto& self, const float3 sum, const uint index) -> float3 {
+                return index < record.lights ? self(self, sum + frame.lit(surface, lights[index]), index + 1U) : sum;
+            };
+            const float jump = metal::max(metal::max(west.y, east.y), metal::max(north.y, south.y));
+            const float edge = 1.0F - metal::smoothstep(0.5F * record.depth.discontinuity, record.depth.discontinuity, jump);
+            return float4(original.rgb + edge * gathered(gathered, float3(0.0F), 0U) * original.a, original.a);
         };
-        return all(nearest < depth_options.x) ? shade() : original;
+        return metal::all(nearest < record.depth.discontinuity) ? shaded() : original;
     };
-    output.write(original.a > 0.0F && abs(center - depth_options.y) > FLT_EPSILON ? illuminate() : original, id);
+    output.write(original.a > 0.0F && depth.covers(center) ? illuminated() : original, id);
 }
 
-template [[host_name("finishing_depth_relight")]] [[kernel]] decltype(relight_depth<texture2d<float, access::sample>>) relight_depth<texture2d<float, access::sample>>;
-template [[host_name("finishing_depth_relight_native")]] [[kernel]] decltype(relight_depth<depth2d<float, access::sample>>) relight_depth<depth2d<float, access::sample>>;
+template [[host_name("depth_relight")]] [[kernel]] decltype(depth_relight<metal::texture2d<float>>) depth_relight<metal::texture2d<float>>;
+template [[host_name("native_depth_relight")]] [[kernel]] decltype(depth_relight<metal::depth2d<float>>) depth_relight<metal::depth2d<float>>;
 
 // --- [CAMERA_MOTION_BLUR]
 
 template <typename Depth>
-[[kernel]] void view_velocity(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], Depth depth [[texture(1)]], const constant float4* const words [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
-    const auto current = viewport::camera(words);
-    const float4 settings = words[10];
-    const uint2 size = texture_extent(depth);
+[[kernel]] void camera_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    Depth texture [[texture(1)]],
+    const constant float4* const view [[buffer(0)]],
+    constant shader_camera_blur& record [[buffer(1)]],
+    const uint2 id [[thread_position_in_grid]]) {
+    const Depth_field<Depth> depth{texture, record.depth};
+    const uint2 size = depth.extent();
     const float2 at = viewport::sample_position(id);
-    const float center = depth_sample(depth, at);
-    const float4 previous = viewport::load_matrix(words + 11) * float4(viewport::unproject(current, size, float3(at, center)), 1.0F);
+    const float center = depth(at);
+    const float4 previous = record.previous * float4(viewport::unproject(viewport::camera(view), size, float3(at, center)), 1.0F);
     const auto motion = [&] {
-        const float2 offset = settings.x * (viewport::ndc_to_pixel(previous.xy / previous.w, float2(size)) - at);
-        return offset * min(1.0F, settings.y / max(length(offset), FLT_MIN));
+        const float2 offset = record.shutter * (viewport::ndc_to_pixel(previous.xy / previous.w, float2(size)) - at);
+        return offset * metal::min(1.0F, record.reach / metal::max(metal::length(offset), FLT_MIN));
     };
-    const bool valid = previous.w > 0.0F && abs(center - settings.z) > FLT_EPSILON && all(isfinite(previous));
-    output.write(float4(valid ? motion() : float2(0.0F), center, float(valid)), id);
+    const bool valid = previous.w > 0.0F && depth.covers(center) && metal::all(metal::isfinite(previous));
+    output.write(float4(valid ? motion() : float2(0.0F), float(valid), 0.0F), id);
 }
 
-template [[host_name("finishing_camera_velocity")]] [[kernel]] decltype(view_velocity<texture2d<float, access::sample>>) view_velocity<texture2d<float, access::sample>>;
-template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(view_velocity<depth2d<float, access::sample>>) view_velocity<depth2d<float, access::sample>>;
+template [[host_name("camera_velocity")]] [[kernel]] decltype(camera_velocity<metal::texture2d<float>>) camera_velocity<metal::texture2d<float>>;
+template [[host_name("native_camera_velocity")]] [[kernel]] decltype(camera_velocity<metal::depth2d<float>>) camera_velocity<metal::depth2d<float>>;
 
-[[kernel]] void finishing_camera_motion_max(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> motion [[texture(1)]],
-    const constant uint& tile [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    const uint2 extent = texture_extent(motion);
-    const uint2 start = id * tile;
-    const auto best = [&](const auto& self, const float4 held, const uint step) -> float4 {
-        const uint2 at = start + uint2(step % tile, step / tile);
-        const float4 candidate = all(at < extent) ? motion.read(at) : float4(0.0F);
-        const float4 selected = length_squared(candidate.xy) > length_squared(held.xy) ? candidate : held;
-        return step + 1U < tile * tile ? self(self, selected, step + 1U) : selected;
+template <typename Depth>
+[[kernel]] void camera_motion_maximum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> velocity [[texture(1)]],
+    Depth texture [[texture(2)]],
+    constant shader_camera_blur& record [[buffer(0)]],
+    const uint2 id [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint lanes [[threads_per_simdgroup]]) {
+    const uint2 extent = texture_extent(velocity);
+    const uint2 start = id * record.tile;
+    const uint count = record.tile * record.tile;
+    const auto texel = [&](const uint step) { return start + uint2(step % record.tile, step / record.tile); };
+    const auto fastest = [&](const auto& self, const float4 held, const uint step) -> float4 {
+        const auto faster = [&] {
+            const uint2 at = texel(step);
+            const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
+            return metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
+        };
+        return step < count ? self(self, faster(), step + lanes) : held;
     };
-    output.write(best(best, float4(0.0F), 0U), id);
+    const float4 held = fastest(fastest, float4(0.0F), lane);
+    const float speed = metal::length_squared(held.xy);
+    const uint winner = metal::simd_min(speed == metal::simd_max(speed) ? lane : UINT_MAX);
+    const float4 chosen = metal::simd_shuffle(held, ushort(winner));
+    const auto publish = [&] {
+        output.write(float4(chosen.xy, Depth_field<Depth>{texture, record.depth}(viewport::sample_position(texel(uint(chosen.w)))), chosen.z), id);
+        return winner;
+    };
+    static_cast<void>(lane == winner ? publish() : winner);
 }
 
-[[kernel]] void finishing_camera_motion_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> motion [[texture(2)]],
+template [[host_name("camera_motion_maximum")]] [[kernel]] decltype(camera_motion_maximum<metal::texture2d<float>>) camera_motion_maximum<metal::texture2d<float>>;
+template [[host_name("native_camera_motion_maximum")]] [[kernel]] decltype(camera_motion_maximum<metal::depth2d<float>>) camera_motion_maximum<metal::depth2d<float>>;
+
+template <typename Depth>
+[[kernel]] void camera_motion_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> velocity [[texture(2)]],
     metal::texture2d<float, metal::access::read> maximum [[texture(3)]],
-    const constant float4& settings [[buffer(0)]],
+    Depth texture [[texture(4)]],
+    constant shader_camera_blur& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const auto center = motion.read(id);
+    const Depth_field<Depth> depth{texture, record.depth};
+    const float3 center = velocity.read(id).xyz;
     const float2 at = viewport::sample_position(id);
-    const float4 original = source.sample(nearest_pixel, at);
+    const float4 original = source.sample(image_nearest, at);
     const auto blurred = [&] {
-        const int2 tile = int2(id / uint(settings.w));
-        const auto collect = [&](const auto& self, const float2 held, const uint step) -> float2 {
+        const float center_depth = depth(at);
+        const int2 tile = int2(id / record.tile);
+        const auto strongest_of = [&](const auto& self, const float2 held, const uint step) -> float2 {
             const float4 candidate = clamped(maximum, tile + int2(int(step % 3U) - 1, int(step / 3U) - 1));
-            const float depth_delta = (candidate.z - center.z) * settings.z;
-            const bool visible = candidate.w > 0.0F && depth_delta <= settings.y;
-            const float2 selected = visible && length_squared(candidate.xy) > length_squared(held) ? candidate.xy : held;
+            const bool visible = candidate.w > 0.0F && (candidate.z - center_depth) * record.depth.direction <= record.depth.discontinuity;
+            const float2 selected = visible && metal::length_squared(candidate.xy) > metal::length_squared(held) ? candidate.xy : held;
             return step < 8U ? self(self, selected, step + 1U) : selected;
         };
-        const float2 strongest = collect(collect, center.xy, 0U);
-        const float center_speed = length(center.xy);
-        const float divergence = saturate(length(strongest - center.xy) / max(length(strongest), FLT_MIN));
-        const float2 streak = mix(strongest, center.xy, divergence * smoothstep(0.25F, 1.5F, center_speed));
-        const uint count = min(uint(settings.x), 1U + uint(ceil(length(streak))));
+        const float2 strongest = strongest_of(strongest_of, center.xy, 0U);
+        const float divergence = metal::saturate(metal::length(strongest - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
+        const float2 streak = metal::mix(strongest, center.xy, divergence * metal::smoothstep(0.25F, 1.5F, metal::length(center.xy)));
+        const uint count = metal::min(record.taps, 1U + uint(metal::ceil(metal::length(streak))));
         const float jitter = ign_dither(float2(id));
         const auto accumulated = [&](const auto& self, const float4 color, const float total, const uint step) -> float4 {
             const float t = (float(step) + jitter) / float(count);
             const float2 p = at + (t - 0.5F) * streak;
             const auto tap = [&] {
-                const float4 sampled = clamped(motion, int2(floor(p)));
-                const float separation = (sampled.z - center.z) * settings.z;
-                const float occlusion = 1.0F - smoothstep(0.25F * settings.y, settings.y, max(separation, 0.0F));
-                const float supported = 1.0F - smoothstep(0.5F, 1.5F, length(p - at) - length(sampled.xy) * 0.5F);
-                const float coverage = separation < 0.0F ? supported : max(supported, 1.0F - divergence);
-                return float(sampled.w > 0.0F) * occlusion * coverage * (1.0F - abs(2.0F * t - 1.0F) * 0.5F);
+                const float3 sampled = clamped(velocity, int2(metal::floor(p))).xyz;
+                const float separation = (depth(p) - center_depth) * record.depth.direction;
+                const float occlusion = 1.0F - metal::smoothstep(0.25F * record.depth.discontinuity, record.depth.discontinuity, metal::max(separation, 0.0F));
+                const float supported = 1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - at) - metal::length(sampled.xy) * 0.5F);
+                const float coverage = separation < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
+                return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * 0.5F);
             };
             const float weight = viewport::inside(p, texture_extent(output)) ? tap() : 0.0F;
-            const float4 gathered = weight > 0.0F ? color + source.sample(linear_pixel, p) * weight : color;
+            const float4 gathered = weight > 0.0F ? color + source.sample(image_linear, p) * weight : color;
             return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
         };
         return accumulated(accumulated, original, 1.0F, 0U);
     };
-    output.write(center.w > 0.0F && settings.x > 1.0F ? blurred() : original, id);
+    output.write(center.z > 0.0F && record.taps > 1U ? blurred() : original, id);
 }
+
+template [[host_name("camera_motion_blur")]] [[kernel]] decltype(camera_motion_blur<metal::texture2d<float>>) camera_motion_blur<metal::texture2d<float>>;
+template [[host_name("native_camera_motion_blur")]] [[kernel]] decltype(camera_motion_blur<metal::depth2d<float>>) camera_motion_blur<metal::depth2d<float>>;

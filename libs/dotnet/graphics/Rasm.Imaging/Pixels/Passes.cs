@@ -80,7 +80,10 @@ public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageSource {
     public sealed record Frame(PixelFrame Data) : ImageSource;
-    public sealed record File(string Path, Option<string> Layer) : ImageSource;
+
+    public sealed record File(string Path, Option<string> Layer = default) : ImageSource {
+        public Option<PixelContent> Content { get; init; }
+    }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -113,6 +116,40 @@ public abstract partial record PositionalOperation {
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial class PixelPass {
 
+    // --- [CONTENT]
+
+    public static PixelPass Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
+
+    public static PixelPass Of(PixelFrame frame, ColorEncoding working)
+        => frame.Content.Encoding.Map(stated => stated.To(working)).Filter(static conversion => !conversion.Steps.IsEmpty)
+            .Match(Some: conversion => new Point(Of(frame), conversion), None: () => Of(frame));
+
+    public static Fin<PixelPass> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
+
+    private static readonly PixelContent s_values = new PixelContent.Values();
+    private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
+
+    public PixelContent Content => this switch {
+        Image { Source: ImageSource.Frame { Data.Content: PixelContent.Values values } } => values,
+        Image { Source: ImageSource.File { Content.IsSome: true } file } => file.Content.IfNone(s_colors),
+        Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
+        Generated {
+            Field: ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
+        } => s_values,
+        Positional { Operation: PositionalOperation.WorldPosition or PositionalOperation.Reciprocal or PositionalOperation.BokehDepth } => s_values,
+        Positional { Operation: PositionalOperation.Unpremultiply, Input: var input } => input.Content is PixelContent.Values values ? values : new PixelContent.Colors(AlphaConvention.Straight),
+        Positional { Operation: PositionalOperation.Opaque or PositionalOperation.Channels, Input: var input } => Carried(input),
+        Point { Transform: ColorTransform.Affine, Input: var input } => Carried(input),
+        Filtered { Input: var input } => Carried(input),
+        Warped { Input: var input } => Carried(input),
+        Sorted { Input: var input } => Carried(input),
+        Denoised { Input: var input } => Carried(input),
+        Upscaled { Input: var input } => Carried(input),
+        _ => s_colors,
+    };
+
+    private static PixelContent Carried(PixelPass input) => input.Content is PixelContent.Values values ? values : s_colors;
+
     // --- [ALPHA]
 
     public PixelPass Opaque => new Positional(this, new PositionalOperation.Opaque());
@@ -121,6 +158,12 @@ public abstract partial class PixelPass {
 
     public PixelPass WithAlpha(PixelPass source)
         => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+
+    public PixelPass Times(PixelPass light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
+
+    public PixelPass Exposed(float stops) => stops is 0f ? this : new Point(this, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(stops))));
+
+    public PixelPass Graded(ColorTransform grade, float amount = 1f) => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this);
 
     public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 
@@ -133,10 +176,6 @@ public abstract partial class PixelPass {
     }
 
     public sealed class Image(ImageSource source) : PixelPass {
-        public ImageSource Source { get; } = source;
-    }
-
-    public sealed class Data(ImageSource source) : PixelPass {
         public ImageSource Source { get; } = source;
     }
 

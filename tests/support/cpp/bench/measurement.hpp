@@ -3,26 +3,23 @@
 #include <benchmark/state.h>
 #include <benchmark/utils.h>
 
-#include <chrono>
 #include <concepts>
+#include <cstdint>
 #include <functional>
-#include <span>
-#include <string_view>
+#include <optional>
+#include <string>
+#include <vector>
 
+#include "bench/host.hpp"
 #include "bench/reading.hpp"
 
 namespace rasm::bench {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Metric {
-    std::string_view name;
-    std::string_view classification;
-};
-
-struct Process {
-    bool counting;
-    std::chrono::steady_clock::time_point (*now)() noexcept;
+struct Count {
+    std::string name;
+    std::function<std::uint64_t()> read;
 };
 
 struct Meter {
@@ -34,7 +31,7 @@ struct Meter {
 
 class Measurement final {
 public:
-    explicit Measurement(benchmark::State& state [[clang::lifetimebound]]);
+    explicit Measurement(benchmark::State& state [[clang::lifetimebound]], std::vector<Count> counts = {});
 
     Measurement(Measurement&&) = delete;
     auto operator=(Measurement&&) -> Measurement& = delete;
@@ -54,8 +51,6 @@ public:
         return result;
     }
 
-    static Process process;
-
 private:
     auto publish() -> void;
     auto pause() -> void;
@@ -63,16 +58,17 @@ private:
 
     benchmark::State& state_;
     bool counting_;
+    std::vector<Count> counts_;
     Meter meter_;
-    std::string_view thermal_;
+    std::optional<Thermal> thermal_;
     Reading overhead_;
     Reading began_;
     Reading total_;
+    std::vector<std::uint64_t> counts_began_;
+    std::vector<std::uint64_t> counts_total_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto describe(std::string_view owner, std::span<const Metric> metrics) -> void;
 
 auto describe_measurement() -> void;
 

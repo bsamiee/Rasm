@@ -219,7 +219,7 @@ internal static class MetalFixtures {
         => new(Texture(extent, pixels), Texture(output), guides ?? []);
 
     internal static PixelPass Data(PixelExtent extent, Vector4[] pixels)
-        => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
+        => PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated), block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
 
     // --- [TEXTURES]
 

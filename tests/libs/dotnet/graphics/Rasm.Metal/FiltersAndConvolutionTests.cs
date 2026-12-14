@@ -36,7 +36,7 @@ public sealed class FiltersAndConvolutionTests {
         float[] wideWeights = [.. Enumerable.Repeat(1f / WideSide, WideSide)];
         PixelFrame untiled = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Convolution(WideSide, 1, [.. wideWeights], WrapMode.Clamp)), extent).Run();
         float expectedMean = Enumerable.Range(-(WideSide / 2), WideSide)
-            .Average(dx => input[(10 * extent.Width) + int.Clamp(12 + dx, 0, extent.Width - 1)].X);
+            .Average(dx => input[10 * extent.Width + int.Clamp(12 + dx, 0, extent.Width - 1)].X);
         Assert.AreEqual(expectedMean, untiled.View.Span[10, 12].X, 1e-4f);
     }
 
@@ -45,7 +45,7 @@ public sealed class FiltersAndConvolutionTests {
     [TestMethod]
     public void BoxIntegralTransposeDilateAndWarpScaleModesMatchOracles() {
         PixelExtent extent = PixelExtent.Validated(8, 6).ThrowIfFail();
-        Vector4[] input = [.. Enumerable.Range(0, 48).Select(static i => new Vector4(i + 1, (i % 8) + 0.5f, 2f, 1f))];
+        Vector4[] input = [.. Enumerable.Range(0, 48).Select(static i => new Vector4(i + 1, i % 8 + 0.5f, 2f, 1f))];
         PixelPass data = MetalTests.Data(input, extent).Opaque;
 
         PixelFrame integral = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Integral(Squares: false)), PixelExtent.Validated(9, 7).ThrowIfFail()).Run();
@@ -65,7 +65,7 @@ public sealed class FiltersAndConvolutionTests {
         Assert.AreEqual(24.5f, evenBox.View.Span[3, 4].X, 1e-4f);
 
         PixelFrame dilated = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Dilate(3, 3, [0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f])), extent).Run();
-        Assert.AreEqual(input[(3 * 8) + 4].X, dilated.View.Span[2, 3].X, 1e-4f);
+        Assert.AreEqual(input[3 * 8 + 4].X, dilated.View.Span[2, 3].X, 1e-4f);
 
         PixelExtent scaledExtent = PixelExtent.Validated(16, 12).ThrowIfFail();
         foreach (Sampling sampling in Seq(Sampling.Nearest, Sampling.Cubic)) {
@@ -111,7 +111,7 @@ public sealed class FiltersAndConvolutionTests {
     [TestMethod]
     public void BloomGhostsLocalToneKuwaharaAllEdgeOperatorsAndOneByOneLinesExecuteCleanly() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Vector4[] step = [.. Enumerable.Range(0, 256).Select(static i => (i % 16) + (i / 16) < 16 ? new Vector4(0.1f, 0.1f, 0.1f, 1f) : new Vector4(2f, 1.5f, 1f, 1f))];
+        Vector4[] step = [.. Enumerable.Range(0, 256).Select(static i => i % 16 + i / 16 < 16 ? new Vector4(0.1f, 0.1f, 0.1f, 1f) : new Vector4(2f, 1.5f, 1f, 1f))];
         PixelPass data = MetalTests.Data(step, extent).Opaque;
 
         foreach (ImageFilter filter in new ImageFilter[] {

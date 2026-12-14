@@ -23,7 +23,8 @@ public abstract partial record CurveShape {
     public sealed record Planar(Plane Value) : CurveShape;
 
     public static Option<CurveShape> Recognize(Tolerances tolerances, Curve curve)
-        => curve.IsLinear(tolerances.Absolute) ? new Linear(new Line(curve.PointAtStart, curve.PointAtEnd))
+        => curve.IsShort(tolerances.Absolute) ? Option<CurveShape>.None
+        : curve.PointAtStart.DistanceTo(curve.PointAtEnd) > tolerances.Absolute && curve.IsLinear(tolerances.Absolute) ? new Linear(new Line(curve.PointAtStart, curve.PointAtEnd))
         : curve.TryGetPolyline(out Polyline polyline) ? new Polygonal(polyline)
         : curve.TryGetCircle(out Circle circle, tolerances.Absolute) ? new Circular(circle)
         : curve.TryGetArc(out Arc arc, tolerances.Absolute) ? new Arcuate(arc)

@@ -120,7 +120,7 @@ public sealed class FilteringGradeToneTests {
     public void ViewTransformLegendAndBandsHandleSingleSampleWithoutDivisionByZeroNaN() {
         PixelExtent single = PixelExtent.Validated(1, 1).ThrowIfFail();
         PixelPass.Point point = Assert.IsType<PixelPass.Point>(ViewTransform.PbrNeutral.Legend(new(Gamut.StandardRgb, new Transfer.Linear()), -2f, 2f, single));
-        PixelFrame ramp = Assert.IsType<ImageSource.Frame>(Assert.IsType<PixelPass.Data>(point.Input).Source).Data;
+        PixelFrame ramp = Assert.IsType<ImageSource.Frame>(Assert.IsType<PixelPass.Image>(point.Input).Source).Data;
         Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(ramp.View.Span[0, 0])));
 
         Seq<(Vector4 Color, float Low, float High)> emptyBands = ViewTransform.Bands([Vector4.One], -2f, 2f);

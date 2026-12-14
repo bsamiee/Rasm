@@ -65,14 +65,17 @@ public static class SolidEdits {
     public static Step<Brep> JoinEdges(Tolerances tolerances, Seq<(int Edge0, int Edge1)> pairs)
         => Step.Derived<Brep>(brep =>
             from held in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, pairs.Bind(static pair => Seq(pair.Edge0, pair.Edge1))))
-            from results in IO.lift(() => pairs.Map(pair => brep.JoinEdges(pair.Edge0, pair.Edge1, tolerances.Absolute, compact: false)).Strict())
-            from joined in IO.lift(Fault.Unless(results.IsEmpty || results.Exists(static success => success), RhinoReason.Declined, pairs))
+            from joined in IO.lift(() => Products.Each(pairs, (pair, index) => Fault.Unless(brep.JoinEdges(pair.Edge0, pair.Edge1, tolerances.Absolute, compact: false), RhinoReason.Declined, pair, index)))
             from compacted in IO.lift(brep.Compact)
             select brep);
 
     [SupportedOSPlatform("macos")]
     public static Step<Brep> Combine(Tolerances tolerances, Seq<int> vertexMarks, Seq<int> edgeMarks)
-        => Step.Derived<Brep>(brep => Combine(tolerances, brep, vertexMarks, edgeMarks).Map(static result => result.Geometry));
+        => Step.Derived<Brep>(brep =>
+            (from combined in Combine(tolerances, brep, vertexMarks, edgeMarks)
+             from held in Products.Acquired(IO.pure(combined.Geometry))
+             from complete in IO.lift(Fault.Unless(combined.Complete, RhinoReason.Declined, (vertexMarks, edgeMarks)))
+             select held).BracketFail());
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<(Brep Geometry, bool Complete)> Combine(Tolerances tolerances, Brep brep, Seq<int> vertexMarks, Seq<int> edgeMarks)

@@ -52,8 +52,8 @@ public sealed class TexturePoolTests {
         Option<IMTLTexture> hit = second.Found(key);
         Assert.AreSame(created, hit.IfNone(static () => throw new InvalidOperationException()));
         Assert.AreEqual(MTLPurgeableState.NonVolatile, created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
-        Assert.IsTrue(second.Dropped(joined: true));
-        Assert.IsFalse(second.Dropped(joined: true));
+        Assert.IsTrue(second.Dropped(joined: true).IsSome);
+        Assert.IsTrue(second.Dropped(joined: true).IsNone);
 
         TextureKey failedKey = TextureKey.Pass(99);
         TextureLease failed = new(pool);
@@ -73,8 +73,8 @@ public sealed class TexturePoolTests {
         PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
         Vector4 leftPixel = new(1f, 0.25f, 0.5f, 1f);
         Vector4 rightPixel = new(0.25f, 0.75f, 1f, 0.5f);
-        PixelFrame offsetA = new(new Point(1, 1), size, extent, block => new[] { leftPixel, rightPixel }.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
-        PixelFrame offsetB = new(new Point(2, 0), size, extent, block => new[] { leftPixel, rightPixel }.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
+        PixelFrame offsetA = new(new Point(1, 1), size, extent, new PixelContent.Colors(AlphaConvention.Associated), block => new[] { leftPixel, rightPixel }.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
+        PixelFrame offsetB = new(new Point(2, 0), size, extent, new PixelContent.Colors(AlphaConvention.Associated), block => new[] { leftPixel, rightPixel }.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
 
         Assert.AreNotEqual(TexturePool.Digest(offsetA), TexturePool.Digest(offsetB), "Digest must distinguish identical pixels at different crop origins");
 
@@ -85,11 +85,11 @@ public sealed class TexturePoolTests {
 
         Vector4[] texels = MetalTests.Read(uploaded, extent);
         Assert.AreEqual(Vector4.Zero, texels[0]);
-        Assert.AreEqual(leftPixel, texels[(1 * 4) + 1]);
-        Assert.AreEqual(rightPixel, texels[(1 * 4) + 2]);
-        Assert.AreEqual(Vector4.Zero, texels[(1 * 4) + 3]);
+        Assert.AreEqual(leftPixel, texels[1 * 4 + 1]);
+        Assert.AreEqual(rightPixel, texels[1 * 4 + 2]);
+        Assert.AreEqual(Vector4.Zero, texels[1 * 4 + 3]);
 
-        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Data(new ImageSource.Frame(offsetA)), extent).Run();
+        PixelFrame rendered = PassEncoder.Rendered(PixelPass.Of(offsetA), extent).Run();
         Assert.AreEqual(extent, rendered.Extent);
         Assert.AreEqual(leftPixel, rendered.View.Span[1, 1]);
         Assert.AreEqual(rightPixel, rendered.View.Span[1, 2]);

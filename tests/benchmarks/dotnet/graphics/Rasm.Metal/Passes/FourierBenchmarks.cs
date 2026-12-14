@@ -29,8 +29,8 @@ public class FourierBenchmarks : FramePassBenchmarks {
                 from x in new[] { 0, width / 2, width - 1 }
                 let expected = (from dy in Enumerable.Range(-reach, Spread)
                                 from dx in Enumerable.Range(-reach, Spread)
-                                select source[(int.Clamp(y + dy, 0, height - 1) * width) + int.Clamp(x + dx, 0, width - 1)])
+                                select source[int.Clamp(y + dy, 0, height - 1) * width + int.Clamp(x + dx, 0, width - 1)])
                     .Aggregate(Vector4.Zero, static (sum, pixel) => sum + pixel) / (Spread * Spread)
-                select Vector4.Distance(expected, filtered[(y * width) + x])).All(static distance => distance <= 1e-2f);
+                select Vector4.Distance(expected, filtered[y * width + x])).All(static distance => distance <= 1e-2f);
     }
 }

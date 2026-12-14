@@ -1,0 +1,65 @@
+using Taraz.Analyzers.Code;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Code.Construction;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class StaleInitializerTests : CSharpCodeFixVerifier<StaleInitializerRule> {
+    [Fact]
+    public Task ComputesMembersACopyKeeps() => VerifyCodeFixAsync(
+        """
+        public sealed record Segment(double Start, double End) {
+            public double {|TRZ3038:Width|} { get; } = End - Start;
+        }
+
+        internal sealed record Job(string Folder, string Stem) {
+            internal string {|TRZ3038:Path|} { get; } = Folder + "/" + Stem;
+
+            internal Job Renamed(string stem) => this with { Stem = stem };
+        }
+        """,
+        """
+        public sealed record Segment(double Start, double End) {
+            public double Width => End - Start;
+        }
+
+        internal sealed record Job(string Folder, string Stem) {
+            internal string Path => Folder + "/" + Stem;
+
+            internal Job Renamed(string stem) => this with { Stem = stem };
+        }
+        """);
+
+    [Fact]
+    public Task ReportsStoredObjectsAndKeepsIndependentMembers() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Collections.Generic;
+
+        public sealed record Catalog(IReadOnlyList<string> Names) {
+            private readonly Lazy<int> {|TRZ3038:_total|} = new(() => Names.Count);
+
+            public int Total => _total.Value;
+            public Guid Id { get; } = Guid.NewGuid();
+        }
+
+        public sealed record Palette(IReadOnlyList<string> Names) {
+            public IReadOnlyList<string> Names { get; init; } = [.. Names];
+        }
+
+        internal sealed record Fixed(int Count) {
+            internal int Twice { get; } = 2 * Count;
+        }
+
+        public sealed record Sealed(int Count) {
+            public int Count { get; } = Count;
+            public int Twice { get; } = 2 * Count;
+        }
+
+        public sealed class Span(int count) {
+            public int Twice { get; } = 2 * count;
+        }
+        """);
+}

@@ -60,7 +60,7 @@ public sealed class MotionHandle {
     internal MotionHandle(RhinoDoc document, CameraMove move, Func<Func<NodaTime.Duration, bool>, IO<Unit>> frames, Seq<ViewportMotion> viewports)
         => (_document, _move, _frames, _state) = (document, move, frames, new MotionState(viewports, NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused()));
 
-    public IO<Unit> Completed => IO.liftAsync(environment => _ended.Task.WaitAsync(environment.Token)).Bind(static ended => IO.lift(ended));
+    public IO<Unit> Completed => Session.Waited(_ended.Task.WaitAsync).Bind(static ended => IO.lift(ended));
 
     private IO<(MotionState Prior, MotionState Next)> Transition(Func<MotionState, MotionState> next)
         => IO.lift(() => {

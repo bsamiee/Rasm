@@ -102,7 +102,7 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
             Some: reading => state.Source.Traverse(context.Image).As().Map(map => Some(reading.Pass(
                 input, context.Extent, map, state.TileSize, state.Softness, state.Amount, (float)state.Rotation.Radians, context.Working, (float)context.Exposure, state.Resampling.Sampling, state.Resampling.Wrap))),
             None: () => state.Source.Filter(_ => state.Reading.IsNone).Map(path => input.Through(new CoordinateMap.STMap(
-                new PixelPass.Data(new ImageSource.File(path, None)), state.Resampling.Sampling, state.Resampling.Edges))));
+                new PixelPass.Image(new ImageSource.File(path) { Content = new PixelContent.Values() }), state.Resampling.Sampling, state.Resampling.Edges))));
 }
 
 internal sealed record Glass(

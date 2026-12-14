@@ -1,10 +1,19 @@
 module EffectsLayout {
     header "theme.h"
     header "effects.h"
-    header "blur_surface.h"
+    header "coverage.h"
+    header "light.h"
+    header "glass.h"
+    header "blur.h"
+    header "warp.h"
+    header "media.h"
+    header "color.h"
+    header "material.h"
+    header "interface.h"
+    header "background.h"
+    header "finishing.h"
+    header "procedural.h"
     header "transitions.h"
-    header "ripple.h"
     header "luma.h"
-    header "interface_effects.h"
     export *
 }

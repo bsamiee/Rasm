@@ -17,9 +17,11 @@ public static class ScalarFields {
            from moved in ScalarField.Moved.Of(new ScalarField.Box(extent), map, RhinoMath.ZeroTolerance)
            select moved;
 
-    public static Fin<ScalarField> Distance(GeometryBase source)
-        => from bounds in source.GetBoundingBox(accurate: true).ToBounds()
-           from measured in source is Extrusion { CapCount: > 0 } extrusion ? Conversions.Required(extrusion.ToBrep(splitKinkyFaces: false)).Map(static GeometryBase (solid) => solid) : source
+    public static IO<ScalarField> Distance(GeometryBase source)
+        => from measured in source is Extrusion { CapCount: > 0 } extrusion ? Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))) : IO.pure(source)
+           let box = measured.GetBoundingBox(accurate: true)
+           from bounds in IO.lift(box.ToBounds())
+           from reachable in IO.lift(() => Proximity.Foot(measured, box.Center, Proximity.Unlimited))
            select (ScalarField)new ScalarField.Measured(point => Proximity.Distance(measured, point.ToPoint3d()), bounds);
 
     public static Fin<ScalarField> Signed(Tolerances tolerances, Interior region)
@@ -33,7 +35,7 @@ public static class ScalarFields {
         => from grid in IO.lift(() =>
             from sized in Fault.Unless(resolution > 0 && resolution < int.MaxValue - 2 && rootFindingSteps > 0, RhinoReason.OutOfRange, (resolution, rootFindingSteps))
             from found in Conversions.Required(box.Map(given => (Box: given, Resolution: resolution))
-                | field.Bounds.Bind(bounds => bounds.Inflated(bounds.ToBoundingBox().Diagonal.MinimumCoordinate / resolution).ToOption()).Map(inflated => (Box: inflated.ToBoundingBox(), Resolution: resolution + 2)))
+                | field.Bounds.Bind(bounds => bounds.Inflated(bounds.ToBoundingBox().Diagonal.MaximumCoordinate / resolution).ToOption()).Map(inflated => (Box: inflated.ToBoundingBox(), Resolution: resolution + 2)))
             from valid in Fault.Unless(found.Box.IsValid && found.Box.IsDegenerate(0d) is 0, RhinoReason.Invalid, found.Box)
             select found)
            from rejected in IO.lift(static () => Atom(0d))

@@ -4,6 +4,7 @@
 #include <IOKit/ps/IOPowerSources.h>
 #include <benchmark/benchmark_api.h>
 #include <libproc.h>
+#include <magic_enum/magic_enum.hpp>
 #include <pthread/qos.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -14,11 +15,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "bench/host.hpp"
 #include "bench/reading.hpp"
@@ -36,10 +38,6 @@ namespace rasm::bench {
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Process_info {
-    static inline NSProcessInfo* __unsafe_unretained shared{};
-};
 
 struct Level_counts {
     std::uint64_t instructions;
@@ -61,20 +59,15 @@ auto power_source() -> std::string_view {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto thermal_state() noexcept -> std::string_view {
-    struct Row {
-        NSProcessInfoThermalState state;
-        std::string_view name;
-    };
-
+auto thermal_state() noexcept -> std::optional<Thermal> {
     constexpr std::array rows{
-        Row{.state = NSProcessInfoThermalStateNominal, .name = "nominal"},
-        Row{.state = NSProcessInfoThermalStateFair, .name = "fair"},
-        Row{.state = NSProcessInfoThermalStateSerious, .name = "serious"},
-        Row{.state = NSProcessInfoThermalStateCritical, .name = "critical"},
+        std::pair{NSProcessInfoThermalStateNominal, Thermal::nominal},
+        std::pair{NSProcessInfoThermalStateFair, Thermal::fair},
+        std::pair{NSProcessInfoThermalStateSerious, Thermal::serious},
+        std::pair{NSProcessInfoThermalStateCritical, Thermal::critical},
     };
-    const auto* const row = std::ranges::find(rows, Process_info::shared.thermalState, &Row::state);
-    return row == rows.end() ? "unknown" : row->name;
+    const auto* const row = std::ranges::find(rows, NSProcessInfo.processInfo.thermalState, &std::pair<NSProcessInfoThermalState, Thermal>::first);
+    return row == rows.end() ? std::nullopt : std::optional{row->second};
 }
 
 auto thread_meter() -> std::function<Reading()> {
@@ -96,9 +89,9 @@ auto thread_meter() -> std::function<Reading()> {
 
 auto prepare_host() -> void {
     benchmark::AddCustomContext("user_interactive_qos", pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? "true" : "false");
-    benchmark::AddCustomContext("thermal_state", std::string{thermal_state()});
+    benchmark::AddCustomContext("thermal_state", std::string{thermal_state().transform(magic_enum::enum_name<Thermal>).value_or("unknown")});
     benchmark::AddCustomContext("power_source", std::string{power_source()});
-    benchmark::AddCustomContext("low_power_mode", Process_info::shared.lowPowerModeEnabled ? "true" : "false");
+    benchmark::AddCustomContext("low_power_mode", NSProcessInfo.processInfo.lowPowerModeEnabled ? "true" : "false");
 }
 
 auto reset_footprint() noexcept -> void { static_cast<void>(proc_reset_footprint_interval(getpid())); }
@@ -119,7 +112,6 @@ auto footprint() noexcept -> Reading {
 
 auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
-        rasm::bench::Process_info::shared = NSProcessInfo.processInfo;
         return rasm::bench::run(std::views::counted(argv, argc));
     }
 }

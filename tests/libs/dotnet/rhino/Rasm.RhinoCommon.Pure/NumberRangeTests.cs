@@ -1,5 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.UI.Numeric;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
@@ -43,5 +44,20 @@ public sealed class NumberRangeTests {
         Assert.Equal((0d, Option<double>.None), (unbounded.Anchor, unbounded.Increment));
         Assert.Equal(-2.4d, unbounded.Snapped(-2.4d));
         Assert.Equal(-1.4d, unbounded.Stepped(-2.4d, 1d), precision: 12);
+    }
+
+    [Fact]
+    public void RangesWithoutAValidClampStepOrLogarithmAreRefused() {
+        Seq<(RhinoReason Reason, Func<NumberRange> Make)> refused = [
+            (RhinoReason.Invalid, static () => new(1d, 0d)),
+            (RhinoReason.Invalid, static () => new(double.NaN, 1d)),
+            (RhinoReason.Invalid, static () => new(double.PositiveInfinity, double.PositiveInfinity)),
+            (RhinoReason.Invalid, static () => new(0d, 1d) { Scale = NumberScale.Logarithmic }),
+            (RhinoReason.OutOfRange, static () => new(0d, 1d) { Step = Some(0d) }),
+            (RhinoReason.OutOfRange, static () => new(0d, 1d) { Origin = Some(double.NaN) }),
+            (RhinoReason.Invalid, static () => new NumberRange(1d, 2d) { Scale = NumberScale.Logarithmic }.Within(0d, 2d)),
+        ];
+
+        Assert.All(refused, static row => _ = Expect.FailedReason(Try.lift(row.Make).Run(), row.Reason));
     }
 }

@@ -275,6 +275,7 @@
       "rasm.ui": {
         "type": "Project",
         "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "Delaunator": "[1.0.11, )",
           "GraphShape": "[1.2.1, )",
@@ -319,6 +320,12 @@
           "SkiaSharp": "[4.159.0, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
+      },
+      "BitFaster.Caching": {
+        "type": "CentralTransitive",
+        "requested": "[2.6.1, )",
+        "resolved": "2.6.1",
+        "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU++uK17g=="
       },
       "CommunityToolkit.HighPerformance": {
         "type": "CentralTransitive",

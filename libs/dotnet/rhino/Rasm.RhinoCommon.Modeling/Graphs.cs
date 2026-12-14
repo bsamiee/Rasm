@@ -63,7 +63,10 @@ public abstract partial record TopologySource {
                 dual: static brep => (
                     Enumerable.Range(0, brep.Faces.Count),
                     brep.Edges.SelectMany(static edge => TopologyGraph.Across(edge.EdgeIndex, edge.AdjacentFaces())))),
-            edge => Passable(brep.Edges[edge.Tag]));
+            adjacency.Switch<Brep, Func<TaggedUndirectedEdge<int, int>, double>>(
+                brep,
+                primal: static brep => edge => Passable(brep.Edges[edge.Tag]),
+                dual: static brep => Across(face => Centroid(brep.Faces[face]), edge => brep.Edges[edge].PointAt(brep.Edges[edge].Domain.Mid))));
 
     private static TopologyGraph Of(Mesh mesh, Adjacency adjacency)
         => TopologyGraph.Of(
@@ -75,7 +78,10 @@ public abstract partial record TopologySource {
                 dual: static mesh => (
                     Enumerable.Range(0, mesh.Faces.Count),
                     Enumerable.Range(0, mesh.TopologyEdges.Count).SelectMany(edge => TopologyGraph.Across(edge, mesh.TopologyEdges.GetConnectedFaces(edge))))),
-            edge => mesh.TopologyEdges.EdgeLine(edge.Tag).Length);
+            adjacency.Switch<Mesh, Func<TaggedUndirectedEdge<int, int>, double>>(
+                mesh,
+                primal: static mesh => edge => mesh.TopologyEdges.EdgeLine(edge.Tag).Length,
+                dual: static mesh => Across(face => Some(mesh.Faces.GetFaceCenter(face)), edge => mesh.TopologyEdges.EdgeLine(edge).PointAt(0.5))));
 
     private static TopologyGraph Of(SubD subd, Adjacency adjacency)
         => TopologyGraph.Of(
@@ -87,7 +93,10 @@ public abstract partial record TopologySource {
                 dual: static subd => (
                     subd.Faces.Select(static face => (int)face.Id),
                     subd.Edges.Where(static edge => edge.FaceCount is 2).Select(static edge => TopologyGraph.Edge((int)edge.FaceAt(0).Id, (int)edge.FaceAt(1).Id, (int)edge.Id)))),
-            edge => subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length);
+            adjacency.Switch<SubD, Func<TaggedUndirectedEdge<int, int>, double>>(
+                subd,
+                primal: static subd => edge => subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length,
+                dual: static subd => Across(face => Some(subd.Faces.Find((uint)face).ControlNetCenterPoint), edge => subd.Edges.Find((uint)edge).ControlNetLine.PointAt(0.5))));
 
     private static TopologyGraph Of(Seq<Curve> curves, (Seq<(int Start, int End)> Ends, int Joints) network, Adjacency adjacency) {
         Func<int, double> length = memoUnsafe((int curve) => Passable(curves[curve]));
@@ -102,7 +111,24 @@ public abstract partial record TopologySource {
                 edge => (network.Length(edge.Source) + network.Length(edge.Target)) / 2d));
     }
 
-    private static double Passable(Curve curve) => curve.GetLength() is > 0d and var length ? length : double.PositiveInfinity;
+    private static Func<TaggedUndirectedEdge<int, int>, double> Across(Func<int, Option<Point3d>> center, Func<int, Point3d> joint) {
+        Func<int, Option<Point3d>> centers = memoUnsafe(center);
+        return edge => (
+            from source in centers(edge.Source)
+            from target in centers(edge.Target)
+            let at = joint(edge.Tag)
+            select Passable(source.DistanceTo(at) + at.DistanceTo(target))).IfNone(double.PositiveInfinity);
+    }
+
+    private static Option<Point3d> Centroid(BrepFace face) {
+        using Brep single = face.DuplicateFace(duplicateMeshes: false);
+        using AreaMassProperties? mass = AreaMassProperties.Compute(single, area: true, firstMoments: true, secondMoments: false, productMoments: false);
+        return Optional(mass).Map(static found => found.Centroid);
+    }
+
+    private static double Passable(double length) => length is > 0d and < double.PositiveInfinity ? length : double.PositiveInfinity;
+
+    private static double Passable(Curve curve) => Passable(curve.GetLength());
 
     private static (Seq<(int Start, int End)> Ends, int Joints) Joined(Tolerances tolerances, Seq<Curve> curves) {
         Seq<Point3d> ends = curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict();
@@ -113,6 +139,6 @@ public abstract partial record TopologySource {
         found.ForEach((neighbors, point) => neighbors.Where(other => other > point).ForEach(other => components.Union(point, other)));
         int[] roots = [.. Enumerable.Range(0, ends.Count).Select(components.FindSet)];
         Dictionary<int, int> labels = roots.Distinct().Index().ToDictionary(static root => root.Item, static root => root.Index);
-        return (curves.Map((_, index) => (Start: labels[roots[2 * index]], End: labels[roots[(2 * index) + 1]])).Strict(), components.SetCount);
+        return (curves.Map((_, index) => (Start: labels[roots[2 * index]], End: labels[roots[2 * index + 1]])).Strict(), components.SetCount);
     }
 }

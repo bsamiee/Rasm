@@ -216,7 +216,7 @@ public sealed class PixelsWarpingProceduralTests {
         PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
         GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         try {
-            PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject(), stride, Point.Empty, size, size, layout);
+            PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject(), stride, Point.Empty, size, size, layout, new PixelContent.Values());
             Assert.All(Enumerable.Range(0, 2), y => {
                 Vector4 actual = frame.View.Span[y, 0];
                 Assert.Equal(expected.X, actual.X, tolerance);

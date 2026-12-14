@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -8,6 +9,13 @@ public struct WorldTexture: Equatable, Sendable {
     public enum Map: Sendable {
         case color
         case tangentNormal
+
+        fileprivate var kernel: String {
+            switch self {
+            case .color: "world_texture_color"
+            case .tangentNormal: "world_texture_normal"
+            }
+        }
     }
 
     public var tileSize: Float
@@ -25,15 +33,11 @@ public struct WorldTexture: Equatable, Sendable {
     public func encode(
         image: any MTLTexture, as map: Map, positions: any MTLTexture, normals: any MTLTexture, objectIDs: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let name =
-            switch map {
-            case .color: "finish_world_texture_color"
-            case .tangentNormal: "finish_world_texture_normal"
-            }
-        let parameters = VisualShaderParameters([SIMD4(max(tileSize, 0.000001), min(max(sharpness, 1), 32), Float(rotation.radians), min(max(variation, 0), 1))])
         let surfaces = [positions, normals, objectIDs]
         try RenderingError.require(surfaces.allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
         try RenderingError.require([.r8Uint, .r16Uint, .r32Uint].contains(objectIDs.pixelFormat), .pixelFormat(objectIDs.pixelFormat))
-        try parameters.encode(name, output: output, into: &graph, inputs: surfaces + [image])
+        try output.validateField(inputs: surfaces + [image], device: graph.commandQueue.device, matchingSize: false)
+        let record = WorldTextureRecord(tile: max(tileSize, 0.000001), sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians), variation: min(max(variation, 0), 1))
+        try EffectLibrary.encode([EffectLibrary.pass(map.kernel, textures: [output] + surfaces + [image], buffers: [.value(record)])], into: &graph)
     }
 }

@@ -2,6 +2,22 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+#else
+#include <stdint.h>
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum rasm_metal_display_encoding : uint32_t {
+    rasm_metal_display_encoding_linear_srgb,
+    rasm_metal_display_encoding_linear_display_p3,
+    rasm_metal_display_encoding_display_p3,
+    rasm_metal_display_encoding_srgb,
+} rasm_metal_display_encoding;
+
+static_assert(sizeof(rasm_metal_display_encoding) == 4U);
+
+#ifdef __METAL_VERSION__
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,11 +55,22 @@ static inline auto unpremultiply_translucent(const metal::vec<T, 4> color) -> me
     return metal::vec<T, 4>(color.rgb / translucency(color.a), color.a);
 }
 
+template <typename T, typename Map>
+static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map map) -> metal::vec<T, 4> {
+    const metal::vec<T, 4> straight = unpremultiply(color);
+    return metal::vec<T, 4>(map(straight.rgb) * straight.a, straight.a);
+}
+
 // --- [LEVELS]
 
 template <typename T>
 static inline auto rec709_luma(const metal::vec<T, 3> rgb) -> T {
     return metal::dot(rgb, metal::vec<T, 3>(rec709_luma_weights));
+}
+
+template <typename T>
+static inline auto straight_luma(const metal::vec<T, 4> premultiplied) -> T {
+    return rec709_luma(unpremultiply(premultiplied).rgb);
 }
 
 static inline auto soft_knee(const float level, const float threshold, const float knee) -> float {
@@ -53,22 +80,40 @@ static inline auto soft_knee(const float level, const float threshold, const flo
 
 // --- [TRANSFER]
 
-static inline auto display_encoded(const float3 rgb, const uint encoding) -> float3 {
-    const float3 linear = encoding == 1U || encoding == 2U ? srgb_to_display_p3 * rgb : rgb;
-    const auto transfer = [&]() {
-        const float3 magnitude = metal::abs(linear);
-        return metal::sign(linear) * metal::select(12.92F * magnitude, 1.055F * metal::fast::powr(magnitude, float3(1.0F / 2.4F)) - 0.055F, magnitude > 0.0031308F);
-    };
-    return encoding >= 2U ? transfer() : linear;
+static inline auto srgb_encoded(const float3 linear) -> float3 {
+    const float3 magnitude = metal::abs(linear);
+    return metal::sign(linear) * metal::select(12.92F * magnitude, 1.055F * metal::fast::powr(magnitude, float3(1.0F / 2.4F)) - 0.055F, magnitude > 0.0031308F);
 }
 
-static inline auto display_decoded(const float3 rgb, const uint encoding) -> float3 {
-    const auto transfer = [&]() {
-        const float3 magnitude = metal::abs(rgb);
-        return metal::sign(rgb) * metal::select(magnitude / 12.92F, metal::fast::powr((magnitude + 0.055F) / 1.055F, float3(2.4F)), magnitude > 0.04045F);
-    };
-    const float3 linear = encoding >= 2U ? transfer() : rgb;
-    return encoding == 1U || encoding == 2U ? display_p3_to_srgb * linear : linear;
+static inline auto srgb_decoded(const float3 encoded) -> float3 {
+    const float3 magnitude = metal::abs(encoded);
+    return metal::sign(encoded) * metal::select(magnitude / 12.92F, metal::fast::powr((magnitude + 0.055F) / 1.055F, float3(2.4F)), magnitude > 0.04045F);
+}
+
+static inline auto transferred(const rasm_metal_display_encoding encoding) -> bool { return encoding == rasm_metal_display_encoding_display_p3 || encoding == rasm_metal_display_encoding_srgb; }
+
+static inline auto wide_gamut(const rasm_metal_display_encoding encoding) -> bool {
+    return encoding == rasm_metal_display_encoding_linear_display_p3 || encoding == rasm_metal_display_encoding_display_p3;
+}
+
+static inline auto display_encoded(const float3 rgb, const rasm_metal_display_encoding encoding) -> float3 {
+    const float3 linear = wide_gamut(encoding) ? srgb_to_display_p3 * rgb : rgb;
+    return transferred(encoding) ? srgb_encoded(linear) : linear;
+}
+
+static inline auto display_decoded(const float3 rgb, const rasm_metal_display_encoding encoding) -> float3 {
+    const float3 linear = transferred(encoding) ? srgb_decoded(rgb) : rgb;
+    return wide_gamut(encoding) ? display_p3_to_srgb * linear : linear;
+}
+
+static inline auto display_encoded_premultiplied(const float4 color, const rasm_metal_display_encoding encoding) -> float4 {
+    const auto encoded = [encoding](const float3 rgb) { return display_encoded(rgb, encoding); };
+    return transferred(encoding) ? map_unpremultiplied(color, encoded) : float4(encoded(color.rgb), color.a);
+}
+
+static inline auto display_decoded_premultiplied(const float4 color, const rasm_metal_display_encoding encoding) -> float4 {
+    const auto decoded = [encoding](const float3 rgb) { return display_decoded(rgb, encoding); };
+    return transferred(encoding) ? map_unpremultiplied(color, decoded) : float4(decoded(color.rgb), color.a);
 }
 
 static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {

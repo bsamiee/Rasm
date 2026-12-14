@@ -119,9 +119,7 @@ auto part_at(std::uint32_t group = 0U) -> rasm_rhino_part {
 auto validate(const rasm_rhino_display_list& list, std::optional<const Rows&> prior = std::nullopt) -> std::expected<Rows, Refusal> {
     const decltype(rasm::rhino::viewport::State::images) images{17U};
     @autoreleasepool {
-        if (ON::LibraryStatus() == 0U) {
-            ON::Begin();
-        }
+        ON::Begin();
         return validate_list_rows(images, list, prior);
     }
 }
@@ -632,7 +630,7 @@ TEST_CASE("Dependencies place sources before downstream parts and propagate read
     bind(list, rasm_rhino_display_pool_parts, parts);
     const auto prepared = validate(list).and_then(prepare_list_parts);
     REQUIRE(prepared.has_value());
-    CHECK_THAT(prepared->order, RangeEquals(std::array{2U, 0U, 1U}));
+    CHECK_THAT(prepared->defined.frames, RangeEquals(std::array{2U, 0U, 1U}));
     REQUIRE(prepared->facts.size() == 3U);
     CHECK_THAT(prepared->facts[0].reads, RangeEquals(std::array{0U, 1U}));
     CHECK_THAT(prepared->facts[1].reads, RangeEquals(std::array{0U, 1U, 2U}));

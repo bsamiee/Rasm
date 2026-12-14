@@ -17,6 +17,7 @@
 #include <CoreFoundation/CFString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
@@ -41,6 +42,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -90,6 +92,9 @@ public:
     static inline constinit thread_local bool license_progress{false};
 
 private:
+    static auto publish_bundle() -> CFStringRef _Nullable;
+    static auto apply(Config requested) -> bool;
+
     static inline constinit os_unfair_lock installation = OS_UNFAIR_LOCK_INIT;
     static inline constinit std::atomic<const Config* _Nullable> config{nullptr};
     static inline constinit std::atomic<CFStringRef _Nullable> rhino_bundle_id{nullptr};
@@ -103,14 +108,18 @@ namespace {
 
 // --- [LOGGING]
 
-auto write_record(int file, std::string_view record) noexcept -> void {
-    while (!record.empty()) {
-        const auto written = ::write(file, record.data(), record.size());
-        if (written == 0 || (written < 0 && errno != EINTR)) {
-            return;
-        }
-        record.remove_prefix(written > 0 ? static_cast<std::size_t>(written) : 0U);
+template <typename State, std::invocable<const State&> Step>
+auto exhaust(State state, Step step) noexcept -> void {
+    for (std::optional<State> held{std::move(state)}; held.has_value(); held = std::invoke(step, *held)) {
     }
+}
+
+auto write_record(int file, std::string_view record) noexcept -> void {
+    exhaust(std::span{record}, [file](std::span<const char> pending) {
+        const auto written = pending.empty() ? 0 : ::write(file, pending.data(), pending.size());
+        const bool advanced = written > 0 || (written < 0 && errno == EINTR);
+        return advanced ? std::optional{pending.subspan(static_cast<std::size_t>(std::max(written, decltype(written){0})))} : std::nullopt;
+    });
 }
 
 // --- [BOUNDARIES]
@@ -140,14 +149,15 @@ auto rhino() -> NSBundle* { return MRDocumentWindow.class == Nil ? nil : NSBundl
 // --- [PREFERENCES]
 
 auto Background::rhino_bundle() -> CFStringRef _Nullable {
-    CFStringRef cached = rhino_bundle_id.load(std::memory_order_acquire);
-    if (cached != nullptr || MRDocumentWindow.class == Nil) {
-        return cached;
-    }
+    const CFStringRef cached = rhino_bundle_id.load(std::memory_order_acquire);
+    return cached != nullptr || MRDocumentWindow.class == Nil ? cached : publish_bundle();
+}
+
+auto Background::publish_bundle() -> CFStringRef _Nullable {
     @autoreleasepool {
-        const auto bundle = rhino().bundleIdentifier;
-        auto retained = std::unique_ptr<std::remove_pointer_t<CFStringRef>, decltype([](CFStringRef value) noexcept { CFRelease(value); })>{(__bridge_retained CFStringRef)bundle};
-        return retained && rhino_bundle_id.compare_exchange_strong(cached, retained.get(), std::memory_order_acq_rel, std::memory_order_acquire) ? retained.release() : cached;
+        CFStringRef published = nullptr;
+        auto retained = std::unique_ptr<std::remove_pointer_t<CFStringRef>, decltype([](CFStringRef value) noexcept { CFRelease(value); })>{(__bridge_retained CFStringRef)rhino().bundleIdentifier};
+        return retained && rhino_bundle_id.compare_exchange_strong(published, retained.get(), std::memory_order_acq_rel, std::memory_order_acquire) ? retained.release() : published;
     }
 }
 
@@ -180,20 +190,17 @@ auto append_alert(const Config& cfg, std::string_view line) -> void {
     const mode_t mode = 0644;
     const bool permitted = permissions && filesec_set_property(permissions.get(), FILESEC_MODE, &mode) == 0;
     const boost::scope::unique_fd file{permitted ? ::openx_np(cfg.alerts_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, permissions.get()) : -1};
-    if (file) {
-        auto record = std::string{line};
-        std::ranges::replace(record, '\n', ' ');
-        record += '\n';
-        write_record(file.get(), record);
-    }
+    auto record = std::string{line};
+    std::ranges::replace(record, '\n', ' ');
+    record += '\n';
+    write_record(file.get(), record);
 }
 
 auto refuse(NSString* const line) -> void {
-    if (const char* const text = line.UTF8String; text != nullptr) {
-        const std::string_view record{text, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding]};
-        write_stderr(record);
-        std::ranges::for_each(Background::configuration(), [record](const Config& cfg) { append_alert(cfg, record); });
-    }
+    NSData* const text = [line dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+    const std::string_view record{static_cast<const char*>(text.bytes), text.length};
+    write_stderr(record);
+    std::ranges::for_each(Background::configuration(), [record](const Config& cfg) { append_alert(cfg, record); });
 }
 
 auto texts_of(NSView* const view) -> NSString* {
@@ -217,29 +224,19 @@ struct Hook {
     Prepare prepare;
 };
 
-class Replacement {
-public:
-    Replacement(Class owner, SEL selector, Method method, IMP implementation) noexcept
-        : owner_(owner), selector_(selector), method_(method), implementation_(implementation) {}
+struct Discard {
+    using pointer = IMP;
 
-    Replacement(Replacement&&) = delete;
-    auto operator=(Replacement&&) -> Replacement& = delete;
+    static auto operator()(IMP implementation) noexcept -> void { imp_removeBlock(implementation); }
+};
 
-    ~Replacement() {
-        if (implementation_ != nullptr && !imp_removeBlock(implementation_)) {
-            write_record(STDERR_FILENO, "[background] Unable to discard an uninstalled method\n");
-        }
-    }
+struct Replacement {
+    Class owner;
+    SEL selector;
+    Method _Nonnull method;
+    std::unique_ptr<void, Discard> implementation;
 
-    auto ready() const noexcept -> bool { return implementation_ != nullptr; }
-
-    auto install() -> void { class_replaceMethod(owner_, selector_, std::exchange(implementation_, nullptr), method_getTypeEncoding(method_)); }
-
-private:
-    Class owner_;
-    SEL selector_;
-    Method _Nonnull method_;
-    IMP implementation_;
+    auto install() -> void { class_replaceMethod(owner, selector, implementation.release(), method_getTypeEncoding(method)); }
 };
 
 template <typename Receiver, typename Result, typename... Arguments, typename Body>
@@ -252,17 +249,19 @@ auto hook(Class owner, SEL selector, Body body) {
                 const auto replacement = imp_implementationWithBlock(^Result(Receiver receiver, Arguments... arguments) {
                     return std::invoke(body, receiver, [=](Arguments... passed) { return std::invoke(original, receiver, selector, passed...); }, arguments...);
                 });
-                return Replacement{owner, selector, method, replacement};
+                return Replacement{.owner = owner, .selector = selector, .method = method, .implementation = std::unique_ptr<void, Discard>{replacement}};
             },
     };
 }
 
+auto document_window(NSWindow* window) -> std::optional<NSWindow*> { return [window isKindOfClass:MRDocumentWindow.class] ? std::optional{window} : std::nullopt; }
+
 auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInteger> auto order) -> void {
-    if ([window isKindOfClass:MRDocumentWindow.class]) {
-        window.alphaValue = 0;
-        window.ignoresMouseEvents = YES;
+    std::ranges::for_each(document_window(window), [&order](NSWindow* document) {
+        document.alphaValue = 0;
+        document.ignoresMouseEvents = YES;
         std::invoke(order, NSWindowBelow, 0);
-    }
+    });
 }
 
 auto document_class(NSString* type) -> Class {
@@ -276,19 +275,27 @@ auto document_class(NSString* type) -> Class {
     return found;
 }
 
-auto Background::install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
-    NSString* const domain = preferences.empty() ? nil : [[NSString alloc] initWithBytes:preferences.data() length:preferences.size() encoding:NSUTF8StringEncoding];
-    NSString* const alert_path = alerts.empty() ? nil : [[NSString alloc] initWithBytes:alerts.data() length:alerts.size() encoding:NSUTF8StringEncoding];
-    NSUserDefaults* const suite = domain != nil ? [[NSUserDefaults alloc] initWithSuiteName:domain] : nil;
-    if (suite == nil || alert_path == nil || application == nil) {
-        return false;
-    }
-    os_unfair_lock_lock(&installation);
-    const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&installation); }};
-    if (const auto active = configuration()) {
-        return [active->domain isEqualToString:domain] && active->alerts_path == alerts;
-    }
+auto text_of(std::string_view bytes) -> NSString* _Nullable { return bytes.empty() ? nil : [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding]; }
 
+auto requested_config(std::string_view preferences, std::string_view alerts, NSString* application) -> std::optional<Config> {
+    NSString* const domain = text_of(preferences);
+    NSUserDefaults* const suite = domain != nil ? [[NSUserDefaults alloc] initWithSuiteName:domain] : nil;
+    return suite == nil || application == nil || text_of(alerts) == nil ? std::nullopt
+                                                                        : std::optional{Config{.domain = domain, .application = application, .suite = suite, .alerts_path = std::string{alerts}}};
+}
+
+auto Background::install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
+    return requested_config(preferences, alerts, application)
+        .transform([](Config requested) {
+            os_unfair_lock_lock(&installation);
+            const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&installation); }};
+            const auto active = configuration();
+            return active ? [active->domain isEqualToString:requested.domain] && active->alerts_path == requested.alerts_path : apply(std::move(requested));
+        })
+        .value_or(false);
+}
+
+auto Background::apply(Config requested) -> bool {
     const auto order_selector = @selector(orderWindow:relativeTo:);
     const auto order_method = class_getInstanceMethod(NSWindow.class, order_selector);
     const auto order =
@@ -336,14 +343,12 @@ auto Background::install(std::string_view preferences, std::string_view alerts, 
                 return named != Nil ? named : original(type);
             }),
         hook<NSApplication*, void, NSWindow*, NSWindow*>(NSApplication.class, @selector(_orderFrontModalWindow:relativeToWindow:), [](NSApplication*, auto, NSWindow* window, NSWindow*) {
-            if (!Background::license_progress) {
-                contain([window] { refuse_window(@"modal session", window); });
-            }
+            Background::license_progress ? void() : contain([window] { refuse_window(@"modal session", window); });
         }));
     return std::apply([](const auto&... held) { return ((held.method != nullptr) && ...); }, hooks) && [&] {
-        auto cfg = std::make_unique<Config>(Config{.domain = domain, .application = application, .suite = suite, .alerts_path = std::string{alerts}});
+        auto cfg = std::make_unique<Config>(std::move(requested));
         auto replacements = std::apply([](const auto&... held) { return std::array{held.prepare(static_cast<Method _Nonnull>(held.method))...}; }, hooks);
-        return std::ranges::all_of(replacements, &Replacement::ready) && [&] {
+        return std::ranges::all_of(replacements, [](const Replacement& held) { return held.implementation != nullptr; }) && [&] {
             std::ranges::for_each(replacements, &Replacement::install);
             config.store(cfg.release(), std::memory_order_release);
             return true;

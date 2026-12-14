@@ -4,6 +4,7 @@ using System.Text;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -278,4 +279,70 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
             IFieldReferenceOperation { Field: { IsReadOnly: true, RefKind: RefKind.None } field, Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } => field,
             _ => null,
         };
+}
+
+public sealed class DroppedOutcomeRule() : RuleSource(Descriptors.s_droppedOutcome) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ImmutableArray<IMethodSymbol> formats = [.. types.Present("System.ISpanFormattable", "System.IUtf8SpanFormattable").SelectMany(static face => Members(face, "TryFormat"))];
+        return [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
+            call is { TargetMethod: { ReturnType.SpecialType: SpecialType.System_Boolean } method }
+            && Consumer(call) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
+            && !method.Name.StartsWith("Try", StringComparison.Ordinal)
+            && (from argument in call.Arguments
+                where argument.Parameter is { RefKind: RefKind.Out, Type: var type } && (type.IsValueType || type.NullableAnnotation is NullableAnnotation.None)
+                let written = argument.Value is IDeclarationExpressionOperation declared ? declared.Expression : argument.Value
+                where Variable(written) is { } held && References(call, held).Any(read => read.Syntax.SpanStart >= call.Syntax.Span.End && !Written(read))
+                select written).FirstOrDefault() is { } result
+                ? [Diagnostic.Create(Descriptors.s_droppedOutcome, call.Syntax.GetLocation(), Label(method), Variable(result)!.Name)]
+                : [])];
+    }
+}
+
+public sealed class MissingAccessorTargetRule() : RuleSource(Descriptors.s_missingAccessorTarget) {
+    private enum Bound { Constructor = 0, Method = 1, StaticMethod = 2, Field = 3, StaticField = 4 }
+
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? accessor = types.GetOrCreateTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute");
+        INamedTypeSymbol? stated = types.GetOrCreateTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
+        Lazy<Compilation> whole = new(() => CSharpCompilation.Create(compilation.AssemblyName, references: compilation.References, options: new(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All)));
+        bool Whole(INamedTypeSymbol type) => Marked(type.ContainingAssembly, whole.Value.GetTypeByMetadataName("System.Runtime.CompilerServices.ReferenceAssemblyAttribute")) is null;
+        INamedTypeSymbol? Spelled(string name)
+            => name.Split([','], 2) is [var type, var assembly] && !type.Contains('[')
+                && AssemblyIdentity.TryParseDisplayName(assembly.Trim(), out AssemblyIdentity? identity)
+                && whole.Value.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(held => string.Equals(held.Identity.Name, identity.Name, StringComparison.OrdinalIgnoreCase)) is { } owner
+                    ? owner.GetTypeByMetadataName(type.Trim())
+                    : null;
+        INamedTypeSymbol? Target(ITypeSymbol type, ImmutableArray<AttributeData> marks)
+            => marks.FirstOrDefault(mark => stated is not null && Same(mark.AttributeClass, stated)) is { } mark
+                ? mark.ConstructorArguments is [{ Value: string name }] ? Spelled(name) : null
+                : type is INamedTypeSymbol { TypeKind: not TypeKind.Error } named && !Sourced(named) && named.OriginalDefinition.GetDocumentationCommentId() is { } id
+                    ? DocumentationCommentId.GetFirstSymbolForDeclarationId(id, whole.Value) as INamedTypeSymbol
+                    : null;
+        static bool Declares(INamedTypeSymbol type, Bound kind, string name, int count)
+            => kind switch {
+                Bound.Constructor => type.InstanceConstructors.Any(made => made.Parameters.Length == count),
+                Bound.Method or Bound.StaticMethod => Members(type, name).Any(method => method.IsStatic == (kind is Bound.StaticMethod) && method.Parameters.Length == count - 1),
+                _ => type.GetMembers(name).Any(member => member is IFieldSymbol or IEventSymbol && member.IsStatic == (kind is Bound.StaticField)),
+            };
+        return accessor is null ? [] : [new SymbolRule([SymbolKind.Method], (symbol, _) =>
+            symbol is IMethodSymbol { IsExtern: true } method && Marked(method, accessor) is { ConstructorArguments: [{ Value: int kind }], NamedArguments: var settings }
+            && ((Bound)kind is Bound.Constructor ? Target(method.ReturnType, method.GetReturnTypeAttributes())
+                : method.Parameters is [var target, ..] ? Target(target.Type, target.GetAttributes()) : null) is { } type
+            && Whole(type)
+            && (settings.FirstOrDefault(static setting => setting.Key is "Name").Value.Value as string ?? method.Name) is var name
+            && !Declares(type, (Bound)kind, name, method.Parameters.Length)
+                ? [Diagnostic.Create(
+                    Descriptors.s_missingAccessorTarget, method.Locations[0], method.Name,
+                    (Bound)kind switch {
+                        Bound.Constructor => "constructor",
+                        Bound.Method => "instance method",
+                        Bound.StaticMethod => "static method",
+                        Bound.Field => "instance field",
+                        _ => "static field",
+                    },
+                    (Bound)kind is Bound.Constructor ? type.Name : name, type.ToDisplayString(s_shown), $"{type.ContainingAssembly.Identity.Name} {type.ContainingAssembly.Identity.Version}")]
+                : [])];
+    }
 }

@@ -1,16 +1,45 @@
+internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 internal import Interface
 public import SwiftUI
 internal import simd
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum WarpFunction: String, EffectFunction {
+    case heatHaze = "heat_haze"
+    case lens = "lens_warp"
+    case projection = "projection_warp"
+    case edgeCurl = "edge_curl"
+    case push = "liquify_push"
+    case pinch = "liquify_pinch"
+    case twirl = "liquify_twirl"
+    case wave = "wave_warp"
+    case mesh = "mesh_warp"
+    case ripple
+    case displacement
+    case emboss
+    case pixelSort = "pixel_sort"
+
+    var usage: Shader.UsageType {
+        switch self {
+        case .heatHaze, .lens, .projection, .edgeCurl, .push, .pinch, .twirl, .wave, .mesh: .distortionEffect
+        case .ripple, .displacement, .emboss, .pixelSort: .layerEffect
+        }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
+public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     public struct RippleWave: Hashable, Sendable {
         fileprivate let origin: SIMD2<Float>
         fileprivate let start: Double
-        fileprivate let shape: SIMD4<Float>
+        fileprivate let amplitude: Float
+        fileprivate let frequency: Float
+        fileprivate let speed: Float
+        fileprivate let decay: Float
         fileprivate let damping: Double
         fileprivate let crest: Float?
         let lifetime: Range<Double>?
@@ -21,24 +50,25 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         ) {
             self.origin = SIMD2(Float(origin.x), Float(origin.y))
             start = startTime
-            shape = SIMD4(SIMD4<Double>(amplitude, max(0.001, frequency), max(1, speed), max(0, decay)))
+            self.amplitude = Float(amplitude)
+            self.frequency = Float(max(0.001, frequency))
+            self.speed = Float(max(1, speed))
+            self.decay = Float(max(0, decay))
             self.damping = damping
             self.crest = crest.map { min(1, max(0, Float($0))) }
-            let end = startTime + log(Double(abs(shape.x)) / minimumDisplacement) / damping
+            let end = startTime + log(Double(abs(self.amplitude)) / minimumDisplacement) / damping
             lifetime =
-                startTime.isFinite && end.isFinite && end > startTime && damping > 0 && self.origin.x.isFinite && self.origin.y.isFinite && shape.y.isFinite && shape.z.isFinite && shape.w.isFinite
-                ? startTime..<end : nil
+                startTime.isFinite && end.isFinite && end > startTime && damping > 0 && self.origin.x.isFinite && self.origin.y.isFinite && self.frequency.isFinite && self.speed.isFinite
+                    && self.decay.isFinite ? startTime..<end : nil
         }
     }
 
-    static let rippleCapacity = MemoryLayout.size(ofValue: RippleUniforms().waves) / MemoryLayout<EffectsLayout::RippleWave>.stride
-
-    public enum SortAxis: UInt32, CaseIterable, Sendable {
+    public enum SortAxis: CaseIterable, Sendable {
         case horizontal
         case vertical
     }
 
-    public enum BrushMode: UInt32, CaseIterable, Sendable {
+    public enum BrushMode: CaseIterable, Sendable {
         case push
         case pinch
         case twirl
@@ -68,91 +98,94 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
     internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
         switch self {
         case .ripple(let waves): waves.compactMap(\.lifetime)
-        default: nil
+        case .heatVibration, .waveEquation, .parametricDisplacement, .lensWarp, .projectionReproject, .curvedEdgeScroll, .embossRelief, .pixelSort, .liquify, .meshDeform: nil
         }
     }
 
-    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let scale = budget.sampleScale
-        let extent = SIMD2<Double>(size.width, size.height)
-        let pointer = context.interaction
-        return switch self {
+    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        let scale = Float(budget.sampleScale)
+        let extent = SIMD2(Float(size.width), Float(size.height))
+        switch self {
         case .ripple(let waves):
-            EffectShaderID.multiWaveRipple.pass(uniforms: RippleUniforms(waves, scale: Float(scale), time: context.time), reach: { parameters in SIMD2(repeating: Double(parameters.peakOffset)) })
+            let live = Self.active(waves, scale: scale, time: context.time)
+            return Self.drawn(.ripple, RippleRecord(live), reach: SIMD2(repeating: live.reduce(0) { total, wave in total + abs(wave.amplitude) }))
         case .heatVibration(let amplitude, let frequency, let speed, let seed):
-            EffectShaderID.heatVibrationWarp.pass(
-                SIMD4(max(0, amplitude) * scale, max(1, frequency), speed, 0), seed: seed, time: context.time, reach: { parameters in SIMD2(repeating: parameters.x) })
+            let record = HeatHazeRecord(amplitude: Float(max(0, amplitude)) * scale, frequency: Float(max(1, frequency)), rise: Float(context.time * speed), seed: seed)
+            return Self.drawn(.heatHaze, record, reach: SIMD2(repeating: record.amplitude))
         case .waveEquation(let frequency, let speed, let amplitude, let damping):
-            EffectShaderID.waveEquationWarp.pass(SIMD4(max(1, frequency), speed, amplitude * scale, max(0, damping)), time: context.time, reach: { parameters in SIMD2(repeating: parameters.z) })
-        case .parametricDisplacement(let strength): EffectShaderID.parametricDisplacement.pass(SIMD4(strength * scale, 0, 0, 0), reach: { parameters in SIMD2(repeating: max(1, abs(parameters.x))) })
+            let record = WaveWarpRecord(frequency: Float(max(1, frequency)), phase: Float(context.time * speed), amplitude: Float(amplitude) * scale, damping: Float(max(0, damping)))
+            return Self.drawn(.wave, record, reach: SIMD2(repeating: abs(record.amplitude)))
+        case .parametricDisplacement(let strength):
+            let record = DisplacementRecord(strength: Float(strength) * scale)
+            return Self.drawn(.displacement, record, reach: SIMD2(repeating: max(1, abs(record.strength))))
         case .lensWarp(let k1, let k2, let p1, let p2, let k3, let zoom):
-            {
-                let magnification = max(0.25, zoom)
-                let polynomial = abs(k1) + abs(k2) + abs(k3) + 3 * hypot(p1, p2)
-                let radial = 0.5 * hypot(extent.x, extent.y) * polynomial * magnification
-                return EffectShaderID.brownConradyLensWarp.pass(SIMD4(k1, k2, p1, p2), SIMD4(k3, magnification, 0, 0)) { _ in extent * (0.5 * abs(magnification - 1)) + radial }
-            }()
+            let record = LensWarpRecord(k1: Float(k1), k2: Float(k2), k3: Float(k3), p1: Float(p1), p2: Float(p2), zoom: Float(max(0.25, zoom)))
+            let polynomial = abs(record.k1) + abs(record.k2) + abs(record.k3) + 3 * hypot(record.p1, record.p2)
+            let radial = 0.5 * hypot(extent.x, extent.y) * polynomial * record.zoom
+            return Self.drawn(.lens, record, reach: extent * (0.5 * abs(record.zoom - 1)) + radial)
         case .projectionReproject(let tiltX, let tiltY, let zoom):
-            {
-                let magnification = max(0.25, zoom)
-                let tilt = 0.5 * (abs(tiltX) + abs(tiltY))
-                let closest = max(0.2, 1 - tilt)
-                let furthest = 1 + tilt
-                let reach = max(abs(1 / (closest * magnification) - 1), abs(1 / (furthest * magnification) - 1))
-                return EffectShaderID.projectionReproject.pass(SIMD4(tiltX, tiltY, magnification, 0)) { _ in extent * (0.5 * reach) }
-            }()
+            let record = ProjectionWarpRecord(tilt: SIMD2(Float(tiltX), Float(tiltY)), zoom: Float(max(0.25, zoom)))
+            let tilt = 0.5 * (abs(record.tilt.x) + abs(record.tilt.y))
+            let reach = max(abs(1 / (max(0.2, 1 - tilt) * record.zoom) - 1), abs(1 / ((1 + tilt) * record.zoom) - 1))
+            return Self.drawn(.projection, record, reach: extent * (0.5 * reach))
         case .curvedEdgeScroll(let edgeBand, let curlPixels):
-            EffectShaderID.curvedEdgeScrollWarp.pass(SIMD4(simd_clamp(edgeBand, 0.05, 0.5), curlPixels * scale, 0, 0), reach: { parameters in SIMD2(extent.x * 0.0075, 1) * parameters.y })
+            let record = EdgeCurlRecord(band: Float(min(max(edgeBand, 0.05), 0.5)), curl: Float(curlPixels) * scale)
+            return Self.drawn(.edgeCurl, record, reach: SIMD2(extent.x * 0.0075, 1) * abs(record.curl))
         case .embossRelief(let strength, let angle, let grayMix):
-            EffectShaderID.embossRelief.pass(SIMD4(strength, simd_clamp(grayMix, 0, 1), cos(angle.radians), sin(angle.radians)), reach: { _ in .one })
+            let record = EmbossRecord(facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)))
+            return Self.drawn(.emboss, record, reach: SIMD2(repeating: 1))
         case .pixelSort(let lowThreshold, let highThreshold, let spanLength, let axis):
-            EffectShaderID.pixelSortSpans.pass(
-                SIMD4(simd_clamp(lowThreshold, 0, 1), simd_clamp(max(lowThreshold, highThreshold), 0, 1), max(1, min(spanLength, 32) * scale), 0), mode: axis.rawValue,
-                reach: { parameters in axis == .horizontal ? SIMD2(parameters.z, 0) : SIMD2(0, parameters.z) })
-        case .liquify(let center, let radius, let strength, let mode): Self.liquify(center: center, radius: radius, strength: strength * scale, mode: mode, pointer: pointer)
+            let direction: SIMD2<Float> = axis == .horizontal ? SIMD2(1, 0) : SIMD2(0, 1)
+            let record = PixelSortRecord(
+                axis: direction, low: Float(min(max(lowThreshold, 0), 1)), high: Float(min(max(lowThreshold, highThreshold, 0), 1)), pitch: max(1, Float(min(spanLength, 32)) * scale))
+            return Self.drawn(.pixelSort, record, reach: direction * record.pitch)
+        case .liquify(let center, let radius, let strength, let mode): return Self.liquify(center: center, radius: radius, strength: strength, mode: mode, scale: scale, pointer: context.interaction)
         case .meshDeform(let offset, let bulge, let twist):
-            EffectShaderID.meshDeformWarp.pass(
-                SIMD4(offset.width, offset.height, bulge * scale, twist.radians * scale),
-                reach: { (mesh: SIMD4<Double>) -> SIMD2<Double> in
-                    let offset = simd_abs(mesh)
-                    let rotation: Double = 2.0.squareRoot() * sin(min(offset.w, .pi) * 0.5)
-                    let expansion = offset.z * 0.5 + rotation * (1 + offset.z)
-                    let reach: SIMD2<Double> = offset.lowHalf + expansion
-                    return extent * reach
-                })
+            let record = MeshWarpRecord(offset: SIMD2(Float(offset.width), Float(offset.height)), bulge: Float(bulge) * scale, twist: Float(twist.radians) * scale)
+            let turned = Float(2).squareRoot() * sin(min(abs(record.twist), .pi) * 0.5)
+            let expansion = abs(record.bulge) * 0.5 + turned * (1 + abs(record.bulge))
+            return Self.drawn(.mesh, record, reach: extent * (SIMD2(abs(record.offset.x), abs(record.offset.y)) + expansion))
         }
     }
 
-    private static func liquify(center: UnitPoint, radius: CGFloat, strength: Double, mode: BrushMode, pointer: SurfaceInteraction) -> InlinePass {
+    private static func drawn(_ function: WarpFunction, _ record: some BitwiseCopyable, reach: SIMD2<Float>) -> EffectDraw {
+        EffectDraw(function, record, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
+    }
+
+    private static func liquify(center: UnitPoint, radius: CGFloat, strength: CGFloat, mode: BrushMode, scale: Float, pointer: SurfaceInteraction) -> EffectDraw {
         let location = pointer.isActive ? pointer.normalizedLocation : CGPoint(x: center.x, y: center.y)
-        let motion = SIMD2<Float>(Float(pointer.velocity.dx * 0.03), Float(pointer.velocity.dy * 0.03))
-        let brush = SIMD4(Float(max(1, radius)), Float(strength), 0, 0)
-        let gain = Double(abs(brush.y))
-        let width = Double(brush.x)
-        let reach: SIMD2<Double> =
+        let velocity = SIMD2(Float(pointer.velocity.dx), Float(pointer.velocity.dy))
+        let record = LiquifyRecord(
+            center: SIMD2(Float(location.x), Float(location.y)), motion: velocity * 0.03, radius: Float(max(1, radius)), strength: Float(strength) * scale)
+        let gain = abs(record.strength)
+        let (function, reach): (WarpFunction, SIMD2<Float>) =
             switch mode {
-            case .push: SIMD2<Double>(motion) * gain
-            case .pinch: SIMD2(repeating: 2 * width * gain / 27)
-            case .twirl: SIMD2(repeating: width * min(2, 4 * gain / 27))
+            case .push: (.push, simd_abs(record.motion) * gain)
+            case .pinch: (.pinch, SIMD2(repeating: 2 * record.radius * gain / 27))
+            case .twirl: (.twirl, SIMD2(repeating: record.radius * min(2, 4 * gain / 27)))
             }
-        let uniforms = EffectUniforms.make(params0: SIMD4(Float(location.x), Float(location.y), motion.x, motion.y), params1: brush, mode: mode.rawValue)
-        return EffectShaderID.interactiveLiquify.pass(EffectShaderID.interactiveLiquify.shader(uniforms), reach: reach)
+        return drawn(function, record, reach: reach)
+    }
+
+    private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
+        let live = waves.filter { $0.lifetime?.contains(time) == true }
+        return live.max(count: RippleRecord.capacity) { lhs, rhs in lhs.start < rhs.start }.map { wave in
+            let elapsed = time - wave.start
+            let attenuation = Float(exp(-elapsed * wave.damping))
+            let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)
+            return RippleWaveRecord(
+                origin: wave.origin, elapsed: Float(elapsed), crest: crest * attenuation, amplitude: wave.amplitude * scale * attenuation, frequency: wave.frequency, speed: wave.speed,
+                decay: wave.decay)
+        }
     }
 }
 
-extension RippleUniforms {
-    fileprivate init(_ waves: [WarpEffect.RippleWave], scale: Float, time: Double) {
-        self.init()
-        let live = waves.filter { $0.lifetime?.contains(time) == true }
-        let capacity = WarpEffect.rippleCapacity
-        let active = (live.count > capacity ? live.sorted { lhs, rhs in lhs.start > rhs.start } : live).prefix(capacity).map { wave in
-            let elapsed = time - wave.start
-            let attenuation = Float(exp(-elapsed * wave.damping))
-            let crest = wave.crest ?? min(1, abs(wave.shape.x) * scale / 32)
-            return EffectsLayout::RippleWave(
-                originTimeCrest: SIMD4(wave.origin.x, wave.origin.y, Float(elapsed), crest * attenuation), ampFreqSpeedDecay: wave.shape * SIMD4(scale * attenuation, 1, 1, 1))
-        }
-        count = UInt32(withUnsafeMutableBytes(of: &self.waves) { slots in unsafe slots.bindMemory(to: EffectsLayout::RippleWave.self).update(from: active).index })
-        peakOffset = active.reduce(0) { total, wave in total + abs(wave.ampFreqSpeedDecay.x) }
+extension RippleRecord {
+    fileprivate static let capacity = Int(shader_ripple_capacity)
+
+    fileprivate init(_ waves: [RippleWaveRecord]) {
+        let still = RippleWaveRecord()
+        let held: (Int) -> RippleWaveRecord = { index in index < waves.count ? waves[index] : still }
+        self.init(waves: (held(0), held(1), held(2), held(3), held(4), held(5), held(6), held(7)), count: UInt32(waves.count))
     }
 }

@@ -38,8 +38,4 @@
         <PackageReference Include="Microsoft.Extensions.Options" />
         <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     </ItemGroup>
-
-    <ItemGroup Label="Benchmark Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
-    </ItemGroup>
 </Project>

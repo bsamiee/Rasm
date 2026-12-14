@@ -77,8 +77,8 @@ static inline auto clamped(const metal::texture2d<T, metal::access::read> textur
     return texture.read(edge, at);
 }
 
-template <typename Texture>
-static inline auto bilinear(const Texture texture, const float2 point, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down, const float2 offset = float2(0.0F)) -> float4 {
+template <typename Texture, typename Map>
+static inline auto bilinear(const Texture texture, const float2 point, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down, const float2 offset, const Map map) -> float4 {
     const float2 column = folded(across, point.x, float(texture.get_width()), offset.x);
     const float2 row = folded(down, point.y, float(texture.get_height()), offset.y);
     const float2 left = metal::floor(float2(column.x, row.x) - 0.5F);
@@ -86,9 +86,14 @@ static inline auto bilinear(const Texture texture, const float2 point, const ras
     const auto tap = [&](const int2 step) __attribute__((always_inline)) {
         const float2 axis = metal::select(1.0F - share, share, bool2(step));
         const float weight = column.y * row.y * axis.y * axis.x;
-        return weight > 0.0F ? texel(texture, int2(left) + step, across, down) * weight : float4(0.0F);
+        return weight > 0.0F ? map(texel(texture, int2(left) + step, across, down)) * weight : float4(0.0F);
     };
     return float4(0.0F) + tap(int2(0, 0)) + tap(int2(1, 0)) + tap(int2(0, 1)) + tap(int2(1, 1));
+}
+
+template <typename Texture>
+static inline auto bilinear(const Texture texture, const float2 point, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down, const float2 offset = float2(0.0F)) -> float4 {
+    return bilinear(texture, point, across, down, offset, [](const float4 stored) { return stored; });
 }
 
 template <typename Texture>
@@ -131,10 +136,18 @@ static inline auto sampled(
         const float2 total = totals(totals, float2(0.0F), 1 - reach);
         return swept(swept, float4(0.0F), 1 - reach) / (total.x * total.y);
     };
-    return !metal::all(metal::isfinite(point))            ? float4(0.0F)
-           : sampling == rasm_metal_sampling_code_nearest ? texel(texture, int2(metal::floor(at)), across, down)
-           : sampling == rasm_metal_sampling_code_linear  ? bilinear(texture, at, across, down)
-                                                          : filtered();
+    const auto read = [&]() __attribute__((always_inline)) -> float4 {
+        switch (sampling) {
+        case rasm_metal_sampling_code_nearest:
+            return texel(texture, int2(metal::floor(at)), across, down);
+        case rasm_metal_sampling_code_linear:
+            return bilinear(texture, at, across, down);
+        case rasm_metal_sampling_code_cubic:
+        case rasm_metal_sampling_code_lanczos:
+            return filtered();
+        }
+    };
+    return metal::all(metal::isfinite(point)) ? read() : float4(0.0F);
 }
 
 template <typename Texture>

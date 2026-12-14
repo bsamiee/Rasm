@@ -1,17 +1,21 @@
 #include "bench/runner.hpp"
 
 #include <benchmark/benchmark_api.h>
+#include <glaze/json/write.hpp>
 
-#include <chrono>
+#include <array>
 #include <concepts>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <format>
 #include <functional>
+#include <map>
 #include <print>
+#include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include "bench/host.hpp"
 #include "bench/ledger.h"
@@ -41,9 +45,10 @@ auto report(std::string_view message) noexcept -> int {
         [](std::string_view) static noexcept { return EXIT_FAILURE; });
 }
 
-auto role_of(std::string_view library) -> Process {
-    benchmark::AddCustomContext("counting_environment", library.empty() ? "{}" : std::format(R"({{"{}":"{}"}})", RASM_BENCH_COUNTING_VARIABLE, library));
-    return {.counting = !library.empty() && rasm_bench_ledger_hooked(), .now = &std::chrono::steady_clock::now};
+auto counting_environment() -> std::string {
+    constexpr std::array variables{std::pair<std::string_view, std::string_view>{RASM_BENCH_COUNTING_VARIABLE, RASM_BENCH_COUNTING_VALUE}};
+    const auto held = variables | std::views::filter([](const auto& variable) static { return !variable.second.empty(); }) | std::ranges::to<std::map>();
+    return glz::write_json(held).value();
 }
 
 }
@@ -55,7 +60,8 @@ auto run(std::span<char*> arguments) noexcept -> int {
         [arguments] {
             auto count = static_cast<int>(arguments.size());
             benchmark::MaybeReenterWithoutASLR(count, arguments.data());
-            Measurement::process = role_of(RASM_BENCH_COUNTING_VALUE);
+            benchmark::AddCustomContext("counting_environment", counting_environment());
+            benchmark::AddCustomContext("counting", rasm_bench_ledger_hooked() ? "true" : "false");
             prepare_host();
             describe_measurement();
             benchmark::AddCustomContext("compiler", __VERSION__);

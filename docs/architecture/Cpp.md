@@ -68,18 +68,18 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 
 Each package presents one form, headers or a named module, decided by its readers and the compilers building them:
 - Packages an MSL, Swift, C#, C, or Objective-C++ reader touches stay headers, as those readers parse headers and Clang module maps
-- Packages built in the `xcode` or `unreal` family stay headers, as CMake scans no Apple clang or engine-built source for modules
-- Packages C++ alone reads, built and consumed in the `llvm` family alone, are named modules with interface units in a `CXX_MODULES` file set
+- Packages built in the `unreal` family stay headers, as CMake scans no engine-built source for modules
+- Packages C++ alone reads, built and consumed outside the `unreal` family, are named modules with interface units in a `CXX_MODULES` file set
 - One header-reading consumer keeps a package on headers, and a package turning into a module rebuilds every consumer in the same change
 - Partitions take one concept each, `<concept>.cppm` exporting it, and out-of-line definitions sit in `<concept>.cpp` as implementation units
 - Module units import `std` and other named modules, and include headers in the global module fragment alone
 
-| [INDEX] | [SMELL]                                                      | [REBUILD]                                             |
-| :-----: | :----------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Package exposing a module and headers for one surface        | One form, chosen by its readers                       |
-|  [02]   | Named module an Objective-C++ or `xcode`-family unit imports | Headers                                               |
-|  [03]   | Partition holding unrelated concepts                         | Partition per concept, primary interface listing them |
-|  [04]   | Standard header included in a module unit                    | `import std;`                                         |
+| [INDEX] | [SMELL]                                                       | [REBUILD]                                             |
+| :-----: | :------------------------------------------------------------ | :---------------------------------------------------- |
+|  [01]   | Package exposing a module and headers for one surface         | One form, chosen by its readers                       |
+|  [02]   | Named module an Objective-C++ or `unreal`-family unit imports | Headers                                               |
+|  [03]   | Partition holding unrelated concepts                          | Partition per concept, primary interface listing them |
+|  [04]   | Standard header included in a module unit                     | `import std;`                                         |
 
 ## [05]-[FILES]
 

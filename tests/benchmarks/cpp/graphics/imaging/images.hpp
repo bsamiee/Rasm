@@ -182,13 +182,13 @@ constexpr auto default_noise(rasm_metal_noise_basis_code basis = rasm_metal_nois
         .evolution = 0.35F,
         .octaves = {.detail = 4.0F, .roughness = 0.5F, .lacunarity = 2.0F},
         .distortion = 0.15F,
-        .first = 0.5F,
-        .second = 2.0F,
-        .third = 0.25F,
-        .basis = basis,
         .dimensions = 2,
-        .variant = 0U,
-        .profile = rasm_metal_wave_profile_code_sine,
+        .basis = basis,
+        .perlin = {.fractal = rasm_metal_fractal_code_fbm, .offset = 0.5F, .gain = 2.0F},
+        .voronoi = {.feature = rasm_metal_voronoi_feature_code_f1, .exponent = 0.5F, .randomness = 1.0F, .smoothness = 0.25F},
+        .gabor = {.frequency = 0.5F, .anisotropy = 0.5F, .orientation = 0.25F},
+        .magic = {.depth = 2U},
+        .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0.5F, .detail_scale = 2.0F},
     };
 }
 
@@ -261,7 +261,7 @@ auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<B
                 .mode = workload.mode,
                 .include_counter_sample = workload.include_counter_sample,
             };
-            return Gpu_case::open_graph(ctx->harness, workload.frames, workload.output, ctx->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
+            return Gpu_case::open(ctx->harness, workload.frames, workload.output, ctx->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
         });
     });
     verify_oracle(state, measured.has_value(), measured.error_or(""));

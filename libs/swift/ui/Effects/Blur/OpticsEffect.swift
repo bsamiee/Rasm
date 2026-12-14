@@ -1,12 +1,27 @@
 public import CoreGraphics
+internal import EffectsLayout
 internal import Interface
+internal import ShadingLayout
 public import SwiftUI
-internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum OpticsFunction: String, EffectFunction {
+    case bokeh = "bokeh_blur"
+    case motion = "motion_blur"
+    case kuwahara
+    case sharpen
+    case denoise
+    case diffraction
+    case fringe = "chromatic_fringe"
+
+    var usage: Shader.UsageType { .layerEffect }
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum OpticsEffect: InlineSurfaceEffect {
-    public enum ChromaticMode: UInt32, CaseIterable, Sendable {
+public enum OpticsEffect: DrawnEffect {
+    public enum ChromaticMode: CaseIterable, Sendable {
         case radial
         case directional
     }
@@ -29,47 +44,51 @@ public enum OpticsEffect: InlineSurfaceEffect {
     public var drivers: EffectDriver {
         switch self {
         case .velocityMotionBlur(.drag, _): .drag
-        default: []
+        case .velocityMotionBlur(.authored, _), .bokehDoF, .anisotropicKuwahara, .adaptiveSharpen, .nonLocalMeansDenoise, .diffractionPSF, .chromaticFringe: []
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let scale = budget.sampleScale
-        return switch self {
+    public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        let scale = Float(budget.sampleScale)
+        switch self {
         case .bokehDoF(let circleOfConfusion, let blades, let rotation, let roundness, let obstruction, let squeeze, let fringe, let highlightBoost):
-            EffectShaderID.opticalBokehDoF.pass(
-                SIMD4(max(0, circleOfConfusion) * scale, simd_clamp(fringe, -0.5, 0.5), max(0, highlightBoost), 0),
-                SIMD4(Double(min(max(blades, 3), 12)), rotation.radians, simd_clamp(roundness, 0, 1), simd_clamp(obstruction, 0, 0.85)),
-                SIMD4(simd_clamp(squeeze, 0.5, 2), Double(budget.maxBlurTaps + 5), 0, 0)
-            ) { parameters in SIMD2(repeating: parameters.x) }
-        case .velocityMotionBlur(let source, let shutter): Self.velocityPass(source, shutter: shutter, context: context, scale: scale)
+            let iris = IrisParameters(
+                blades: Int32(min(max(blades, 3), 12)), rotation: Float(rotation.radians), roundness: Float(min(max(roundness, 0), 1)), obstruction: Float(min(max(obstruction, 0), 0.85)),
+                squeeze: Float(min(max(squeeze, 0.5), 2)), circumradius: 1)
+            let record = BokehBlurRecord(
+                iris: iris, radius: Float(max(0, circleOfConfusion)) * scale, fringe: Float(min(max(fringe, -0.5), 0.5)), highlights: Float(max(0, highlightBoost)), taps: Float(budget.maxBlurTaps + 5)
+            )
+            return EffectDraw(OpticsFunction.bokeh, record, reach: Self.square(record.radius))
+        case .velocityMotionBlur(let source, let shutter):
+            let velocity =
+                switch source {
+                case .authored(let velocity): velocity
+                case .drag: context.interaction.velocity
+                }
+            let record = MotionBlurRecord(velocity: SIMD2(Float(velocity.dx), Float(velocity.dy)) * scale, shutter: Float(min(max(shutter, 0), 2)))
+            let travel = record.velocity * (record.shutter * 0.5)
+            return EffectDraw(OpticsFunction.motion, record, reach: CGSize(width: CGFloat(abs(travel.x)), height: CGFloat(abs(travel.y))))
         case .anisotropicKuwahara(let radius, let sharpness):
-            EffectShaderID.anisotropicKuwahara.pass(SIMD4(simd_clamp(radius, 0, 12) * scale, simd_clamp(sharpness, 1, 16), 0, 0)) { parameters in
-                SIMD2(repeating: parameters.x >= 0.75 ? max(parameters.x, 1.5) : 0)
-            }
+            let record = KuwaharaRecord(radius: Float(min(max(radius, 0), 12)) * scale, sharpness: Float(min(max(sharpness, 1), 16)))
+            return EffectDraw(OpticsFunction.kuwahara, record, reach: Self.square(record.radius >= 0.75 ? max(record.radius, 1.5) : 0))
         case .adaptiveSharpen(let strength, let radius):
-            EffectShaderID.adaptiveSharpen.pass(SIMD4(simd_clamp(strength, 0, 2) * scale, simd_clamp(radius, 0.5, 3), 0, 0)) { parameters in SIMD2(repeating: parameters.y) }
+            let record = SharpenRecord(gain: Float(min(max(strength, 0), 2)) * scale, radius: Float(min(max(radius, 0.5), 3)))
+            return EffectDraw(OpticsFunction.sharpen, record, reach: Self.square(record.radius))
         case .nonLocalMeansDenoise(let sigma, let stepPixels):
-            EffectShaderID.nonLocalMeansDenoise.pass(SIMD4(max(0.02, sigma), simd_clamp(stepPixels, 0.5, 3), 0, 0)) { parameters in SIMD2(repeating: parameters.y) }
+            let record = DenoiseRecord(sigma: Float(max(0.02, sigma)), step: Float(min(max(stepPixels, 0.5), 3)))
+            return EffectDraw(OpticsFunction.denoise, record, reach: Self.square(record.step))
         case .diffractionPSF(let radius, let blades, let threshold, let intensity, let rotation):
-            EffectShaderID.diffractionPSF.pass(SIMD4(max(0, radius) * scale, Double(min(max(blades, 4), 8)), simd_clamp(threshold, 0.1, 1.5), max(0, intensity)), SIMD4(rotation.radians, 0, 0, 0)) {
-                parameters in SIMD2(repeating: parameters.x)
-            }
+            let record = DiffractionRecord(
+                radius: Float(max(0, radius)) * scale, blades: Float(min(max(blades, 4), 8)), threshold: Float(min(max(threshold, 0.1), 1.5)), intensity: Float(max(0, intensity)),
+                rotation: Float(rotation.radians))
+            return EffectDraw(OpticsFunction.diffraction, record, reach: Self.square(record.radius))
         case .chromaticFringe(let separation, let angle, let mode):
-            EffectShaderID.chromaticFringe.pass(SIMD4(separation * scale, angle.radians, 0, 0), mode: mode.rawValue) { parameters in
-                parameters.x * (mode == .radial ? .one : SIMD2(cos(parameters.y), sin(parameters.y)))
-            }
+            let axis = SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians)))
+            let record = ChromaticFringeRecord(axis: axis, separation: Float(separation) * scale, radial: mode == .radial ? 1 : 0)
+            let reach = abs(record.separation) * (mode == .radial ? SIMD2(repeating: 1) : SIMD2(abs(axis.x), abs(axis.y)))
+            return EffectDraw(OpticsFunction.fringe, record, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
         }
     }
 
-    private static func velocityPass(_ source: Velocity, shutter: Double, context: EffectContext, scale: Double) -> InlinePass {
-        let velocity =
-            switch source {
-            case .authored(let velocity): velocity
-            case .drag: context.interaction.velocity
-            }
-        return EffectShaderID.velocityMotionBlur.pass(SIMD4(velocity.dx * scale, velocity.dy * scale, simd_clamp(shutter, 0, 2), 0)) { parameters in
-            SIMD2(parameters.x, parameters.y) * (parameters.z * 0.5)
-        }
-    }
+    private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }
 }

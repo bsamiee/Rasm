@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino.FileIO;
 

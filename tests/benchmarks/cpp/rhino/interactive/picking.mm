@@ -1,6 +1,4 @@
-#include <RhinoSdkDisplayPipeline_GDI.h>
 #include <benchmark/state.h>
-#include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
 #include <array>
@@ -21,47 +19,7 @@
 
 namespace rasm::bench::interactive {
 
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::size_t pointer_count = 256U;
-
-constexpr std::array<std::pair<ON::view_projection, std::array<double, 6>>, 2> frustums{
-    std::pair{ON::perspective_view, std::array{-1.6, 1.6, -0.9, 0.9, 1.0, 400.0}},
-    std::pair{ON::parallel_view, std::array{-80.0, 80.0, -45.0, 45.0, 1.0, 400.0}},
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto screen_of(CRhinoViewport& viewport, Projection projection) -> std::optional<ON_Xform> {
-    const auto& [kind, frustum] = frustums[std::to_underlying(projection)];
-    const auto [left, right, bottom, top, near, far] = frustum;
-    ON_Viewport projected;
-    ON_Xform world_to_screen;
-    const bool configured = projected.SetProjection(kind) && projected.SetCameraLocation(ON_3dPoint{45.0, -55.0, 38.0}) && projected.SetCameraDirection(ON_3dVector{-45.0, 55.0, -38.0})
-                            && projected.SetCameraUp(ON_3dVector::ZAxis) && projected.SetFrustum(left, right, bottom, top, near, far) && projected.SetScreenPort(0, 1920, 1080, 0, 0, 1)
-                            && viewport.SetVP(projected, FALSE, FALSE) && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, world_to_screen);
-    return configured ? std::optional{world_to_screen} : std::nullopt;
-}
-
-auto with_frame(benchmark::State& state, std::uint32_t serial, Projection projection, auto work) -> void {
-    auto* const view = CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(serial, nullptr, false));
-    verify_oracle(state, view != nullptr, "Rhino could not create a hidden view for the display pipeline");
-    std::ranges::for_each(view != nullptr ? std::optional{view} : std::nullopt, [&](auto* window) {
-        auto& viewport = window->ActiveViewport();
-        const auto screen = screen_of(viewport, projection);
-        CRhinoDisplayPipeline_GDI pipeline{*window, viewport};
-        pipeline.SetFrameSize(1920, 1080);
-        const bool opened = screen && pipeline.OpenPipeline();
-        const auto close = boost::scope::make_scope_exit([&] { pipeline.ClosePipeline(); }, opened);
-        const bool ready = opened && pipeline.GetRhinoVP() != nullptr && pipeline.DisplayAttrs() != nullptr;
-        verify_oracle(state, ready, "the offscreen viewport lacks a projected display pipeline");
-        std::ranges::for_each(ready ? screen : std::nullopt, [&](const ON_Xform& transform) { work(pipeline, viewport, transform); });
-    });
-}
-
-}
 
 [[gnu::aligned(128)]] auto draw(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
@@ -83,7 +41,7 @@ auto with_frame(benchmark::State& state, std::uint32_t serial, Projection projec
     const auto [projection, kind] = query;
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto fixture = display_list_of(count, list_components, lcg, [](auto index, auto, auto) { return std::vector{constant(static_cast<double>(index % 80U) - 40.0)}; }, marker_of);
+    const auto fixture = display_list_of(count, list_components, lcg, spread, marker_of);
     with_document(state, [&](CRhinoDoc& document, auto serial) {
         with_list(state, fixture, [&](auto* session, auto list) {
             const rasm_rhino_host spec{.data = {.phantom = serial}, .kind = rasm_rhino_host_kind_phantom, .reserved = 0U};
@@ -95,8 +53,7 @@ auto with_frame(benchmark::State& state, std::uint32_t serial, Projection projec
             const auto select = [&](CRhinoViewport& viewport, const ON_Xform& transform) {
                 std::vector<CRhinoPickContext> contexts(pointer_count);
                 const bool configured = std::ranges::all_of(contexts, [&](CRhinoPickContext& context) {
-                    const auto& part = fixture.parts[lcg.next_index(count)];
-                    const auto at = transform * ON_3dPoint{fixture.operations[part.origin.x.program.first].constant, part.origin.y.constant, part.origin.z.constant};
+                    const auto at = transform * fixture.spread_at(static_cast<std::uint32_t>(lcg.next_index(count)));
                     const ON_4iRect box{
                         static_cast<int>(at.x - pickbox_radius), static_cast<int>(at.y - pickbox_radius), static_cast<int>(at.x + pickbox_radius), static_cast<int>(at.y + pickbox_radius)};
                     context.m_view = viewport.ParentView();

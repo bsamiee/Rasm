@@ -37,23 +37,22 @@ internal sealed partial class TargetFile {
     // --- [ITEMS]
 
     public static readonly TargetFile Png = new("png", FileExtension.Create(".png"), [OutputDepth.UInt8], Encoded(static (_, source, target, _) =>
-        source.Formed(target.ColorDepth).Map(formed => (ImageFile)new ImageFile.Raster(formed.Frame, formed.Encoding, target.Alpha, new RasterCodec.Png(Wide: false)))));
+        source.Formed(target.ColorDepth).Map(formed => (ImageFile)new ImageFile.Raster(formed, target.Alpha, new RasterCodec.Png(Wide: false)))));
     public static readonly TargetFile Tiff = new("tiff", FileExtension.Create(".tif"), [OutputDepth.UInt8, OutputDepth.Float16, OutputDepth.Float32], Encoded(static (_, source, target, _) =>
-        source.Formed(target.ColorDepth).Map(formed => (ImageFile)new ImageFile.Tiff(formed.Frame, target.ColorDepth, formed.Encoding, target.Alpha))));
+        source.Formed(target.ColorDepth).Map(formed => (ImageFile)new ImageFile.Tiff(formed, target.ColorDepth, target.Alpha))));
     public static readonly TargetFile Exr = new("exr", FileExtension.Create(".exr"), [OutputDepth.Float16, OutputDepth.Float32], Encoded(static (doc, source, target, _) =>
         target.Reader.Match(
                 Some: reader => Passes(doc, source, target, reader),
                 None: () => source.Linear.Map(beauty => Seq(new ExrLayer<PixelFrame>(None, beauty, target.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))))
-            .Map(layers => (ImageFile)new ImageFile.Exr(
-                layers, target.ColorDepth, target.Codec, Some(ChainScene.Working.Gamut), Multipart: target.Reader.IsSome))));
+            .Map(layers => (ImageFile)new ImageFile.Exr(layers, target.ColorDepth, target.Codec, Multipart: target.Reader.IsSome))));
     public static readonly TargetFile Dng = new("dng", FileExtension.Create(".dng"), [OutputDepth.Float32], Encoded(static (_, source, _, metadata) =>
         source.Linear.Map(frame => (ImageFile)new ImageFile.Dng(
-            frame, ChainScene.Working.Gamut, metadata.Software, None, source.Scene.FocalLength, source.Scene.Camera.Bind(static camera => camera.Focus).Map(static focus => (float)focus.FNumber)))));
+            frame, metadata.Software, None, source.Scene.FocalLength, source.Scene.Camera.Bind(static camera => camera.Focus).Map(static focus => (float)focus.FNumber)))));
     public static readonly TargetFile Layered = new("layered", FileExtension.Create(".tif"), [OutputDepth.UInt8, OutputDepth.Float32], Encoded(static (doc, source, target, _) => Document(doc, source, target)));
     public static readonly TargetFile Jpeg = new("jpeg", FileExtension.Create(".jpg"), [OutputDepth.UInt8], Encoded(static (_, source, target, _) =>
         from formed in source.Formed(OutputDepth.UInt8)
         from codec in IO.lift(RasterCodec.Jpeg.Validated(target.Quality, JpegColor.Ratio420))
-        select (ImageFile)new ImageFile.Raster(formed.Frame, formed.Encoding, Alpha: false, codec)));
+        select (ImageFile)new ImageFile.Raster(formed, Alpha: false, codec)));
     public static readonly TargetFile Bmp = new("bmp", FileExtension.Create(".bmp"), [OutputDepth.UInt8], Windowed);
     public static readonly TargetFile Targa = new("targa", FileExtension.Create(".tga"), [OutputDepth.UInt8], Windowed);
 
@@ -102,10 +101,9 @@ internal sealed partial class TargetFile {
         => from beauty in source.Formed(target.ColorDepth)
            from channels in source.Channels(target.Position)
            from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
-               .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
+               .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Content.Encoding)).As()
            from document in ImageFile.Document.From(
-               target.ColorDepth, beauty.Encoding, new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes),
-               static (pass, size) => PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), size))
+               target.ColorDepth, new DocumentLayer.Raster("RGBA", beauty, BlendingMode.Normal, 1f, Visible: true).Cons(planes), PassEncoder.Rendered)
            select (ImageFile)document;
 
     private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding)
@@ -115,8 +113,8 @@ internal sealed partial class TargetFile {
               let plane = channel.Plane(frame)
               from mattes in Named(identities).TraverseM(named =>
                   from matte in IO.lift(ImageFile.Matte(plane, named.Colors))
-                  from painted in source.Rendered(encoding.IsSome ? matte : new PixelPass.Point(matte, ChainScene.Working.To(ChainScene.Display.Encoding)))
-                  select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted, BlendingMode.Normal, 1f, Visible: true)).As()
+                  from painted in source.Rendered(encoding.Fold(matte, static (light, stated) => new PixelPass.Point(light, ChainScene.Working.To(stated))))
+                  select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted.As(painted.Content.Encoded(encoding)), BlendingMode.Normal, 1f, Visible: true)).As()
               select (DocumentLayer)new DocumentLayer.Folder(channel.PartName, None, 1f, Visible: true, Open: false, mattes);
 
     private static Seq<(string Name, Map<ushort, Vector3> Colors)> Named(Seq<IdentitySource> identities)

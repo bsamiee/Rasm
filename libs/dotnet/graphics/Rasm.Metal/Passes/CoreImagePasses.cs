@@ -10,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -18,10 +19,14 @@ namespace Rasm.Metal.Passes;
 internal static class CoreImagePasses {
     private const int ClusterPasses = 20;
 
-    private static readonly Fin<int> s_clusters =
-        from count in Optional(new CIKMeans().Attributes[CIFilterInputKey.Count] as NSDictionary).ToFin(Fault.Of(MetalReason.Missing, CIFilterInputKey.Count))
-        from most in Optional(count[CIFilterAttributes.Max] as NSNumber).ToFin(Fault.Of(MetalReason.Missing, CIFilterAttributes.Max))
-        select most.Int32Value;
+    private static readonly Fin<int> s_clusters = Clusters();
+
+    private static Fin<int> Clusters() {
+        using CIKMeans filter = new();
+        return from count in Optional(filter.Attributes[CIFilterInputKey.Count] as NSDictionary).ToFin(Fault.Of(MetalReason.Missing, CIFilterInputKey.Count))
+               from most in Optional(count[CIFilterAttributes.Max] as NSNumber).ToFin(Fault.Of(MetalReason.Missing, CIFilterAttributes.Max))
+               select most.Int32Value;
+    }
 
     // --- [PALETTES]
 
@@ -31,7 +36,7 @@ internal static class CoreImagePasses {
                 reduced: static (state, reduced) => Reduce(state.Scope, state.Input, state.Extent, reduced.Count),
                 mapped: static (state, mapped) => state.Scope.Image(mapped.Lights))
             from written in dither.Match(
-                Some: dispatch => scope.Dispatch(dispatch with { WorkUnits = dispatch.WorkUnits + ((long)entries.Width * (long)entries.Height) }, destination, [input, entries]),
+                Some: dispatch => scope.Dispatch(dispatch with { WorkUnits = dispatch.WorkUnits + (long)entries.Width * (long)entries.Height }, destination, [input, entries]),
                 None: () => Nearest(scope, input, entries, destination))
             select written).Bracket();
 
@@ -60,7 +65,7 @@ internal static class CoreImagePasses {
            from written in Render(scope, output, destination, flipped: false)
            select written;
 
-    internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
+    internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
         => IO.lift(s_clusters).Bind(most => count <= most ? Clustered(scope, colors, extent, seeds, count, means) : Iterated(scope, colors, extent, seeds, count, means));
 
     private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
@@ -73,15 +78,11 @@ internal static class CoreImagePasses {
            from clustered in Render(scope, output, means, flipped: false)
            select clustered;
 
-    private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
+    private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
         => from moments in IO.lift(PixelExtent.Validated(count, 2))
            from labels in scope.Scratch(extent)
-           from settled in toSeq(Range(0, ClusterPasses)).Fold(IO.pure(seeds), (prior, _) =>
-               from current in prior
-               from next in scope.Scratch(moments)
-               from labelled in scope.Dispatch("palette_labels", labels, [colors, current], count)
-               from gathered in scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next])
-               select (MPSImage)next)
+           from settled in toSeq(Range(0, ClusterPasses)).FoldM(seeds, (prior, _) => scope.Chain(moments, prior, (current, next) =>
+               scope.Dispatch("palette_labels", labels, [colors, current], count).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
            from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
            select copied;
 
@@ -91,15 +92,15 @@ internal static class CoreImagePasses {
         int side = field.Side;
         int rows = field.Extent.Height / side;
         return (from font in Fitted(field.Font, field.Elements, side)
-                from tiles in toSeq(field.Elements.Index()).TraverseM(held => Tile(held.Item, font, int.DivRem(held.Index, field.Columns) switch { var (row, column) => new Point(column, rows - 1 - row) }, side)).As()
-                from atlas in tiles.Fold(IO.pure(CIImage.ClearImage), static (prior, tile) => prior.Bind(atlas => use(() => tile.CreateByCompositingOverImage(atlas))))
+                from tiles in toSeq(field.Elements.Index()).MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
+                from atlas in tiles.FoldM(CIImage.ClearImage, static (atlas, tile) => use(() => tile.CreateByCompositingOverImage(atlas)))
                 from written in Render(scope, atlas, destination, flipped: true)
                 select written).Bracket();
     }
 
     private static IO<NSFont> Fitted(string font, Seq<string> elements, int side)
         => from nominal in IO.lift(Sized(font, side))
-           from sizes in elements.TraverseM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize())).As()
+           from sizes in elements.MapM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize()))
            let most = sizes.Fold((Width: 1d, Height: 1d), static (held, size) => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)))
            from fitted in IO.lift(Sized(font, side * double.Min(side / most.Width, side / most.Height)))
            select fitted;
@@ -111,21 +112,22 @@ internal static class CoreImagePasses {
            from generator in use(() => new CIAttributedTextImageGenerator { Text = text, ScaleFactor = 1f, Padding = 0f })
            from image in Output(generator, element)
            from placed in use(() => image.ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
-               (NFloat)(((double)cell.X * side) + double.Round((side - image.Extent.Width) / 2d, MidpointRounding.ToEven) - image.Extent.X), (NFloat)(((double)cell.Y * side) - image.Extent.Y))))
+               (NFloat)((double)cell.X * side + double.Round((side - image.Extent.Width) / 2d, MidpointRounding.ToEven) - image.Extent.X), (NFloat)((double)cell.Y * side - image.Extent.Y))))
            from tile in use(() => placed.ImageByCroppingToRect(new CGRect((double)cell.X * side, (double)cell.Y * side, side, side)))
            select tile;
 
     // --- [RENDERING]
 
-    private static readonly Fin<CGColorSpace> s_working =
-        Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(MetalReason.Missing, nameof(CGColorSpaceNames.ExtendedLinearSrgb)));
+    private static readonly HeldResource<CGColorSpace> s_working = new(static () =>
+        Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(MetalReason.Missing, nameof(CGColorSpaceNames.ExtendedLinearSrgb))));
 
-    private static readonly Fin<NSDictionary<NSString, NSObject>> s_tags =
-        s_working.Map(static space => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
-            .Map(static tags => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count));
+    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => s_working.Value.Map(static space => {
+        using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
+        return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
+    }));
 
     internal static Fin<CIContext> Context(IMTLCommandQueue queue)
-        => s_working.Map(space => {
+        => s_working.Value.Map(space => {
             using NSAutoreleasePool pool = new();
             using NSDictionary options = new CIContextOptions {
                 WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
@@ -135,14 +137,14 @@ internal static class CoreImagePasses {
         });
 
     private static IO<CIImage> Textured(MPSImage image)
-        => use(IO.lift(() => s_tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
+        => use(IO.lift(() => s_tags.Value.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped)
         => from extent in destination.Colored
            from context in IO.lift(scope.Encoder.Context.Value)
-           from root in use(IO.lift(() => scope.Buffer.RootCommandBuffer))
+           from root in use(IO.lift(() => scope.Settled().RootCommandBuffer))
            from target in use(() => new CIRenderDestination(destination.Texture, root) {
                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
            })

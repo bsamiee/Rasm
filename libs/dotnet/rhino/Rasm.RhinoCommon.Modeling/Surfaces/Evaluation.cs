@@ -57,7 +57,7 @@ public static class SurfaceEvaluation {
             from jet in (
                 Fault.Unless(surface.Evaluate(uv.X, uv.Y, order, out Point3d point, out Vector3d[] partials), RhinoReason.Declined, uv),
                 Fault.Unless(normal != Vector3d.Zero, RhinoReason.Invalid, normal))
-                .Apply((_, _) => new SurfaceJet(point, normal, toSeq(Enumerable.Range(1, order).Select(k => toSeq(partials.AsSpan((k * (k + 1) / 2) - 1, k + 1).ToArray()))).Strict())).As()
+                .Apply((_, _) => new SurfaceJet(point, normal, toSeq(Enumerable.Range(1, order).Select(k => toSeq(partials.AsSpan(k * (k + 1) / 2 - 1, k + 1).ToArray()))).Strict())).As()
             select jet);
 
     // --- [CURVES]

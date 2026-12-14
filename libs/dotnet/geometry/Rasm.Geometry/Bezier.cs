@@ -2,7 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 
@@ -20,7 +22,7 @@ public sealed record HermiteSpline {
 
     public static Fin<HermiteSpline> Through(Seq<HermiteStation> stations)
         => Fault.Unless(stations.Count >= 2, GeometryReason.Count, stations.Count)
-            .Map(_ => new HermiteSpline(stations.Zip(stations.Tail, static (start, end) => new CubicBezier(start.Point, start.Point + (start.Out / 3d), end.Point - (end.In / 3d), end.Point)).Strict()));
+            .Map(_ => new HermiteSpline(stations.Zip(stations.Tail, static (start, end) => new CubicBezier(start.Point, start.Point + start.Out / 3d, end.Point - end.In / 3d, end.Point)).Strict()));
 
     public static Fin<HermiteSpline> Tcb(Seq<Vector3D<double>> points, double tension, double continuity, double bias, bool closed)
         => (Fault.Unless(points.Count >= 2, GeometryReason.Count, points.Count),
@@ -33,7 +35,7 @@ public sealed record HermiteSpline {
                     : [points[0] + (points[0] - points[1]), .. points, points[^1] + (points[^1] - points[^2])];
                 return new HermiteSpline(toSeq(Enumerable.Range(1, path.Length - 3).Select(at => {
                     (Vector3D<double> start, Vector3D<double> end, Vector3D<double> chord) = (path[at], path[at + 1], path[at + 1] - path[at]);
-                    return new CubicBezier(start, start + (smooth * before * (start - path[at - 1])) + (sharp * after * chord), end - (sharp * before * chord) - (smooth * after * (path[at + 2] - end)), end);
+                    return new CubicBezier(start, start + smooth * before * (start - path[at - 1]) + sharp * after * chord, end - sharp * before * chord - smooth * after * (path[at + 2] - end), end);
                 }).ToArray()));
             }).As();
 }
@@ -56,7 +58,7 @@ public sealed record RationalQuadratic {
         => from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryReason.Range, (a, b))
            let weight = double.Cosh(u.Length / 2d)
            let start = Branch(a, b, u.Start)
-           let apex = Branch(a, b, u.Start + (u.Length / 2d)) / weight
+           let apex = Branch(a, b, u.Start + u.Length / 2d) / weight
            let end = Branch(a, b, u.End)
            from finite in Fault.Unless(double.IsFinite(weight) && start.IsFinite && apex.IsFinite && end.IsFinite, GeometryReason.Range, (a, b, u))
            select new RationalQuadratic(start, apex, end, weight);
@@ -73,7 +75,7 @@ public sealed partial class HomogeneousGrid {
     public Matrix<double> Y => Component(1);
     public Matrix<double> Z => Component(2);
     public Matrix<double> W => Component(3);
-    public Vector256<double> this[int row, int column] => _cells[(row * Columns) + column];
+    public Vector256<double> this[int row, int column] => _cells.AsSpan().AsSpan2D(Rows, Columns)[row, column];
 
     public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w)
         => from components in Fin.Succ(Seq(x, y, z, w))
@@ -85,20 +87,29 @@ public sealed partial class HomogeneousGrid {
                    .Select(at => Vector256.Create(x[at.Quotient, at.Remainder], y[at.Quotient, at.Remainder], z[at.Quotient, at.Remainder], w[at.Quotient, at.Remainder])).ToArray()),
                x.RowCount, x.ColumnCount);
 
-    internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v)
-        => new(toSeq(Transposed(Bernstein(Transposed(Bernstein([.. _cells], Columns, u), Columns), Rows, v), Rows)), Rows, Columns);
+    internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v) {
+        Vector256<double>[] net = [.. _cells];
+        ParallelHelper.For(0, Columns, new Substitution(net, 1, Columns, Rows - 1, u), int.MaxValue);
+        ParallelHelper.For(0, Rows, new Substitution(net, Columns, 1, Columns - 1, v), int.MaxValue);
+        return new(toSeq(net), Rows, Columns);
+    }
 
-    private Matrix<double> Component(int lane) => Matrix<double>.Build.Dense(Rows, Columns, (row, column) => _cells[(row * Columns) + column][lane]);
+    private Matrix<double> Component(int lane) => Matrix<double>.Build.Dense(Rows, Columns, (row, column) => _cells[row * Columns + column][lane]);
 
-    private static Vector256<double>[] Transposed(Vector256<double>[] cells, int columns)
-        => [.. Enumerable.Range(0, cells.Length).Select(cell => cells[(cell % (cells.Length / columns) * columns) + (cell / (cells.Length / columns))])];
+    private readonly struct Substitution(Vector256<double>[] net, int apart, int stride, int top, ParameterSpan span) : IAction {
+        public void Invoke(int i) {
+            Span<Vector256<double>> line = net.AsSpan(i * apart);
+            for (int degree = 1; degree <= top; degree++) {
+                int first = top - degree;
+                Vector256<double> constant = line[first * stride];
+                line[first * stride] = constant + line[(first + 1) * stride] * span.Start;
+                for (int place = 1; place < degree; place++)
+                    line[(first + place) * stride] = constant + line[(first + place) * stride] * (span.End * place / degree) + line[(first + place + 1) * stride] * (span.Start * (degree - place) / degree);
 
-    private static Vector256<double>[] Bernstein(Vector256<double>[] power, int lanes, ParameterSpan span)
-        => Enumerable.Range(1, (power.Length / lanes) - 1).Aggregate(power[^lanes..], (held, degree) =>
-            [.. Enumerable.Range(0, (degree + 1) * lanes).Select(cell =>
-                power[power.Length - ((degree + 1) * lanes) + (cell % lanes)]
-                + (cell < lanes ? default : held[cell - lanes] * (span.End * (cell / lanes) / degree))
-                + (cell < held.Length ? held[cell] * (span.Start * (degree - (cell / lanes)) / degree) : default))]);
+                line[top * stride] = constant + line[top * stride] * span.End;
+            }
+        }
+    }
 }
 
 public sealed record PolynomialPatch(HomogeneousGrid Power, ParameterSpan U, ParameterSpan V) {
@@ -142,7 +153,7 @@ internal sealed record BernsteinBasis(int Degree) {
     private readonly ImmutableArray<double> _binomials = [.. Enumerable.Range(0, Degree + 1).Select(term => SpecialFunctions.BinomialLn(Degree, term))];
     private readonly ImmutableArray<double> _powers = [.. Generate.LinearRange(0, Degree)];
     private readonly ImmutableArray<double> _rests = [.. Generate.LinearRange(Degree, 0)];
-    private readonly ImmutableArray<double> _signs = [.. Enumerable.Range(0, Degree + 2).Select(static term => 1d - (2d * (term & 1)))];
+    private readonly ImmutableArray<double> _signs = [.. Enumerable.Range(0, Degree + 2).Select(static term => 1d - 2d * (term & 1))];
     private readonly ImmutableArray<double> _positive = [.. Enumerable.Repeat(1d, Degree + 1)];
 
     public bool Equals([NotNullWhen(true)] BernsteinBasis? other) => other?.Degree == Degree;

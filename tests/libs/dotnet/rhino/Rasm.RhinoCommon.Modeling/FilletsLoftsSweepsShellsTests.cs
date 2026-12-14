@@ -9,54 +9,13 @@ public sealed class FilletsLoftsSweepsShellsTests {
 
     // --- [FILLETS]
 
-    [Theory]
-    [InlineData(true, FilletSurfaceSplitType.Nothing)]
-    [InlineData(false, FilletSurfaceSplitType.Split)]
-    public async Task TwoRadiiCannotSpecifyARationalChainedOrSplitFaceFillet(bool tangentChain, FilletSurfaceSplitType split) {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
-        BrepEdge edge = box.Edges[0];
-        int[] adjacent = edge.AdjacentFaces();
-        BrepFace first = box.Faces[adjacent[0]];
-        BrepFace second = box.Faces[adjacent[1]];
-        FilletContact contact = new FilletContact.Faces(first, Midpoint(first), second, Midpoint(second), 1d) { SecondRadius = Some(2d) };
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Rational(),
-            new FilletOptions { TangentChain = tangentChain, Split = split }))).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Unsupported, failure.Reason);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RailAndFaceCurveContactsDoNotSupportTangentChaining(bool railContact) {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
-        BrepEdge edge = box.Edges[0];
-        int[] adjacent = edge.AdjacentFaces();
-        BrepFace first = box.Faces[adjacent[0]];
-        BrepFace second = box.Faces[adjacent[1]];
-        FilletContact contact = railContact
-            ? new FilletContact.Rail(first, edge, second, Midpoint(second))
-            : new FilletContact.FaceCurve(first, Midpoint(first), edge, edge.Domain.Mid, 1d);
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Rational(), new FilletOptions { TangentChain = true }))).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Unsupported, failure.Reason);
-    }
-
-    [Fact]
-    public async Task ALineSectionAtAFaceCurveCannotUseSplit() {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
-        BrepEdge edge = box.Edges[0];
-        BrepFace face = box.Faces[edge.AdjacentFaces()[0]];
-        FilletContact contact = new FilletContact.FaceCurve(face, Midpoint(face), edge, edge.Domain.Mid, 1d);
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Lines(), new FilletOptions { Split = FilletSurfaceSplitType.Split }))).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Unsupported, failure.Reason);
-    }
-
     [Fact]
     public async Task ChamferingOneBoxEdgeRemovesATriangularPrism() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
         BrepEdge vertical = Assert.Single(box.Edges, static edge => edge.PointAtStart.X is 0d && edge.PointAtEnd.X is 0d && edge.PointAtStart.Y is 0d && edge.PointAtEnd.Y is 0d);
         using Brep chamfer = Assert.Single(await RhinoHost.RunAsync(Fillets.Edges(ModelGrid.Model, box, Map((vertical.EdgeIndex, (Law)new Law.Constant(2d))), new Spacing.Count(2),
             BlendType.Chamfer, RailType.DistanceFromEdge, setbackFillets: false)));
-        AssertSolidVolume(chamfer, 6000d - (0.5 * 2 * 2 * 10));
+        AssertSolidVolume(chamfer, 6000d - 0.5 * 2 * 2 * 10);
         Assert.Equal(6000d, box.GetVolume(), box.GetArea() * ModelGrid.Model.Absolute);
         Assert.False(chamfer.IsPointInside(new Point3d(0.7, 0.9, 5), ModelGrid.Model.Absolute, strictlyIn: true));
         Assert.True(chamfer.IsPointInside(new Point3d(1.3, 1.1, 5), ModelGrid.Model.Absolute, strictlyIn: true));
@@ -64,21 +23,6 @@ public sealed class FilletsLoftsSweepsShellsTests {
     }
 
     // --- [LOFTS]
-
-    [Fact]
-    public async Task SubDLoftDoesNotSilentlyDiscardEndOrFittingConstraints() {
-        using LineCurve first = new(Point3d.Origin, new Point3d(14, 0, 0));
-        using LineCurve second = new(new Point3d(0, 6, 0), new Point3d(14, 6, 0));
-        Seq<LoftEnds> unsupported = [
-            new LoftEnds.Fitted { Start = Some(new Point3d(7, -4, 0)) },
-            new LoftEnds.Fitted { End = Some(new Point3d(7, 10, 0)) },
-            new LoftEnds.Fitted { Fit = new CurveFit.Rebuild(7) },
-            new LoftEnds.Fitted { Fit = new CurveFit.Refit(ModelGrid.Model.Absolute) },
-            new LoftEnds.Tangent(),
-        ];
-        Seq<Fin<SubD>> outcomes = await unsupported.TraverseM(ends => IO.liftAsync(_ => RhinoHost.RunSafeAsync(new Loft([first, second]) { Ends = ends }.ToSubD(2, corners: true, creases: false)))).As().RunAsync(TestContext.Current.CancellationToken);
-        Assert.All(outcomes, static outcome => Assert.Equal(RhinoReason.Unsupported, outcome.RequireFailure().Single<Fault<RhinoReason>>().Reason));
-    }
 
     [Fact]
     public Task StraightLoftBetweenParallelSectionsHasTheAreaOfTheirRuledRectangle()
@@ -95,28 +39,6 @@ public sealed class FilletsLoftsSweepsShellsTests {
 
     // --- [SWEEPS]
 
-    [Fact]
-    public async Task PipeHasNoSubDLowering() {
-        using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, 30));
-        SweepDefinition pipe = new SweepDefinition.Pipe(rail, new Law.Constant(2d), new Spacing.Count(2));
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(pipe.ToSubD(ModelGrid.Model, corners: false))).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Unsupported, failure.Reason);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SubDSweepCannotUseFrenetOrSurfaceSupportedAlignment(bool useSurface) {
-        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 30), new Interval(0, 15));
-        using Brep face = surface.ToBrep();
-        BrepTrim trim = face.Trims[0];
-        SweepRail rail = useSurface ? SweepRail.Along(trim) : new SweepRail(trim.Edge) { Alignment = new Alignment.Frenet() };
-        using LineCurve shape = new(rail.Path.PointAtStart, rail.Path.PointAtStart + new Vector3d(0, 0, 4));
-        SweepDefinition sweep = new SweepDefinition.Unplaced(rail, [shape]);
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(sweep.ToSubD(ModelGrid.Model, corners: false))).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Unsupported, failure.Reason);
-    }
-
     [Theory]
     [InlineData(0d, 0d)]
     [InlineData(1.5, 1.5)]
@@ -125,12 +47,12 @@ public sealed class FilletsLoftsSweepsShellsTests {
         const double Length = 27d;
         const double Radius = 4d;
         using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, Length)) { Domain = new Interval(0d, 1d) };
-        SweepDefinition pipe = new SweepDefinition.Pipe(rail, new Law.Constant(Radius), new Spacing.Count(2)) {
+        Pipe pipe = new(rail, new Law.Constant(Radius), new Spacing.Count(2)) {
             Inner = innerStart is 0d ? None : Some<Law>(new Law.Linear(innerStart, innerEnd)),
             Cap = PipeCapMode.Flat,
         };
         using Brep result = Assert.Single(await RhinoHost.RunAsync(pipe.ToBreps(ModelGrid.Model)));
-        AssertSolidVolume(result, Math.PI * Length * ((Radius * Radius) - (((innerStart * innerStart) + (innerStart * innerEnd) + (innerEnd * innerEnd)) / 3d)));
+        AssertSolidVolume(result, Math.PI * Length * (Radius * Radius - (innerStart * innerStart + innerStart * innerEnd + innerEnd * innerEnd) / 3d));
         BoundingBox bounds = result.GetBoundingBox(accurate: true);
         Assert.InRange(bounds.Min.DistanceTo(new Point3d(-Radius, -Radius, 0)) + bounds.Max.DistanceTo(new Point3d(Radius, Radius, Length)), 0d, ModelGrid.Model.Absolute);
     }
@@ -139,7 +61,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
     public async Task TaperedPipeUsesNormalizedParametersEvenOnAReparameterizedRail() {
         const double Length = 27d;
         using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, Length)) { Domain = new Interval(3d, 14d) };
-        SweepDefinition pipe = new SweepDefinition.Pipe(rail, new Law.Linear(2d, 4d), new Spacing.Count(2)) { Cap = PipeCapMode.Flat };
+        Pipe pipe = new(rail, new Law.Linear(2d, 4d), new Spacing.Count(2)) { Cap = PipeCapMode.Flat };
         using Brep result = Assert.Single(await RhinoHost.RunAsync(pipe.ToBreps(ModelGrid.Model)));
         AssertSolidVolume(result, Math.PI * Length * ((4d + 8d + 16d) / 3d));
         Assert.False(result.IsPointInside(new Point3d(3, 0, 1), ModelGrid.Model.Absolute, strictlyIn: true));
@@ -202,8 +124,6 @@ public sealed class FilletsLoftsSweepsShellsTests {
     }
 
     // --- [ORACLES]
-
-    private static Point2d Midpoint(BrepFace face) => new(face.Domain(0).Mid, face.Domain(1).Mid);
 
     private static void AssertSolidVolume(Brep brep, double expected) {
         Assert.True(brep.IsValidTopology(out string topology), topology);

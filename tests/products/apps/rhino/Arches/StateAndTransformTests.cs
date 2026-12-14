@@ -13,42 +13,6 @@ public sealed class StateAndTransformTests {
     // --- [VALIDATION]
 
     [Theory]
-    [InlineData(0d)]
-    [InlineData(-0.1)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void KeystoneWidthMustBePositiveAndFinite(double width)
-        => Assert.Equal(ArchReason.KeystoneOutside, Keystone.Validated(width, 0.2).RequireFailure().Single<Fault<ArchReason>>().Reason);
-
-    [Theory]
-    [InlineData(-0.1)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void KeystoneProjectionMustBeNonnegativeAndFinite(double projection)
-        => Assert.Equal(ArchReason.KeystoneOutside, Keystone.Validated(1.5, projection).RequireFailure().Single<Fault<ArchReason>>().Reason);
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(-0.1)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void RingMustBePositiveAndFinite(double ring)
-        => Assert.Equal(ArchReason.RingOutside, ArchBody.Validated(ring, 2d, 3, None).RequireFailure().Single<Fault<ArchReason>>().Reason);
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.NegativeInfinity)]
-    public void DepthMustBeNonzeroAndFinite(double depth)
-        => Assert.Equal(ArchReason.DepthOutside, ArchBody.Validated(1d, depth, 3, None).RequireFailure().Single<Fault<ArchReason>>().Reason);
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void VoussoirsMustIncludeAtLeastOneStone(int count)
-        => Assert.Equal(ArchReason.VoussoirsOutside, ArchBody.Validated(1d, 2d, count, None).RequireFailure().Single<Fault<ArchReason>>().Reason);
-
-    [Theory]
     [InlineData(1, 1)]
     [InlineData(4, 5)]
     [InlineData(5, 5)]

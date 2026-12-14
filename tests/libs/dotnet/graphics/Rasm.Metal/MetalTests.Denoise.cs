@@ -55,9 +55,9 @@ public sealed partial class MetalTests {
     private static bool Left(int index, int width) => index % width < width / 2;
 
     private static Vector4 NoisyColor(int index, int width) {
-        int phase = (index % width * 13) + (index / width * 7);
-        float noise = ((phase % 17) - 8) * 0.125f;
+        int phase = index % width * 13 + index / width * 7;
+        float noise = (phase % 17 - 8) * 0.125f;
         Vector3 light = Left(index, width) ? new Vector3(1.375f, 2.75f, 4.125f) : new Vector3(7.5f, 2.25f, 1.5f);
-        return new Vector4(light + new Vector3(noise, -0.5f * noise, 0.75f * noise), 0.125f + (index % 8 * 0.0625f));
+        return new Vector4(light + new Vector3(noise, -0.5f * noise, 0.75f * noise), 0.125f + index % 8 * 0.0625f);
     }
 }

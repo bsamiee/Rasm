@@ -243,8 +243,8 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
                 const auto tiling_step = [&](id<MTLBuffer> ranges) -> Dispatch {
                     return Dispatch{
                         .entry = "vector_tile_bins",
-                        .grid = MTLSizeMake(scene_a.tiles_x, scene_a.tiles_y, 1U),
                         .buffers = {{.index = 0, .buffer = uni}, {.index = 1, .buffer = ranges}, {.index = 2, .buffer = bins}, {.index = 3, .buffer = indices}},
+                        .threadgroups = MTLSizeMake(scene_a.tiles_x, scene_a.tiles_y, 1U),
                         .pass_label = "tile_bins",
                     };
                 };
@@ -305,7 +305,7 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
                     .mode = row.mode,
                     .include_counter_sample = row.mode != Commit_mode::unmeasured,
                 };
-                return Gpu_case::open_graph(ctx->harness, frames, target, ctx->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
+                return Gpu_case::open(ctx->harness, frames, target, ctx->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
             });
     });
     verify_oracle(state, measured.has_value(), measured.error_or(""));

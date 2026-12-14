@@ -69,6 +69,9 @@ public class SearchBenchmarks {
     [Benchmark]
     public Seq<Seq<int>> Within() => RhinoBenchHost.Run(Search.Within(_elements, _regions));
 
+    [Benchmark]
+    public int Overlaps() => RhinoBenchHost.Run(Search.Overlaps(new Sets<BoundingBox>.Within(_elements), ModelingFixtures.Tolerances.Absolute)).Count;
+
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(Case.Name, _expected, Digest(Within()));
 

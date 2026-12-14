@@ -59,38 +59,38 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
         (float white0, float white1) = (Evaluate(highlight, Highlights.Master < 1f, Whites.Start), Evaluate(highlight, Highlights.Master < 1f, Whites.Start + Whites.Width));
         (float black0, float black1) = (Evaluate(shadow, Shadows.Master > 1f, Blacks.Start - Blacks.Width), Evaluate(shadow, Shadows.Master > 1f, Blacks.Start));
         float width = float.Clamp(Midtones.Width, 0.01f, (style.Top - style.Bottom) * 0.95f);
-        float center = float.Clamp(Midtones.Start, style.Bottom + (width * 0.51f), style.Top - (width * 0.51f));
-        float balance = (center - (width * 0.25f) - style.Bottom) / (style.Top - center - (width * 0.25f));
-        float contrast = SContrast > 1f ? 1f / (1.8125f - (0.8125f * float.Min(SContrast, 1.99f))) : 0.28125f + (0.71875f * float.Max(SContrast, 0.01f));
+        float center = float.Clamp(Midtones.Start, style.Bottom + width * 0.51f, style.Top - width * 0.51f);
+        float balance = (center - width * 0.25f - style.Bottom) / (style.Top - center - width * 0.25f);
+        float contrast = SContrast > 1f ? 1f / (1.8125f - 0.8125f * float.Min(SContrast, 1.99f)) : 0.28125f + 0.71875f * float.Max(SContrast, 0.01f);
         float near = 0.25f / contrast;
-        float far = float.Max((2f / (contrast + 1f)) - near, 0.3f + (0.7f * near));
-        float end = (1.75f - (contrast * far)) / (2f - near - far);
+        float far = float.Max(2f / (contrast + 1f) - near, 0.3f + 0.7f * near);
+        float end = (1.75f - contrast * far) / (2f - near - far);
         (float belowPivot, float abovePivot) = (style.Pivot - style.Bottom, style.ContrastTop - style.Pivot);
         Seq<ToneZone> zones = [
             Zone(Midtones, value => (0.9f * (float.Clamp(value, 0.01f, 1.99f) - 1f)) switch {
                 var lean => Forward(Knots((style.Bottom, style.Bottom, 1f), [
-                    (center - (width * 0.5f), 1f + (0.4f * lean * float.Min(1f, 1f / balance))), (center - (width * 0.25f), 1f + lean),
-                    (center + (width * 0.25f), 1f - lean), (center + (width * 0.5f), 1f - (0.4f * lean * float.Min(1f, balance))), (style.Top, 1f)])),
+                    (center - width * 0.5f, 1f + 0.4f * lean * float.Min(1f, 1f / balance)), (center - width * 0.25f, 1f + lean),
+                    (center + width * 0.25f, 1f - lean), (center + width * 0.5f, 1f - 0.4f * lean * float.Min(1f, balance)), (style.Top, 1f)])),
             }),
             Zone(Highlights, value => value >= 1f ? Forward(Highlight(value)) : new ZoneCurve.Inverse(Highlight(value), 0f, 1f)),
             Zone(Whites, value => {
                 float slope = Slope(value);
                 float gain = (1f + slope) * 0.5f;
-                float quadratic = 0.5f * (1f - slope) / (slope * (0.01f + (0.99f * slope)) * (white1 - white0));
-                float linear = (1f / slope) - (2f * quadratic * white1);
+                float quadratic = 0.5f * (1f - slope) / (slope * (0.01f + 0.99f * slope) * (white1 - white0));
+                float linear = 1f / slope - 2f * quadratic * white1;
                 CurveKnots knots = Knots((white0, white0, 1f), [(white1, slope)]);
                 return value <= 1f ? Forward(knots) : new ZoneCurve.Tailed(
-                    new ZoneCurve.Inverse(knots, white0, gain), white1, quadratic, linear, ((white1 - white0) / gain) + white0 - (white1 * (linear + (quadratic * white1))));
+                    new ZoneCurve.Inverse(knots, white0, gain), white1, quadratic, linear, (white1 - white0) / gain + white0 - white1 * (linear + quadratic * white1));
             }),
             Zone(Shadows, value => value <= 1f ? Forward(Shadow(value)) : new ZoneCurve.Inverse(Shadow(value), 0f, 1f)),
             Zone(Blacks, value => {
                 float slope = Slope(value);
                 float gain = (1f + slope) * 0.5f;
-                CurveKnots knots = Knots((black0, black1 - (gain * (black1 - black0)), slope), [(black1, 1f)]);
+                CurveKnots knots = Knots((black0, black1 - gain * (black1 - black0), slope), [(black1, 1f)]);
                 return value >= 1f ? Forward(knots) : new ZoneCurve.Inverse(knots, black1, gain);
             }),
-            new(s_identity, s_identity, s_identity, Forward(Knots((style.Pivot - (belowPivot * far), style.Pivot - (belowPivot * (1f - (end * (1f - far)))), end), [
-                (style.Pivot - (belowPivot * near), contrast), (style.Pivot + (abovePivot * near), contrast), (style.Pivot + (abovePivot * far), end)])))];
+            new(s_identity, s_identity, s_identity, Forward(Knots((style.Pivot - belowPivot * far, style.Pivot - belowPivot * (1f - end * (1f - far)), end), [
+                (style.Pivot - belowPivot * near, contrast), (style.Pivot + abovePivot * near, contrast), (style.Pivot + abovePivot * far, end)])))];
         return zones.Filter(static zone => zone is not { Red: ZoneCurve.Identity, Green: ZoneCurve.Identity, Blue: ZoneCurve.Identity, Master: ZoneCurve.Identity }) switch {
             [] => None,
             var active => Some(ColorTransform.Of([new ColorTransform.Tone(style, active), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))])),
@@ -108,10 +108,10 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
     private static float Slope(float value) => float.Max(float.Min(value, 2f - value), 0.01f);
 
     private static CurveKnots FauxCubic(float low, float high, float lowSlope, float highSlope)
-        => Knots((low, low, lowSlope), [(float.Lerp(low, high, 0.5f), 2f - ((lowSlope + highSlope) * 0.5f)), (high, highSlope)]);
+        => Knots((low, low, lowSlope), [(float.Lerp(low, high, 0.5f), 2f - (lowSlope + highSlope) * 0.5f), (high, highSlope)]);
 
     private static CurveKnots Knots((float X, float Y, float Slope) first, Seq<(float X, float Slope)> rest)
-        => rest.Scan(first, static (knot, next) => (next.X, knot.Y + ((knot.Slope + next.Slope) * (next.X - knot.X) * 0.5f), next.Slope)) switch {
+        => rest.Scan(first, static (knot, next) => (next.X, knot.Y + (knot.Slope + next.Slope) * (next.X - knot.X) * 0.5f, next.Slope)) switch {
             var knots => new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(static knot => knot.Slope)], None),
         };
 

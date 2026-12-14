@@ -63,7 +63,7 @@ internal closed record Intrados {
             => body.Ring.Cons(body.CrownRing.ToSeq()).TraverseM(height => ArchArc.Offset(Enclosure, height / length)).As().Map(static _ => unit);
 
         private static IO<Curve> Line(ArchFrame frame, Seq<ArchArc> half)
-            => ArchArc.Merged(half + half.Rev().Map(static arc => arc.Mirrored)) switch {
+            => ArchArc.Merged(half + half.Rev().Map(static arc => new ArchArc(ArchArc.Mirror(arc.Center), ArchArc.Mirror(arc.End), arc.Sweep))) switch {
                 [var only] => Products.Of<Curve>(() => new ArcCurve(frame.Placed(only))),
                 var arcs => ArchGeometry.Chained(line => arcs.ForAll(arc => line.Append(frame.Placed(arc)))),
             };
@@ -99,7 +99,7 @@ internal static class ArchGeometry {
                 from backs in Pieces(tolerances, intrados.Extrados(tolerances, frame, arch.Body.Ring), beds, apex, arch.Body.Ring)
                 from raised in arch.Body.CrownRing.Traverse(height => Pieces(tolerances, intrados.Extrados(tolerances, frame, height), beds.Last.ToSeq(), [], height)
                     .Map(static pieces => pieces[pieces.Count / 2])).As()
-                from outlines in Products.Acquired(Products.Each(soffits.Zip(backs).Map((pair, at) => Voussoir(pair.First, raised.Filter(_ => at == arch.Body.Voussoirs / 2).IfNone(pair.Second)))))
+                from outlines in Products.Acquired(Products.Transfer(soffits.Zip(backs).Map((pair, at) => Voussoir(pair.First, raised.Filter(_ => at == arch.Body.Voussoirs / 2).IfNone(pair.Second)))))
                 from extrusions in Products.Acquired(Products.Many(() => outlines.Map(outline => Extrusion.Create(outline, arch.Span.Frame, arch.Body.Depth, cap: true))))
                 from stones in Products.Acquired(Products.Many(() => extrusions.Map(static extrusion => extrusion.ToBrep(splitKinkyFaces: true))))
                 from body in Products.Copied(stones[0], whole => stones.Tail.Iter(whole.Append))
@@ -123,7 +123,7 @@ internal static class ArchGeometry {
 
     private static Fin<Seq<Line>> Beds(ArchBody body, ArchFrame frame, Curve line) {
         (int sides, int central) = int.DivRem(body.Voussoirs, 2);
-        double whole = (2d * sides) + (central * body.Keystone.Map(static keystone => keystone.Width).IfNone(1d));
+        double whole = 2d * sides + central * body.Keystone.Map(static keystone => keystone.Width).IfNone(1d);
         return Conversions.Required(line.NormalizedLengthParameters([.. Enumerable.Range(0, sides + central).Select(bed => bed / whole)], 0d))
             .Map(parameters => toSeq(parameters).Tail.Map(t => new Line(line.PointAt(t), Vector3d.CrossProduct(frame.Plane.Normal, line.TangentAt(t)), 1d)).Strict());
     }
@@ -140,7 +140,7 @@ internal static class ArchGeometry {
     private static IO<double> Crossing(Tolerances tolerances, Curve line, double crown, Line bed, double height, int at)
         => from events in CurveCrossings.Of(() => Intersection.CurveLine(line, bed, tolerances.Absolute, tolerances.Absolute))
            let back = bed.PointAtLength(height)
-           from crossing in IO.lift(events.Filter(crossing => crossing.ParameterA <= crown).OrderBy(crossing => (crossing.PointA - back).SquareLength)
-               .Select(Some).FirstOrDefault().ToFin(Fault.Of(ArchReason.BedOutside, bed, at)))
+           from crossing in IO.lift(toSeq(events.Filter(crossing => crossing.ParameterA <= crown).OrderBy(crossing => (crossing.PointA - back).SquareLength))
+               .Head.ToFin(Fault.Of(ArchReason.BedOutside, bed, at)))
            select crossing.ParameterA;
 }

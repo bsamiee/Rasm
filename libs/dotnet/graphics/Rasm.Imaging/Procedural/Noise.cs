@@ -12,7 +12,9 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct HashSeed(int Seed, uint Period, uint Stream);
+public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
+    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum => new(seed, period, Convert.ToUInt32(stream, CultureInfo.InvariantCulture));
+}
 
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
@@ -40,7 +42,7 @@ public sealed partial class NoiseDimensions {
 [SmartEnum<string>]
 public sealed partial class Fractal {
     public static readonly Fractal Fbm = new("fbm", static (folds, peak, _) => folds.Sum(static fold => fold.Amplitude) * peak);
-    public static readonly Fractal Multifractal = new("multifractal", static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + (fold.Weight * fold.Amplitude * reach))));
+    public static readonly Fractal Multifractal = new("multifractal", static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + fold.Weight * fold.Amplitude * reach)));
     public static readonly Fractal HeteroTerrain = new("hetero-terrain", static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
     public static readonly Fractal HybridMultifractal = new("hybrid-multifractal", static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
     public static readonly Fractal RidgedMultifractal = new("ridged-multifractal", static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
@@ -239,7 +241,7 @@ public abstract partial record ProceduralField {
                        ImagingReason.Range, (characters, cell))
                    let side = (int)double.Ceiling(cell)
                    let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
-                   let rows = 1 + ((glyphs.Count - 1) / columns)
+                   let rows = 1 + (glyphs.Count - 1) / columns
                    from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
                    select new Glyphs(glyphs, font, cell, columns, atlas);
         }

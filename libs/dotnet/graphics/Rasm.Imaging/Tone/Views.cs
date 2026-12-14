@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
 using UnitsNet;
@@ -38,11 +39,11 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples)
         => new PixelPass.Point(
-            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, static block => {
+            PixelPass.Of(new PixelFrame(default, samples, samples, new PixelContent.Values(), static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
                 float last = int.Max(ramp.Length - 1, 1);
                 Enumerable.Range(0, ramp.Length).Select(x => new Vector4(new Vector3(x / last), 1f)).ToArray().CopyTo(ramp);
-            }))),
+            })),
             ColorTransform.Of([
                 new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),
                 Formed(working, Signal.IfNone(working)),
@@ -52,7 +53,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
         Vector4[] colors = rendered.ToArray();
         float step = colors.Length > 1 ? (high - low) / (colors.Length - 1) : 0f;
         Seq<int> edges = toSeq(Enumerable.Range(0, colors.Length + 1).Where(at => at is 0 || at == colors.Length || colors[at] != colors[at - 1]));
-        return edges.Zip(edges.Tail, (start, end) => (Color: colors[start], Low: low + (start * step), High: low + ((end - 1) * step), Length: end - start))
+        return edges.Zip(edges.Tail, (start, end) => (Color: colors[start], Low: low + start * step, High: low + (end - 1) * step, Length: end - start))
             .Filter(static run => run.Length > 1)
             .Fold(Seq<(Vector4 Color, float Low, float High)>(), static (bands, run) => bands is [.., var last] && last.Color == run.Color
                 ? bands.Init.Add(last with { High = run.High })
@@ -85,6 +86,10 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
         ], look.Map(static _ => DisplayDevice.Srgb.Encoding));
 
     public static ViewTransform Lattice(LutSpace shaper, ColorTransform table, ColorEncoding signal) => new(shaper.Encoding, [shaper.Into, table], Some(signal));
+
+    public static Fin<ViewTransform> TonyMcMapface()
+        => ViewTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface))
+            .Map(static table => Lattice(LutSpace.Rational(Gamut.StandardRgb), table, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())));
 
     // --- [CURVES]
 

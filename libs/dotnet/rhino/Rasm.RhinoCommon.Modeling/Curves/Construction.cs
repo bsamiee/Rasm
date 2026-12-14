@@ -90,12 +90,13 @@ public static class CurveConstruction {
 
     private static Fin<Unit> Reseated(Curve curve, double last, double share)
         => from whole in Conversions.Required(Some(curve.GetLength()).Filter(static length => length > 0d))
-           from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), whole, share))
+           from before in CurveEvaluation.Measured(curve, curve.Domain.T0, last)
+           from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(before, whole, share))
            from moved in Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam)
            select moved;
 
     private static Fin<Seq<Interval>> Cuts(Curve curve, Seq<double> corners, double before, double after)
-        => from reached in Fin.Succ(CurveEvaluation.Reached(curve, corners.Add(curve.Domain.T1)))
+        => from reached in CurveEvaluation.Reached(curve, corners.Add(curve.Domain.T1))
            let spans = reached.Init.Map(corner => new Interval(corner.Length - before, corner.Length + after)).Strict()
            let edges = 0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(reached[^1].Length), static (start, end) => new Interval(start, end))
            from apart in Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.OutOfRange, edge, index))

@@ -1,48 +1,51 @@
-#include "graphics/shading/sampling.h"
-#include "materials/fluted_optics.h"
-#include "materials/material_field.h"
+#include <metal_stdlib>
 
-namespace {
+#include "blur/coverage_field.h"
+#include "graphics/shading/sampling.h"
+#include "materials/material_field.h"
+#include "surface.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Placement : uint { planar, projected, layered };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constant uint material_kind [[function_constant(0)]];
-
+constant uint material_channels [[function_constant(0)]];
 constexpr constant uint tile_width = 16U;
-
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Traced_location {
     Surface_location at;
+    float4 source;
     float coverage;
     bool2 joined;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto material_channels(const Finish_kind kind, const Surface_words words, const Traced_location place, const Surface_material surface, const float2 ahead) -> float4 {
-    const uint output = uint(words[10].w);
-    const uint encoding = uint(words[8].w);
-    const float opacity = surface.color.a * words[10].z * place.coverage;
+template <typename Pattern>
+static inline auto material_channels_at(
+    const Pattern pattern, const Material_field field, const rasm_metal_display_encoding encoding, const Traced_location place, const Surface_material surface, const float2 ahead) -> float4 {
+    const float opacity = surface.color.a * field.finish.opacity * place.coverage;
     const float2 slope = ahead - surface.height;
     const float2 span = float2(metal::fast::length(place.at.dx), metal::fast::length(place.at.dy));
     const float3 normal = height_normal(slope, span);
-    const auto real_normal = [&]() {
+    const auto oriented = [&] {
         const auto [axis, tangent, bitangent] = surface_frame(place.at);
         return metal::float3x3(tangent, bitangent, axis) * normal;
     };
-    const auto shade = [&]() {
+    const auto shaded = [&] {
         const float variance = metal::min(0.5F, 0.18F * metal::length_squared(slope / metal::max(span, 1e-6F)));
-        const float3 color = kind == Finish_kind::film ? film_color(surface.color.rgb, words[1].z, words[9]) : finish_color(surface, normal, variance, words);
-        return opacity * display_encoded(color, encoding);
+        return pattern_color(pattern, surface, normal, variance, field, place.source);
     };
-    return float4(output == 1U   ? float3(surface.height, surface.roughness, surface.metalness)
-                  : output == 2U ? real_normal()
-                  : output == 3U ? display_encoded(surface.color.rgb, encoding)
-                                 : shade(),
-        opacity);
+    switch (shader_material_channels(material_channels)) {
+    case shader_material_channels_lit: return float4(shaded(), opacity);
+    case shader_material_channels_properties: return float4(surface.height, surface.roughness, surface.metalness, opacity);
+    case shader_material_channels_normal: return float4(oriented(), opacity);
+    case shader_material_channels_base: return float4(display_encoded(surface.color.rgb, encoding), opacity);
+    }
 }
 
 static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel) -> Traced_location {
@@ -58,31 +61,37 @@ static inline auto traced(const metal::texture2d<float, metal::access::read> pos
     };
     const float4 right = step(uint2(1U, 0U));
     const float4 below = step(uint2(0U, 1U));
-    return {{p.xyz, right.xyz, below.xyz}, p.w, float2(right.w, below.w) > 0.0F};
+    return {{p.xyz, right.xyz, below.xyz}, float4(0.0F, 0.0F, 0.0F, 1.0F), p.w, float2(right.w, below.w) > 0.0F};
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template <bool Projected>
-[[kernel]] [[max_total_threads_per_threadgroup(tile_width * tile_width)]] void finish_material(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const device float* const values [[buffer(0)]],
+template <typename Pattern, Placement Mode>
+[[kernel]] [[max_total_threads_per_threadgroup(tile_width * tile_width)]] void material(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<half> image [[texture(2)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(3)]],
+    constant shader_effect_frame& frame [[buffer(0)]],
+    const device Pattern& pattern [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 extent [[threads_per_threadgroup]],
     const uint slot [[thread_index_in_threadgroup]]) {
     threadgroup metal::packed_float3 heights[tile_width * tile_width];
-    const Surface_words words{values};
-    const Material_field field = material_field(words);
-    const Finish_kind kind = is_function_constant_defined(material_kind) ? Finish_kind(material_kind) : field.kind();
+    const Material_field field{pattern.record.finish, reinterpret_cast<const device uchar*>(&pattern) + (sizeof(Pattern) + 15UL) / 16UL * 16UL};
+    const rasm_metal_display_encoding encoding = frame.encoding;
     const auto planar = [&](const uint2 at) -> Traced_location {
-        const float4 domain = words[11U + uint(words[10].y) * 2U];
-        const float scale = field.finish.w * domain.w;
-        return {{domain.xyz + float3((float2(at) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)}, 1.0F, bool2(true)};
+        const float scale = field.finish.scale * frame.pixel;
+        const auto read = [&] {
+            const float4 stored = unpremultiply(source.read(metal::min(at, texture_extent(output) - 1U)));
+            return float4(display_decoded(stored.rgb, encoding), stored.a);
+        };
+        const float4 under = Mode == Placement::layered ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
+        return {{field.finish.origin.xyz + float3((float2(at) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)}, under, 1.0F, bool2(true)};
     };
-    const auto located = [&](const uint2 at) { return Projected ? traced(positions, metal::min(at, texture_extent(positions) - 1U)) : planar(at); };
+    const auto located = [&](const uint2 at) -> Traced_location { return Mode == Placement::projected ? traced(positions, metal::min(at, texture_extent(positions) - 1U)) : planar(at); };
     const auto surfaced = [&](const Traced_location place) {
-        return place.coverage > 0.0F ? sample_material(kind, field, place.at) : field.built(field.base, 0.0F, float2(1.0F, 0.0F), field.finish.x);
+        return place.coverage > 0.0F ? pattern(field, place.at, place.source) : field.built(float4(0.0F), 0.0F, float2(1.0F, 0.0F), field.finish.roughness);
     };
     const auto edge = [&](const uint2 cell) { return surfaced(located(pixel - local + cell)).height; };
     const Traced_location place = located(pixel);
@@ -91,58 +100,113 @@ template <bool Projected>
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const float right = local.x + 1U < extent.x ? heights[slot + 1U].x : heights[local.y].y;
     const float below = local.y + 1U < extent.y ? heights[slot + extent.x].x : heights[local.x].z;
-    const auto raised = [&](const float3 step) { return sample_material(kind, field, {place.at.point + step, place.at.dx, place.at.dy}).height; };
-    const auto rendered = [&] { return material_channels(kind, words, place, here, float2(place.joined.x ? right : raised(place.at.dx), place.joined.y ? below : raised(place.at.dy))); };
-    output.write(place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
+    const auto raised = [&](const float3 step) { return pattern(field, {place.at.point + step, place.at.dx, place.at.dy}, place.source).height; };
+    const auto ahead = [&] { return float2(place.joined.x ? right : raised(place.at.dx), place.joined.y ? below : raised(place.at.dy)); };
+    const auto rendered = [&] {
+        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead());
+        return material_channels == shader_material_channels_lit ? premultiply(float4(display_encoded(channels.rgb, encoding), channels.a)) : channels;
+    };
+    const auto layered = [&] {
+        const float2 size = float2(texture_extent(output)) * frame.pixel;
+        const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
+        const shader_coverage shape = field.finish.coverage;
+        const float coverage = shape.kind < shader_coverage_kind_stretched ? analytic_coverage(shape, position, float4(float2(0.0F), size)) : image_coverage(shape, position / size, size, image);
+        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead());
+        const float4 mixed = metal::mix(premultiply(place.source), premultiply(float4(channels.rgb, place.source.a * here.color.a)), coverage * field.finish.opacity);
+        return display_encoded_premultiplied(mixed, encoding);
+    };
+    output.write(Mode == Placement::layered ? layered() : place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
 }
 
-template [[host_name("finish_material_planar")]] [[kernel]] decltype(finish_material<false>) finish_material<false>;
-template [[host_name("finish_material_projected")]] [[kernel]] decltype(finish_material<true>) finish_material<true>;
+template [[host_name("planar_paper")]] [[kernel]] decltype(material<Paper, Placement::planar>) material<Paper, Placement::planar>;
+template [[host_name("planar_timber")]] [[kernel]] decltype(material<Timber, Placement::planar>) material<Timber, Placement::planar>;
+template [[host_name("planar_stone")]] [[kernel]] decltype(material<Stone, Placement::planar>) material<Stone, Placement::planar>;
+template [[host_name("planar_concrete")]] [[kernel]] decltype(material<Concrete, Placement::planar>) material<Concrete, Placement::planar>;
+template [[host_name("planar_masonry_running")]] [[kernel]] decltype(material<Masonry<Bond::running>, Placement::planar>) material<Masonry<Bond::running>, Placement::planar>;
+template [[host_name("planar_masonry_flemish")]] [[kernel]] decltype(material<Masonry<Bond::flemish>, Placement::planar>) material<Masonry<Bond::flemish>, Placement::planar>;
+template [[host_name("planar_masonry_herringbone")]] [[kernel]] decltype(material<Masonry<Bond::herringbone>, Placement::planar>) material<Masonry<Bond::herringbone>, Placement::planar>;
+template [[host_name("planar_masonry_patterned")]] [[kernel]] decltype(material<Masonry<Bond::patterned>, Placement::planar>) material<Masonry<Bond::patterned>, Placement::planar>;
+template [[host_name("planar_fabric")]] [[kernel]] decltype(material<Fabric, Placement::planar>) material<Fabric, Placement::planar>;
+template [[host_name("planar_liquid_metal")]] [[kernel]] decltype(material<Liquid_metal, Placement::planar>) material<Liquid_metal, Placement::planar>;
+template [[host_name("planar_metal_flake")]] [[kernel]] decltype(material<Metal_flake, Placement::planar>) material<Metal_flake, Placement::planar>;
+template [[host_name("planar_ceramic")]] [[kernel]] decltype(material<Ceramic, Placement::planar>) material<Ceramic, Placement::planar>;
+template [[host_name("planar_terrazzo")]] [[kernel]] decltype(material<Terrazzo, Placement::planar>) material<Terrazzo, Placement::planar>;
+template [[host_name("planar_machined_linear")]] [[kernel]] decltype(material<Machined<Machining::linear>, Placement::planar>) material<Machined<Machining::linear>, Placement::planar>;
+template [[host_name("planar_machined_circular")]] [[kernel]] decltype(material<Machined<Machining::circular>, Placement::planar>) material<Machined<Machining::circular>, Placement::planar>;
+template [[host_name("planar_machined_crossed")]] [[kernel]] decltype(material<Machined<Machining::crossed>, Placement::planar>) material<Machined<Machining::crossed>, Placement::planar>;
+template [[host_name("planar_lit")]] [[kernel]] decltype(material<Lit, Placement::planar>) material<Lit, Placement::planar>;
+template [[host_name("planar_thin_film")]] [[kernel]] decltype(material<Thin_film, Placement::planar>) material<Thin_film, Placement::planar>;
+template [[host_name("projected_paper")]] [[kernel]] decltype(material<Paper, Placement::projected>) material<Paper, Placement::projected>;
+template [[host_name("projected_timber")]] [[kernel]] decltype(material<Timber, Placement::projected>) material<Timber, Placement::projected>;
+template [[host_name("projected_stone")]] [[kernel]] decltype(material<Stone, Placement::projected>) material<Stone, Placement::projected>;
+template [[host_name("projected_concrete")]] [[kernel]] decltype(material<Concrete, Placement::projected>) material<Concrete, Placement::projected>;
+template [[host_name("projected_masonry_running")]] [[kernel]] decltype(material<Masonry<Bond::running>, Placement::projected>) material<Masonry<Bond::running>, Placement::projected>;
+template [[host_name("projected_masonry_flemish")]] [[kernel]] decltype(material<Masonry<Bond::flemish>, Placement::projected>) material<Masonry<Bond::flemish>, Placement::projected>;
+template [[host_name("projected_masonry_herringbone")]] [[kernel]] decltype(material<Masonry<Bond::herringbone>, Placement::projected>) material<Masonry<Bond::herringbone>, Placement::projected>;
+template [[host_name("projected_masonry_patterned")]] [[kernel]] decltype(material<Masonry<Bond::patterned>, Placement::projected>) material<Masonry<Bond::patterned>, Placement::projected>;
+template [[host_name("projected_fabric")]] [[kernel]] decltype(material<Fabric, Placement::projected>) material<Fabric, Placement::projected>;
+template [[host_name("projected_liquid_metal")]] [[kernel]] decltype(material<Liquid_metal, Placement::projected>) material<Liquid_metal, Placement::projected>;
+template [[host_name("projected_metal_flake")]] [[kernel]] decltype(material<Metal_flake, Placement::projected>) material<Metal_flake, Placement::projected>;
+template [[host_name("projected_ceramic")]] [[kernel]] decltype(material<Ceramic, Placement::projected>) material<Ceramic, Placement::projected>;
+template [[host_name("projected_terrazzo")]] [[kernel]] decltype(material<Terrazzo, Placement::projected>) material<Terrazzo, Placement::projected>;
+template [[host_name("projected_machined_linear")]] [[kernel]] decltype(material<Machined<Machining::linear>, Placement::projected>) material<Machined<Machining::linear>, Placement::projected>;
+template [[host_name("projected_machined_circular")]] [[kernel]] decltype(material<Machined<Machining::circular>, Placement::projected>) material<Machined<Machining::circular>, Placement::projected>;
+template [[host_name("projected_machined_crossed")]] [[kernel]] decltype(material<Machined<Machining::crossed>, Placement::projected>) material<Machined<Machining::crossed>, Placement::projected>;
+template [[host_name("projected_lit")]] [[kernel]] decltype(material<Lit, Placement::projected>) material<Lit, Placement::projected>;
+template [[host_name("projected_thin_film")]] [[kernel]] decltype(material<Thin_film, Placement::projected>) material<Thin_film, Placement::projected>;
+template [[host_name("layered_paper")]] [[kernel]] decltype(material<Paper, Placement::layered>) material<Paper, Placement::layered>;
+template [[host_name("layered_timber")]] [[kernel]] decltype(material<Timber, Placement::layered>) material<Timber, Placement::layered>;
+template [[host_name("layered_stone")]] [[kernel]] decltype(material<Stone, Placement::layered>) material<Stone, Placement::layered>;
+template [[host_name("layered_concrete")]] [[kernel]] decltype(material<Concrete, Placement::layered>) material<Concrete, Placement::layered>;
+template [[host_name("layered_masonry_running")]] [[kernel]] decltype(material<Masonry<Bond::running>, Placement::layered>) material<Masonry<Bond::running>, Placement::layered>;
+template [[host_name("layered_masonry_flemish")]] [[kernel]] decltype(material<Masonry<Bond::flemish>, Placement::layered>) material<Masonry<Bond::flemish>, Placement::layered>;
+template [[host_name("layered_masonry_herringbone")]] [[kernel]] decltype(material<Masonry<Bond::herringbone>, Placement::layered>) material<Masonry<Bond::herringbone>, Placement::layered>;
+template [[host_name("layered_masonry_patterned")]] [[kernel]] decltype(material<Masonry<Bond::patterned>, Placement::layered>) material<Masonry<Bond::patterned>, Placement::layered>;
+template [[host_name("layered_fabric")]] [[kernel]] decltype(material<Fabric, Placement::layered>) material<Fabric, Placement::layered>;
+template [[host_name("layered_liquid_metal")]] [[kernel]] decltype(material<Liquid_metal, Placement::layered>) material<Liquid_metal, Placement::layered>;
+template [[host_name("layered_metal_flake")]] [[kernel]] decltype(material<Metal_flake, Placement::layered>) material<Metal_flake, Placement::layered>;
+template [[host_name("layered_ceramic")]] [[kernel]] decltype(material<Ceramic, Placement::layered>) material<Ceramic, Placement::layered>;
+template [[host_name("layered_terrazzo")]] [[kernel]] decltype(material<Terrazzo, Placement::layered>) material<Terrazzo, Placement::layered>;
+template [[host_name("layered_machined_linear")]] [[kernel]] decltype(material<Machined<Machining::linear>, Placement::layered>) material<Machined<Machining::linear>, Placement::layered>;
+template [[host_name("layered_machined_circular")]] [[kernel]] decltype(material<Machined<Machining::circular>, Placement::layered>) material<Machined<Machining::circular>, Placement::layered>;
+template [[host_name("layered_machined_crossed")]] [[kernel]] decltype(material<Machined<Machining::crossed>, Placement::layered>) material<Machined<Machining::crossed>, Placement::layered>;
+template [[host_name("layered_lit")]] [[kernel]] decltype(material<Lit, Placement::layered>) material<Lit, Placement::layered>;
+template [[host_name("layered_thin_film")]] [[kernel]] decltype(material<Thin_film, Placement::layered>) material<Thin_film, Placement::layered>;
 
-[[kernel]] void finish_lit_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+// --- [MAPS]
+
+[[kernel]] void relief_map(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> base [[texture(1)]],
     metal::texture2d<float, metal::access::read> geometry [[texture(2)]],
-    const device float* const values [[buffer(0)]],
+    const device shader_relief_map& record [[buffer(0)]],
+    const device uchar* const payload [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Surface_words words{values};
-    const Material_field field = material_field(words);
+    const Material_field field{record.finish, payload};
     const uint2 last = texture_extent(geometry) - 1U;
     const float4 height = geometry.read(pixel);
     const float4 ahead = geometry.read(metal::min(pixel + uint2(1, 0), last));
     const float4 top = geometry.read(metal::min(pixel + uint2(0, 1), last));
-    const float2 difference = float2(ahead.x - height.x, top.x - height.x) * field.first.x;
-    const float scale = field.finish.w * words[11U + uint(words[10].y) * 2U].w;
-    const float3 derived = height_normal(difference, float2(scale));
-    const float3 normal = field.first.z > 0.5F ? safe_normalize(height.xyz) : derived;
+    const float2 difference = float2(ahead.x - height.x, top.x - height.x) * record.height;
+    const bool oriented = record.normals != 0U;
+    const float scale = field.finish.scale;
+    const float3 normal = oriented ? safe_normalize(height.xyz) : height_normal(difference, float2(scale));
     const float variance =
-        field.first.z > 0.5F ? 0.25F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : 0.2F * metal::length_squared(difference / scale);
+        oriented ? 0.25F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : 0.2F * metal::length_squared(difference / scale);
     const float4 source = unpremultiply(base.read(pixel));
-    const float4 color = float4(display_decoded(source.rgb, uint(field.first.w)), source.a);
-    const Surface_material surface = field.built(color, height.x, float2(1.0F, 0.0F), field.finish.x);
-    const float3 lit = metal::mix(color.rgb, finish_color(surface, normal, variance, words), words[10].z);
-    output.write(premultiply(float4(display_encoded(lit, uint(words[8].w)), color.a)), pixel);
+    const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
+    const Surface_material surface = field.built(color, height.x, float2(1.0F, 0.0F), field.finish.roughness);
+    const float3 lit = metal::mix(color.rgb, finish_color(surface, normal, variance, field), field.finish.opacity);
+    output.write(premultiply(float4(display_encoded(lit, record.destination), color.a)), pixel);
 }
 
-[[kernel]] void finish_film_map(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void film_map(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> base [[texture(1)]],
-    metal::texture2d<float, metal::access::read> thickness_and_angle [[texture(2)]],
-    const device float* const values [[buffer(0)]],
+    metal::texture2d<float, metal::access::read> thickness_and_cosine [[texture(2)]],
+    constant shader_film_map& record [[buffer(0)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Surface_words words{values};
     const float4 source = unpremultiply(base.read(pixel));
-    const float3 base_color = display_decoded(source.rgb, uint(words[1].w));
-    const float2 field = thickness_and_angle.read(pixel).xy;
-    const float3 mixed = film_color(base_color, field.y, words[9] * float4(field.x, 1.0F, 1.0F, words[10].z));
-    output.write(premultiply(float4(display_encoded(mixed, uint(words[8].w)), source.a)), pixel);
-}
-
-[[kernel]] void finish_fluted_glass(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> source [[texture(1)]],
-    const device float* const values [[buffer(0)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-    const Surface_words words{values};
-    const Surface_location at{float3(float2(pixel) + 0.5F, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)};
-    const auto tap = [&](const float2 p) { return source.sample(linear, p); };
-    output.write(fluted_glass(tap, at, words), pixel);
+    const float2 field = thickness_and_cosine.read(pixel).xy;
+    const shader_finish_film film = record.film;
+    const float3 mixed = film_color(display_decoded(source.rgb, record.source), field.y, {film.thickness * field.x, film.refractive_index, film.substrate_index, film.strength});
+    output.write(premultiply(float4(display_encoded(mixed, record.destination), source.a)), pixel);
 }

@@ -136,7 +136,7 @@ extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, ra
 }
 
 extern "C" rasm_rhino_status rasm_rhino_host_focus(rasm_rhino_session* session, uint32_t document) noexcept {
-    return entry(session_key_of(session), [document](rasm_rhino_session& held) { return ui::focus_ui_object(*held.scene, *held.ui, document, scene::Clock::now()); });
+    return entry(session_key_of(session), [document](rasm_rhino_session& held) { return ui::focus_ui_object(*held.ui, document, scene::Clock::now()); });
 }
 
 }

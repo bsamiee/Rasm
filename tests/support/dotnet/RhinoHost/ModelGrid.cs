@@ -53,5 +53,5 @@ public static class ModelGrid {
         from first in Size
         from second in Size
         let direction = axis / axis.Length
-        select (First: origin, Second: origin + (direction * first), Third: origin + (direction * (first + second)));
+        select (First: origin, Second: origin + direction * first, Third: origin + direction * (first + second));
 }

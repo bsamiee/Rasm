@@ -22,7 +22,7 @@ public class PolynomialPatchBenchmarks {
         ImmutableArray<double> values = new DeterministicLcg(53u).Generate(4 * cells, (rng, index) => {
             (double delta, DeterministicLcg next) = rng.NextRange(-0.2d, 0.2d);
             double bias = (index / cells) switch { 0 => 0d, 1 => 0.5d, 2 => -0.25d, _ => 1.5d };
-            return (bias + (index % cells / side * 0.1d) + (index % side * 0.15d) + delta, next);
+            return (bias + index % cells / side * 0.1d + index % side * 0.15d + delta, next);
         }).Items;
         Seq<Matrix<double>> components = toSeq(Range(0, 4)).Map(component => Matrix<double>.Build.DenseOfRowMajor(side, side, values.Skip(component * cells).Take(cells))).Strict();
         PolynomialPatch patch = new(HomogeneousGrid.Validated(components[0], components[1], components[2], components[3]).ThrowIfFail(),

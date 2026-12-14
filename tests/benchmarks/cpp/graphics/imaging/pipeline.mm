@@ -101,7 +101,7 @@ auto extents_of(Extent extent, std::size_t levels) -> std::vector<Extent> {
         const auto backing = use_heap ? harness.heap(heap_bytes).transform([](id<MTLHeap> _Nonnull made) -> id<MTLHeap> { return made; }) : std::expected<id<MTLHeap>, Compute_error>{nil};
         return backing.and_then([&](id<MTLHeap> heap_handle) {
             const auto alloc_plane = [&](Extent size) {
-                return heap_handle != nil ? harness.heap_texture(static_cast<id<MTLHeap> _Nonnull>(heap_handle), size.size(), MTLPixelFormatRGBA16Float, sampled_usage)
+                return heap_handle != nil ? test::metal::heap_texture(static_cast<id<MTLHeap> _Nonnull>(heap_handle), size.size(), MTLPixelFormatRGBA16Float, sampled_usage)
                                           : plane_of(harness, size, MTLPixelFormatRGBA16Float);
             };
             const auto planes = [&](std::span<const Extent> sizes) { return test::metal::collected(sizes | std::views::transform(alloc_plane)); };

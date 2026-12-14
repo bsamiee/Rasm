@@ -4,7 +4,6 @@
 
 #include <metal_stdlib>
 
-#include "blur/coverage_field.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
@@ -19,13 +18,10 @@ static inline auto swiftui_normalized_uv(const float2 position, const float4 bou
 
 static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
 
-static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> uint { return gray.r > 0.4H ? (red.g > 0.01H ? 2U : 3U) : uint(red.g > 0.01H); }
-
-static inline auto texture_coverage(const float2 uv, const float2 extent, const float4 control, const metal::texture2d<half> image) -> float {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
-    const float2 size = float2(image.get_width(), image.get_height());
-    const float2 source = fitted_coverage_uv(uv, extent, size, control.z);
-    return coverage_value(float(image.sample(linear, source).a), control.y);
+static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> rasm_metal_display_encoding {
+    const bool wide = red.g > 0.01H;
+    return gray.r > 0.4H ? (wide ? rasm_metal_display_encoding_display_p3 : rasm_metal_display_encoding_srgb)
+                         : (wide ? rasm_metal_display_encoding_linear_display_p3 : rasm_metal_display_encoding_linear_srgb);
 }
 
 static inline auto swiftui_sample_clamped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 {

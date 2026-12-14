@@ -62,16 +62,16 @@ public sealed class CurvesTests {
             Transform rigid = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
             Point3d start = rigid * Point3d.Origin;
             Vector3d tangent = rigid * Vector3d.XAxis;
-            using LineCurve line = new(start, start + (length * tangent)) { Domain = new Interval(-3d, 5d) };
-            double parameter = -3d + (8d * fraction);
+            using LineCurve line = new(start, start + length * tangent) { Domain = new Interval(-3d, 5d) };
+            double parameter = -3d + 8d * fraction;
             Seq<CurveAddress> addresses = [new CurveAddress.Along(CurveMeasure.Parameter, parameter), new CurveAddress.Along(CurveMeasure.Length, fraction * length), new CurveAddress.Along(CurveMeasure.NormalizedLength, fraction)];
             Assert.All(addresses, address => {
                 CurveJet jet = CurveEvaluation.Jet(line, address, 2, CurveEvaluationSide.Default).ThrowIfFail();
                 Assert.Equal(parameter, jet.At.Parameter, RhinoMath.SqrtEpsilon);
-                Assert.InRange(jet.At.Point.DistanceTo(start + (fraction * length * tangent)), 0d, ModelGrid.Model.Absolute);
+                Assert.InRange(jet.At.Point.DistanceTo(start + fraction * length * tangent), 0d, ModelGrid.Model.Absolute);
                 Assert.InRange((jet.Tangent - tangent).Length, 0d, RhinoMath.SqrtEpsilon);
                 Assert.Equal(2, jet.Derivatives.Count);
-                Assert.InRange((jet.Derivatives[0] - (length / 8d * tangent)).Length, 0d, RhinoMath.SqrtEpsilon);
+                Assert.InRange((jet.Derivatives[0] - length / 8d * tangent).Length, 0d, RhinoMath.SqrtEpsilon);
                 Assert.InRange(jet.Derivatives[1].Length + jet.Curvature.Length, 0d, RhinoMath.SqrtEpsilon);
                 Assert.Equal(fraction * length, CurveEvaluation.LengthAt(line, address).ThrowIfFail(), ModelGrid.Model.Absolute);
             });
@@ -142,7 +142,7 @@ public sealed class CurvesTests {
         using Curve chamfered = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Curve>(), rectangle, [CurveConstruction.Chamfer(ModelGrid.Model, 1d, 2d)]));
         Assert.True(chamfered.IsValidWithLog(out string log), log);
         Assert.True(chamfered.IsClosed);
-        Assert.Equal(26d - (4d * (3d - Math.Sqrt(5d))), chamfered.GetLength(), ModelGrid.Model.Absolute);
+        Assert.Equal(26d - 4d * (3d - Math.Sqrt(5d)), chamfered.GetLength(), ModelGrid.Model.Absolute);
         Assert.All(new Point3d[] { new(2d, 0d, 0d), new(7d, 0d, 0d), new(8d, 2d, 0d), new(8d, 4d, 0d), new(6d, 5d, 0d), new(1d, 5d, 0d), new(0d, 3d, 0d), new(0d, 1d, 0d) }, point => OnCurve(chamfered, point));
         Assert.True(chamfered.ClosestPoint(Point3d.Origin, out double nearest));
         Assert.Equal(2d / Math.Sqrt(5d), chamfered.PointAt(nearest).DistanceTo(Point3d.Origin), ModelGrid.Model.Absolute);
@@ -165,7 +165,7 @@ public sealed class CurvesTests {
         Assert.False(chamfered.IsClosed);
         Assert.Equal(path.PointAtStart, chamfered.PointAtStart);
         Assert.Equal(path.PointAtEnd, chamfered.PointAtEnd);
-        Assert.Equal(10d - (2d * (1.5 - Math.Sqrt(1.25))), chamfered.GetLength(), ModelGrid.Model.Absolute);
+        Assert.Equal(10d - 2d * (1.5 - Math.Sqrt(1.25)), chamfered.GetLength(), ModelGrid.Model.Absolute);
     }
 
     // --- [RIBBONS]
@@ -220,8 +220,8 @@ public sealed class CurvesTests {
     public void CircularInvoluteUnwindsSignedArcLengthOnEitherSideOfItsStart(double delta) {
         using ArcCurve circle = new(new Circle(3d)) { Domain = new Interval(0d, Math.Tau) };
         ParametricCurve.Involute involute = ParametricCurve.Involute.Validated(ModelGrid.Model, circle, Math.PI / 2d).ThrowIfFail();
-        double theta = (Math.PI / 2d) + delta;
-        Point3d expected = new(3d * (Math.Cos(theta) + (delta * Math.Sin(theta))), 3d * (Math.Sin(theta) - (delta * Math.Cos(theta))), 0d);
+        double theta = Math.PI / 2d + delta;
+        Point3d expected = new(3d * (Math.Cos(theta) + delta * Math.Sin(theta)), 3d * (Math.Sin(theta) - delta * Math.Cos(theta)), 0d);
         Assert.InRange(involute.Point(theta).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
     }
 

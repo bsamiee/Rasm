@@ -105,22 +105,22 @@ public static class Planar {
 
     // --- [DIAGRAMS]
 
-    public static IO<Seq<(Point3d Site, Polyline Cell)>> Voronoi(Tolerances tolerances, Rectangle3d frame, Seq<Point3d> sites)
+    public static IO<Seq<Polyline>> Voronoi(Tolerances tolerances, Rectangle3d frame, Seq<Point3d> sites)
         => from envelope in IO.lift(() => Fault.Unless(frame.IsValid && frame.Width > 0 && frame.Height > 0, RhinoReason.Invalid, frame).Map(_ => new Envelope(frame.X.Min, frame.X.Max, frame.Y.Min, frame.Y.Max)))
            from coordinates in IO.lift(Products.Each(sites, (site, index) =>
                from at in Local(tolerances, frame.Plane, site, index)
                from covered in Fault.Unless(envelope.Covers(at), RhinoReason.OutOfRange, site, index)
                select at))
-           from diagram in IO.lift(() => {
+           from cells in IO.lift(() => {
                VoronoiDiagramBuilder builder = new() { ClipEnvelope = envelope, Tolerance = tolerances.Absolute };
                builder.SetSites([.. coordinates]);
-               return builder.GetDiagram(s_factory);
+               return builder.GetDiagram(s_factory).Geometries.OfType<Polygon>().ToFrozenDictionary(static cell => (Coordinate)cell.UserData);
            })
-           from cells in IO.lift(Products.Each(toSeq(diagram.Geometries), (cell, index) => cell switch {
-               Polygon { UserData: Coordinate site } polygon => Fin.Succ((Site: World(frame.Plane, site), Cell: Ring(frame.Plane, polygon.Shell))),
-               _ => Fault.Of(RhinoReason.Mismatched, cell.GeometryType, index),
-           }))
-           select cells;
+           let first = coordinates.Map(static (at, index) => (At: at, Index: index)).DistinctBy(static site => site.At).ToFrozenDictionary(static site => site.At, static site => site.Index)
+           from owned in IO.lift(Products.Each(coordinates, (at, index) => first[at] == index && cells.TryGetValue(at, out Polygon? cell)
+               ? Ring(frame.Plane, cell.Shell)
+               : Fin.Fail<Polyline>(Fault.Of(RhinoReason.Repeated, sites[index], index))))
+           select owned;
 
     // --- [BOUNDARY]
 

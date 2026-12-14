@@ -1,3 +1,4 @@
+#include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #ifdef __METAL_VERSION__
@@ -6,8 +7,8 @@
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
+#include "graphics/shading/perceptual.h"
 #include "graphics/shading/projections.h"
 #include "graphics/vector/bezier.h"
 #endif
@@ -21,6 +22,27 @@ typedef struct shading_sample_input {
     int32_t reach;
 } shading_sample_input;
 
+typedef struct shading_noise_input {
+    rasm_metal_noise_source_parameters source;
+    packed_float4 point;
+    uint32_t field;
+} shading_noise_input;
+
+typedef struct shading_mix_input {
+    packed_float4 from;
+    packed_float4 to;
+    float amount;
+} shading_mix_input;
+
+typedef struct shading_lens_input {
+    packed_float2 point;
+    float corner_radius;
+    uint32_t continuous;
+} shading_lens_input;
+
+static_assert(sizeof(shading_noise_input) == 124 && alignof(shading_noise_input) == 4);
+static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
+static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 static_assert(sizeof(shading_sample_input) == 20);
 static_assert(alignof(shading_sample_input) == 4);
 static_assert(__builtin_offsetof(shading_sample_input, sampling) == 8);
@@ -42,8 +64,7 @@ using namespace metal;
     const device rasm_metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    const auto instruction = instructions[index];
-    const Field_sample field = field_primitive(instruction.code, float2(points[index]), float4(instruction.first), float4(instruction.second));
+    const Field_sample field = field_composed(instructions[index], float2(points[index]), field_empty(), field_empty());
     output[index] = packed_float2(field.distance, field.width);
 }
 
@@ -174,11 +195,31 @@ using namespace metal;
     const auto neutral = [&](const float2 at) { return float4(float3(ramp(at)), 1.0F); };
     const Optical_refraction dispersive{packed_float3(0.6F, 0.0F, 0.8F), 12.0F, 1.5F, 5.0F, material};
     const Optical_refraction monochromatic{dispersive.normal, dispersive.depth, dispersive.base_ior, 0.0F, material};
-    output[index * 5U] = packed_float4(sellmeier_ior(material, 0.440F), sellmeier_ior(material, 0.550F), sellmeier_ior(material, 0.660F), fresnel_schlick(1.0F, 0.04F));
+    output[index * 5U] = packed_float4(sellmeier_ior(material, 0.4861F), sellmeier_ior(material, 0.5876F), sellmeier_ior(material, 0.6563F), 0.0F);
     output[index * 5U + 1U] = packed_float4(spectral_refraction(colored, float2(0.0F), dispersive));
     output[index * 5U + 2U] = packed_float4(spectral_refraction(neutral, float2(0.0F), dispersive));
     output[index * 5U + 3U] = packed_float4(spectral_refraction(colored, float2(0.0F), monochromatic));
     output[index * 5U + 4U] = packed_float4(optical_frost(colored, float2(0.0F), 1.0F));
+}
+
+[[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    output[index] = noise_sample(item.source, float4(item.point), item.field).value;
+}
+
+[[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    output[index] = packed_float4(perceptual_mix(float4(item.from), float4(item.to), item.amount));
+}
+
+[[kernel]] void lens_probe(
+    device packed_float4* output [[buffer(0)]], const device shading_lens_input* inputs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
+    const auto surface = [&](const float2 at) { return convex_lens_surface(lens, lens.contour(at), 1.0F); };
+    const auto fall = [&](const float2 step) { return (surface(float2(item.point) - step).height - surface(float2(item.point) + step).height) / (2.0F * reach); };
+    const float3 normal = surface(float2(item.point)).normal;
+    output[index] = packed_float4(float4(normal.xy / normal.z, fall(float2(reach, 0.0F)), fall(float2(0.0F, reach))));
 }
 
 [[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {

@@ -1,7 +1,6 @@
 #include "metal/pipeline_metrics.hpp"
 
 #import <Foundation/Foundation.h>
-#include <libkern/OSByteOrder.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 
@@ -25,6 +24,8 @@ namespace {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::uint32_t metal_fat_cigam = 0xBEBA'FECBU;
+
+constexpr std::array<std::string_view, 4> stage_sections{"__compute", "__vertex", "__fragment", "__mesh"};
 
 constexpr std::array<std::string_view, 7> memory_opcodes{
     "load",
@@ -75,6 +76,12 @@ constexpr std::array<std::string_view, 36> alu_opcodes{
     "extractvalue",
 };
 
+constexpr std::array<std::string_view, 6> texture_calls{"texture", "sample", "read_", "write_", "get_width", "get_height"};
+
+constexpr std::array<std::string_view, 3> memory_calls{"@air.atomic", "@air.wg.barrier", "@air.simdgroup"};
+
+constexpr std::array<std::string_view, 7> alu_calls{"@air.fast_", "@air.precise_", "@air.clamp", "@air.fma", "@llvm.fma", "@air.min", "@air.max"};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Slice_range {
@@ -84,8 +91,17 @@ struct Slice_range {
 
 struct Macho_walk {
     std::size_t cursor;
-    std::uint64_t binary_bytes;
-    std::uint64_t code_bytes;
+    std::vector<section_64> sections{};
+};
+
+struct Captured_compiler {
+    id<MTL4PipelineDataSetSerializer> _Nonnull serializer;
+    id<MTL4Compiler> _Nonnull compiler;
+};
+
+struct Binary_archive_lookup {
+    std::uint64_t bytes{};
+    double lookup_ns{};
 };
 
 struct Air_parse_state {
@@ -93,12 +109,27 @@ struct Air_parse_state {
     std::optional<std::string> active{};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-auto ns_string(std::string_view text) -> NSString* _Nonnull {
-    NSString* const created = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
-    return created == nil ? @"" : created;
-}
+class Temporary_archive {
+public:
+    explicit Temporary_archive(std::string_view entry)
+        : url_{[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"rasm_metal_%@_%@.metallib", ns_string(entry), NSUUID.UUID.UUIDString]]]} {}
+
+    Temporary_archive(Temporary_archive&&) = delete;
+    auto operator=(Temporary_archive&&) -> Temporary_archive& = delete;
+
+    ~Temporary_archive() { [NSFileManager.defaultManager removeItemAtURL:url_ error:nil]; }
+
+    auto url() const noexcept -> NSURL* _Nonnull { return url_; }
+
+    auto contents() const -> NSData* _Nullable { return [NSData dataWithContentsOfURL:url_]; }
+
+private:
+    NSURL* _Nonnull url_;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename T>
 auto load_at(std::span<const std::byte> bytes, std::size_t offset) -> std::optional<T> {
@@ -110,93 +141,53 @@ auto load_at(std::span<const std::byte> bytes, std::size_t offset) -> std::optio
                                                                         : std::nullopt;
 }
 
-auto fixed_name(const char (&chars)[16]) -> std::string_view {
-    const auto span = std::span<const char, 16>{chars};
-    const auto zero = std::ranges::find(span, '\0');
-    return std::string_view{span.data(), static_cast<std::size_t>(zero - span.begin())};
+auto fixed_name(std::span<const char, 16> chars) -> std::string_view {
+    const auto zero = std::ranges::find(chars, '\0');
+    return std::string_view{chars.data(), static_cast<std::size_t>(zero - chars.begin())};
 }
 
-auto parse_inner_code_bytes(std::span<const std::byte> object_bytes) -> std::uint64_t {
-    const auto header = load_at<mach_header_64>(object_bytes, 0U);
-    return header && header->magic == MH_MAGIC_64 ? [&] {
-        const auto walked =
-            std::ranges::fold_left(std::views::indices(header->ncmds), Macho_walk{.cursor = sizeof(mach_header_64), .binary_bytes = 0ULL, .code_bytes = 0ULL}, [&](Macho_walk held, std::uint32_t) {
-                const auto cmd = load_at<load_command>(object_bytes, held.cursor);
-                return !cmd || cmd->cmdsize == 0U || cmd->cmdsize > object_bytes.size() - held.cursor
-                           ? Macho_walk{.cursor = object_bytes.size(), .binary_bytes = 0ULL, .code_bytes = held.code_bytes}
-                           : [&] {
-                                 const auto seg = cmd->cmd == LC_SEGMENT_64 ? load_at<segment_command_64>(object_bytes, held.cursor) : std::nullopt;
-                                 const std::uint64_t added = seg ? std::ranges::fold_left(std::views::indices(seg->nsects),
-                                                                       0ULL,
-                                                                       [&](std::uint64_t sum, std::uint32_t idx) {
-                                                                           const auto sect =
-                                                                               load_at<section_64>(object_bytes, held.cursor + sizeof(segment_command_64) + (std::size_t{idx} * sizeof(section_64)));
-                                                                           const bool is_text = sect && fixed_name(sect->segname) == "__TEXT" && fixed_name(sect->sectname) == "__text";
-                                                                           return sum + (is_text ? sect->size : 0ULL);
-                                                                       })
-                                                                 : 0ULL;
-                                 return Macho_walk{.cursor = held.cursor + cmd->cmdsize, .binary_bytes = 0ULL, .code_bytes = held.code_bytes + added};
-                             }();
-            });
-        return walked.code_bytes;
-    }()
-                                                  : 0ULL;
+auto sections_of(std::span<const std::byte> object) -> std::vector<section_64> {
+    const auto header = load_at<mach_header_64>(object, 0U).and_then([](const mach_header_64& held) { return held.magic == MH_MAGIC_64 ? std::optional{held} : std::nullopt; });
+    const auto commands = std::views::indices(header ? header->ncmds : 0U);
+    return std::ranges::fold_left(commands, Macho_walk{.cursor = sizeof(mach_header_64)}, [object](Macho_walk held, std::uint32_t) {
+        const auto command = load_at<load_command>(object, held.cursor);
+        const auto segment = command && command->cmd == LC_SEGMENT_64 ? load_at<segment_command_64>(object, held.cursor) : std::nullopt;
+        const bool valid = command && command->cmdsize != 0U && command->cmdsize <= object.size() - held.cursor;
+        held.sections.append_range(std::views::indices(valid && segment ? segment->nsects : 0U) | std::views::transform([object, cursor = held.cursor](std::uint32_t at) {
+            return load_at<section_64>(object, cursor + sizeof(segment_command_64) + (std::size_t{at} * sizeof(section_64))).value_or(section_64{});
+        }));
+        held.cursor = valid ? held.cursor + command->cmdsize : object.size();
+        return held;
+    }).sections;
+}
+
+auto code_bytes_of(std::span<const std::byte> object) -> std::uint64_t {
+    return std::ranges::fold_left(sections_of(object), 0ULL, [](std::uint64_t sum, const section_64& section) {
+        return sum + (fixed_name(section.segname) == SEG_TEXT && fixed_name(section.sectname) == SECT_TEXT ? section.size : 0ULL);
+    });
 }
 
 auto parse_gpu_slice(std::span<const std::byte> slice) -> Binary_sizes {
-    const auto header = load_at<mach_header_64>(slice, 0U);
-    return header && header->magic == MH_MAGIC_64 ? [&] {
-        const auto walked =
-            std::ranges::fold_left(std::views::indices(header->ncmds), Macho_walk{.cursor = sizeof(mach_header_64), .binary_bytes = 0ULL, .code_bytes = 0ULL}, [&](Macho_walk held, std::uint32_t) {
-                const auto cmd = load_at<load_command>(slice, held.cursor);
-                return !cmd || cmd->cmdsize == 0U || cmd->cmdsize > slice.size() - held.cursor
-                           ? Macho_walk{.cursor = slice.size(), .binary_bytes = held.binary_bytes, .code_bytes = held.code_bytes}
-                           : [&] {
-                                 const auto seg = cmd->cmd == LC_SEGMENT_64 ? load_at<segment_command_64>(slice, held.cursor) : std::nullopt;
-                                 const auto step = seg ? std::ranges::fold_left(std::views::indices(seg->nsects),
-                                                             Binary_sizes{},
-                                                             [&](Binary_sizes sum, std::uint32_t idx) {
-                                                                 const auto sect = load_at<section_64>(slice, held.cursor + sizeof(segment_command_64) + (std::size_t{idx} * sizeof(section_64)));
-                                                                 const bool stage_obj = sect
-                                                                                        && (fixed_name(sect->sectname) == "__compute" || fixed_name(sect->sectname) == "__vertex"
-                                                                                            || fixed_name(sect->sectname) == "__fragment" || fixed_name(sect->sectname) == "__mesh");
-                                                                 const bool bounded = stage_obj && sect->offset <= slice.size() && sect->size <= slice.size() - sect->offset;
-                                                                 const std::uint64_t inner = bounded ? parse_inner_code_bytes(slice.subspan(sect->offset, sect->size)) : 0ULL;
-                                                                 return Binary_sizes{
-                                                                     .archive_bytes = 0ULL,
-                                                                     .binary_bytes = sum.binary_bytes + (stage_obj ? sect->size : 0ULL),
-                                                                     .code_bytes = sum.code_bytes + inner,
-                                                                 };
-                                                             })
-                                                       : Binary_sizes{};
-                                 return Macho_walk{
-                                     .cursor = held.cursor + cmd->cmdsize,
-                                     .binary_bytes = held.binary_bytes + step.binary_bytes,
-                                     .code_bytes = held.code_bytes + step.code_bytes,
-                                 };
-                             }();
-            });
-        return Binary_sizes{.archive_bytes = 0ULL, .binary_bytes = walked.binary_bytes, .code_bytes = walked.code_bytes};
-    }()
-                                                  : Binary_sizes{};
+    auto stages = sections_of(slice) | std::views::filter([](const section_64& section) { return std::ranges::contains(stage_sections, fixed_name(section.sectname)); });
+    return std::ranges::fold_left(stages, Binary_sizes{}, [slice](Binary_sizes held, const section_64& section) {
+        const bool bounded = section.offset <= slice.size() && section.size <= slice.size() - section.offset;
+        held.binary_bytes += section.size;
+        held.code_bytes += bounded ? code_bytes_of(slice.subspan(section.offset, section.size)) : 0ULL;
+        return held;
+    });
 }
 
 auto fat_slices(std::span<const std::byte> bytes) -> std::vector<Slice_range> {
-    const auto header = load_at<fat_header>(bytes, 0U);
-    const bool is_64 = header && header->magic == FAT_CIGAM_64;
-    const bool is_32 = header && (header->magic == FAT_CIGAM || header->magic == metal_fat_cigam);
-    const std::uint32_t count = (is_64 || is_32) ? OSSwapBigToHostInt32(header->nfat_arch) : 0U;
-    return is_64   ? std::views::indices(count) | std::views::transform([&](std::uint32_t idx) -> Slice_range {
-        const auto arch = load_at<fat_arch_64>(bytes, sizeof(fat_header) + (std::size_t{idx} * sizeof(fat_arch_64)));
-        return arch ? Slice_range{.offset = static_cast<std::size_t>(OSSwapBigToHostInt64(arch->offset)), .size = static_cast<std::size_t>(OSSwapBigToHostInt64(arch->size))}
-                    : Slice_range{.offset = 0U, .size = 0U};
-    }) | std::ranges::to<std::vector>()
-           : is_32 ? std::views::indices(count) | std::views::transform([&](std::uint32_t idx) -> Slice_range {
-                 const auto arch = load_at<fat_arch>(bytes, sizeof(fat_header) + (std::size_t{idx} * sizeof(fat_arch)));
-                 return arch ? Slice_range{.offset = static_cast<std::size_t>(OSSwapBigToHostInt32(arch->offset)), .size = static_cast<std::size_t>(OSSwapBigToHostInt32(arch->size))}
-                             : Slice_range{.offset = 0U, .size = 0U};
-             }) | std::ranges::to<std::vector>()
-                   : std::vector<Slice_range>{{.offset = 0U, .size = bytes.size()}};
+    const auto header = load_at<fat_header>(bytes, 0U).value_or(fat_header{});
+    const auto listed = [&]<typename Arch>(std::type_identity<Arch>) {
+        return std::views::indices(std::byteswap(header.nfat_arch)) | std::views::transform([bytes](std::uint32_t at) {
+            const auto arch = load_at<Arch>(bytes, sizeof(fat_header) + (std::size_t{at} * sizeof(Arch))).value_or(Arch{});
+            return Slice_range{.offset = std::byteswap(arch.offset), .size = std::byteswap(arch.size)};
+        }) | std::ranges::to<std::vector>();
+    };
+    return header.magic == FAT_CIGAM_64                                   ? listed(std::type_identity<fat_arch_64>{})
+           : header.magic == FAT_CIGAM || header.magic == metal_fat_cigam ? listed(std::type_identity<fat_arch>{})
+                                                                          : std::vector<Slice_range>{{.offset = 0U, .size = bytes.size()}};
 }
 
 auto extract_defined_name(std::string_view line) -> std::optional<std::string> {
@@ -221,20 +212,17 @@ auto trimmed_opcode(std::string_view instruction) -> std::string_view {
     return end != std::string_view::npos ? after_tail.substr(0U, end) : after_tail;
 }
 
+auto mentions(std::string_view line, std::span<const std::string_view> calls) -> bool {
+    return std::ranges::any_of(calls, [line](std::string_view call) { return line.contains(call); });
+}
+
 auto classify_air_line(std::string_view line) -> Air_counts {
-    const bool is_instruction = line.size() >= 3U && line[0] == ' ' && line[1] == ' ' && line[2] != ' ' && line[2] != ';' && line.find(':') == std::string_view::npos;
+    const bool is_instruction = line.size() >= 3U && line[0] == ' ' && line[1] == ' ' && line[2] != ' ' && line[2] != ';' && !line.contains(':');
     return !is_instruction ? Air_counts{} : [&] {
         const std::string_view opcode = trimmed_opcode(line);
-        const bool is_texture = line.find("@air.") != std::string_view::npos
-                                && (line.find("texture") != std::string_view::npos || line.find("sample") != std::string_view::npos || line.find("read_") != std::string_view::npos
-                                    || line.find("write_") != std::string_view::npos || line.find("get_width") != std::string_view::npos || line.find("get_height") != std::string_view::npos);
-        const bool is_memory = !is_texture
-                               && (std::ranges::contains(memory_opcodes, opcode) || line.find("@air.atomic") != std::string_view::npos || line.find("@air.wg.barrier") != std::string_view::npos
-                                   || line.find("@air.simdgroup") != std::string_view::npos);
-        const bool is_alu = !is_texture && !is_memory
-                            && (std::ranges::contains(alu_opcodes, opcode) || line.find("@air.fast_") != std::string_view::npos || line.find("@air.precise_") != std::string_view::npos
-                                || line.find("@air.clamp") != std::string_view::npos || line.find("@air.fma") != std::string_view::npos || line.find("@llvm.fma") != std::string_view::npos
-                                || line.find("@air.min") != std::string_view::npos || line.find("@air.max") != std::string_view::npos);
+        const bool is_texture = line.contains("@air.") && mentions(line, texture_calls);
+        const bool is_memory = !is_texture && (std::ranges::contains(memory_opcodes, opcode) || mentions(line, memory_calls));
+        const bool is_alu = !is_texture && !is_memory && (std::ranges::contains(alu_opcodes, opcode) || mentions(line, alu_calls));
         return Air_counts{.total = 1ULL, .alu = is_alu ? 1ULL : 0ULL, .texture = is_texture ? 1ULL : 0ULL, .memory = is_memory ? 1ULL : 0ULL};
     }();
 }
@@ -253,158 +241,95 @@ auto disassemble_metallib(const std::filesystem::path& library_path) -> std::str
         return launched == YES && launch_error == nil ? [&] {
             NSData* const raw = [output_pipe.fileHandleForReading readDataToEndOfFile];
             [task waitUntilExit];
-            return task.terminationStatus == 0 && raw != nil ? std::string{static_cast<const char*>(raw.bytes), raw.length} : std::string{};
+            std::string text;
+            text.resize_and_overwrite(task.terminationStatus == 0 ? raw.length : 0U, [raw](char* into, std::size_t size) {
+                [raw getBytes:into length:size];
+                return size;
+            });
+            return text;
         }()
                                                       : std::string{};
     }
 }
 
-auto unique_archive_url(std::string_view stem) -> NSURL* _Nonnull {
-    NSString* const filename = [NSString stringWithFormat:@"rasm_metal_%@_%@.metallib", ns_string(stem), [[NSUUID UUID] UUIDString]];
-    return [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:filename]];
+auto archive_sizes(NSData* _Nullable archive) -> Binary_sizes {
+    std::vector<std::byte> bytes(archive.length);
+    [archive getBytes:bytes.data() length:bytes.size()];
+    return parse_metal_archive_sizes(bytes);
 }
 
-auto read_and_remove_archive(NSURL* _Nonnull url) -> Binary_sizes {
-    NSData* const data = [NSData dataWithContentsOfURL:url];
-    [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
-    return data == nil ? Binary_sizes{} : parse_metal_archive_sizes(std::span<const std::byte>{static_cast<const std::byte*>(data.bytes), data.length});
-}
-
-auto make_compute_descriptor(id<MTLLibrary> _Nonnull library, std::string_view entry, std::span<const Function_constant> constants, const std::optional<Stitched_graph>& stitched)
-    -> MTL4ComputePipelineDescriptor* _Nonnull {
-    MTL4LibraryFunctionDescriptor* const base = [MTL4LibraryFunctionDescriptor new];
-    base.name = ns_string(entry);
-    base.library = library;
-    MTL4FunctionDescriptor* const fn_desc = constants.empty() ? static_cast<MTL4FunctionDescriptor* _Nonnull>(base) : [&]()->MTL4FunctionDescriptor* _Nonnull {
-        MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
-        std::ranges::for_each(constants, [values](const Function_constant& item) {
-            const Overloaded assign{
-                [values, index = item.index](bool flag) {
-                    const BOOL raw = flag ? YES : NO;
-                    [values setConstantValue:&raw type:MTLDataTypeBool atIndex:index];
-                },
-                [values, index = item.index](std::uint32_t value) { [values setConstantValue:&value type:MTLDataTypeUInt atIndex:index]; },
-                [values, index = item.index](std::int32_t value) { [values setConstantValue:&value type:MTLDataTypeInt atIndex:index]; },
-                [values, index = item.index](float value) { [values setConstantValue:&value type:MTLDataTypeFloat atIndex:index]; },
-            };
-            item.value.visit(assign);
-        });
-        MTL4SpecializedFunctionDescriptor* const specialized = [MTL4SpecializedFunctionDescriptor new];
-        specialized.functionDescriptor = base;
-        specialized.constantValues = values;
-        return specialized;
-    }
-    ();
-    MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
-    descriptor.computeFunctionDescriptor = fn_desc;
-    std::ranges::for_each(stitched, [&](const Stitched_graph& graph_spec) {
-        MTLFunctionStitchingInputNode* const color_arg = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:0U];
-        MTLFunctionStitchingInputNode* const position_arg = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:1U];
-        MTLFunctionStitchingInputNode* const extent_arg = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:2U];
-        MTLFunctionStitchingInputNode* const record_arg = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:3U];
-        NSMutableArray<MTLFunctionStitchingFunctionNode*>* const nodes = [NSMutableArray new];
-        MTLFunctionStitchingFunctionNode* const first = [[MTLFunctionStitchingFunctionNode alloc] initWithName:ns_string(graph_spec.steps.front())
-                                                                                                     arguments:@[ color_arg, position_arg, extent_arg, record_arg ]
-                                                                                           controlDependencies:@[]];
-        [nodes addObject:first];
-        struct Chain_state {
-            id<MTLFunctionStitchingNode> _Nonnull color;
-            id<MTLFunctionStitchingNode> _Nonnull record;
-        };
-        const Chain_state final_state =
-            std::ranges::fold_left(graph_spec.steps | std::views::drop(1U), Chain_state{.color = first, .record = record_arg}, [&](Chain_state held, const std::string& step_name) {
-                MTLFunctionStitchingFunctionNode* const advance = [[MTLFunctionStitchingFunctionNode alloc] initWithName:ns_string(graph_spec.next_step)
-                                                                                                               arguments:@[ held.record ]
-                                                                                                     controlDependencies:@[]];
-                MTLFunctionStitchingFunctionNode* const applied = [[MTLFunctionStitchingFunctionNode alloc] initWithName:ns_string(step_name)
-                                                                                                               arguments:@[ held.color, position_arg, extent_arg, advance ]
-                                                                                                     controlDependencies:@[]];
-                [nodes addObject:advance];
-                [nodes addObject:applied];
-                return Chain_state{.color = applied, .record = advance};
-            });
-        MTLFunctionStitchingGraph* const graph = [[MTLFunctionStitchingGraph alloc] initWithFunctionName:ns_string(graph_spec.function_name)
-                                                                                                   nodes:nodes
-                                                                                              outputNode:static_cast<MTLFunctionStitchingFunctionNode*>(final_state.color)
-                                                                                              attributes:@[]];
-        std::vector<std::string> names = graph_spec.steps;
-        std::ranges::for_each(graph_spec.steps.size() > 1U ? std::optional{graph_spec.next_step} : std::nullopt, [&names](const std::string& item) { names.push_back(item); });
-        std::ranges::sort(names);
-        const auto trailing = std::ranges::unique(names);
-        names.erase(trailing.begin(), trailing.end());
-        NSMutableArray<MTL4FunctionDescriptor*>* const linked_descs = [NSMutableArray arrayWithCapacity:names.size()];
-        std::ranges::for_each(names, [&](const std::string& item) {
-            MTL4LibraryFunctionDescriptor* const sub = [MTL4LibraryFunctionDescriptor new];
-            sub.name = ns_string(item);
-            sub.library = library;
-            [linked_descs addObject:sub];
-        });
-        MTL4StitchedFunctionDescriptor* const stitched_desc = [MTL4StitchedFunctionDescriptor new];
-        stitched_desc.functionGraph = graph;
-        stitched_desc.functionDescriptors = linked_descs;
-        MTL4StaticLinkingDescriptor* const linking = [MTL4StaticLinkingDescriptor new];
-        linking.functionDescriptors = @[ stitched_desc ];
-        descriptor.staticLinkingDescriptor = linking;
+auto capturing_compiler(id<MTLDevice> _Nonnull device) -> std::expected<Captured_compiler, Compute_error> {
+    MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
+    captured.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+    MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
+    descriptor.pipelineDataSetSerializer = [device newPipelineDataSetSerializerWithDescriptor:captured];
+    NSError* error = nil;
+    const auto compiler = [device newCompilerWithDescriptor:descriptor error:&error];
+    return present(compiler, Compute_failure::pipeline, "Cannot create capturing MTL4Compiler", error).transform([descriptor](id<MTL4Compiler> _Nonnull made) {
+        return Captured_compiler{.serializer = static_cast<id<MTL4PipelineDataSetSerializer> _Nonnull>(descriptor.pipelineDataSetSerializer), .compiler = made};
     });
-    return descriptor;
 }
 
-auto serialize_compute_sizes(const Compute_harness& harness, const Kernel& kernel) -> Binary_sizes {
+auto flushed(id<MTL4PipelineDataSetSerializer> _Nonnull serializer, const Temporary_archive& archive) -> std::expected<void, Compute_error> {
+    NSError* error = nil;
+    const BOOL written = [serializer serializeAsArchiveAndFlushToURL:archive.url() error:&error];
+    return require(written == YES, Compute_failure::pipeline, "Cannot serialize MTL4Archive", error);
+}
+
+template <std::invocable<id<MTL4Compiler>> Compile>
+auto compiled_sizes(const Compute_harness& harness, std::string_view entry, Compile compile) -> Binary_sizes {
     @autoreleasepool {
-        MTL4PipelineDataSetSerializerDescriptor* const ser_desc = [MTL4PipelineDataSetSerializerDescriptor new];
-        ser_desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
-        const id<MTL4PipelineDataSetSerializer> serializer = [harness.device() newPipelineDataSetSerializerWithDescriptor:ser_desc];
-        MTL4CompilerDescriptor* const comp_desc = [MTL4CompilerDescriptor new];
-        comp_desc.pipelineDataSetSerializer = serializer;
-        NSError* compiler_error = nil;
-        const id<MTL4Compiler> compiler = [harness.device() newCompilerWithDescriptor:comp_desc error:&compiler_error];
-        return compiler == nil || compiler_error != nil ? Binary_sizes{} : [&] {
-            MTL4ComputePipelineDescriptor* const pipe_desc = make_compute_descriptor(harness.library(), kernel.entry, kernel.constants, kernel.stitched);
-            NSError* pipe_error = nil;
-            const id<MTLComputePipelineState> made = [compiler newComputePipelineStateWithDescriptor:pipe_desc compilerTaskOptions:nil error:&pipe_error];
-            return made == nil || pipe_error != nil ? Binary_sizes{} : [&] {
-                NSURL* const url = unique_archive_url(kernel.entry);
-                NSError* ser_error = nil;
-                const BOOL ok = [serializer serializeAsArchiveAndFlushToURL:url error:&ser_error];
-                return ok == YES && ser_error == nil ? read_and_remove_archive(url) : Binary_sizes{};
-            }();
-        }();
+        return capturing_compiler(harness.device())
+            .and_then([&](const Captured_compiler& captured) {
+                const Temporary_archive archive{entry};
+                return std::invoke(compile, captured.compiler).and_then([&](const auto&) { return flushed(captured.serializer, archive); }).transform([&] {
+                    return archive_sizes(archive.contents());
+                });
+            })
+            .value_or(Binary_sizes{});
     }
 }
 
-auto serialize_render_sizes(const Compute_harness& harness, const Compiled_draw& draw) -> Binary_sizes {
-    @autoreleasepool {
-        MTL4PipelineDataSetSerializerDescriptor* const ser_desc = [MTL4PipelineDataSetSerializerDescriptor new];
-        ser_desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
-        const id<MTL4PipelineDataSetSerializer> serializer = [harness.device() newPipelineDataSetSerializerWithDescriptor:ser_desc];
-        MTL4CompilerDescriptor* const comp_desc = [MTL4CompilerDescriptor new];
-        comp_desc.pipelineDataSetSerializer = serializer;
-        NSError* compiler_error = nil;
-        const id<MTL4Compiler> compiler = [harness.device() newCompilerWithDescriptor:comp_desc error:&compiler_error];
-        return compiler == nil || compiler_error != nil ? Binary_sizes{} : [&] {
-            MTL4LibraryFunctionDescriptor* const v_desc = [MTL4LibraryFunctionDescriptor new];
-            v_desc.name = ns_string(draw.vertex_entry);
-            v_desc.library = harness.library();
-            MTL4LibraryFunctionDescriptor* const f_desc = [MTL4LibraryFunctionDescriptor new];
-            f_desc.name = ns_string(draw.fragment_entry);
-            f_desc.library = harness.library();
-            MTL4RenderPipelineDescriptor* const pipe_desc = [MTL4RenderPipelineDescriptor new];
-            pipe_desc.vertexFunctionDescriptor = v_desc;
-            pipe_desc.fragmentFunctionDescriptor = f_desc;
-            std::ranges::for_each(std::views::indices(draw.color_formats.size()), [&](std::size_t at) {
-                pipe_desc.colorAttachments[at].pixelFormat = draw.color_formats[at];
-                pipe_desc.colorAttachments[at].writeMask = at < draw.write_masks.size() ? draw.write_masks[at] : MTLColorWriteMaskAll;
+auto binary_archive_lookup(const Compute_harness& harness, std::string_view entry, const std::function<std::chrono::steady_clock::time_point()>& clock)
+    -> std::expected<Binary_archive_lookup, Compute_error> {
+    const id<MTLDevice> device = harness.device();
+    const Temporary_archive stored{entry};
+    MTLComputePipelineDescriptor* const pipeline = [MTLComputePipelineDescriptor new];
+    const auto opened = [device](NSURL* _Nullable url) {
+        MTLBinaryArchiveDescriptor* const descriptor = [MTLBinaryArchiveDescriptor new];
+        descriptor.url = url;
+        NSError* error = nil;
+        const auto archive = [device newBinaryArchiveWithDescriptor:descriptor error:&error];
+        return present(archive, Compute_failure::pipeline, "Cannot open MTLBinaryArchive", error);
+    };
+    return present([harness.library() newFunctionWithName:ns_string(entry)], Compute_failure::function, std::format("No Metal function named {}", entry))
+        .and_then([&](id<MTLFunction> _Nonnull function) {
+            pipeline.computeFunction = function;
+            return opened(nil);
+        })
+        .and_then([&](id<MTLBinaryArchive> _Nonnull archive) {
+            NSError* error = nil;
+            const BOOL written = [archive addComputePipelineFunctionsWithDescriptor:pipeline error:&error] && [archive serializeToURL:stored.url() error:&error];
+            return require(written == YES, Compute_failure::pipeline, "Cannot serialize MTLBinaryArchive", error);
+        })
+        .and_then([&] { return opened(stored.url()); })
+        .and_then([&](id<MTLBinaryArchive> _Nonnull archive) {
+            pipeline.binaryArchives = @[ archive ];
+            NSError* error = nil;
+            const auto start = clock();
+            const auto made = [device newComputePipelineStateWithDescriptor:pipeline options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:&error];
+            const double lookup_ns = std::chrono::duration<double, std::nano>{clock() - start}.count();
+            return present(made, Compute_failure::pipeline, std::format("MTLBinaryArchive lookup missed {}", entry), error).transform([&](id<MTLComputePipelineState> _Nonnull) {
+                return Binary_archive_lookup{.bytes = stored.contents().length, .lookup_ns = lookup_ns};
             });
-            NSError* pipe_error = nil;
-            const id<MTLRenderPipelineState> made = [compiler newRenderPipelineStateWithDescriptor:pipe_desc compilerTaskOptions:nil error:&pipe_error];
-            return made == nil || pipe_error != nil ? Binary_sizes{} : [&] {
-                NSURL* const url = unique_archive_url(draw.fragment_entry);
-                NSError* ser_error = nil;
-                const BOOL ok = [serializer serializeAsArchiveAndFlushToURL:url error:&ser_error];
-                return ok == YES && ser_error == nil ? read_and_remove_archive(url) : Binary_sizes{};
-            }();
-        }();
-    }
+        });
+}
+
+auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options, std::string detail)
+    -> std::expected<id<MTLComputePipelineState>, Compute_error> {
+    NSError* error = nil;
+    const auto made = [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:options error:&error];
+    return present(made, Compute_failure::pipeline, std::move(detail), error);
 }
 
 auto sum_air(Air_counts lhs, Air_counts rhs) noexcept -> Air_counts {
@@ -435,22 +360,15 @@ auto parse_metal_archive_sizes(std::span<const std::byte> archive_bytes) -> Bina
 }
 
 auto parse_air_disassembly(std::string_view text) -> std::map<std::string, Air_counts, std::less<>> {
-    const Air_parse_state parsed = std::ranges::fold_left(text | std::views::split('\n'), Air_parse_state{}, [](Air_parse_state state, auto raw_line) {
+    return std::ranges::fold_left(text | std::views::split('\n'), Air_parse_state{}, [](Air_parse_state state, auto raw_line) {
         const std::string_view line{raw_line.begin(), raw_line.end()};
-        const auto defined = extract_defined_name(line);
-        const bool closing = line.starts_with("}");
-        std::ranges::for_each(defined, [&](const std::string& name) {
-            state.active = name;
-            state.counts.try_emplace(name, Air_counts{});
-        });
-        std::ranges::for_each(!defined && closing ? std::optional{0} : std::nullopt, [&](int) { state.active.reset(); });
-        std::ranges::for_each(!defined && !closing && state.active ? state.active : std::nullopt, [&](const std::string& active_name) {
-            const Air_counts delta = classify_air_line(line);
-            state.counts[active_name] = sum_air(state.counts[active_name], delta);
+        state.active = line.starts_with('}') ? std::nullopt : extract_defined_name(line).or_else([&state] { return state.active; });
+        std::ranges::for_each(state.active, [&state, line](const std::string& name) {
+            Air_counts& held = state.counts[name];
+            held = sum_air(held, classify_air_line(line));
         });
         return state;
-    });
-    return parsed.counts;
+    }).counts;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -462,16 +380,22 @@ auto Pipeline_inspector::air_of(std::string_view entry) const -> Air_counts {
     return found != air_table_.end() ? found->second : Air_counts{};
 }
 
+template <std::invocable Measure>
+auto Pipeline_inspector::sizes_of(const std::string& key, Measure measure) -> Binary_sizes {
+    const auto found = binary_cache_.find(key);
+    return found != binary_cache_.end() ? found->second : binary_cache_.emplace(key, std::invoke(measure)).first->second;
+}
+
 auto Pipeline_inspector::inspect_kernel(const Kernel& kernel) -> Pipeline_metrics {
-    const std::string cache_key = kernel.stitched ? std::format("c:{}|{}", kernel.entry, kernel.stitched->steps.size()) : std::format("c:{}", kernel.entry);
-    const auto cached = binary_cache_.find(cache_key);
-    const Binary_sizes sizes = cached != binary_cache_.end() ? cached->second : binary_cache_.emplace(cache_key, serialize_compute_sizes(harness_, kernel)).first->second;
-    const NSUInteger dynamic_tg = std::ranges::fold_left(kernel.threadgroup_memory, NSUInteger{0U}, [](NSUInteger sum, const Threadgroup_memory& item) { return sum + item.length; });
+    const Dispatch& dispatch = kernel.dispatch;
+    const Binary_sizes sizes = sizes_of(pipeline_key(dispatch), [&] {
+        return compiled_sizes(harness_, dispatch.entry, [&](id<MTL4Compiler> _Nonnull compiler) {
+            return pipeline_descriptor(harness_.library(), dispatch).and_then([&](MTL4ComputePipelineDescriptor* _Nonnull descriptor) { return compiled(compiler, descriptor, nil, dispatch.entry); });
+        });
+    });
+    const NSUInteger dynamic_tg = std::ranges::fold_left(dispatch.threadgroup_memory, NSUInteger{0U}, [](NSUInteger sum, const Threadgroup_memory& item) { return sum + item.length; });
     const NSUInteger max_threads = kernel.pipeline.maxTotalThreadsPerThreadgroup;
     const NSUInteger device_max = harness_.device().maxThreadsPerThreadgroup.width;
-    const Air_counts base_air = air_of(kernel.entry);
-    const Air_counts stitched_air =
-        kernel.stitched ? std::ranges::fold_left(kernel.stitched->steps, base_air, [this](Air_counts held, const std::string& step) { return sum_air(held, air_of(step)); }) : base_air;
     return Pipeline_metrics{
         .occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
         .max_threads_per_threadgroup = max_threads,
@@ -482,23 +406,32 @@ auto Pipeline_inspector::inspect_kernel(const Kernel& kernel) -> Pipeline_metric
         .archive_bytes = sizes.archive_bytes,
         .binary_bytes = sizes.binary_bytes,
         .code_bytes = sizes.code_bytes,
-        .air = stitched_air,
+        .air = std::ranges::fold_left(
+            dispatch.stitched.value_or(Stitched_graph{}).steps, air_of(dispatch.entry), [this](Air_counts held, const std::string& step) { return sum_air(held, air_of(step)); }),
     };
 }
 
-auto Pipeline_inspector::inspect_draw(const Compiled_draw& draw) -> Pipeline_metrics {
-    const std::string cache_key = std::format("r:{}+{}", draw.vertex_entry, draw.fragment_entry);
-    const auto cached = binary_cache_.find(cache_key);
-    const Binary_sizes sizes = cached != binary_cache_.end() ? cached->second : binary_cache_.emplace(cache_key, serialize_render_sizes(harness_, draw)).first->second;
-    const NSUInteger max_threads = draw.pipeline.maxTotalThreadsPerThreadgroup;
+auto Pipeline_inspector::inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics {
+    const Render_draw& draw = compiled_draw.draw;
+    const id<MTLRenderPipelineState> pipeline = compiled_draw.pipeline;
+    const Binary_sizes sizes = sizes_of(pipeline_key(draw, compiled_draw.color_formats), [&] {
+        return compiled_sizes(harness_, draw.fragment_entry, [&](id<MTL4Compiler> _Nonnull compiler) {
+            return pipeline_descriptor(harness_.library(), draw, compiled_draw.color_formats).and_then([&](MTL4RenderPipelineDescriptor* _Nonnull descriptor) {
+                NSError* error = nil;
+                const auto made = [compiler newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
+                return present(made, Compute_failure::pipeline, draw.fragment_entry, error);
+            });
+        });
+    });
+    const NSUInteger max_threads = pipeline.maxTotalThreadsPerThreadgroup;
     const NSUInteger device_max = harness_.device().maxThreadsPerThreadgroup.width;
     return Pipeline_metrics{
         .occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
         .max_threads_per_threadgroup = max_threads,
-        .simd_width = draw.pipeline.meshThreadExecutionWidth,
+        .simd_width = pipeline.meshThreadExecutionWidth,
         .threadgroup_bytes = 0U,
-        .tile_bytes = draw.pipeline.imageblockSampleLength,
-        .allocated_bytes = draw.pipeline.allocatedSize,
+        .tile_bytes = pipeline.imageblockSampleLength,
+        .allocated_bytes = pipeline.allocatedSize,
         .archive_bytes = sizes.archive_bytes,
         .binary_bytes = sizes.binary_bytes,
         .code_bytes = sizes.code_bytes,
@@ -507,142 +440,90 @@ auto Pipeline_inspector::inspect_draw(const Compiled_draw& draw) -> Pipeline_met
 }
 
 auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> Pipeline_metrics {
-    std::vector<std::string> seen{};
-    const auto merged = [](Pipeline_metrics acc, const Pipeline_metrics& item) {
-        const bool first = acc.max_threads_per_threadgroup == 0U;
+    std::map<std::string, Pipeline_metrics, std::less<>> pipelines{};
+    const Overloaded inspect{
+        [&](const Kernel& kernel) { pipelines.insert_or_assign(pipeline_key(kernel.dispatch), inspect_kernel(kernel)); },
+        [&](const Compiled_render& render) {
+            std::ranges::for_each(
+                render.draws, [&](const Compiled_draw& compiled_draw) { pipelines.insert_or_assign(pipeline_key(compiled_draw.draw, compiled_draw.color_formats), inspect_draw(compiled_draw)); });
+        },
+        [](const Fill&) {},
+        [](const Copy&) {},
+    };
+    std::ranges::for_each(commands, [&inspect](const auto& command) { command.visit(inspect); });
+    const auto joined = [](const Pipeline_metrics& held, const Pipeline_metrics& item) {
         return Pipeline_metrics{
-            .occupancy_ratio = first ? item.occupancy_ratio : std::min(acc.occupancy_ratio, item.occupancy_ratio),
-            .max_threads_per_threadgroup = first ? item.max_threads_per_threadgroup : std::min(acc.max_threads_per_threadgroup, item.max_threads_per_threadgroup),
-            .simd_width = first ? item.simd_width : std::min(acc.simd_width, item.simd_width),
-            .threadgroup_bytes = std::max(acc.threadgroup_bytes, item.threadgroup_bytes),
-            .tile_bytes = std::max(acc.tile_bytes, item.tile_bytes),
-            .allocated_bytes = acc.allocated_bytes + item.allocated_bytes,
-            .archive_bytes = acc.archive_bytes + item.archive_bytes,
-            .binary_bytes = acc.binary_bytes + item.binary_bytes,
-            .code_bytes = acc.code_bytes + item.code_bytes,
-            .air = sum_air(acc.air, item.air),
+            .occupancy_ratio = std::min(held.occupancy_ratio, item.occupancy_ratio),
+            .max_threads_per_threadgroup = std::min(held.max_threads_per_threadgroup, item.max_threads_per_threadgroup),
+            .simd_width = std::min(held.simd_width, item.simd_width),
+            .threadgroup_bytes = std::max(held.threadgroup_bytes, item.threadgroup_bytes),
+            .tile_bytes = std::max(held.tile_bytes, item.tile_bytes),
+            .allocated_bytes = held.allocated_bytes + item.allocated_bytes,
+            .archive_bytes = held.archive_bytes + item.archive_bytes,
+            .binary_bytes = held.binary_bytes + item.binary_bytes,
+            .code_bytes = held.code_bytes + item.code_bytes,
+            .air = sum_air(held.air, item.air),
         };
     };
-    return std::ranges::fold_left(commands, Pipeline_metrics{}, [&](Pipeline_metrics held, const auto& command) {
-        const Overloaded inspect{
-            [&](const Kernel& kernel) {
-                const std::string tag = std::format("c:{}|{}", kernel.entry, kernel.stitched ? kernel.stitched->steps.size() : 0UZ);
-                return std::ranges::contains(seen, tag) ? held : (seen.push_back(tag), merged(held, inspect_kernel(kernel)));
-            },
-            [&](const Compiled_render& render) {
-                return std::ranges::fold_left(render.draws, held, [&](Pipeline_metrics inner, const Compiled_draw& draw) {
-                    const std::string tag = std::format("r:{}+{}", draw.vertex_entry, draw.fragment_entry);
-                    return std::ranges::contains(seen, tag) ? inner : (seen.push_back(tag), merged(inner, inspect_draw(draw)));
-                });
-            },
-            [&](const auto&) { return held; },
-        };
-        return command.visit(inspect);
-    });
+    return std::ranges::fold_left(pipelines | std::views::values, std::optional<Pipeline_metrics>{}, [&joined](const std::optional<Pipeline_metrics>& held, const Pipeline_metrics& item) {
+        return std::optional{held ? joined(*held, item) : item};
+    }).value_or(Pipeline_metrics{});
 }
 
 auto Pipeline_inspector::measure_compile(const Dispatch& dispatch, const std::function<std::chrono::steady_clock::time_point()>& clock, std::uint32_t cold_salt) const
     -> std::expected<Compile_metrics, Compute_error> {
     @autoreleasepool {
         const id<MTLDevice> device = harness_.device();
-        const id<MTLLibrary> library = harness_.library();
-        MTL4PipelineDataSetSerializerDescriptor* const ser_desc = [MTL4PipelineDataSetSerializerDescriptor new];
-        ser_desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
-        const id<MTL4PipelineDataSetSerializer> serializer = [device newPipelineDataSetSerializerWithDescriptor:ser_desc];
-        MTL4CompilerDescriptor* const cold_comp_desc = [MTL4CompilerDescriptor new];
-        cold_comp_desc.pipelineDataSetSerializer = serializer;
-        NSError* cold_comp_error = nil;
-        const id<MTL4Compiler> cold_compiler = [device newCompilerWithDescriptor:cold_comp_desc error:&cold_comp_error];
-        const auto make_error = [](std::string message, NSError* err) -> std::unexpected<Compute_error> {
-            const char* detail = err.localizedDescription.UTF8String;
-            return std::unexpected{Compute_error{.kind = Compute_failure::pipeline, .detail = detail == nullptr ? std::move(message) : std::format("{}: {}", message, detail)}};
+        Dispatch salted = dispatch;
+        std::ranges::for_each(salted.constants | std::views::take(cold_salt != 0U ? 1 : 0), [cold_salt](Function_constant& constant) { constant.value = cold_salt; });
+        const auto timed = [&](id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options, std::string_view phase) {
+            const auto start = clock();
+            const auto made = compiled(compiler, descriptor, options, std::format("{} compile failed for {}", phase, dispatch.entry));
+            const double elapsed_ns = std::chrono::duration<double, std::nano>{clock() - start}.count();
+            return made.transform([elapsed_ns](id<MTLComputePipelineState>) { return elapsed_ns; });
         };
-        return cold_compiler == nil ? std::expected<Compile_metrics, Compute_error>{make_error("Cannot create cold MTL4Compiler", cold_comp_error)}
-                                    : [&]() -> std::expected<Compile_metrics, Compute_error> {
-            auto salted_constants = dispatch.constants;
-            std::ranges::for_each(
-                cold_salt != 0U && !salted_constants.empty() ? std::optional{cold_salt} : std::nullopt, [&salted_constants](std::uint32_t salt) { salted_constants.front().value = salt; });
-            MTL4ComputePipelineDescriptor* const descriptor = make_compute_descriptor(library, dispatch.entry, salted_constants, dispatch.stitched);
-            const auto cold_start = clock();
-            NSError* cold_error = nil;
-            const id<MTLComputePipelineState> cold_pso = [cold_compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&cold_error];
-            const double cold_ns = std::chrono::duration<double, std::nano>{clock() - cold_start}.count();
-            return cold_pso == nil ? std::expected<Compile_metrics, Compute_error>{make_error(std::format("Cold compile failed for {}", dispatch.entry), cold_error)}
-                                   : [&]() -> std::expected<Compile_metrics, Compute_error> {
-                NSURL* const archive_url = unique_archive_url(std::format("archive_{}", dispatch.entry));
-                NSError* flush_error = nil;
-                const BOOL flushed = [serializer serializeAsArchiveAndFlushToURL:archive_url error:&flush_error];
-                NSData* const archive_data = flushed == YES ? [NSData dataWithContentsOfURL:archive_url] : nil;
-                const Binary_sizes sizes =
-                    archive_data == nil ? Binary_sizes{} : parse_metal_archive_sizes(std::span<const std::byte>{static_cast<const std::byte*>(archive_data.bytes), archive_data.length});
-                NSError* load_error = nil;
-                const id<MTL4Archive> archive = flushed == YES ? [device newArchiveWithURL:archive_url error:&load_error] : nil;
-                NSError* warm_comp_error = nil;
-                const id<MTL4Compiler> warm_compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&warm_comp_error];
-                MTL4CompilerTaskOptions* const task_options = [MTL4CompilerTaskOptions new];
-                task_options.lookupArchives = archive != nil ? @[ archive ] : @[];
-                const auto archive_start = clock();
-                NSError* archive_compile_error = nil;
-                const id<MTLComputePipelineState> archive_pso =
-                    warm_compiler != nil ? [warm_compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:task_options error:&archive_compile_error] : nil;
-                const double archive_ns = std::chrono::duration<double, std::nano>{clock() - archive_start}.count();
-                [[NSFileManager defaultManager] removeItemAtURL:archive_url error:nil];
-
-                struct Binary_archive_result {
-                    std::uint64_t bytes{};
-                    double lookup_ns{};
-                };
-                const Binary_archive_result bin_result = dispatch.stitched ? Binary_archive_result{} : [&]() -> Binary_archive_result {
-                    const id<MTLFunction> legacy_fn = [library newFunctionWithName:ns_string(dispatch.entry)];
-                    return legacy_fn == nil ? Binary_archive_result{} : [&]() -> Binary_archive_result {
-                        NSURL* const bin_url = unique_archive_url(std::format("binarchive_{}", dispatch.entry));
-                        NSError* bin_create_error = nil;
-                        const id<MTLBinaryArchive> bin_archive = [device newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&bin_create_error];
-                        MTLComputePipelineDescriptor* const legacy_desc = [MTLComputePipelineDescriptor new];
-                        legacy_desc.computeFunction = static_cast<id<MTLFunction> _Nonnull>(legacy_fn);
-                        NSError* bin_add_error = nil;
-                        const BOOL added = bin_archive != nil ? [bin_archive addComputePipelineFunctionsWithDescriptor:legacy_desc error:&bin_add_error] : NO;
-                        NSError* bin_ser_error = nil;
-                        const BOOL bin_flushed = added == YES ? [bin_archive serializeToURL:bin_url error:&bin_ser_error] : NO;
-                        NSData* const bin_data = bin_flushed == YES ? [NSData dataWithContentsOfURL:bin_url] : nil;
-                        const std::uint64_t binary_archive_bytes = bin_data != nil ? bin_data.length : 0ULL;
-                        MTLBinaryArchiveDescriptor* const reload_desc = [MTLBinaryArchiveDescriptor new];
-                        reload_desc.url = bin_url;
-                        NSError* bin_reload_error = nil;
-                        const id<MTLBinaryArchive> reloaded_bin = bin_flushed == YES ? [device newBinaryArchiveWithDescriptor:reload_desc error:&bin_reload_error] : nil;
-                        legacy_desc.binaryArchives = reloaded_bin != nil ? @[ reloaded_bin ] : @[];
-                        const auto bin_start = clock();
-                        NSError* bin_compile_error = nil;
-                        const id<MTLComputePipelineState> bin_pso =
-                            reloaded_bin != nil ? [device newComputePipelineStateWithDescriptor:legacy_desc options:MTLPipelineOptionNone reflection:nil error:&bin_compile_error] : nil;
-                        const double binary_archive_ns = bin_pso != nil ? std::chrono::duration<double, std::nano>{clock() - bin_start}.count() : 0.0;
-                        [[NSFileManager defaultManager] removeItemAtURL:bin_url error:nil];
-                        return Binary_archive_result{.bytes = binary_archive_bytes, .lookup_ns = binary_archive_ns};
-                    }();
-                }();
-
-                const auto cached_start = clock();
-                NSError* cached_error = nil;
-                const id<MTLComputePipelineState> cached_pso = [cold_compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&cached_error];
-                const double cached_ns = std::chrono::duration<double, std::nano>{clock() - cached_start}.count();
-
-                return archive_pso == nil  ? std::expected<Compile_metrics, Compute_error>{make_error(std::format("MTL4Archive lookup compile failed for {}", dispatch.entry),
-                                                 archive_compile_error != nil ? archive_compile_error
-                                                 : load_error != nil          ? load_error
-                                                                              : flush_error)}
-                       : cached_pso == nil ? std::expected<Compile_metrics, Compute_error>{make_error(std::format("Cached compile failed for {}", dispatch.entry), cached_error)}
-                                           : std::expected<Compile_metrics, Compute_error>{Compile_metrics{
-                                                 .cold_ns = cold_ns,
-                                                 .archive_ns = archive_ns,
-                                                 .binary_archive_ns = bin_result.lookup_ns,
-                                                 .cached_ns = cached_ns,
-                                                 .archive_bytes = sizes.archive_bytes,
-                                                 .binary_archive_bytes = bin_result.bytes,
-                                                 .binary_bytes = sizes.binary_bytes,
-                                                 .code_bytes = sizes.code_bytes,
-                                             }};
-            }();
-        }();
+        return pipeline_descriptor(harness_.library(), salted).and_then([&](MTL4ComputePipelineDescriptor* _Nonnull descriptor) {
+            return capturing_compiler(device).and_then([&](const Captured_compiler& captured) {
+                const Temporary_archive stored{dispatch.entry};
+                Compile_metrics metrics{};
+                return timed(captured.compiler, descriptor, nil, "Cold")
+                    .and_then([&](double cold_ns) {
+                        metrics.cold_ns = cold_ns;
+                        return flushed(captured.serializer, stored);
+                    })
+                    .and_then([&] {
+                        const Binary_sizes sizes = archive_sizes(stored.contents());
+                        metrics.archive_bytes = sizes.archive_bytes;
+                        metrics.binary_bytes = sizes.binary_bytes;
+                        metrics.code_bytes = sizes.code_bytes;
+                        NSError* error = nil;
+                        const auto archive = [device newArchiveWithURL:stored.url() error:&error];
+                        return present(archive, Compute_failure::pipeline, "Cannot open MTL4Archive", error);
+                    })
+                    .and_then([&](id<MTL4Archive> _Nonnull archive) {
+                        MTL4CompilerTaskOptions* const options = [MTL4CompilerTaskOptions new];
+                        options.lookupArchives = @[ archive ];
+                        NSError* error = nil;
+                        const auto compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&error];
+                        return present(compiler, Compute_failure::pipeline, "Cannot create MTL4Compiler", error).and_then([&](id<MTL4Compiler> _Nonnull made) {
+                            return timed(made, descriptor, options, "MTL4Archive lookup");
+                        });
+                    })
+                    .and_then([&](double archive_ns) {
+                        metrics.archive_ns = archive_ns;
+                        return dispatch.stitched || !dispatch.constants.empty() ? std::expected<Binary_archive_lookup, Compute_error>{} : binary_archive_lookup(harness_, dispatch.entry, clock);
+                    })
+                    .and_then([&](const Binary_archive_lookup& lookup) {
+                        metrics.binary_archive_bytes = lookup.bytes;
+                        metrics.binary_archive_ns = lookup.lookup_ns;
+                        return timed(captured.compiler, descriptor, nil, "Cached");
+                    })
+                    .transform([&](double cached_ns) {
+                        metrics.cached_ns = cached_ns;
+                        return metrics;
+                    });
+            });
+        });
     }
 }
 

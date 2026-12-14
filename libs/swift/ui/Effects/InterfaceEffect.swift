@@ -1,10 +1,41 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
-internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum InterfaceFunction: String, EffectFunction {
+    case controlMerge = "control_merge"
+    case contentMerge = "content_merge"
+    case pointerLight = "pointer_light"
+    case contrastVeil = "contrast_veil"
+    case mappedContrastVeil = "mapped_contrast_veil"
+    case spotlight
+    case layerSpotlight = "layer_spotlight"
+    case selectionAnts = "selection_ants"
+    case voiceOrb = "voice_orb"
+    case pixelLoupe = "pixel_loupe"
+    case liquidLevel = "liquid_level"
+    case holdFill = "hold_fill"
+    case scanReveal = "scan_reveal"
+
+    var usage: Shader.UsageType {
+        switch self {
+        case .contentMerge, .contrastVeil, .mappedContrastVeil, .layerSpotlight, .pixelLoupe: .layerEffect
+        case .controlMerge, .pointerLight, .spotlight, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
+        }
+    }
+
+    var readsImage: Bool {
+        switch self {
+        case .mappedContrastVeil, .selectionAnts, .scanReveal: true
+        case .controlMerge, .contentMerge, .pointerLight, .contrastVeil, .spotlight, .layerSpotlight, .voiceOrb, .pixelLoupe, .liquidLevel, .holdFill: false
+        }
+    }
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,18 +50,12 @@ public struct SurfaceRegion: Equatable, Sendable {
 
     public init(_ frame: CGRect, radius: CGFloat) { self.init(frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)) }
 
-    fileprivate var rectangle: SIMD4<Float> { SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)) }
-
-    fileprivate func corners(isRTL: Bool) -> SIMD4<Float> {
+    private func corners(isRTL: Bool) -> SIMD4<Float> {
         let normal = SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomLeading), Float(radii.bottomTrailing))
         return isRTL ? SIMD4(normal.y, normal.x, normal.w, normal.z) : normal
     }
 
-    fileprivate func fields(isRTL: Bool) -> [Float] {
-        let rect = rectangle
-        let corners = corners(isRTL: isRTL)
-        return [rect.x, rect.y, rect.z, rect.w, corners.x, corners.y, corners.z, corners.w]
-    }
+    fileprivate func record(isRTL: Bool) -> RegionRecord { RegionRecord(rectangle: SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL)) }
 
     fileprivate var isDrawable: Bool { !frame.isEmpty && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite }
 
@@ -87,24 +112,26 @@ public struct SelectionAnts: Equatable, Sendable {
         self.speed = speed
     }
 
-    fileprivate func uniforms(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> InterfaceEffectUniforms {
-        let span: CGFloat =
+    fileprivate func record(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> SelectionAntsRecord {
+        let range: CGFloat =
             switch distance {
             case .signed: 0
             case .normalized(let range): max(pixel, range)
             }
-        return InterfaceEffectUniforms(
-            parameters: SIMD4(Float((phase + context.time * speed).truncatingRemainder(dividingBy: 2 * max(pixel, dash))), Float(max(pixel, dash)), Float(max(0, width)), Float(pixel)),
-            timing: SIMD4(Float(span), 0, 0, 0), primary: context.resolveRGBA(first), secondary: context.resolveRGBA(second))
+        let dash = max(pixel, dash)
+        return SelectionAntsRecord(
+            first: context.resolveLinearSRGB(first), second: context.resolveLinearSRGB(second), phase: Float((phase + context.time * speed).truncatingRemainder(dividingBy: 2 * dash)),
+            dash: Float(dash), width: Float(max(0, width)), range: Float(range))
     }
 
     public func encode(
         distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
         context: EffectContext = .idle
     ) throws(RenderingError) {
-        let pass = EffectLibrary.pass(
-            "interface_selection_ants_kernel", textures: [output, distance, source], buffers: [.value(uniforms(phase: phase, pixel: 1, distance: encoding, context: context))])
-        try EffectLibrary.encode([pass], into: &graph)
+        try output.validateField(inputs: [distance, source].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        let record = record(phase: phase, pixel: 1, distance: encoding, context: context)
+        let frame = EffectFrameRecord(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<SelectionAntsRecord>.size))
+        try EffectLibrary.encode([EffectLibrary.pass("selection_ants_field", textures: [output, distance, source], buffers: [.value(frame), .value(record)])], into: &graph)
     }
 }
 
@@ -150,7 +177,7 @@ extension VoiceOrbActivity.State {
     }
 }
 
-public enum InterfaceEffect: InlineSurfaceEffect {
+public enum InterfaceEffect: DrawnEffect {
     public struct MergeRegion: Equatable, Sendable {
         public let shape: SurfaceRegion
         public let fill: Color?
@@ -199,128 +226,100 @@ public enum InterfaceEffect: InlineSurfaceEffect {
         switch self {
         case .selectionAnts(_, _, let style, _) where style.speed != 0: .clock
         case .liquidLevel(let value, _, let amplitude, nil, _, _, _, _, _) where value > 0 && value < 1 && amplitude != 0: .clock
-        default: []
+        case .controlMerge, .mergedContent, .pointerLight, .contrastVeil, .spotlight, .selectionAnts, .voiceOrb, .pixelLoupe, .liquidLevel, .holdFill, .scanReveal: []
         }
     }
 
-    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    public var authoredColors: Set<Color> {
+        switch self {
+        case .controlMerge(let regions, _, let fill, let rim, _): Set(regions.compactMap(\.fill)).union([fill, rim])
+        case .mergedContent(_, _, let rim, _): [rim]
+        case .pointerLight(_, _, let color, _, _, _), .scanReveal(_, _, _, _, let color, _, _): [color]
+        case .contrastVeil(let text, _, _, _, _, _, _): [text]
+        case .spotlight(_, let dim, _, let rim, _, _, _): [dim, rim]
+        case .selectionAnts(_, _, let style, _): [style.first, style.second]
+        case .voiceOrb(_, let first, let second, let third, _), .liquidLevel(_, _, _, _, let first, let second, let third, _, _): [first, second, third]
+        case .pixelLoupe(_, _, _, _, let first, let second), .holdFill(_, _, _, let first, let second, _): [first, second]
+        }
+    }
+
+    // --- [DRAWING]
+
+    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let pixel = context.pixelLength
-        let frame = CGRect(origin: .zero, size: size)
-        let fallback = SurfaceRegion(frame, radius: CGFloat(context.theme.cornerRadius))
-        let rgba: (Color) -> SIMD4<Float> = context.resolveRGBA
-        let make: (String, InterfaceEffectUniforms, [Shader.Argument]) -> Shader = { name, uniforms, arguments in
-            let data = withUnsafeBytes(of: uniforms) { bytes in unsafe Data(bytes) }
-            return Shader(
-                function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: name),
-                arguments: [.boundingRect, .data(data), .workingColors(uniforms.primary, uniforms.secondary, uniforms.tertiary)] + arguments)
-        }
-        return switch self {
+        let fallback = SurfaceRegion(CGRect(origin: .zero, size: size), radius: CGFloat(context.theme.cornerRadius))
+        let color = context.resolveLinearSRGB
+        let unit: (CGFloat) -> Float = { value in Float(min(max(0, value), 1)) }
+        let positive: (CGFloat) -> Float = { value in Float(max(0, value)) }
+        let resolved: (SurfaceRegion) -> RegionRecord = { region in region.record(isRTL: context.isRTL) }
+        switch self {
         case .controlMerge(let regions, let radius, let fill, let rim, let width):
-            {
-                let regions = Array(regions.filter(\.shape.isDrawable).prefix(16))
-                let fields = regions.flatMap { region in region.shape.fields(isRTL: context.isRTL) }
-                let colors = regions.map { region in region.fill ?? fill }
-                let uniforms = InterfaceEffectUniforms(parameters: SIMD4(Float(max(0, radius)), Float(max(0, width)), 0, Float(pixel)), secondary: rgba(rim))
-                return .color(make("interface_control_merge", uniforms, [.floatArray(fields), .colorArray(colors)]))
-            }()
+            let merged = regions.filter(\.shape.isDrawable).prefix(16).map { region in MergeRegionRecord(region: resolved(region.shape), fill: color(region.fill ?? fill)) }
+            let record = ControlMergeRecord(rimColor: color(rim), radius: positive(radius), rim: positive(width), reach: 0, regions: UInt32(merged.count))
+            return EffectDraw(InterfaceFunction.controlMerge, record, payload: Data(elements: merged))
         case .mergedContent(let regions, let radius, let rim, let width):
-            {
-                let regions = regions.filter(\.isDrawable).prefix(16)
-                let fields = regions.flatMap { region in region.fields(isRTL: context.isRTL) }
-                let radius = max(0, radius)
-                let reach = radius * (log(Double(max(1, regions.count))) + log(4_000)) + max(width, pixel) + pixel
-                let uniforms = InterfaceEffectUniforms(parameters: SIMD4(Float(radius), Float(max(0, width)), Float(reach), Float(pixel)), secondary: rgba(rim))
-                return .layer(make("interface_control_merge_layer", uniforms, [.floatArray(fields)]), maxSampleOffset: CGSize(width: reach, height: reach))
-            }()
-        case .pointerLight(let light, let radius, let color, let borderWidth, let cornerRadius, let intensity):
-            {
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(max(pixel, radius)), Float(light.presence), Float(max(0, borderWidth)), Float(pixel)),
-                    timing: SIMD4(Float(light.position.x), Float(light.position.y), Float(min(max(0, intensity), 1)), 0), radii: SIMD4(repeating: Float(max(0, cornerRadius))), primary: rgba(color))
-                return .color(make("interface_pointer_light", uniforms, []))
-            }()
+            let merged = regions.filter(\.isDrawable).prefix(16).map { region in MergeRegionRecord(region: resolved(region), fill: .zero) }
+            let radius = max(0, radius)
+            let reach = radius * (log(Double(max(1, merged.count))) + log(4_000)) + max(width, pixel) + pixel
+            let record = ControlMergeRecord(rimColor: color(rim), radius: Float(radius), rim: positive(width), reach: Float(reach), regions: UInt32(merged.count))
+            return EffectDraw(InterfaceFunction.contentMerge, record, payload: Data(elements: merged), reach: CGSize(width: reach, height: reach))
+        case .pointerLight(let light, let radius, let tint, let borderWidth, let cornerRadius, let intensity):
+            let record = PointerLightRecord(
+                color: color(tint), radii: SIMD4(repeating: positive(cornerRadius)), position: SIMD2(Float(light.position.x), Float(light.position.y)), radius: Float(max(pixel, radius)),
+                presence: Float(light.presence), border: positive(borderWidth), fill: unit(intensity))
+            return EffectDraw(InterfaceFunction.pointerLight, record)
         case .contrastVeil(let text, let ratio, let limit, let softness, let blur, let luminance, let history):
-            {
-                let reach = luminance == nil ? max(pixel, blur * budget.sampleScale) : 0
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(max(1, ratio)), Float(min(max(0, limit), 1)), Float(max(0, softness)), Float(reach)), timing: SIMD4(Float(min(max(0, history), 1)), 0, 0, 0),
-                    primary: rgba(text))
-                let shader = luminance.map { make("interface_contrast_veil_map", uniforms, [.image($0)]) } ?? make("interface_contrast_veil_layer", uniforms, [])
-                return .layer(shader, maxSampleOffset: CGSize(width: reach, height: reach))
-            }()
+            let reach = luminance == nil ? max(pixel, blur * budget.sampleScale) : 0
+            let ink = color(text)
+            let record = ContrastVeilRecord(
+                text: max(0, 0.2126 * ink.x + 0.7152 * ink.y + 0.0722 * ink.z), ratio: Float(max(1, ratio)), limit: unit(limit), softness: positive(softness), blur: Float(reach),
+                history: unit(history))
+            return EffectDraw(luminance == nil ? InterfaceFunction.contrastVeil : .mappedContrastVeil, record, image: luminance, reach: CGSize(width: reach, height: reach))
         case .spotlight(let regions, let dim, let feather, let rim, let width, let desaturation, let source):
-            {
-                let fields = regions.filter(\.isDrawable).flatMap { region in region.fields(isRTL: context.isRTL) }
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(max(0, feather)), Float(max(0, width)), Float(min(max(0, desaturation), 1)), Float(pixel)), primary: rgba(dim), secondary: rgba(rim))
-                return source == .layer
-                    ? .layer(make("interface_spotlight_dim_layer", uniforms, [.floatArray(fields)]), maxSampleOffset: .zero) : .color(make("interface_spotlight_dim", uniforms, [.floatArray(fields)]))
-            }()
+            let lit = regions.filter(\.isDrawable).map(resolved)
+            let record = SpotlightRecord(dim: color(dim), rimColor: color(rim), feather: positive(feather), rim: positive(width), desaturation: unit(desaturation), regions: UInt32(lit.count))
+            let function: InterfaceFunction =
+                switch source {
+                case .color: .spotlight
+                case .layer: .layerSpotlight
+                }
+            return EffectDraw(function, record, payload: Data(elements: lit))
         case .selectionAnts(let distance, let range, let style, let phase):
-            { .color(make("interface_selection_ants", style.uniforms(phase: phase, pixel: pixel, distance: .normalized(range: range), context: context), [.image(distance)])) }()
+            return EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: pixel, distance: .normalized(range: range), context: context), image: distance)
         case .voiceOrb(let state, let listening, let thinking, let speaking, let rim):
-            {
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(state.phase), Float(state.level), Float(max(0, rim)), Float(pixel)), timing: SIMD4(SIMD3<Float>(state.mix), 0), region: SIMD4(SIMD3<Float>(state.bands), 0),
-                    primary: rgba(listening), secondary: rgba(thinking), tertiary: rgba(speaking))
-                return .color(make("interface_voice_orb", uniforms, []))
-            }()
+            let mix = SIMD3<Float>(state.mix)
+            let record = VoiceOrbRecord(
+                color: color(listening) * mix.x + color(thinking) * mix.y + color(speaking) * mix.z, bands: SIMD4(SIMD3<Float>(state.bands), 0), agitation: mix.y, phase: Float(state.phase),
+                level: Float(state.level), rim: positive(rim))
+            return EffectDraw(InterfaceFunction.voiceOrb, record)
         case .pixelLoupe(let center, let magnification, let region, let marked, let grid, let mark):
-            {
-                let region = region ?? fallback
-                let zoom = max(1, magnification)
-                let anchor = CGPoint(x: region.frame.midX, y: region.frame.midY)
-                let width = abs(center.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel
-                let height = abs(center.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(zoom), Float(marked.x), Float(marked.y), Float(pixel)), timing: SIMD4(Float(center.x), Float(center.y), Float(anchor.x), Float(anchor.y)),
-                    region: region.rectangle, radii: region.corners(isRTL: context.isRTL), primary: rgba(grid), secondary: rgba(mark))
-                return .layer(make("interface_pixel_loupe", uniforms, []), maxSampleOffset: CGSize(width: width, height: height))
-            }()
+            let region = region ?? fallback
+            let zoom = max(1, magnification)
+            let anchor = CGPoint(x: region.frame.midX, y: region.frame.midY)
+            let reach = CGSize(width: abs(center.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel, height: abs(center.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel)
+            let record = PixelLoupeRecord(
+                region: resolved(region), grid: color(grid), mark: color(mark), center: SIMD2(Float(center.x), Float(center.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)),
+                marked: SIMD2<Float>(marked), zoom: Float(zoom))
+            return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
         case .liquidLevel(let value, let tilt, let amplitude, let phase, let top, let bottom, let rim, let region, let meniscus):
-            {
-                let region = region ?? fallback
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(min(max(0, value), 1)), Float(tilt), Float(max(0, amplitude)), Float(pixel)),
-                    timing: SIMD4(Float(phase ?? context.time), Float(max(0, meniscus)), Float(pixel), 0), region: region.rectangle, radii: region.corners(isRTL: context.isRTL), primary: rgba(top),
-                    secondary: rgba(bottom), tertiary: rgba(rim))
-                return .color(make("interface_liquid_level", uniforms, []))
-            }()
+            let record = LiquidLevelRecord(
+                region: resolved(region ?? fallback), top: color(top), bottom: color(bottom), rim: color(rim), value: unit(value), tilt: Float(tilt), amplitude: positive(amplitude),
+                phase: Float(phase ?? context.time), meniscus: positive(meniscus))
+            return EffectDraw(InterfaceFunction.liquidLevel, record)
         case .holdFill(let progress, let press, let region, let fill, let rim, let edgeWidth):
-            {
-                let region = region ?? fallback
-                let p = min(max(progress, 0), 1)
-                let point = CGPoint(x: min(max(press.x, region.frame.minX), region.frame.maxX), y: min(max(press.y, region.frame.minY), region.frame.maxY))
-                let radius = p > 0 && p < 1 && region.isDrawable ? region.fillRadius(from: point, progress: p, isRTL: context.isRTL) : 0
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(p), Float(radius), Float(max(0, edgeWidth)), Float(pixel)), timing: SIMD4(Float(point.x), Float(point.y), 0, 0), region: region.rectangle,
-                    radii: region.corners(isRTL: context.isRTL), primary: rgba(fill), secondary: rgba(rim))
-                return .color(make("interface_hold_fill", uniforms, []))
-            }()
-        case .scanReveal(let progress, let angle, let width, let analysis, let color, let grid, let decay):
-            {
-                let uniforms = InterfaceEffectUniforms(
-                    parameters: SIMD4(Float(min(max(0, progress), 1)), Float(angle.radians), Float(max(pixel, width)), Float(pixel)),
-                    timing: SIMD4(Float(max(pixel, grid)), Float(max(pixel, decay)), 0, 0), primary: rgba(color))
-                return .layer(make("interface_scan_reveal", uniforms, [.image(analysis)]), maxSampleOffset: .zero)
-            }()
+            let region = region ?? fallback
+            let held = min(max(progress, 0), 1)
+            let point = CGPoint(x: min(max(press.x, region.frame.minX), region.frame.maxX), y: min(max(press.y, region.frame.minY), region.frame.maxY))
+            let radius = held > 0 && held < 1 && region.isDrawable ? region.fillRadius(from: point, progress: held, isRTL: context.isRTL) : 0
+            let record = HoldFillRecord(
+                region: resolved(region), fill: color(fill), rim: color(rim), press: SIMD2(Float(point.x), Float(point.y)), progress: Float(held), radius: Float(radius), edge: positive(edgeWidth))
+            return EffectDraw(InterfaceFunction.holdFill, record)
+        case .scanReveal(let progress, let angle, let width, let analysis, let tint, let grid, let decay):
+            let record = ScanRevealRecord(
+                color: color(tint), axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: unit(progress), width: Float(max(pixel, width)), grid: Float(max(pixel, grid)),
+                decay: Float(max(pixel, decay)))
+            return EffectDraw(InterfaceFunction.scanReveal, record, image: analysis)
         }
-    }
-}
-
-extension InterfaceEffectUniforms {
-    fileprivate init(
-        parameters: SIMD4<Float> = .zero, timing: SIMD4<Float> = .zero, region: SIMD4<Float> = .zero, radii: SIMD4<Float> = .zero, primary: SIMD4<Float> = .zero, secondary: SIMD4<Float> = .zero,
-        tertiary: SIMD4<Float> = .zero
-    ) {
-        self.init()
-        self.parameters = parameters
-        self.timing = timing
-        self.region = region
-        self.radii = radii
-        self.primary = primary
-        self.secondary = secondary
-        self.tertiary = tertiary
     }
 }
 

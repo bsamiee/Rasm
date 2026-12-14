@@ -60,7 +60,7 @@ jobs:
             - name: Report Xcode and provision Metal
               uses: $/.github/actions/apple-toolchain
             - name: Setup Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
               with:
                   install: skip
                   dev-shell: ${{ inputs.suite }}
@@ -117,7 +117,7 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
             - id: versions
               name: Evaluate the Windows toolchain flake outputs
               run: |-

@@ -76,7 +76,7 @@ internal static class Families {
     private static readonly Bounds Range = Bounds.Create(1m, 10m);
 
     public static IO<Unit> Log(Logger logger, string stored) =>
-        Seq<(string Label, object Value)>(
+        IO.lift(() => Seq<(string Label, object Value)>(
                 ("keyed smart enum", Status.Get(stored)),
                 ("simple value object", Total),
                 ("union holding string", (AmountOrText)"pending"),
@@ -87,9 +87,7 @@ internal static class Families {
                 ("complex value object", Range),
                 ("keyless smart enum", Channel.Email),
                 ("regular union", new Shape.Circle(2.5)))
-            .TraverseM(sample => IO.lift(() => logger.Information($"{sample.Label}: {{@Value}}", sample.Value)))
-            .As()
-            .Map(static _ => unit);
+            .Iter(sample => logger.Information($"{sample.Label}: {{@Value}}", sample.Value)));
 }
 ```
 

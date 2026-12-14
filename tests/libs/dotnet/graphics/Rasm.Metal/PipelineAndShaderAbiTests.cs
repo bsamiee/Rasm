@@ -62,15 +62,15 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
         PixelFrame curveRt = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, ColorTransform.Of([forwardCurve, forwardCurve.Inverse().ThrowIfFail()])), extent).Run();
         Assert.AreEqual(input[0].X, curveRt.View.Span[0, 0].X, 5e-3f);
 
-        float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { 0.1f + (0.5f * (i & 1)), 0.2f + (0.25f * ((i >> 1) & 1)), 0.05f + (0.75f * ((i >> 2) & 1)) })];
+        float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { 0.1f + 0.5f * (i & 1), 0.2f + 0.25f * ((i >> 1) & 1), 0.05f + 0.75f * ((i >> 2) & 1) })];
         Lut3D cube = Lut3D.From(2, cubeData, Vector3.Zero, Vector3.One).ThrowIfFail();
         Seq(LutInterpolation.Trilinear, LutInterpolation.Tetrahedral).Iter(interp => {
             PixelFrame lutOut = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, new ColorTransform.Cube(cube, interp)), extent).Run();
             Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(lutOut.Block).ToArray();
             toSeq(input.Zip(actual)).Iter(static pair => {
-                Assert.AreEqual(0.1f + (0.5f * pair.First.X), pair.Second.X, 1e-4f);
-                Assert.AreEqual(0.2f + (0.25f * pair.First.Y), pair.Second.Y, 1e-4f);
-                Assert.AreEqual(0.05f + (0.75f * pair.First.Z), pair.Second.Z, 1e-4f);
+                Assert.AreEqual(0.1f + 0.5f * pair.First.X, pair.Second.X, 1e-4f);
+                Assert.AreEqual(0.2f + 0.25f * pair.First.Y, pair.Second.Y, 1e-4f);
+                Assert.AreEqual(0.05f + 0.75f * pair.First.Z, pair.Second.Z, 1e-4f);
             });
         });
     }
@@ -78,7 +78,7 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
     [TestMethod]
     public void GradeToneCompositeWarpAndProceduralPassesExecuteCleanlyOnGpu() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Vector4[] input = [.. Enumerable.Range(0, 256).Select(static i => new Vector4(0.1f + (i % 16 * 0.05f), 0.2f + (i / 16 * 0.04f), 0.3f, 1f))];
+        Vector4[] input = [.. Enumerable.Range(0, 256).Select(static i => new Vector4(0.1f + i % 16 * 0.05f, 0.2f + i / 16 * 0.04f, 0.3f, 1f))];
         PixelPass data = MetalTests.Data(input, extent).Opaque;
 
         Seq<ColorTransform> looks = [

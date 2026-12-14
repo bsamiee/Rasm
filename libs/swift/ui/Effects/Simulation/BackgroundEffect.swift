@@ -1,13 +1,34 @@
-internal import Interface
+internal import Color
+internal import EffectsLayout
+public import Foundation
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency internal import QuartzCore
 public import Rendering
 public import SwiftUI
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum BackdropFunction: String, EffectFunction {
+    case colorField = "color_field"
+    case squareGirih = "girih_square"
+    case hexagonalGirih = "girih_hexagonal"
+    case triangularGirih = "girih_triangular"
+    case studio
+    case aurora
+    case silk
+    case lightThreads = "light_threads"
+    case hexPulse = "hex_pulse"
+    case truchet
+    case layeredRidges = "layered_ridges"
+
+    var usage: Shader.UsageType { .colorEffect }
+    var generator: String { "generated_\(rawValue)" }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
-    public enum Tiling: UInt8, Equatable, Sendable {
+public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
+    public enum Tiling: Equatable, Sendable {
         case square
         case hexagonal
         case triangular
@@ -22,6 +43,46 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
             self.position = position
             self.drift = drift
             self.color = color
+        }
+    }
+
+    public struct Girih: Equatable, Sendable {
+        public var tiling: Tiling
+        public var size: Float
+        public var contactAngle: Angle
+        public var width: Float
+        public var gap: Float
+        public var weave: Float
+        public var relief: Float
+
+        public init(tiling: Tiling, size: Float, contactAngle: Angle, width: Float, gap: Float, weave: Float, relief: Float) {
+            self.tiling = tiling
+            self.size = size
+            self.contactAngle = contactAngle
+            self.width = width
+            self.gap = gap
+            self.weave = weave
+            self.relief = relief
+        }
+
+        fileprivate var function: BackdropFunction {
+            switch tiling {
+            case .square: .squareGirih
+            case .hexagonal: .hexagonalGirih
+            case .triangular: .triangularGirih
+            }
+        }
+
+        fileprivate func record(ground: SIMD4<Float> = .zero, upper: SIMD4<Float> = .zero, lower: SIMD4<Float> = .zero) -> GirihRecord {
+            GirihRecord(
+                ground: ground, upper: upper, lower: lower, size: max(size, 1), contact: min(max(Float(contactAngle.radians), 0.08), 0.48 * .pi), width: min(max(width, 0), 0.4),
+                gap: min(max(gap, 0), 0.4), weave: min(max(weave, 0), 1), relief: max(relief, 0))
+        }
+
+        public func encodeRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
+            try output.validateField(inputs: [], device: graph.commandQueue.device)
+            let frame = EffectFrameRecord(pixel: 1, encoding: .linearSRGB, size: Int32(MemoryLayout<GirihRecord>.size))
+            try EffectLibrary.encode([EffectLibrary.pass("\(function.rawValue)_relief", textures: [output], buffers: [.value(frame), .value(record())])], into: &graph, label: "Effects.GirihRelief")
         }
     }
 
@@ -49,7 +110,7 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
     }
 
     case colorField(points: [ColorPoint], falloff: Float, speed: Float = 0, grain: Float = 1, seed: UInt32 = 0)
-    case girih(tiling: Tiling, size: Float, contactAngle: Angle, width: Float, gap: Float, weave: Float, relief: Float, ground: Color, upper: Color, lower: Color)
+    case girih(Girih, ground: Color, upper: Color, lower: Color)
     case studio(horizon: Float, curve: Float, pool: SIMD2<Float>, radius: Float, contact: Float, wall: Color, floor: Color)
     case aurora(speed: Float, altitude: Float, height: Float, folds: Float, intensity: Float, sky: Color, lower: Color, upper: Color, seed: UInt32 = 0)
     case silk(scale: Float, angle: Angle, folds: Float, speed: Float, sheen: Float, highlight: Float, shadow: Color, light: Color, seed: UInt32 = 0)
@@ -67,15 +128,14 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         case .hexPulse(_, let events, let pointer, _, _, _, _, _, _): EffectDriver(events.isEmpty ? [] : [.clock]).union(pointer > 0 ? .hover : [])
         case .truchet(_, _, _, let speed, _, _, _, _, _, _) where speed != 0: .clock
         case .layeredRidges(_, _, _, _, _, let drift, _, _, _) where drift != 0: .clock
-        default: []
+        case .colorField, .girih, .studio, .aurora, .silk, .threads, .truchet, .layeredRidges: []
         }
     }
 
     public var authoredColors: Set<Color> {
         switch self {
         case .colorField(let points, _, _, _, _): Set(points.prefix(16).map(\.color))
-        case .girih(_, _, _, _, _, _, _, let ground, let upper, let lower), .aurora(_, _, _, _, _, let ground, let lower, let upper, _),
-            .threads(_, _, _, _, _, _, _, let ground, let lower, let upper, _):
+        case .girih(_, let ground, let upper, let lower), .aurora(_, _, _, _, _, let ground, let lower, let upper, _), .threads(_, _, _, _, _, _, _, let ground, let lower, let upper, _):
             [ground, upper, lower]
         case .studio(_, _, _, _, _, let first, let second), .silk(_, _, _, _, _, _, let first, let second, _), .hexPulse(_, _, _, _, _, _, _, let first, let second),
             .truchet(_, _, _, _, _, let first, let second, _, _, _), .layeredRidges(_, _, _, _, _, _, let first, let second, _):
@@ -86,76 +146,97 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
     internal func animationWindows(in size: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
         switch self {
         case .hexPulse(let cell, let events, _, let speed, let decay, _, _, _, _): events.compactMap { $0.window(in: size, cell: cell, speed: speed, decay: decay) }
-        default: nil
+        case .colorField, .girih, .studio, .aurora, .silk, .threads, .truchet, .layeredRidges: nil
         }
     }
 
-    private static let backdropFunction = "generate_backdrop"
-
-    fileprivate var pipeline: EffectLibrary.Pipeline { .compute(Self.backdropFunction, constants: parameters(.idle, size: .zero).kindConstants) }
-
-    public func inlinePass(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
-        .color(parameters(context, size: size).shader("generated_backdrop", arguments: VisualShaderParameters.destinationColorArguments))
+    fileprivate var function: BackdropFunction {
+        switch self {
+        case .colorField: .colorField
+        case .girih(let girih, _, _, _): girih.function
+        case .studio: .studio
+        case .aurora: .aurora
+        case .silk: .silk
+        case .threads: .lightThreads
+        case .hexPulse: .hexPulse
+        case .truchet: .truchet
+        case .layeredRidges: .layeredRidges
+        }
     }
 
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
+        try output.validateField(inputs: [], device: graph.commandQueue.device)
         let size = CGSize(width: CGFloat(output.width) * context.pixelLength, height: CGFloat(output.height) * context.pixelLength)
-        try render(parameters(context, size: size, encoding: context.destination.textureEncoding(output.pixelFormat)), to: output, into: &graph)
-    }
-
-    public func encodeGirihRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        switch self {
-        case .girih: try render(parameters(.idle, size: CGSize(width: output.width, height: output.height), relief: true), to: output, into: &graph)
-        default: throw .init(.unmet(.effectCase))
-        }
+        let record = draw(in: size, context: context, budget: .full).record
+        let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(record.count))
+        try EffectLibrary.encode([EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record))])], into: &graph, label: "Effects.\(function.generator)")
     }
 
     @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View { Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration)) }
 
-    private func render(_ parameters: VisualShaderParameters, to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        try parameters.encode(Self.backdropFunction, output: output, into: &graph, constants: parameters.kindConstants)
-    }
+    // --- [DRAWING]
 
-    private func parameters(_ context: EffectContext, size: CGSize, relief: Bool = false, encoding: Float = 0) -> VisualShaderParameters {
-        let build = { (kind: UInt8, first: SIMD4<Float>, second: SIMD4<Float>, colors: [Color], seed: UInt32, payload: [SIMD4<Float>]) in
-            VisualShaderParameters(
-                [.visualControl(kind, seed: seed, time: kind == 6 ? 0 : context.time), first, second, SIMD4(encoding, Float(context.pixelLength), 0, 0)]
-                    + (colors.map(context.resolveLinearSRGB) + [.zero, .zero, .zero]).prefix(3) + payload)
-        }
-        let minimum: Float = 0.0001
+    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        let least: Float = 0.0001
+        let color = context.resolveLinearSRGB
+        let unit: (Float) -> Float = { value in min(max(value, 0), 1) }
+        let turned: (Float) -> Float = { speed in Float(context.time * Double(speed)) }
         switch self {
         case .colorField(let points, let falloff, let speed, let grain, let seed):
             let visible = points.isEmpty ? [ColorPoint(position: SIMD2(repeating: 0.5), color: .clear)] : Array(points.prefix(16))
-            let payload = visible.enumerated().flatMap { index, point in
-                let phase = context.time * Double(speed) + Double(index)
-                let place = point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase)))
-                return [SIMD4(lowHalf: place, highHalf: .zero), context.resolveLinearSRGB(point.color)]
+            let tones = visible.map { point in
+                let linear = color(point.color)
+                return PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(linear.x), Double(linear.y), Double(linear.z)), alpha: Double(linear.w)).oklch
             }
-            return build(0, SIMD4(Float(visible.count), min(max(falloff, 0), 64), 0, min(max(grain, 0), 1)), .zero, [], seed, payload)
-        case .girih(let tiling, let size, let angle, let width, let gap, let weave, let height, let ground, let upper, let lower):
-            return build(
-                1, SIMD4(max(size, 1), Float(tiling.rawValue), Float(angle.radians), min(max(width, 0), 0.4)), SIMD4(min(max(gap, 0), 0.4), min(max(weave, 0), 1), relief ? 1 : 0, max(height, 0)),
-                [ground, upper, lower], 0, [])
+            let hue = tones[0].hue ?? 0
+            let items = zip(visible, tones).enumerated().map { index, placed in
+                let (point, tone) = placed
+                let phase = context.time * Double(speed) + Double(index)
+                return ColorPointRecord(
+                    position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))), lightness: Float(tone.lightness), chroma: Float(tone.chroma),
+                    turn: Float(Angle(degrees: ((tone.hue ?? hue) - hue).remainder(dividingBy: 360)).radians), opacity: Float(tone.alpha))
+            }
+            let record = ColorFieldRecord(falloff: min(max(falloff, 0), 64), grain: unit(grain), hue: Float(Angle(degrees: hue).radians), points: UInt32(items.count), seed: seed)
+            return EffectDraw(function, record, payload: Data(elements: items))
+        case .girih(let girih, let ground, let upper, let lower): return EffectDraw(function, girih.record(ground: color(ground), upper: color(upper), lower: color(lower)))
         case .studio(let horizon, let curve, let pool, let radius, let contact, let wall, let floor):
-            return build(2, SIMD4(horizon, max(curve, minimum), max(radius, minimum), min(max(contact, 0), 1)), SIMD4(pool.x, pool.y, 0, 0), [wall, floor], 0, [])
+            return EffectDraw(
+                function, StudioRecord(wall: color(wall), floor: color(floor), pool: pool, horizon: horizon, curve: max(curve, least), radius: max(radius, least), contact: unit(contact)))
         case .aurora(let speed, let altitude, let height, let folds, let intensity, let sky, let lower, let upper, let seed):
-            return build(3, SIMD4(speed, max(height, minimum), max(folds, 0), max(intensity, 0)), SIMD4(altitude, 0, 0, 0), [sky, lower, upper], seed, [])
+            let record = AuroraRecord(
+                sky: color(sky), lower: color(lower), upper: color(upper), altitude: altitude, height: max(height, least), folds: max(folds, 0), intensity: max(intensity, 0), phase: turned(speed),
+                seed: seed)
+            return EffectDraw(function, record)
         case .silk(let period, let angle, let folds, let speed, let sheen, let highlight, let shadow, let light, let seed):
-            return build(4, SIMD4(max(period, minimum), Float(angle.radians), max(folds, 0), speed), SIMD4(min(max(sheen, 0), 1), max(highlight, 0), 0, 0), [shadow, light], seed, [])
+            let record = SilkRecord(
+                shadow: color(shadow), light: color(light), scale: max(period, least), angle: Float(angle.radians), folds: max(folds, 0), sheen: unit(sheen), highlight: max(highlight, 0),
+                phase: turned(speed), seed: seed)
+            return EffectDraw(function, record)
         case .threads(let count, let spread, let amplitude, let speed, let width, let center, let intensity, let ground, let lower, let upper, let seed):
-            return build(5, SIMD4(Float(min(max(count, 1), 64)), max(spread, 0), amplitude, speed), SIMD4(max(width, minimum), center, max(intensity, 0), 0), [ground, lower, upper], seed, [])
+            let record = ThreadsRecord(
+                ground: color(ground), lower: color(lower), upper: color(upper), spread: max(spread, 0), amplitude: amplitude, width: max(width, least), center: center, intensity: max(intensity, 0),
+                phase: turned(speed), strands: UInt32(min(max(count, 1), 64)), seed: seed)
+            return EffectDraw(function, record)
         case .hexPulse(let cell, let events, let strength, let speed, let decay, let gap, let idle, let ground, let active):
             let interaction = context.interaction
             let pointer =
                 interaction.isActive && strength > 0
                 ? [Pulse(origin: SIMD2(Float(interaction.normalizedLocation.x), Float(interaction.normalizedLocation.y)), time: context.time, strength: strength)] : []
-            let liveEvents = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay)?.contains(context.time) == true }.sorted { first, second in first.time > second.time }
-            let payload = (pointer + liveEvents).prefix(32).map { SIMD4($0.origin.x, $0.origin.y, Float($0.time - context.time), max($0.strength, 0)) }
-            return build(6, SIMD4(max(cell, 1), max(speed, minimum), max(decay, minimum), max(gap, 0)), SIMD4(Float(payload.count), min(max(idle, 0), 1), 0, 0), [ground, active], 0, payload)
+            let live = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay)?.contains(context.time) == true }.sorted { first, second in first.time > second.time }
+            let waves = (pointer + live).prefix(32).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
+            let record = HexPulseRecord(
+                ground: color(ground), active: color(active), size: max(cell, 1), speed: max(speed, least), decay: max(decay, least), gap: max(gap, 0), resting: unit(idle), waves: UInt32(waves.count))
+            return EffectDraw(function, record, payload: Data(elements: waves))
         case .truchet(let cell, let width, let phase, let speed, let bands, let ground, let path, let crossings, let gap, let seed):
-            return build(7, SIMD4(max(cell, 1), min(max(width, 0), 0.3), phase, speed), SIMD4(Float(bands), min(max(crossings, 0), 1), min(max(gap, 0), 0.25), 0), [ground, path], seed, [])
+            let record = TruchetRecord(
+                ground: color(ground), path: color(path), cell: max(cell, 1), width: min(max(width, 0), 0.3), phase: phase - turned(speed), bands: Float(bands), crossings: unit(crossings),
+                gap: min(max(gap, 0), 0.25), seed: seed)
+            return EffectDraw(function, record)
         case .layeredRidges(let layers, let roughness, let haze, let frequency, let sun, let drift, let sky, let terrain, let seed):
-            return build(8, SIMD4(Float(min(max(layers, 1), 16)), min(max(roughness, 0), 1), max(haze, 0), drift), SIMD4(max(frequency, minimum), max(sun, 0), 0, 0), [sky, terrain], seed, [])
+            let record = RidgesRecord(
+                sky: color(sky), terrain: color(terrain), roughness: unit(roughness), haze: max(haze, 0), frequency: max(frequency, least), sun: max(sun, 0), travel: turned(drift),
+                layers: UInt32(min(max(layers, 1), 16)), seed: seed)
+            return EffectDraw(function, record)
         }
     }
 }
@@ -171,7 +252,7 @@ private struct BackdropSurface: FiniteSurfaceEffect {
 
     func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: .demand, pipelines: [effect.pipeline]) { graph, drawable, _, _, liveContext, _, _ throws(RenderingError) in
+            .surface(configuration: configuration, cadence: .demand, pipelines: [.compute(effect.function.generator)]) { graph, drawable, _, _, liveContext, _, _ throws(RenderingError) in
                 try effect.encode(to: drawable.texture, into: &graph, context: liveContext)
             }
         ]

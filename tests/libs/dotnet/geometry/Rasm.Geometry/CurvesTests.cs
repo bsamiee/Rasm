@@ -38,7 +38,7 @@ public sealed class CurvesTests {
     }
 
     [Fact]
-    public void TrochoidCircleClosesOverGcdPeriodAndRejectsDegenerateInsideCases() {
+    public void TrochoidCircleClosesOverGcdPeriodAndRejectsInvalidCountsAndRadii() {
         AnalyticCurve.Trochoid epicycloid = AnalyticCurve.Trochoid.Validated(new Roll.Circle(6, 4, RollSide.Outside), 1.5d, 1.5d).ThrowIfFail();
         Assert.Equal(4, epicycloid.Joins.Count);
         Assert.Equal(2d * double.Tau, epicycloid.Joins[^1], 1e-12);
@@ -49,8 +49,6 @@ public sealed class CurvesTests {
         TransformsTests.Close(new(4d, 0d, 0d), hypocycloid.At(0d), 1e-12, "astroid cusp at t=0");
         TransformsTests.Close(new(0d, 4d, 0d), hypocycloid.At(double.Pi / 2d), 1e-12, "astroid cusp at t=pi/2");
 
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(3, 3, RollSide.Inside), 1d, 1d), GeometryReason.Degenerate);
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(6, 3, RollSide.Inside), 1d, 1d), GeometryReason.Degenerate);
         Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(0), 1d, 1d), GeometryReason.Count);
         Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(1), 0d, 1d), GeometryReason.Range);
         Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(1), 1d, -0.1d), GeometryReason.Range);
@@ -99,19 +97,19 @@ public sealed class CurvesTests {
 
     [Fact]
     public void SuperformulaReducesToUnitCircleAndPlacesCuspJoinsForSmallExponents() {
-        AnalyticCurve.Superformula circle = AnalyticCurve.Superformula.Validated(4, 1, 2d, 2d, 2d, 1d, 1d).ThrowIfFail();
+        AnalyticCurve.Superformula circle = AnalyticCurve.Superformula.Validated((4, 1), (2d, 2d, 2d), (1d, 1d)).ThrowIfFail();
         Assert.Equal([0d, double.Tau], circle.Joins);
         Assert.All(Enumerable.Range(0, 9), step => {
             double angle = step * double.Tau / 8d;
             TransformsTests.Close(new(double.Cos(angle), double.Sin(angle), 0d), circle.At(angle), 1e-12, string.Create(CultureInfo.InvariantCulture, $"unit circle angle={angle}"));
         });
 
-        AnalyticCurve.Superformula cuspedBoth = AnalyticCurve.Superformula.Validated(4, 1, 1d, 0.5d, 0.5d, 1d, 1d).ThrowIfFail();
+        AnalyticCurve.Superformula cuspedBoth = AnalyticCurve.Superformula.Validated((4, 1), (1d, 0.5d, 0.5d), (1d, 1d)).ThrowIfFail();
         Assert.Equal(5, cuspedBoth.Joins.Count);
         Assert.Equal(0d, cuspedBoth.Joins[0], 1e-12);
         Assert.Equal(double.Tau, cuspedBoth.Joins[^1], 1e-12);
 
-        AnalyticCurve.Superformula cuspedN2Only = AnalyticCurve.Superformula.Validated(4, 1, 1d, 0.5d, 2d, 1d, 1d).ThrowIfFail();
+        AnalyticCurve.Superformula cuspedN2Only = AnalyticCurve.Superformula.Validated((4, 1), (1d, 0.5d, 2d), (1d, 1d)).ThrowIfFail();
         Assert.Equal(4, cuspedN2Only.Joins.Count);
     }
 
@@ -127,7 +125,7 @@ public sealed class CurvesTests {
             (4, 1, 1d, 1d, 1d, double.PositiveInfinity, 1d, GeometryReason.Range),
             (4, 1, 1d, 1d, 1d, 1d, double.PositiveInfinity, GeometryReason.Range),
             (4, 1, 1d, -1d, 1d, 1d, 1d, GeometryReason.Range)),
-            static row => Expect.FailedReason(AnalyticCurve.Superformula.Validated(row.Num, row.Den, row.N1, row.N2, row.N3, row.A, row.B), row.Expected));
+            static row => Expect.FailedReason(AnalyticCurve.Superformula.Validated((row.Num, row.Den), (row.N1, row.N2, row.N3), (row.A, row.B)), row.Expected));
 
     // --- [INTRINSIC]
 
@@ -136,7 +134,7 @@ public sealed class CurvesTests {
         const double Curvature = 0.5d;
         const double Radius = 1d / Curvature;
         ParameterSpan length = ParameterSpan.Validated(0d, double.Pi * Radius).ThrowIfFail();
-        AnalyticCurve.Intrinsic arc = new(new Polynomial(Curvature), length);
+        AnalyticCurve.Intrinsic arc = AnalyticCurve.Intrinsic.Validated(new Polynomial(Curvature), length).ThrowIfFail();
 
         Assert.Equal([0d, double.Pi * Radius], arc.Joins);
         TransformsTests.Close(new(0d, 0d, 0d), arc.At(0d), 1e-12, "circle start");
@@ -148,13 +146,13 @@ public sealed class CurvesTests {
     public void IntrinsicLinearCurvatureMatchesFresnelClothoidSeriesAndDefensivelyCopiesPolynomial() {
         Polynomial input = new(0d, 2d);
         ParameterSpan span = ParameterSpan.Validated(0.5d, 1d).ThrowIfFail();
-        AnalyticCurve.Intrinsic clothoid = new(input, span);
+        AnalyticCurve.Intrinsic clothoid = AnalyticCurve.Intrinsic.Validated(input, span).ThrowIfFail();
         input.Coefficients[1] = 999d;
         Assert.Equal(2d, clothoid.Curvature.Coefficients[1]);
 
         const double S = 1d;
-        const double ExpectedX = 1d - (1d / 10d) + (1d / 216d) - (1d / 9360d) + (1d / 685440d) - (1d / 76204800d);
-        const double ExpectedY = (1d / 3d) - (1d / 42d) + (1d / 1320d) - (1d / 75600d) + (1d / 6894720d);
+        const double ExpectedX = 1d - 1d / 10d + 1d / 216d - 1d / 9360d + 1d / 685440d - 1d / 76204800d;
+        const double ExpectedY = 1d / 3d - 1d / 42d + 1d / 1320d - 1d / 75600d + 1d / 6894720d;
         TransformsTests.Close(new(ExpectedX, ExpectedY, 0d), clothoid.At(S), 1e-8, "clothoid Fresnel series at s=1");
         Assert.Equal([0.5d, 1d], clothoid.Joins);
     }

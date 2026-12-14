@@ -1,53 +1,70 @@
 #pragma once
 
+#include <benchmark/counter.h>
 #include <benchmark/state.h>
+#include <xxhash.h>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
-#include <limits>
-#include <optional>
+#include <expected>
+#include <format>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace rasm::bench {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-inline constexpr std::uint64_t digest_seed = 0xCBF2'9CE4'8422'2325ULL;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto mix_u64(std::uint64_t state, std::uint64_t value) noexcept [[clang::nonallocating]] -> std::uint64_t {
-    const auto seed = value + 0x9E37'79B9'7F4A'7C15ULL;
-    const auto first = (seed ^ (seed >> 30U)) * 0xBF58'476D'1CE4'E5B9ULL;
-    const auto second = (first ^ (first >> 27U)) * 0x94D0'49BB'1331'11EBULL;
-    return (state ^ second ^ (second >> 31U)) * 0x0000'0100'0000'01B3ULL;
-}
-
-constexpr auto mix_f64(std::uint64_t state, double value) noexcept [[clang::nonallocating]] -> std::uint64_t {
-    const double canonical = std::isnan(value) ? std::numeric_limits<double>::quiet_NaN() : value + 0.0;
-    return mix_u64(state, std::bit_cast<std::uint64_t>(canonical));
-}
-
-constexpr auto mix_f32(std::uint64_t state, float value) noexcept [[clang::nonallocating]] -> std::uint64_t {
-    const float canonical = std::isnan(value) ? std::numeric_limits<float>::quiet_NaN() : value + 0.0F;
-    return mix_u64(state, std::uint64_t{std::bit_cast<std::uint32_t>(canonical)});
-}
-
-constexpr auto digest_floats(std::span<const float> values, std::uint64_t seed = digest_seed) noexcept [[clang::nonallocating]] -> std::uint64_t {
-    return std::ranges::fold_left(values, seed, [](std::uint64_t acc, float sample) static noexcept { return mix_f32(acc, sample); });
-}
-
-constexpr auto digest_doubles(std::span<const double> values, std::uint64_t seed = digest_seed) noexcept [[clang::nonallocating]] -> std::uint64_t {
-    return std::ranges::fold_left(values, seed, [](std::uint64_t acc, double sample) static noexcept { return mix_f64(acc, sample); });
+template <std::ranges::contiguous_range Range>
+    requires std::ranges::sized_range<Range> && std::is_trivially_copyable_v<std::ranges::range_value_t<Range>>
+auto digest(const Range& values) noexcept -> std::uint64_t {
+    const auto bytes = std::as_bytes(std::span{values});
+    return XXH3_64bits(bytes.data(), bytes.size());
 }
 
 inline auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void {
-    const auto failure = holds || state.skipped() ? std::nullopt : std::optional{message};
-    std::ranges::for_each(failure, [&state](auto reason) { state.SkipWithError(std::string{reason}); });
+    std::ranges::for_each(
+        std::views::single(message) | std::views::filter([holds](std::string_view) { return !holds; }), [&state](std::string_view reason) { state.SkipWithError(std::string{reason}); });
+}
+
+template <std::formattable<char> Value>
+auto stated(const Value& value) -> std::string {
+    return std::format("{}", value);
+}
+
+template <typename Value>
+    requires std::is_enum_v<Value> && (!std::formattable<Value, char>)
+auto stated(Value value) -> std::string {
+    return stated(std::to_underlying(value));
+}
+
+inline auto record_expected(benchmark::State& state, std::string_view expected) -> void {
+    constexpr std::uint64_t exact_in_a_double = (1ULL << 52U) - 1U;
+    state.counters["oracle"] = benchmark::Counter{static_cast<double>(digest(expected) & exact_in_a_double), benchmark::Counter::kAvgThreads};
+}
+
+template <std::equality_comparable Value>
+    requires requires(const Value& value) { stated(value); }
+auto verify_oracle(benchmark::State& state, const Value& expected, const Value& actual) -> void {
+    record_expected(state, stated(expected));
+    verify_oracle(state, expected == actual, std::format("expected {}, measured {}", stated(expected), stated(actual)));
+}
+
+template <std::floating_point Value>
+auto verify_oracle(benchmark::State& state, Value expected, Value actual, Value tolerance) -> void {
+    record_expected(state, stated(expected));
+    verify_oracle(state, std::abs(actual - expected) <= tolerance, std::format("expected {} within {}, measured {}", expected, tolerance, actual));
+}
+
+template <typename Value, std::formattable<char> Error>
+auto verify_oracle(benchmark::State& state, const Value& expected, const std::expected<Value, Error>& actual) -> void {
+    actual ? verify_oracle(state, expected, *actual) : verify_oracle(state, false, std::format("expected {}, refused with {}", stated(expected), actual.error()));
 }
 
 }

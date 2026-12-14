@@ -44,7 +44,7 @@ public sealed class DocumentPsdTests : IDisposable {
 
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImageFile.Document document = await ImageFile.Document.From(
-            depth, Some(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Srgb)), layers,
+            depth, layers,
             static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
 
         string path = Path.Combine(_folder.FullName, $"doc-{depthKey}.tif");
@@ -76,7 +76,7 @@ public sealed class DocumentPsdTests : IDisposable {
         Assert.Equal(1u, parsed[4].SectionType);
 
         byte[] baseAlphaCompressed = reader.ReadBytes((int)parsed[0].ChannelLengths[0]);
-        Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(baseAlphaCompressed));
+        Assert.Equal((ushort)(sampleBytes is sizeof(byte) ? 2 : 3), BinaryPrimitives.ReadUInt16LittleEndian(baseAlphaCompressed));
         byte[] baseAlphaRaw = DecompressZlib(baseAlphaCompressed.AsSpan(2));
         Assert.Equal(extent.Width * extent.Height * sampleBytes, baseAlphaRaw.Length);
 
@@ -86,7 +86,7 @@ public sealed class DocumentPsdTests : IDisposable {
         float decodedRed = sampleBytes switch {
             sizeof(byte) when baseRedRaw is [var sample, ..] => (float)sample / byte.MaxValue,
             sizeof(ushort) when BinaryPrimitives.TryReadUInt16BigEndian(baseRedRaw, out ushort sample) => (float)sample / ushort.MaxValue,
-            sizeof(float) when BinaryPrimitives.TryReadSingleBigEndian(baseRedRaw, out float sample) => sample,
+            sizeof(float) => BinaryPrimitives.ReadSingleBigEndian([.. Enumerable.Sequence(0, 6, 2).Select(at => (byte)(baseRedRaw.Take(at + 1).Sum(static sample => sample) % 256))]),
             _ => throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"Could not read a {sampleBytes}-byte sample from the red channel")),
         };
         Assert.Equal(0.25f, decodedRed, depth == OutputDepth.UInt8 ? 1e-2f : 1e-4f);
@@ -101,14 +101,14 @@ public sealed class DocumentPsdTests : IDisposable {
         DocumentLayer.Raster layer = new("Layer", frame, BlendingMode.Normal, 1f, Visible: true);
         Func<PixelPass, PixelExtent, IO<PixelFrame>> okRender = static (_, size) => IO.pure(SolidFrame(size, Vector4.One));
 
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.Float16, None, [layer], okRender), ImagingReason.Unsupported);
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, [], okRender), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.Float16, [layer], okRender), ImagingReason.Unsupported);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, [], okRender), ImagingReason.NoSamples);
 
         Seq<DocumentLayer> tooMany = toSeq(Enumerable.Repeat<DocumentLayer>(layer, 8001));
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, tooMany, okRender), ImagingReason.Oversize);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, tooMany, okRender), ImagingReason.Oversize);
 
         PixelExtent wrong = PixelExtent.Validated(4, 4).ThrowIfFail();
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, [layer], (_, _) => IO.pure(SolidFrame(wrong, Vector4.One))), ImagingReason.Mismatch);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, [layer], (_, _) => IO.pure(SolidFrame(wrong, Vector4.One))), ImagingReason.Mismatch);
     }
 
     // --- [FIXTURES]
@@ -118,7 +118,7 @@ public sealed class DocumentPsdTests : IDisposable {
     public void Dispose() => _folder.Delete(recursive: true);
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)
-        => new(Point.Empty, extent, extent, block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));
+        => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));
 
     private static byte[] ReadTag37724(string path) {
         using Tiff tiff = TiffTests.OpenTagged(path, new TiffFieldInfo((TiffTag)37724, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData"));

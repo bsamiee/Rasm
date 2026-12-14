@@ -89,7 +89,7 @@ public sealed class PassGraphAndFusionTests {
             new(0.25f, 0.5f, 0.75f, 1f),
             new(10f, 0f, 5f, 0f),
         ];
-        PixelPass image = new PixelPass.Image(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => straight.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
+        PixelPass image = MetalTests.Data([.. straight.Select(static pixel => pixel.W is 0f ? pixel : new Vector4(pixel.AsVector3() * pixel.W, pixel.W))], extent);
         PixelPass scaled = new PixelPass.Point(image, new ColorTransform.Affine(Matrix4x4.CreateScale(2f)));
         PixelPass unpremul = new PixelPass.Positional(scaled, new PositionalOperation.Unpremultiply());
 

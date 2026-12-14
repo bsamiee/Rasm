@@ -104,11 +104,23 @@ struct Pointer {
     std::optional<double> pressure{};
     scene::Clock::time_point at;
     std::uint32_t modifiers{};
+
+    auto operator==(const Pointer&) const -> bool = default;
+};
+
+struct Magnet {
+    std::shared_ptr<const scene::Rows> rows;
+    std::optional<std::uint32_t> ruler;
+    std::uint32_t component;
+    double value;
+
+    auto operator==(const Magnet& other) const -> bool { return rows == other.rows && ruler == other.ruler && component == other.component && scene::identical(value, other.value); }
 };
 
 struct Capture {
     ON_3dPoint at;
     ON_wString name;
+    std::optional<Magnet> magnet{};
 };
 
 struct Pane {
@@ -119,7 +131,10 @@ struct Pane {
 
 struct Drag_result {
     CRhinoGet::result result;
+    CRhinoCommand::result command;
     std::optional<ON_Xform> transform{};
+    std::optional<double> number{};
+    std::optional<CRhinoView&> view{};
 };
 
 // --- [MOTION]
@@ -143,6 +158,11 @@ struct Motion_start {
 struct Located_ruler {
     std::uint32_t primitive;
     std::reference_wrapper<const rasm_rhino_ruler> row;
+};
+
+struct Candidate {
+    double value;
+    std::optional<Located_ruler> ruler{};
 };
 
 struct Sample {
@@ -195,10 +215,15 @@ private:
 struct Anchor_key {
     ON_Xform before;
     ON_3dPoint after;
-    std::vector<double> held;
-    std::vector<double> values;
+    std::uint64_t held;
+    std::uint64_t candidates;
 
     auto operator==(const Anchor_key&) const -> bool = default;
+};
+
+struct Anchors {
+    Anchor_key key;
+    std::vector<ON_2dPoint> points;
 };
 
 struct Caption_key {
@@ -210,10 +235,9 @@ struct Caption_key {
     auto operator==(const Caption_key&) const -> bool = default;
 };
 
-template <std::equality_comparable Key, typename Value>
-struct Keyed {
-    Key key;
-    Value value;
+struct Caption {
+    Caption_key key;
+    scene::Run run;
 };
 
 struct Drag {
@@ -226,7 +250,8 @@ struct Drag {
     std::vector<rasm_rhino_range> frames;
     std::vector<std::uint32_t> order;
     std::vector<rasm_rhino_join> joins;
-    std::optional<Keyed<Anchor_key, std::vector<ON_2dPoint>>> anchors{};
+    std::vector<Candidate> candidates{};
+    std::optional<Anchors> anchors{};
     std::optional<Capture> capture{};
     ON_Xform inverse;
     ON_3dPoint start;
@@ -237,7 +262,8 @@ struct Drag {
     bool clamped{};
 };
 
-struct Hold {
+struct Holding {
+    std::shared_ptr<scene::List> list;
     Lowering lowering;
     std::flat_map<std::uint32_t, double> increments;
     std::optional<Drag> drag{};
@@ -246,6 +272,14 @@ struct Hold {
     auto part() const -> std::optional<std::uint32_t> {
         return drag.transform([](const Drag& held) { return held.part; });
     }
+};
+
+struct Cancel_hold {
+    auto operator()(Holding* held) const noexcept -> void;
+};
+
+struct Hold final : std::unique_ptr<Holding, Cancel_hold> {
+    using unique_ptr::unique_ptr;
 };
 
 // --- [GESTURES]
@@ -295,11 +329,9 @@ public:
 
 class Defined_drag final : public CRhinoGetXform {
 public:
-    explicit Defined_drag(Subject& subject);
+    static auto run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed = std::nullopt) -> std::expected<Drag_result, Refusal>;
 
     auto configure(const Settings& settings) -> std::expected<void, Refusal>;
-
-    auto get(std::reference_wrapper<decltype(scene::Clock::now)> read_time) -> std::expected<Drag_result, Refusal>;
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
 
@@ -316,9 +348,13 @@ private:
         std::optional<std::expected<std::optional<ON_Xform>, Refusal>> motion{};
     };
 
+    explicit Defined_drag(Subject& subject);
+
+    auto get() -> std::expected<Drag_result, Refusal>;
+
     auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, Refusal>;
 
-    auto objects() -> CRhinoXformObjectList& { return const_cast<CRhinoXformObjectList&>(ObjectList()); }
+    auto show_feedback(bool shown) -> bool { return const_cast<CRhinoXformObjectList&>(ObjectList()).EnableDisplayFeedback(shown); }
 
     Subject& subject_;
     Snap_exclusions exclusions_;
@@ -347,15 +383,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Key, std::invocable<const Key&> Make, typename Value = std::invoke_result_t<Make&, const Key&>>
-auto keyed(std::optional<Keyed<Key, Value>> held, std::type_identity_t<Key> key, Make make) -> Keyed<Key, Value> {
-    return held && held->key == key ? *std::move(held) : [&] {
-        Value value = std::invoke(make, key);
-        return Keyed<Key, Value>{.key = std::move(key), .value = std::move(value)};
-    }();
-}
-
-auto measured(std::optional<Keyed<Caption_key, scene::Run>>& held [[clang::lifetimebound]], Caption_key caption) -> const scene::Run&;
+auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const scene::Run&;
 
 template <std::invocable<scene::Interaction&> Change>
 auto interact(scene::List& list, scene::Clock::time_point now, Change change) -> void {
@@ -421,13 +449,13 @@ auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const O
 
 auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, Refusal>;
 
-auto move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, Refusal>;
+auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, Refusal>;
 
-auto apply_move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
+auto apply_move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
 
-auto apply_move(scene::List& list, Hold& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto apply_move(Holding& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
-auto apply_move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double;
 
@@ -463,9 +491,9 @@ auto notify(const scene::List& list, const Event& event) -> void;
 
 auto result_of(const std::expected<void, Refusal>& outcome) noexcept -> CRhinoCommand::result;
 
-auto drop(scene::List& list, Hold held, scene::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, Refusal>;
+auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, Refusal>;
 
-auto cancel(scene::List& list, Hold held, scene::Clock::time_point now) -> void;
+auto dismiss(Hold held, scene::Clock::time_point now) -> void;
 
 // --- [ROUTES]
 

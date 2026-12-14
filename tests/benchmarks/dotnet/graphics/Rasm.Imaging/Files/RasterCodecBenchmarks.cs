@@ -17,7 +17,7 @@ public enum RasterRegime {
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public class RasterCodecBenchmarks : ImageFileWriteBenchmarks {
-    [Params(360, 1_080, 2_160)]
+    [Params(1_080, 4_320)]
     public int Lines { get; init; }
 
     [ParamsAllValues]

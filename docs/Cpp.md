@@ -60,18 +60,18 @@ Layout rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                           |
-| :-----: | :--------------------------------- | :----------------------------------------------------------------------------------- |
-|  [01]   | Xcode `xcode-select` selects       | Apple clang, macOS SDK, Apple `ld`, `dsymutil`, `metal`                              |
-|  [02]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                         |
-|  [03]   | Flake slice `native-build`         | Forge `cpp` row: CMake, Ninja, pkg-config, Apple clang, `SDKROOT`, deployment target |
-|  [04]   | Flake slice `cpp-llvm`             | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools  |
-|  [05]   | Flake slice `cpp`                  | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS  |
-|  [06]   | Flake slice `cpp-format`           | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                    |
-|  [07]   | Flake slice `derang`               | `lldb`, CodeLLDB                                                                     |
-|  [08]   | Flake slice `unreal`               | CMake and Ninja of Unreal plug-in builds                                             |
-|  [09]   | Shell `default` `editorTools`      | Every executable of the default shell, `clangd` included, run with its environment   |
-|  [10]   | `legacyPackages.windows-toolchain` | CMake and LLVM releases the Windows SDK action installs where Nix does not run       |
+| [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                          |
+| :-----: | :--------------------------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | Xcode `xcode-select` selects       | macOS SDK, Metal compiler, Swift's C-family compiler                                |
+|  [02]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
+|  [03]   | Flake slice `native-build`         | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`, deployment target             |
+|  [04]   | Flake slice `cpp-llvm`             | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
+|  [05]   | Flake slice `cpp`                  | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
+|  [06]   | Flake slice `cpp-format`           | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                   |
+|  [07]   | Flake slice `derang`               | `lldb`, CodeLLDB                                                                    |
+|  [08]   | Flake slice `unreal`               | CMake and Ninja of Unreal plug-in builds                                            |
+|  [09]   | Shell `default` `editorTools`      | Every executable of the default shell, `clangd` included, run with its environment  |
+|  [10]   | `legacyPackages.windows-toolchain` | CMake and LLVM releases the Windows SDK action installs where Nix does not run      |
 
 Shells and setup steps:
 - Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes
@@ -84,7 +84,7 @@ Nix and vcpkg ownership:
 - `flake.nix` names the LLVM major once, in its `llvm<major>-sysroot` row, whose `llvmPackages` every shell reads
 - `vcpkg.json` `builtin-baseline` pins registry ports, and an overlay port pins its source through its `version` and portfile `SHA512`
 - Members link libraries from vcpkg ports, Apple SDK frameworks, and Forge's Rhino SDK alone, never from Nix packages
-- Xcode alone supplies Apple clang, the macOS SDK, Apple `ld`, and the Metal compiler
+- Xcode alone supplies the macOS SDK and the Metal compiler, and no C++ member compiles with its clang
 
 Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
@@ -98,18 +98,19 @@ Each configure preset belongs to one family, a vcpkg triplet chainloading `.conf
 | [INDEX] | [FAMILY] | [PRESETS]                                                      | [COMPILER]           | [HOSTS]                          |
 | :-----: | :------- | :------------------------------------------------------------- | :------------------- | :------------------------------- |
 |  [01]   | `llvm`   | `default`, `release`, `asan`, `tsan`, `lint`, `fix`            | Flake LLVM `clang++` | Every host, `tsan` off Windows   |
-|  [02]   | `xcode`  | `xcode`, `xcode-asan`, `xcode-tsan`, `xcode-lint`, `xcode-fix` | Apple clang          | `Darwin`                         |
+|  [02]   | `xcode`  | `xcode`, `xcode-asan`, `xcode-tsan`, `xcode-lint`, `xcode-fix` | Flake LLVM `clang++` | `Darwin`                         |
 |  [03]   | `unreal` | `unreal`                                                       | Engine clang         | `Darwin`, `Linux` with an engine |
 
 Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
 - `llvm.cmake` links libc++ and libc++experimental static and hidden, through `-load_hidden` on macOS and `--exclude-libs` on Linux
-- `llvm.cmake` links through Apple `ld` on macOS, and through LLD, compiler-rt, and libunwind with PIC and `-glldb` on Linux
+- `llvm.cmake` links through LLD on macOS, as Apple `ld` reads no bitcode of a newer LLVM
+- `llvm.cmake` links through LLD or mold, compiler-rt, and libunwind with PIC and `-glldb` on Linux
 - `llvm.cmake` passes the compiler's own libc++ headers through `-stdlib++-isystem` on macOS, and compiles and clang-tidy read one header set
 - `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
-- `clang.cmake` gives the `xcode` family `/usr/bin/clang` and `/usr/bin/clang++`
+- `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `unreal.cmake` compiles as the engine at `UNREAL_ENGINE_ROOT` does (`-fvisibility-ms-compat`, `-fno-rtti`), and preset `unreal` sets its standard
-- `unreal.cmake` builds both macOS architectures at the lower deployment target of the engine's `Mac_SDK.json`
+- `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
 
 ## [03]-[MANIFESTS]
@@ -162,7 +163,7 @@ Settings in force beyond tool defaults:
 |  [01]   | `CMAKE_{C,CXX}_STANDARD` newest                  | `CMakePresets.json` `tree`   | Newest ISO C and C++, `unreal` taking the engine's C++ |
 |  [02]   | `CMAKE_<LANG>_{STANDARD_REQUIRED,EXTENSIONS}`    | Root `CMakeLists.txt`        | No fallback standard, no GNU dialect                   |
 |  [03]   | `CMAKE_CXX_SCAN_FOR_MODULES` off                 | `CMakePresets.json` `tree`   | No module scan while no member declares a named module |
-|  [04]   | `-fexperimental-library`                         | `llvm.cmake`, `xcode.cmake`  | Experimental libc++ features                           |
+|  [04]   | `-fexperimental-library`                         | `llvm.cmake`                 | Experimental libc++ features                           |
 |  [05]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`             | `xcode.cmake`                | Hardening assertions that report and abort             |
 |  [06]   | `_LIBCPP_HARDENING_MODE` debug, then extensive   | `clang.cmake`                | Checked libc++ in Debug, then optimized configurations |
 |  [07]   | `_MSVC_STL_HARDENING`                            | `clang.cmake`                | Checked Microsoft STL on Windows                       |
@@ -171,7 +172,7 @@ Settings in force beyond tool defaults:
 |  [10]   | `-fstrict-flex-arrays=3`                         | `clang.cmake`                | Bounded trailing arrays                                |
 |  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`     | `clang.cmake`                | No fused multiply-add, traps abort                     |
 |  [12]   | `_FORTIFY_SOURCE=3`                              | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
-|  [13]   | `-g`, `-gkey-instructions`                       | `clang.cmake`                | Release debug info, Apple clang statement stepping     |
+|  [13]   | `-g`, `-gkey-instructions`                       | `clang.cmake`                | Release debug info, statement stepping                 |
 |  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`    | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
 |  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`      | `clang.cmake`                | Apple links drop unused code and load commands         |
 |  [16]   | `TOOLCHAIN_SANITIZERS`                           | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
@@ -184,6 +185,7 @@ Settings in force beyond tool defaults:
 |  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`         | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
 |  [24]   | Symbol-graph export lists                        | `package.cmake`              | Shared libraries export public C functions alone       |
 |  [25]   | `--experimental-custom-checks`, `CustomChecks`   | Preset `tidy`, `.clang-tidy` | Queries run as `custom-*` checks                       |
+|  [26]   | `--allow-enabling-analyzer-alpha-checkers`       | Preset `tidy`, `.clang-tidy` | Block reading a freed stack frame, named by glob       |
 
 Presets:
 - Hidden preset `tree` sets vcpkg's toolchain file, which chainloads the family toolchain, and writes compile databases for clangd and clang-tidy
@@ -205,7 +207,6 @@ Toolchain flags:
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
-- `.clang-tidy` `ExtraArgs` repeats that flag, since clang-tidy reads compile commands of Apple clang, which lacks the group
 - Lint trees compile each header of a target's header sets as its own unit, `.h` as C and the rest in the target's language
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
 - Every unit depends on the clang-tidy program and its config file, and a config change lints every unit again
@@ -221,7 +222,7 @@ Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
 - `clangd` reads root `.clang-tidy` and loads no custom check, and `nx check` alone runs `custom-*`
 - `.clangd` reads `.artifacts/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.artifacts/cmake/lint` for `data`
-- `.clangd` routes Swift package C sources to `/usr/bin/clang` without a database, and `libs/typescript/macos/darwin` to `.artifacts/darwin`
+- `.clangd` routes Swift package C sources to `/usr/bin/clang`, Swift's own compiler, without a database, and `libs/typescript/macos/darwin` to `.artifacts/darwin`
 - `.clangd` suppresses diagnostics of every file no route covers, and skips background indexing of `.hpp` files
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
@@ -280,11 +281,11 @@ Hand runs from the flake shell use the same trees: `cmake --preset <preset>`, `c
 
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
 - `rasm-test-catch2-main` supplies `main`, string makers, and matchers, and suites link it
-- `rasm_test(<target> [TIMEOUT <seconds>] [LOCK <name>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
+- `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
 - `rasm_test` passes `SKIP_IS_FAILURE`, and a Catch2 `SKIP` fails its CTest case
-- Suites running GPU work take `LOCK rasm_gpu`, and CTest runs them one at a time
+- Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - `rasm_test_metallib(<target> <output> SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target
-- `rasm-test-metal` builds on arm64 macOS under Apple clang alone, and Metal suites run in the `xcode` family
+- `rasm-test-metal` builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - `compiler-rt::fuzzer` adds the compiler's fuzzer headers through `-idirafter`, and clang-tidy keeps its own resource headers first
 - Fuzz harnesses link `compiler-rt::fuzzer`, and their fuzzer and its test exist where `TOOLCHAIN_SANITIZERS` holds `fuzzer-no-link` (preset `asan`)
 - Package suites use `test_package` to install, relocate, and build a consumer with the tree's toolchain, then remove the fixture
@@ -373,7 +374,7 @@ Cases that cost sessions time:
 - Every port rebuilding after an unrelated config edit -> hash only the files a triplet reads, never a whole shared config
 - Ports built for the wrong architecture or macOS -> keep the triplet's system, processor, and deployment target passthrough
 - Instrumented and plain ports sharing one install -> give the sanitizer preset its own triplet and installed folder
-- `clang-tidy` parsing the SDK's libc++ in the `llvm` family -> keep `-stdlib++-isystem` in `llvm.cmake`
+- `clang-tidy` parsing the SDK's libc++ -> keep `-stdlib++-isystem` in `llvm.cmake`
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset
 - Metal source errors in clangd -> leave `.metal` files to metal-analyzer, since `.clangd` routes none

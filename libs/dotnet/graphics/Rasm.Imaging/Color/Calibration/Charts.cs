@@ -107,7 +107,7 @@ public abstract partial record ChartPlacement {
         public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint) {
             float aspect = (float)chart.Columns / chart.Rows;
             float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
-            RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, ((width / aspect) - bounds.Height) / 2f);
+            RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
             return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
                 .Bind(quad => Validated(chart, quad, footprint));
         }

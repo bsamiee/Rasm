@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 # --- [OPERATIONS] ----------------------------------------------------------------------
 
 function(rasm_test_metallib target output)
-    cmake_parse_arguments(PARSE_ARGV 2 library "" "" "SOURCES;INCLUDE_TARGETS;INCLUDE_DIRS")
+    cmake_parse_arguments(PARSE_ARGV 2 library "" "" "SOURCES;INCLUDE_TARGETS;INCLUDE_DIRS;OPTIONS")
     if(library_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "Unexpected arguments to rasm_test_metallib(${target}): ${library_UNPARSED_ARGUMENTS}")
     endif()
@@ -58,6 +58,7 @@ function(rasm_test_metallib target output)
         metal
         --config
         "${metal_config}"
+        ${library_OPTIONS}
         "${deployment}"
         -gline-tables-only
         -frecord-sources

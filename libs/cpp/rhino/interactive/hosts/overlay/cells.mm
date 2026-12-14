@@ -123,7 +123,8 @@ protected:
     auto with_mouse(scene::Clock::time_point now, std::invocable<const std::shared_ptr<Overlay>&, const CRhinoMouseEventArgs&> auto work) const -> void {
         const Protected_region region;
         const std::shared_ptr<Overlay> shown = overlay();
-        std::ranges::for_each(shown == nullptr ? std::nullopt : mouse_at(*shown, this->DocumentRuntimeSerialNumber()), [&](const CRhinoMouseEventArgs& mouse) {
+        const auto pointed = [&] { return shown == nullptr ? std::nullopt : mouse_at(*shown, this->DocumentRuntimeSerialNumber()); };
+        std::ranges::for_each(pointed(), [&](const CRhinoMouseEventArgs& mouse) {
             shown->last_at = now;
             std::invoke(work, shown, mouse);
         });
@@ -144,9 +145,10 @@ private:
         });
         Control::Draw(pipeline);
         const bool navigated = this->HasKeyboardFocus() && CRhinoUserInterfaceObject::KeyboardFocusReason() != CRhinoUserInterfaceObject::FocusReason::Pointer;
-        std::ranges::for_each(styled && (styled->refused || navigated) ? styled : std::nullopt, [&](const Field_style& field) {
-            scene::outline(pipeline, this->ComputedRect(&pipeline, false), look_in(field, field.refused ? rasm_rhino_style_state_faulted : rasm_rhino_style_state_focused));
+        const auto outlined = styled.and_then([navigated](const Field_style& field) {
+            return field.refused ? std::optional{rasm_rhino_style_state_faulted} : navigated ? std::optional{rasm_rhino_style_state_focused} : std::nullopt;
         });
+        std::ranges::for_each(outlined, [&](rasm_rhino_style_state state) { scene::outline(pipeline, this->ComputedRect(&pipeline, false), look_in(*styled, state)); });
     }
 
     virtual auto refresh() -> std::optional<Field_style> = 0;
@@ -182,6 +184,9 @@ public:
     auto redefined() -> void override {
         const auto found = cell_row_of(overlay(), cell_);
         target_.front() = Target{.list = cell_.list, .parts = found ? found->row.get().parts : rasm_rhino_range{}, .cell = true};
+        paired_ = found && found->row.get().kind == rasm_rhino_cell_kind_row && std::ranges::any_of(found->rows->cells, [&row = found->row.get()](const rasm_rhino_cell& other) {
+            return other.panel == row.panel && other.row == row.row && other.column != 0U;
+        });
     }
 
     auto targets() const -> std::span<const Target> override { return target_; }
@@ -194,50 +199,54 @@ public:
         const scene::Clock::time_point now = scene::Clock::now();
         return contain([this] { return Size(); },
             [&] {
-                return size_of(Size(), overlay(), cell_, now, [this](const Held_row<rasm_rhino_cell>& found, scene::Evaluation& evaluation) {
-                    const rasm_rhino_cell& row = found.row;
-                    const bool paired = row.kind == rasm_rhino_cell_kind_row && std::ranges::any_of(found.rows->cells, [&row](const rasm_rhino_cell& other) {
-                        return other.panel == row.panel && other.row == row.row && other.column != 0U;
-                    });
+                const auto shown = overlay();
+                return size_of(Size(), shown, cell_, now, [&](const Held_row<rasm_rhino_cell>& found, scene::Evaluation& evaluation) {
                     const auto width = [&](const ON_wString& text) {
-                        const scene::Look look = scene::style_look_of(*found.list, evaluation, row.style, rasm_rhino_style_state_idle);
-                        const double dpi = caption_ ? caption_->key.measures[1] : 1.0;
-                        const scene::Run& run = run_of(found.rows, text, look, dpi);
+                        const scene::Look look = scene::style_look_of(*found.list, evaluation, found.row.get().style, rasm_rhino_style_state_idle);
+                        const double dpi = viewport_for(*shown, DocumentRuntimeSerialNumber())
+                                               .and_then([](const CRhinoViewport& viewport) { return borrowed<const CRhinoDisplayPipeline>(viewport.DisplayPipeline()); })
+                                               .transform(scene::dpi_of)
+                                               .value_or(1.0);
+                        const scene::Run& run = run_of(measured_, found.rows, text, look, dpi);
                         return static_cast<float>(((run.max.x - run.min.x) / dpi) + (2.0 * look.row.get().inset.x));
                     };
-                    return paired ? caption_text_of(found).transform(width).value_or(1.0F) : 1.0F;
+                    return paired_ ? caption_text_of(found).transform(width).value_or(1.0F) : 1.0F;
                 });
             });
     }
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override {
         const scene::Clock::time_point now = scene::Clock::now();
-        contain([&] { std::ranges::for_each(cell_row_of(overlay(), cell_), [&](const Held_row<rasm_rhino_cell>& found) { draw_cell(found, pipeline, now); }); });
+        contain([&] { std::ranges::for_each(cell_row_of(overlay(), cell_), [&](const Held_row<rasm_rhino_cell>& found) { return draw_cell(found, pipeline, now); }); });
     }
 
 private:
-    auto draw_cell(const Held_row<rasm_rhino_cell>& found, CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void {
+    auto draw_cell(const Held_row<rasm_rhino_cell>& found, CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> std::expected<void, Refusal> {
         const rasm_rhino_cell& row = found.row;
         scene::List& list = *found.list;
         const ON_4iRect port = scene::pixels_of(ComputedRect(&pipeline, false));
         const double dpi = scene::dpi_of(pipeline);
         const std::array size{port.Width() / dpi, port.Height() / dpi};
         const auto sized = row.kind == rasm_rhino_cell_kind_drawn ? scene::ease(list, row.component, size, rasm_rhino_transition{}, now) : std::expected<void, Refusal>{};
-        const auto _ = sized.transform([&] { draw(pipeline, now); });
+        const auto drawn = sized.transform([&] { draw(pipeline, now); });
         std::ranges::for_each(caption_text_of(found), [&](const ON_wString& text) {
             const scene::Look look = scene::style_look_of(list, scene::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
-            const scene::Run& run = run_of(found.rows, text, look, dpi);
+            const scene::Run& run = run_of(drawn_, found.rows, text, look, dpi);
             scene::write(pipeline, run, ON_2dPoint{port.left + (look.row.get().inset.x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
         });
+        return drawn;
     }
 
-    auto run_of(const std::shared_ptr<const scene::Rows>& rows, const ON_wString& text, const scene::Look& look, double dpi) const -> const scene::Run& {
-        return input::measured(caption_, {.text = text, .rows = rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
+    static auto run_of(std::optional<input::Caption>& held [[clang::lifetimebound]], const std::shared_ptr<const scene::Rows>& rows, const ON_wString& text, const scene::Look& look, double dpi)
+        -> const scene::Run& {
+        return input::measured(held, {.text = text, .rows = rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
     }
 
     Cell cell_;
     std::array<Target, 1U> target_{};
-    mutable std::optional<input::Keyed<input::Caption_key, scene::Run>> caption_{};
+    bool paired_{};
+    std::optional<input::Caption> drawn_{};
+    mutable std::optional<input::Caption> measured_{};
 };
 
 class Cell_entry final : public Cell_field<CRhinoUserInterfaceTextBox> {
@@ -247,8 +256,8 @@ public:
     auto redefined() -> void override {
         std::ranges::for_each(found(), [this](const Held_row<rasm_rhino_cell>& held) {
             show_placeholder(held);
-            std::ranges::for_each(borrowed(this) | std::views::filter([](const Cell_entry& entry) { return !entry.HasKeyboardFocus(); }),
-                [&held](Cell_entry& idle) { idle.SetText(scene::text_of(*held.rows, held.row.get().text).Array()); });
+            const auto text = [&] { return HasKeyboardFocus() ? std::nullopt : std::optional{scene::text_of(*held.rows, held.row.get().text)}; };
+            std::ranges::for_each(text(), [this](const ON_wString& shown) { SetText(shown.Array()); });
         });
     }
 
@@ -264,7 +273,7 @@ public:
         contain([&] {
             CRhinoUserInterfaceTextBox::OnTextCommitted();
             with_mouse(now, [&](const std::shared_ptr<Overlay>& shown, const CRhinoMouseEventArgs& mouse) {
-                std::ranges::for_each(found(), [&](const Held_row<rasm_rhino_cell>& held) { raise(*shown, mouse, held.list->handle, held.row.get().edit, Text(), now); });
+                std::ranges::for_each(found(), [&](const Held_row<rasm_rhino_cell>& held) { return raise(*shown, mouse, held.list->handle, held.row.get().edit, Text(), now); });
             });
         });
     }
@@ -283,7 +292,8 @@ public:
     auto OnKeyboardFocusChanged(bool focused) -> void override {
         contain([&] {
             Typed_entry::OnKeyboardFocusChanged(focused);
-            std::ranges::for_each(borrowed(this) | std::views::filter([](const Part_entry& entry) { return entry.HasKeyboardFocus(); }), [](Part_entry& entered) { entered.SelectAll(); });
+            const auto entered = [this] { return borrowed(HasKeyboardFocus() ? this : nullptr); };
+            std::ranges::for_each(entered(), [](Part_entry& entry) { entry.SelectAll(); });
         });
     }
 
@@ -307,9 +317,9 @@ public:
                 };
                 const auto held = part_row_of(shown, target);
                 const CRhinoDoc* const document = mouse.Document();
-                const auto entered = held && document != nullptr ? enter(*held, *document) : std::expected<void, Refusal>{};
+                const auto entered = require(held && document != nullptr, Refusal::missing).and_then([&] { return enter(*held, *document); });
                 refused_ = !entered.has_value();
-                const auto _ = entered.transform([&] { shown->end_typed(*this); });
+                return entered.transform([&] { shown->end_typed(*this); });
             });
         });
     }
@@ -355,10 +365,10 @@ public:
         contain([&] {
             CRhinoUserInterfaceDropDown::OnSelectionChanged();
             const int selected = SelectedIndex();
-            const auto chosen = selected >= 0 ? found() : std::nullopt;
-            std::ranges::for_each(chosen, [&](const Held_row<rasm_rhino_cell>& held) {
+            const auto chosen = [&] { return selected >= 0 ? found() : std::nullopt; };
+            std::ranges::for_each(chosen(), [&](const Held_row<rasm_rhino_cell>& held) {
                 with_mouse(now, [&](const std::shared_ptr<Overlay>& shown, const CRhinoMouseEventArgs& mouse) {
-                    const auto _ = commit(*shown, mouse, held.list->handle, std::nullopt, held.row.get().component, selected, now);
+                    return commit(*shown, mouse, held.list->handle, std::nullopt, held.row.get().component, selected, now);
                 });
             });
         });
@@ -370,22 +380,41 @@ private:
             const rasm_rhino_cell& row = held.row;
             const double rounded = std::round(held.list->values[row.component].current);
             const int chosen = rounded >= 0.0 && rounded < static_cast<double>(ItemCount()) ? static_cast<int>(rounded) : -1;
-            std::ranges::for_each(!IsListOpen() && chosen != SelectedIndex() ? std::optional{chosen} : std::nullopt, [this](int index) { SetSelectedIndex(index); });
+            const auto changed = [&] { return !IsListOpen() && chosen != SelectedIndex() ? std::optional{chosen} : std::nullopt; };
+            std::ranges::for_each(changed(), [this](int index) { SetSelectedIndex(index); });
             return Field_style{.list = held.list, .style = row.style};
         });
     }
 };
+
+// --- [CONSTANTS]
+
+struct Cell_kind {
+    rasm_rhino_cell_kind kind;
+    Child (*make)(const std::shared_ptr<Overlay>&, Cell);
+};
+
+template <std::derived_from<Focusable> Control>
+auto child_of(const std::shared_ptr<Overlay>& overlay, Cell cell) -> Child {
+    const auto made = std::make_shared<Control>(overlay, cell);
+    return Child{.control = made, .focusable = *made};
+}
+
+constexpr std::array cell_kinds{
+    Cell_kind{.kind = rasm_rhino_cell_kind_row, .make = child_of<Label>},
+    Cell_kind{.kind = rasm_rhino_cell_kind_drawn, .make = child_of<Label>},
+    Cell_kind{.kind = rasm_rhino_cell_kind_entry, .make = child_of<Cell_entry>},
+    Cell_kind{.kind = rasm_rhino_cell_kind_list, .make = child_of<Choice>},
+};
+
+static_assert(scene::indexed(cell_kinds, &Cell_kind::kind));
 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto cell_of(const std::shared_ptr<Overlay>& overlay, rasm_rhino_handle list, std::uint32_t cell, rasm_rhino_cell_kind kind) -> Child {
-    const auto child = [&]<typename Control>(std::type_identity<Control>) {
-        const auto made = std::make_shared<Control>(overlay, Cell{.list = list, .cell = cell});
-        return Child{.control = made, .focusable = *made};
-    };
-    return kind == rasm_rhino_cell_kind_entry ? child(std::type_identity<Cell_entry>{}) : kind == rasm_rhino_cell_kind_list ? child(std::type_identity<Choice>{}) : child(std::type_identity<Label>{});
+    return cell_kinds[std::to_underlying(kind)].make(overlay, Cell{.list = list, .cell = cell});
 }
 
 auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<Typed_entry> {

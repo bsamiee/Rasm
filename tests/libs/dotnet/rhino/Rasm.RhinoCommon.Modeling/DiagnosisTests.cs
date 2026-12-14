@@ -32,7 +32,7 @@ public sealed class DiagnosisTests {
     [Fact]
     public Task PolylineOpenBeyondToleranceIsNotOfferedClosure()
         => ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 1000]).SampleAsync(static async (width, depth, excess) => {
-            using PolylineCurve open = new([new Point3d(0, 0, 0), new Point3d(width, 0, 0), new Point3d(width, depth, 0), new Point3d(0, depth, 0), new Point3d(0, 0, ModelGrid.Model.Absolute * (1d + (excess / 1000d)))]);
+            using PolylineCurve open = new([new Point3d(0, 0, 0), new Point3d(width, 0, 0), new Point3d(width, depth, 0), new Point3d(0, depth, 0), new Point3d(0, 0, ModelGrid.Model.Absolute * (1d + excess / 1000d))]);
             Assert.Empty((await RhinoHost.RunAsync(open.Diagnose(ModelGrid.Model))).Defects);
         });
 
@@ -54,7 +54,7 @@ public sealed class DiagnosisTests {
             Assert.Equal([DefectKind.InwardSolid], found.Defects.Map(static defect => defect.Kind));
             using Brep repaired = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Brep>(), box, found.Repair));
             Assert.Equal((BrepSolidOrientation.Inward, BrepSolidOrientation.Outward), (box.SolidOrientation, repaired.SolidOrientation));
-            Assert.Equal(x * y * z, repaired.GetVolume(), ModelGrid.Model.Absolute * ((x * y) + (y * z) + (x * z)) * 2d);
+            Assert.Equal(x * y * z, repaired.GetVolume(), ModelGrid.Model.Absolute * (x * y + y * z + x * z) * 2d);
             Assert.Empty((await RhinoHost.RunAsync(repaired.Diagnose(ModelGrid.Model))).Defects);
         });
 
@@ -82,7 +82,7 @@ public sealed class DiagnosisTests {
             using Mesh repaired = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Mesh>(), mesh, found.Repair));
             Point3d center = new(x / 2, y / 2, z / 2);
             Assert.All(Enumerable.Range(0, repaired.Faces.Count), face => Assert.True(repaired.FaceNormals[face] * (repaired.Faces.GetFaceCenter(face) - center) > 0d, string.Create(CultureInfo.InvariantCulture, $"face {face} points inward")));
-            Assert.Equal(x * y * z, repaired.Volume(), ModelGrid.Model.Absolute * ((x * y) + (y * z) + (x * z)) * 2d);
+            Assert.Equal(x * y * z, repaired.Volume(), ModelGrid.Model.Absolute * (x * y + y * z + x * z) * 2d);
             Assert.Empty((await RhinoHost.RunAsync(repaired.Diagnose(ModelGrid.Model))).Defects);
         });
 
@@ -102,7 +102,7 @@ public sealed class DiagnosisTests {
             Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
             Assert.Equal(mesh.Faces.Count, repaired.Faces.Count);
             Assert.Empty((await RhinoHost.RunAsync(repaired.Diagnose(ModelGrid.Model))).Defects);
-            Assert.Equal(x * y * z, repaired.Volume(), ModelGrid.Model.Absolute * ((x * y) + (y * z) + (x * z)) * 2d);
+            Assert.Equal(x * y * z, repaired.Volume(), ModelGrid.Model.Absolute * (x * y + y * z + x * z) * 2d);
         });
 
     // --- [GEOMETRY]

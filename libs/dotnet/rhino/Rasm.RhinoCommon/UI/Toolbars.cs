@@ -58,12 +58,15 @@ public abstract partial record ScriptValue {
     public string Text
         => Switch(
             named: static held => $"_{held.Value}",
-            quoted: static held => $"\"{held.Value}\"",
+            quoted: static held => held.Literal,
             number: static held => held.Value.ToString(CultureInfo.InvariantCulture));
 
     public sealed record Named(string Value) : ScriptValue;
 
-    public sealed record Quoted(string Value) : ScriptValue;
+    public sealed record Quoted(string Value) : ScriptValue {
+        public string Value { get; } = Value;
+        internal string Literal { get; } = Scripts.Quoted($"{Value}").ThrowIfFail();
+    }
 
     public sealed record Number(double Value) : ScriptValue;
 }

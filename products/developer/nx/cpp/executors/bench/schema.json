@@ -79,18 +79,28 @@
             "type": "string",
             "description": "Directory relative to the workspace root where benchmark JSON outputs are written"
         },
-        "repetitions": {
-            "type": "integer",
-            "maximum": 9007199254740991,
+        "paired": {
+            "type": "boolean",
+            "description": "Compares timing of alternating fresh processes from the merge base and the current workspace",
+            "default": false
+        },
+        "baseRef": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Ref whose merge base with HEAD a paired run measures as its base",
+            "default": "origin/main"
+        },
+        "minTime": {
+            "type": "number",
             "exclusiveMinimum": 0,
-            "description": "Number of interleaved Google Benchmark repetitions per run",
-            "default": 10
+            "description": "Seconds each case runs in one timed process",
+            "default": 0.1
         },
         "minWarmupTime": {
             "type": "number",
             "minimum": 0,
-            "description": "Minimum warmup duration in seconds passed via --benchmark_min_warmup_time",
-            "default": 0.25
+            "description": "Seconds each case warms up in one timed process",
+            "default": 0.05
         },
         "baselinesDir": {
             "type": "string",
@@ -112,15 +122,10 @@
             "description": "Overrides ratchet validation during baseline updates",
             "default": false
         },
-        "allocTolerance": {
+        "tailRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Relative tolerance for sampled counts"
-        },
-        "allocToleranceBytes": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Additional absolute tolerance for sampled byte counts"
+            "description": "Maximum tolerated relative rise in paired P90"
         },
         "alpha": {
             "type": "number",
@@ -145,13 +150,19 @@
             "type": "number",
             "minimum": 0,
             "description": "Absolute nanosecond noise floor for paired time metrics",
-            "default": 50
+            "default": 0
         },
-        "tailRatio": {
+        "allocTolerance": {
             "type": "number",
             "minimum": 0,
-            "description": "Maximum tolerated relative rise in paired P90",
-            "default": 0.1
+            "description": "Relative tolerance for sampled counts",
+            "default": 0.01
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Additional absolute tolerance for sampled byte counts",
+            "default": 64
         },
         "smoke": {
             "type": "boolean",
@@ -172,5 +183,5 @@
     },
     "required": ["tree", "presets", "executables", "outputDir"],
     "additionalProperties": true,
-    "description": "Builds and runs Release Google Benchmark executables with Mann-Whitney U-test and direction-aware floor-guard regression gating"
+    "description": "Builds Release Google Benchmark executables, gates their counts against a committed baseline or the parent commit, and compares timing as paired builds"
 }

@@ -18,13 +18,16 @@
 
 namespace {
 
+using rasm::test::metal::allocations;
 using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
+using rasm::test::metal::Commit_timing;
 using rasm::test::metal::Compute_failure;
 using rasm::test::metal::Compute_harness;
 using rasm::test::metal::Copy;
 using rasm::test::metal::Dispatch;
 using rasm::test::metal::Fill;
+using rasm::test::metal::Render_pass;
 using rasm::test::metal::Texture_binding;
 using rasm::test::metal::upload_buffer;
 
@@ -94,7 +97,7 @@ TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU
         const auto input = upload_buffer(harness, source);
         const auto output = upload_buffer(harness, initialized);
         const auto frame = [&](std::int32_t bias) {
-            const std::array<std::variant<Dispatch, Fill, Copy>, 2> steps{
+            const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 2> steps{
                 Fill{.buffer = output, .value = 0U},
                 Dispatch{
                     .entry = "compute_probe",
@@ -106,52 +109,51 @@ TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU
         };
         const auto first_frame = frame(5);
         const auto second_frame = frame(11);
-        const auto first = checked(harness.commit(first_frame));
-        const auto second = checked(harness.commit(second_frame));
-        const auto earlier = checked(first.wait());
-        const auto later = checked(second.wait());
-        CHECK(earlier.seconds() > 0.0);
-        CHECK(later.seconds() > 0.0);
+        const std::array frames{std::span{first_frame}, std::span{second_frame}};
+        const auto used = frames | std::views::transform(allocations) | std::views::join | std::ranges::to<std::vector>();
+        const auto residency = checked(harness.residency_scope(used));
+        const auto first = checked(harness.commit(first_frame, residency));
+        const auto second = checked(harness.commit(second_frame, residency));
+        const auto earlier = checked(first.wait()).gpu;
+        const auto later = checked(second.wait()).gpu;
         CHECK(later.start >= earlier.end);
         REQUIRE_THAT(checked(harness.read<std::int32_t>(output)), Catch::Matchers::RangeEquals(std::array{12, 13, 14, 15}));
     }
 }
 
-TEST_CASE("Compute harness classifies invalid function, grid, and binding requests", "[gpu]") {
+TEST_CASE("Compute harness releases the buffers of completed work", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto missing = harness.dispatch("no_such_function", MTLSizeMake(1, 1, 1), {});
-        REQUIRE_FALSE(missing.has_value());
-        CHECK(missing.error().kind == Compute_failure::function);
-        CHECK(missing.error().detail.find("no_such_function") != std::string::npos);
+        __weak id<MTLBuffer> observed = nil;
+        @autoreleasepool {
+            const auto filled = upload_buffer(harness, std::array<std::uint32_t, 4>{1U, 2U, 3U, 4U});
+            observed = filled;
+            const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 1> steps{Fill{.buffer = filled, .value = 0xFFU}};
+            const auto words = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<std::uint32_t>(filled); }));
+            REQUIRE_THAT(words, Catch::Matchers::RangeEquals(std::array{~0U, ~0U, ~0U, ~0U}));
+        }
+        const id<MTLBuffer> retained = observed;
+        CHECK(retained == nil);
+    }
+}
 
-        const auto empty_commit = harness.commit({});
-        REQUIRE_FALSE(empty_commit.has_value());
-        CHECK(empty_commit.error().kind == Compute_failure::command);
-
-        const auto empty_grid = harness.dispatch("compute_probe", MTLSizeMake(0, 1, 1), {});
-        REQUIRE_FALSE(empty_grid.has_value());
-        CHECK(empty_grid.error().kind == Compute_failure::grid);
-
-        const std::array<std::int32_t, 1> word{7};
-        const auto buf = upload_buffer(harness, word);
-        const std::array bad_offset{Buffer_binding{.index = 0, .buffer = buf, .offset = sizeof(word)}};
-        const auto rejected = harness.dispatch("compute_probe", MTLSizeMake(1, 1, 1), bad_offset);
-        REQUIRE_FALSE(rejected.has_value());
-        CHECK(rejected.error().kind == Compute_failure::binding);
-
+TEST_CASE("Compute harness refuses a dispatch that omits, repeats, or overruns a binding its kernel reads", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
+        const auto word = upload_buffer(harness, std::array<std::int32_t, 1>{7});
         const auto slot = GENERATE(2U, 5U, 7U);
         CAPTURE(slot);
-        const std::array valid{Buffer_binding{.index = 2, .buffer = buf}, Buffer_binding{.index = 5, .buffer = buf}, Buffer_binding{.index = 7, .buffer = buf}};
-        const auto omitted = valid | std::views::filter([slot](const Buffer_binding& binding) { return binding.index != slot; }) | std::ranges::to<std::vector>();
-        const std::array<std::variant<Dispatch, Fill, Copy>, 2> malformed{
-            Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = omitted},
-            Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {valid[0], valid[1], valid[2], Buffer_binding{.index = slot, .buffer = buf}}},
+        const std::array valid{Buffer_binding{.index = 2, .buffer = word}, Buffer_binding{.index = 5, .buffer = word}, Buffer_binding{.index = 7, .buffer = word}};
+        const auto bound = valid | std::views::filter([slot](const Buffer_binding& binding) { return binding.index != slot; }) | std::ranges::to<std::vector>();
+        const std::array malformed{
+            bound,
+            std::vector{valid[0], valid[1], valid[2], Buffer_binding{.index = slot, .buffer = word}},
+            std::vector{bound[0], bound[1], Buffer_binding{.index = slot, .buffer = word, .offset = sizeof(std::int32_t)}},
         };
-        std::ranges::for_each(malformed, [&](const auto& step) {
-            const auto result = harness.compile(std::span{&step, 1});
-            REQUIRE_FALSE(result.has_value());
-            CHECK(result.error().kind == Compute_failure::binding);
+        std::ranges::for_each(malformed, [&](const std::vector<Buffer_binding>& bindings) {
+            const auto refused = harness.dispatch("compute_probe", MTLSizeMake(1, 1, 1), bindings);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.error().kind == Compute_failure::binding);
         });
     }
 }

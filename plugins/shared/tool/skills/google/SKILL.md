@@ -1,6 +1,6 @@
 ---
 name: google
-description: "Use when work reads or writes any Google account or service (Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks, Forms, Chat, Keep, YouTube, Apps Script, Cloud APIs, Workspace admin) or drives the owner's signed-in Chrome, web and chrome:// pages alike, covering account routing across gog, GAM, and Drive mounts, output shapes, edits, misleading errors, and Chrome settings, flags, and extensions through chrome-devtools"
+description: "Use when work reads or writes any Google account or service (Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks, Forms, Chat, Keep, YouTube, Apps Script, Cloud APIs, Colab, Workspace admin) or drives the owner's signed-in Chrome, web and chrome:// pages alike, covering account routing across gog, GAM, colab, and Drive mounts, output shapes, edits, misleading errors, and Chrome settings, flags, and extensions through chrome-devtools"
 ---
 
 # [TOOL_GOOGLE]
@@ -9,6 +9,7 @@ Google work runs through `gog` for every account and service, GAM for Workspace 
 
 [REFERENCES]:
 - [01]-[CHROME](references/chrome.md): Connection, pages, settings, flags, and extensions of the owner's signed-in Chrome
+- [02]-[COLAB](references/colab.md): Isolated multi-account ADC auth, GPU gates, staging, loopback SSH tunnels, and teardown for `colab` CLI
 
 ## [01]-[ACCOUNTS]
 
@@ -44,6 +45,7 @@ Errors naming a missing token or `gog auth add` have causes other than an expire
 |  [10]   | YouTube download, transcript                                  | `yt-dlp`, Gemini Notebook     | `gog youtube` holds no media           |
 |  [11]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks           |
 |  [12]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages  |
+|  [13]   | Remote GPU runtimes, kernels, and SSH tunnels                 | `colab`                       | Multi-account ADC and loopback tunnels |
 
 ## [03]-[DISCOVERY]
 

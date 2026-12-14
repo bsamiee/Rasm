@@ -37,7 +37,7 @@ public struct ShardTransition: Equatable, Sendable {
         fileprivate let vertexCount: Int
 
         internal func encode(
-            from source: any MTLTexture, to destination: (any MTLTexture)?, progress: Float, into output: any MTLTexture, pixelFormats: SIMD4<UInt8>, context: EffectContext, graph: inout PassGraph
+            from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, frame: TransitionFrame, context: EffectContext, graph: inout PassGraph
         ) throws(RenderingError) {
             let textures = [source, destination].compactMap(\.self)
             let device = graph.commandQueue.device
@@ -60,10 +60,10 @@ public struct ShardTransition: Equatable, Sendable {
             case nil: ()
             }
             try RenderingError.require(!textures.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)
-            let uniforms = PairedTransitionUniforms(
-                progress: progress, parameters: SIMD4(Float(settings.spin.radians), Float(max(0, settings.gravity)), Float(max(0, settings.spread)), 0),
-                fromRect: SIMD4(Float(output.width), Float(output.height), 0, 0), tint: context.resolveLinearSRGB(settings.edge), pixelFormats: pixelFormats)
-            let scratch = try graph.scratch.allocate(uniforms)
+            let record = ShardBreak(
+                edge: context.resolveLinearSRGB(settings.edge), extent: SIMD2(Float(output.width), Float(output.height)), spin: Float(settings.spin.radians), gravity: Float(max(0, settings.gravity)),
+                spread: Float(max(0, settings.spread)), frame: frame)
+            let scratch = try graph.scratch.allocate(record)
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.workingFormat, width: output.width, height: output.height, mipmapped: false)
             descriptor.storageMode = .memoryless
             descriptor.usage = .renderTarget
@@ -72,8 +72,8 @@ public struct ShardTransition: Equatable, Sendable {
                 case let texture?: texture
                 case nil: throw .init(.unavailable(.texture(width: output.width, height: output.height)))
                 }
-            let moving = progress > 0 && progress < 1
-            let endpoint: (any MTLTexture)? = moving ? nil : progress <= 0 ? source : destination
+            let moving = frame.progress > 0 && frame.progress < 1
+            let endpoint: (any MTLTexture)? = moving ? nil : frame.progress <= 0 ? source : destination
             let rasterTable: (any MTL4ArgumentTable)? = moving ? try graph.argumentTable(buffers: [scratch.binding, .buffer(vertices, offset: 0)], textures: [source, destination]) : nil
             let resolveTable = try graph.argumentTable(buffers: [scratch.binding], textures: [endpoint])
             let pass = MTL4RenderPassDescriptor()

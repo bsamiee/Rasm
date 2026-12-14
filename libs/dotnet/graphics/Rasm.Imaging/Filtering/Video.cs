@@ -22,7 +22,7 @@ public sealed partial class PhosphorMask {
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class TelevisionSystem {
     public static readonly TelevisionSystem Ntsc = new(lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
-    public static readonly TelevisionSystem Pal = new(lineRate: 15625d, lines: 625, cycles: (1135d / 4d) + (1d / 625d), alternates: true);
+    public static readonly TelevisionSystem Pal = new(lineRate: 15625d, lines: 625, cycles: 1135d / 4d + 1d / 625d, alternates: true);
 
     private readonly double _lineRate;
 
@@ -44,12 +44,12 @@ public sealed partial class TelevisionSystem {
 public static class Video {
     public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share)
         => from valid in Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma)
-           from count in Gaussian.Taps(double.Abs(delay) + (3d * sigma))
+           from count in Gaussian.Taps(double.Abs(delay) + 3d * sigma)
            let nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven))
-           let shape = Enumerable.Range(0, count).Select(tap => double.Abs(tap - (count / 2) + delay))
-               .Select(distance => sigma > 0d ? double.Exp(((nearest * nearest) - (distance * distance)) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d)).ToArray()
+           let shape = Enumerable.Range(0, count).Select(tap => double.Abs(tap - count / 2 + delay))
+               .Select(distance => sigma > 0d ? double.Exp((nearest * nearest - distance * distance) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d)).ToArray()
            let scale = share / TensorPrimitives.Sum(shape)
-           select shape.Select((weight, tap) => (weight * scale) + (tap == count / 2 ? 1d - share : 0d)).ToImmutableArray();
+           select shape.Select((weight, tap) => weight * scale + (tap == count / 2 ? 1d - share : 0d)).ToImmutableArray();
 
     public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
         Configuration signal = new(ybrConfig: ybr);

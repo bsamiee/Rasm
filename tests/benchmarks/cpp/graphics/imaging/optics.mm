@@ -45,7 +45,6 @@ namespace {
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
-using test::metal::Gpu_interval;
 using test::metal::Stitched_graph;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -892,8 +891,8 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                         .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = structure}},
                     };
                 };
-                const std::array<std::variant<Dispatch, test::metal::Fill, test::metal::Copy>, 2> structures{tensor(first, first_structure), tensor(second, second_structure)};
-                return harness.run(structures).transform([&](Gpu_interval) {
+                const std::array<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>, 2> structures{tensor(first, first_structure), tensor(second, second_structure)};
+                return harness.run(structures).transform([&](const test::metal::Commit_timing&) {
                     return Workload{
                         .frames = {{frame(first, first_structure)}, {frame(second, second_structure)}},
                         .output = output,

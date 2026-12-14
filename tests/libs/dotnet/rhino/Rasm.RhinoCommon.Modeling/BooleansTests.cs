@@ -22,7 +22,7 @@ public sealed class BooleansTests {
             Assert.True(piece.IsValidGeometry(out string geometry), geometry);
             Assert.Equal((true, 9, Seq(0)), (piece.IsSolid, piece.Faces.Count, solid.From));
             Assert.Equal(
-                (corner.Extent.X * corner.Extent.Y * corner.Extent.Z) - ((corner.Extent.X - corner.Cut.X) * (corner.Extent.Y - corner.Cut.Y) * (corner.Extent.Z - corner.Cut.Z)),
+                corner.Extent.X * corner.Extent.Y * corner.Extent.Z - (corner.Extent.X - corner.Cut.X) * (corner.Extent.Y - corner.Cut.Y) * (corner.Extent.Z - corner.Cut.Z),
                 mass.Volume,
                 piece.GetArea() * ModelGrid.Model.Absolute);
             Assert.InRange(bounds.Min.DistanceTo(Point3d.Origin) + bounds.Max.DistanceTo(corner.Extent), 0d, ModelGrid.Model.Absolute);

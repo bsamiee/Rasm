@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -338,5 +339,73 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 from candidate in ledger.Seen.Values.SelectMany(static held => held)
                 from found in Retried(candidate.Argument, ledger.Bodies, end.CancellationToken).Take(1)
                 select Diagnostic.Create(Descriptors.s_retriedEffect, candidate.Argument.Syntax.GetLocation(), Label(candidate.Called), found.Syntax))];
+    }
+}
+
+public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardownConstruction) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ImmutableArray<IMethodSymbol> releases = [
+            .. Members(compilation.GetSpecialType(SpecialType.System_IDisposable), nameof(IDisposable.Dispose)), .. Members(types.GetOrCreateTypeByMetadataName("System.IAsyncDisposable"), "DisposeAsync"),
+        ];
+        ImmutableArray<ISymbol> created = Declared(compilation, "P:System.Lazy`1.Value", "P:System.Threading.ThreadLocal`1.Value");
+        ImmutableArray<ISymbol> tests = Declared(compilation, "P:System.Lazy`1.IsValueCreated", "P:System.Threading.ThreadLocal`1.IsValueCreated");
+        bool Release(ISymbol member)
+            => member is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
+            || (member is IMethodSymbol method && Fulfills(method, held => Among(held, releases)));
+        static string? Stored(IPropertySymbol property, CancellationToken token)
+            => property.GetMethod?.DeclaringSyntaxReferences is [var declared]
+                ? declared.GetSyntax(token).DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(static assigned => assigned.IsKind(SyntaxKind.CoalesceAssignmentExpression))
+                    .Select(static assigned => assigned.Left.GetLastToken().ValueText).FirstOrDefault()
+                : null;
+        string? Guard(IPropertyReferenceOperation read, CancellationToken token)
+            => Among(read.Property, created)
+                ? Root(read).DescendantsAndSelf().OfType<IPropertyReferenceOperation>().Any(test => Among(test.Property, tests)) ? null : "test `IsValueCreated` first"
+                : !Written(read) && Stored(read.Property, token) is { } field && !Root(read).Syntax.DescendantTokens().Any(token => token.IsKind(SyntaxKind.IdentifierToken) && string.Equals(token.ValueText, field, StringComparison.Ordinal))
+                    ? field is "field" ? "keep the value in a field the release can test" : $"release `{field}` where it is set"
+                    : null;
+        return [new Rule.Operations<IPropertyReferenceOperation>([OperationKind.PropertyReference], (read, analysis) =>
+            (Among(read.Property, created) || Sourced(read.Property)) && Release(analysis.ContainingSymbol) && Guard(read, analysis.CancellationToken) is { } guard
+                ? [Diagnostic.Create(Descriptors.s_teardownConstruction, read.Syntax.GetLocation(), read.Syntax, Label(analysis.ContainingSymbol), guard)]
+                : [])];
+    }
+}
+
+public sealed class DisposablePropertyRule() : RuleSource(Descriptors.s_disposableProperty) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? task = types.Resolved(typeof(Task));
+        ImmutableArray<INamedTypeSymbol> disposables = [compilation.GetSpecialType(SpecialType.System_IDisposable), .. types.Present("System.IAsyncDisposable")];
+        static IEnumerable<IOperation> Outcomes(IOperation value)
+            => Stripped(value) switch {
+                IConditionalOperation { WhenFalse: { } otherwise } chosen => [.. Outcomes(chosen.WhenTrue), .. Outcomes(otherwise)],
+                ICoalesceOperation fallback => [.. Outcomes(fallback.Value), .. Outcomes(fallback.WhenNull)],
+                ISwitchExpressionOperation switched => switched.Arms.SelectMany(static arm => Outcomes(arm.Value)),
+                var result => [result],
+            };
+        return [new BlockRule(block =>
+            block.OwningSymbol is IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol { IsOverride: false, DeclaredAccessibility: not Accessibility.Private } property }
+                ? from returned in block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf()).OfType<IReturnOperation>()
+                  where returned.ReturnedValue is not null && !Inside<IAnonymousFunctionOperation>(returned)
+                  from made in Outcomes(returned.ReturnedValue!).OfType<IObjectCreationOperation>()
+                  where made.Type is { } type && type.AllInterfaces.Any(face => Among(face, disposables)) && !Bases(type).Any(held => Same(held, task)) && !Contracted(property)
+                  select Diagnostic.Create(Descriptors.s_disposableProperty, made.Syntax.GetLocation(), Label(property), made.Type!.ToDisplayString(s_shown))
+                : [])];
+    }
+}
+
+public sealed class UnownedTemporaryRule() : RuleSource(Descriptors.s_unownedTemporary) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol disposable = compilation.GetSpecialType(SpecialType.System_IDisposable);
+        ImmutableArray<INamedTypeSymbol> managed = [.. new[] { typeof(Task), typeof(MemoryStream), typeof(StringReader), typeof(StringWriter) }.Select(types.Resolved).OfType<INamedTypeSymbol>()];
+        static bool Scalar(ITypeSymbol? type) => type is { SpecialType: SpecialType.System_Void or SpecialType.System_String } or { TypeKind: TypeKind.Enum } or { IsValueType: true, SpecialType: not SpecialType.None };
+        return [new Rule.Operations<IObjectCreationOperation>([OperationKind.ObjectCreation], (made, _) =>
+            made.Type is { } type && type.AllInterfaces.Any(face => Same(face, disposable)) && !Bases(type).Prepend(type).Any(held => Among(held, managed))
+            && Consumer(made) is { } read && (read switch { IInvocationOperation call => call.Instance, IPropertyReferenceOperation property => property.Instance, _ => null }) is { } receiver
+            && Stripped(receiver) == made && Scalar(read.Type)
+            && Inside<IAnonymousFunctionOperation>(made) && !Quoted(made)
+                ? [Diagnostic.Create(Descriptors.s_unownedTemporary, made.Syntax.GetLocation(), type.ToDisplayString(s_shown), Target(read)!.Name)]
+                : [])];
     }
 }

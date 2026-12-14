@@ -330,6 +330,9 @@ public struct FencePool: ~Copyable, Sendable {
 struct BarrierTracker {
     fileprivate static var renderStages: MTLStages { [.vertex, .fragment, .tile, .object, .mesh] }
     fileprivate static var computeStages: MTLStages { [.dispatch, .blit, .accelerationStructure] }
+    fileprivate static var machineLearningStages: MTLStages { .machineLearning }
+
+    fileprivate static func validate(_ used: MTLStages, stages: MTLStages) throws(RenderingError) { try RenderingError.require(stages.isSuperset(of: used), .encoderStages(stages)) }
 
     fileprivate static func validate(_ usages: [PassResourceUsage], stages: MTLStages) throws(RenderingError) {
         try RenderingError.require(usages.allSatisfy { stages.isSuperset(of: $0.access.readStages.union($0.access.writeStages)) }, .encoderStages(stages))
@@ -722,14 +725,12 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             indirectBuffer: indirectBuffer.gpuAddress + UInt64(indirectOffset))
     }
 
-    /// Declare the resources used by the commands, including pipelines stored in the indirect buffer.
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {
         try buffer.validateExecution(range)
         try prepareDraw([PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .object, .mesh]))] + usages)
         encoder.executeCommands(buffer: buffer, range: range)
     }
 
-    /// Executes a GPU-produced range. The producer must keep that range within the command buffer.
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, usages: [PassResourceUsage], rangeOffset: Int = 0) throws(RenderingError) {
         let stages: MTLStages = [.vertex, .object, .mesh]
         let range = try PassResourceUsage(
@@ -762,10 +763,9 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(RenderingError) {
-        switch afterEncoderStages.intersection([.fragment, .tile]) {
-        case []: encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
-        default: throw .init(.unmet(.encoderStages(BarrierTracker.renderStages.subtracting([.fragment, .tile]))))
-        }
+        try BarrierTracker.validate(afterEncoderStages, stages: BarrierTracker.renderStages.subtracting([.fragment, .tile]))
+        try BarrierTracker.validate(beforeEncoderStages, stages: BarrierTracker.renderStages)
+        encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
     }
 
     public func barrier(afterQueueStages: MTLStages, beforeStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) {
@@ -776,12 +776,14 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.barrier(afterStages: afterStages, beforeQueueStages: beforeQueueStages, visibilityOptions: visibilityOptions)
     }
 
-    public mutating func updateFence(_ fence: any MTLFence, afterEncoderStages: MTLStages) {
+    public mutating func updateFence(_ fence: any MTLFence, afterEncoderStages: MTLStages) throws(RenderingError) {
+        try BarrierTracker.validate(afterEncoderStages, stages: BarrierTracker.renderStages)
         residency.retain(fence: fence)
         encoder.updateFence(fence, afterEncoderStages: afterEncoderStages)
     }
 
-    public mutating func waitForFence(_ fence: any MTLFence, beforeEncoderStages: MTLStages) {
+    public mutating func waitForFence(_ fence: any MTLFence, beforeEncoderStages: MTLStages) throws(RenderingError) {
+        try BarrierTracker.validate(beforeEncoderStages, stages: BarrierTracker.renderStages)
         residency.retain(fence: fence)
         encoder.waitForFence(fence, beforeEncoderStages: beforeEncoderStages)
     }
@@ -882,7 +884,6 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         }
     }
 
-    /// Declare the resources used by the commands, including pipelines stored in the indirect buffer.
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {
         try buffer.validateExecution(range)
         let access = try commands.prepareCommand(
@@ -891,7 +892,6 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         commands.record(access, source: .encoder)
     }
 
-    /// Executes a GPU-produced range. The producer must keep that range within the command buffer.
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, usages: [PassResourceUsage], rangeOffset: Int = 0) throws(RenderingError) {
         let range = try PassResourceUsage(
             buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: .dispatch),
@@ -902,7 +902,8 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         commands.record(access, source: .encoder)
     }
 
-    public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) {
+    public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(RenderingError) {
+        try BarrierTracker.validate(afterEncoderStages.union(beforeEncoderStages), stages: BarrierTracker.computeStages)
         encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
     }
 
@@ -914,12 +915,14 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.barrier(afterStages: afterStages, beforeQueueStages: beforeQueueStages, visibilityOptions: visibilityOptions)
     }
 
-    public mutating func updateFence(_ fence: any MTLFence, afterEncoderStages: MTLStages) {
+    public mutating func updateFence(_ fence: any MTLFence, afterEncoderStages: MTLStages) throws(RenderingError) {
+        try BarrierTracker.validate(afterEncoderStages, stages: BarrierTracker.computeStages)
         residency.retain(fence: fence)
         encoder.updateFence(fence, afterEncoderStages: afterEncoderStages)
     }
 
-    public mutating func waitForFence(_ fence: any MTLFence, beforeEncoderStages: MTLStages) {
+    public mutating func waitForFence(_ fence: any MTLFence, beforeEncoderStages: MTLStages) throws(RenderingError) {
+        try BarrierTracker.validate(beforeEncoderStages, stages: BarrierTracker.computeStages)
         residency.retain(fence: fence)
         encoder.waitForFence(fence, beforeEncoderStages: beforeEncoderStages)
     }
@@ -959,7 +962,8 @@ public struct MachineLearningPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.dispatchNetwork(intermediatesHeap: heap)
     }
 
-    public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) {
+    public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(RenderingError) {
+        try BarrierTracker.validate(afterEncoderStages.union(beforeEncoderStages), stages: BarrierTracker.machineLearningStages)
         encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
     }
 

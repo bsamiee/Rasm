@@ -74,13 +74,13 @@ public static class Documents {
                        RhinoReason.Unsupported, path)
                    : throw new NSErrorException(error);
            })
-           from result in IO.liftAsync(environment => {
+           from result in Session.Waited(token => {
                TaskCompletionSource<(NSDocument Document, bool Reused)> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
                controller.OpenDocument(url, display: true, (document, reused, error) =>
                    Session.Run(IO.lift(() => error is null
                        ? opened.TrySetResult((document, reused))
                        : opened.TrySetException(new NSErrorException(error)))));
-               return opened.Task.WaitAsync(environment.Token);
+               return opened.Task.WaitAsync(token);
            })
            select result;
 
@@ -105,7 +105,7 @@ public static class Documents {
             from shown in use(() => NSWindow.Notifications.ObserveDidBecomeMain((_, _) => Session.Run(changed)))
             from closed in use(() => NSWindow.Notifications.ObserveWillClose((_, _) => Session.Run(changed)))
             from initial in changed
-            from found in IO.liftAsync(environment => changes.WaitAsync(environment.Token).ToUnit()).Bind(_ => IO.lift(() => Available(model, path)).OnUiThread()).RepeatUntil(static current => current.IsSome)
+            from found in Session.Waited(changes).Bind(_ => IO.lift(() => Available(model, path)).OnUiThread()).RepeatUntil(static current => current.IsSome)
             from doc in IO.lift(found.ToFin())
             select doc).Bracket();
 

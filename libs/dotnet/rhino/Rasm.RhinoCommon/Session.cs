@@ -179,11 +179,14 @@ public static class Session {
         public IO<T> Scoped() => IO.liftVAsync(_ => effect.RunAsync(Scope));
     }
 
-    internal static IO<Unit> Waited(AsyncAutoResetEvent signal, [CallerMemberName] string member = "")
+    internal static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string member = "")
         => from threading in Threading
            from free in IO.lift(() => Fault.Unless(!threading.IsMainThreadBlocked(), RhinoReason.Unavailable, member))
-           from signalled in IO.liftAsync(environment => signal.WaitAsync(environment.Token).ToUnit())
-           select unit;
+           from value in IO.liftAsync(environment => wait(environment.Token))
+           select value;
+
+    internal static IO<Unit> Waited(AsyncAutoResetEvent signal, [CallerMemberName] string member = "")
+        => Waited(token => signal.WaitAsync(token).ToUnit(), member);
 
     internal static IO<Task<Fin<T>>> Detached<T>(IO<T> effect, CancellationToken token)
         => Threading.Map(threading => Task.Run(async () => {

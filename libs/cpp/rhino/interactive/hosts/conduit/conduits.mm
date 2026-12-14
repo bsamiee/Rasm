@@ -1,5 +1,5 @@
+#include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
-#include <magic_enum/magic_enum_switch.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -16,6 +16,7 @@
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
+#include "rhino/interactive/hosts/shown.hpp"
 #include "rhino/interactive/hosts/state.hpp"
 
 namespace rasm::rhino::scene {
@@ -147,8 +148,7 @@ public:
     }
 
     auto shows(const CRhinoViewport& viewport) const -> bool override {
-        return (settings_.document == CRhinoDoc::NullRuntimeSerialNumber || settings_.document == viewport.DocumentRuntimeSerialNumber())
-               && (settings_.viewports.empty() || std::ranges::binary_search(settings_.viewports, viewport.RuntimeSerialNumber()))
+        return hosts::covers(settings_.document, settings_.viewports, viewport)
                && (settings_.space == ON::active_space::no_space || settings_.space == CRhinoViewport::ActiveSpaceFromViewType(viewport.View().m_view_type));
     }
 
@@ -254,8 +254,8 @@ private:
     }
 
     auto include_extents(CRhinoDisplayPipeline& pipeline, const CRhinoViewport&, CChannelAttributes& attrs, Clock::time_point now) -> void {
-        std::ranges::for_each(settings_.has(rasm_rhino_conduit_flags_extents) ? access_of(state_, list()) : std::nullopt,
-            [&](const List_access& held) { attrs.m_BoundingBox.Union(bounds_of(*held.list, pipeline, now)); });
+        const auto extending = [&] { return settings_.has(rasm_rhino_conduit_flags_extents) ? access_of(state_, list()) : std::nullopt; };
+        std::ranges::for_each(extending(), [&](const List_access& held) { attrs.m_BoundingBox.Union(bounds_of(*held.list, pipeline, now)); });
     }
 
     auto include_bounds(CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, CChannelAttributes& attrs, Clock::time_point now) -> void {
@@ -322,7 +322,8 @@ public:
 
     auto NotifyConduit(EConduitNotifiers notification, CRhinoDisplayPipeline& pipeline) -> void override {
         contain([&] {
-            std::ranges::for_each(notification == CN_PIPELINEDELETED ? borrowed(pipeline.GetRhinoVP()) : std::nullopt, [&](const CRhinoViewport& view) {
+            const auto closed = [&] { return notification == CN_PIPELINEDELETED ? borrowed(pipeline.GetRhinoVP()) : std::nullopt; };
+            std::ranges::for_each(closed(), [&](const CRhinoViewport& view) {
                 const auto discard = [serial = view.RuntimeSerialNumber()](const Evaluation& evaluation) { return evaluation.viewport == serial; };
                 std::ranges::for_each(state_.lists.entries(), [&](const auto entry) { std::erase_if(entry.value.get()->evaluations, discard); });
             });
@@ -359,7 +360,7 @@ auto fraction(float value) -> std::expected<float, Refusal> {
 
 auto effect_of(const rasm_rhino_look_effect& spec) -> std::expected<Effect, Refusal> {
     const auto& data = spec.data;
-    return magic_enum::enum_switch<std::expected<Effect, Refusal>>(
+    return visit_enumerator(spec.kind,
         Overloaded{
             [&](magic_enum::enum_constant<rasm_rhino_look_kind_tinted>) { return Effect{.attribute = Attribute{color_of(data.tint)}}; },
             [&](magic_enum::enum_constant<rasm_rhino_look_kind_faded>) {
@@ -378,9 +379,7 @@ auto effect_of(const rasm_rhino_look_effect& spec) -> std::expected<Effect, Refu
                 return check(std::bit_cast<ON_Xform>(data.pose)).transform([](const ON_Xform& motion) static { return Effect{.pose = {.motion = motion}}; });
             },
             [](magic_enum::enum_constant<rasm_rhino_look_kind_hidden>) static { return Effect{.pose = {.visible = false}}; },
-        },
-        spec.kind,
-        std::unexpected{Refusal::invalid});
+        });
 }
 
 auto look_of(const rasm_rhino_object_look& spec) -> std::expected<Look, Refusal> {

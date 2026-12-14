@@ -93,7 +93,7 @@ internal sealed record QueueOutput<TPath>(OutputTarget Target, OutputName Name, 
 
 internal sealed record QueueEntry<TPath>(
     QueuedEntry Queued, RenderSettings Settings, string Folder, NamePart Stem, bool Overwrite, FrameSpan Frames, Seq<QueueOutput<TPath>> Outputs) {
-    public UInt128 Key { get; } = ContentKeys.Of<QueuedEntry>(hash => hash.Bytes(JsonSerializer.SerializeToUtf8Bytes(
+    public UInt128 Key { get; } = ContentKeys.Of("queue-entry", hash => hash.Bytes(JsonSerializer.SerializeToUtf8Bytes(
         QueueJob.Identity(Queued, Folder, Stem, Overwrite, Outputs), ArchivableDictionaries.Options)));
 
     public Fin<OverscanFrame> Rendered => PixelExtent.Validated(Queued.Extent.Width, Queued.Extent.Height).Bind(extent => OverscanFrame.Around(extent, Queued.Overscan));

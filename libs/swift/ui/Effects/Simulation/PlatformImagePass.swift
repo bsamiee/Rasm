@@ -104,17 +104,22 @@ public enum PlatformImagePass: Sendable {
 
     // --- [TONE]
 
+    private enum ToneLattice {}
+
     public static func learnedTone(
-        source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], into graph: inout PassGraph, grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1
+        source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], session: ComputeEffectSession, into graph: inout PassGraph,
+        grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
         try RenderingError.require(weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1, .parameters)
-        let allocator = ComputeEffectSession(device: device)
-        let (width, height, depth) = (Int(grid.x), Int(grid.y), Int(grid.z))
-        let gain = try allocator.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Tone.Gain", depth: depth)
-        let bias = try allocator.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Tone.Bias", depth: depth)
+        let (gain, bias) = try session.resources(of: ToneLattice.self, for: grid, in: graph) { () throws(RenderingError) in
+            let lattice: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
+                try session.makeTexture(width: Int(grid.x), height: Int(grid.y), pixelFormat: .rgba16Float, label: label, depth: Int(grid.z))
+            }
+            return (try lattice("Tone.Gain"), try lattice("Tone.Bias"))
+        }
         let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights)])
         let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(min(max(0, strength), 1))])
         try EffectLibrary.encode([prediction, apply], into: &graph)

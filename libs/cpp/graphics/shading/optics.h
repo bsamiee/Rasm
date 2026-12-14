@@ -33,9 +33,7 @@ struct Rounded_lens {
     float thickness;
     bool continuous;
 
-    auto distance(const float2 point) const -> float { return sdf_shape_distance(point, half_size, float4(corner_radius), continuous); }
-
-    auto heading(const float2 point) const -> float2 { return sdf_shape_heading(point, half_size, corner_radius, continuous); }
+    auto contour(const float2 point) const -> Field_contour { return sdf_shape_contour(point, half_size, corner_radius, continuous); }
 };
 
 struct Optical_surface {
@@ -93,13 +91,13 @@ static inline auto dielectric_fresnel(const float cos_theta, const float refract
     return metal::select(0.0F, fresnel_schlick(cos_theta, mismatch * mismatch), index > 1.0F);
 }
 
-static inline auto convex_lens_surface(const Rounded_lens lens, const float2 point, const float2 distance_pixel_width) -> Optical_surface {
-    const float bezel = metal::max3(lens.corner_radius, 0.25F * metal::min(lens.half_size.x, lens.half_size.y), 0.75F * distance_pixel_width.y);
-    const float rise = metal::saturate(1.0F + distance_pixel_width.x / bezel);
+static inline auto convex_lens_surface(const Rounded_lens lens, const Field_contour contour, const float pixel_width) -> Optical_surface {
+    const float bezel = metal::max3(lens.corner_radius, 0.25F * metal::min(lens.half_size.x, lens.half_size.y), 0.75F * pixel_width);
+    const float rise = metal::saturate(1.0F + contour.distance / bezel);
     const float edge = rise * rise * (3.0F - 2.0F * rise);
     const float shoulder = metal::sqrt((1.0F + 2.0F * rise) * (1.0F + edge));
-    const float slope = distance_pixel_width.x < 0.0F ? 6.0F * lens.thickness * rise * edge / (bezel * shoulder) : 0.0F;
-    return {metal::normalize(float3(slope * lens.heading(point), 1.0F)), lens.thickness * (1.0F - rise) * shoulder};
+    const float slope = contour.distance < 0.0F ? 6.0F * lens.thickness * rise * edge / (bezel * shoulder) : 0.0F;
+    return {metal::normalize(float3(slope * contour.slope, 1.0F)), lens.thickness * (1.0F - rise) * shoulder};
 }
 
 static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, const float lambda_um) -> float {

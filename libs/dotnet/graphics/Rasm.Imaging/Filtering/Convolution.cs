@@ -49,7 +49,7 @@ public abstract partial record PointSpread {
                     .Bind(static side => PixelExtent.Validated(side, side)))
             .Map(PixelPass (spread) => new PixelPass.Convolved(light, new PixelPass.Generated(spread, new ProceduralField.Spread(this)), border));
 
-    private static Fin<PixelExtent> Support(PixelExtent frame) => PixelExtent.Validated((2 * frame.Width) - 1, (2 * frame.Height) - 1);
+    private static Fin<PixelExtent> Support(PixelExtent frame) => PixelExtent.Validated(2 * frame.Width - 1, 2 * frame.Height - 1);
 
     // --- [CASES]
 
@@ -62,7 +62,7 @@ public abstract partial record PointSpread {
 
 public static class Gaussian {
     public static Fin<int> Taps(double radius)
-        => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => (2 * (int)double.Ceiling(radius)) + 1);
+        => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
 
     public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d)
         => Taps(4d * sigma).Map(taps => sigma > 0d ? Normalized(Window.Gauss(taps, 2d * sigma / (taps - 1)), norm) : [1d]);

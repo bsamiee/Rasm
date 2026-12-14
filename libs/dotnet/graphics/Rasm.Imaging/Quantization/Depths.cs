@@ -48,7 +48,11 @@ public abstract partial class OutputDepth {
 
     internal abstract Memory<byte> Predicted(Memory<byte> row, int channels, Memory<byte> scratch);
 
-    internal void ToBigEndian(Span<byte> words) {
+    internal void ToBigEndian(Span<byte> words) => Reversed(BitConverter.IsLittleEndian ? words : []);
+
+    internal void ToLittleEndian(Span<byte> words) => Reversed(BitConverter.IsLittleEndian ? [] : words);
+
+    private void Reversed(Span<byte> words) {
         Span<ushort> shorts = MemoryMarshal.Cast<byte, ushort>(Bits is 16 ? words : []);
         Span<uint> longs = MemoryMarshal.Cast<byte, uint>(Bits is 32 ? words : []);
         BinaryPrimitives.ReverseEndianness(shorts, shorts);
@@ -83,7 +87,7 @@ public abstract partial class OutputDepth {
 
         internal override Memory<byte> Predicted(Memory<byte> row, int channels, Memory<byte> scratch) {
             (int size, int count) = (Unsafe.SizeOf<T>(), row.Length / Unsafe.SizeOf<T>());
-            _ = Range(0, size).Iter(at => row.Span.AsSpan2D(count, size).GetColumn(at).CopyTo(scratch.Span.Slice((size - 1 - at) * count, count)));
+            _ = Range(0, size).Iter(at => row.Span.AsSpan2D(count, size).GetColumn(at).CopyTo(scratch.Span.Slice((BitConverter.IsLittleEndian ? size - 1 - at : at) * count, count)));
             return Differences<byte>(scratch, channels, row);
         }
     }
@@ -100,21 +104,21 @@ public abstract partial class OutputDepth {
         internal override unsafe void Encode(ReadOnlySpan<float> samples, Span<byte> destination) {
             int groups = (samples.Length + 3) / 4;
             using SpanOwner<float> codes = SpanOwner<float>.Allocate(4 * groups);
-            using SpanOwner<byte> packed = SpanOwner<byte>.Allocate((groups * Bits / 2) + sizeof(ulong));
+            using SpanOwner<byte> packed = SpanOwner<byte>.Allocate(groups * Bits / 2 + sizeof(ulong));
             codes.Span[samples.Length..].Clear();
             _levels.Coded(samples, codes.Span);
             fixed (float* from = codes.Span)
             fixed (byte* into = packed.Span)
                 ParallelHelper.For(0, groups, new Packing((Vector128<float>*)from, into, Bits), int.MaxValue);
-            packed.Span[..(((samples.Length * Bits) + 7) / 8)].CopyTo(destination);
+            packed.Span[..((samples.Length * Bits + 7) / 8)].CopyTo(destination);
         }
 
         private readonly unsafe struct Packing(Vector128<float>* codes, byte* packed, int bits) : IAction {
             public void Invoke(int i) {
                 Vector128<uint> group = Vector128.ConvertToUInt32(codes[i]);
                 BinaryPrimitives.WriteUInt64BigEndian(
-                    new Span<byte>(packed + (i * bits / 2), sizeof(ulong)),
-                    (((((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits) | group[3]) << (64 - (4 * bits)));
+                    new Span<byte>(packed + i * bits / 2, sizeof(ulong)),
+                    (((((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits) | group[3]) << (64 - 4 * bits));
             }
         }
     }

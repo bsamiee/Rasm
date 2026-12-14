@@ -79,7 +79,7 @@ public sealed class TransformsTests {
                 Deviation(
                     Decomposition.Of(Transform.Translation(start), RhinoMath.ZeroTolerance).ThrowIfFail()
                         .Interpolate(Decomposition.Of(Transform.Translation(end), RhinoMath.ZeroTolerance).ThrowIfFail(), t).ThrowIfFail(),
-                    Transform.Translation(start + (t * (end - start)))),
+                    Transform.Translation(start + t * (end - start))),
                 0d,
                 RhinoMath.SqrtEpsilon));
 

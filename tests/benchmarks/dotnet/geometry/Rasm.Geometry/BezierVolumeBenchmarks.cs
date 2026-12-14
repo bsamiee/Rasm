@@ -21,13 +21,13 @@ public class BezierVolumeBenchmarks {
         int side = Degree + 1;
         BezierVolume volume = BezierVolume.Validated(Degree, Degree, Degree, toSeq(new DeterministicLcg(23u).Generate(side * side * side, (rng, index) => {
             (double jitter, DeterministicLcg next) = rng.NextRange(-0.15d, 0.15d);
-            return (new Vector3D<double>((index % side) + jitter, (index / side % side) - jitter, (index / (side * side)) + (jitter * 0.5d)), next);
+            return (new Vector3D<double>(index % side + jitter, index / side % side - jitter, index / (side * side) + jitter * 0.5d), next);
         }).Items)).ThrowIfFail();
         _volume = volume;
         _queries = GeometryFixtures.Points(Queries, min: 0.05d, max: 0.95d, seed: 31u);
         DigestValidator.Require(Label, Enumerable.Range(0, 8).All(corner => {
             (int u, int v, int w) = (corner & 1, (corner >> 1) & 1, corner >> 2);
-            return !(volume.At(new(u, v, w)) - volume.Controls[Degree * (u + (side * (v + (side * w))))]).IsNonZero;
+            return !(volume.At(new(u, v, w)) - volume.Controls[Degree * (u + side * (v + side * w))]).IsNonZero;
         }));
         _expected = GeometryFixtures.Digest(Label, At());
     }

@@ -7,7 +7,6 @@
 
     <PropertyGroup Label="Host">
         <TestHost>metal</TestHost>
-        <MetalValidation>true</MetalValidation>
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">

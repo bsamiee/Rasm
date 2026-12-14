@@ -31,45 +31,43 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
 [[vertex]] float4 transition_shard_resolve_vertex(const uint index [[vertex_id]]) { return shard_clip_position(shard_exterior_uv(index), 0.99F); }
 
 [[vertex]] Shard_varying transition_shard_vertex(
-    const uint index [[vertex_id]], constant shader_paired_transition_uniforms& uniforms [[buffer(0)]], const device shader_transition_shard* const triangles [[buffer(1)]]) {
-    const float2 extent = uniforms.from_rect.xy;
+    const uint index [[vertex_id]], constant shader_shard_break& broken [[buffer(0)]], const device shader_transition_shard* const triangles [[buffer(1)]]) {
+    const float2 extent = broken.extent;
     const auto exterior = [&] {
         const float2 uv = shard_exterior_uv(index);
         return Shard_varying{shard_clip_position(uv, 0.99F), uv, 0.0F, float2(0.0F), 1U};
     };
     const auto shard = [&] {
         const shader_transition_shard tile = triangles[index - 3U];
-        const float p = metal::saturate((uniforms.progress - tile.delay) / (1.0F - tile.delay));
+        const float p = metal::saturate((broken.frame.progress - tile.delay) / (1.0F - tile.delay));
         const float2 arm = (tile.point - tile.pivot) * extent;
-        const float turn = tile.spin * uniforms.parameters.x * p;
+        const float turn = tile.spin * broken.spin * p;
         const float2 swung = rotation(turn) * float2(arm.x * metal::fast::cos(0.7F * turn), arm.y);
-        const float2 fall = p * tile.velocity * uniforms.parameters.z + float2(0.0F, uniforms.parameters.y * p * p);
+        const float2 fall = p * tile.velocity * broken.spread + float2(0.0F, broken.gravity * p * p);
         const float2 uv = tile.pivot + (swung + fall) / extent;
         const float2 edge = (tile.edge - tile.opening) * extent;
         const float crack = wedge((tile.point - tile.opening) * extent, edge) / metal::max(1e-5F, metal::length(edge));
-        const float2 wear(1.0F - metal::smoothstep(0.65F, 1.0F, p), metal::smoothstep(0.0F, 0.08F, p) * uniforms.tint.a);
+        const float2 wear(1.0F - metal::smoothstep(0.65F, 1.0F, p), metal::smoothstep(0.0F, 0.08F, p) * broken.edge.a);
         return Shard_varying{shard_clip_position(uv, 0.25F), tile.point, crack, wear, 0U};
     };
     return index < 3U ? exterior() : shard();
 }
 
-[[fragment]] Shard_attachment transition_shard_fragment(const Shard_varying pixel [[stage_in]],
-    constant shader_paired_transition_uniforms& uniforms [[buffer(0)]],
-    const metal::texture2d<float> from [[texture(0)]],
-    const metal::texture2d<float> to [[texture(1)]]) {
+[[fragment]] Shard_attachment transition_shard_fragment(
+    const Shard_varying pixel [[stage_in]], constant shader_shard_break& broken [[buffer(0)]], const metal::texture2d<float> from [[texture(0)]], const metal::texture2d<float> to [[texture(1)]]) {
     const bool manual = is_function_constant_defined(shard_manual_filtering) && shard_manual_filtering;
     const auto surface = [&] {
         const float rim = (1.0F - metal::smoothstep(0.0F, 1.75F, metal::abs(pixel.crack))) * pixel.wear.y;
-        const float4 image = pair_texture_sample(from, pixel.uv, Pair_pixel_format(uniforms.pixel_formats.x), manual);
-        return float4(metal::mix(image.rgb, uniforms.tint.rgb * image.a, rim), image.a) * pixel.wear.x;
+        const float4 image = pair_texture_sample(from, pixel.uv, broken.frame.source, manual);
+        return float4(metal::mix(image.rgb, broken.edge.rgb * image.a, rim), image.a) * pixel.wear.x;
     };
-    return {pixel.exterior == 1U ? pair_texture_sample(to, pixel.uv, Pair_pixel_format(uniforms.pixel_formats.y), manual) * uniforms.progress : surface()};
+    return {pixel.exterior == 1U ? pair_texture_sample(to, pixel.uv, broken.frame.destination, manual) * broken.frame.progress : surface()};
 }
 
 [[fragment]] float4 transition_shard_resolve(
-    const float4 position [[position]], const Shard_attachment tile, constant shader_paired_transition_uniforms& uniforms [[buffer(0)]], const metal::texture2d<float> image [[texture(0)]]) {
+    const float4 position [[position]], const Shard_attachment tile, constant shader_shard_break& broken [[buffer(0)]], const metal::texture2d<float> image [[texture(0)]]) {
     const uint2 at = uint2(position.xy);
     const bool manual = is_function_constant_defined(shard_manual_filtering) && shard_manual_filtering;
-    const auto endpoint = [&](const bool incoming) { return pair_texture_endpoint(image, uniforms.from_rect.xy, at, uniforms.pixel_formats[incoming ? 1U : 0U], uniforms.pixel_formats.z, manual); };
-    return pair_transition(uniforms.progress, endpoint, [&] { return Pair_pixel_format(uniforms.pixel_formats.z).encode(tile.working); });
+    const auto endpoint = [&](const bool incoming) { return pair_texture_endpoint(image, broken.extent, at, incoming ? broken.frame.destination : broken.frame.source, broken.frame.output, manual); };
+    return pair_transition(broken.frame.progress, endpoint, [&] { return pair_encoded(tile.working, broken.frame.output); });
 }

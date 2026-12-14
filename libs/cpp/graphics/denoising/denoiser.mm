@@ -68,6 +68,7 @@ struct Denoise_job {
     std::array<id<MTLBuffer> _Nullable, 4> images;
     Filter_shape shape;
     Filter_kind kind;
+    std::size_t lane;
     Pixel_layout layout;
     oidn::Quality quality;
     float input_scale;
@@ -109,6 +110,8 @@ constexpr std::array kinds{
     Row{rasm_metal_denoise_kind_normal, Filter_kind{.type = "RT", .primary = "normal", .options = {}, .scaled = false, .guided = false}},
 };
 
+static_assert(std::ranges::equal(kinds, std::views::indices(kinds.size()), {}, [](const auto& row) static { return std::to_underlying(row.key); }));
+
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -117,6 +120,7 @@ struct rasm_metal_denoiser {
     struct Lane {
         oidn::FilterRef filter{};
         std::optional<Filter_shape> committed{};
+        bool used{};
     };
 
     oidn::DeviceRef device;
@@ -181,6 +185,7 @@ auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<
                                .normal = images[3] != nil,
                            },
                        .kind = *kind,
+                       .lane = std::to_underlying(request.kind),
                        .layout = *layout,
                        .quality = *quality,
                        .input_scale = request.input_scale > 0.0F ? request.input_scale : std::numeric_limits<float>::quiet_NaN(),
@@ -227,7 +232,9 @@ auto make_denoiser(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<r
 }
 
 auto synchronize(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
+    const std::scoped_lock lock{denoiser.mutex};
     auto current = wait_for_filters(denoiser);
+    std::ranges::for_each(denoiser.lanes, [](rasm_metal_denoiser::Lane& lane) static { lane = std::exchange(lane.used, false) ? std::move(lane) : rasm_metal_denoiser::Lane{}; });
     auto previous = std::exchange(denoiser.deferred_failure, std::nullopt);
     return previous ? std::unexpected{std::move(*previous)} : std::move(current);
 }
@@ -239,6 +246,7 @@ auto log_failure(const std::expected<void, Failure>& synchronized) noexcept -> v
 
 auto submit(rasm_metal_denoiser& denoiser, rasm_metal_denoiser::Lane& lane) -> std::expected<void, Failure> {
     denoiser.pending = true;
+    lane.used = true;
     lane.filter.executeAsync();
     return check_device(denoiser.device).or_else([&](Failure failure) -> std::expected<void, Failure> {
         log_failure(wait_for_filters(denoiser));
@@ -263,7 +271,7 @@ extern "C" rasm_metal_status rasm_metal_denoiser_create(
         return denoiser == nullptr || command_queue == nullptr || interface_digest != RASM_DENOISING_INTERFACE_DIGEST
                    ? std::unexpected{Failure{.status = rasm_metal_status_invalid}}
                    : make_denoiser((__bridge id<MTLCommandQueue>)command_queue).transform([&](auto device) { *denoiser = device.release(); });
-    });
+    }).error_or(rasm_metal_status_done);
 }
 
 extern "C" void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser) noexcept {
@@ -278,17 +286,14 @@ extern "C" rasm_metal_status rasm_metal_denoiser_execute(
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
         return denoiser == nullptr || request == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : decode_request(*request).and_then([&](const Denoise_job& job) {
             const std::scoped_lock lock{denoiser->mutex};
-            auto& lane = denoiser->lanes[std::to_underlying(request->kind)];
+            auto& lane = denoiser->lanes[job.lane];
             return commit_filter(*denoiser, lane, job).and_then([&] { return submit(*denoiser, lane); });
         });
-    });
+    }).error_or(rasm_metal_status_done);
 }
 
 extern "C" rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
-        return denoiser == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : [&] {
-            const std::scoped_lock lock{denoiser->mutex};
-            return synchronize(*denoiser);
-        }();
-    });
+        return denoiser == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : synchronize(*denoiser);
+    }).error_or(rasm_metal_status_done);
 }

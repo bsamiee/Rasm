@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllRule> {
+public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRule> {
     [Fact]
     public Task ReportsCatchAllWhenGeneratedSwitchCoversTheCases() => VerifyThinktectureAnalyzerAsync(
         """
@@ -75,6 +75,8 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllR
 
             internal static double Tupled(Shape shape, bool active) => (shape, active) switch { (Shape.Circle circle, true) => circle.Radius, {|#7:_ => 0d|} };
 
+            internal static double Paired(Shape first, Shape last) => (first, last) switch { (Shape.Circle from, Shape.Circle to) => to.Radius - from.Radius, _ => 0d };
+
             internal static bool Present(Shape? shape) => shape switch { null => false, _ => true };
 
             internal static double GuardedCatchAll(Shape shape, bool fallback) => shape switch { Shape.Circle circle => circle.Radius, _ when fallback => 1d, {|#8:_ => 0d|} };
@@ -86,16 +88,16 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllR
             internal static int UnrelatedValue(RowsOrCount<string> value) => value.Display switch { int count => count, _ => 0 };
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Tier", "Switch"),
-        Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Channel", "Switch"),
-        Diagnostic().WithLocation(4).WithArguments("Catch-all arm", "Channel", "Switch"),
-        Diagnostic().WithLocation(5).WithArguments("Catch-all arm", "Region", "Switch"),
-        Diagnostic().WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "Switch"),
-        Diagnostic().WithLocation(7).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic().WithLocation(8).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic().WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "Switch"));
+        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Tier", "call generated `Switch`"),
+        Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
+        Diagnostic().WithLocation(4).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
+        Diagnostic().WithLocation(5).WithArguments("Catch-all arm", "Region", "call generated `Switch`"),
+        Diagnostic().WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "call generated `Switch`"),
+        Diagnostic().WithLocation(7).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic().WithLocation(8).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic().WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "call generated `Switch`"));
 
     [Fact]
     public Task ReportsDistinctCasesOfTheSameValue() => VerifyThinktectureAnalyzerAsync(
@@ -152,7 +154,125 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllR
                 measure is Measure.Pixels pixels ? pixels.Size : measure is Measure.Points points ? points.Size : 0d;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Conditional dispatch", "Shape", "Switch"),
-        Diagnostic().WithLocation(1).WithArguments("Conditional dispatch", "Shape", "Switch"),
-        Diagnostic().WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "Switch"));
+        Diagnostic().WithLocation(0).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+        Diagnostic().WithLocation(1).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+        Diagnostic().WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"));
+
+    [Fact]
+    public Task NamesTheCasesACatchAllHidesOverClosedTypesAndUnions() => VerifyCodeFixAsync(
+        $$"""
+        {{Closed}}
+        internal static class Switches {
+            internal static double Covered(Work work) => work switch { Work.Frame => 1d, Work.Supplied => 2d, Work.Data data => data.Size, {|#0:_ => 0d|} };
+
+            internal static double Nested(Work work) => work switch {
+                Work.Frame or Work.Guide => 1d,
+                Work.Data { Size: var size } => size, // measured
+                {|#1:_ => throw new System.InvalidOperationException()|},
+            };
+
+            internal static double Absent(Work? work) => work switch { Work.Supplied => 1d, Work.Data => 2d, {|#2:_ => 0d|} };
+
+            internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, {|#3:_ => 0d|} };
+
+            internal static int Wrapped(Source source) => source switch { int count => count, {|#4:_ => 0|} };
+
+            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count, {|#5:var other => other.GetHashCode()|} };
+
+            internal static double Passed(Work work) => work switch { Work.Data data => data.Size, _ => Measured(work) };
+
+            internal static double Rebound(Work work) => work switch { Work.Data data => data.Size, var other => Measured(other) };
+
+            internal static double Filtered(Work work, bool fallback) => work switch { Work.Supplied => 1d, Work.Data => 2d, _ when fallback => 3d };
+
+            internal static bool Open(object value) => value switch { Work.Data => true, _ => false };
+
+            internal static double Paired(Work from, Work to) => (from, to) switch { (Work.Data first, Work.Data last) => last.Size - first.Size, _ => 0d };
+
+            private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
+        }
+        """,
+        [
+            Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
+            Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
+            Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Work", "write `null` in its place"),
+            Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Work", "write `Work.Guide or Work.Data` in its place"),
+            Diagnostic().WithLocation(4).WithArguments("Catch-all arm", "Source", "write `string` in its place"),
+            Diagnostic().WithLocation(5).WithArguments("Catch-all arm", "Source", "delete it, as every case has an arm"),
+        ],
+        $$"""
+        {{Closed}}
+        internal static class Switches {
+            internal static double Covered(Work work) => work switch { Work.Frame => 1d, Work.Supplied => 2d, Work.Data data => data.Size };
+
+            internal static double Nested(Work work) => work switch {
+                Work.Frame or Work.Guide => 1d,
+                Work.Data { Size: var size } => size, // measured
+            };
+
+            internal static double Absent(Work? work) => work switch { Work.Supplied => 1d, Work.Data => 2d, null => 0d };
+
+            internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, Work.Guide or Work.Data => 0d };
+
+            internal static int Wrapped(Source source) => source switch { int count => count, string => 0 };
+
+            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count };
+
+            internal static double Passed(Work work) => work switch { Work.Data data => data.Size, _ => Measured(work) };
+
+            internal static double Rebound(Work work) => work switch { Work.Data data => data.Size, var other => Measured(other) };
+
+            internal static double Filtered(Work work, bool fallback) => work switch { Work.Supplied => 1d, Work.Data => 2d, _ when fallback => 3d };
+
+            internal static bool Open(object value) => value switch { Work.Data => true, _ => false };
+
+            internal static double Paired(Work from, Work to) => (from, to) switch { (Work.Data first, Work.Data last) => last.Size - first.Size, _ => 0d };
+
+            private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
+        }
+        """);
+
+    [Fact]
+    public Task AsksForASwitchExpressionWhereTheCompilerChecksNoCoverage() => VerifyAnalyzerAsync(
+        $$"""
+        {{Closed}}
+        internal static class Statements {
+            internal static double Stated(Work work) {
+                switch (work) {
+                    case Work.Data data: return data.Size;
+                    {|#0:default:|} return 0d;
+                }
+            }
+
+            internal static double Chained(Work work) => {|#1:work is Work.Data data|} ? data.Size : work is Work.Frame ? 1d : 0d;
+
+            internal static double Single(Work work) => work is Work.Data data ? data.Size : 0d;
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name every case in a `switch` expression over `work`"),
+        Diagnostic().WithLocation(1).WithArguments("Conditional dispatch", "Work", "name every case in a `switch` expression over `work`"));
+
+    // --- [CONSTANTS]
+
+    private const string Closed =
+        """
+        internal closed record Work {
+            public closed record Supplied : Work;
+            public sealed record Frame : Supplied;
+            public sealed record Guide(int Role) : Supplied;
+            public sealed record Data(double Size) : Work;
+        }
+
+        internal union Source(string, int);
+
+        namespace System.Runtime.CompilerServices {
+            [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+            internal sealed class IsClosedTypeAttribute : Attribute { public Type[] DerivedTypes { get; set; } = []; }
+
+            [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+            internal sealed class UnionAttribute : Attribute;
+
+            internal interface IUnion { object? Value { get; } }
+        }
+        """;
 }

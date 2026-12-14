@@ -563,6 +563,224 @@ auto from_wrapper(std::array<Row, 4>& rows) { return rows | std::views::transfor
 auto projecting_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform([](Row row) { return row.count; }); }
 `,
             },
+            {
+                rule: 'hidden-condition',
+                unit: 'hidden.cpp',
+                source: `#include <algorithm>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <vector>
+struct Panel { std::vector<int> rows; };
+auto redraw(Panel& panel) -> void;
+auto lookup(const Panel& panel, int key) -> std::vector<int>;
+auto find(Panel* panel) -> std::optional<int>;
+auto price(int row) -> int;
+constexpr auto show = [](const auto&) {};
+auto gated(Panel& panel, bool due) -> void { std::ranges::for_each(due ? std::span{panel.rows} : std::span<int>{}, show); } // diagnostic
+auto named(Panel& panel, bool due) -> void {
+    const auto gate = due ? std::span{panel.rows} : std::span<int>{};
+    std::ranges::for_each(gate, show); // diagnostic
+}
+auto sifted(const Panel& panel) -> void { std::ranges::for_each(std::views::single(panel.rows.size()) | std::views::filter([](auto size) { return size > 0; }), show); } // diagnostic
+auto voided(int row, bool due) -> void { static_cast<void>(due && price(row) > 0); } // diagnostic
+auto mapped(Panel& panel) -> void {
+    const auto _ = find(&panel).transform([&](int row) { redraw(panel); return row; }); // diagnostic
+}
+auto cleared(Panel& panel, bool full) -> void { std::erase_if(panel.rows, [full](int) { return full; }); } // diagnostic
+auto unread(Panel& panel, int floor) -> std::optional<int> { return find(&panel).transform([floor](int) { return price(floor); }); } // diagnostic
+auto searched(const Panel& panel, int key) -> void { std::ranges::for_each(lookup(panel, key), show); }
+auto either(const Panel& first, const Panel& second, bool due) -> void { std::ranges::for_each(due ? first.rows : second.rows, show); }
+auto filtered(const Panel& panel) -> void { std::ranges::for_each(panel.rows | std::views::filter([](int row) { return row > 0; }), show); }
+auto chosen(bool due) -> std::optional<int> { return due ? std::optional{1} : std::nullopt; }
+auto read(Panel& panel) -> std::optional<int> { return find(&panel).transform([](int row) { return row + 1; }); }
+`,
+            },
+            {
+                rule: 'self-assignment',
+                unit: 'assignment.cpp',
+                source: `#include <optional>
+#include <utility>
+#include <vector>
+struct Cache { std::optional<std::vector<int>> rows; int hits; auto refresh(bool same) -> void; };
+auto build() -> std::optional<std::vector<int>>;
+auto copied(Cache& cache, bool same) -> void { cache.rows = same ? cache.rows : build(); } // diagnostic
+auto moved(Cache& cache, bool same) -> void { cache.rows = same ? std::move(cache.rows) : build(); } // diagnostic
+auto Cache::refresh(bool same) -> void { rows = same ? rows : build(); } // diagnostic
+auto taken(Cache& cache, Cache& next, bool same) -> void { cache.rows = same ? std::move(next.rows) : build(); }
+auto scalar(Cache& cache, bool same) -> void { cache.hits = same ? cache.hits : 0; }
+`,
+            },
+            {
+                rule: 'enumerator-fallback',
+                unit: 'dispatch.cpp',
+                source: `#include <utility>
+enum class Kind { one, two };
+namespace magic_enum {
+template <typename Visitor, typename Enum> auto enum_switch(Visitor&& visit, Enum) -> int { return visit(0); }
+}
+template <typename... Arms> struct Overloaded : Arms... { using Arms::operator()...; };
+auto swallowed(Kind kind) -> int { return magic_enum::enum_switch(Overloaded{[](int value) { return value; }, [](auto) { return 1; }}, kind); } // diagnostic
+auto uniform(Kind kind) -> int { return magic_enum::enum_switch([](auto value) { return static_cast<int>(value); }, kind); }
+auto closed(Kind kind) -> int {
+    switch (kind) {
+        case Kind::one: return 1;
+        case Kind::two: return 2;
+    }
+    std::unreachable();
+}
+`,
+            },
+            {
+                rule: 'enum-chain',
+                unit: 'chain.cpp',
+                source: `enum class Kind { one, two, three };
+auto chained(Kind kind) -> int { return kind == Kind::one ? 1 : kind == Kind::two ? 2 : 3; } // diagnostic
+auto single(Kind kind) -> int { return kind == Kind::one ? 1 : 2; }
+auto unrelated(Kind first, Kind second) -> int { return first == Kind::one ? 1 : second == Kind::two ? 2 : 3; }
+`,
+            },
+            {
+                rule: 'positional-table',
+                unit: 'table.cpp',
+                source: `#include <array>
+#include <cstddef>
+#include <utility>
+enum class Kind { one, two };
+struct Plain { int value; };
+struct Row { Kind kind; int value; };
+constexpr std::array values{1, 2};
+constexpr std::array plain{Plain{1}, Plain{2}};
+constexpr std::array rows{Row{Kind::one, 1}, Row{Kind::two, 2}};
+auto scalar(Kind kind) -> int { return values[static_cast<std::size_t>(std::to_underlying(kind))]; } // diagnostic
+auto record(Kind kind) -> int { return plain[static_cast<std::size_t>(kind)].value; } // diagnostic
+auto named(Kind kind) -> int { return rows[static_cast<std::size_t>(kind)].value; }
+auto indexed(std::size_t index) -> int { return values[index]; }
+static_assert(values[static_cast<std::size_t>(Kind::two)] == 2);
+`,
+            },
+            {
+                rule: 'impure-step',
+                unit: 'step.cpp',
+                source: `#include <algorithm>
+#include <ranges>
+#include <vector>
+struct Meter { int seen; std::vector<int> rows; };
+auto viewed(Meter& meter) { return meter.rows | std::views::transform([&meter](int row) { meter.seen += row; return meter.seen; }); } // diagnostic
+auto tested(const std::vector<int>& rows, std::vector<int>& kept) -> bool { return std::ranges::any_of(rows, [&kept](int row) { kept.push_back(row); return row > 0; }); } // diagnostic
+auto folded(Meter& meter) -> int { return std::ranges::fold_left(meter.rows, 0, [&meter](int sum, int row) { ++meter.seen; return sum + row; }); } // diagnostic
+auto local(const std::vector<int>& rows, int floor) { return rows | std::views::transform([floor](int row) { int raised = row; raised += floor; return raised; }); }
+auto accumulated(const std::vector<int>& rows) { return std::ranges::fold_left(rows, std::vector<int>{}, [](std::vector<int> held, int row) { held.push_back(row); return held; }); }
+auto visited(Meter& meter) -> void { std::ranges::for_each(meter.rows, [&meter](int row) { meter.seen += row; }); }
+`,
+            },
+            {
+                rule: 'named-discard',
+                unit: 'discard.cpp',
+                source: `#include <algorithm>
+#include <expected>
+#include <vector>
+auto save(int row) -> std::expected<void, int>;
+auto show(int row) -> void;
+auto hidden(int row) -> void {
+    const auto _ = save(row); // diagnostic
+}
+auto arm(int row, bool due) -> void { due ? static_cast<void>(save(row)) : show(row); } // diagnostic
+auto folded(const std::vector<int>& rows) -> void { static_cast<void>(std::ranges::fold_left(rows, 0, [](int sum, int row) { return sum + row; })); } // diagnostic
+auto returned(int row) -> std::expected<void, int> { return save(row); }
+auto handled(int row) -> void {
+    const auto saved = save(row);
+    show(saved ? row : saved.error());
+}
+auto inserted(std::vector<int>& rows) -> void { const auto _ = rows.emplace_back(1); }
+`,
+            },
+            {
+                rule: 'copying-move',
+                unit: 'move.cpp',
+                source: `#include <string>
+#include <utility>
+struct Legacy {
+    Legacy();
+    Legacy(const Legacy& other);
+    auto operator=(const Legacy& other) -> Legacy&;
+};
+auto take(Legacy value) -> void;
+auto copied(Legacy value) -> void { take(std::move(value)); } // diagnostic
+auto store(std::string value) -> void;
+auto moved(std::string value) -> void { store(std::move(value)); }
+`,
+            },
+            {
+                rule: 'comma-statement',
+                unit: 'comma.cpp',
+                source: `#include <cstdlib>
+struct List { int seen; };
+auto redraw(List& list) -> void;
+auto hidden(List& list) -> int { return (redraw(list), list.seen); } // diagnostic
+auto refused(bool valid, int value) -> int { return valid ? value : (std::abort(), value); }
+template <typename... Values> auto every(Values&... values) -> void { (redraw(values), ...); }
+auto both(List& first, List& second) -> void { every(first, second); }
+`,
+            },
+            {
+                rule: 'class-name-test',
+                unit: 'class.mm',
+                source: `#import <Foundation/Foundation.h>
+#include <cstring>
+#include <objc/runtime.h>
+auto spelled(id object) -> bool { return std::strcmp(class_getName([object class]), "Canvas") == 0; } // diagnostic
+auto named(id object) -> bool { return [NSStringFromClass([object class]) isEqualToString:@"Canvas"]; } // diagnostic
+auto tested(id object) -> bool { return [object isKindOfClass:[NSString class]]; }
+auto printed(id object) -> NSString* { return NSStringFromClass([object class]); }
+`,
+            },
+            {
+                rule: 'variadic-implementation',
+                unit: 'implementation.mm',
+                source: `#import <Foundation/Foundation.h>
+#include <objc/runtime.h>
+auto variadic(id object, SEL selector, ...) -> void;
+auto declared(id object, SEL selector) -> void;
+auto wrong(Class type, SEL selector) -> void { class_addMethod(type, selector, (IMP)variadic, "v@:"); } // diagnostic
+auto right(Class type, SEL selector) -> void { class_addMethod(type, selector, (IMP)declared, "v@:"); }
+`,
+            },
+            {
+                rule: 'presence-filter',
+                unit: 'presence.cpp',
+                source: `#include <optional>
+#include <ranges>
+#include <vector>
+auto parse(int row) -> std::optional<int>;
+auto twice(const std::vector<int>& rows) { return rows | std::views::transform(parse) | std::views::filter([](const std::optional<int>& row) { return row.has_value(); }); } // diagnostic
+auto valued(const std::vector<int>& rows) { return rows | std::views::transform([](int row) { return row + 1; }) | std::views::filter([](int row) { return row > 0; }); }
+auto held(const std::vector<std::optional<int>>& rows) { return rows | std::views::filter([](const std::optional<int>& row) { return row.has_value(); }); }
+`,
+            },
+            {
+                rule: 'eager-fallback',
+                unit: 'fallback.cpp',
+                source: `#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+auto build() -> std::vector<int>;
+auto joined(std::optional<std::string> value, const std::string& stem) -> std::string { return value.value_or(stem + "x"); } // diagnostic
+auto built(std::optional<std::vector<int>> value) -> std::vector<int> { return value.value_or(build()); } // diagnostic
+auto empty(std::optional<std::string> value) -> std::string { return value.value_or(std::string{}); }
+auto given(std::optional<std::vector<int>> value, std::vector<int> other) -> std::vector<int> { return value.value_or(std::move(other)); }
+`,
+            },
+            {
+                rule: 'tested-optional',
+                unit: 'optional.cpp',
+                source: `#include <optional>
+auto tested(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::nullopt; } // diagnostic
+auto mapped(std::optional<int> value) -> std::optional<int> { return value.transform([](int held) { return held + 1; }); }
+auto folded(std::optional<int> value) -> int { return value ? *value : 0; }
+`,
+            },
         ].filter(({ unit }) => !unit.endsWith('.mm') || process.platform === 'darwin'),
     )('reports the $rule violations in $unit', ({ rule, unit, source }, { workspace }) => {
         const sdk = unit.endsWith('.mm') ? ['-fobjc-arc', '-isysroot', execFileSync(...workspace.spawned('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' })).trim()] : [];

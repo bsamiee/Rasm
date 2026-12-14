@@ -1,5 +1,7 @@
 #pragma once
 
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -30,7 +32,6 @@ enum class Quantity : std::uint8_t {
     objc_release,
     objc_autorelease,
     objc_msg_send,
-    process_share,
     peak_bytes,
     footprint_bytes,
     resident_peak_bytes,
@@ -44,7 +45,8 @@ public:
 
     static constexpr auto none() noexcept -> Reading {
         Reading empty;
-        std::ranges::fill(empty.amounts_ | std::views::take(levels), 0.0);
+        std::ranges::transform(
+            std::views::indices(empty.amounts_.size()), empty.amounts_.begin(), [](std::size_t index) static noexcept { return peaks(index) ? std::numeric_limits<double>::quiet_NaN() : 0.0; });
         return empty;
     }
 
@@ -56,17 +58,18 @@ public:
     }
 
     constexpr auto after(this Reading self, const Reading& began, const Reading& ended, const Reading& overhead) noexcept -> Reading {
-        std::ranges::for_each(std::views::indices(self.amounts_.size()), [&](std::size_t index) {
-            self.amounts_[index] =
-                index < levels ? self.amounts_[index] + (ended.amounts_[index] - began.amounts_[index] - overhead.amounts_[index]) : std::fmax(self.amounts_[index], ended.amounts_[index]);
+        std::ranges::transform(std::views::indices(self.amounts_.size()), self.amounts_.begin(), [&](std::size_t index) {
+            return peaks(index) ? std::fmax(self.amounts_[index], ended.amounts_[index]) : self.amounts_[index] + (ended.amounts_[index] - began.amounts_[index] - overhead.amounts_[index]);
         });
         return self;
     }
 
 private:
-    static constexpr std::size_t levels = std::to_underlying(Quantity::process_share);
+    static constexpr auto peaks(std::size_t index) noexcept -> bool {
+        return std::ranges::contains(std::array{Quantity::peak_bytes, Quantity::footprint_bytes, Quantity::resident_peak_bytes}, static_cast<Quantity>(index));
+    }
 
-    std::array<double, std::to_underlying(Quantity::resident_peak_bytes) + 1U> amounts_{};
+    std::array<double, magic_enum::enum_count<Quantity>()> amounts_{};
 };
 
 }

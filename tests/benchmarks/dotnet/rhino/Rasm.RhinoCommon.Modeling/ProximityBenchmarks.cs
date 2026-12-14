@@ -34,6 +34,8 @@ public class ProximityBenchmarks {
     private const int Queries = 1_000;
     private Mesh? _lower;
     private Mesh? _upper;
+    private Mesh? _solid;
+    private Interior? _interior;
     private ImmutableArray<Point3d> _queries = [];
     private ulong _expected;
 
@@ -51,6 +53,15 @@ public class ProximityBenchmarks {
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, BitConverter.DoubleToUInt64Bits(Nearest()));
     }
 
+    [GlobalSetup(Target = nameof(Contains))]
+    public void PrepareContains() {
+        Built();
+        _solid = Mesh.CreateFromBox(new BoundingBox(10d, 10d, 0d, 50d, 50d, 2d * ProximityCase.Gap), Case.Divisions, Case.Divisions, Case.Divisions);
+        _interior = Interior.Closed.Validated(_solid).ThrowIfFail();
+        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, (ulong)Contains());
+        DigestValidator.RequireEqual(Case.Name, _queries.Count(static at => at is { X: > 10d and < 50d, Y: > 10d and < 50d }), Contains());
+    }
+
     [GlobalSetup(Target = nameof(Between))]
     [SupportedOSPlatform("macos")]
     public void PrepareBetween() {
@@ -63,6 +74,9 @@ public class ProximityBenchmarks {
         => _queries.Sum(query => Proximity.Nearest(ProceduralFixtures.Required(_lower), query, Case.Limit).ThrowIfFail()
             .Match(Some: found => query.DistanceTo(found.Point), None: static () => 0d));
 
+    [Benchmark(OperationsPerInvoke = Queries)]
+    public int Contains() => _queries.Count(query => ProceduralFixtures.Required(_interior).Contains(ModelingFixtures.Tolerances, query) is PointContainment.Inside);
+
     [Benchmark]
     [BenchmarkCategory("macOS", CpuCounterDiagnoser.ProcessCounters)]
     [SupportedOSPlatform("macos")]
@@ -73,6 +87,15 @@ public class ProximityBenchmarks {
     public void VerifyNearest() {
         try {
             DigestValidator.RequireEqual(Case.Name, _expected, BitConverter.DoubleToUInt64Bits(Nearest()));
+        } finally {
+            Released();
+        }
+    }
+
+    [GlobalCleanup(Target = nameof(Contains))]
+    public void VerifyContains() {
+        try {
+            DigestValidator.RequireEqual(Case.Name, _expected, (ulong)Contains());
         } finally {
             Released();
         }
@@ -100,6 +123,7 @@ public class ProximityBenchmarks {
     private void Released() {
         _lower?.Dispose();
         _upper?.Dispose();
+        _solid?.Dispose();
     }
 
     private static ulong Digest(Option<(Closest A, Closest B)> found)

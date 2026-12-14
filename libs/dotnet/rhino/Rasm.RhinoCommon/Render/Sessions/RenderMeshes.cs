@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Microsoft.VisualStudio.Threading;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -15,18 +16,22 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
     public Option<DisplayPipelineAttributes> Display { get; init; }
 
     public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default)
+        => (from turns in IO.lift(static () => new AsyncAutoResetEvent())
+            from idling in Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke).Observe(_ => turns.Set())
+            from found in Finished(rhinoObject, ancestry)
+                .Bind(mesh => mesh.IsSome ? IO.pure(mesh) : Session.Waited(turns).Map(_ => mesh))
+                .RepeatUntil(static mesh => mesh.IsSome)
+            from meshes in IO.lift(() => Conversions.Required(found, subject: rhinoObject.Id))
+            select meshes).Bracket();
+
+    private IO<Option<RenderMeshes>> Finished(RhinoObject rhinoObject, Seq<InstanceObject> ancestry)
         => IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => read.Out switch {
             var flags when flags.HasFlag(RenderMeshProvider.Flags.Canceled) =>
                 IO.lift(() => read.Value?.Dispose()) >> IO.fail<Option<RenderMeshes>>(Errors.Cancelled),
             var flags when flags.HasFlag(RenderMeshProvider.Flags.Incomplete) =>
-                IO.lift(() => read.Value?.Dispose()) >> IO.lift(static () => {
-                    RhinoApp.Wait();
-                    return Option<RenderMeshes>.None;
-                }),
+                IO.lift(() => read.Value?.Dispose()).Map(static _ => Option<RenderMeshes>.None),
             _ => IO.lift(() => Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
-        }).Uninterruptible().OnUiThread()
-        .RepeatUntil(static mesh => mesh.IsSome)
-        .Bind(mesh => IO.lift(() => Conversions.Required(mesh, subject: rhinoObject.Id)));
+        }).Uninterruptible().OnUiThread();
 
     private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
         RenderMeshProvider.Flags flags = Flags;

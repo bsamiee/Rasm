@@ -70,7 +70,7 @@ public sealed partial class MetalTests {
             encoder.Dispose();
             command.WaitUntilCompleted();
             Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
-            Vector4 center = Read(output, extent)[(extent.Height / 2 * extent.Width) + (extent.Width / 2)];
+            Vector4 center = Read(output, extent)[extent.Height / 2 * extent.Width + extent.Width / 2];
             Assert.AreEqual(0.5f, center.X, 1e-3f);
             Assert.AreEqual(0.25f, center.Y, 1e-3f);
             Assert.AreEqual(0.75f, center.Z, 1e-3f);

@@ -60,7 +60,7 @@ public:
 
     auto register_grips(const CRhinoObjectGrips& grips, std::uint64_t token) -> void;
 
-    auto unregister_grips(const CRhinoObjectGrips& grips) noexcept -> void;
+    auto unregister_grips(const CRhinoObjectGrips& grips) -> void;
 
     auto owns_grips(const CRhinoObjectGrips& grips, std::uint64_t token) const noexcept -> bool;
 
@@ -78,7 +78,7 @@ auto enable(const CRhinoObject& object,
     rasm_rhino_handle list,
     const ON_UUID& id,
     std::optional<std::uint32_t> inputs,
-    std::function<std::unique_ptr<CRhinoObject>(scene::List&, input::Hold, scene::Clock::time_point)> drop,
+    std::function<std::unique_ptr<CRhinoObject>(input::Hold, scene::Clock::time_point)> drop,
     scene::Clock::time_point now,
     std::weak_ptr<State> registration = {},
     std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;

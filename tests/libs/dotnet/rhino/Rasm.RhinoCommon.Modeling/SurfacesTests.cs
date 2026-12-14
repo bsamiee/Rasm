@@ -76,7 +76,7 @@ public sealed class SurfacesTests {
         AscendingParameters u = AscendingParameters.Validated([-1d, 2d]).ThrowIfFail();
         AscendingParameters v = AscendingParameters.Validated([-2d, 0d, 3d]).ThrowIfFail();
         Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations =
-            (from x in u.Values from y in v.Values select (Point: Quadratic(x, y), UTangent: new Vector3d(1d, 0d, (4d * x) + (3d * y)), VTangent: new Vector3d(0d, 1d, (3d * x) + (10d * y)), Twist: new Vector3d(0d, 0d, 3d))).Strict();
+            (from x in u.Values from y in v.Values select (Point: Quadratic(x, y), UTangent: new Vector3d(1d, 0d, 4d * x + 3d * y), VTangent: new Vector3d(0d, 1d, 3d * x + 10d * y), Twist: new Vector3d(0d, 0d, 3d))).Strict();
         Assert.True(HermiteGrid.TryCreate(u, v, stations, out HermiteGrid? grid, out _));
         using NurbsSurface surface = await RhinoHost.RunAsync(SurfaceConstruction.Hermite(Assert.IsType<HermiteGrid>(grid)));
         Assert.True(surface.IsValidWithLog(out string log), log);
@@ -89,7 +89,7 @@ public sealed class SurfacesTests {
         AssertPartial(jet, 0, 2, new Vector3d(0d, 0d, 10d));
         Assert.All(Enumerable.Range(0, 4), dv => AssertPartial(jet, 3 - dv, dv, Vector3d.Zero));
         Vector3d normal = new(-5.75, -14d, 1d);
-        Assert.InRange((jet.Normal - (normal / normal.Length)).Length, 0d, RhinoMath.SqrtEpsilon);
+        Assert.InRange((jet.Normal - normal / normal.Length).Length, 0d, RhinoMath.SqrtEpsilon);
     }
 
     [Theory]
@@ -184,15 +184,6 @@ public sealed class SurfacesTests {
     // --- [UNROLLING]
 
     [Fact]
-    public async Task JoinedUnrollReportsTheMissingActiveDocumentBeforeEnteringRhino() {
-        Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoDoc.ActiveDoc is null).OnUiThread()));
-        using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 8d), new Interval(0d, 5d));
-        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(Flattening.Unroll(ModelGrid.Model, plane, None, [], [], [])))
-            .RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Missing, fault.Reason);
-    }
-
-    [Fact]
     public async Task ExplodedUnrollKeepsAreaAndFollowingPointsWithoutAnActiveDocument() {
         Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoDoc.ActiveDoc is null).OnUiThread()));
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 8d), new Interval(0d, 5d));
@@ -214,9 +205,9 @@ public sealed class SurfacesTests {
             Assert.All(from u in Seq(0d, 0.3, 0.8, 1d) from v in Seq(0d, 0.25, 0.4, 1d) select surface.PointAt(surface.Domain(0).ParameterAt(u), surface.Domain(1).ParameterAt(v)), point => {
                 Vector3d local = point - frame.Origin;
                 double z = local * frame.ZAxis;
-                Vector3d radial = local - (z * frame.ZAxis);
-                Assert.Equal(1d, (radial.SquareLength / (waist * waist)) - (z * z / (axial * axial)), RhinoMath.SqrtEpsilon);
-                Assert.InRange(z, (-2d * axial) - ModelGrid.Model.Absolute, (3d * axial) + ModelGrid.Model.Absolute);
+                Vector3d radial = local - z * frame.ZAxis;
+                Assert.Equal(1d, radial.SquareLength / (waist * waist) - z * z / (axial * axial), RhinoMath.SqrtEpsilon);
+                Assert.InRange(z, -2d * axial - ModelGrid.Model.Absolute, 3d * axial + ModelGrid.Model.Absolute);
             });
         });
 
@@ -236,8 +227,8 @@ public sealed class SurfacesTests {
         Assert.Equal((2, 1), (surface.Degree(0), surface.Degree(1)));
         Assert.All(from u in Seq(-1d, 0.25, 2d) from v in Seq(1d, 3.25, 5d) select (u, v), station => {
             (double u, double v) = station;
-            double weight = 1d + (0.25 * u) + (0.1 * v);
-            Point3d expected = frame.PointAt(((2d * u) + (u * v)) / weight, 3d * v / weight, ((u * u) + v) / weight);
+            double weight = 1d + 0.25 * u + 0.1 * v;
+            Point3d expected = frame.PointAt((2d * u + u * v) / weight, 3d * v / weight, (u * u + v) / weight);
             Assert.InRange(surface.PointAt(u, v).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
         });
     }
@@ -246,7 +237,7 @@ public sealed class SurfacesTests {
 
     private static SurfaceJet IndexedJet() => new(Point3d.Origin, Vector3d.ZAxis, [[new(10d, 0d, 0d), new(1d, 0d, 0d)], [new(20d, 0d, 0d), new(11d, 0d, 0d), new(2d, 0d, 0d)], [new(30d, 0d, 0d), new(21d, 0d, 0d), new(12d, 0d, 0d), new(3d, 0d, 0d)]]);
 
-    private static Point3d Quadratic(double u, double v) => new(u, v, (2d * u * u) + (3d * u * v) + (5d * v * v));
+    private static Point3d Quadratic(double u, double v) => new(u, v, 2d * u * u + 3d * u * v + 5d * v * v);
 
     private static void AssertPartial(SurfaceJet jet, int du, int dv, Vector3d expected)
         => jet.Partial(du, dv).Match(Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon), None: () => Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));

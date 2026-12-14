@@ -1,6 +1,6 @@
 # [CPP]
 
-Functional, expression-oriented C++26 that LLVM 23 and Apple clang 21 both compile, so without contracts, reflection, or senders.
+Functional, expression-oriented C++26 that LLVM 23 compiles, so without contracts, reflection, or senders.
 
 ## [01]-[SHAPES]
 
@@ -94,7 +94,6 @@ Traversals name their result through the `std::ranges` or `std::views` member bo
 - Steps of views, predicates, and folds write nothing outside themselves, as a view runs a step twice or never, and `for_each` holds effects
 - `-fexperimental-library` makes `optional` a range, which `views::join` flattens, and `for_each(row_at(t, i), effect)` calls once for a hit
 - Worklists and fixed points no member covers are one generic algorithm over `next` that callers pass steps to
-- Apple clang iterates no `vector` or `span` of `std::expected`, while a `std::array` of them and a `transform` yielding them compile
 - `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
 
 ## [05]-[FAILURE]
@@ -139,7 +138,7 @@ auto catching(Refuse refuse, Work work) noexcept -> decltype(std::expected<void,
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
 - Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
-- Steps return values, or `optional<T&>` in `and_then`, as `transform(&Row::width)` yields a reference `expected` and Apple clang's `optional` refuse
+- Steps of `expected` return values, as `transform(&Row::width)` yields a reference it refuses, and `optional` holds as `optional<int&>`
 - Defects stop at `__builtin_verbose_trap("<category>", "<reason>")`, named in a debugger's stack, where `std::unreachable()` returns a wrong answer
 
 ## [06]-[EFFECTS]

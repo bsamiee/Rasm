@@ -82,7 +82,7 @@ jobs:
               if: ${{ github.event_name != 'push' && !inputs.preview && env.NX_BASE != github.sha }}
               run: printf '::error::The selected main revision has no passing CI run\n' && exit 1
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
               with:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}

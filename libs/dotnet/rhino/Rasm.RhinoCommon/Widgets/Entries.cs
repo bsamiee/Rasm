@@ -45,7 +45,7 @@ public static partial class Hosts {
         => property.Measure is Measure<bool> && item.Labels.Count is 2
             ? Row.Of(property.Captioned(at), Values.Check(Valued(binding, property, at, static value => value is not 0d, static flag => flag ? 1d : 0d)))
             : Row.Of(property.Captioned(at), Values.Choice(
-                Valued(binding, property, at, static value => (int)Math.Round(value, MidpointRounding.ToEven), static index => (double)index),
+                Valued(binding, property, at, static value => (int)Math.Round(value, MidpointRounding.ToEven), static index => index),
                 item.Labels.Map(static (label, index) => new ChoiceItem<int>(index, label))));
 
     private static RowValue<TShown> Valued<T, TShown>(WidgetBinding<T> binding, DeclaredProperty<T> property, int at, Func<double, TShown> shown, Func<TShown, double> held)

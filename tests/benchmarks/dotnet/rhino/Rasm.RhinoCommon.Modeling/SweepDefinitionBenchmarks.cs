@@ -26,7 +26,7 @@ public class SweepDefinitionBenchmarks {
     private const double Span = 40d;
     private const double Width = 12d;
     private Seq<Curve> _owned = [];
-    private SweepDefinition? _sweep;
+    private IO<Seq<Brep>>? _sweep;
     private ulong _expected;
 
     [ParamsSource(nameof(Cases))]
@@ -47,7 +47,7 @@ public class SweepDefinitionBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Brep> ToBreps() => RhinoBenchHost.Run(ProceduralFixtures.Required(_sweep).ToBreps(ModelingFixtures.Tolerances));
+    public Seq<Brep> ToBreps() => RhinoBenchHost.Run(ProceduralFixtures.Required(_sweep));
 
     [GlobalCleanup]
     public void Verify() {
@@ -58,22 +58,22 @@ public class SweepDefinitionBenchmarks {
         }
     }
 
-    private static (Seq<Curve> Owned, SweepDefinition Sweep) Handrail(int stations) {
+    private static (Seq<Curve> Owned, IO<Seq<Brep>> Sweep) Handrail(int stations) {
         Curve rail = Curve.CreateInterpolatedCurve(
             from step in Enumerable.Range(0, 25)
             let spin = double.SinCos(step * double.Tau * 1.5d / 24d)
             select new Point3d(3d * spin.Cos, 3d * spin.Sin, (step * 4.2d / 24d) + 0.9d), degree: 3);
-        return (Seq(rail), new SweepDefinition.Pipe(rail, new Law.Function(static t => 0.025d + (0.005d * double.Sin(t * double.Tau * 4d))), new Spacing.Count(stations)));
+        return (Seq(rail), new Pipe(rail, new Law.Function(static t => 0.025d + (0.005d * double.Sin(t * double.Tau * 4d))), new Spacing.Count(stations)).ToBreps(ModelingFixtures.Tolerances));
     }
 
-    private static (Seq<Curve> Owned, SweepDefinition Sweep) Canopy(int sections) {
+    private static (Seq<Curve> Owned, IO<Seq<Brep>> Sweep) Canopy(int sections) {
         Curve first = new LineCurve(Point3d.Origin, new Point3d(Span, 0d, 0d));
         Curve second = new LineCurve(new Point3d(0d, Width, 0d), new Point3d(Span, Width, 0d));
         Seq<Curve> arches = toSeq(Range(0, sections)).Map(index => (Curve)new Arc(
             new Point3d(index * Span / (sections - 1), 0d, 0d),
             new Point3d(index * Span / (sections - 1), Width * 0.5d, 3d + double.Sin(index * double.Pi / (sections - 1))),
             new Point3d(index * Span / (sections - 1), Width, 0d)).ToNurbsCurve()).Strict();
-        return (arches.Add(first).Add(second), new SweepDefinition.Rails(first, second, arches));
+        return (arches.Add(first).Add(second), new SweepDefinition.Rails(first, second, arches).ToBreps(ModelingFixtures.Tolerances));
     }
 
     private static ulong Digest(Seq<Brep> swept) {

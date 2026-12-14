@@ -61,6 +61,13 @@ public enum FocusBorderStyle: String, CaseIterable, Codable, Sendable {
     case chromaticRim
     case magneticSnap
 
+    var cadence: EffectPass.Cadence {
+        switch self {
+        case .rotatingGradient, .aurora, .sheen, .breathingGlow, .neonPulse, .liquidShimmer, .magneticSnap: .display
+        case .solid, .ring, .glow, .dashed, .cornerBrackets, .chromaticRim: .demand
+        }
+    }
+
     var shaderValue: ShaderBorderStyle {
         switch self {
         case .solid: .solid
@@ -573,14 +580,14 @@ struct HUDMetalCanvas: View {
         preferredMinimumFrameRate: 80, preferredMaximumFrameRate: 120, preferredFrameRate: 120, frameBudgetSeconds: 0.008, drawableAccess: .renderAttachment)
 
     var configuration = Self.defaultConfiguration
-    var renderActivity = RenderActivity.active
+    var cadence = EffectPass.Cadence.demand
     var accent: AdaptiveColor?
     var onPresentation: (@MainActor @Sendable () -> Void)?
     let passes: @MainActor @Sendable (HUDOverlayViewport, EffectContext, EffectBudget) -> [HUDPass]
 
     var body: some View {
         _ = HUDPipelineRegistry.shared.revision
-        return MetalSurface(configuration: configuration) { graph, drawable, drawableSize, _, context, budget throws(RenderingError) in
+        return MetalSurface(configuration: configuration, cadence: cadence) { graph, drawable, drawableSize, _, context, budget throws(RenderingError) in
             let viewport = HUDOverlayViewport(size: drawableSize.applying(CGAffineTransform(scaleX: context.pixelLength, y: context.pixelLength)), pixelScale: Float(1 / context.pixelLength))
             try graph.hudPass(passes(viewport, context, budget), viewport: viewport, target: drawable.texture) {
                 switch onPresentation {
@@ -594,7 +601,7 @@ struct HUDMetalCanvas: View {
                 case nil: ()
                 }
             }
-        }.environment(\.themeAccent, accent ?? inheritedAccent).renderActivity(renderActivity)
+        }.environment(\.themeAccent, accent ?? inheritedAccent)
     }
 
     @Environment(\.themeAccent) private var inheritedAccent

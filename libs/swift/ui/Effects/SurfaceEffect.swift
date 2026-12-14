@@ -14,7 +14,7 @@ public enum InlinePass: Sendable {
     case distortion(Shader, maxSampleOffset: CGSize)
     case layer(Shader, maxSampleOffset: CGSize)
 
-    internal static let disabled = Self.color(EffectShaderID.lensVignette.zeroed)
+    internal static let disabled = EffectDraw.unchanged.inline
 
     internal var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType) {
         switch self {
@@ -51,8 +51,8 @@ public protocol SurfaceEffect: Equatable, Sendable {
 
 public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
-public protocol ComputeEffect: Equatable, Sendable {
-    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
+public protocol ComputeEffect: Sendable {
+    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError)
 }
 
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in size: CGSize, budget: EffectBudget) -> [Range<Double>]? }
@@ -123,7 +123,6 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
     // --- [BUILDING]
 
-    /// Use an ID unique among peers to retain simulation history when effects move or their inputs change.
     public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
         let key = ConcurrencyExtras.AnyHashableSendable(id)
         self.init(Self.buildExpression(effect).entries.map { ($0.effect, .init(type: $0.key.type, scope: [key] + $0.key.scope)) })
@@ -142,6 +141,54 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     public static func buildBlock(_ chains: Self...) -> Self { buildArray(chains) }
 
     public static func buildArray(_ chains: [Self]) -> Self { Self(chains.flatMap { $0.entries.map { ($0.effect, $0.key) } }) }
+
+    public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
+
+    public static func buildEither(first chain: Self) -> Self { chain }
+
+    public static func buildEither(second chain: Self) -> Self { chain }
+
+    public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
+}
+
+private struct ImageCopy: ComputeEffect {
+    func encode(
+        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) { try EffectLibrary.encode([EffectLibrary.pass("field_copy", textures: [destination, source])], into: &graph) }
+}
+
+@resultBuilder public struct ImageEffectChain: ComputeEffect {
+    private let effects: [any ComputeEffect]
+
+    public init(@ImageEffectChain _ build: () -> Self) { self = build() }
+
+    private init(_ effects: [any ComputeEffect]) { self.effects = effects }
+
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let (width, height) = (destination.width, destination.height)
+        let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
+        let effects = effects.isEmpty ? [ImageCopy()] : effects
+        let count = min(effects.count - 1, 2)
+        let links = try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { () throws(RenderingError) in
+            try (0..<count).map { index throws(RenderingError) in
+                try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            }
+        }
+        let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
+        try effects.enumerated().forEach { index, effect throws(RenderingError) in
+            try effect.encode(
+                source: index == 0 ? source : links[(index - 1) % 2], destination: index == effects.count - 1 ? destination : links[index % 2], context: working, budget: budget,
+                session: session.instance(index), into: &graph)
+        }
+    }
+
+    public static func buildExpression(_ effect: some ComputeEffect) -> Self { effect as? Self ?? Self([effect]) }
+
+    public static func buildBlock(_ chains: Self...) -> Self { buildArray(chains) }
+
+    public static func buildArray(_ chains: [Self]) -> Self { Self(chains.flatMap(\.effects)) }
 
     public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
 
@@ -316,7 +363,7 @@ private struct ProceduralSurface: View {
                 clock.time(at: frame.frameTiming?.presentationTimestamp ?? time), destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
             try encode(&graph, drawable, size, time, rendered, budget, session)
         }
-        return MetalSurface<EmptySurfaceState>(scheduling: cadence == .display ? .mainDisplayLink(encoder: encoder) : .onDemand(encoder: encoder), configuration: configuration, pipelines: pipelines)
+        return MetalSurface(configuration: configuration, cadence: cadence, pipelines: pipelines, encoder: encoder)
     }
 }
 

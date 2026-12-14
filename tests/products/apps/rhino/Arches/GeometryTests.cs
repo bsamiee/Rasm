@@ -47,7 +47,7 @@ public sealed class GeometryTests {
         Assert.False(profile.IsClosed);
         Assert.InRange(profile.PointAtStart.DistanceTo(span.Start), 0d, s_tolerance.Absolute);
         Assert.InRange(profile.PointAtEnd.DistanceTo(span.End), 0d, s_tolerance.Absolute);
-        Assert.InRange(profile.PointAtNormalizedLength(0.5).DistanceTo(span.Frame.Origin + (span.Frame.YAxis * state.Rise)), 0d, s_tolerance.Absolute);
+        Assert.InRange(profile.PointAtNormalizedLength(0.5).DistanceTo(span.Frame.Origin + span.Frame.YAxis * state.Rise), 0d, s_tolerance.Absolute);
         Assert.All(Range(0, 21), at => Assert.InRange(double.Abs(span.Frame.DistanceTo(profile.PointAtNormalizedLength(at / 20d))), 0d, s_tolerance.Absolute));
     }
 

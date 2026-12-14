@@ -6,6 +6,7 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSString.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -101,25 +102,36 @@ auto Key_stroke::edit_in(const scene::Rows& rows) const -> std::optional<std::ui
 
 namespace {
 
-auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
-    const Protected_region region;
-    const auto list = overlay.focus ? overlay.list_of(overlay.focus->part.list) : nullptr;
-    const auto mouse = list && !list->rows->keys.empty() ? mouse_at(overlay, overlay.focus_document) : std::nullopt;
-    const auto* const port = mouse ? mouse->Viewport() : nullptr;
-    const auto* const view = port == nullptr ? nullptr : port->ParentView();
-    NSView* const viewport = view == nullptr ? nil : view->OSXView();
+auto receives(const CRhinoViewport& viewport, NSEvent* event) -> bool {
+    const CRhinoView* const view = viewport.ParentView();
+    NSView* const drawn = view == nullptr ? nil : view->OSXView();
     NSWindow* const window = event.window;
     NSResponder* const responder = window.firstResponder;
     NSView* const focused = [responder isKindOfClass:NSView.class] ? static_cast<NSView*>(responder) : nil;
     const bool editing_text = [focused isKindOfClass:NSTextView.class] && static_cast<NSTextView*>(focused).isEditable;
-    const bool routed = viewport != nil && viewport.window == window && window.isKeyWindow && !editing_text && (focused == viewport || [focused isDescendantOf:viewport]);
-    const auto edit = routed ? key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); }) : std::nullopt;
-    std::ranges::for_each(edit, [&](std::uint32_t bound) {
+    return drawn != nil && drawn.window == window && window.isKeyWindow && !editing_text && (focused == drawn || [focused isDescendantOf:drawn]);
+}
+
+auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
+    const Protected_region region;
+    const auto list = overlay.focus ? overlay.list_of(overlay.focus->part.list) : nullptr;
+    const auto route = [&](std::uint32_t edit) {
+        return mouse_at(overlay, overlay.focus_document).and_then([&](const CRhinoMouseEventArgs& mouse) {
+            return receives(*mouse.Viewport(), event) ? std::optional{std::pair{mouse, edit}} : std::nullopt;
+        });
+    };
+    const auto routed = borrowed<const scene::List>(list.get())
+                            .and_then([event](const scene::List& shown) {
+                                return key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&shown](const Key_stroke& stroke) { return stroke.edit_in(*shown.rows); });
+                            })
+                            .and_then(route);
+    std::ranges::for_each(routed, [&](const auto& bound) {
+        const auto& [mouse, edit] = bound;
         overlay.consumed_key = event;
         overlay.last_at = std::max(overlay.last_at, input::time_of(event));
-        raise(overlay, *mouse, overlay.focus->part.list, bound, {}, overlay.last_at);
+        return raise(overlay, mouse, list->handle, edit, {}, overlay.last_at);
     });
-    return edit.has_value();
+    return routed.has_value();
 }
 
 }
@@ -145,9 +157,18 @@ auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase> {
 
 auto key_action_of(const scene::List& list, const Target&, std::uint32_t part, Activate) -> std::optional<Key_action> {
     const rasm_rhino_input& input = list.rows->parts[part].input;
-    return input.kind == rasm_rhino_input_kind_press    ? std::optional<Key_action>{Key_raise{input.edit}}
-           : input.kind == rasm_rhino_input_kind_choose ? std::optional<Key_action>{Key_commit{.part = part, .component = input.component, .value = input.choice}}
-                                                        : std::nullopt;
+    return visit_enumerator(input.kind,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_input_kind_press>) { return std::expected<std::optional<Key_action>, Refusal>{Key_raise{input.edit}}; },
+            [&](magic_enum::enum_constant<rasm_rhino_input_kind_choose>) {
+                return std::expected<std::optional<Key_action>, Refusal>{Key_commit{.part = part, .component = input.component, .value = input.choice}};
+            },
+            [](One_of<magic_enum::enum_constant<rasm_rhino_input_kind_passive>,
+                magic_enum::enum_constant<rasm_rhino_input_kind_hold>,
+                magic_enum::enum_constant<rasm_rhino_input_kind_enclose>,
+                magic_enum::enum_constant<rasm_rhino_input_kind_carry>> auto) { return std::expected<std::optional<Key_action>, Refusal>{}; },
+        })
+        .value_or(std::nullopt);
 }
 
 auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Adjust keyed) -> std::optional<Key_action> {
@@ -168,13 +189,16 @@ auto key_action_of(const scene::List& list, const Target& target, std::uint32_t 
 }
 
 auto announce(const ON_wString& text) -> void {
-    NSWindow* const window = NSApp.mainWindow;
-    NSString* const spoken = window == nil ? nil : (__bridge_transfer NSString*)text.ToAppleCFString();
-    std::ranges::for_each(spoken == nil ? std::nullopt : std::optional{spoken}, [window](NSString* announced) {
+    const auto announced_in = [] -> std::optional<NSWindow*> {
+        NSWindow* const window = NSApp.mainWindow;
+        return window == nil ? std::nullopt : std::optional{window};
+    };
+    std::ranges::for_each(announced_in(), [&text](NSWindow* window) {
+        NSString* const spoken = (__bridge_transfer NSString*)text.ToAppleCFString();
         NSAccessibilityPostNotificationWithUserInfo(
             window,
             NSAccessibilityAnnouncementRequestedNotification,
-            @{NSAccessibilityAnnouncementKey : announced,
+            @{NSAccessibilityAnnouncementKey : spoken == nil ? @"" : spoken,
                 NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh)});
     });
 }

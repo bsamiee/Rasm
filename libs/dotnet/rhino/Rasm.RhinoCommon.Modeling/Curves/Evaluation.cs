@@ -66,7 +66,7 @@ public static class CurveEvaluation {
     public static Fin<CurveJet> Jet(Curve curve, CurveAddress at, int order, CurveEvaluationSide side)
         => from t in Resolve(curve, at)
            from jet in Conversions.Required(curve.DerivativeAt(t, int.Max(order, 3), side))
-           from tangent in Conversions.Required(Conversions.Present(jet[1].IsTiny() ? curve.TangentAt(t) : jet[1] / jet[1].Length).Filter(static tangent => !tangent.IsTiny()))
+           from tangent in Conversions.Required(Conversions.Present(Directed(curve, t, jet[1], jet[2])).Filter(static tangent => !tangent.IsTiny()))
            let binormal = Vector3d.CrossProduct(jet[1], jet[2])
            let bends = binormal.SquareLength > RhinoMath.Epsilon * jet[1].SquareLength * jet[2].SquareLength
            select new CurveJet(
@@ -76,16 +76,25 @@ public static class CurveEvaluation {
                toSeq(jet.Skip(1).Take(order).ToArray()));
 
     internal static (Point3d Point, Vector3d Tangent) Ray(Curve curve, double t)
-        => curve.DerivativeAt(t, 1) is [var point, var along] && !along.IsTiny() ? (new Point3d(point), along / along.Length) : (curve.PointAt(t), curve.TangentAt(t));
+        => curve.DerivativeAt(t, 2) is [var point, var velocity, var acceleration] ? (new Point3d(point), Directed(curve, t, velocity, acceleration)) : (curve.PointAt(t), curve.TangentAt(t));
+
+    private static Vector3d Directed(Curve curve, double t, Vector3d velocity, Vector3d acceleration)
+        => velocity.Length > RhinoMath.ZeroTolerance * acceleration.Length * curve.Domain.Length ? velocity / velocity.Length : curve.TangentAt(t);
+
+    // --- [LENGTHS]
 
     public static Fin<double> LengthAt(Curve curve, CurveAddress at)
-        => from t in Resolve(curve, at)
-           let length = curve.GetLength(new Interval(curve.Domain.T0, t))
-           from measured in Fault.Unless(length > 0d || t == curve.Domain.T0, RhinoReason.Declined, t)
-           select length;
+        => Resolve(curve, at).Bind(t => Measured(curve, curve.Domain.T0, t));
 
-    internal static Seq<(double Parameter, double Length)> Reached(Curve curve, Seq<double> ascending)
-        => ascending.Scan((Parameter: curve.Domain.T0, Length: 0d), (held, t) => (t, held.Length + curve.GetLength(new Interval(held.Parameter, t)))).Tail.Strict();
+    internal static Fin<double> Measured(Curve curve, double start, double end)
+        => curve.GetLength(new Interval(start, end)) is > 0d and var length
+            ? length
+            : Fault.Unless(curve.PointAt(start) == curve.PointAt(end), RhinoReason.Declined, (start, end)).Map(static _ => 0d);
+
+    internal static Fin<Seq<(double Parameter, double Length)>> Reached(Curve curve, Seq<double> ascending)
+        => Products.Each(curve.Domain.T0.Cons(ascending).Zip(ascending), (panel, _) =>
+                Measured(curve, panel.First, panel.Second).Map(length => (Parameter: panel.Second, Length: length)))
+            .Map(panels => panels.Scan((Parameter: curve.Domain.T0, Length: 0d), static (held, panel) => (panel.Parameter, held.Length + panel.Length)).Tail.Strict());
 
     // --- [SCANS]
 
@@ -124,24 +133,32 @@ internal sealed class ArcLengths {
     private readonly Curve _curve;
     private readonly ImmutableArray<double> _parameters;
     private readonly ImmutableArray<double> _lengths;
-    internal ArcLengths(Curve curve) {
-        int panels = int.Max(LeastPanels / curve.SpanCount, 1);
-        Seq<(double Parameter, double Length)> reached = CurveEvaluation.Reached(curve, toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)
-            .SelectMany(span => Enumerable.Range(0, panels).Select(panel => span.ParameterAt((double)panel / panels)))).Add(curve.Domain.T1));
-        (_curve, _parameters, _lengths) = (curve, [.. reached.Map(static anchor => anchor.Parameter)], [.. reached.Map(static anchor => anchor.Length)]);
-    }
+
+    private ArcLengths(Curve curve, Seq<(double Parameter, double Length)> reached)
+        => (_curve, _parameters, _lengths) = (curve, [.. reached.Map(static anchor => anchor.Parameter)], [.. reached.Map(static anchor => anchor.Length)]);
 
     internal double Total => _lengths[^1];
 
-    internal double At(double t) {
-        int panel = Below(_parameters.AsSpan(), t);
-        return _lengths[panel] + _curve.GetLength(new Interval(_parameters[panel], t));
+    internal static Fin<ArcLengths> Of(Curve curve) {
+        int panels = int.Max(LeastPanels / curve.SpanCount, 1);
+        return from reached in CurveEvaluation.Reached(curve, toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)
+                   .SelectMany(span => Enumerable.Range(0, panels).Select(panel => span.ParameterAt((double)panel / panels)))).Add(curve.Domain.T1))
+               from extended in Fault.Unless(reached[^1].Length > 0d, RhinoReason.Invalid, curve.Domain)
+               select new ArcLengths(curve, reached);
     }
 
-    internal bool TryParameter(double length, out double t) {
+    internal Fin<double> At(double t) {
+        int panel = Below(_parameters.AsSpan(), t);
+        return CurveEvaluation.Measured(_curve, _parameters[panel], t).Map(length => _lengths[panel] + length);
+    }
+
+    internal Fin<double> Parameter(double length) {
         int panel = Below(_lengths.AsSpan(), length);
-        return _curve.NormalizedLengthParameter(
-            double.Clamp((length - _lengths[panel]) / (_lengths[panel + 1] - _lengths[panel]), 0d, 1d), out t, new Interval(_parameters[panel], _parameters[panel + 1]));
+        (double start, double end) = (_lengths[panel], _lengths[panel + 1]);
+        return end > start
+            ? Fault.Unless(_curve.NormalizedLengthParameter(double.Clamp((length - start) / (end - start), 0d, 1d), out double t, new Interval(_parameters[panel], _parameters[panel + 1])), RhinoReason.Declined, length)
+                .Map(_ => t)
+            : _parameters[panel];
     }
 
     private static int Below(ReadOnlySpan<double> anchors, double value)

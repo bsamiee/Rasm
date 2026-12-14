@@ -86,7 +86,7 @@ public static class MeshTopology {
     // --- [MATCHING]
 
     public static IO<Seq<Mesh>> MatchEdges(Seq<Mesh> inputMeshes, double distance, bool simpleSplits, bool rachet, bool average, bool join)
-        => Products.Acquired(Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh))))
+        => Products.Acquired(Products.Transfer(inputMeshes.Map(static mesh => Products.Copied(mesh))))
             .Bind(copies => Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, join))).Bracket();
 
     // --- [MEASURES]

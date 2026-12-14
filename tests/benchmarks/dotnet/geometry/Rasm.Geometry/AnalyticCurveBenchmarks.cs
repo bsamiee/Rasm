@@ -28,8 +28,8 @@ public class AnalyticCurveBenchmarks {
         new("epitrochoid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Circle(13, 5, RollSide.Outside), 4d, 1.75d).Map(static AnalyticCurve (curve) => curve)),
         new("harmonic-8", static () => Harmonic(8)),
         new("harmonic-128", static () => Harmonic(128)),
-        new("superformula", static () => AnalyticCurve.Superformula.Validated(7, 2, 0.45d, 1.8d, 1.35d, 1.2d, 0.9d).Map(static AnalyticCurve (curve) => curve)),
-        new("intrinsic-cubic", static () => ParameterSpan.Validated(0d, 6d).Map(static AnalyticCurve (length) => new AnalyticCurve.Intrinsic(new Polynomial(0.15d, -0.4d, 0.25d, -0.04d), length))),
+        new("superformula", static () => AnalyticCurve.Superformula.Validated((7, 2), (0.45d, 1.8d, 1.35d), (1.2d, 0.9d)).Map(static AnalyticCurve (curve) => curve)),
+        new("intrinsic-cubic", static () => ParameterSpan.Validated(0d, 6d).Bind(static length => AnalyticCurve.Intrinsic.Validated(new Polynomial(0.15d, -0.4d, 0.25d, -0.04d), length)).Map(static AnalyticCurve (curve) => curve)),
     ];
 
     [GlobalSetup]
@@ -40,7 +40,7 @@ public class AnalyticCurveBenchmarks {
         Vector3D<double> start = curve.Switch(
             trochoid: static arc => arc.Roll.Switch<Vector3D<double>>(
                 line: _ => new(0d, arc.RollingRadius - arc.Arm, 0d),
-                circle: roll => new((arc.RollingRadius * (roll.Fixed + ((double)roll.Side.Sign * roll.Rolling)) / roll.Rolling) - (roll.Side.Sign * arc.Arm), 0d, 0d)),
+                circle: roll => new(arc.RollingRadius * (roll.Fixed + (double)roll.Side.Sign * roll.Rolling) / roll.Rolling - roll.Side.Sign * arc.Arm, 0d, 0d)),
             harmonic: static wave => wave.Terms.Fold(default(Vector3D<double>), static (sum, term) => sum + term.Cosine),
             superformula: static shape => new(double.Pow(shape.Radii.A, shape.Exponents.N2 / shape.Exponents.N1), 0d, 0d),
             intrinsic: static _ => default);

@@ -15,31 +15,18 @@ inputs:
 runs:
     using: composite
     steps:
-        - name: Select newest Xcode
-          if: ${{ runner.environment == 'github-hosted' }}
-          uses: maxim-lobanov/setup-xcode@v1.7.0
-          with:
-              xcode-version: latest
-        - name: Resolve Xcode, verify SDK, and provision Metal
+        - name: Select the newest Xcode, report its SDK, and provision Metal
           shell: bash
           env:
               METAL: ${{ inputs.metal }}
-              RUNNER_ENV: ${{ runner.environment }}
           run: |-
               set -euo pipefail
               shopt -s nullglob
               [[ "${SDKROOT:-}" != *CommandLineTools* ]] || { unset SDKROOT && printf 'SDKROOT=\n' >> "${GITHUB_ENV}"; }
-              apps=(/Applications/Xcode*.app/Contents/Developer/usr/bin/xcodebuild)
-              newest="$( ((${#apps[@]} == 0)) || printf '%s\n' "${apps[@]%/usr/bin/xcodebuild}" \
-                  | awk '{ p = $0; sub(/\/Developer$/, "/Info.plist", p); gsub(/\047/, "\047\\\047\047", p); c = "plutil -extract CFBundleShortVersionString raw -o - \047" p "\047"; if ((c | getline v) > 0 && v != "") print v "\t" $0; close(c) }' \
-                  | sort -t $'\t' -k1,1V | awk -F '\t' 'END { print $2 }' )"
-              case "${RUNNER_ENV}:${DEVELOPER_DIR:-}" in
-                  github-hosted:?*) developer_dir="${DEVELOPER_DIR}" ;;
-                  github-hosted:) developer_dir="$(xcode-select --print-path)" ;;
-                  *) developer_dir="${newest:-${DEVELOPER_DIR:-$(xcode-select --print-path)}}" ;;
-              esac
-              [[ -x "${developer_dir}/usr/bin/xcodebuild" ]] || developer_dir="${newest:?No Xcode installation with xcodebuild found}"
-              export DEVELOPER_DIR="${developer_dir}"
+              developer_dir="$(for app in /Applications/Xcode*.app; do
+                  printf '%s\t%s\n' "$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")" "${app}/Contents/Developer"
+              done | sort -V | tail -n 1 | cut -f 2)"
+              export DEVELOPER_DIR="${developer_dir:?No Xcode installation found}"
               xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
               sdk="$(xcrun --sdk macosx --show-sdk-build-version)"
               printf 'DEVELOPER_DIR=%s\nXCODE_SDK_BUILD=%s-%s\n' "${developer_dir}" "${xcode:?Missing Xcode build version}" "${sdk:?Missing macOS SDK build version}" >> "${GITHUB_ENV}"

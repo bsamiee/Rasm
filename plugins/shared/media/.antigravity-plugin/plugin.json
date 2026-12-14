@@ -3,7 +3,7 @@
     "name": "media",
     "displayName": "Media",
     "version": "0.1.0",
-    "description": "Voicebox voice studio through MCP",
+    "description": "Audio, image, PDF, vector, video, and generative media rules alongside Voicebox MCP",
     "author": {
         "name": "Bardia Samiee"
     }

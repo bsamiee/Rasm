@@ -63,7 +63,7 @@ public sealed partial record Gamut : IConvertible<string> {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
             (double red, double green, double blue) = new Unicolour(own, ColourSpace.Xyz, cos, sin, -cos - sin).RgbLinear.Tuple;
             double reach = (share - 1d) * white.Y / double.Min(red, double.Min(green, blue));
-            return new(white.X + (reach * cos), white.Y + (reach * sin));
+            return new(white.X + reach * cos, white.Y + reach * sin);
         }
     }
 
@@ -121,9 +121,14 @@ public sealed partial record Gamut : IConvertible<string> {
     internal Option<CicpColorPrimaries> Cicp { get; private init; }
     private Option<string> Key { get; init; }
 
+    internal static Option<Gamut> OfInterop(string id) => Known.Find(known => known.InteropId == Some(id));
+
     public string ToValue() => Key.IfNone(Configuration.Rgb.Name);
 
-    public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Gamut? item) => Fault.Validate(value, Read, ImagingReason.Malformed, out item);
+    public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Gamut? item) {
+        (Fault<ImagingReason>? rejection, item) = Fault.Validate(value, Read, ImagingReason.Malformed);
+        return rejection;
+    }
 
     private static Fin<Gamut> Read(string value)
         => value.Split(':') switch {
@@ -135,7 +140,10 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CONVERSION]
 
-    internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
+    private static readonly Func<(Gamut Source, Gamut Target), Matrix4x4> s_conversions = memoUnsafe(static ((Gamut Source, Gamut Target) pair) =>
+        Columns(pair.Source.Configuration, ColourSpace.RgbLinear, pair.Target.Configuration, ColourSpace.RgbLinear));
+
+    internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : s_conversions((this, target));
 
     public Matrix4x4 Adapting(WhitePoint source, Option<WhitePoint> destination = default, Option<ChromaticAdaptation> transform = default)
         => ToXyz

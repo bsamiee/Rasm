@@ -13,7 +13,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Metal Validation">
-        <MetalValidation>$(DebugSymbols)</MetalValidation>
+        <MetalValidation>true</MetalValidation>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

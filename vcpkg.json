@@ -11,10 +11,13 @@
   "builtin-baseline": "0e54c56a29db185d784a3afeb864b8ca822c1866",
   "features": {
     "benchmark": {
-      "description": "Microbenchmark runner and statistical counters for C++ targets",
+      "description": "Microbenchmark runner, call sites by name, result digests, and JSON records of the C++ benchmark harness",
       "dependencies": [
         "benchmark",
-        "magic-enum"
+        "cpptrace",
+        "glaze",
+        "magic-enum",
+        "xxhash"
       ]
     },
     "boost-container": {

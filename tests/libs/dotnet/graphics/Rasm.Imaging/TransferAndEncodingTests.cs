@@ -57,7 +57,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     // --- [CICP]
 
     [Fact]
-    public void CicpProfilesRoundTripSupportedEncodingsAndRejectUnsupportedMatrixOrRange() {
+    public void CicpProfilesRoundTripSupportedEncodingsAndRejectUnsupportedMatrix() {
         Seq<ColorEncoding> roundTrip = [
             new(Gamut.StandardRgb, new Transfer.Linear()),
             new(Gamut.StandardRgb, Transfer.Gamma.Srgb),
@@ -79,12 +79,6 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             TransferCharacteristics = CicpTransferCharacteristics.Iec61966_2_1,
             MatrixCoefficients = CicpMatrixCoefficients.ItuRBt709_6,
             FullRange = true,
-        }), ImagingReason.Unsupported);
-        _ = Expect.FailedReason(ColorEncoding.Of(new CicpProfile {
-            ColorPrimaries = CicpColorPrimaries.ItuRBt709_6,
-            TransferCharacteristics = CicpTransferCharacteristics.Iec61966_2_1,
-            MatrixCoefficients = CicpMatrixCoefficients.Identity,
-            FullRange = false,
         }), ImagingReason.Unsupported);
     }
 

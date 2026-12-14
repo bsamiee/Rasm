@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/scope/unique_resource.hpp>
-
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
@@ -122,11 +120,17 @@ protected:
     auto draw(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
 
 private:
+    struct Mouse_key {
+        unsigned int viewport;
+        unsigned int frame;
+        std::uint64_t revision;
+        ON_2fPoint at;
+
+        auto operator==(const Mouse_key&) const -> bool = default;
+    };
+
     struct Mouse_hit {
-        unsigned int viewport{};
-        unsigned int frame{};
-        std::uint64_t revision{};
-        ON_2fPoint at{0.0F, 0.0F};
+        Mouse_key key;
         std::optional<Part> part;
     };
 
@@ -161,7 +165,7 @@ public:
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay() noexcept;
 
-    auto attach(rasm_rhino_handle list) -> std::expected<void, Refusal>;
+    auto attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, Refusal>;
 
     auto detach(rasm_rhino_handle list, std::optional<scene::Clock::time_point> now) -> void;
 
@@ -180,7 +184,7 @@ public:
 
     std::weak_ptr<scene::State> display;
     Binding binding;
-    std::vector<rasm_rhino_handle> lists;
+    std::vector<std::shared_ptr<scene::List>> lists;
     std::vector<Target> targets;
     std::uint64_t layout_revision{};
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
@@ -189,7 +193,6 @@ public:
     Gesture gesture;
     std::optional<Focus> focus;
     std::optional<Pointer_position> pointer;
-    boost::scope::unique_resource<id, input::Remove_monitor> shortcuts;
     __weak NSEvent* _Nullable consumed_key{};
     unsigned int focus_document{};
     scene::Clock::time_point last_at{};
@@ -223,6 +226,6 @@ auto retire(CRhinoUserInterfaceObject& object) -> void;
 
 auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal>;
 
-auto focus_ui_object(scene::State& scene_state, State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto focus_ui_object(State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
 }

@@ -70,25 +70,51 @@ public abstract partial record MorphKind {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class Rail(Curve path, Seq<Station> stations) {
-    private readonly ArcLengths _arcs = new(path);
-    private readonly ImmutableArray<double> _parameters = [.. stations.Map(static station => station.Parameter)];
+file sealed class Rail {
+    private readonly Curve _path;
+    private readonly ArcLengths _arcs;
+    private readonly ImmutableArray<double> _reached;
+    private readonly ImmutableArray<(Plane Frame, double Turn)> _stations;
 
-    public Point3d Flowed(Rail target, LawPlacement placement, Point3d point) {
-        double normalized = path.ClosestPoint(point, out double t) ? _arcs.At(t) / _arcs.Total : double.NaN;
-        int station = int.Max(_parameters.BinarySearch(t) switch { >= 0 and var exact => exact, var insert => ~insert - 1 }, 0);
-        return target._arcs.TryParameter(normalized * target._arcs.Total, out double onTarget)
-            ? placement.At(Transported(station, t), target.Transported(station, onTarget), normalized, point)
-            : point;
+    private Rail(Curve path, ArcLengths arcs, Seq<(double Reached, Plane Frame)> stations)
+        => (_path, _arcs, _reached, _stations) = (path, arcs, [.. stations.Map(static station => station.Reached)], [
+            .. stations.Zip(stations.Tail, static (start, end) => (start.Frame, Alignment.Turn(Carried(start.Frame, end.Frame.Origin, end.Frame.ZAxis), end.Frame))),
+            (stations[^1].Frame, 0d),
+        ]);
+
+    public static Fin<Rail> Of(Curve path, Seq<Station> stations)
+        => from arcs in ArcLengths.Of(path)
+           from held in Products.Each(stations, (station, _) => arcs.At(station.Parameter).Map(reached => (Reached: reached, station.Frame)))
+           let looped = path.IsClosed
+               ? (held[^1] with { Reached = held[^1].Reached - arcs.Total }).Cons(held).Add(held[0] with { Reached = held[0].Reached + arcs.Total })
+               : held
+           select new Rail(path, arcs, looped);
+
+    public Fin<Point3d> Flowed(Rail target, LawPlacement placement, Point3d point)
+        => from t in Fault.Unless(_path.ClosestPoint(point, out double found), RhinoReason.Declined, point).Map(_ => found)
+           from reached in _arcs.At(t)
+           let normalized = reached / _arcs.Total
+           let onward = normalized * target._arcs.Total
+           from onTarget in target._arcs.Parameter(onward)
+           select placement.At(Framed(reached, t), target.Framed(onward, onTarget), normalized, point);
+
+    private Plane Framed(double reached, double t) {
+        int station = int.Max(_reached.BinarySearch(reached) switch { >= 0 and var exact => exact, var insert => ~insert - 1 }, 0);
+        (Plane frame, double turn) = _stations[station];
+        double span = _reached[int.Min(station + 1, _reached.Length - 1)] - _reached[station];
+        (Point3d origin, Vector3d tangent) = CurveEvaluation.Ray(_path, t);
+        return Alignment.Spun(Carried(frame, origin, tangent), span > 0d ? turn * double.Clamp((reached - _reached[station]) / span, 0d, 1d) : 0d);
     }
 
-    private Plane Transported(int station, double t) {
-        (Point3d origin, Vector3d tangent) = CurveEvaluation.Ray(path, t);
-        Plane frame = stations[station].Frame;
-        Vector3d side = Vector3d.CrossProduct(tangent, frame.XAxis);
-        Vector3d up = side.IsTiny() ? Vector3d.CrossProduct(frame.ZAxis, tangent) : side / side.Length;
-        return new() { Origin = origin, XAxis = Vector3d.CrossProduct(up, tangent), YAxis = up, ZAxis = tangent };
+    private static Plane Carried(Plane frame, Point3d origin, Vector3d tangent) {
+        Vector3d chord = origin - frame.Origin;
+        Vector3d across = tangent - Mirrored(frame.ZAxis, chord);
+        Vector3d side = Mirrored(Mirrored(frame.XAxis, chord), across);
+        return new() { Origin = origin, XAxis = side, YAxis = Vector3d.CrossProduct(tangent, side), ZAxis = tangent };
     }
+
+    private static Vector3d Mirrored(Vector3d vector, Vector3d normal)
+        => normal.SquareLength > 0d ? vector - 2d * (normal * vector) / normal.SquareLength * normal : vector;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -97,10 +123,10 @@ public static class Morphs {
 
     // --- [DOCUMENTS]
 
-    public static IO<Guid> Apply(RhinoDoc doc, Guid id, Tolerances tolerances, MorphKind kind, ObjectMorphMode mode, bool replace, bool preserveStructure, bool quickPreview)
+    public static IO<Guid> Apply(RhinoDoc doc, Guid id, Tolerances tolerances, MorphKind kind, ObjectMorphMode mode, MorphPlacement placement, bool preserveStructure, bool quickPreview)
         => (from morph in Made(kind, tolerances)
             from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
-            from applied in ObjectMorphs.Apply(doc, id, space, mode, replace, Settings(tolerances, preserveStructure, quickPreview))
+            from applied in ObjectMorphs.Apply(doc, id, space, mode, placement, Settings(tolerances, preserveStructure, quickPreview))
             select applied).Bracket();
 
     // --- [GEOMETRY]
@@ -114,8 +140,7 @@ public static class Morphs {
                 Left: control => Controlled(control, settings, staged),
                 Right: space => IO.lift(() => NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                     ? NativeApply(space, staged, settings)
-                    : PointSpaceMorph.WithSettings(space, settings, configured =>
-                        Products.Each(staged, (geometry, index) => configured.Apply(() => configured.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit))))
+                    : Products.Each(staged, (geometry, index) => PointSpaceMorph.Apply(space, settings, configured => configured.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit)))
             from moved in staged.Map((geometry, index) =>
                 from valid in IO.lift(() => geometry.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Invalid, geometry.ObjectType, index, Error.New(log)))
                 from result in targets[index] is Surface and not Extrusion && geometry is Brep brep
@@ -141,9 +166,8 @@ public static class Morphs {
             let settings = Settings(tolerances, preserveStructure: false, quickPreview)
             from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                 ? NativePlanes(space, planes, settings)
-                : IO.lift(() => PointSpaceMorph.WithSettings(space, settings, configured =>
-                    Products.Each(planes, (plane, index) => configured.Apply(() => configured.Morph(ref plane), plane, index)
-                        .Map(_ => plane))))
+                : IO.lift(() => Products.Each(planes, (plane, index) => PointSpaceMorph.Apply(space, settings, configured => configured.Morph(ref plane), plane, index)
+                    .Map(_ => plane)))
             select morphed).Bracket();
 
     public static IO<Seq<Point3d>> MorphPoint(Tolerances tolerances, Seq<Point3d> points, MorphKind kind)
@@ -151,7 +175,7 @@ public static class Morphs {
             from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
             from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                 ? NativePoints(space, points)
-                : IO.lift(() => PointSpaceMorph.Mapped(space, points))
+                : IO.lift(() => points.Map(PointSpaceMorph.Mapping(space)).Strict())
             select morphed).Bracket();
 
     private static IO<Unit> Controlled(MorphControl control, rasm_rhino_morph_settings settings, Seq<GeometryBase> subjects)
@@ -191,16 +215,14 @@ public static class Morphs {
             space: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(of.Morph)),
             cage: static (_, of) => Hosted(() => new MeshCageMorph(of.Reference, of.Target), static morph => morph.IsValid),
             curves: static (held, of) => use(() => new MorphControl(of.Origin, of.Target)).Bind(control => Made(new MorphKind.Control(control), held)),
-            surfaces: static (held, of) => NativeAvailable
-                ? use(new CageControl.Surfaces(of.Origin, of.Target).Create([])).Bind(control => Made(new MorphKind.Control(control), held))
-                : IO.fail<Either<MorphControl, SpaceMorph>>(Fault.Of(RhinoReason.Unsupported, of)),
+            surfaces: static (held, of) => new CageControl.Surfaces(of.Origin, of.Target).Create([]).Bind(control => Made(new MorphKind.Control(control), held)),
             control: static (_, of) => NativeAvailable ? NativeControl(of.Source)
                 : Products.Accepted(() => of.Source.IsValid).Map(_ => Left<MorphControl, SpaceMorph>(of.Source)),
             sequence: static (held, of) => Products.Each(of.Parts.Map(part => Made(part, held).Bind(plan =>
                     IO.lift(plan.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, part)))))).Bind(static parts => NativeAvailable && AreNative(parts)
                     ? NativeSequence(parts)
                     : IO.pure(Right<MorphControl, SpaceMorph>(PointSpaceMorph.Sequence(parts)))),
-            point: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(of.Map))),
+            point: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => Conversions.Required(Conversions.Present(of.Map(point)), subject: point).ThrowIfFail()))),
             lattice: static (_, of) => NativeAvailable ? NativeLattice(of) :
                 from valid in Products.Accepted(() => of.Reference.IsValid)
                 let local = Transform.PlaneToPlane(of.Reference.Plane, Plane.WorldXY)
@@ -212,8 +234,8 @@ public static class Morphs {
                 from source in IO.lift(() => new Frames.Along(of.Source, of.Sampling).Stations(held))
                 from target in IO.lift(new Frames.Along(of.Target, new Spacing.Lengths(source.Map(static station => station.Normalized))).Stations(held))
                 from paired in IO.lift(Fault.Unless(source.Count >= 2 && source.Count == target.Count, RhinoReason.Mismatched, (source.Count, target.Count)))
-                from rails in IO.lift(() => (Source: new Rail(of.Source.Path, source), Target: new Rail(of.Target.Path, target)))
-                select Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => rails.Source.Flowed(rails.Target, of.Placement, point))));
+                from rails in IO.lift(() => (Rail.Of(of.Source.Path, source), Rail.Of(of.Target.Path, target)).Apply(static (origin, goal) => (Source: origin, Target: goal)).As())
+                select Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => rails.Source.Flowed(rails.Target, of.Placement, point).ThrowIfFail())));
 
     private static IO<Either<MorphControl, SpaceMorph>> Bent(MorphKind.Bend bend, Option<double> angle, bool straight)
         => !bend.NonAttenuated

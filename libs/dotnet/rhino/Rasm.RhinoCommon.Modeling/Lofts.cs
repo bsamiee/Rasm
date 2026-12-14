@@ -71,18 +71,22 @@ public sealed record Loft(Seq<Curve> Sections) {
                     at.Loft.Sections, startApex, endApex, startTrim.IsSome, endTrim.IsSome, startTrim.ValueUnsafe(), endTrim.ValueUnsafe(), at.Loft.Type, at.Loft.Closed));
             });
 
-    // --- [SUBDS]
-
-    public IO<SubD> ToSubD(int divisions, bool corners, bool creases)
-        => Ends is LoftEnds.Fitted { Start.IsNone: true, End.IsNone: true, Fit: CurveFit.AsIs }
-            ? Products.Acquired(CurveLowerings.Nurbs(Sections))
-                .Bind(sections => Products.Of(() => SubD.CreateFromLoft(sections, Closed, corners, creases, divisions))).Bracket()
-            : IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, Ends));
-
     private static (Point3d Apex, Option<BrepTrim> Trim) Placed(Option<LoftEnd> end)
         => end.Match(
             Some: static held => held.Switch(apex: static apex => (apex, Option<BrepTrim>.None), tangent: static trim => (Point3d.Unset, Some(trim))),
             None: static () => (Point3d.Unset, Option<BrepTrim>.None));
+}
+
+public sealed record SubDLoft(Seq<Curve> Sections, int Divisions) {
+    public bool Closed { get; init; }
+
+    public bool Corners { get; init; }
+
+    public bool Creases { get; init; }
+
+    public IO<SubD> ToSubD()
+        => Products.Acquired(CurveLowerings.Nurbs(Sections))
+            .Bind(sections => Products.Of(() => SubD.CreateFromLoft(sections, Closed, Corners, Creases, Divisions))).Bracket();
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]

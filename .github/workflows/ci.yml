@@ -276,14 +276,14 @@ jobs:
                   key: &swift-key swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_SDK_BUILD }}-${{ steps.swift-key.outputs.compiler }}-${{ hashFiles('Package.resolved', '**/Package.resolved', 'Package.swift', 'products/developer/nx/swift/analyzer/Package.resolved', '.config/xcode/xcode.xcconfig') }}
                   restore-keys: swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_SDK_BUILD }}-${{ steps.swift-key.outputs.compiler }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   cache-signing-key: ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
                   install: ${{ case(runner.environment == 'self-hosted', 'skip', 'auto') }}
                   dev-shell: ${{ matrix.env }}
-                  upload: ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', 'true', 'false') }}
+                  publish: ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', 'true', 'false') }}
             - wait: [disk, packages, nuget, roslyn, plugins, uv, python-tools, vcpkg, swift]
             - name: Prepare workspace dependencies
               if: ${{ matrix.deps[0] != null }}
@@ -476,7 +476,7 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
             - id: versions
               name: Evaluate the Windows toolchain flake outputs
               run: |-
@@ -584,7 +584,7 @@ jobs:
         steps:
             - *checkout
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -635,7 +635,7 @@ jobs:
         steps:
             - *checkout
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
               with:
                   install: skip
                   dev-shell: ci-unreal

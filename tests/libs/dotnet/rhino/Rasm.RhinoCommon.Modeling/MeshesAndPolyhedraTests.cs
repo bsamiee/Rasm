@@ -63,13 +63,14 @@ public sealed class MeshesAndPolyhedraTests {
 
     [Fact]
     public void CubePolesAreTranslatedDualOctahedronWithReciprocalRadius()
-        => ModelGrid.Size.Select(ModelGrid.Point).Sample(static (radius, centre) => {
-            Hull cube = CubeHull(radius, centre);
+        => ModelGrid.Size.Select(ModelGrid.Point, Gen.Bool).Sample(static (radius, centre, split) => {
+            Hull whole = CubeHull(radius, centre);
+            Hull cube = split ? Hull.Validated(whole.Points, whole.Facets.Bind(static facet => Seq(Seq(facet[0], facet[1], facet[2]), Seq(facet[0], facet[2], facet[3])))).ThrowIfFail() : whole;
             Seq<Point3d> poles = cube.Poles(centre, ModelGrid.Model.Absolute).ThrowIfFail();
             Point3d[] expected = [
-                centre - (Vector3d.XAxis / radius), centre + (Vector3d.XAxis / radius),
-                centre - (Vector3d.YAxis / radius), centre + (Vector3d.YAxis / radius),
-                centre - (Vector3d.ZAxis / radius), centre + (Vector3d.ZAxis / radius),
+                centre - Vector3d.XAxis / radius, centre + Vector3d.XAxis / radius,
+                centre - Vector3d.YAxis / radius, centre + Vector3d.YAxis / radius,
+                centre - Vector3d.ZAxis / radius, centre + Vector3d.ZAxis / radius,
             ];
             Assert.Equal(6, poles.Count);
             Assert.All(expected, point => Assert.Single(poles.Where(pole => pole.DistanceTo(point) <= RhinoMath.SqrtEpsilon)));
@@ -94,7 +95,7 @@ public sealed class MeshesAndPolyhedraTests {
         Hull cube = CubeHull(4d * tolerance, new Point3d(-4d * tolerance, 0, 0));
         Point3d centre = new(-2d * tolerance, 0, 0);
         Seq<Point3d> poles = cube.Poles(centre, tolerance).ThrowIfFail();
-        Point3d expected = centre + (Vector3d.XAxis / (2d * tolerance));
+        Point3d expected = centre + Vector3d.XAxis / (2d * tolerance);
         Assert.Single(poles.Where(pole => pole.DistanceTo(expected) <= RhinoMath.SqrtEpsilon));
     }
 
@@ -329,9 +330,9 @@ public sealed class MeshesAndPolyhedraTests {
     // --- [GEOMETRY]
 
     private static bool Close(Transform first, Transform second)
-        => ((first * Vector3d.XAxis) - (second * Vector3d.XAxis)).Length <= RhinoMath.SqrtEpsilon
-        && ((first * Vector3d.YAxis) - (second * Vector3d.YAxis)).Length <= RhinoMath.SqrtEpsilon
-        && ((first * Vector3d.ZAxis) - (second * Vector3d.ZAxis)).Length <= RhinoMath.SqrtEpsilon;
+        => (first * Vector3d.XAxis - second * Vector3d.XAxis).Length <= RhinoMath.SqrtEpsilon
+        && (first * Vector3d.YAxis - second * Vector3d.YAxis).Length <= RhinoMath.SqrtEpsilon
+        && (first * Vector3d.ZAxis - second * Vector3d.ZAxis).Length <= RhinoMath.SqrtEpsilon;
 
     private static Hull CubeHull(double radius, Point3d centre)
         => Hull.Validated(

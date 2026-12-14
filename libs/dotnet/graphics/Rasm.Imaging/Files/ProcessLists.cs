@@ -33,7 +33,7 @@ public sealed partial class LutFormat {
     }
 
     private sealed record Tokens<T>(Seq<(string Token, T Value)> Rows) where T : notnull {
-        public string Of(T value) => Rows.Find(row => row.Value.Equals(value)).Map(static row => row.Token).IfNone("");
+        public Option<XAttribute> Of(string name, T value) => Rows.Find(row => row.Value.Equals(value)).Map(row => new XAttribute(name, row.Token));
 
         public Option<T> Read(string token) => Rows.Find(row => string.Equals(row.Token, token, StringComparison.OrdinalIgnoreCase)).Map(static row => row.Value);
     }
@@ -144,7 +144,7 @@ public sealed partial class LutFormat {
             from _ in Fault.Unless(Attribute(node, HueAdjust).ForAll(static held => held is HueRestore), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             from linear in Fault.Unless(Attribute(node, Interpolation).ForAll(static held => held is "linear"), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             let scale = inverted ? scales.In : scales.Out
-            from curve in Curve(Rows(entries.Length / width, (row, channel) => entries[(row * width) + (channel % width)] / scale), s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
+            from curve in Curve(Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scale), s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
             from table in inverted ? curve.Inverse() : curve
             from indexed in inverted ? table : Indexed(node, scales.In, entries.Length / width, table)
             select indexed;
@@ -332,27 +332,27 @@ public sealed partial class LutFormat {
         => step.SwitchPartially(
             ctf,
             @default: static (_, _) => Option<Seq<XElement>>.None,
-            cube: static (_, cube) => Some(Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(
+            cube: static (_, cube) => s_interpolations.Of(Interpolation, cube.Interpolation).Map(interpolation => Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(
                 ClfNode.Lut3D.Key,
-                new XAttribute(Interpolation, s_interpolations.Of(cube.Interpolation)),
+                interpolation,
                 Transposed(cube.Lattice.Data.ToArray(), cube.Lattice.Size, 1f) switch { var values => Grid([cube.Lattice.Size, cube.Lattice.Size, cube.Lattice.Size, 3], at => values[at]) }))),
             channelCurve: static (ctf, curve) => (curve.Inversion.IsSome, ctf) switch {
                 (false, _) when curve.HueAdjust && !Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,
                 (false, _) => Some((curve.Table.HalfDomain ? [] : Normalized(curve.Table.DomainMinimum, curve.Table.DomainMaximum)).Add(Curved(ClfNode.Lut1D.Key, curve))),
-                (true, true) => Some(Curved(ClfNode.InverseLut1D.Key, curve).Cons(curve.Table.HalfDomain || (curve.Table.DomainMinimum, curve.Table.DomainMaximum) == s_unitDomain
+                (true, true) => Some(Curved(ClfNode.InverseLut1D.Key, curve).Cons((curve.Table.DomainMinimum, curve.Table.DomainMaximum) == s_unitDomain
                     ? []
                     : Seq(Matrix(Matrix4x4.CreateScale(curve.Table.DomainMaximum - curve.Table.DomainMinimum) with { Translation = curve.Table.DomainMinimum })))),
                 _ => None,
             },
             affine: static (_, affine) => Some(Seq(Matrix(affine.Matrix))),
-            range: static (_, range) => !Bounded(range) ? None : Some(Seq(Node(
+            range: static (_, range) => s_clamps.Of(Style, range.Clamps).Filter(_ => Bounded(range)).Map(style => Seq(Node(
                 ClfNode.Range.Key,
-                new XAttribute(Style, s_clamps.Of(range.Clamps)),
+                style,
                 range.Minimum.ToSeq().Bind(static bound => Seq(new XElement(MinIn, Invariant(bound.In)), new XElement(MinOut, Invariant(bound.Out)))),
                 range.Maximum.ToSeq().Bind(static bound => Seq(new XElement(MaxIn, Invariant(bound.In)), new XElement(MaxOut, Invariant(bound.Out))))))),
-            log: static (_, log) => Some(Seq(Node(
+            log: static (_, log) => s_logs.Of(Style, (None, log.Curve.Camera.IsSome, log.Inverted)).Map(style => Seq(Node(
                 ClfNode.Log.Key,
-                new XAttribute(Style, s_logs.Of((None, log.Curve.Camera.IsSome, log.Inverted))),
+                style,
                 Parameters(LogParams, channel =>
                     Seq((LogBase, log.Curve.Base), (LogSideSlope, log.Curve.LogSideSlope[channel]), (LogSideOffset, log.Curve.LogSideOffset[channel]), (LinSideSlope, log.Curve.LinSideSlope[channel]), (LinSideOffset, log.Curve.LinSideOffset[channel]))
                     + log.Curve.Camera.ToSeq().Bind(camera => Seq((LinSideBreak, camera.LinSideBreak[channel]), (LinearSlope, camera.LinearSlope[channel]))))))),
@@ -365,9 +365,9 @@ public sealed partial class LutFormat {
             cdl: static (_, cdl) => Some(Seq(Node(ClfNode.Cdl.Key, new XAttribute(Style, cdl.Style.Key), CorrectionNodes(XNamespace.None, cdl)))),
             gamutCompression: static (ctf, compression) => (ctf, compression.Compression) switch {
                 (true, var held) when held.Power >= 1f && held.Power <= (float)Half.MaxValue && Vector3.AllWhereAllBitsSet(
-                    Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit, new Vector3((float)Half.MaxValue)) & Vector3.LessThanOrEqual(held.Threshold, new Vector3(0.9995f))) => Some(Seq(Node(
+                    Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit, new Vector3((float)Half.MaxValue)) & Vector3.LessThanOrEqual(held.Threshold, new Vector3(0.9995f))) => s_compressions.Of(Style, compression.Inverted).Map(style => Seq(Node(
                     ClfNode.FixedFunction.Key,
-                    new XAttribute(Style, s_compressions.Of(compression.Inverted)),
+                    style,
                     new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(Invariant)))))),
                 _ => None,
             },

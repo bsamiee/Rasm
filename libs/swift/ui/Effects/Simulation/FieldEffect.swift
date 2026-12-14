@@ -5,19 +5,66 @@ internal import Interface
 public import Rendering
 public import SwiftUI
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum ProceduralFunction: String, EffectFunction {
+    case themeBackdrop = "theme_backdrop"
+    case starfield = "warp_starfield_nebula"
+    case depthFog = "volumetric_depth_fog"
+    case noiseField = "multi_basis_noise_field"
+    case reactionPattern = "reaction_diffusion_pattern"
+    case plasma = "plasma_energy_field"
+    case lightning = "procedural_lightning_bolt"
+    case patternGrid = "aa_pattern_grid"
+    case shapeComposer = "sdf_shape_composer"
+    case alphaOutline = "jump_flood_outline"
+    case dustVeil = "fluid_dust_veil"
+    case bokehField = "bokeh_particle_field"
+
+    var usage: Shader.UsageType {
+        switch self {
+        case .alphaOutline: .layerEffect
+        case .themeBackdrop, .starfield, .depthFog, .noiseField, .reactionPattern, .plasma, .lightning, .patternGrid, .shapeComposer, .dustVeil, .bokehField: .colorEffect
+        }
+    }
+
+    var dithersColor: Bool {
+        switch self {
+        case .themeBackdrop, .starfield, .depthFog, .noiseField, .reactionPattern, .plasma: true
+        case .lightning, .patternGrid, .shapeComposer, .alphaOutline, .dustVeil, .bokehField: false
+        }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
-    public enum NoiseBasis: UInt32, Hashable, CaseIterable, Sendable {
-        case gradient = 0
-        case voronoi = 1
-        case wave = 2
+    public enum NoiseBasis: Hashable, CaseIterable, Sendable {
+        case gradient
+        case voronoi
+        case wave
+
+        fileprivate var record: FieldBasis {
+            switch self {
+            case .gradient: .gradient
+            case .voronoi: .voronoi
+            case .wave: .wave
+            }
+        }
     }
 
-    public enum GridPattern: UInt32, Hashable, CaseIterable, Sendable {
-        case grid = 0
-        case dots = 1
-        case checker = 2
+    public enum GridPattern: Hashable, CaseIterable, Sendable {
+        case grid
+        case dots
+        case checker
+
+        fileprivate var record: PatternKind {
+            switch self {
+            case .grid: .grid
+            case .dots: .dots
+            case .checker: .checker
+            }
+        }
     }
 
     case themeBackdrop(speed: CGFloat = 0.35, accentStrength: CGFloat = 0.45, seed: UInt32 = 1)
@@ -46,65 +93,54 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass { draw(context: context).inline }
+
+    private func draw(context: EffectContext) -> EffectDraw {
         switch self {
         case .themeBackdrop(let speed, let accentStrength, let seed):
-            let uniforms = EffectUniforms.make(
-                primary: context.theme.accent, secondary: context.theme.canvas, params0: SIMD4(Float(max(0, speed)), Float(min(max(accentStrength, 0), 1)), 0, 0), seed: seed, time: Float(context.time)
-            )
-            return .color(EffectShaderID.themeBackdrop.shader(uniforms))
+            let record = ThemeBackdropRecord(travel: Float(context.time * max(0, speed)), accent: Float(min(max(accentStrength, 0), 1)), seed: seed)
+            return EffectDraw(ProceduralFunction.themeBackdrop, record, colors: [context.theme.accent, context.theme.canvas])
         case .starfield(let speed, let density, let nebulaMix, let starColor, let nebulaColor, let seed):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(starColor, fallback: \.primaryInk), secondary: context.resolveColor(nebulaColor, fallback: \.accent),
-                params0: SIMD4(Float(speed), Float(min(max(density, 8), 128)), Float(min(max(nebulaMix, 0), 1)), 0), seed: seed, time: Float(context.time))
-            return .color(EffectShaderID.warpStarfieldNebula.shader(uniforms))
+            let record = StarfieldRecord(travel: Float(context.time * speed), density: Float(min(max(density, 8), 128)), nebula: Float(min(max(nebulaMix, 0), 1)), seed: seed)
+            return EffectDraw(ProceduralFunction.starfield, record, colors: [context.resolveColor(starColor, fallback: \.primaryInk), context.resolveColor(nebulaColor, fallback: \.accent)])
         case .depthFog(let density, let scale, let speed, let fogColor, let seed):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(fogColor, fallback: \.mutedInk), params0: SIMD4(Float(min(max(density, 0), 3)), Float(max(0.5, scale)), Float(speed), 0), seed: seed,
-                time: Float(context.time))
-            return .color(EffectShaderID.volumetricDepthFog.shader(uniforms))
+            let record = DepthFogRecord(density: Float(min(max(density, 0), 3)), scale: Float(max(0.5, scale)), travel: Float(context.time * speed), seed: seed)
+            return EffectDraw(ProceduralFunction.depthFog, record, colors: [context.resolveColor(fogColor, fallback: \.mutedInk)])
         case .noiseField(let basis, let scale, let speed, let opacity, let primaryColor, let secondaryColor, let seed):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(primaryColor, fallback: \.primaryInk), secondary: context.resolveColor(secondaryColor, fallback: \.canvas),
-                params0: SIMD4(Float(max(1, scale)), Float(speed), Float(min(max(opacity, 0), 1)), 0), mode: basis.rawValue, seed: seed, time: Float(context.time))
-            return .color(EffectShaderID.multiBasisNoiseField.shader(uniforms))
+            let record = NoiseFieldRecord(scale: Float(max(1, scale)), phase: Float(context.time * speed), opacity: Float(min(max(opacity, 0), 1)), basis: basis.record, seed: seed)
+            return EffectDraw(ProceduralFunction.noiseField, record, colors: [context.resolveColor(primaryColor, fallback: \.primaryInk), context.resolveColor(secondaryColor, fallback: \.canvas)])
         case .plasma(let frequency, let speed, let intensity, let primaryColor, let secondaryColor):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.selection),
-                params0: SIMD4(Float(max(1, frequency)), Float(speed), Float(min(max(intensity, 0), 1)), 0), time: Float(context.time))
-            return .color(EffectShaderID.plasmaEnergyField.shader(uniforms))
+            let record = PlasmaFieldRecord(frequency: Float(max(1, frequency)), phase: Float(context.time * speed), intensity: Float(min(max(intensity, 0), 1)))
+            return EffectDraw(ProceduralFunction.plasma, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.selection)])
         case .lightning(let start, let end, let jitter, let thickness, let coreColor, let glowColor, let seed):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(coreColor, fallback: \.primaryInk), secondary: context.resolveColor(glowColor, fallback: \.accent),
-                params0: SIMD4(Float(start.x), Float(start.y), Float(end.x), Float(end.y)), params1: SIMD4(Float(max(0, jitter)), Float(max(0.004, thickness)), 0, 0), seed: seed,
-                time: Float(context.time))
-            return .color(EffectShaderID.proceduralLightningBolt.shader(uniforms))
+            let record = LightningRecord(
+                start: SIMD2(Float(start.x), Float(start.y)), end: SIMD2(Float(end.x), Float(end.y)), jitter: Float(max(0, jitter)), thickness: Float(max(0.004, thickness)),
+                phase: Float(context.time * 6), seed: seed)
+            return EffectDraw(ProceduralFunction.lightning, record, colors: [context.resolveColor(coreColor, fallback: \.primaryInk), context.resolveColor(glowColor, fallback: \.accent)])
         case .patternGrid(let pattern, let spacing, let strokeWidth, let dotRadius, let color, let opacity):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(color, fallback: \.border, opacity: min(max(opacity, 0), 1)),
-                params0: SIMD4(Float(max(4, spacing)), Float(max(0.5, strokeWidth)), Float(max(0.5, dotRadius)), 0), mode: pattern.rawValue)
-            return .color(EffectShaderID.aaPatternGrid.shader(uniforms))
+            let record = PatternGridRecord(spacing: Float(max(4, spacing)), stroke: Float(max(0.5, strokeWidth)), radius: Float(max(0.5, dotRadius)), pattern: pattern.record)
+            return EffectDraw(ProceduralFunction.patternGrid, record, colors: [context.resolveColor(color, fallback: \.border, opacity: min(max(opacity, 0), 1))])
         case .sdfComposer(let cornerRadius, let morphSmoothness, let rimWidth, let secondaryCenter, let secondaryRadius, let primaryColor, let secondaryColor):
-            let sec = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: secondaryCenter.x, y: secondaryCenter.y)
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.selection),
-                params0: SIMD4(Float(max(0, cornerRadius)), Float(max(1, morphSmoothness)), Float(max(0.5, rimWidth)), 0), params1: SIMD4(Float(sec.x), Float(sec.y), Float(max(8, secondaryRadius)), 0)
-            )
-            return .color(EffectShaderID.sdfShapeComposer.shader(uniforms))
+            let center = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: secondaryCenter.x, y: secondaryCenter.y)
+            let record = ShapeComposerRecord(
+                center: SIMD2(Float(center.x), Float(center.y)), corner: Float(max(0, cornerRadius)), smoothing: Float(max(1, morphSmoothness)), rim: Float(max(0.5, rimWidth)),
+                radius: Float(max(8, secondaryRadius)))
+            return EffectDraw(ProceduralFunction.shapeComposer, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.selection)])
         case .jumpFloodOutline(let maxDistance, let strokeWidth, let color):
-            let clampedDistance = min(max(maxDistance, 1), 24)
-            let uniforms = EffectUniforms.make(primary: context.resolveColor(color, fallback: \.accent), params0: SIMD4(Float(clampedDistance), Float(min(max(strokeWidth, 0.5), 8)), 0, 0))
-            return .layer(EffectShaderID.jumpFloodOutline.shader(uniforms), maxSampleOffset: CGSize(width: clampedDistance, height: clampedDistance))
+            let reach = min(min(max(maxDistance, 1), 24), min(max(strokeWidth, 0.5), 8))
+            return EffectDraw(
+                ProceduralFunction.alphaOutline, AlphaOutlineRecord(reach: Float(reach)), colors: [context.resolveColor(color, fallback: \.accent)], reach: CGSize(width: reach, height: reach))
         case .reactionDiffusion(let scale, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, let primaryColor, let secondaryColor, let seed):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.canvas),
-                params0: SIMD4(Float(max(2, scale)), Float(min(max(feedRate, 0.01), 0.12)), Float(min(max(opacity, 0), 1)), Float(min(max(killRate, 0.03), 0.08))),
-                params1: SIMD4(Float(max(0, diffusionA)), Float(max(0, diffusionB)), 0, 0), seed: seed, time: Float(context.time))
-            return .color(EffectShaderID.reactionDiffusionPattern.shader(uniforms))
+            let record = ReactionPatternRecord(
+                scale: Float(max(2, scale)), feed: Float(min(max(feedRate, 0.01), 0.12)), kill: Float(min(max(killRate, 0.03), 0.08)), diffusionA: Float(max(0, diffusionA)),
+                diffusionB: Float(max(0, diffusionB)), drift: Float(context.time * 0.4), opacity: Float(min(max(opacity, 0), 1)), seed: seed)
+            return EffectDraw(ProceduralFunction.reactionPattern, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)])
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
         switch self {
         case .plasma(let frequency, let speed, let intensity, _, _):
             let uniforms = PlasmaUniforms(
@@ -117,7 +153,8 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             let uniforms = try reactionUniforms(budget: budget)
             let pass = EffectLibrary.pass("field_reaction_diffusion", textures: [destination, source], buffers: [.value(uniforms)])
             try EffectLibrary.encode([pass], into: &graph, label: "Effects.ReactionDiffusionSim")
-        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline: throw .init(.unmet(.effectCase))
+        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
+            try draw(context: context).encode(source: source, destination: destination, context: context, into: &graph)
         }
     }
 
@@ -128,7 +165,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         switch self {
         case .plasma:
             let output = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.PlasmaEnergyField")
-            try encode(source: output, destination: output, context: context, budget: budget, into: &graph)
+            try encode(source: output, destination: output, context: context, budget: budget, session: session, into: &graph)
             return output
         case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             let fieldScale = Float(max(1, scale))

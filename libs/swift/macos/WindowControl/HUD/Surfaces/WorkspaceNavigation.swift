@@ -3,7 +3,6 @@ internal import AppKit
 public import Color
 public import CoreGraphics
 internal import Desktop
-internal import Effects
 internal import Foundation
 internal import Interface
 internal import OverlayLayout
@@ -249,6 +248,8 @@ struct WorkspaceNavigationView: View {
     @Environment(\.theme) private var theme
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var hovered: UUID?
     @FocusState private var focusedColumn: UUID?
 
@@ -264,47 +265,21 @@ struct WorkspaceNavigationView: View {
         let highlighted = hovered.flatMap { id in peeks.contains { $0.id == id } ? id : nil } ?? focusedColumn
         let size = navigation.display.bounds.size
         let pixel = 1 / displayScale
-        let configuration = configuration
+        let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
+        let lifted = AdaptiveColor(SwiftUI.Color(tint.resolved(for: colorScheme, contrast: contrast)).exposureAdjust(log2(1 + Double(configuration.hdrBoost))))
+        let rim = configuration.rimColor.map(AdaptiveColor.init(uniform:)) ?? theme.colors[.border]
         let hitTargets = peeks.map { peek in (id: peek.id, frame: peek.segment(of: configuration.hitBand(along: peek.item.edge, of: size))) }
         ZStack(alignment: .topLeading) {
-            if !peeks.isEmpty {
-                HUDMetalCanvas(
-                    accent: accent,
-                    passes: { _, context, _ in
-                        let instances = peeks.map { peek -> WindowProxyInstanceInput in
-                            let lit = highlighted == peek.id
-                            let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: context.pixelLength)
-                            let edge: EdgeDirection =
-                                switch peek.item.edge {
-                                case .left: .left
-                                case .right: .right
-                                case .up: .top
-                                case .down: .bottom
-                                }
-                            let extent = min(band.width, band.height)
-                            return WindowProxyInstanceInput(
-                                bounds: band, targetBounds: band, progress: 0, cornerRadii: .uniform(extent / 2), edgePeekExtent: Float(extent), edge: edge,
-                                flags: lit ? [.hovered, .continuousCorners] : .continuousCorners)
-                        }
-                        return [
-                            .windowProxies(
-                                WindowProxyPassInput(
-                                    rimColor: configuration.rimColor?.linearDisplayP3SIMD4 ?? context.theme.border, shadowColor: .zero,
-                                    burnColor: configuration.indicatorColor?.linearDisplayP3SIMD4 ?? context.theme.accent, mode: .edgePeek, instances: instances, shadowFeather: 0,
-                                    rimWidth: context.theme.hairlineWidth, hdrBoost: configuration.hdrBoost))
-                        ]
-                    }
-                ).allowsHitTesting(false).accessibilityHidden(true)
-            }
             ForEach(zip(peeks, hitTargets).map { (peek: $0.0, hit: $0.1.frame) }, id: \.peek.id) { peek, hit in
                 let lit = highlighted == peek.id
                 let band = peek.marker(in: configuration.band(along: peek.item.edge, of: size, highlighted: lit), separator: pixel)
-                let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
                 Button {
                     send(.stripCentered(workspace: navigation.workspace, columnID: peek.id))
                 } label: {
                     Rectangle().fill(.clear).frame(width: hit.width, height: hit.height).overlay {
-                        Capsule().fill(lit ? tint : theme.colors[.highlight]).frame(width: band.width, height: band.height).position(x: band.midX - hit.minX, y: band.midY - hit.minY)
+                        Capsule().fill(lit ? lifted : theme.colors[.highlight]).allowedDynamicRange(lit ? .high : .standard).hairlineBorder(rim, in: Capsule(), widthMultiplier: lit ? 1 : 0).frame(
+                            width: band.width, height: band.height
+                        ).position(x: band.midX - hit.minX, y: band.midY - hit.minY)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).focused($focusedColumn, equals: peek.id).onMoveCommand { direction in
                     switch RovingFocus.nearest(from: peek.id, direction: direction, in: hitTargets) {

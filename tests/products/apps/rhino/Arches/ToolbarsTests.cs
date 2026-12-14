@@ -62,6 +62,6 @@ public sealed class ToolbarsTests(Fixtures fixtures) {
 
         Assert.InRange(start.DistanceTo(span.From), 0d, tolerance);
         Assert.InRange(end.DistanceTo(span.To), 0d, tolerance);
-        Assert.InRange(crown.DistanceTo(span.PointAt(0.5) + (drawing.YAxis * span.Length / 2d)), 0d, tolerance);
+        Assert.InRange(crown.DistanceTo(span.PointAt(0.5) + drawing.YAxis * span.Length / 2d), 0d, tolerance);
     }
 }

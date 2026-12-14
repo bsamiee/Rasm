@@ -27,8 +27,8 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         PixelExtent size = PixelExtent.Validated(2, 1).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
         float[] samples = [0.75f, 0.5f, 0.25f, 0.125f, 1f / 65536f, 0.875f, 0.0625f, 0f];
-        PixelFrame frame = new(new Point(1, 1), size, extent, block => samples.CopyTo(block));
-        ImageFile file = new ImageFile.Tiff(frame, OutputDepth.UInt16, Some(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Srgb)), Alpha: true);
+        PixelFrame frame = new(new Point(1, 1), size, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), block => samples.CopyTo(block));
+        ImageFile file = new ImageFile.Tiff(frame, OutputDepth.UInt16, Alpha: true);
         string path = Path.Combine(_folder.FullName, "crop.tif");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
@@ -61,30 +61,32 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         OutputDepth depth = OutputDepth.Items.First(item => item.Bits == bits);
         PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
         float[] samples = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(static i => new[] { i / 8f, 1f - (i / 8f), 0.5f, 1f })];
-        PixelFrame frame = new(Point.Empty, extent, extent, block => samples.CopyTo(block));
+        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight), block => samples.CopyTo(block));
         string path = Path.Combine(_folder.FullName, string.Create(CultureInfo.InvariantCulture, $"depth-{bits}.tif"));
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Tiff(frame, depth, None, Alpha: false).Write(s_metadata, stream).RunAsync(cancellation);
+            await new ImageFile.Tiff(frame, depth, Alpha: false).Write(s_metadata, stream).RunAsync(cancellation);
 
         ImageReport report = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
         Assert.Equal("tiff", report.Format);
         Assert.Equal(bits, report.BitsPerSample);
         Assert.Equal(expectedDtype, report.Dtype);
-        Assert.Equal(4, report.Width);
-        Assert.Equal(2, report.Height);
+        double scale = report.Dtype switch { "uint8" => byte.MaxValue, "uint16" => ushort.MaxValue, _ => 1d };
+        double step = 1d / ((1L << int.Min(bits, 16)) - 1);
+        Assert.Equal(samples.Length / 4 * 3, report.Pixels.Length);
+        Assert.All(samples.Where(static (_, at) => at % 4 is not 3).Zip(report.Pixels), pair => Assert.Equal(pair.First, pair.Second / scale, step));
     }
 
     [Fact]
     public async Task DngWritesLinearRawTagsAndRejectsOutOfRangeOptics() {
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, static block => ((float[])[0.25f, 0.5f, 0.75f, 1f, 0.1f, 0.2f, 0.3f, 1f, 0.4f, 0.5f, 0.6f, 1f, 0.7f, 0.8f, 0.9f, 1f]).CopyTo(block));
+        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())), static block => ((float[])[0.25f, 0.5f, 0.75f, 1f, 0.1f, 0.2f, 0.3f, 1f, 0.4f, 0.5f, 0.6f, 1f, 0.7f, 0.8f, 0.9f, 1f]).CopyTo(block));
         string path = Path.Combine(_folder.FullName, "raw.dng");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Dng(frame, Gamut.Acescg, "Rasm-Cam", Some(1.5f), Some(UnitsNet.Length.FromMillimeters(50d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(cancellation);
+            await new ImageFile.Dng(frame, "Rasm-Cam", Some(1.5f), Some(UnitsNet.Length.FromMillimeters(50d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(cancellation);
 
         using Tiff tiff = OpenTagged(path, [.. Seq(TiffTag.EXIF_FNUMBER, TiffTag.EXIF_FOCALLENGTH)
             .Map(static tag => new TiffFieldInfo(tag, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: false, passCount: false, tag.ToString()))]);
@@ -98,9 +100,9 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal(50f, Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(), 1e-5f);
 
         await using MemoryStream sink = new();
-        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", Some(float.PositiveInfinity), None, None).Write(s_metadata, sink), ImagingReason.Range);
-        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", None, Some(UnitsNet.Length.FromMillimeters(-1d)), None).Write(s_metadata, sink), ImagingReason.Range);
-        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", None, None, Some(-2f)).Write(s_metadata, sink), ImagingReason.Range);
+        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Cam", Some(float.PositiveInfinity), None, None).Write(s_metadata, sink), ImagingReason.Range);
+        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Cam", None, Some(UnitsNet.Length.FromMillimeters(-1d)), None).Write(s_metadata, sink), ImagingReason.Range);
+        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Cam", None, None, Some(-2f)).Write(s_metadata, sink), ImagingReason.Range);
     }
 
     // --- [READING]
@@ -123,7 +125,9 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         PixelFrame frame = await ImageFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(new Rectangle(0, 0, 1, 1), frame.Window);
-        Assert.Equal(expected, frame.Block.ToArray());
+        Vector4[] straight = new Vector4[1];
+        frame.CopyTo(straight, AlphaConvention.Straight);
+        Assert.Equal([new(expected)], straight);
     }
 
     [Theory]

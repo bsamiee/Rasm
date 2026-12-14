@@ -1,5 +1,6 @@
 module ShadingLayout {
     header "aperture.h"
+    header "color.h"
     header "distortion.h"
     header "fields.h"
     header "gradient_noise.h"

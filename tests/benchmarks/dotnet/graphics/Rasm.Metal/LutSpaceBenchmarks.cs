@@ -45,7 +45,7 @@ public class LutSpaceBenchmarks {
     public void Verify() => DigestValidator.Require("Metal.Bake.GradeChangesLattice", _first != Lattice(ProceduralFixtures.Required(_last)));
 
     private static Func<PixelPass, PixelPass> Graded(int grade)
-        => ColorTransform.Of([new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new(1.06f + (0.0005f * grade), 1f, 0.95f), new(0.01f), new(1.04f), 1.08f), new ColorTransform.PbrNeutral()]) switch {
+        => ColorTransform.Of([new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new(1.06f + 0.0005f * grade, 1f, 0.95f), new(0.01f), new(1.04f), 1.08f), new ColorTransform.PbrNeutral()]) switch {
             var transform => lattice => new PixelPass.Point(lattice, transform),
         };
 

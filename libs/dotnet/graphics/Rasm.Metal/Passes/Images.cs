@@ -13,14 +13,13 @@ namespace Rasm.Metal.Passes;
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
     private readonly Lock _gate = new();
-    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge, PixelExtent? Window, bool Configured), MPSUnaryImageKernel> _kernels = [];
+    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge, PixelExtent? Window), MPSUnaryImageKernel> _kernels = [];
 
-    internal Unit Encode<T>(CommandStream buffer, MPSImageEdgeMode edge, PixelExtent? window, Func<IMTLDevice, T> create, Action<T>? configured, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) where T : MPSUnaryImageKernel {
+    internal Unit Encode<T>(CommandStream buffer, MPSImageEdgeMode edge, PixelExtent? window, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) where T : MPSUnaryImageKernel {
         lock (_gate) {
-            (Type, MPSImageEdgeMode, PixelExtent?, bool) key = (typeof(T), edge, window, configured is not null);
-            T kernel = (T)(_kernels.GetValueOrDefault(key) ?? (_kernels[key] = create(device)));
+            (Type, MPSImageEdgeMode, PixelExtent?) key = (typeof(T), edge, window);
+            MPSUnaryImageKernel kernel = _kernels.GetValueOrDefault(key) ?? (_kernels[key] = create(device));
             kernel.EdgeMode = edge;
-            configured?.Invoke(kernel);
             return kernel.Encoded(buffer, source, destination, regions, taps);
         }
     }
@@ -104,14 +103,14 @@ internal static class Images {
         internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
             => scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
 
-        internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null, Action<T>? configured = null) where T : MPSUnaryImageKernel {
+        internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null) where T : MPSUnaryImageKernel {
             long taps = window is null ? 1L : (long)window.Width * window.Height;
             return Tiled(destination, taps).Map(regions =>
-                scope.Encoder.MpsKernels.Encode(scope.Buffer, edge, window, create, configured, source, destination, regions, taps));
+                scope.Encoder.MpsKernels.Encode(scope.Settled(), edge, window, create, source, destination, regions, taps));
         }
 
-        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps)
-            => Tiled(destination, taps).Map(regions => kernel.Encoded(scope.Buffer, source, destination, regions, taps));
+        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)
+            => Tiled(destination, taps).Map(regions => kernel.Encoded(scope.Settled(), source, destination, regions, taps));
 
         // --- [COPIES]
 
@@ -120,7 +119,7 @@ internal static class Images {
         internal IO<Unit> Copy(MPSImage destination, Seq<(MPSImage Source, Rectangle Region, Point Place)> parts)
             => IO.lift(() => {
                 using NSAutoreleasePool pool = new();
-                using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
+                using IMTLCommandBuffer root = scope.Settled().RootCommandBuffer;
                 return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Copy))).Map(blit => {
                     using (blit) {
                         parts.Iter(part => blit.CopyFromTexture(

@@ -49,22 +49,6 @@ public struct SurfaceLumaSensor: Sendable {
         case exact
     }
 
-    public struct Pixels: Sendable {
-        public enum Alpha: UInt32, Sendable {
-            case premultiplied
-            case straight
-            case opaque
-        }
-
-        public let space: PixelColorSpace
-        public let alpha: Alpha
-
-        public init(space: PixelColorSpace = .extendedLinearSRGB, alpha: Alpha = .premultiplied) {
-            self.space = space
-            self.alpha = alpha
-        }
-    }
-
     // --- [STATE]
 
     public let maxAnalysisDimension: Int
@@ -93,14 +77,16 @@ public struct SurfaceLumaSensor: Sendable {
     }
 
     @concurrent public func polarity(
-        of texture: any MTLTexture, pixels: Pixels = .init(), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()
+        of texture: any MTLTexture, pixels: ImageTransition.Pixels = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()
     ) async throws(RenderingError) -> ColorScheme? { try await measureLuminance(of: texture, pixels: pixels, sampling: sampling).map(hysteresis.resolved(for:)) }
 
     @concurrent public func polarity(of image: CGImage, sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()) async throws(RenderingError) -> ColorScheme? {
         try await measureLuminance(of: image, sampling: sampling).map(hysteresis.resolved(for:))
     }
 
-    @concurrent public func measureLuminance(of texture: any MTLTexture, pixels: Pixels = .init(), sampling: Sampling = .bounded) async throws(RenderingError) -> Double? {
+    @concurrent public func measureLuminance(
+        of texture: any MTLTexture, pixels: ImageTransition.Pixels = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded
+    ) async throws(RenderingError) -> Double? {
         switch texture.textureType {
         case _ where texture.device !== renderer.device: throw .init(.unmet(.sameDevice))
         case .type2D where !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)): try await reduce(texture, pixels: pixels, sampling: sampling)
@@ -132,13 +118,13 @@ public struct SurfaceLumaSensor: Sendable {
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         withExtendedLifetime(context) { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels, bytesPerRow: context.bytesPerRow) }
-        return try await reduce(texture, pixels: .init(), sampling: .exact)
+        return try await reduce(texture, pixels: .init(space: .extendedLinearSRGB), sampling: .exact)
     }
 
-    private func reduce(_ texture: any MTLTexture, pixels: Pixels, sampling: Sampling) async throws(RenderingError) -> Double? {
+    private func reduce(_ texture: any MTLTexture, pixels: ImageTransition.Pixels, sampling: Sampling) async throws(RenderingError) -> Double? {
         let extent = (width: texture.width, height: texture.height)
         let grid = sampling == .bounded ? Self.analysisDimensions(width: extent.width, height: extent.height, limit: maxAnalysisDimension) ?? extent : extent
-        let controls = SIMD4(UInt32(grid.width), UInt32(grid.height), UInt32(pixels.space.textureEncoding(texture.pixelFormat)), pixels.alpha.rawValue)
+        let record = LumaSamplingRecord(grid: SIMD2(UInt32(grid.width), UInt32(grid.height)), pixels: pixels.stored(in: texture.pixelFormat))
         let result: any MTLBuffer =
             switch renderer.device.makeBuffer(length: MemoryLayout<LumaReduceResult>.stride, options: .storageModeShared) {
             case let buffer?: buffer
@@ -146,7 +132,7 @@ public struct SurfaceLumaSensor: Sendable {
             }
         unsafe result.contents().storeBytes(of: LumaReduceResult(), as: LumaReduceResult.self)
         let pass = EffectLibrary.pass(
-            "surface_luma_reduce", textures: [texture], buffers: [.buffer(result), .value(controls)],
+            "surface_luma_reduce", textures: [texture], buffers: [.buffer(result), .value(record)],
             grid: .threads(MTLSize(width: grid.width, height: grid.height, depth: 1), threadsPerThreadgroup: MTLSize(width: threadgroupExtent, height: threadgroupExtent, depth: 1)))
         _ = try await renderer.run([pass], bundle: EffectLibrary.bundle)
         let reduced = unsafe UnsafeRawPointer(result.contents()).load(as: LumaReduceResult.self)

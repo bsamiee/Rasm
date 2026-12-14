@@ -1,14 +1,22 @@
-@unsafe @preconcurrency public import Metal
-public import Rendering
+public import CoreGraphics
+internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct FlutedGlassEffect: InlineSurfaceEffect, ComputeEffect {
+public struct FlutedGlassEffect: DrawnEffect {
     public enum Profile: UInt8, Equatable, Sendable {
         case rounded
         case reeded
         case block
+
+        fileprivate var code: RibProfile {
+            switch self {
+            case .rounded: .round
+            case .reeded: .parabolic
+            case .block: .flat
+            }
+        }
     }
 
     public var profile: Profile
@@ -38,20 +46,11 @@ public struct FlutedGlassEffect: InlineSurfaceEffect, ComputeEffect {
 
     public var degradesOnReduceTransparency: Bool { true }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        let record = FlutedGlassRecord(
+            profile: profile.code, pitch: Float(max(pitch, 0.25)), depth: Float(max(depth, 0)), diffusion: Float(max(blur, 0)), bearing: Float(angle.radians), rim: min(max(highlight, 0), 1),
+            index: max(refractiveIndex, 1.001), legibility: min(max(preservesText, 0), 1), opacity: min(max(strength, 0), 1))
         let reach = max(depth, 0) + max(blur, 0) + context.pixelLength
-        return .layer(parameters.shader("fluted_glass_finish"), maxSampleOffset: CGSize(width: reach, height: reach))
-    }
-
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        try RenderingError.require((source.width, source.height) == (destination.width, destination.height), .matchingExtent)
-        try parameters.encode("finish_fluted_glass", output: destination, into: &graph, inputs: [source])
-    }
-
-    private var parameters: VisualShaderParameters {
-        VisualShaderParameters([
-            SIMD4(Float(profile.rawValue), Float(max(pitch, 0.25)), Float(max(depth, 0)), Float(max(blur, 0))),
-            SIMD4(Float(angle.radians), min(max(highlight, 0), 1), max(refractiveIndex, 1.001), min(max(preservesText, 0), 1)), SIMD4(min(max(strength, 0), 1), 0, 0, 0)
-        ])
+        return EffectDraw(GlassFunction.fluted, record, reach: CGSize(width: reach, height: reach))
     }
 }

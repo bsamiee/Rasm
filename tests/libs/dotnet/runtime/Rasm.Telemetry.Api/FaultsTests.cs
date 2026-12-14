@@ -84,19 +84,17 @@ public sealed class FaultsTests {
                 _ => new SampleValue(raw),
             };
 
-        Assert.Null(Fault.Validate(value: null, Read, SampleReason.Unreadable, out SampleValue? absent));
-        Assert.Null(absent);
+        Assert.Equal((null, null), Fault.Validate(value: null, Read, SampleReason.Unreadable));
 
-        Assert.Null(Fault.Validate("ok", Read, SampleReason.Unreadable, out SampleValue? parsed));
-        Assert.Equal(new SampleValue("ok"), parsed);
+        Assert.Equal((null, new SampleValue("ok")), Fault.Validate("ok", Read, SampleReason.Unreadable));
 
-        Fault<SampleReason>? single = Fault.Validate("bad-fault", Read, SampleReason.Unreadable, out SampleValue? rejected);
+        (Fault<SampleReason>? single, SampleValue? rejected) = Fault.Validate("bad-fault", Read, SampleReason.Unreadable);
         Assert.Null(rejected);
         Assert.NotNull(single);
         Assert.Equal(Some(SampleReason.Invalid), single.Reason);
         Assert.Equal("bad-fault", single.Subject);
 
-        Fault<SampleReason>? wrapped = Fault.Validate("bad-plain", Read, SampleReason.Unreadable, out SampleValue? failed);
+        (Fault<SampleReason>? wrapped, SampleValue? failed) = Fault.Validate("bad-plain", Read, SampleReason.Unreadable);
         Assert.Null(failed);
         Assert.NotNull(wrapped);
         Assert.Equal(Some(SampleReason.Unreadable), wrapped.Reason);

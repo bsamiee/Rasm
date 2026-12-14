@@ -1,0 +1,257 @@
+#pragma once
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <simd/vector_types.h>
+#include <stdint.h>
+#endif
+
+#include "coverage.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum shader_material_channels : uint32_t {
+    shader_material_channels_lit,
+    shader_material_channels_properties,
+    shader_material_channels_normal,
+    shader_material_channels_base,
+} shader_material_channels;
+
+enum { shader_weave_words = 8 };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+// --- [SURFACE]
+
+typedef struct shader_finish_light {
+    simd_float4 direction;
+    simd_float4 color;
+    float angular_radius;
+} shader_finish_light;
+
+typedef struct shader_finish_film {
+    float thickness;
+    float refractive_index;
+    float substrate_index;
+    float strength;
+} shader_finish_film;
+
+typedef struct shader_surface_finish {
+    shader_coverage coverage;
+    shader_finish_film film;
+    simd_float4 origin;
+    float scale;
+    float opacity;
+    float roughness;
+    float metalness;
+    float anisotropy;
+    float clear_coat;
+    float coat_roughness;
+    float sheen;
+    float environment;
+    uint32_t lights;
+    uint32_t seed;
+    float time;
+} shader_surface_finish;
+
+// --- [PATTERNS]
+
+typedef struct shader_paper_fold {
+    simd_float2 center;
+    float angle;
+    float relief;
+} shader_paper_fold;
+
+typedef struct shader_paper {
+    shader_surface_finish finish;
+    simd_float4 tint;
+    float scale;
+    float tooth;
+    float fiber;
+    float laid;
+    uint32_t folds;
+} shader_paper;
+
+typedef struct shader_timber {
+    shader_surface_finish finish;
+    simd_float4 earlywood;
+    simd_float4 latewood;
+    simd_float4 patina;
+    simd_float2 board;
+    float joint;
+    float cut_angle;
+    float ring_spacing;
+    float latewood_fraction;
+    float fiber_distortion;
+    float pore_depth;
+    float ray_visibility;
+    float contrast;
+    float age;
+} shader_timber;
+
+typedef struct shader_stone {
+    shader_surface_finish finish;
+    simd_float4 ground;
+    simd_float4 cloud;
+    simd_float4 vein;
+    simd_float2 slab;
+    float vein_scale;
+    float sharpness;
+    uint32_t bookmatched;
+} shader_stone;
+
+typedef struct shader_concrete {
+    shader_surface_finish finish;
+    simd_float4 base;
+    simd_float4 stain;
+    simd_float4 recess;
+    simd_float2 panel;
+    simd_float2 ties;
+    float tie_radius;
+    float board_width;
+    float board_relief;
+    float joint_width;
+    float pore_pitch;
+    float pore_density;
+    float stain_angle;
+    float stain_strength;
+} shader_concrete;
+
+typedef struct shader_masonry_course {
+    float offset;
+    float brick_width;
+} shader_masonry_course;
+
+typedef struct shader_masonry {
+    shader_surface_finish finish;
+    simd_float4 light;
+    simd_float4 dark;
+    simd_float4 mortar;
+    simd_float2 module;
+    simd_float2 origin;
+    float stagger;
+    float mortar_width;
+    float depth;
+    uint32_t courses;
+} shader_masonry;
+
+typedef struct shader_fabric {
+    shader_surface_finish finish;
+    simd_float4 warp;
+    simd_float4 weft;
+    simd_float2 threads;
+    float twist;
+    float thread_height;
+    float warp_share;
+    uint32_t columns;
+    uint32_t rows;
+    uint32_t warp_on_top[shader_weave_words];
+} shader_fabric;
+
+typedef struct shader_liquid_metal {
+    shader_surface_finish finish;
+    simd_float4 tint;
+    simd_float2 center;
+    simd_float2 half_extent;
+    float speed;
+    float flow_scale;
+    float displacement;
+    float radius;
+    uint32_t masked;
+} shader_liquid_metal;
+
+typedef struct shader_metal_flake {
+    shader_surface_finish finish;
+    simd_float4 binder;
+    simd_float4 light;
+    simd_float4 dark;
+    float pitch;
+    float density;
+    float flake_radius;
+    float flake_roughness;
+} shader_metal_flake;
+
+typedef struct shader_ceramic {
+    shader_surface_finish finish;
+    simd_float4 glaze;
+    simd_float4 absorption;
+    simd_float4 mortar;
+    simd_float2 tile;
+    float joint;
+    float depth;
+    float crackle_scale;
+    float crackle_width;
+    float pooling;
+    float crackle;
+} shader_ceramic;
+
+typedef struct shader_terrazzo {
+    shader_surface_finish finish;
+    simd_float4 binder;
+    float smallest_chip;
+    float largest_chip;
+    float density;
+    float chip_relief;
+    uint32_t chips;
+} shader_terrazzo;
+
+typedef struct shader_machined {
+    shader_surface_finish finish;
+    simd_float4 tint;
+    simd_float2 center;
+    float angle;
+    float groove_spacing;
+    float groove_depth;
+} shader_machined;
+
+typedef struct shader_lit {
+    shader_surface_finish finish;
+    simd_float4 base;
+    float relief;
+    uint32_t sourced;
+} shader_lit;
+
+typedef struct shader_thin_film {
+    shader_surface_finish finish;
+    simd_float4 base;
+    float cosine;
+    float variation;
+    uint32_t sourced;
+} shader_thin_film;
+
+// --- [MAPS]
+
+typedef struct shader_relief_map {
+    shader_surface_finish finish;
+    float height;
+    uint32_t normals;
+    rasm_metal_display_encoding source;
+    rasm_metal_display_encoding destination;
+} shader_relief_map;
+
+typedef struct shader_film_map {
+    shader_finish_film film;
+    rasm_metal_display_encoding source;
+    rasm_metal_display_encoding destination;
+} shader_film_map;
+
+typedef struct shader_world_texture {
+    float tile;
+    float sharpness;
+    float rotation;
+    float variation;
+} shader_world_texture;
+
+static_assert(sizeof(shader_material_channels) == 4U);
+static_assert(sizeof(shader_finish_light) == 48U && alignof(shader_finish_light) == 16U);
+static_assert(sizeof(shader_finish_film) == 16U && alignof(shader_finish_film) == 4U);
+static_assert(sizeof(shader_surface_finish) == 112U && alignof(shader_surface_finish) == 16U);
+static_assert(sizeof(shader_paper_fold) == 16U && alignof(shader_paper_fold) == 8U);
+static_assert(sizeof(shader_masonry_course) == 8U && alignof(shader_masonry_course) == 4U);
+static_assert(sizeof(shader_paper) == 160U && sizeof(shader_timber) == 208U && sizeof(shader_stone) == 192U && sizeof(shader_concrete) == 208U);
+static_assert(sizeof(shader_masonry) == 192U && sizeof(shader_fabric) == 208U && sizeof(shader_liquid_metal) == 176U && sizeof(shader_metal_flake) == 176U);
+static_assert(sizeof(shader_ceramic) == 192U && sizeof(shader_terrazzo) == 160U && sizeof(shader_machined) == 160U);
+static_assert(sizeof(shader_lit) == 144U && sizeof(shader_thin_film) == 144U && sizeof(shader_relief_map) == 128U);
+static_assert(sizeof(shader_film_map) == 24U && alignof(shader_film_map) == 4U);
+static_assert(sizeof(shader_world_texture) == 16U && alignof(shader_world_texture) == 4U);

@@ -61,7 +61,7 @@ using rasm::rhino::scene::Scale;
 using rasm::rhino::scene::Source;
 using rasm::rhino::scene::state_of;
 using rasm::rhino::scene::style_look_of;
-using rasm::rhino::scene::tick_label_of;
+using rasm::rhino::scene::tick_writer_of;
 using rasm::rhino::scene::track;
 using rasm::rhino::scene::Verdict;
 using rasm::rhino::scene::view_of;
@@ -240,8 +240,8 @@ TEST_CASE("Placed coordinates are relative to the reading part while state and p
     Evaluation evaluation{};
     evaluation.stack.resize(1U);
     evaluation.placements.resize(2U);
-    evaluation.placements[0].inverse = ON_Xform::TranslationTransformation(-2.0, 4.0, -3.0);
-    evaluation.placements[1].origin = ON_3dPoint{5.0, 10.0, -4.0};
+    evaluation.placements[0].frame.inverse = ON_Xform::TranslationTransformation(-2.0, 4.0, -3.0);
+    evaluation.placements[1].frame.origin = ON_3dPoint{5.0, 10.0, -4.0};
     evaluation.placements[1].state = rasm_rhino_style_state_selected;
     evaluation.point_size = 6.5;
     CAPTURE(operation, component, axis);
@@ -259,8 +259,8 @@ TEST_CASE("Screen parts convert model anchors through the screen and cell coordi
     Evaluation evaluation{};
     evaluation.stack.resize(1U);
     evaluation.placements.resize(2U);
-    evaluation.placements[0].inverse = ON_Xform::TranslationTransformation(-3.0, 1.0, 0.0);
-    evaluation.placements[1].origin = ON_3dPoint{3.0, 4.0, 5.0};
+    evaluation.placements[0].frame.inverse = ON_Xform::TranslationTransformation(-3.0, 1.0, 0.0);
+    evaluation.placements[1].frame.origin = ON_3dPoint{3.0, 4.0, 5.0};
     evaluation.screen = ON_Xform::DiagonalTransformation(2.0, 3.0, 1.0);
     evaluation.cell_inverses = {ON_Xform::TranslationTransformation(-1.0, -2.0, 0.0)};
     CAPTURE(axis);
@@ -280,9 +280,9 @@ TEST_CASE("Relative placement programs are not shared between parts with differe
     auto list = make_list(std::move(*prepared));
     Evaluation& evaluation = evaluation_for(list, 0U);
     evaluation.revision = 1U;
-    evaluation.placements[0].inverse = ON_Xform::TranslationTransformation(-2.0, 0.0, 0.0);
-    evaluation.placements[1].inverse = ON_Xform::TranslationTransformation(-7.0, 0.0, 0.0);
-    evaluation.placements[2].origin = ON_3dPoint{10.0, 0.0, 0.0};
+    evaluation.placements[0].frame.inverse = ON_Xform::TranslationTransformation(-2.0, 0.0, 0.0);
+    evaluation.placements[1].frame.inverse = ON_Xform::TranslationTransformation(-7.0, 0.0, 0.0);
+    evaluation.placements[2].frame.origin = ON_3dPoint{10.0, 0.0, 0.0};
     REQUIRE_THAT(evaluate(Reader{list, evaluation, 0U}, program), WithinAbs(8.0, 0.0));
     REQUIRE_THAT(evaluate(Reader{list, evaluation, 1U}, program), WithinAbs(3.0, 0.0));
 }
@@ -624,7 +624,7 @@ TEST_CASE("Regular graduations derive decimal precision from their physical step
     };
     rows.strings = {{key_of({}), ON_wString{}}};
     CAPTURE(step, value);
-    REQUIRE(text(tick_label_of(rows, {step, {}, 0U, 0U}, value, 0.0, std::nullopt)) == expected);
+    REQUIRE(text(tick_writer_of(rows, {step, {}, 0U, 0U}, std::nullopt)({.value = value, .index = 0.0})) == expected);
 }
 
 TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduations", "[unit][format]") {
@@ -656,7 +656,7 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
     ON_wString expected;
     REQUIRE(ON_TextContent::FormatAngleMeasurement(value * pi / 180.0, &dimstyle, nullptr, expected));
     CAPTURE(units, value, resolution);
-    REQUIRE(text(tick_label_of(rows, {units * pi / 180.0, {}, 0U, 0U}, value * pi / 180.0, 0.0, std::nullopt)) == text(expected));
+    REQUIRE(text(tick_writer_of(rows, {units * pi / 180.0, {}, 0U, 0U}, std::nullopt)({.value = value * pi / 180.0, .index = 0.0})) == text(expected));
 }
 
 TEST_CASE("Fractional-inch graduations select binary rather than decimal precision", "[unit][format]") {
@@ -708,7 +708,7 @@ TEST_CASE("Regular item graduations wrap negative and positive indices; explicit
     rows.texts = {red, green, blue};
     rows.strings = {{key_of({}), ON_wString{}}, {key_of(red), ON_wString{L"red"}}, {key_of(green), ON_wString{L"green"}}, {key_of(blue), ON_wString{L"blue"}}, {key_of(unset), ON_wString{L"unset"}}};
     CAPTURE(index, marks.count);
-    REQUIRE(text(tick_label_of(rows, {1.0, marks, 0U, 0U}, 912.0, index, std::nullopt)) == expected);
+    REQUIRE(text(tick_writer_of(rows, {1.0, marks, 0U, 0U}, std::nullopt)({.value = 912.0, .index = index})) == expected);
 }
 
 TEST_CASE("Item formats round-trip labels case-insensitively rather than interpreting them as numeric indices", "[host][format]") {

@@ -184,7 +184,9 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass { draw(context: context).inline }
+
+    private func draw(context: EffectContext) -> EffectDraw {
         switch self {
         case .simulation(let preset, let particleCount, let gravity, _, let colorMode, let seed, let dynamics):
             let variant = dynamics ?? preset.dynamics
@@ -192,37 +194,40 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             let selectedGravity = gravity ?? preset.parameters.gravity
             let count = Double(particleCount ?? preset.parameters.count)
             let speed = Double(hypot(selectedGravity.x, selectedGravity.y)) / 250 + Double(variant.vortex) / 4
-            return EffectShaderID.bokehParticleField.pass(
-                SIMD4(simd_clamp(count / 32, 3, 18), Double(preset.size / 18), speed, 0), primary: palette.first ?? .zero, secondary: palette.last ?? .zero, seed: seed, time: context.time)
+            let record = BokehFieldRecord(density: Float(simd_clamp(count / 32, 3, 18)), radius: Float(preset.size / 18), travel: Float(context.time * speed), seed: seed)
+            return EffectDraw(ProceduralFunction.bokehField, record, colors: [palette.first ?? .zero, palette.last ?? .zero])
         case .fluidDust(let scale, let speed, let intensity, let tint, let seed):
-            return EffectShaderID.fluidDustVeil.pass(
-                SIMD4(max(2, scale), speed, simd_clamp(intensity, 0, 1), 0), primary: context.resolveColor(tint, fallback: \.primaryInk), seed: seed, time: context.time)
+            let record = DustVeilRecord(scale: Float(max(2, scale)), drift: Float(context.time * speed), intensity: Float(simd_clamp(intensity, 0, 1)), seed: seed)
+            return EffectDraw(ProceduralFunction.dustVeil, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)])
         case .bokehParticles(let densityScale, let orbRadius, let speed, let primaryColor, let secondaryColor, let seed):
-            return EffectShaderID.bokehParticleField.pass(
-                SIMD4(simd_clamp(densityScale, 3, 18), simd_clamp(orbRadius, 0.08, 0.45), speed, 0), primary: context.resolveColor(primaryColor, fallback: \.accent),
-                secondary: context.resolveColor(secondaryColor, fallback: \.selection), seed: seed, time: context.time)
+            let record = BokehFieldRecord(density: Float(simd_clamp(densityScale, 3, 18)), radius: Float(simd_clamp(orbRadius, 0.08, 0.45)), travel: Float(context.time * speed), seed: seed)
+            return EffectDraw(ProceduralFunction.bokehField, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.selection)])
         }
     }
 
     // --- [SIMULATION]
 
-    public func encode(source _: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        try encode(session: nil, destination: destination, context: context, budget: budget, into: &graph)
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        switch self {
+        case .simulation: try encode(session: session, destination: destination, context: context, budget: budget, into: &graph)
+        case .fluidDust, .bokehParticles: try draw(context: context).encode(source: source, destination: destination, context: context, into: &graph)
+        }
     }
 
-    public func encode(session: ComputeEffectSession?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(session: ComputeEffectSession, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         let (preset, count, gravity, damping, colorMode, seed, dynamics) =
             switch self {
             case .simulation(let preset, let count, let gravity, let damping, let colorMode, let seed, let dynamics): (preset, count, gravity, damping, colorMode, seed, dynamics)
             case .fluidDust, .bokehParticles: throw RenderingError(.unmet(.effectCase))
             }
         let device = destination.device
-        let pool = session ?? ComputeEffectSession(device: device)
         let presetParameters = preset.parameters
         let countValue = max(1, Int(count ?? presetParameters.count))
         let byteLength = countValue * MemoryLayout<ParticleState>.stride
         try RenderingError.require(byteLength <= device.maxBufferLength, .capacity(countValue, limit: device.maxBufferLength / MemoryLayout<ParticleState>.stride))
-        try RenderingError.require(destination.device === graph.commandQueue.device && pool.device === device, .sameDevice)
+        try RenderingError.require(destination.device === graph.commandQueue.device && session.device === device, .sameDevice)
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
         let behavior = dynamics ?? preset.dynamics
         let renderPipeline = try EffectLibrary.additivePipeline(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, pixelFormat: destination.pixelFormat, device: device)
@@ -232,13 +237,13 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         try RenderingError.require(UInt32(exactly: stops.count) != nil, .capacity(stops.count, limit: Int(UInt32.max)))
         let offsets = palette.map(\.count).reductions(0, +)
         let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
-        let state = try pool.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset.size, seed), in: graph) { () throws(RenderingError) in
-            let current = try pool.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleState")
+        let state = try session.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset.size, seed), in: graph) { () throws(RenderingError) in
+            let current = try session.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleState")
             let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, color: .zero, life: 0, size: preset.size, active: 0, seed: seed &+ UInt32(index)) }
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
             _ = unsafe UnsafeMutableBufferPointer(start: particles, count: countValue).initialize(from: initial)
-            let previous = try pool.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticlePrevious")
-            let liveIndices = try pool.makeBuffer(length: countValue * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Effects.ParticleLiveIndices")
+            let previous = try session.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticlePrevious")
+            let liveIndices = try session.makeBuffer(length: countValue * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Effects.ParticleLiveIndices")
             return (current: current, previous: previous, liveIndices: liveIndices)
         }
         let selected = gravity ?? presetParameters.gravity
@@ -254,7 +259,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let particles = Pass.Grid.threads(MTLSize(width: countValue, height: 1, depth: 1))
         try graph.encode(Pass.copy(from: state.current, to: state.previous, size: byteLength), label: "Effects.ParticlePrevious")
         let company =
-            try behavior.flocks.map { flock throws(RenderingError) in try Self.neighbors(of: state.previous, count: countValue, extent: extent, flock: flock, session: pool, into: &graph) } ?? []
+            try behavior.flocks.map { flock throws(RenderingError) in try Self.neighbors(of: state.previous, count: countValue, extent: extent, flock: flock, session: session, into: &graph) } ?? []
         let curlScale = max(behavior.curlScale ?? extent.min() / 2, 1)
         let step = EffectLibrary.pass(
             Self.stepFunction,
@@ -269,7 +274,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         ])
         let intermediate =
             try destination.usage.contains(.renderTarget)
-            ? nil : pool.makeTexture(width: destination.width, height: destination.height, pixelFormat: destination.pixelFormat, label: "Effects.ParticleRender", usage: .renderTarget)
+            ? nil : session.makeTexture(width: destination.width, height: destination.height, pixelFormat: destination.pixelFormat, label: "Effects.ParticleRender", usage: .renderTarget)
         let descriptor = MTL4RenderPassDescriptor()
         descriptor.colorAttachments[0].texture = intermediate ?? destination
         descriptor.colorAttachments[0].loadAction = .clear

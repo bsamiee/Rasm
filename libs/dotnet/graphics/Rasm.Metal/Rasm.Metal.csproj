@@ -64,6 +64,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
     </ItemGroup>

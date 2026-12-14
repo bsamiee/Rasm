@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -8,6 +9,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Analyzers.Code;
 
@@ -513,6 +515,60 @@ public sealed class NullForgivingRule() : RuleSource(Descriptors.s_nullForgiving
                 _ => false,
             })
                 ? [Diagnostic.Create(Descriptors.s_nullForgiving, forgiven.GetLocation(), forgiven)]
+                : [])];
+    }
+}
+
+public sealed class StaleInitializerRule() : RuleSource(Descriptors.s_staleInitializer) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) => [new Rule.Census<Diagnostic?>(
+        [OperationKind.With, OperationKind.PropertyInitializer, OperationKind.FieldInitializer],
+        static (operation, _) => operation switch {
+            IWithOperation { Initializer.Initializers: var changes } =>
+                changes.OfType<ISimpleAssignmentOperation>().Select(static change => change.Target).OfType<IPropertyReferenceOperation>().Select(static changed => ((ISymbol)changed.Property.OriginalDefinition, (Diagnostic?)null)),
+            IPropertyInitializerOperation { InitializedProperties: [{ SetMethod: null } derived] } initializer => Stale(derived, initializer),
+            IFieldInitializerOperation { InitializedFields: [var derived] } initializer => Stale(derived, initializer),
+            _ => [],
+        },
+        static _ => [],
+        static (ledger, _) =>
+            from copied in ledger.Seen
+            where Exposed(copied.Key) || copied.Value.Contains(null)
+            from derived in copied.Value.OfType<Diagnostic>()
+            group derived by derived.Location into member
+            select member.OrderBy(static derived => derived.GetMessage(CultureInfo.InvariantCulture), StringComparer.Ordinal).First())];
+
+    private static IEnumerable<(ISymbol Key, Diagnostic? Seen)> Stale(ISymbol derived, ISymbolInitializerOperation initializer)
+        => derived is { IsStatic: false, ContainingType: { IsRecord: true } owner } && initializer.Syntax is EqualsValueClauseSyntax { Value: var value } clause
+            ? from input in initializer.Value.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+                  .Where(static read => read.Parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor }).Select(static read => read.Parameter.Name).Distinct(StringComparer.Ordinal)
+              where !string.Equals(input, derived.Name, StringComparison.Ordinal)
+              from state in owner.GetMembers(input).OfType<IPropertySymbol>()
+              where state.SetMethod is not null
+              select ((ISymbol)state.OriginalDefinition, (Diagnostic?)Edit.Report(
+                  Descriptors.s_staleInitializer, derived.Locations[0],
+                  clause.Parent is PropertyDeclarationSyntax { AccessorList: { } accessors } && derived is IPropertySymbol { Type: { IsValueType: true } or { SpecialType: SpecialType.System_String } }
+                      ? [(Location.Create(clause.SyntaxTree, TextSpan.FromBounds(accessors.SpanStart, value.SpanStart)), $"=> ")]
+                      : [],
+                  derived.Name, input))
+            : [];
+}
+
+public sealed class BypassedFactoryRule() : RuleSource(Descriptors.s_bypassedFactory) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        LanguageExtTypes package = LanguageExtTypes.For(compilation);
+        ImmutableArray<INamedTypeSymbol> outcomes = [.. new[] { package.Fin, package.Validation, package.Either, package.Option }.OfType<INamedTypeSymbol>()];
+        static bool Throws(IMethodSymbol constructor, CancellationToken token)
+            => constructor.DeclaringSyntaxReferences.Any(declared => declared.GetSyntax(token).DescendantNodes().Any(static node => node is ThrowStatementSyntax or ThrowExpressionSyntax));
+        return outcomes.IsEmpty ? [] : [new Rule.Operations<IObjectCreationOperation>([OperationKind.ObjectCreation], (made, analysis) =>
+            made is { Constructor: { } constructor, Arguments: { IsEmpty: false } arguments }
+            && analysis.ContainingSymbol is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.Ordinary, ReturnType: INamedTypeSymbol { TypeArguments: [.., var produced] } outcome } factory
+            && Same(factory.ContainingType, constructor.ContainingType) && Among(outcome, outcomes) && Same(produced, constructor.ContainingType)
+            && constructor.DeclaredAccessibility >= factory.DeclaredAccessibility && constructor.DeclaredAccessibility is not Accessibility.Private
+            && arguments.Select(static argument => Variable(Stripped(argument.Value))).ToImmutableArray() is var passed
+            && factory.Parameters.Length == passed.Length && factory.Parameters.All(input => passed.Contains(input, SymbolEqualityComparer.Default))
+            && factory.Parameters.Any(input => References(made, input).Skip(1).Any())
+            && !Throws(constructor, analysis.CancellationToken)
+                ? [Diagnostic.Create(Descriptors.s_bypassedFactory, made.Syntax.GetLocation(), Label(factory), constructor.ContainingType.Name)]
                 : [])];
     }
 }

@@ -72,7 +72,7 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
     private static bool Retests(IOperation condition, IOperation opened)
         => Opened(condition) is ( { } held, _) && Same(held.Type, opened.Type) && SameValue(held, opened);
 
-    private static bool Projects(IOperation result, IOperation subject, ISymbol? bound = null)
+    internal static bool Projects(IOperation result, IOperation subject, ISymbol? bound = null)
         => Stripped(result) switch {
             IBlockOperation { Operations: [.., IReturnOperation last] } => Projects(last, subject, bound),
             IReturnOperation { ReturnedValue: { } value } => Projects(value, subject, bound),

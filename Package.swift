@@ -181,7 +181,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["EffectsLayout", "Encoding", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"], exclude: ["Metal"],
+            "Effects", "libs/swift/ui/Effects", ["Color", "EffectsLayout", "Encoding", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"], exclude: ["Metal"],
             swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
     ),
     (

@@ -42,6 +42,14 @@ Tags:
 - {Name: rasm_metal_wave_type_code, SwiftName: WaveKind, EnumKind: CFClosedEnum}
 - {Name: rasm_metal_wave_profile_code, SwiftName: WaveProfile, EnumKind: CFClosedEnum}
 - {Name: rasm_metal_octaves_parameters, SwiftName: NoiseOctaves}
+- {Name: rasm_metal_perlin_parameters, SwiftName: PerlinParameters}
+- {Name: rasm_metal_voronoi_parameters, SwiftName: VoronoiParameters}
+- {Name: rasm_metal_gabor_parameters, SwiftName: GaborParameters}
+- {Name: rasm_metal_magic_parameters, SwiftName: MagicParameters}
+- Name: rasm_metal_wave_noise_parameters
+  SwiftName: WaveNoiseParameters
+  Fields:
+  - {Name: detail_scale, SwiftName: detailScale}
 - Name: rasm_metal_noise_source_parameters
   SwiftName: NoiseSourceParameters
   Fields:
@@ -60,6 +68,7 @@ Tags:
   - {Name: has_seed, SwiftName: hasSeed}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
+- {Name: rasm_metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum}
 - {Name: Blending_mode_code, SwiftName: ShaderBlendMode, EnumKind: CFClosedEnum}
 - {Name: Pixel_alpha_composition_mode_code, SwiftName: AlphaCompositionMode, EnumKind: CFClosedEnum}
 
@@ -76,6 +85,10 @@ Enumerators:
 - {Name: rasm_metal_voronoi_feature_code_distance_to_edge, SwiftName: distanceToEdge}
 - {Name: rasm_metal_voronoi_feature_code_n_sphere_radius, SwiftName: nSphereRadius}
 - {Name: rasm_metal_spot_function_code_wavy_line, SwiftName: wavyLine}
+- {Name: rasm_metal_display_encoding_linear_srgb, SwiftName: linearSRGB}
+- {Name: rasm_metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3}
+- {Name: rasm_metal_display_encoding_display_p3, SwiftName: displayP3}
+- {Name: rasm_metal_display_encoding_srgb, SwiftName: srgb}
 - {Name: blending_mode_code_normal, SwiftName: normal}
 - {Name: blending_mode_code_multiply, SwiftName: multiply}
 - {Name: blending_mode_code_screen, SwiftName: screen}

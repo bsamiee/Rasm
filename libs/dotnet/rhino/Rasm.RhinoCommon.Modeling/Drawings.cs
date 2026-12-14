@@ -25,7 +25,7 @@ public static class Drawings {
     public static Seq<Plane> Clips(ClippingPlaneSurface surface) {
         Plane shown = surface.Plane;
         Plane cut = new(shown.Origin, shown.YAxis, shown.XAxis);
-        return surface.PlaneDepthEnabled ? Seq(cut, shown with { Origin = shown.Origin + (surface.PlaneDepth * shown.Normal) }) : Seq(cut);
+        return surface.PlaneDepthEnabled ? Seq(cut, shown with { Origin = shown.Origin + surface.PlaneDepth * shown.Normal }) : Seq(cut);
     }
 
     // --- [HIDDEN_LINE]
@@ -76,6 +76,6 @@ public static class Drawings {
         => from computed in IO.lift(env => compute(env.Token))
            from silhouettes in IO.lift(Conversions.Required(computed, subject: nameof(Silhouette)))
            let traced = toSeq(silhouettes)
-           from curves in Products.Each(traced.Map(static silhouette => Products.Maybe(() => silhouette.Curve)))
+           from curves in Products.Transfer(traced.Map(static silhouette => Products.Maybe(() => silhouette.Curve)))
            select traced;
 }

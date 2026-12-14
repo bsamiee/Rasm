@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -14,11 +15,11 @@ public struct BackgroundCamera: Equatable, Sendable {
         self.verticalFieldOfView = verticalFieldOfView
     }
 
-    var parameters: SIMD4<Float> {
+    fileprivate var record: SkyCameraRecord {
         let length = simd_length(direction)
         let forward = length.isFinite && length > 0 ? direction / length : SIMD3(0, 0, 1)
         let radians = simd_clamp(verticalFieldOfView.radians, Double.ulpOfOne, Double.pi.nextDown)
-        return SIMD4(forward, Float(tan(radians * 0.5)))
+        return SkyCameraRecord(direction: forward, spread: Float(tan(radians * 0.5)))
     }
 }
 
@@ -36,8 +37,8 @@ public struct ClearSky: Equatable, Sendable {
     }
 
     public struct Lookup: Sendable {
-        fileprivate let atmosphere: SIMD4<Float>
-        fileprivate let ground: SIMD3<Float>
+        fileprivate let air: Air
+        fileprivate let sunHeight: Float
         let scattering: any MTLTexture
     }
 
@@ -56,18 +57,19 @@ public struct ClearSky: Equatable, Sendable {
     public func prepare(into graph: inout PassGraph, width: Int = 192, height: Int = 160) throws(RenderingError) -> Lookup {
         let session = ComputeEffectSession(device: graph.commandQueue.device)
         let table = try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Atmospheric scattering")
-        let atmosphere = airParameters
-        try VisualShaderParameters([atmosphere, SIMD4(air.groundAlbedo, 0)]).encode("prepare_clear_sky", output: table, into: &graph)
-        return Lookup(atmosphere: atmosphere, ground: air.groundAlbedo, scattering: table)
+        let record = SkyAirRecord(ground: air.groundAlbedo, altitude: min(max(air.observerAltitude, 0.001), 99), turbidity: max(air.turbidity, 0), sun: normalizedSun.y)
+        try EffectLibrary.encode([EffectLibrary.pass("clear_sky_scattering", textures: [table], buffers: [.value(record)])], into: &graph, label: "Effects.ClearSky.scattering")
+        return Lookup(air: air, sunHeight: normalizedSun.y, scattering: table)
     }
 
-    public func canReuse(_ table: Lookup) -> Bool { table.atmosphere == airParameters && table.ground == air.groundAlbedo }
+    public func canReuse(_ table: Lookup) -> Bool { table.air == air && table.sunHeight == normalizedSun.y }
 
     public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(RenderingError) {
         try RenderingError.require(canReuse(table), .parameters)
-        let function = visibility == nil ? "render_clear_sky" : "render_clear_sky_masked"
-        let parameters = VisualShaderParameters([camera.parameters, SIMD4(normalizedSun, max(exposure, 0)), SIMD4(colorSpace?.shaderEncoding ?? 0, 0, 0, 0)])
-        try parameters.encode(function, output: output, into: &graph, inputs: [table.scattering] + [visibility].compactMap(\.self))
+        try output.validateField(inputs: [table.scattering, visibility].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        let record = ClearSkyRecord(camera: camera.record, sun: normalizedSun, exposure: max(exposure, 0), encoding: colorSpace?.displayEncoding ?? .linear)
+        let pass = EffectLibrary.pass(visibility == nil ? "clear_sky" : "clear_sky_masked", textures: [output, table.scattering, visibility], buffers: [.value(record)])
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearSky")
     }
 
     @MainActor public func view(table: Lookup, configuration: MetalSurfaceConfiguration = .init()) -> some View {
@@ -80,8 +82,6 @@ public struct ClearSky: Equatable, Sendable {
         let length = simd_length(sun)
         return length.isFinite && length > 0 ? sun / length : SIMD3(0, 1, 0)
     }
-
-    private var airParameters: SIMD4<Float> { SIMD4(min(max(air.observerAltitude, 0.001), 99), max(air.turbidity, 0), normalizedSun.y, 0) }
 }
 
 public struct CloudLayer: Equatable, Sendable {
@@ -117,19 +117,24 @@ public struct CloudLayer: Equatable, Sendable {
     }
 
     public func encode(to output: any MTLTexture, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8) throws(RenderingError) {
-        let range = SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01))
-        let parameters = VisualShaderParameters([
-            SIMD4(range.x, range.y, min(max(coverage, 0), 1), max(density, 0)), SIMD4(wind.x, wind.y, Float(time), max(turbulenceScale, 0.001)), SIMD4(sun, max(sunlight, 0)),
-            SIMD4(observerAltitude, Float(min(max(steps, 4), 64)), max(maxDistance, 0.01), min(max(historyWeight, 0), 1)), camera.parameters,
-            SIMD4(Float(UInt16(truncatingIfNeeded: seed)), Float(seed >> 16), 0, 0)
-        ])
-        let name = history == nil ? "render_cloud_layer" : "render_cloud_layer_temporal"
-        try parameters.encode(name, output: output, into: &graph, inputs: [history].compactMap(\.self))
+        try output.validateField(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        let travel = SIMD2<Float>(SIMD2<Double>(wind) * time)
+        let record = CloudsRecord(
+            camera: camera.record, sun: sun, base: SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01)), travel: travel, coverage: min(max(coverage, 0), 1),
+            density: max(density, 0), turbulence: max(turbulenceScale, 0.001), sunlight: max(sunlight, 0), altitude: observerAltitude, reach: max(maxDistance, 0.01),
+            history: min(max(historyWeight, 0), 1), steps: UInt32(min(max(steps, 4), 64)), seed: seed)
+        let pass = EffectLibrary.pass(history == nil ? "cloud_layer" : "cloud_layer_temporal", textures: [output, history], buffers: [.value(record)])
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.CloudLayer")
     }
 
-    public func encodeQuarterSize(width: Int, height: Int, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil) throws(RenderingError) -> any MTLTexture {
-        let session = ComputeEffectSession(device: graph.commandQueue.device)
-        let output = try session.makeTexture(width: max(1, width / 4), height: max(1, height / 4), pixelFormat: .rgba16Float, label: "Volumetric cloud layer")
+    public func encodeQuarterSize(
+        width: Int, height: Int, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, history: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> any MTLTexture {
+        let (width, height) = (max(1, width / 4), max(1, height / 4))
+        let layers = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+            try (0..<2).map { layer throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.\(layer)") }
+        }
+        let output = history === layers[0] ? layers[1] : layers[0]
         try encode(to: output, at: time, into: &graph, history: history)
         return output
     }

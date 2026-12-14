@@ -4,6 +4,15 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Sessions;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record SceneChange<T> where T : notnull {
+    public sealed record Written(T Row) : SceneChange<T>;
+
+    public sealed record Deleted : SceneChange<T>;
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SceneBatch {
@@ -17,12 +26,12 @@ public sealed record SceneBatch {
     public HashMap<RenderSettings.EnvironmentUsage, Option<Guid>> Environments { get; init; }
     public Option<SceneSkylight> Skylight { get; init; }
     public Option<Light> Sun { get; init; }
-    public HashMap<Guid, Option<SceneLight>> Lights { get; init; }
+    public HashMap<Guid, SceneChange<SceneLight>> Lights { get; init; }
     public HashMap<uint, uint> Materials { get; init; }
-    public HashMap<Guid, Option<SceneMesh>> Meshes { get; init; }
-    public HashMap<uint, Option<SceneInstance>> Instances { get; init; }
+    public HashMap<Guid, SceneChange<SceneMesh>> Meshes { get; init; }
+    public HashMap<uint, SceneChange<SceneInstance>> Instances { get; init; }
     public Option<SceneGround> Ground { get; init; }
-    public HashMap<Guid, Option<SceneClip>> ClippingPlanes { get; init; }
+    public HashMap<Guid, SceneChange<SceneClip>> ClippingPlanes { get; init; }
     public Option<SceneDisplay> Display { get; init; }
 
     public SceneBatch Combine(SceneBatch later)

@@ -1,102 +1,225 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import ShadingLayout
 public import SwiftUI
 internal import simd
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-extension FinishingPass {
-    // --- [INK]
-
-    public static func inkContours(
-        source: any MTLTexture, sharpness: Float, threshold: Float, lineWidth: Float, coherence: Float, ink: Color, paper: Color, to output: any MTLTexture, into graph: inout PassGraph,
-        context: EffectContext = .idle, configuration: Configuration = .standard
-    ) throws(RenderingError) {
-        try validate(output: output, source: [source], in: graph)
-        try RenderingError.require([sharpness, threshold, lineWidth, coherence].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0, .parameters)
-        let width = simd_clamp(lineWidth, 0.25, Float(max(output.width, output.height)))
-        let allocator = ComputeEffectSession(device: output.device)
-        let dog = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .rgba32Float, label: "Finishing.ContourResponse")
-        let (tensor, tensorStages) = try structureTensor(source: source, coherence: coherence, configuration: configuration)
-        let settings = Pass.Argument.array([
-            SIMD4(width, threshold, configuration.contourSharpnessScale / sharpness, simd_clamp(coherence, 0, 1)), premultiplied(ink, context), premultiplied(paper, context)
-        ])
-        let draw = [
-            EffectLibrary.pass("finishing_ink_dog", textures: [dog, source, tensor], buffers: [settings]),
-            EffectLibrary.pass("finishing_ink_contours", textures: [output, source, dog], buffers: [settings])
-        ]
-        try EffectLibrary.encode(tensorStages + draw, into: &graph)
+public struct FinishingStructureTensor: Equatable, Sendable {
+    private struct Fields: Sendable {
+        let tensor: any MTLTexture
+        let smoothed: any MTLTexture
     }
 
-    public static func imageHatch(
-        source: any MTLTexture, layers: [FinishingHatchLayer], fallbackAngle: Angle, coherence: Float, ink: Color, paper: Color, to output: any MTLTexture, into graph: inout PassGraph,
-        seed: UInt32 = 0, context: EffectContext = .idle, configuration: Configuration = .standard
-    ) throws(RenderingError) {
-        try validate(output: output, source: [source], in: graph)
-        try RenderingError.require(layers.allSatisfy(\.isValid) && layers.count <= configuration.maximumHatchLayers && fallbackAngle.radians.isFinite && coherence.isFinite, .parameters)
-        let (tensor, preparation) = try structureTensor(source: source, coherence: coherence, configuration: configuration)
-        let base = Float(fallbackAngle.radians.truncatingRemainder(dividingBy: 2 * Double.pi))
-        let layerSettings = layers.flatMap { layer in
-            [
-                SIMD4<Float>(Float(layer.angle.radians.truncatingRemainder(dividingBy: 2 * Double.pi)), max(1, layer.spacing), simd_clamp(layer.onset, 0, 1), layer.length),
-                SIMD4<Float>(max(Float.ulpOfOne, layer.softness), simd_clamp(layer.jitter, 0, 1), layer.pressure, 0)
-            ]
+    public let coherence: Float
+    private let sigma: Float
+
+    public init(coherence: Float = 0.5, baseSigma: Float = 0.65, coherenceScale: Float = 1.85) {
+        self.coherence = coherence.isFinite ? simd_clamp(coherence, 0, 1) : 0.5
+        sigma = max(Float.ulpOfOne, baseSigma) + max(0, coherenceScale) * self.coherence
+    }
+
+    fileprivate func passes(source: any MTLTexture, session: ComputeEffectSession, in graph: borrowing PassGraph) throws(RenderingError) -> (tensor: any MTLTexture, passes: [Pass]) {
+        let (width, height) = (source.width, source.height)
+        let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+            Fields(
+                tensor: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.StructureTensor"),
+                smoothed: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.TensorRows"))
         }
-        let settings = [SIMD4(base, Float(bitPattern: seed), Float(layers.count), 0), premultiplied(ink, context), premultiplied(paper, context), .zero] + layerSettings
-        let draw = EffectLibrary.pass("finishing_image_hatch", textures: [output, source, tensor], buffers: [.array(settings)])
-        try EffectLibrary.encode(preparation + [draw], into: &graph)
-    }
-
-    public static func spotInk(
-        source: any MTLTexture, inks: [FinishingInkPlate], paper: SIMD3<Float>, to output: any MTLTexture, into graph: inout PassGraph, grain: Float = 0, seed: UInt32 = 0
-    ) throws(RenderingError) {
-        try validate(output: output, source: [source], in: graph)
-        try RenderingError.require((2...4).contains(inks.count) && inks.allSatisfy(\.isValid) && (0..<3).allSatisfy { paper[$0] > 0 && paper[$0].isFinite } && grain.isFinite, .parameters)
-        let plates = inks.flatMap { plate in
-            [SIMD4(plate.color, Float(plate.screen.rawValue)), SIMD4(Float(plate.angle.radians.truncatingRemainder(dividingBy: 2 * Double.pi)), plate.spacing, plate.offset.x, plate.offset.y)]
-        }
-        let settings = [SIMD4(paper, 0), SIMD4(Float(inks.count), max(0, grain), Float(bitPattern: seed), 0)] + plates + Array(repeating: SIMD4<Float>.zero, count: 2 * (4 - inks.count))
-        try EffectLibrary.encode([EffectLibrary.pass("finishing_spot_ink", textures: [output, source], buffers: [.array(settings)])], into: &graph)
-    }
-
-    // --- [WATERCOLOR]
-
-    public static func watercolorWash(
-        source: any MTLTexture, paperHeight: any MTLTexture, flattenRadius: Float, edgeDarkening: Float, bleed: Float, granulation: Float, bloom: Float, to output: any MTLTexture,
-        into graph: inout PassGraph, regions: (any MTLTexture)? = nil, paperRepeat: Float = 1, seed: UInt32 = 0
-    ) throws(RenderingError) {
-        let regionInputs = [regions].compactMap(\.self)
-        try validate(output: output, source: [source] + regionInputs, in: graph)
-        try validate(output: output, source: [paperHeight], in: graph, matchingSize: false)
-        switch regionInputs.first(where: { image in ![.r8Uint, .r16Uint, .r32Uint].contains(image.pixelFormat) }) {
-        case let invalid?: throw .init(.unmet(.pixelFormat(invalid.pixelFormat)))
-        case nil: ()
-        }
-        try RenderingError.require([flattenRadius, edgeDarkening, bleed, granulation, bloom, paperRepeat].allSatisfy(\.isFinite) && flattenRadius >= 0 && paperRepeat > 0, .parameters)
-        let allocator = ComputeEffectSession(device: output.device)
-        let pigment = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
-        let values = [SIMD4(max(0, edgeDarkening), max(0, bleed), max(0, granulation), max(0, bloom)), SIMD4(max(2, flattenRadius + 2 * max(0, bleed)), Float(bitPattern: seed), paperRepeat, 0)]
-        let stages = [
-            EffectLibrary.pass("finishing_wash_flatten", textures: [pigment, source, regions], buffers: [.value(0.5 * flattenRadius)]),
-            EffectLibrary.pass("finishing_watercolor", textures: [output, pigment, paperHeight, regions], buffers: [.array(values)])
-        ]
-        try EffectLibrary.encode(stages, into: &graph)
-    }
-
-    // --- [STRUCTURE_TENSOR]
-
-    private static func structureTensor(source: any MTLTexture, coherence: Float, configuration: Configuration) throws(RenderingError) -> (any MTLTexture, [Pass]) {
-        let allocator = ComputeEffectSession(device: source.device)
-        let first = try allocator.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba32Float, label: "Finishing.StructureTensor")
-        let second = try allocator.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba32Float, label: "Finishing.TensorHorizontal")
-        let sigma = configuration.structureTensorBaseSigma + configuration.structureTensorCoherenceScale * simd_clamp(coherence, 0, 1)
         return (
-            first,
+            fields.tensor,
             [
-                EffectLibrary.pass("finishing_ink_tensor", textures: [first, source]),
-                EffectLibrary.pass("finishing_ink_tensor_blur", textures: [second, first], buffers: [.value(SIMD4<Float>(sigma, 0, 0, 0))]),
-                EffectLibrary.pass("finishing_ink_tensor_blur", textures: [first, second], buffers: [.value(SIMD4<Float>(sigma, 1, 0, 0))])
+                EffectLibrary.pass("ink_tensor", textures: [fields.tensor, source]), EffectLibrary.pass("ink_tensor_rows", textures: [fields.smoothed, fields.tensor], buffers: [.value(sigma)]),
+                EffectLibrary.pass("ink_tensor_columns", textures: [fields.tensor, fields.smoothed], buffers: [.value(sigma)])
             ]
         )
+    }
+}
+
+public struct FinishingHatchLayer: Equatable, Sendable {
+    public let angle: Angle
+    public let spacing: Float
+    public let length: Float
+    public let pressure: Float
+    public let onset: Float
+    public let softness: Float
+    public let jitter: Float
+
+    public init(angle: Angle, spacing: Float, length: Float, pressure: Float, onset: Float, softness: Float, jitter: Float) throws(RenderingError) {
+        try RenderingError.require(
+            angle.radians.isFinite && [spacing, length, pressure, softness].allSatisfy { value in value.isFinite && value > 0 } && onset.isFinite && jitter.isFinite, .parameters)
+        self.angle = angle
+        self.spacing = max(1, spacing)
+        self.length = length
+        self.pressure = pressure
+        self.onset = simd_clamp(onset, 0, 1)
+        self.softness = softness
+        self.jitter = simd_clamp(jitter, 0, 1)
+    }
+
+    fileprivate var record: HatchLayerRecord { HatchLayerRecord(angle: angle.turned, spacing: spacing, length: length, pressure: pressure, onset: onset, softness: softness, jitter: jitter) }
+}
+
+public struct FinishingInkPlate: Equatable, Sendable {
+    public let color: SIMD3<Float>
+    public let screen: HalftoneSpot
+    public let angle: Angle
+    public let spacing: Float
+    public let offset: SIMD2<Float>
+
+    public init(color: SIMD3<Float>, screen: HalftoneSpot, angle: Angle, spacing: Float, offset: SIMD2<Float> = .zero) throws(RenderingError) {
+        try RenderingError.require(color.isFinite && color.min() >= 0 && angle.radians.isFinite && spacing.isFinite && spacing > 0 && offset.x.isFinite && offset.y.isFinite, .parameters)
+        self.color = color
+        self.screen = screen
+        self.angle = angle
+        self.spacing = spacing
+        self.offset = offset
+    }
+
+    fileprivate var record: InkPlateRecord { InkPlateRecord(color: color, offset: offset, angle: angle.turned, spacing: spacing, screen: screen) }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [INK]
+
+public struct FinishingContours: ComputeEffect, Equatable {
+    public let lineWidth: Float
+    public let threshold: Float
+    public let structure: FinishingStructureTensor
+    public let ink: Color
+    public let paper: Color
+    private let softness: Float
+
+    public init(
+        sharpness: Float, threshold: Float, lineWidth: Float, structure: FinishingStructureTensor = FinishingStructureTensor(), ink: Color, paper: Color, sharpnessScale: Float = 0.035
+    ) throws(RenderingError) {
+        try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
+        self.lineWidth = lineWidth
+        self.threshold = threshold
+        self.structure = structure
+        self.ink = ink
+        self.paper = paper
+        softness = sharpnessScale / sharpness
+    }
+
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        let (width, height) = (destination.width, destination.height)
+        let response = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+            try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
+        }
+        let (tensor, preparation) = try structure.passes(source: source, session: session, in: graph)
+        let record = Pass.Argument.value(
+            InkContoursRecord(
+                ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
+                paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold,
+                softness: softness, coherence: structure.coherence))
+        let draw = [
+            EffectLibrary.pass("ink_response", textures: [response, source, tensor], buffers: [record]),
+            EffectLibrary.pass("ink_contours", textures: [destination, source, response], buffers: [record])
+        ]
+        try EffectLibrary.encode(preparation + draw, into: &graph)
+    }
+}
+
+public struct FinishingHatching: ComputeEffect, Equatable {
+    public let layers: [FinishingHatchLayer]
+    public let fallbackAngle: Angle
+    public let structure: FinishingStructureTensor
+    public let ink: Color
+    public let paper: Color
+    public let seed: UInt32
+
+    public init(layers: [FinishingHatchLayer], fallbackAngle: Angle, structure: FinishingStructureTensor = FinishingStructureTensor(), ink: Color, paper: Color, seed: UInt32 = 0) {
+        self.layers = layers
+        self.fallbackAngle = fallbackAngle
+        self.structure = structure
+        self.ink = ink
+        self.paper = paper
+        self.seed = seed
+    }
+
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        let (tensor, preparation) = try structure.passes(source: source, session: session, in: graph)
+        let record = ImageHatchRecord(
+            ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
+            paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), angle: fallbackAngle.turned, seed: seed, layers: UInt32(layers.count))
+        let draw = EffectLibrary.pass("image_hatch", textures: [destination, source, tensor], buffers: [.value(record), .array(layers.isEmpty ? [HatchLayerRecord()] : layers.map(\.record))])
+        try EffectLibrary.encode(preparation + [draw], into: &graph)
+    }
+}
+
+public struct FinishingSpotInk: ComputeEffect, Equatable {
+    public let plates: [FinishingInkPlate]
+    public let paper: SIMD3<Float>
+    public let grain: Float
+    public let seed: UInt32
+
+    public init(plates: [FinishingInkPlate], paper: SIMD3<Float>, grain: Float = 0, seed: UInt32 = 0) throws(RenderingError) {
+        try RenderingError.require(2...Int(shader_ink_plate_capacity) ~= plates.count, .capacity(plates.count, limit: Int(shader_ink_plate_capacity)))
+        try RenderingError.require(paper.isFinite && paper.min() > 0 && grain.isFinite, .parameters)
+        self.plates = plates
+        self.paper = paper
+        self.grain = max(0, grain)
+        self.seed = seed
+    }
+
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+        let plate: (Int) -> InkPlateRecord = { index in plates.indices.contains(index) ? plates[index].record : InkPlateRecord() }
+        let record = SpotInkRecord(plates: (plate(0), plate(1), plate(2), plate(3)), paper: paper, grain: grain, seed: seed, count: UInt32(plates.count))
+        try EffectLibrary.encode([EffectLibrary.pass("spot_ink", textures: [destination, source], buffers: [.value(record)])], into: &graph)
+    }
+}
+
+// --- [WATERCOLOR]
+
+public struct FinishingWatercolor: ComputeEffect {
+    public let paperHeight: any MTLTexture
+    public let regions: (any MTLTexture)?
+    public let flattenRadius: Float
+    private let record: WatercolorRecord
+
+    public init(
+        paperHeight: any MTLTexture, flattenRadius: Float, edgeDarkening: Float, bleed: Float, granulation: Float, bloom: Float, regions: (any MTLTexture)? = nil, paperRepeat: Float = 1,
+        seed: UInt32 = 0
+    ) throws(RenderingError) {
+        try RenderingError.require([flattenRadius, edgeDarkening, bleed, granulation, bloom, paperRepeat].allSatisfy(\.isFinite) && flattenRadius >= 0 && paperRepeat > 0, .parameters)
+        switch regions?.pixelFormat {
+        case .r8Uint, .r16Uint, .r32Uint, nil: ()
+        case let format?: throw .init(.unmet(.pixelFormat(format)))
+        }
+        self.paperHeight = paperHeight
+        self.regions = regions
+        self.flattenRadius = flattenRadius
+        record = WatercolorRecord(
+            edgeDarkening: max(0, edgeDarkening), bleed: max(0, bleed), granulation: max(0, granulation), bloom: max(0, bloom), scale: max(2, flattenRadius + 2 * max(0, bleed)),
+            paperRepeat: paperRepeat, seed: seed)
+    }
+
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        try destination.validateWrite(inputs: [source, regions].compactMap(\.self), device: graph.commandQueue.device)
+        try destination.validateWrite(inputs: [paperHeight], device: graph.commandQueue.device, matchingSize: false)
+        let (width, height) = (destination.width, destination.height)
+        let pigment = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+            try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
+        }
+        try EffectLibrary.encode(
+            [
+                EffectLibrary.pass("wash_flatten", textures: [pigment, source, regions], buffers: [.value(0.5 * flattenRadius)]),
+                EffectLibrary.pass("watercolor", textures: [destination, pigment, paperHeight, regions], buffers: [.value(record)])
+            ], into: &graph)
     }
 }

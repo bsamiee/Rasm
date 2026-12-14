@@ -139,6 +139,13 @@ internal static class Descriptors {
         "`{0}` throws a failure its function can return as `{1}`, return `{2}` or bind it through `from <x> in {2}` or `Bind`",
         "Unwraps that throw on failure (`ThrowIfFail`, `Run`, `RunUnsafe`, `IfFail` with a throwing handler) of a `Fallible` carrier, inside a function returning a result or effect, or inside a thunk whose consumer has an overload taking a function returning the carrier (`IO.lift`, `Try.lift`), turn an expected failure into an exception caught as `Exceptional`.");
 
+    internal static readonly DiagnosticDescriptor s_quadraticTraversal = Rule(
+        "TRZ1027", Categories.LanguageExt,
+        "`TraverseM` over `IO` costs the square of the length, run the steps in one loop",
+        "`{0}` re-wraps every earlier step for each element, {1}",
+        "`Seq.TraverseM` builds a left-nested chain of binds, and each `IO` step wraps the continuation it inherits again, so time and memory grow with the square of the length (8.6 MB for 256 elements). One awaited loop inside `IO.liftAsync` runs the same steps in the same order and stops at the same failure.",
+        [Fixed]);
+
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
         "Release run through `Try`, acquire through `use`",
@@ -153,9 +160,10 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_closedCatchAll = Rule(
         "TRZ1101", Categories.Thinktecture,
-        "Catch-all arm or conditional dispatch over a smart enum or union, call generated `Switch`",
-        "{0} over `{1}` hides unhandled cases, call generated `{2}`",
-        "A switch naming a Thinktecture case or a conditional dispatch selecting different cases of the same bound value can use generated `Switch` to make coverage explicit.");
+        "Catch-all arm or conditional dispatch over a closed type, union, or smart enum, name every case",
+        "{0} over `{1}` hides the next case, {2}",
+        "A catch-all arm beside a named case, or conditionals testing different cases of one value, compile in silence when a `closed` type, C# `union`, Thinktecture union, or smart enum gains a case.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_throwingFactory = Rule(
         "TRZ1104", Categories.Thinktecture,
@@ -311,13 +319,6 @@ internal static class Descriptors {
         "The typed UnitsNet scalar conversion uses the same converter without constructing another quantity whose unit is discarded.",
         [Fixed]);
 
-    internal static readonly DiagnosticDescriptor s_uuidNamespace = Rule(
-        "TRZ3034", Categories.CSharp,
-        "Standard UUID namespace restated as a Guid literal",
-        "Use `{0}.{1}.{2}` for this UUID namespace",
-        "UUIDNext exposes the standard IANA namespaces as Guid fields. Passing the matching field preserves the name-based UUID.",
-        [Fixed]);
-
     internal static readonly DiagnosticDescriptor s_windowProjection = Rule(
         "TRZ3030", Categories.CSharp,
         "Sliding windows allocated for immediate projections",
@@ -346,9 +347,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_integralParity = Rule(
         "TRZ3027", Categories.CSharp,
-        "Integral parity restated, use the numeric predicate",
-        "`{0}` tests integral parity, write `{1}.{2}({3})`",
-        "Use the numeric type's parity predicate when the comparison or pattern returns the same result for every possible remainder.",
+        "Parity test false for negative odd numbers, use the numeric predicate",
+        "`{0}` is wrong for a negative odd `{3}`, whose remainder is -1, write `{1}.{2}({3})`",
+        "The remainder of a negative odd number is -1, so a comparison with 1 answers as if the number were even. `IsOddInteger` and `IsEvenInteger` read the low bit.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_svdVectors = Rule(
@@ -398,6 +399,63 @@ internal static class Descriptors {
         "Nonpublic methods in the same type need one implementation when their signatures and bound operations agree after renaming parameters and locals.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
+    internal static readonly DiagnosticDescriptor s_staleInitializer = Rule(
+        "TRZ3038", Categories.CSharp,
+        "Derived record member stored at construction, compute it from the members",
+        "`{0}` is computed from `{1}` once and copied by `with`, so a copy with another `{1}` keeps the old value, compute it on read",
+        "A `with` expression copies every field and then sets the named properties. An initializer does not run again, so a member initialized from a positional parameter keeps the value of the record it was copied from.",
+        [Fixed, WellKnownDiagnosticTags.CompilationEnd]);
+
+    internal static readonly DiagnosticDescriptor s_widenedProduct = Rule(
+        "TRZ3039", Categories.CSharp,
+        "Integer result widened after it overflowed, widen an operand",
+        "`{0}` is computed in `{1}` and widened to `{2}` afterwards, so it overflows or wraps first, widen an operand",
+        "C# computes a product or shift in the type of its operands. A conversion to a wider integer applies to the finished value and cannot restore the bits it lost.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_droppedOutcome = Rule(
+        "TRZ3040", Categories.CSharp,
+        "Outcome of a call dropped while its `out` value is read, test the outcome",
+        "`{0}` answers whether it worked and the answer is dropped, so `{1}` is read after a failure too, test the answer first",
+        "A call returning `bool` beside an `out` argument leaves that argument at a default when it fails. Reading it without the answer turns the failure into an ordinary value.");
+
+    internal static readonly DiagnosticDescriptor s_missingAccessorTarget = Rule(
+        "TRZ3041", Categories.CSharp,
+        "`UnsafeAccessor` names a member its target does not have",
+        "`{0}` names {1} `{2}`, and `{3}` in `{4}` has none with that shape, so its first call throws",
+        "The runtime binds an `UnsafeAccessor` at its first call, and only on the declaring type itself. The compiler checks neither name, kind, nor parameters, so a member a newer release renamed is found at run time alone.");
+
+    internal static readonly DiagnosticDescriptor s_bypassedFactory = Rule(
+        "TRZ3042", Categories.CSharp,
+        "Constructor open beside a factory that refuses its arguments, make the constructor private",
+        "`{0}` can refuse these arguments, and the constructor of `{1}` accepts them from the same callers, make the constructor private",
+        "A factory returning `Fin`, `Validation`, `Either`, or `Option` states which arguments are valid. A constructor as accessible as the factory takes the same arguments with no check, so an invalid value can be built.");
+
+    internal static readonly DiagnosticDescriptor s_teardownConstruction = Rule(
+        "TRZ3043", Categories.CSharp,
+        "Release creates the value it releases, test whether it was created",
+        "`{0}` creates its value when nothing read it before, inside `{1}`, {2}",
+        "`Lazy<T>.Value`, `ThreadLocal<T>.Value`, and a getter assigning through `??=` create the value on first read. Read inside a release they build a resource to release it.");
+
+    internal static readonly DiagnosticDescriptor s_disposableProperty = Rule(
+        "TRZ3044", Categories.CSharp,
+        "Property creates a disposable on each read, make it a method",
+        "`{0}` creates a `{1}` on every read and nothing tells the reader to dispose it, make it a method or keep one instance",
+        "A property reads as stored state, so its readers neither dispose what it returns nor expect a new object per read. A `Create` method states both.");
+
+    internal static readonly DiagnosticDescriptor s_namedValue = Rule(
+        "TRZ3045", Categories.CSharp,
+        "Switch whose only arm always matches, inline or declare the value",
+        "`{0} switch` has one arm and it always matches, so it decides nothing, {1}",
+        "A `switch` expression chooses between cases. One arm over `var`, a discard, or an open deconstruction only names a value, which a read in place or a local does without a pattern.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_unownedTemporary = Rule(
+        "TRZ3046", Categories.CSharp,
+        "Disposable created for one read inside a lambda, hold it under `using` or `use`",
+        "`{0}` is created to read `{1}` and nothing can dispose it afterwards, hold it under `using` or `use`",
+        "A disposable whose creation is the receiver of a call or property has no name left to dispose it by. `CA2000` reports the form in a method body and not inside a lambda.");
+
     internal static readonly DiagnosticDescriptor s_typeNameText = Rule(
         "TRZ3101", Categories.CSharp,
         "Type name stored as text, store the type",
@@ -441,13 +499,6 @@ internal static class Descriptors {
         "Raster handed over through an encoded image, copy the pixels",
         "`{0}` decodes pixels `{1}` encoded in the same code, copy the pixels between the rasters",
         "Pixels pass between SkiaSharp, Eto, and System.Drawing rasters by pixel copy (`SKImage.FromPixelCopy`, `ReadPixels`, `Bitmap.Lock`), never through an image the same code encodes and decodes.");
-
-    internal static readonly DiagnosticDescriptor s_escapeCharacter = Rule(
-        "TRZ3116", Categories.CSharp,
-        "Escape character spelled by its code point, write `\\e`",
-        "`{0}` spells the escape character by its code point, write `\\e`",
-        "C# 13 and later write U+001B as `\\e` in character and string literals, in place of a `\\u001B`, `\\U0000001B`, or `\\x1B` escape, a cast of its code point to `char`, `Convert.ToChar`, or `char.ConvertFromUtf32`.",
-        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_trailingComma = Rule(
         "TRZ3117", Categories.CSharp,

@@ -32,14 +32,14 @@ public static partial class ProcessEntry {
 
     // --- [ENTRY]
 
-    public static int Run(Func<ProcessServices, IO<int>> program) {
+    public static int Run(Func<ProcessServices, IO<int>> program, Seq<string> instrumentation = default) {
         string name = AppDomain.CurrentDomain.FriendlyName;
         IConfigurationRoot settings = new ConfigurationBuilder().AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), "")).Build();
         using IDisposable? settingsLifetime = settings as IDisposable;
         IConfigurationRoot configuration = new ConfigurationBuilder().AddEnvironmentVariables().AddConfiguration(settings).Build();
         using IDisposable? configurationLifetime = configuration as IDisposable;
         using ActivitySource activities = new(name, Version);
-        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(sdk => Exported(sdk, configuration, name, [], [])
+        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(sdk => Exported(sdk, configuration, name, instrumentation, instrumentation)
             .AddSingleton<IConfiguration>(configuration)
             .AddLogging(logging => Logged(logging, settings, name)));
         ILoggerFactory loggers = sdk.GetLoggerFactory();
@@ -53,11 +53,11 @@ public static partial class ProcessEntry {
     }
 
     extension(IHostApplicationBuilder builder) {
-        public IHostApplicationBuilder AddTelemetry() {
+        public IHostApplicationBuilder AddTelemetry(Seq<string> instrumentation = default) {
             string name = builder.Environment.ApplicationName;
             builder.Configuration.AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), ""));
             Logged(builder.Logging.ClearProviders(), builder.Configuration, name);
-            Exported(builder.Services.AddOpenTelemetry(), builder.Configuration, name, s_hostSources, s_hostMeters).AddHostedService(static services => new Terminations(
+            Exported(builder.Services.AddOpenTelemetry(), builder.Configuration, name, s_hostSources + instrumentation, s_hostMeters + instrumentation).AddHostedService(static services => new Terminations(
                 services.GetRequiredService<ILogger<Terminations>>(), services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
             return builder;
         }
@@ -68,7 +68,7 @@ public static partial class ProcessEntry {
     private static string? Version => Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
 
     private static IServiceCollection Exported(IOpenTelemetryBuilder sdk, IConfiguration configuration, string name, Seq<string> sources, Seq<string> meters)
-        => sdk.WithTracing(tracing => tracing.AddSource([name, ConfiguredExporterExtensions.LibraryScope, .. sources]))
+        => sdk.WithTracing(tracing => tracing.AddSource([name, .. sources]))
             .UseConfiguredExporters(
                 configuration,
                 SignalExporter.Known.Map(static exporter => exporter with {
@@ -79,7 +79,7 @@ public static partial class ProcessEntry {
                     .AddService(name, serviceVersion: Version)
                     .AddHostDetector().AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
             .Services
-            .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", ConfiguredExporterExtensions.LibraryScope, .. meters]).AddProcessInstrumentation());
+            .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter([name, "System.Runtime", .. meters]).AddProcessInstrumentation());
 
     private static ILoggingBuilder Logged(ILoggingBuilder logging, IConfiguration settings, string name) {
         logging.AddJsonLines(settings, name, Optional(Version), [name], mirror: LogLevel.Warning);
@@ -103,10 +103,7 @@ public static partial class ProcessEntry {
 
         Task IHostedService.StartAsync(CancellationToken cancellationToken) => Task.FromResult(Started());
 
-        Task IHostedService.StopAsync(CancellationToken cancellationToken) {
-            Dispose();
-            return Task.CompletedTask;
-        }
+        Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         private void Shutdown()
             => Parallel.Invoke([

@@ -1,5 +1,4 @@
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Units;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
@@ -32,18 +31,18 @@ public static class SurfaceIntersections {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<SurfaceCrossing>> Between(Tolerances tolerances, Surface a, Surface b, Option<SurfaceRegion> onA = default, Option<SurfaceRegion> onB = default,
                                                            Option<double> overlapTolerance = default, Option<double> fittingTolerance = default)
-        => Native.WithGeometry([a, b], () => {
+        => IO.lift(() => (Positive(overlapTolerance), Positive(fittingTolerance)).Apply(static (overlap, fitting) => (Overlap: overlap, Fitting: fitting)).As()).Bind(given => Native.WithGeometry([a, b], () => {
             using SimpleArrayCurvePointer curves = new();
-            Fin<Seq<rasm_rhino_surface_crossing>> reported = DocumentRows.Read<rasm_rhino_surface_crossing, rasm_rhino_surface_crossing>(a.ObjectType, identity, context => {
+            Fin<Seq<rasm_rhino_surface_crossing>> reported = NativeRows.Read<rasm_rhino_surface_crossing, rasm_rhino_surface_crossing>(a.ObjectType, identity, context => {
                 rasm_rhino_surface_intersection options = new() {
                     tolerance = tolerances.Absolute,
-                    overlap = overlapTolerance.IfNone(0d),
-                    fitting = fittingTolerance.IfNone(0d),
+                    overlap = given.Overlap,
+                    fitting = given.Fitting,
                     a = onA.Map(static region => region.Lowered).IfNone(default(rasm_rhino_surface_limits)),
                     b = onB.Map(static region => region.Lowered).IfNone(default(rasm_rhino_surface_limits)),
                 };
                 return NativeMethods.rasm_rhino_modeling_surfaces_intersect((void*)Interop.NativeGeometryConstPointer(a), (void*)Interop.NativeGeometryConstPointer(b),
-                    &options, (void*)context, &DocumentRows.Delivered, (void*)curves.NonConstPointer());
+                    &options, (void*)context, &NativeRows.Delivered, (void*)curves.NonConstPointer());
             });
             Curve[] results = curves.ToNonConstArray();
             return reported.Match(
@@ -52,7 +51,12 @@ public static class SurfaceIntersections {
                     toSeq(results).Iter(static curve => curve.Dispose());
                     return error;
                 });
-        });
+        }));
+
+    private static Fin<double> Positive(Option<double> tolerance)
+        => tolerance.Match(
+            Some: static given => Fault.Unless(given is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, given).Map(_ => given),
+            None: static () => 0d);
 
     private static SurfaceCrossing Raised(rasm_rhino_surface_crossing row, Curve[] curves)
         => row.kind switch {

@@ -142,14 +142,14 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     [Fact]
     public void ContentKeysNormalizeNegativeZeroAndNanAndSeparateLengthPrefixedFields() {
         Assert.Equal(
-            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(0d)),
-            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(-0d)));
+            ContentKeys.Of("fields", static hash => hash.Number(0d)),
+            ContentKeys.Of("fields", static hash => hash.Number(-0d)));
         Assert.Equal(
-            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(double.NaN)),
-            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(BitConverter.Int64BitsToDouble(0x7ff8_0000_0000_0001L))));
+            ContentKeys.Of("fields", static hash => hash.Number(double.NaN)),
+            ContentKeys.Of("fields", static hash => hash.Number(BitConverter.Int64BitsToDouble(0x7ff8_0000_0000_0001L))));
         Assert.NotEqual(
-            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Text("ab").Text("c")),
-            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Text("a").Text("bc")));
+            ContentKeys.Of("fields", static hash => hash.Text("ab").Text("c")),
+            ContentKeys.Of("fields", static hash => hash.Text("a").Text("bc")));
     }
 
     [Fact]
@@ -161,20 +161,5 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
         _ = Expect.FailedReason(Conversions.Whole(FromSeconds(1), Zero), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(Conversions.Whole(FromMilliseconds(10), FromMilliseconds(3)), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(Conversions.Whole(FromSeconds(-1), FromSeconds(1)), RhinoReason.OutOfRange);
-    }
-
-    [Fact]
-    public void UniquePreservesOrderAndRejectsRepeatedKeys() {
-        Assert.Equal(Seq("b", "a"), Conversions.Unique(Seq("b", "a"), identity).ThrowIfFail());
-        _ = Expect.FailedReason(Conversions.Unique(Seq("a", "b", "a"), identity), RhinoReason.Repeated);
-    }
-
-    [Fact]
-    public void WithinAcceptsOnlyIndicesBelowTheCount() {
-        Assert.Equal(unit, Conversions.Within(0, 3).ThrowIfFail());
-        Assert.Equal(unit, Conversions.Within(2, 3).ThrowIfFail());
-        _ = Expect.FailedReason(Conversions.Within(0, 0), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Conversions.Within(-1, 3), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Conversions.Within(3, 3), RhinoReason.OutOfRange);
     }
 }

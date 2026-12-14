@@ -46,7 +46,6 @@ public class SectionsBenchmarks {
     public void PrepareLevels() {
         Mesh site = DeterministicFixtures.CreateGridMesh(Terrain, Terrain, extent: 240d, perturbation: 0d, seed: 326u);
         _site = site;
-        DigestValidator.Require(nameof(Mesh.TextureCoordinates), site.TextureCoordinates.SetTextureCoordinates([.. site.Vertices.Select(static vertex => new Point2f(vertex.X, vertex.Y))]));
         Seq<double> elevations = toSeq(site.Vertices.Select(static vertex => Elevation(vertex))).Strict();
         _field = MeshField.Validated(site, elevations).ThrowIfFail();
         (double low, double high) = (elevations.Min(double.MaxValue), elevations.Max(double.MinValue));
@@ -59,7 +58,7 @@ public class SectionsBenchmarks {
         => Digest(RhinoBenchHost.Run(Sections.Cut(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_subject), ProceduralFixtures.Required(_frames), joinCurves: true)).Map(static section => section.Curves));
 
     [Benchmark]
-    public ulong Levels() => Digest(RhinoBenchHost.Run(Sections.Levels(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_field), _levels)).Map(static contour => contour.Curves));
+    public ulong Levels() => Digest(RhinoBenchHost.Run(Sections.Levels(ProceduralFixtures.Required(_field), _levels)).Map(static contour => contour.Curves));
 
     [GlobalCleanup(Target = nameof(Cut))]
     public void VerifyCut() {

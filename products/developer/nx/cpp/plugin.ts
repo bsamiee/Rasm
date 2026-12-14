@@ -386,9 +386,9 @@ const plugin = Plugin({
                                             cache: false,
                                             parallelism: false,
                                             ...base,
-                                            configurations: { ...base.configurations, update: { updateBaseline: true }, smoke: { smoke: true } },
+                                            configurations: { ...base.configurations, update: { updateBaseline: true }, paired: { paired: true }, smoke: { smoke: true } },
                                             inputs: taskInputs(held),
-                                            metadata: describe(`Runs Release Google Benchmark executables of ${name} with Mann-Whitney U-test regression gating`, 'cmake --build', '--updateBaseline'),
+                                            metadata: describe(`Runs Release Google Benchmark executables of ${name} and gates their counts against a committed baseline or the parent commit`, 'cmake --build', '--updateBaseline'),
                                         },
                                     },
                                 ];

@@ -27,7 +27,7 @@ internal sealed record QueueSettings(int Retries, NodaTime.Duration Delay, bool 
             .As());
 
     private static IO<NoticeSettings> Notified(SettingsNode node)
-        => (Preference.Setting(node, "NoticeServer", "https://ntfy.sh").Read, Preference.Setting(node, "NoticeTopic").Read)
+        => (Preference.Setting(node, "NoticeServer", "https://ntfy.sh").Read, Preference.Stored<string>(node, "NoticeTopic").Read)
             .Apply(static (server, topic) => Uri.TryCreate(server, UriKind.Absolute, out Uri? uri)
                 ? Fin.Succ(new NoticeSettings(uri, topic))
                 : Fault.Of(DarkroomReason.Address, server))

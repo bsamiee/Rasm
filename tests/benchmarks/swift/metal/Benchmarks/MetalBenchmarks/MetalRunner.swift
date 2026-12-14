@@ -194,3 +194,18 @@ internal func registerMetalWorkload(_ name: String, tags: [String: String], buil
         try await opened.withLock { held in held.take() }?.finish()
     }
 }
+
+internal func registerEffect(_ label: String, evolves: Bool = false, _ make: @escaping @Sendable (SharedSurfaces) throws(RenderingError) -> any ComputeEffect) {
+    BenchScales.singleHD.forEach { width, height in
+        registerMetalWorkload("ComputeEffect.encode", tags: ["effect": label, "resolution": "\(width)x\(height)"]) { () async throws(RenderingError) in
+            let surfaces = try sharedSurfaces(width: width, height: height)
+            let effect = try make(surfaces)
+            let session = ComputeEffectSession(device: surfaces.device)
+            return WorkloadDescriptor(label: label, outputTexture: surfaces.output, evolves: evolves, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                try effect.encode(
+                    source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: EffectContext(time: Double(frame) * 0.75 + 0.5), budget: .full, session: session,
+                    into: &graph)
+            }
+        }
+    }
+}

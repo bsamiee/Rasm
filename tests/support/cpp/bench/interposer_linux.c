@@ -2,10 +2,12 @@
 #include <malloc.h>
 #include <pthread.h>
 #include <stdbit.h>
+#include <stdckdint.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "bench/ledger.h"
 
@@ -34,6 +36,13 @@ void* _Nullable memalign(size_t alignment, size_t size) { return allocated(syste
 
 void* _Nullable aligned_alloc(size_t alignment, size_t size) { return allocated(system_memalign(alignment, size)); }
 
+void* _Nullable valloc(size_t size) { return memalign((size_t)sysconf(_SC_PAGESIZE), size); }
+
+void* _Nullable pvalloc(size_t size) {
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    return memalign(page, (size + page - 1U) / page * page);
+}
+
 int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t size) {
     const bool valid = alignment % sizeof(void*) == 0U && stdc_has_single_bit(alignment);
     void* const aligned = valid ? allocated(system_memalign(alignment, size)) : nullptr;
@@ -46,6 +55,13 @@ void* _Nullable realloc(void* _Nullable block, size_t size) {
     void* const next = system_realloc(block, size);
     rasm_bench_moved(malloc_usable_size(next), next != nullptr || size == 0U ? previous : 0U);
     return next;
+}
+
+void* _Nullable reallocarray(void* _Nullable block, size_t count, size_t size) {
+    size_t bytes = 0U;
+    const bool overflows = ckd_mul(&bytes, count, size);
+    errno = overflows ? ENOMEM : errno;
+    return overflows ? nullptr : realloc(block, bytes);
 }
 
 void free(void* _Nullable block) {

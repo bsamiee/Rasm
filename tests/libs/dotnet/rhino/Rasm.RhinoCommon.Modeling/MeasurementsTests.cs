@@ -21,7 +21,7 @@ public sealed class MeasurementsTests {
             parts.Bind(static placed => placed).Iter(static part => part.Dispose());
             Assert.Equal(count, parts.Bind(static placed => placed).Count);
             Assert.Equal(density * 0.1 * count * x * y * z, weighted.Volume, density * 0.1 * count * box.GetArea() * ModelGrid.Model.Absolute);
-            Assert.InRange(weighted.Centroid.DistanceTo(new Point3d((x / 2) + ((count - 1) * spacing / 2), y / 2, z / 2)), 0d, ModelGrid.Model.Absolute);
+            Assert.InRange(weighted.Centroid.DistanceTo(new Point3d(x / 2 + (count - 1) * spacing / 2, y / 2, z / 2)), 0d, ModelGrid.Model.Absolute);
         });
 
     [Fact]
@@ -34,7 +34,7 @@ public sealed class MeasurementsTests {
             using VolumeMassProperties weighted = total;
             parts.Bind(static placed => placed).Iter(static part => part.Dispose());
             (double sx, double sy, double sz) = (factors[0] * x, factors[1] * y, factors[2] * z);
-            Assert.Equal(sx * sy * sz, weighted.Volume, 2 * ((sx * sy) + (sy * sz) + (sz * sx)) * ModelGrid.Model.Absolute);
+            Assert.Equal(sx * sy * sz, weighted.Volume, 2 * (sx * sy + sy * sz + sz * sx) * ModelGrid.Model.Absolute);
         });
 
     // --- [DENSITY]

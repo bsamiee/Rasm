@@ -51,6 +51,7 @@ struct Solving {
 };
 
 struct Motion_kind {
+    rasm_rhino_motion_kind kind;
     std::array<GUMBALL_MODE, 1U << scene::coordinates> modes;
     void (*solve)(const Solving& solving);
     bool (*shift)(const Solving& solving, CRhinoGumballFrame& dragged);
@@ -245,24 +246,28 @@ auto solve_along(const Solving& solving) -> void {
 
 constexpr std::array motion_kinds{
     Motion_kind{
+        .kind = rasm_rhino_motion_kind_translate,
         .modes = {gb_mode_nothing, gb_mode_translatex, gb_mode_translatey, gb_mode_translatexy, gb_mode_translatez, gb_mode_translatezx, gb_mode_translateyz, gb_mode_translatefree},
         .solve = solve_translation,
         .shift = shift_translation,
         .place = place_translation,
     },
     Motion_kind{
+        .kind = rasm_rhino_motion_kind_rotate,
         .modes = {gb_mode_nothing, gb_mode_rotatex, gb_mode_rotatey, gb_mode_nothing, gb_mode_rotatez, gb_mode_nothing, gb_mode_nothing, gb_mode_nothing},
         .solve = solve_rotation,
         .shift = shift_rotation,
         .place = place_rotation,
     },
     Motion_kind{
+        .kind = rasm_rhino_motion_kind_scale,
         .modes = {gb_mode_nothing, gb_mode_scalex, gb_mode_scaley, gb_mode_scalexy, gb_mode_scalez, gb_mode_scalezx, gb_mode_scaleyz, gb_mode_nothing},
         .solve = solve_scale,
         .shift = shift_scale,
         .place = place_scale,
     },
     Motion_kind{
+        .kind = rasm_rhino_motion_kind_along,
         .modes = {},
         .solve = solve_along,
         .shift = [](const Solving&, CRhinoGumballFrame&) { return false; },
@@ -270,9 +275,7 @@ constexpr std::array motion_kinds{
     },
 };
 
-static_assert(motion_kinds.size() == magic_enum::enum_count<rasm_rhino_motion_kind>() && motion_kinds[rasm_rhino_motion_kind_translate].solve == solve_translation
-              && motion_kinds[rasm_rhino_motion_kind_rotate].solve == solve_rotation && motion_kinds[rasm_rhino_motion_kind_scale].solve == solve_scale
-              && motion_kinds[rasm_rhino_motion_kind_along].solve == solve_along);
+static_assert(scene::indexed(motion_kinds, &Motion_kind::kind));
 
 auto solve_plane(const Solving& solving, double step) -> void {
     const rasm_rhino_motion& motion = solving.motion;
@@ -292,7 +295,8 @@ auto solve_plane(const Solving& solving, double step) -> void {
         const bool placed = !solving.transform ? dragged() : solving.transformed() ? after.Transform(*solving.transform) : kind.shift(solving, after);
         return placed ? kind.place(solving.frame(), gumball, after, step) : std::nullopt;
     };
-    std::ranges::for_each(mode != gb_mode_nothing && gumball.SetFromPlane(solving.frame().plane) ? moved() : std::nullopt, [&](const ON_Plane& plane) {
+    const auto settled = [&] { return mode != gb_mode_nothing && gumball.SetFromPlane(solving.frame().plane) ? moved() : std::nullopt; };
+    std::ranges::for_each(settled(), [&](const ON_Plane& plane) {
         std::ranges::copy(std::array{plane.origin.x, plane.origin.y, plane.origin.z, plane.xaxis.x, plane.xaxis.y, plane.xaxis.z, plane.yaxis.x, plane.yaxis.y, plane.yaxis.z}, solving.next.begin());
     });
 }
@@ -309,8 +313,8 @@ auto visible_tick(const scene::Reader& owner, const rasm_rhino_ruler& ruler, con
     std::ranges::transform(ticks, values.begin() + 1, std::bind_front(std::plus{}, value));
     std::vector<ON_3dPoint> points(values.size());
     std::vector<ON_3dVector> tangents(values.size());
-    sample(owner, rows.rails[ruler.rail], values, points, tangents);
-    const ON_Xform placed = gauge * owner.placement().sized;
+    sample(owner, ruler.rail, values, points, tangents);
+    const ON_Xform placed = gauge * owner.placement().frame.sized;
     const ON_2dPoint origin{placed * points.front()};
     const auto entries = std::views::zip(ticks, points | std::views::drop(1));
     const auto found = std::ranges::find_if(entries, [&](const auto& entry) {

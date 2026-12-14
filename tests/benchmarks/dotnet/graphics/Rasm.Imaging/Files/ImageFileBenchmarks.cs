@@ -24,7 +24,7 @@ public class ImageFileBenchmarks {
     private string _path = "";
     private ulong _expected;
 
-    [Params(360, 1_080)]
+    [Params(1_080, 4_320)]
     public int Lines { get; init; }
 
     [ParamsAllValues]
@@ -36,9 +36,9 @@ public class ImageFileBenchmarks {
         ImageFile file = Regime switch {
             ImageFileRegime.Jpeg420 => FilesFixtures.Raster(RasterRegime.Jpeg420, extent),
             ImageFileRegime.Jpeg444 => FilesFixtures.Raster(RasterRegime.Jpeg444, extent),
-            ImageFileRegime.Exr => new ImageFile.Exr(FilesFixtures.Render(extent, aovs: 5), OutputDepth.Float16, ExrCompression.Zip, Gamut.Acescg, Multipart: false),
-            ImageFileRegime.FloatTiff => new ImageFile.Tiff(FilesFixtures.Frame(extent, seed: 331u), OutputDepth.Float32, new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), Alpha: true),
-            ImageFileRegime.PngIcc => new ImageFile.Raster(FilesFixtures.Frame(extent, seed: 331u), new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Srgb), Alpha: true, new RasterCodec.Png(Wide: true)),
+            ImageFileRegime.Exr => new ImageFile.Exr(FilesFixtures.Render(extent, aovs: 5), OutputDepth.Float16, ExrCompression.Zip, Multipart: false),
+            ImageFileRegime.FloatTiff => new ImageFile.Tiff(FilesFixtures.Frame(extent, seed: 331u, FilesFixtures.Scene), OutputDepth.Float32, Alpha: true),
+            ImageFileRegime.PngIcc => new ImageFile.Raster(FilesFixtures.Frame(extent, seed: 331u, new(Gamut.DisplayP3, Transfer.Gamma.Srgb)), Alpha: true, new RasterCodec.Png(Wide: true)),
         };
         _path = Path.GetTempFileName();
         try {

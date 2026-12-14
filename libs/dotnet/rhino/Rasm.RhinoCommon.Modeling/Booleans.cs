@@ -42,12 +42,11 @@ public static class Booleans {
             union: Mapped(() => (Brep.CreateBooleanUnionWithIndexMap(operation.First + operation.Second, tolerances.Absolute, manifoldOnly, out int[][] map), map)),
             intersection: PerFirst(operation.First, first => Products.Many(() => Brep.CreateBooleanIntersection([first], operation.Second, tolerances.Absolute, manifoldOnly), required: false)),
             difference: Mapped(() => (Brep.CreateBooleanDifferenceWithIndexMap(operation.First, operation.Second, tolerances.Absolute, manifoldOnly, out int[]? owners), owners?.Select(static int[] (owner) => [owner]))),
-            split: PerFirst(operation.First, first => Products.Many(() => Brep.CreateBooleanSplit([first], operation.Second, tolerances.Absolute), required: false)));
+            split: PerFirst(operation.First, first => Products.Many(() => Brep.CreateBooleanSplit([first], operation.Second, tolerances.Absolute))));
 
     public static IO<Seq<Grouped<Brep, int>>> Planar(Tolerances tolerances, Boolean<Brep> operation, Plane plane) {
         return operation.Combined(
-            union: Products.Many(() => Brep.CreatePlanarUnion(operation.First + operation.Second, plane, tolerances.Absolute), required: false)
-                .Map(regions => regions.Map(region => new Grouped<Brep, int>(region, toSeq(Range(0, operation.First.Count + operation.Second.Count)))).Strict()),
+            union: Products.Many(() => Brep.CreatePlanarUnion(operation.First + operation.Second, plane, tolerances.Absolute)).Map(regions => Covering(operation.First + operation.Second, regions)),
             intersection: Meet(
                 operation.First,
                 operation.Second,
@@ -56,9 +55,17 @@ public static class Booleans {
             difference: PerFirst(operation.First, first => operation.Second.IsEmpty
                 ? Products.Copied(first).Map(static copy => Seq(copy))
                 : operation.Second.Tail.Fold(Remaining(first, operation.Second[0]), (held, cutter) =>
-                    Products.Acquired(held).Bind(pieces => Products.Each(pieces.Map(piece => Remaining(piece, cutter)))).Map(static cut => cut.Flatten()).Bracket())));
+                    Products.Acquired(held).Bind(pieces => Products.Transfer(pieces.Map(piece => Remaining(piece, cutter)))).Map(static cut => cut.Flatten()).Bracket())));
 
         IO<Seq<Brep>> Remaining(Brep piece, Brep cutter) => Products.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerances.Absolute), required: false);
+    }
+
+    private static Seq<Grouped<Brep, int>> Covering(Seq<Brep> operands, Seq<Brep> regions) {
+        ILookup<int, int> owners = operands.SelectMany(static (operand, input) => operand.Faces.Select(face => (Edge: operand.Edges[face.AdjacentEdges()[0]], Input: input)))
+            .Select(static side => (At: side.Edge.PointAt(side.Edge.Domain.Mid), side.Input))
+            .Select(side => (Region: Enumerable.Range(0, regions.Count).MinBy(region => regions[region].ClosestPoint(side.At).DistanceTo(side.At)), side.Input))
+            .Distinct().ToLookup(static side => side.Region, static side => side.Input);
+        return regions.Map((region, index) => new Grouped<Brep, int>(region, toSeq(owners[index]).Strict())).Strict();
     }
 
     // --- [MESHES]
@@ -88,7 +95,7 @@ public static class Booleans {
 
     public static IO<Seq<Grouped<Seq<Curve>, int>>> Regions(Tolerances tolerances, Seq<Curve> curves, Plane plane, Seq<Point3d> points, bool combineRegions)
         => (from regions in use(Products.Of(() => Curve.CreateBooleanRegions(curves, plane, points, combineRegions, tolerances.Absolute)))
-            from shapes in Products.Each(toSeq(Range(0, regions.RegionCount)).Map(index => Products.Many(() => regions.RegionCurves(index), required: false)))
+            from shapes in Products.Transfer(toSeq(Range(0, regions.RegionCount)).Map(index => Products.Many(() => regions.RegionCurves(index), required: false)))
             let owners = Enumerable.Range(0, regions.PointCount).ToLookup(regions.RegionPointIndex)
             select shapes.Map((shape, index) => new Grouped<Seq<Curve>, int>(shape, toSeq(owners[index]))).Strict()).Bracket();
 
@@ -108,10 +115,10 @@ public static class Booleans {
             select rows.Zip(inputs, static (row, owners) => new Grouped<T, int>(row, toSeq(owners))).Strict()).BracketFail();
 
     private static IO<Seq<Grouped<T, int>>> PerFirst<T>(Seq<T> first, Func<T, IO<Seq<T>>> step) where T : GeometryBase
-        => Products.Each(first.Map(step))
+        => Products.Transfer(first.Map(step))
             .Map(static groups => groups.Map(static (pieces, index) => pieces.Map(piece => new Grouped<T, int>(piece, [index]))).Flatten().Strict());
 
     private static IO<Seq<Grouped<T, int>>> Meet<T>(Seq<T> first, Seq<T> second, IO<Seq<T>> union, Func<T, T, IO<Seq<T>>> binary) where T : GeometryBase
         => (second.Count > 1 ? Products.Acquired(union) : IO.pure(second))
-            .Bind(pieces => PerFirst(first, operand => Products.Each(pieces.Map(piece => binary(operand, piece))).Map(static rows => rows.Flatten()))).Bracket();
+            .Bind(pieces => PerFirst(first, operand => Products.Transfer(pieces.Map(piece => binary(operand, piece))).Map(static rows => rows.Flatten()))).Bracket();
 }

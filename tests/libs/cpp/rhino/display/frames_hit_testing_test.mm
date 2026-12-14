@@ -313,14 +313,21 @@ auto place(ON_3dPoint point) -> rasm_rhino_place { return {.x = {.constant = poi
 
 auto placement(ON_3dPoint origin) -> Placement {
     const ON_Xform frame = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
-    return {{.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .ahead = true}, 1.0, 1.0, 1U, rasm_rhino_style_state_idle, true};
+    return {
+        .frame = {.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .ahead = true},
+        .shown = 1.0,
+        .opacity = 1.0,
+        .copies = 1U,
+        .state = rasm_rhino_style_state_idle,
+        .visible = true,
+    };
 }
 
 auto picking_list(const CRhinoViewport& viewport, std::span<const ON_3dPoint> origins, rasm_rhino_place point = {}) -> std::unique_ptr<List> {
     Rows rows{};
     rows.styles.resize(1U);
     rows.styles.front().pickbox_radius = 12.0;
-    rows.parts = std::views::iota(0U, static_cast<std::uint32_t>(origins.size())) | std::views::transform([](std::uint32_t part) {
+    rows.parts = std::views::indices(static_cast<std::uint32_t>(origins.size())) | std::views::transform([](std::uint32_t part) {
         rasm_rhino_part row{};
         row.primitives = {.first = part, .count = 1U};
         row.group = part;
@@ -333,6 +340,7 @@ auto picking_list(const CRhinoViewport& viewport, std::span<const ON_3dPoint> or
     list->marked.resize(origins.size());
     list->evaluations.resize(1U);
     Evaluation& evaluation = list->evaluations.front();
+    evaluation.refreshed.emplace();
     evaluation.dpi = 1.0;
     evaluation.viewport = viewport.RuntimeSerialNumber();
     evaluation.built.resize(origins.size());
@@ -556,8 +564,8 @@ TEST_CASE("Repeated placements rotate then translate every copy and pick the tra
     List& list = *owner;
     auto& repeated = list.evaluations.front().placements.front();
     repeated.copies = 4U;
-    repeated.offset = ON_3dVector{2.0, 3.0, 2.0};
-    repeated.rotation = std::numbers::pi / 2.0;
+    repeated.frame.offset = ON_3dVector{2.0, 3.0, 2.0};
+    repeated.frame.rotation = std::numbers::pi / 2.0;
     const auto transformed = copy_of(repeated, copy) * ON_3dPoint{1.0, 2.0, 0.0};
     CHECK_THAT(xyz_of(transformed), approx_vec(xyz_of(point), 1.0e-10, 0.0));
     ON_Xform screen;
@@ -699,7 +707,7 @@ TEST_CASE("Interned widget names keep identity and contents through substantial 
     const ON_wString* const first_interned = &state.intern(first);
     const ON_wString* const second_interned = &state.intern(second);
     REQUIRE(first_interned != second_interned);
-    std::ranges::for_each(std::views::iota(0, 1024), [&](int index) {
+    std::ranges::for_each(std::views::indices(1024), [&](int index) {
         const auto formatted = std::format("Member {}", index);
         const ON_wString name{formatted.c_str()};
         const auto& _ = state.intern(name);

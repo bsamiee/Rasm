@@ -636,6 +636,11 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
             .. Members(types.Resolved(typeof(IEqualityComparer<>)), nameof(IEqualityComparer<>.Equals)),
         ];
         ImmutableArray<ISymbol> sectionIndices = Declared(compilation, "P:Rhino.DocObjects.SectionStyle.HatchIndex", "P:Rhino.DocObjects.SectionStyle.BoundaryLinetypeIndex");
+        ImmutableArray<ISymbol> numberTests = Declared(compilation, "M:System.Double.IsNaN(System.Double)", "M:System.Double.IsFinite(System.Double)", "M:System.Double.IsInfinity(System.Double)");
+        ImmutableArray<ISymbol> finiteMissing = Declared(compilation,
+            "P:Rhino.Geometry.Interval.Min", "P:Rhino.Geometry.Interval.Max", "M:Rhino.Geometry.Interval.ParameterAt(System.Double)", "M:Rhino.Geometry.Interval.NormalizedParameterAt(System.Double)",
+            "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d)", "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d,Rhino.Geometry.Plane)",
+            "M:Rhino.Geometry.Arc.ClosestParameter(Rhino.Geometry.Point3d)", "P:Rhino.Geometry.Box.Area", "P:Rhino.Geometry.Box.Volume");
         ImmutableArray<ISymbol> progress = Declared(compilation, "M:Rhino.UI.StatusBar.UpdateProgressMeter(System.UInt32,System.String,System.Int32,System.Boolean)");
         ImmutableArray<IMethodSymbol> defaults = Members(LanguageExtTypes.For(compilation).Option, "IfNone");
         ControlFlow flow = ControlFlow.For(compilation);
@@ -678,6 +683,10 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
             && ((consumer is IConstantPatternOperation ? Ancestor<IIsPatternOperation>(consumer, static _ => true) : null)?.Syntax
                 ?? consumer?.Syntax ?? reference.Syntax) is var site
                 ? [Diagnostic.Create(Descriptors.s_unsetSentinel, reference.Syntax.GetLocation(), site, Label(member), use)]
-                : [])];
+                : []),
+            new Rule.Members<IInvocationOperation>(numberTests, (call, analysis) => call.Arguments is [{ Value: var tested }]
+                && flow.Origins(ControlFlow.At(tested), analysis.CancellationToken).Select(static origin => Target(origin.Operation)).FirstOrDefault(member => Among(member, finiteMissing)) is { } missing
+                    ? [Diagnostic.Create(Descriptors.s_unsetSentinel, call.Syntax.GetLocation(), call.Syntax, Label(missing), "an ordinary number")]
+                    : [])];
     }
 }

@@ -22,8 +22,9 @@ public sealed partial class MapReading {
         Sampling sampling, WrapMode wrap)
         => new PixelPass.Warped(input, [new WarpSample(
             Switch(
-                (Source: map.Match(Some: image => Fit(image, tile, extent), None: () => input).Straight, Sigma: softness.Pixels(extent),
-                    Gain: Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation), Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
+                (Source: map.Match(
+                        Some: image => Fit(this == Offsets ? PixelPass.Of(image) : PixelPass.Of(image, new ColorEncoding(working, new Transfer.Linear())), image.Extent, tile, extent), None: () => input).Straight,
+                    Sigma: softness.Pixels(extent), Gain: Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation), Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
                 gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
                     Relief(state.Source, state.Sigma, state.Working, state.Exposure), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
                 luma: static state => new CoordinateMap.Offsets(Relief(state.Source, state.Sigma, state.Working, state.Exposure), Offset(state.Gain, 1f), state.Sampling, state.Wrap),
@@ -43,12 +44,10 @@ public sealed partial class MapReading {
 
     private static Matrix4x4 Offset(Matrix3x2 gain, float down) => Matrix4x4.CreateScale(2f, 2f * down, 0f) * Matrix4x4.CreateTranslation(-1f, -down, 0f) * new Matrix4x4(gain);
 
-    private static PixelPass Fit(PixelFrame image, Option<ShortSideLength> tile, PixelExtent extent)
-        => new PixelPass.Image(new ImageSource.Frame(image)) switch {
-            var source => tile.Match(
-                Some: length => (PixelPass)new PixelPass.Generated(extent, new ProceduralField.Tiled(source, Matrix3x2.CreateScale((float)(image.Extent.Height / length.Pixels(extent))), None)),
-                None: () => new PixelPass.Filtered(source, new ImageFilter.Scale(extent, Sampling.Linear))),
-        };
+    private static PixelPass Fit(PixelPass source, PixelExtent held, Option<ShortSideLength> tile, PixelExtent extent)
+        => tile.Match<PixelPass>(
+            Some: length => new PixelPass.Generated(extent, new ProceduralField.Tiled(source, Matrix3x2.CreateScale((float)(held.Height / length.Pixels(extent))), None)),
+            None: () => new PixelPass.Filtered(source, new ImageFilter.Scale(extent, Sampling.Linear)));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

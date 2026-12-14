@@ -31,7 +31,7 @@ public class HermiteSplineBenchmarks {
             (double jy, DeterministicLcg afterY) = afterX.NextRange(-0.2d, 0.2d);
             (double jz, DeterministicLcg next) = afterY.NextRange(-0.2d, 0.2d);
             double t = index * 0.12d;
-            return (new Vector3D<double>(t + jx, (double.Sin(t) * 2.5d) + jy, (double.Cos(t * 0.5d) * 1.5d) + jz), next);
+            return (new Vector3D<double>(t + jx, double.Sin(t) * 2.5d + jy, double.Cos(t * 0.5d) * 1.5d + jz), next);
         }).Items);
         _expected = Digest(Tcb());
     }

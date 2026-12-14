@@ -84,7 +84,7 @@ internal static class Descriptors {
         "TRZ2021", Categories.RhinoCommon,
         "Rhino unset sentinel read as absence or validity, test validity",
         "`{0}` reads `{1}` as {2}, decode Rhino absence at the boundary and carry it through `Option`",
-        "Carry Rhino absence through an option. The rule reports an unset value as a parameter default or fallback, and comparisons where Rhino provides a validity predicate.");
+        "Carry Rhino absence through an option. The rule reports an unset value as a parameter default or fallback, comparisons where Rhino provides a validity predicate, and `IsNaN` or `IsFinite` over a result whose unset value is finite.");
 
     internal static readonly DiagnosticDescriptor s_scriptInEventWatcher = Rule(
         "TRZ2022", Categories.RhinoCommon,

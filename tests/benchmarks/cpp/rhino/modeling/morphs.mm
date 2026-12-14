@@ -107,9 +107,10 @@ auto points_of(std::size_t count, Deterministic_lcg& lcg) -> std::vector<rasm_rh
     }) | std::ranges::to<std::vector>();
 }
 
-auto digest_of(std::ranges::input_range auto&& points) -> std::uint64_t {
-    return std::ranges::fold_left(points, digest_seed, [](std::uint64_t digest, const rasm_rhino_point& point) { return mix_f64(mix_f64(mix_f64(digest, point.x), point.y), point.z); });
-}
+constexpr auto agrees = [](const auto& left, const auto& right) static {
+    constexpr auto coordinates = [](const rasm_rhino_point& point) static { return std::array{point.x, point.y, point.z}; };
+    return std::ranges::equal(left, right, {}, coordinates, coordinates);
+};
 
 }
 
@@ -132,7 +133,7 @@ auto digest_of(std::ranges::input_range auto&& points) -> std::uint64_t {
     verify_oracle(state, created, "rasm_rhino_morph_create refused the morph fixture");
     const auto last = measure(state, [&] { return rasm_rhino_points_morph(morph.get(), points.data(), points.size(), morphed.data()); });
     verify_oracle(state,
-        last == rasm_rhino_status_done && digest_of(morphed | std::views::take(32)) == digest_of(reference) && digest_of(morphed) != digest_of(points),
+        last == rasm_rhino_status_done && agrees(morphed | std::views::take(32), reference) && !agrees(morphed, points),
         "batch morph disagrees with single-point results or left all points unchanged");
     processed(state, static_cast<std::int64_t>(count), static_cast<std::int64_t>(count * 2U * sizeof(rasm_rhino_point)));
 }

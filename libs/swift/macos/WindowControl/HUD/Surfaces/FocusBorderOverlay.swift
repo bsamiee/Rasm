@@ -377,7 +377,8 @@ struct FocusBorderShaderView: View {
     let tint: PerceptualColor?
 
     var body: some View {
-        HUDMetalCanvas(accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
+        let moves = motionPolicy.permitsAmbientMotion && configuration.animationSpeed > 0
+        HUDMetalCanvas(cadence: moves ? configuration.style.cadence : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
             let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []

@@ -1,8 +1,38 @@
 public import CoreGraphics
 internal import Darwin
+internal import EffectsLayout
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
 internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum FinishingFunction: String, EffectFunction {
+    case gainMap = "gain_map_rgb"
+    case luminanceGainMap = "gain_map_luminance"
+    case lightLeak = "light_leak"
+    case deband
+    case edgeAntialias = "edge_antialias"
+    case protectedEdgeAntialias = "protected_edge_antialias"
+    case engraving = "line_engraving"
+    case heightEngraving = "height_line_engraving"
+    case normalEngraving = "normal_line_engraving"
+
+    var usage: Shader.UsageType {
+        switch self {
+        case .gainMap, .luminanceGainMap, .lightLeak, .engraving, .heightEngraving, .normalEngraving: .colorEffect
+        case .deband, .edgeAntialias, .protectedEdgeAntialias: .layerEffect
+        }
+    }
+
+    var readsImage: Bool {
+        switch self {
+        case .gainMap, .luminanceGainMap, .protectedEdgeAntialias, .heightEngraving, .normalEngraving: true
+        case .lightLeak, .deband, .edgeAntialias, .engraving: false
+        }
+    }
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,9 +73,38 @@ public struct FinishingGainMap: Equatable, Sendable {
         self.channels = channels
     }
 
-    var coefficients: [SIMD3<Float>] {
-        let values = [minimumLogGain, maximumLogGain, gamma, standardOffset, hdrOffset]
-        return channels == .rgb ? values : values.map { value in SIMD3(repeating: value.x) }
+    internal func record(weight: Float) -> GainMapRecord {
+        let lanes: (SIMD3<Float>) -> SIMD3<Float> = { value in
+            switch channels {
+            case .rgb: value
+            case .luminance: SIMD3(repeating: value.x)
+            }
+        }
+        return GainMapRecord(
+            minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standardOffset: lanes(standardOffset), alternateOffset: lanes(hdrOffset), weight: weight)
+    }
+
+    fileprivate func draw(displayHeadroom: Float, image: Image?) -> EffectDraw {
+        let function: FinishingFunction =
+            switch channels {
+            case .rgb: .gainMap
+            case .luminance: .luminanceGainMap
+            }
+        return EffectDraw(function, record(weight: weight(at: displayHeadroom)), image: image)
+    }
+
+    public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
+        try gain.validateWrite(inputs: [standard, hdr], device: graph.commandQueue.device)
+        let kernel =
+            switch channels {
+            case .rgb: "encode_gain_rgb"
+            case .luminance: "encode_gain_luminance"
+            }
+        try EffectLibrary.encode([EffectLibrary.pass(kernel, textures: [gain, standard, hdr], buffers: [.value(record(weight: 0))])], into: &graph)
+    }
+
+    public func encode(standard: any MTLTexture, gain: any MTLTexture, displayHeadroom: Float, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
+        try draw(displayHeadroom: displayHeadroom, image: nil).encode(source: standard, image: gain, destination: output, context: context, into: &graph)
     }
 
     func weight(at displayHeadroom: Float) -> Float {
@@ -71,28 +130,29 @@ public struct FinishingLightLeak: Equatable, Sendable {
         self.cutProgress = cutProgress.flatMap { progress in progress.isFinite ? simd_clamp(progress, 0, 1) : nil }
     }
 
-    func animation(at time: Double) -> SIMD4<Float> {
-        let radians = angle.radians.isFinite ? angle.radians.truncatingRemainder(dividingBy: 2 * Double.pi) : 0
-        let tick = Float(time)
-        return SIMD4(Float(radians), tick.isFinite ? tick : 0, strength, cutProgress ?? -1)
+    fileprivate func draw(context: EffectContext) -> EffectDraw {
+        let envelope = cutProgress.map { progress in sin(.pi * progress) } ?? 1
+        return EffectDraw(FinishingFunction.lightLeak, LightLeakRecord(angle: angle.turned, time: Float(context.time), exposure: strength * envelope, seed: seed), colors: [context.resolveRGBA(color)])
     }
 }
 
 public struct FinishingAntialiasing: Equatable, Sendable {
-    public enum Encoding: Equatable, Sendable {
-        case displayEncoded
-        case linear
-    }
-
     public let threshold: Float
     public let searchLength: UInt8
-    public let encoding: Encoding
 
-    public init(encoding: Encoding, threshold: Float = 0.06, searchLength: UInt8 = 12) {
+    public init(threshold: Float = 0.06, searchLength: UInt8 = 12) {
         self.threshold = threshold.isFinite ? simd_clamp(threshold, 0, 1) : 0.06
         self.searchLength = max(1, searchLength)
-        self.encoding = encoding
     }
+
+    fileprivate func draw(function: FinishingFunction, protection: Image?, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        let record = EdgeAntialiasRecord(threshold: threshold, search: UInt32(max(1, Double(searchLength) * budget.sampleScale)))
+        let reach = CGFloat(record.search) * context.pixelLength
+        return EffectDraw(function, record, image: protection, reach: CGSize(width: reach, height: reach))
+    }
+
+    public func encode(source: any MTLTexture, protection: any MTLTexture, to output: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
+    { try draw(function: .protectedEdgeAntialias, protection: nil, context: context, budget: budget).encode(source: source, image: protection, destination: output, context: context, into: &graph) }
 }
 
 public struct FinishingDeband: Equatable, Sendable {
@@ -104,6 +164,11 @@ public struct FinishingDeband: Equatable, Sendable {
         self.radius = radius.isFinite ? max(0, radius) : 0
         self.threshold = threshold.isFinite ? max(0, threshold) : 0
         self.dither = dither.isFinite ? max(0, dither) : 0
+    }
+
+    fileprivate func draw(in size: CGSize, budget: EffectBudget) -> EffectDraw {
+        let record = DebandRecord(radius: min(radius * Float(budget.sampleScale), Float(max(size.width, size.height))), threshold: threshold, dither: dither)
+        return EffectDraw(FinishingFunction.deband, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
     }
 }
 
@@ -124,9 +189,14 @@ public struct FinishingEngraving: Equatable, Sendable {
         self.paper = paper
     }
 
-    var settings: SIMD4<Float> {
-        let radians: (Angle) -> Float = { angle in angle.radians.isFinite ? Float(angle.radians.truncatingRemainder(dividingBy: 2 * Double.pi)) : 0 }
-        return SIMD4(spacing, radians(primaryAngle), radians(crossAngle), bend)
+    fileprivate func draw(function: FinishingFunction, relief: Image?, context: EffectContext) -> EffectDraw {
+        EffectDraw(
+            function, EngravingRecord(angles: SIMD2(primaryAngle.turned, crossAngle.turned), spacing: spacing, bend: bend), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)],
+            image: relief)
+    }
+
+    public func encode(source: any MTLTexture, relief: FinishingRelief<any MTLTexture>, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
+        try draw(function: relief.function, relief: nil, context: context).encode(source: source, image: relief.map, destination: output, context: context, into: &graph)
     }
 }
 
@@ -134,17 +204,23 @@ public enum FinishingRelief<Map: Sendable>: Sendable {
     case height(Map)
     case encodedNormal(Map)
 
-    var binding: (map: Map, encoding: Float) {
+    fileprivate var map: Map {
         switch self {
-        case .height(let image): (image, 1)
-        case .encodedNormal(let image): (image, 2)
+        case .height(let map), .encodedNormal(let map): map
+        }
+    }
+
+    fileprivate var function: FinishingFunction {
+        switch self {
+        case .height: .heightEngraving
+        case .encodedNormal: .normalEngraving
         }
     }
 }
 
 extension FinishingRelief: Equatable where Map: Equatable {}
 
-public enum FinishingEffect: InlineSurfaceEffect {
+public enum FinishingEffect: DrawnEffect {
     case gainMap(Image, FinishingGainMap, displayHeadroom: Float)
     case lightLeak(FinishingLightLeak)
     case deband(FinishingDeband)
@@ -158,46 +234,26 @@ public enum FinishingEffect: InlineSurfaceEffect {
         }
     }
 
-    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let makeShader: (String, [Shader.Argument]) -> Shader = { name, arguments in
-            Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: name), arguments: [.boundingRect] + arguments)
+    public var authoredColors: Set<Color> {
+        switch self {
+        case .lightLeak(let leak): [leak.color]
+        case .lineEngraving(let engraving, _): [engraving.ink, engraving.paper]
+        case .gainMap, .deband, .edgeAntialias: []
         }
-        let footprint = Float(context.pixelLength)
-        return switch self {
-        case .gainMap(let image, let map, let displayHeadroom):
-            .color(
-                makeShader(
-                    "finishing_gain_map",
-                    map.coefficients.map { value in .float3(value.x, value.y, value.z) } + [.float2(map.weight(at: displayHeadroom), map.channels == .luminance ? 1 : 0), .image(image)]))
-        case .lightLeak(let leak):
-            .color(
-                makeShader(
-                    "finishing_light_leak", [.finishingVector(leak.animation(at: context.time)), .float2(Float(UInt16(truncatingIfNeeded: leak.seed)), Float(leak.seed >> 16)), .color(leak.color)]))
-        case .deband(let settings):
-            {
-                let radius = min(settings.radius * Float(budget.sampleScale), Float(max(size.width, size.height)))
-                let shader = makeShader("finishing_deband", [.float4(radius, settings.threshold, settings.dither, footprint)])
-                return .layer(shader, maxSampleOffset: CGSize(width: CGFloat(radius), height: CGFloat(radius)))
-            }()
+    }
+
+    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        switch self {
+        case .gainMap(let image, let map, let displayHeadroom): map.draw(displayHeadroom: displayHeadroom, image: image)
+        case .lightLeak(let leak): leak.draw(context: context)
+        case .deband(let settings): settings.draw(in: size, budget: budget)
         case .edgeAntialias(let settings, let protection):
-            {
-                let steps = max(1, Float(settings.searchLength) * Float(budget.sampleScale))
-                let shaders: [Shader.Argument] = [.float4(settings.threshold, steps, footprint, settings.encoding == .linear ? 1 : 0)]
-                let binding = protection.map { [.image($0)] as [Shader.Argument] } ?? []
-                let shader = makeShader(protection == nil ? "finishing_edge_antialias" : "finishing_edge_antialias_mask", shaders + binding)
-                let reach = CGFloat(steps * footprint)
-                return .layer(shader, maxSampleOffset: CGSize(width: reach, height: reach))
-            }()
-        case .lineEngraving(let settings, let relief):
-            {
-                let options: [Shader.Argument] = [.finishingVector(settings.settings), .color(settings.ink), .color(settings.paper)]
-                let binding = relief.map { data in [.float(data.binding.encoding), .image(data.binding.map)] as [Shader.Argument] } ?? []
-                return .color(makeShader(relief == nil ? "finishing_line_engraving" : "finishing_line_engraving_relief", options + binding))
-            }()
+            settings.draw(function: protection == nil ? .edgeAntialias : .protectedEdgeAntialias, protection: protection, context: context, budget: budget)
+        case .lineEngraving(let settings, let relief): settings.draw(function: relief?.function ?? .engraving, relief: relief?.map, context: context)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Shader.Argument { fileprivate static func finishingVector(_ value: SIMD4<Float>) -> Self { .float4(value.x, value.y, value.z, value.w) } }
+extension Angle { internal var turned: Float { radians.isFinite ? Float(radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 } }

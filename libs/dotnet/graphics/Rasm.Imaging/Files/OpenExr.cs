@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -9,6 +11,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using TinyEXR;
 using TinyEXR.IO;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -16,15 +19,14 @@ namespace Rasm.Imaging.Files;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ExrChannels {
-    public static readonly ExrChannels Rgb = new(["R", "G", "B"], color: true);
-    public static readonly ExrChannels Rgba = new(["R", "G", "B", "A"], color: true);
-    public static readonly ExrChannels Coordinates = new(["R", "G", "B", "A"], color: false);
-    public static readonly ExrChannels Z = new(["Z"], color: false);
-    public static readonly ExrChannels Xyz = new(["X", "Y", "Z"], color: false);
-    public static readonly ExrChannels V = new(["V"], color: false);
+    public static readonly ExrChannels Rgb = new(["R", "G", "B"], primary: true);
+    public static readonly ExrChannels Rgba = new(["R", "G", "B", "A"], primary: true);
+    public static readonly ExrChannels Z = new(["Z"], primary: false);
+    public static readonly ExrChannels Xyz = new(["X", "Y", "Z"], primary: false);
+    public static readonly ExrChannels V = new(["V"], primary: false);
 
     internal Seq<string> Names { get; }
-    internal bool Color { get; }
+    internal bool Primary { get; }
 }
 
 public sealed record ExrLayer<TPixels>(Option<string> Name, TPixels Pixels, ExrChannels Channels) where TPixels : notnull;
@@ -63,82 +65,117 @@ public abstract partial record ImageFile {
 
     public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors)
         => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => new PixelPass.Positional(ids, new PositionalOperation.Matte(
-            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, size, size, block => {
+            PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), block => {
                 Vector4[] table = new Vector4[size.Width * size.Height];
                 _ = colors.Pairs.Iter(entry => table[entry.Key] = new Vector4(entry.Value, 1f));
                 table.CopyTo(MemoryMarshal.Cast<float, Vector4>(block));
-            }))))));
+            })))));
 
     // --- [CASES]
 
-    public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, Option<Gamut> Gamut, bool Multipart) : ImageFile {
+    public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, bool Multipart) : ImageFile {
         private static readonly WriterLimits s_limits = new(
             maximumParts: int.MaxValue, maximumChannelsPerPart: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumHeaderByteCount: long.MaxValue,
             maximumBlocksPerPart: int.MaxValue, maximumTotalBlocks: long.MaxValue, maximumOffsetTableByteCount: long.MaxValue, maximumDimension: long.MaxValue,
             maximumUncompressedBlockByteCount: int.MaxValue, maximumEncodedBlockByteCount: int.MaxValue);
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
-            => (from floating in IO.lift(Fault.Unless(Depth.Levels.IsNone, ImagingReason.Unsupported, Depth))
-                from canvas in IO.lift(Canvas(Layers.Map(static layer => layer.Pixels), windowed: !Multipart))
-                from sink in use(() => new StreamDataSink(stream, stream.Position, leaveOpen: true))
-                from writer in use(() => ExrWriter.OpenAsyncSink(sink, new WriterOptions(s_limits, forceMultipart: Multipart)))
-                from parts in IO.lift<Seq<(int Index, Seq<ExrLayer<PixelFrame>> Layers)>>(() => (Multipart ? Layers.Map(static layer => Seq(layer)) : Seq(Layers))
-                    .Map(layers => (writer.AddPart(Described(layers, canvas.Extent, metadata)), layers)).Strict())
-                    .Catch(static error => error.HasException<ArgumentException>(), error => IO.fail<Seq<(int Index, Seq<ExrLayer<PixelFrame>> Layers)>>(
-                        Fault.Of(ImagingReason.Refused, Layers.Map(static layer => layer.Name), inner: error)))
-                let steps = Enumerable.Empty<Func<CancellationToken, ValueTask<WriterResult>>>()
-                    .Append(writer.BeginAsync)
-                    .Concat(parts.AsEnumerable().SelectMany(part => Enumerable.Range(0, writer.GetNumBlocks(part.Index)).Select(Func<CancellationToken, ValueTask<WriterResult>> (block) => token => {
-                        Box2i region = writer.GetBlockInfo(part.Index, block).Region;
-                        return writer.WriteScanlineBlockAsync(part.Index, region.MinY, [.. part.Layers.AsEnumerable().SelectMany(layer => Buffers(layer, region))], token);
-                    })))
-                    .Append(writer.EndAsync)
-                from outcome in IO.liftVAsync(environment => steps.ToAsyncEnumerable()
-                    .Select(static (step, token) => step(token))
-                    .Select(static result => result.IsSuccess ? Fin.Succ(unit) : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New)))
-                    .FirstOrDefaultAsync(static outcome => outcome.IsFail, unit, environment.Token))
-                from written in IO.lift(outcome)
-                select written).Bracket();
+            => from canvas in IO.lift(
+                   from floating in Fault.Unless(Depth.Levels.IsNone, ImagingReason.Unsupported, Depth)
+                   from held in Canvas(Layers.Map(static layer => layer.Pixels), windowed: !Multipart)
+                   from linear in Fault.Unless(held.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, held.Encoding)
+                   select held)
+               let parts = Multipart ? Layers.Map(static layer => Seq(layer)) : Seq(Layers)
+               from headers in IO.lift(parts.Traverse(part => Described(part, canvas, metadata)).As())
+               let lane = Lane(headers)
+               from written in lane.Bind(first => {
+                   (int Part, int Block)[] blocks = [.. headers.Map(static (_, part) => part).AsEnumerable().SelectMany(part => Enumerable.Range(0, first.Writer.GetNumBlocks(part)).Select(block => (part, block)))];
+                   long start = stream.Position;
+                   byte[] prefix = first.Written.ToArray();
+                   byte[] offsets = new byte[sizeof(ulong) * blocks.Length];
+                   return from opened in Sent(stream, prefix)
+                          from stored in Kernels.Ordered(
+                              blocks.Length,
+                              lane,
+                              (index, held) => {
+                                  (int part, int block) = blocks[index];
+                                  Box2i region = held.Writer.GetBlockInfo(part, block).Region;
+                                  held.Encode(writer => writer.WriteScanlineBlock(part, region.MinY, Buffers(parts[part], region)));
+                              },
+                              async (index, held, token) => {
+                                  BinaryPrimitives.WriteUInt64LittleEndian(offsets.AsSpan(sizeof(ulong) * index), (ulong)(stream.Position - start));
+                                  await stream.WriteAsync(held.Written, token).ConfigureAwait(false);
+                                  return held.Outcome;
+                              })
+                          let end = stream.Position
+                          from seeked in IO.lift(() => stream.Seek(start + prefix.Length - offsets.Length, SeekOrigin.Begin))
+                          from tabled in Sent(stream, offsets)
+                          from restored in IO.lift(() => stream.Seek(end, SeekOrigin.Begin))
+                          select unit;
+               }).Bracket()
+               select written;
 
-        private Header Described(Seq<ExrLayer<PixelFrame>> layers, PixelExtent canvas, FileMetadata metadata) {
+        private static IO<Unit> Sent(Stream stream, byte[] data) => IO.liftVAsync(async environment => {
+            await stream.WriteAsync(data, environment.Token).ConfigureAwait(false);
+            return unit;
+        });
+
+        private IO<ExrLane> Lane(Seq<Header> headers)
+            => from lane in use(() => new ExrLane(new WriterOptions(s_limits, forceMultipart: Multipart)))
+               from begun in IO.lift(() => headers.Iter(header => ignore(lane.Writer.AddPart(header))))
+                   .Catch(static error => error.HasException<ArgumentException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, headers.Map(static header => header.Name), inner: error))).As()
+               from prefixed in IO.lift(() => {
+                   lane.Encode(static writer => writer.Begin());
+                   return lane.Outcome;
+               })
+               select lane;
+
+        private static bool Colored(ExrLayer<PixelFrame> layer) => layer is { Channels.Primary: true, Pixels.Content: PixelContent.Colors };
+
+        private Fin<Header> Described(Seq<ExrLayer<PixelFrame>> layers, (PixelFrame Frame, Option<ColorEncoding> Encoding) canvas, FileMetadata metadata) {
             Rectangle window = layers[0].Pixels.Window;
+            bool colored = layers.Exists(Colored);
             Seq<(string Name, string Text)> text = [
                 ("capDate", metadata.Stamp),
                 ("Software", metadata.Software),
-                .. (layers.Exists(static layer => layer.Channels.Color) ? Gamut.Bind(static gamut => gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
+                .. (colored ? canvas.Encoding.Bind(static encoding => encoding.Gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
                 .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
             ];
-            return new Header(
-                PartType.Scanline,
-                new Box2i(window.Left, window.Top, window.Right - 1, window.Bottom - 1),
-                layers.Bind(layer => Stored(layer).Names.Map(name => new Channel(name, Stored(layer).Type))),
-                compression: Codec == ExrCompression.Pxr24 && !layers.ForAll(static layer => layer.Channels.Color) ? Compression.ZIP : Codec.Method,
-                displayWindow: new Box2i(0, 0, canvas.Width - 1, canvas.Height - 1),
-                name: (Multipart ? layers[0].Name : None).Fold<string?>(state: null, static (_, name) => name),
-                chromaticities: Gamut.Filter(static gamut => gamut.InteropId.IsNone).Map(static gamut => gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
-                    (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
-                    (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
-                attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text))))
-                .WithFloatAttribute("utcOffset", (float)-metadata.Created.Offset.TotalSeconds)
-                .WithFloatAttribute("xDensity", (float)metadata.Density);
+            return Fault.Unless(!colored || layers.ForAll(static layer => !layer.Channels.Primary || Colored(layer)), ImagingReason.Mismatch, layers.Map(static layer => (layer.Name, layer.Pixels.Content)))
+                .Map(_ => new Header(
+                    PartType.Scanline,
+                    new Box2i(window.Left, window.Top, window.Right - 1, window.Bottom - 1),
+                    layers.Bind(layer => Stored(layer) switch { var stored => stored.Names.Map(name => new Channel(name, stored.Type)) }),
+                    compression: Codec == ExrCompression.Pxr24 && !layers.ForAll(Colored) ? Compression.ZIP : Codec.Method,
+                    displayWindow: new Box2i(0, 0, canvas.Frame.Extent.Width - 1, canvas.Frame.Extent.Height - 1),
+                    name: (Multipart ? layers[0].Name : None).Fold<string?>(state: null, static (_, name) => name),
+                    chromaticities: canvas.Encoding.Map(static encoding => encoding.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
+                        (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
+                        (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
+                    attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text))))
+                    .WithFloatAttribute("utcOffset", (float)-metadata.Created.Offset.TotalSeconds)
+                    .WithFloatAttribute("xDensity", (float)metadata.Density));
         }
 
         private (Seq<string> Names, OutputDepth Depth, PixelType Type) Stored(ExrLayer<PixelFrame> layer)
             => (layer.Channels.Names.Map(channel => layer.Name.Match(Some: name => $"{name}.{channel}", None: () => channel)),
-                layer.Channels.Color ? Depth : OutputDepth.Float32,
-                layer.Channels.Color && Depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float);
+                Colored(layer) ? Depth : OutputDepth.Float32,
+                Colored(layer) && Depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float);
+
+        private ChannelBuffer[] Buffers(Seq<ExrLayer<PixelFrame>> layers, Box2i region) => [.. layers.AsEnumerable().SelectMany(layer => Buffers(layer, region))];
 
         private ChannelBuffer[] Buffers(ExrLayer<PixelFrame> layer, Box2i region) {
             (Seq<string> names, OutputDepth depth, PixelType type) = Stored(layer);
-            Action<ReadOnlySpan<Vector4>, Span<Vector4>> store = layer.Channels.Color ? static (from, into) => from.Into(into, default(Associated)) : static (from, into) => from.CopyTo(into);
             int count = layer.Pixels.Size.Width * (int)region.Height;
             using MemoryOwner<Vector4> pixels = MemoryOwner<Vector4>.Allocate(count);
             using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(count);
             using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(count * depth.SampleBytes);
-            store(MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block).Slice(layer.Pixels.Size.Width * (region.MinY - layer.Pixels.Origin.Y), count), pixels.Span);
+            (layer.Channels.Primary ? layer.Pixels.Content : new PixelContent.Values()).To(AlphaConvention.Associated)(
+                MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block).Slice(layer.Pixels.Size.Width * (region.MinY - layer.Pixels.Origin.Y), count), pixels.Span);
             return [.. names.Map((name, component) => {
                 MemoryMarshal.Cast<Vector4, float>(pixels.Span).AsSpan2D(count, 4).GetColumn(component).CopyTo(samples.Span);
                 depth.Encode(samples.Span, encoded.Span);
+                depth.ToLittleEndian(encoded.Span);
                 return new ChannelBuffer(name, type, encoded.Span);
             })];
         }
@@ -166,33 +203,53 @@ public abstract partial record ImageFile {
             from reader in use(() => ExrReader.OpenAsyncSource(source, s_whole))
             from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
             from chosen in IO.lift(Opened(parsed).Bind(_ => Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer)))
-            from extent in IO.lift(PixelExtent.Validated(int.CreateSaturating(chosen.Header.DisplayWindow.Width), int.CreateSaturating(chosen.Header.DisplayWindow.Height)))
-            from frame in PixelFrame.Filled(extent, canvas => Painted(reader, path, chosen, canvas))
+            let data = chosen.Header.DataWindow
+            let display = chosen.Header.DisplayWindow
+            from extent in IO.lift(Extent(display))
+            from size in IO.lift(Extent(data))
+            from frame in PixelFrame.Filled(
+                new Point(int.CreateSaturating((long)data.MinX - display.MinX), int.CreateSaturating((long)data.MinY - display.MinY)), size, extent, ContentOf(chosen.Header, chosen.Layout),
+                canvas => Painted(reader, path, chosen, canvas))
             select frame).Bracket();
 
-    private static IO<Unit> Painted(ExrReader reader, string path, (int Index, Header Header, ExrLayout Layout) chosen, Memory2D<Vector4> canvas) {
-        bool straight = chosen.Layout.Associated && InteropOf(chosen.Header) != InteropData;
-        canvas.Span.Clear();
-        return Kernels.Banded(
+    private static Fin<PixelExtent> Extent(Box2i window) => PixelExtent.Validated(int.CreateSaturating(window.Width), int.CreateSaturating(window.Height));
+
+    private static IO<Unit> Painted(ExrReader reader, string path, (int Index, Header Header, ExrLayout Layout) chosen, Memory2D<Vector4> canvas)
+        => Kernels.Banded(
             Reads(reader, chosen.Index, chosen.Layout.Channels.Exists(static held => held.Kept is not { XSampling: 1, YSampling: 1 })),
             use(() => ExrReader.OpenSource(new StreamDataSource(File.OpenRead(path)), new ReaderOptions(s_whole.Limits, leaveOpen: false)))
                 .Bind(static opened => IO.lift(Opened(opened.ParseHeader()).Map(_ => opened))),
             (opened, read) => read(opened) switch {
-                var result => Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))).Map(part => Painted(part, chosen.Layout, straight, canvas)),
+                var result => Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))).Map(part => Painted(part, chosen.Layout, canvas)),
             });
-    }
 
     private static Fin<Unit> Opened(ReaderResult result)
         => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
 
-    private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer)
-        => headers.Map(static (header, index) => (Index: index, Header: header))
-            .Bind(part => toSeq(part.Header.Channels.ToLookup(static channel => channel.Name.LastIndexOf('.') is > 0 and var dot ? Some(channel.Name[..dot]) : None).OrderBy(static held => held.Key.IsSome))
-                .Filter(held => layer.IsNone || held.Key == layer)
-                .Choose(held => ExrLayout.Of(toSeq(held.Select(static channel => (channel.Name[(channel.Name.LastIndexOf('.') + 1)..], channel))).Strict()).Map(layout => (part.Index, part.Header, layout)))) switch {
-                    var answering => answering.Find(static held => !held.Header.IsDeep)
-                        .ToFin(answering.Head.Match(Some: static held => Fault.Of(ImagingReason.Unsupported, held.Header.Name), None: () => Fault.Of(ImagingReason.NoSamples, layer))),
-                };
+    private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer) {
+        Seq<(Option<string> Prefix, int Index, Header Header, ExrLayout Layout)> held = headers.Map(static (header, index) => (Index: index, Header: header))
+            .Bind(static part => toSeq(part.Header.Channels.ToLookup(static channel => channel.Name.LastIndexOf('.') is > 0 and var dot ? Some(channel.Name[..dot]) : None).OrderBy(static group => group.Key.IsSome))
+                .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name[(channel.Name.LastIndexOf('.') + 1)..], channel))).Strict()).Map(layout => (group.Key, part.Index, part.Header, layout))))
+            .Strict();
+        Seq<(Option<string> Prefix, int Index, Header Header, ExrLayout Layout)> answering = layer.Match(
+            Some: name => held.Filter(row => row.Prefix == Some(name)) + held.Filter(row => row.Prefix != Some(name) && row.Header.Name == name),
+            None: () => held);
+        return answering.Find(static row => !row.Header.IsDeep).Map(static row => (row.Index, row.Header, row.Layout))
+            .ToFin(answering.Head.Match(Some: static row => Fault.Of(ImagingReason.Unsupported, row.Header.Name), None: () => Fault.Of(ImagingReason.NoSamples, layer)));
+    }
+
+    private static PixelContent ContentOf(Header header, ExrLayout layout)
+        => layout.Color && InteropOf(header) != InteropData
+            ? new PixelContent.Colors(AlphaConvention.Associated, GamutOf(header).Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())))
+            : new PixelContent.Values();
+
+    private static Option<Gamut> GamutOf(Header header)
+        => toSeq(header.Attributes).Find(static attribute => attribute is { Name: "acesImageContainerFlag" }).Bind(static _ => Gamut.OfInterop("lin_ap0_scene"))
+            | InteropOf(header).Bind(Gamut.OfInterop)
+            | Optional(header.Chromaticities).Match(
+                Some: static stated => Gamut.Of(
+                    new(stated.RedX, stated.RedY), new(stated.GreenX, stated.GreenY), new(stated.BlueX, stated.BlueY), new WhitePoint(stated.WhiteX, stated.WhiteY)).ToOption(),
+                None: static () => Some(Gamut.StandardRgb));
 
     private static Func<ExrReader, ReaderResult<Part>>[] Reads(ExrReader parsed, int part, bool whole) {
         (Header header, int rows) = (parsed.GetHeader(part), int.Max(32, (int)parsed.GetBlockInfo(part, 0).Region.Height));
@@ -205,28 +262,23 @@ public abstract partial record ImageFile {
         };
     }
 
-    private static Unit Painted(Part part, ExrLayout layout, bool straight, Memory2D<Vector4> canvas) {
-        (PartLevel level, Box2i display) = (part.GetLevel(0, 0), part.Header.DisplayWindow);
+    private static Unit Painted(Part part, ExrLayout layout, Memory2D<Vector4> canvas) {
+        (PartLevel level, Box2i data) = (part.GetLevel(0, 0), part.Header.DataWindow);
         Part kept = new(
             new Header(PartType.Scanline, level.Region, layout.Channels.Map(static held => held.Kept), chromaticities: part.Header.Chromaticities),
             [new FlatLevel(0, 0, level.Region, layout.Channels.Map(held => new ChannelBuffer(held.Kept.Name, held.Kept.PixelType, held.Samples(level))))],
             isComplete: true);
         InterleavedFloatImage samples = PartConversion.IsLuminanceChroma(kept) ? PartConversion.LuminanceChromaToRgbaFloat(kept) : PartConversion.ToInterleavedFloat(kept);
-        (long left, long top) = ((long)level.Region.MinX - display.MinX, (long)level.Region.MinY - display.MinY);
-        (int x, int y) = ((int)long.Clamp(left, 0, canvas.Width), (int)long.Clamp(top, 0, canvas.Height));
-        (int width, int height) = ((int)long.Clamp(left + samples.Width - x, 0, canvas.Width - x), (int)long.Clamp(top + samples.Height - y, 0, canvas.Height - y));
-        return Range(y, width > 0 ? height : 0).Iter(row => {
-            Span<Vector4> line = canvas.Span.GetRowSpan(row).Slice(x, width);
-            MemoryMarshal.Cast<float, Vector4>(samples.Data).Slice((int)(((row - top) * samples.Width) + x - left), width).CopyTo(line);
-            Unassociated(straight ? line : []);
-        });
+        MemoryMarshal.Cast<float, Vector4>(samples.Data).AsSpan2D(samples.Height, samples.Width)
+            .CopyTo(canvas.Span.Slice((int)((long)level.Region.MinY - data.MinY), (int)((long)level.Region.MinX - data.MinX), samples.Height, samples.Width));
+        return unit;
     }
 
     private static Option<string> InteropOf(Header header)
         => toSeq(header.Attributes).Find(static attribute => attribute is { Name: InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
 }
 
-internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples)> Channels, bool Associated) {
+internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples)> Channels, bool Color) {
     private static readonly FrozenDictionary<string, (int Family, int Component)> s_roles = new (string Name, int Family, int Component)[] {
         ("R", 0, 0), ("Red", 0, 0), ("G", 0, 1), ("Green", 0, 1), ("B", 0, 2), ("Blue", 0, 2), ("A", 0, 3), ("Alpha", 0, 3),
         ("X", 1, 0), ("Y", 1, 1), ("Z", 1, 2), ("Depth", 1, 2), ("W", 1, 3),
@@ -235,7 +287,7 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
 
     public static Option<ExrLayout> Of(Seq<(string Name, Channel Channel)> channels)
         => channels.Map(static held => held.Name).ToFrozenSet(StringComparer.Ordinal) switch {
-            var names when names.IsSupersetOf(["Y", "RY", "BY"]) && !names.Overlaps(["R", "G", "B"]) => new ExrLayout(channels.Map(static held => Renamed(held.Name, held.Channel)), Associated: true),
+            var names when names.IsSupersetOf(["Y", "RY", "BY"]) && !names.Overlaps(["R", "G", "B"]) => new ExrLayout(channels.Map(static held => Renamed(held.Name, held.Channel)), Color: true),
             _ => toSeq(channels.Choose(static held => s_roles.TryGetValue(held.Name, out (int Family, int Component) role) ? Some((role.Family, role.Component, held.Channel)) : None)
                 .OrderBy(static row => row.Family).DistinctBy(static row => row.Component)) switch {
                     [] => None,
@@ -248,11 +300,50 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
             Seq(0, 1, 2, 3).Map(component => (filled.Find(row => row.Component == component).Map(static row => row.Channel) | lone.Filter(_ => component < 3)).Match(
                 Some: channel => Renamed($"{component}", channel),
                 None: () => Constant($"{component}", component is 3 ? Half.One : Half.Zero))).Strict(),
-            filled.Exists(static row => row is { Family: 0, Component: 3 }));
+            filled.Exists(static row => row is { Family: 0, Component: < 3 }) || lone.Exists(static channel => channel.Name.EndsWith('Y')));
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Renamed(string name, Channel channel)
         => (new Channel(name, channel.PixelType, channel.XSampling, channel.YSampling, channel.PerceptuallyLinear), level => level.GetChannel(channel.Name).Data);
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Constant(string name, Half value)
         => (new Channel(name, PixelType.Half), level => MemoryMarshal.AsBytes(Enumerable.Repeat(value, (int)(level.Width * level.Height)).ToArray().AsSpan()));
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class ExrLane : ISeekableDataSink {
+    private readonly ArrayPoolBufferWriter<byte> _bytes = new();
+
+    public ExrLane(WriterOptions options) => Writer = ExrWriter.OpenSink(this, options);
+
+    public ExrWriter Writer { get; }
+    public ReadOnlyMemory<byte> Written => _bytes.WrittenMemory;
+    public Fin<Unit> Outcome { get; private set; } = unit;
+    public long Position { get; private set; }
+
+    public void Encode(Func<ExrWriter, WriterResult> step) {
+        _bytes.Clear();
+        Outcome = step(Writer) switch {
+            { IsSuccess: true } => unit,
+            var result => Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New)),
+        };
+    }
+
+    public DataTransferResult Write(ReadOnlySpan<byte> source) {
+        _bytes.Write(source);
+        Position += source.Length;
+        return DataTransferResult.Success(source.Length);
+    }
+
+    public DataTransferResult Seek(long offset) {
+        Position = offset;
+        return DataTransferResult.Success(0L);
+    }
+
+    public DataTransferResult Flush() => DataTransferResult.Success(0L);
+
+    public void Dispose() {
+        Writer.Dispose();
+        _bytes.Dispose();
+    }
 }

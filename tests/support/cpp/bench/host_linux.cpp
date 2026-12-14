@@ -1,5 +1,6 @@
 #include <benchmark/benchmark_api.h>
 #include <linux/perf_event.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -148,7 +149,7 @@ auto Thread_meter::sample() noexcept -> Reading {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto thermal_state() noexcept -> std::string_view { return "nominal"; }
+auto thermal_state() noexcept -> std::optional<Thermal> { return std::nullopt; }
 
 auto prepare_host() -> void { benchmark::AddCustomContext("perf_event_paranoid", read_meter<std::string>("/proc/sys/kernel/perf_event_paranoid").value_or("absent")); }
 
@@ -160,9 +161,10 @@ auto reset_footprint() noexcept -> void { std::ofstream{"/proc/self/clear_refs"}
 
 auto footprint() noexcept -> Reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
+    rusage usage{};
     return Reading{}
-        .with(Quantity::footprint_bytes, kibibytes_at("/proc/self/smaps_rollup", "Pss:").value_or(unread))
-        .with(Quantity::resident_peak_bytes, kibibytes_at("/proc/self/status", "VmHWM:").value_or(unread));
+        .with(Quantity::footprint_bytes, kibibytes_at("/proc/self/status", "VmHWM:").value_or(unread))
+        .with(Quantity::resident_peak_bytes, getrusage(RUSAGE_SELF, &usage) == 0 ? static_cast<double>(usage.ru_maxrss) * 1024.0 : unread);
 }
 
 }

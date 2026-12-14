@@ -55,7 +55,7 @@ internal sealed partial class ArchBody {
             (_, _, < 1) => Fault.Of(ArchReason.VoussoirsOutside, voussoirs),
             _ => null,
         };
-        voussoirs |= keystone.Count();
+        voussoirs = keystone.IsSome ? voussoirs | 1 : voussoirs;
     }
 }
 

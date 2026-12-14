@@ -20,7 +20,7 @@ public sealed class StatisticsAndMeasurementsTests {
     [TestMethod]
     public void LuminanceMeteringClippingComparisonAndTemperatureMatchCpuOracles() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Vector4[] pixels = [.. Enumerable.Range(0, 64).Select(static i => new Vector4(0.2f + (i % 8 * 0.1f), 0.3f, 0.4f, 1f))];
+        Vector4[] pixels = [.. Enumerable.Range(0, 64).Select(static i => new Vector4(0.2f + i % 8 * 0.1f, 0.3f, 0.4f, 1f))];
         PixelPass data = MetalTests.Data(pixels, extent).Opaque;
 
         float expectedMeanR = pixels.Average(static p => p.X);

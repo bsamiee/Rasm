@@ -7,6 +7,7 @@
 #import <Metal/Metal.h>
 
 #include <chrono>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -67,13 +68,16 @@ public:
 
     auto air_of(std::string_view entry) const -> Air_counts;
     auto inspect_kernel(const Kernel& kernel) -> Pipeline_metrics;
-    auto inspect_draw(const Compiled_draw& draw) -> Pipeline_metrics;
+    auto inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics;
     auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> Pipeline_metrics;
     auto measure_compile(const Dispatch& dispatch, const std::function<std::chrono::steady_clock::time_point()>& clock, std::uint32_t cold_salt) const -> std::expected<Compile_metrics, Compute_error>;
 
 private:
     explicit Pipeline_inspector(Compute_harness harness, std::map<std::string, Air_counts, std::less<>> air_table) noexcept
         : harness_{std::move(harness)}, air_table_{std::move(air_table)} {}
+
+    template <std::invocable Measure>
+    auto sizes_of(const std::string& key, Measure measure) -> Binary_sizes;
 
     Compute_harness harness_;
     std::map<std::string, Air_counts, std::less<>> air_table_;

@@ -8,7 +8,7 @@
         "bench": {
             "implementation": "./dist/executors/bench/executor#runBench",
             "schema": "./executors/bench/schema.json",
-            "description": "Builds and runs Release Google Benchmark executables with Mann-Whitney U-test and direction-aware floor-guard regression gating"
+            "description": "Builds Release Google Benchmark executables, gates their counts against a committed baseline or the parent commit, and compares timing as paired builds"
         }
     }
 }

@@ -75,17 +75,17 @@ public sealed class SceneView : Drawable {
     private readonly SKImageInfo _format;
     private readonly Backing _backing;
     private readonly PixelLayout _layout = new();
-    private readonly UITimer _frames;
+    private readonly Func<Control, Func<NodaTime.Duration, bool>, IO<Func<bool, IO<Unit>>>> _linked;
+    private readonly EnvIO _scope = EnvIO.New();
     private readonly float _line = SystemFonts.Default().LineHeight;
     private PlacedControls<Placed> _controls;
     private HashMap<Seq<Key>, Popped> _popups;
-    private Option<Func<NodaTime.Duration, IO<Unit>>> _ticking;
     private Option<Styling.Theme> _theme;
     private Option<(CursorShape Cursor, Option<string> Help)> _pointed;
     private Option<Window> _window;
 
-    public SceneView(StyleSheet sheet, TimeProvider clock, NodaTime.Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
-        (_sheet, _faulted) = (sheet, faulted);
+    public SceneView(StyleSheet sheet, TimeProvider clock, Func<Control, Func<NodaTime.Duration, bool>, IO<Func<bool, IO<Unit>>>> linked, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
+        (_sheet, _linked, _faulted) = (sheet, linked, faulted);
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
         using (BitmapData data = probe.Lock())
             _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
@@ -93,7 +93,6 @@ public sealed class SceneView : Drawable {
         _backing = new Backing(_format);
         _host = new SceneHost(new SceneBackend(_format, static info => Optional(SKSurface.Create(info)).ToFin(Fault.Of(UIReason.Refused, info)), Invalidated, Linked) { Applied = Applied }, clock, embedded);
         _controls = new PlacedControls<Placed>(Added, Moved, Removed);
-        _frames = new UITimer((_, _) => Run(_ticking.Traverse(tick => _host.Now.Bind(tick)).As())) { Interval = frame.TotalSeconds };
         Content = _layout;
         CanFocus = true;
         EventHandler<EventArgs> rehosted = (_, _) => Run(Rehosted);
@@ -148,10 +147,12 @@ public sealed class SceneView : Drawable {
         });
 
     private IO<Func<bool, IO<Unit>>> Linked(Func<NodaTime.Duration, IO<Unit>> tick)
-        => IO.lift<Func<bool, IO<Unit>>>(() => {
-            _ticking = tick;
-            return animating => when(IO.lift(() => _frames.Started != animating), iff(animating, IO.lift(_frames.Start), IO.lift(_frames.Stop))).As();
-        });
+        => from running in IO.lift(static () => Atom(value: false))
+           from link in IO.lift(() => _linked(this, _ => {
+               Run(_host.Now.Bind(tick));
+               return running.Value;
+           }).Run(_scope))
+           select fun((bool animating) => IO.lift(() => running.Swap(_ => animating)).Bind(_ => link(animating)));
 
     private IO<Unit> Applied(Mount mount)
         => _controls.Reconciled(mount).Bind(next => IO.lift(() => {
@@ -267,11 +268,11 @@ public sealed class SceneView : Drawable {
         => when(!IsDisposed, when(disposing, IO.lift(Release)).As().Bind(_ => IO.lift(() => base.Dispose(disposing)))).As().Run();
 
     private void Release() {
-        _frames.Dispose();
         Run(_controls.Released);
         _popups.Iter(static (_, held) => held.Dispose());
         _backing.Dispose();
         _layout.Dispose();
         _host.Dispose();
+        _scope.Dispose();
     }
 }

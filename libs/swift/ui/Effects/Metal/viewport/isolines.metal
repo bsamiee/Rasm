@@ -6,9 +6,9 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[stitchable]] half4 viewport_isolines(const float2 position, SwiftUI::Layer layer, const float4 levels, const float band_mix, const half4 low, const half4 high, const half4 ink) {
-    const auto scalar = [&](const float2 offset) { return float(rec709_luma(unpremultiply(layer.sample(position + offset)).rgb)); };
+    const auto scalar = [&](const float2 offset) { return float(straight_luma(layer.sample(position + offset))); };
     const half4 source = layer.sample(position);
-    const float luminance = float(rec709_luma(unpremultiply(source).rgb));
+    const float luminance = float(straight_luma(source));
     const float level = (luminance - levels.y) / levels.x;
     const float2 delta = metal::abs(central_difference(scalar, float2(0.0F), 1.0F));
     const float footprint = (delta.x + delta.y) * 0.5F / levels.x;

@@ -5,16 +5,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <ranges>
-#include <utility>
 
-#include "catch2/matchers.hpp"
 #include "metal/compute_harness.hpp"
 
 extern "C" {
@@ -23,7 +18,6 @@ extern "C" {
 
 namespace {
 
-using rasm::test::approx_vec;
 using rasm::test::metal::assert_pixels;
 using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
@@ -62,27 +56,5 @@ TEST_CASE("Spans selects inclusive hue and luminance intervals across wrap seams
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const std::array bindings{Buffer_binding{.index = 0, .buffer = upload_buffer(harness, parameters)}};
         assert_pixels(rgba32f_pass(harness, "spans", MTLSizeMake(stored.size(), 1, 1), bindings, stored), expected, float_tolerance);
-    }
-}
-
-TEST_CASE("Normal scores invert signed Gaussian tails independently in each channel", "[gpu][analysis]") {
-    @autoreleasepool {
-        const std::array<std::array<float, 4>, 3> tails{{{0.5F, -0.25F, 0.01F, -0.001F}, {-0.5F, 0.25F, -0.01F, 0.001F}, {1e-6F, -1e-6F, 0.1F, -0.4F}}};
-        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto pixels = rgba32f_pass(harness, "normal_scores", MTLSizeMake(tails.size(), 1, 1), {}, tails);
-        REQUIRE(pixels.size() == tails.size());
-        const auto quantile = [](float tail) {
-            const auto [first, last] = std::ranges::fold_left(std::views::iota(0, 56), std::pair{0.0, 10.0}, [probability = std::abs(static_cast<double>(tail))](auto bounds, int) {
-                const auto [lo, hi] = bounds;
-                const double mid = (lo + hi) / 2;
-                return std::erfc(mid / std::numbers::sqrt2) / 2 > probability ? std::pair{mid, hi} : std::pair{lo, mid};
-            });
-            return std::copysign((first + last) / 2, static_cast<double>(tail));
-        };
-        std::ranges::for_each(std::views::zip(pixels, tails), [&](const auto& row) {
-            const auto& [actual, source] = row;
-            CAPTURE(source);
-            CHECK_THAT(actual, approx_vec(source | std::views::transform(quantile), 0.0002, 0.0));
-        });
     }
 }

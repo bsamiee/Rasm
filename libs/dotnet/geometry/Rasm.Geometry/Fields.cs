@@ -11,6 +11,8 @@ public sealed record Bounds {
     public Option<Bounds> Intersection(Bounds other) => Validated(Min.Upper(other.Min), Max.Lower(other.Max)).ToOption();
     public Fin<Bounds> Inflated(double amount) => Validated(Min - new Vector3D<double>(amount, amount, amount), Max + new Vector3D<double>(amount, amount, amount));
 
+    internal Vector3D<double> Reach(Vector3D<double> point) => (Min - point).Upper(point - Max);
+
     public Fin<Bounds> Transformed(AffineMap map) {
         (Vector3D<double> low, Vector3D<double> high) = Seq((Start: map.X * Min.X, End: map.X * Max.X), (Start: map.Y * Min.Y, End: map.Y * Max.Y), (Start: map.Z * Min.Z, End: map.Z * Max.Z))
             .Fold((Low: map.Translation, High: map.Translation), static (swept, axis) => (swept.Low + axis.Start.Lower(axis.End), swept.High + axis.Start.Upper(axis.End)));
@@ -29,9 +31,10 @@ public sealed partial class Combination {
         from head in found.Head
         select found.Tail.Fold(head, static (held, next) => held.Union(next)));
     public static readonly Combination Intersection = new(double.NegativeInfinity, double.Max, static operands =>
-        from head in operands.Somes().Head
-        let extent = operands.Somes().Fold((Low: head.Min, High: head.Max), static (held, next) => (held.Low.Upper(next.Min), held.High.Lower(next.Max)))
-        let middle = (extent.Low / 2d) + (extent.High / 2d)
+        from found in Some(operands.Somes())
+        from head in found.Head
+        let extent = found.Tail.Fold((Low: head.Min, High: head.Max), static (held, next) => (held.Low.Upper(next.Min), held.High.Lower(next.Max)))
+        let middle = extent.Low / 2d + extent.High / 2d
         from clamped in Bounds.Validated(extent.Low.Lower(middle), extent.High.Upper(middle)).ToOption()
         select clamped);
 
@@ -49,15 +52,11 @@ public abstract partial record ScalarField {
 
     // --- [EVALUATION]
 
-    public virtual Option<Bounds> Bounds => None;
+    internal virtual double Steepness => 0d;
     public virtual Option<double> Constant => None;
+    public Option<Bounds> Bounds => BoundsAt(0d);
     public abstract double Distance(Vector3D<double> point);
-
-    private static Option<Bounds> Grown(Option<Bounds> bounds, Option<double> amount)
-        => from held in bounds
-           from outward in amount
-           from inflated in held.Inflated(double.Max(outward, 0d)).ToOption()
-           select inflated;
+    public virtual Option<Bounds> BoundsAt(double level) => None;
 
     // --- [LEAVES]
 
@@ -77,7 +76,8 @@ public abstract partial record ScalarField {
         public Vector3D<double> Center { get; }
         public double Radius { get; }
         public override double Distance(Vector3D<double> point) => (point - Center).Norm - Radius;
-        public override Option<Bounds> Bounds => Grown(Geometry.Bounds.Validated(Center, Center).ToOption(), Radius);
+        internal override double Steepness => 1d;
+        public override Option<Bounds> BoundsAt(double level) => Geometry.Bounds.Validated(Center, Center).Bind(center => center.Inflated(Radius + double.Max(level, 0d))).ToOption();
 
         public static Fin<Ball> Validated(Vector3D<double> center, double radius)
             => (Fault.Unless(center.IsFinite, GeometryReason.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius))
@@ -86,16 +86,18 @@ public abstract partial record ScalarField {
 
     public sealed record Box(Bounds Extent) : ScalarField {
         public override double Distance(Vector3D<double> point) {
-            Vector3D<double> reach = (Extent.Min - point).Upper(point - Extent.Max);
+            Vector3D<double> reach = Extent.Reach(point);
             return reach.Upper(default).Norm + double.Min(double.Max(reach.X, double.Max(reach.Y, reach.Z)), 0d);
         }
 
-        public override Option<Bounds> Bounds => Extent;
+        internal override double Steepness => 1d;
+        public override Option<Bounds> BoundsAt(double level) => Extent.Inflated(double.Max(level, 0d)).ToOption();
     }
 
     public sealed record Measured(Func<Vector3D<double>, double> Sample, Option<Bounds> Extent) : ScalarField {
         public override double Distance(Vector3D<double> point) => Sample(point);
-        public override Option<Bounds> Bounds => Extent;
+        internal override double Steepness => 1d;
+        public override Option<Bounds> BoundsAt(double level) => Extent.Bind(extent => extent.Inflated(double.Max(level, 0d)).ToOption());
     }
 
     public sealed record Level(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Field) : ScalarField {
@@ -121,15 +123,29 @@ public abstract partial record ScalarField {
 
     // --- [COMBINATORS]
 
-    public sealed record Combined(Seq<ScalarField> Operands, Combination Combination) : ScalarField {
-        public Seq<ScalarField> Operands { get; } = Operands.Strict();
-        public override Option<Bounds> Bounds => Combination.Bounded(Operands.Map(static operand => operand.Bounds));
-        public override double Distance(Vector3D<double> point) => Operands.AsSpan().Reduced(point, Combination.Identity, static (at, operand) => operand.Distance(at), Combination.Meet);
+    public sealed record Combined : ScalarField {
+        private readonly Option<Cluster> _clustered;
+        private readonly Seq<ScalarField> _scanned;
+        public Combined(Seq<ScalarField> operands, Combination combination) {
+            Seq<(ScalarField Field, Option<Cluster> Leaf)> parts = operands.Map(operand => (operand, combination == Combination.Union ? Cluster.Of(operand) : None)).Strict();
+            (Operands, Combination) = (parts.Map(static part => part.Field).Strict(), combination);
+            _scanned = parts.Filter(static part => part.Leaf.IsNone).Map(static part => part.Field).Strict();
+            _clustered = parts.Choose(static part => part.Leaf).ToArray() switch { [] => None, var leaves => Cluster.Joined([.. leaves]) };
+            Steepness = combination == Combination.Union ? Operands.Map(static operand => operand.Steepness).Fold(1d, double.Min) : 0d;
+        }
+        public Seq<ScalarField> Operands { get; }
+        public Combination Combination { get; }
+        internal override double Steepness { get; }
+        public override Option<Bounds> BoundsAt(double level) => Combination.Bounded(Operands.Map(operand => operand.BoundsAt(level)));
+        public override double Distance(Vector3D<double> point) {
+            double met = _scanned.AsSpan().Reduced(point, Combination.Identity, static (at, operand) => operand.Distance(at), Combination.Meet);
+            return _clustered.Match(Some: cluster => cluster.Nearest(point, met), None: () => met);
+        }
     }
 
     public sealed record Difference(ScalarField Body, ScalarField Cutter) : ScalarField {
         public override double Distance(Vector3D<double> point) => double.Max(Body.Distance(point), -Cutter.Distance(point));
-        public override Option<Bounds> Bounds => Body.Bounds;
+        public override Option<Bounds> BoundsAt(double level) => Body.BoundsAt(level);
     }
 
     public sealed record Blend : ScalarField {
@@ -143,31 +159,65 @@ public abstract partial record ScalarField {
             return double.FusedMultiplyAdd(overlap, -0.25d * (overlap / Radius), double.Min(a, b));
         }
 
-        public override Option<Bounds> Bounds => Grown(Combination.Union.Bounded([A.Bounds, B.Bounds]), Radius / 4d);
+        public override Option<Bounds> BoundsAt(double level) => Combination.Union.Bounded([A.BoundsAt(level + Radius / 4d), B.BoundsAt(level + Radius / 4d)]);
 
         public static Fin<Blend> Validated(ScalarField a, ScalarField b, double radius) => Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius).Map(_ => new Blend(a, b, radius));
     }
 
     public sealed record Offset(ScalarField Field, ScalarField Amount) : ScalarField {
         public override double Distance(Vector3D<double> point) => Field.Distance(point) - Amount.Distance(point);
-        public override Option<Bounds> Bounds => Grown(Field.Bounds, Amount.Constant);
+        public override Option<Bounds> BoundsAt(double level) => Amount.Constant.Bind(amount => Field.BoundsAt(level + amount));
     }
 
     public sealed record Shell(ScalarField Field, ScalarField Thickness) : ScalarField {
-        public override double Distance(Vector3D<double> point) => double.Abs(Field.Distance(point)) - (Thickness.Distance(point) / 2d);
-        public override Option<Bounds> Bounds => Grown(Field.Bounds, Thickness.Constant.Map(static thickness => thickness / 2d));
+        public override double Distance(Vector3D<double> point) => double.Abs(Field.Distance(point)) - Thickness.Distance(point) / 2d;
+        public override Option<Bounds> BoundsAt(double level) => Thickness.Constant.Bind(thickness => Field.BoundsAt(level + thickness / 2d));
     }
 
     public sealed record Moved : ScalarField {
         private readonly AffineMap _inverse;
         private readonly double _scale;
-        private Moved(ScalarField field, AffineMap map, double scale) => (Field, Map, _scale, _inverse) = (field, map, scale, map.Inverse());
+        private Moved(ScalarField field, AffineMap map, double scale)
+            => (Field, Map, Steepness, _scale, _inverse) = (field, map, field.Steepness * (scale / map.Stretch.Greatest), scale, map.Inverse());
         public ScalarField Field { get; }
         public AffineMap Map { get; }
         public override double Distance(Vector3D<double> point) => _scale * Field.Distance(_inverse.Apply(point));
-        public override Option<Bounds> Bounds => Field.Bounds.Bind(bounds => bounds.Transformed(Map).ToOption());
+        internal override double Steepness { get; }
+        public override Option<Bounds> BoundsAt(double level) => Field.BoundsAt(level / _scale).Bind(bounds => bounds.Transformed(Map).ToOption());
 
         public static Fin<Moved> Of(ScalarField field, AffineMap map, double tolerance)
             => map.UniformScale(tolerance).ToFin(Fault.Of(GeometryReason.Distortion, map)).Map(scale => new Moved(field, map, scale));
+    }
+}
+
+internal abstract record Cluster(Bounds Extent, double Steepness) {
+    private static readonly ImmutableArray<Func<Vector3D<double>, double>> s_axes = [static at => at.X, static at => at.Y, static at => at.Z];
+
+    private double Floor(Vector3D<double> point) => Extent.Reach(point).Upper(default).Norm switch { 0d => double.NegativeInfinity, var away => Steepness * away };
+    private protected abstract double Reached(Vector3D<double> point, double held);
+    private double Nearest(Vector3D<double> point, double held, double floor) => floor >= held ? held : Reached(point, held);
+    internal double Nearest(Vector3D<double> point, double held) => Nearest(point, held, Floor(point));
+
+    internal static Option<Cluster> Of(ScalarField field)
+        => from extent in field.Bounds
+           where field.Steepness > 0d
+           select (Cluster)new Leaf(field, extent);
+
+    internal static Cluster Joined(ImmutableArray<Cluster> parts) {
+        Bounds extent = parts.Select(static part => part.Extent).Aggregate(static (held, next) => held.Union(next));
+        Func<Vector3D<double>, double> axis = s_axes.Select(along => (Along: along, Length: along(extent.Max - extent.Min))).MaxBy(static row => row.Length).Along;
+        ImmutableArray<Cluster> sorted = parts.Sort((left, right) => axis(left.Extent.Min + left.Extent.Max).CompareTo(axis(right.Extent.Min + right.Extent.Max)));
+        return sorted is [var only] ? only : new Pair(Joined(sorted[..(sorted.Length / 2)]), Joined(sorted[(sorted.Length / 2)..]), extent);
+    }
+
+    private sealed record Leaf(ScalarField Field, Bounds Extent) : Cluster(Extent, Field.Steepness) {
+        private protected override double Reached(Vector3D<double> point, double held) => double.Min(held, Field.Distance(point));
+    }
+
+    private sealed record Pair(Cluster Low, Cluster High, Bounds Extent) : Cluster(Extent, double.Min(Low.Steepness, High.Steepness)) {
+        private protected override double Reached(Vector3D<double> point, double held) {
+            (double low, double high) = (Low.Floor(point), High.Floor(point));
+            return low <= high ? High.Nearest(point, Low.Nearest(point, held, low), high) : Low.Nearest(point, High.Nearest(point, held, high), low);
+        }
     }
 }

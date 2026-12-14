@@ -92,7 +92,7 @@ internal static class Exports {
            from file in export(doc, extent, metadata)
            from saved in IO.lift(() => Conversions.Present(doc.Path))
            from suggested in IO.lift(saved.Traverse(path => new Stem.DocumentName().Of(Some(path)).Map(stem => Path.Join(Path.GetDirectoryName(path), $"{stem}{file.Extension}"))).As())
-           from picked in Getters.Text(doc, new EntryRequest<GetString, string, string>("File to write") { Default = suggested }, literal: true, static entered => IO.pure(entered.Value))
+           from picked in Getters.Text(doc, new EntryRequest<GetString, string, string>("File to write") { Default = suggested }, TextEntry.Literal, static entered => IO.pure(entered.Value))
            from path in IO.lift(OutputPath.Of(picked))
            from written in FilePublication.Write(path, overwrite: true, stream => file.Encode(stream))
            select written;
@@ -104,17 +104,14 @@ internal static class Exports {
            from graph in state.Graph(new PixelPass.Frame(), context)
            let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
                .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
-           from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT to export") {
-               Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, transitions.Done(choice))) },
-               Options = [
-                   OptionSpec.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
-                   OptionSpec.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
-                   OptionSpec.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
-                   OptionSpec.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
-                   Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), transitions),
-                   OptionSpec.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
-               ],
-           }))
+           from chosen in Getters.Menu<LutChoice, LutChoice>(doc, "LUT to export", LutChoice.Default, (choice, transitions) => [
+               OptionSpec.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
+               OptionSpec.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
+               OptionSpec.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
+               OptionSpec.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
+               Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), transitions),
+               OptionSpec.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
+           ], identity)
            from table in Getters.Await(doc, "Baking LUT", None, _ => chosen.Bake(colors, context.Working))
            from encode in IO.lift(chosen.Format.Encode(table, Session.PlugIn.Name, metadata))
            from extension in IO.lift(FileExtension.Validated(chosen.Format.Extension))
@@ -126,22 +123,19 @@ internal static class Exports {
            from scene in ChainScene.Sourced(doc, extent, None, [])
            from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
            from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent)
-           let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Coordinates)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
+           let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Rgba)], OutputDepth.Float32, OutputTarget.Default.Codec, Multipart: false)
            select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
-        => from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
-            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, transitions.Done(choice))) },
-            Options = [
-                OptionSpec.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
-                OptionSpec.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
-                    choice.Distribution, distribution => transitions.Advance(choice with { Distribution = distribution })),
-                OptionSpec.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
-            ],
-        }))
+        => from chosen in Getters.Menu<ReferenceChoice, ReferenceChoice>(doc, "Reference image to export", ReferenceChoice.Default, (choice, transitions) => [
+            OptionSpec.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
+            OptionSpec.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
+                choice.Distribution, distribution => transitions.Advance(choice with { Distribution = distribution })),
+            OptionSpec.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
+        ], identity)
            let lighting = chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting)
            from frame in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(lighting, chosen.Seed)), extent)
-           let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
+           let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame.As(frame.Content.Encoded(ChainScene.Working)), ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Multipart: false)
            select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     // --- [LEGEND]
@@ -164,10 +158,7 @@ internal static class Exports {
 
     private static IO<Unit> Captured(RhinoDoc doc)
         => from capture in OutputCapture.Read(doc)
-           from edited in Getters.Stages<OutputEdit, OutputCapture>(new OutputEdit(capture, 0), (edit, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputCapture>>("Output targets") {
-               Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputCapture>>(None, transitions.Done(edit.Capture))) },
-               Options = edit.Options(doc, transitions),
-           }))
+           from edited in Getters.Menu<OutputEdit, OutputCapture>(doc, "Output targets", new OutputEdit(capture, 0), (edit, transitions) => edit.Options(doc, transitions), static edit => edit.Capture)
            from written in edited.Written(doc)
            select written;
 
@@ -180,6 +171,6 @@ internal static class Exports {
             new EntryRequest<GetString, string, StageStep<TStage, TValue>>(caption) {
                 Accept = new() { Nothing = Some(new NothingEntry<StageStep<TStage, TValue>>(Conversions.Present(current), parsed(current).Match(Succ: transitions.Replace, Fail: transitions.Retry))) },
             },
-            literal: true,
+            TextEntry.Literal,
             entered => parsed(entered.Value).Match(Succ: transitions.Advance, Fail: transitions.Retry)));
 }

@@ -56,8 +56,6 @@ public static class ConfiguredExporterExtensions {
 
     // --- [CONSTANTS]
 
-    public const string LibraryScope = "Rasm.*";
-
     private const string NoValue = "none";
 
     private static readonly FrozenDictionary<string, Option<TextMapPropagator>> s_propagatorKinds = new Dictionary<string, Option<TextMapPropagator>>(StringComparer.OrdinalIgnoreCase) {

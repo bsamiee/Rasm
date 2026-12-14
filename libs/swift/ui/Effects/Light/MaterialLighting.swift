@@ -1,3 +1,6 @@
+internal import EffectsLayout
+@unsafe @preconcurrency public import Metal
+public import Rendering
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,7 +33,22 @@ public struct MaterialLighting: Equatable, Sendable {
             self.strength = strength
         }
 
-        var parameters: SIMD4<Float> { SIMD4(max(thickness, 0), max(refractiveIndex, 1.001), max(substrateIndex, 1.001), min(max(strength, 0), 1)) }
+        internal var record: FinishFilmRecord {
+            FinishFilmRecord(thickness: max(thickness, 0), refractiveIndex: max(refractiveIndex, 1.001), substrateIndex: max(substrateIndex, 1.001), strength: min(max(strength, 0), 1))
+        }
+
+        public func encode(
+            base: any MTLTexture, thicknessAndCosine: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, opacity: Float = 1, context: EffectContext = .idle,
+            sourceColorSpace: PixelColorSpace? = nil
+        ) throws(RenderingError) {
+            try output.validateField(inputs: [base, thicknessAndCosine], device: graph.commandQueue.device)
+            var film = record
+            film.strength *= min(max(opacity, 0), 1)
+            let record = FilmMapRecord(
+                film: film, source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
+                destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
+            try EffectLibrary.encode([EffectLibrary.pass("film_map", textures: [output, base, thicknessAndCosine], buffers: [.value(record)])], into: &graph)
+        }
     }
 
     public var roughness: Float
@@ -58,17 +76,21 @@ public struct MaterialLighting: Equatable, Sendable {
         self.lights = lights
     }
 
-    func parameters(scale: Float, opacity: Float, output: UInt8, film override: Film?, transfer: Float, context: EffectContext) -> [SIMD4<Float>] {
-        let lights = lights.prefix(16)
-        return [
-            SIMD4(min(max(roughness, 0.05), 1), min(max(metalness, 0), 1), min(max(sheen, 0), 1), max(scale, 0.000001)),
-            SIMD4(min(max(anisotropy, -0.99), 0.99), min(max(clearCoat, 0), 1), min(max(coatRoughness, 0.05), 1), transfer), (override ?? film)?.parameters ?? .zero,
-            SIMD4(max(environment, 0), Float(lights.count), min(max(opacity, 0), 1), Float(output))
-        ]
-            + lights.flatMap { light in
-                let color = context.resolveLinearSRGB(light.color)
-                let intensity = max(light.intensity, 0) * color.w
-                return [SIMD4(light.direction, min(max(light.angularRadius, 0), 1)), SIMD4(color.x * intensity, color.y * intensity, color.z * intensity, color.w)]
-            }
+    internal static let lightCapacity = 16
+
+    internal func lights(in context: EffectContext) -> [FinishLightRecord] {
+        lights.prefix(Self.lightCapacity).map { light in
+            let color = context.resolveLinearSRGB(light.color)
+            return FinishLightRecord(
+                direction: SIMD4(light.direction, 0), color: SIMD4(color.x, color.y, color.z, 0) * (max(light.intensity, 0) * color.w), angularRadius: min(max(light.angularRadius, 0), 1))
+        }
+    }
+
+    internal func record(coverage: CoverageField, film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, time: Double) -> SurfaceFinishRecord {
+        SurfaceFinishRecord(
+            coverage: coverage.record, film: (override ?? film)?.record ?? FinishFilmRecord(thickness: 0, refractiveIndex: 1, substrateIndex: 1, strength: 0), origin: SIMD4(origin, 0),
+            scale: max(scale, 0.000001), opacity: min(max(opacity, 0), 1), roughness: min(max(roughness, 0.05), 1), metalness: min(max(metalness, 0), 1), anisotropy: min(max(anisotropy, -0.99), 0.99),
+            clearCoat: min(max(clearCoat, 0), 1), coatRoughness: min(max(coatRoughness, 0.05), 1), sheen: min(max(sheen, 0), 1), environment: max(environment, 0),
+            lights: UInt32(min(lights.count, Self.lightCapacity)), seed: seed, time: Float(time))
     }
 }

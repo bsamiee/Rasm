@@ -48,14 +48,14 @@ internal static class Reductions {
 |  [03]   | `Latest(seed)`         | Starts from the seed and keeps only the last value  |
 |  [04]   | `Newest(n)`            | Keeps the last `n` values                           |
 
-Bounded buffers need their consumer forked before the producer posts, as `Post` waits on a full buffer:
+Bounded buffers need their consumer forked before the producer posts, as `Post` waits on a full buffer, and `Each` is the awaited loop of `languageext` [04.2]:
 
 ```csharp
 internal static class Queues {
     public static IO<S> Drained<A, S>(Func<S, A, S> step, S initial, Buffer<A> buffer, Seq<A> items) =>
         from queue in IO.lift(() => Conduit.make(buffer))
         from running in queue.Reduce(initial, (state, item) => Reduced.ContinueIO(step(state, item))).Fork()
-        from _ in items.TraverseM(queue.Post).As()
+        from _ in items.Each(queue.Post)
         from __ in queue.Complete()
         from kept in running.Await
         select kept;

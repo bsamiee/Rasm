@@ -1,49 +1,13 @@
 #include "graphics/imaging/finish/dither.h"
+#include "graphics/imaging/finish/jpeg.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr constant uint jpeg_order = 3U;
-constexpr constant uint jpeg_side = 1U << jpeg_order;
-constexpr constant uint jpeg_block_samples = jpeg_side * jpeg_side;
 constexpr constant uint jpeg_samples = 4U * 2U * jpeg_block_samples;
 constexpr constant uint jpeg_coded_samples = jpeg_samples + 2U * jpeg_block_samples;
-
-constant uchar jpeg_quantization[2][jpeg_side][jpeg_side] = {
-    {
-        {16, 11, 10, 16, 24, 40, 51, 61},
-        {12, 12, 14, 19, 26, 58, 60, 55},
-        {14, 13, 16, 24, 40, 57, 69, 56},
-        {14, 17, 22, 29, 51, 87, 80, 62},
-        {18, 22, 37, 56, 68, 109, 103, 77},
-        {24, 35, 55, 64, 81, 104, 113, 92},
-        {49, 64, 78, 87, 103, 121, 120, 101},
-        {72, 92, 95, 98, 112, 100, 103, 99},
-    },
-    {
-        {17, 18, 24, 47, 99, 99, 99, 99},
-        {18, 21, 26, 66, 99, 99, 99, 99},
-        {24, 26, 56, 99, 99, 99, 99, 99},
-        {47, 66, 99, 99, 99, 99, 99, 99},
-        {99, 99, 99, 99, 99, 99, 99, 99},
-        {99, 99, 99, 99, 99, 99, 99, 99},
-        {99, 99, 99, 99, 99, 99, 99, 99},
-        {99, 99, 99, 99, 99, 99, 99, 99},
-    },
-};
-
-constant float jpeg_basis[jpeg_side][jpeg_side] = {
-    {0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F},
-    {0.490392625F, 0.415734798F, 0.277785122F, 0.0975451618F, -0.0975451618F, -0.277785122F, -0.415734798F, -0.490392625F},
-    {0.461939752F, 0.191341713F, -0.191341713F, -0.461939752F, -0.461939752F, -0.191341713F, 0.191341713F, 0.461939752F},
-    {0.415734798F, -0.0975451618F, -0.490392625F, -0.277785122F, 0.277785122F, 0.490392625F, 0.0975451618F, -0.415734798F},
-    {0.353553385F, -0.353553385F, -0.353553385F, 0.353553385F, 0.353553385F, -0.353553385F, -0.353553385F, 0.353553385F},
-    {0.277785122F, -0.490392625F, 0.0975451618F, 0.415734798F, -0.415734798F, -0.0975451618F, 0.490392625F, -0.277785122F},
-    {0.191341713F, -0.461939752F, 0.461939752F, -0.191341713F, -0.191341713F, 0.461939752F, -0.461939752F, 0.191341713F},
-    {0.0975451618F, -0.277785122F, 0.415734798F, -0.490392625F, 0.490392625F, -0.415734798F, 0.277785122F, -0.0975451618F},
-};
 
 constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {
     uint4(0U, 0U, 1U, 1U),
@@ -94,15 +58,6 @@ inline auto window_fold(const T initial, const int4 window, const Step& step) ->
 // --- [JPEG]
 
 inline auto jpeg_shift(const uint4 layout, const uint component) -> uint2 { return metal::select(layout.xy, uint2(0U), bool2(component == 0U)); }
-
-inline auto jpeg_ycbcr(const float3 rgb) -> float3 {
-    return float3(0.299F * rgb.r + 0.587F * rgb.g + 0.114F * rgb.b, 128.0F - 0.168736F * rgb.r - 0.331264F * rgb.g + 0.5F * rgb.b, 128.0F + 0.5F * rgb.r - 0.418688F * rgb.g - 0.081312F * rgb.b);
-}
-
-inline auto jpeg_rgb(const float3 ycbcr) -> float3 {
-    const float2 chroma = ycbcr.yz - 128.0F;
-    return metal::rint(float3(ycbcr.x + 1.402F * chroma.y, ycbcr.x - 0.3441363F * chroma.x - 0.7141363F * chroma.y, ycbcr.x + 1.772F * chroma.x));
-}
 
 inline auto jpeg_cmyk(const float3 rgb) -> float4 {
     const float3 inverse = 255.0F - rgb;
@@ -159,7 +114,6 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     const uint2 order = jpeg_order + layout.xy;
     const uint luma_blocks = 1U << (layout.x + layout.y);
     const uint items = (luma_blocks + layout.z - 1U) * jpeg_block_samples;
-    const int scale = metal::select(200 - 2 * parameters.quality, 5000 / metal::max(parameters.quality, 1), parameters.quality < 50);
     const float2 narrow = float2(uint2(input.get_width(), input.get_height())) / float2(coded);
     const float2 widen = float2(coded) / float2(frame);
     const float2 reach = metal::max(widen, 1.0F);
@@ -193,8 +147,7 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
         pass(items, [&](const uint item) { spectra[item] = jpeg_transform<1U, true>(planes, item); });
         pass(items, [&](const uint item) {
             const uint table = layout.w & uint(layout.z == 3U && component_at(item) > 0U);
-            const int coefficient = jpeg_quantization[table][item / jpeg_side % jpeg_side][item % jpeg_side];
-            const float step = float(metal::clamp((coefficient * scale + 50) / 100, 1, 255));
+            const float step = jpeg_step(parameters.quality, table, item % jpeg_block_samples);
             planes[item] = metal::rint(jpeg_transform<jpeg_side, true>(spectra, item) / step) * step;
         });
         pass(items, [&](const uint item) { spectra[item] = jpeg_transform<jpeg_side, false>(planes, item); });

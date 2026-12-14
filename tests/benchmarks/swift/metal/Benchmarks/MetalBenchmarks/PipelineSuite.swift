@@ -55,8 +55,8 @@ internal enum PipelineSuite {
             try makePassTimingFixture(width: 1_920, height: 1_080)
         }
 
-        Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": "clear_glass_effect"])) { (_, library: PipelineLibrary) in
-            blackHole(try await library.computePipeline(functionName: "clear_glass_effect", constantValues: [0: .uint32(.random(in: 1_024 ... .max))]))
+        Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": "image_clear_glass"])) { (_, library: PipelineLibrary) in
+            blackHole(try await library.computePipeline(functionName: "image_clear_glass", constantValues: [0: .uint32(.random(in: 1_024 ... .max))]))
         } setup: { () throws(RenderingError) in
             try EffectLibrary.pipelineLibrary(on: Renderer.shared.device)
         }

@@ -129,7 +129,7 @@ static inline auto line_offset(const float4 clip, const float2 offset, const flo
     const float4 stroke = settings[base + 1U];
     const float4 pencil = settings[19];
     const float2 pressure_seed = unit_draws(int4(int(in.edge), int(in.pass), 0, 0), 83U).xy;
-    const float wobble = pencil_line ? pencil.y * gradient_noise(2, float4(world_distance, pressure_seed.x * 61.0F, 0.0F, 0.0F), in.edge) : 0.0F;
+    const float wobble = pencil_line ? pencil.y * gradient_noise(float2(world_distance, pressure_seed.x * 61.0F), in.edge) : 0.0F;
     const float shift = pencil_line ? (pressure_seed.y - 0.5F) * pencil.y : 0.0F;
     const float extension = pencil_line ? pencil.x * pressure_seed.x : 0.0F;
     const float2 start = a - tangent * extension + normal * (wobble + shift);

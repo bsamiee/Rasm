@@ -40,7 +40,7 @@ public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offse
         double vertical = (double)axis.Y * last.Y;
         double magnitude = double.Abs(horizontal) + double.Abs(vertical) + double.Abs(axis.Z);
         double roundoff = 4d * (float.BitIncrement(1f) - 1d);
-        double error = ((magnitude * roundoff) + (5d * float.ScaleB(1f, -126))) / (1d - roundoff);
+        double error = (magnitude * roundoff + 5d * float.ScaleB(1f, -126)) / (1d - roundoff);
         float low = Down((double)Down(double.Min(horizontal, 0d) + double.Min(vertical, 0d) + axis.Z - error) / span);
         float high = Up((double)Up(double.Max(horizontal, 0d) + double.Max(vertical, 0d) + axis.Z + error) / span);
         const float Limit = -(float)int.MinValue;

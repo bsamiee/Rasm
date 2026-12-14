@@ -59,28 +59,26 @@ internal sealed record FrameDifference(PixelExtent Extent) : GraphPass {
     }
 }
 
-internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices) : GraphPass {
-    internal PixelExtent Grid => PixelExtent.Validated((Extent.Width + Pitch - 1) / Pitch, (Extent.Height + Pitch - 1) / Pitch).ThrowIfFail();
-
+internal sealed record ToneLattice(PixelExtent Extent, PixelExtent Grid, int Pitch, int Slices) : GraphPass {
     internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => toSeq(Enumerable.Repeat(new TensorImage(Grid, 4), (Slices / 2) + 1));
+    internal override Seq<TensorImage> Targets => toSeq(Enumerable.Repeat(new TensorImage(Grid, 4), Slices / 2 + 1));
 
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        (PixelExtent grid, int count) = (Grid, Extent.Width * Extent.Height);
-        int cells = grid.Width * grid.Height;
+        int count = Extent.Width * Extent.Height;
+        int cells = Grid.Width * Grid.Height;
         MPSGraphTensor stop = graph.Plane(feeds[0], 2, count);
         MPSGraphTensor slice = graph.Floor(stop, name: null);
         MPSGraphTensor weight = graph.Plane(feeds[0], 1, count);
         MPSGraphTensor above = graph.Mul(weight, graph.Sub(stop, slice));
         MPSGraphTensor below = graph.Sub(weight, above);
-        MPSGraphTensor lowerCell = graph.Add(graph.Add(graph.Mul(graph.As(slice, MPSDataType.Int32), graph.Int(cells)), graph.Mul(Cells(graph, 0), graph.Int(grid.Width))), Cells(graph, 1));
+        MPSGraphTensor lowerCell = graph.Add(graph.Add(graph.Mul(graph.As(slice, MPSDataType.Int32), graph.Int(cells)), graph.Mul(Cells(graph, 0), graph.Int(Grid.Width))), Cells(graph, 1));
         MPSGraphTensor level = graph.Plane(feeds[0], 0, count);
         MPSGraphTensor shares = graph.Shape(graph.Join([below, above], 0), [2 * count, 1]);
         MPSGraphTensor logs = graph.Shape(graph.Join([level, level], 0), [2 * count, 1]);
         MPSGraphTensor splatted = graph.Scatter(
             graph.Join([graph.Mul(logs, shares), shares], 1), graph.Join([lowerCell, graph.Add(lowerCell, graph.Int(cells))], 0), [Slices * cells, 2], 0, MPSGraphScatterMode.Add, name: null);
-        MPSGraphTensor lattice = graph.Shape(splatted, [Slices, grid.Height, grid.Width, 2]);
-        return toSeq(Range(0, Slices / 2)).Map(pair => graph.Shape(graph.Transpose(graph.Cut(lattice, 0, 2 * pair, 2), [1, 2, 0, 3], name: null), [1, grid.Height, grid.Width, 4]))
+        MPSGraphTensor lattice = graph.Shape(splatted, [Slices, Grid.Height, Grid.Width, 2]);
+        return toSeq(Range(0, Slices / 2)).Map(pair => graph.Shape(graph.Transpose(graph.Cut(lattice, 0, 2 * pair, 2), [1, 2, 0, 3], name: null), [1, Grid.Height, Grid.Width, 4]))
             .Add(graph.Pad(graph.Sum(lattice, 0), MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, 0, 0, 2], 0d, name: null));
     }
 

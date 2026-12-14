@@ -1,10 +1,23 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Interface
-@unsafe @preconcurrency public import Metal
-public import Rendering
 public import SwiftUI
-internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum BlurFunction: String, EffectFunction {
+    case gaussian = "gaussian_blur"
+    case kawase = "kawase_blur"
+    case mask = "mask_blur"
+    case field = "field_blur"
+    case maskedField = "masked_field_blur"
+    case backdrop = "backdrop_blur"
+    case directional = "directional_blur"
+    case spectral = "spectral_blur"
+
+    var usage: Shader.UsageType { .layerEffect }
+    var readsImage: Bool { self == .maskedField }
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,16 +40,32 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
         internal var spatialOrder: [Self] { self == .both ? [.horizontal, .vertical] : [self] }
     }
 
-    public enum DirectionalMode: UInt32, CaseIterable, Sendable {
+    public enum DirectionalMode: CaseIterable, Sendable {
         case directional
         case zoom
         case spin
+
+        fileprivate var smear: Smear {
+            switch self {
+            case .directional: .straight
+            case .zoom: .zoom
+            case .spin: .spin
+            }
+        }
     }
 
-    public enum SourceEdge: UInt8, Sendable {
+    public enum SourceEdge: CaseIterable, Sendable {
         case transparent
         case clamp
         case normalize
+
+        internal var code: BlurEdge {
+            switch self {
+            case .transparent: .transparent
+            case .clamp: .clamp
+            case .normalize: .normalize
+            }
+        }
     }
 
     case dualKawase(radius: CGFloat = 12, applyKarisFilter: Bool = true, passes: Int = 2, edge: SourceEdge = .transparent)
@@ -57,8 +86,8 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .backdrop(_, _, let tint?, _): [tint]
-        default: []
+        case .backdrop(_, _, let tint, _): Set([tint].compactMap(\.self))
+        case .dualKawase, .gaussian, .variableMask, .variableRadius, .directional, .spectralRainbow: []
         }
     }
 
@@ -77,82 +106,88 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
     private func spatialPasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         switch self {
         case .gaussian(let radius, let sigma, let axis, let edge):
-            return axis.spatialOrder.map { axis in .inline { _ in Self.gaussianPass(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget) } }
+            return axis.spatialOrder.map { axis in .inline { _ in Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget).inline } }
         case .dualKawase(let radius, let karis, let passes, let edge):
             let count = Self.kawasePassCount(passes, budget: budget)
             let variance = (0..<count).reduce(0.0) { sum, index in sum + exp2(2 * Double(index - count + 1)) }
             return (0..<count).map { index in
                 let reach = max(0, radius) * exp2(Double(index - count + 1)) / variance.squareRoot()
-                return .inline { _ in Self.kawasePass(radius: reach, passes: 1, karis: karis && index == 0, edge: edge, budget: budget) }
+                return .inline { _ in Self.kawase(radius: reach, passes: 1, karis: karis && index == 0, edge: edge, budget: budget).inline }
             }
-        default: return [.inline { size in inlinePass(in: size, context: context, budget: budget) }]
+        case .variableMask, .variableRadius, .backdrop, .directional, .spectralRainbow: return [.inline { size in inlinePass(in: size, context: context, budget: budget) }]
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let scale = budget.sampleScale
-        return switch self {
-        case .dualKawase(let radius, let karis, let passes, let edge): Self.kawasePass(radius: radius, passes: Self.kawasePassCount(passes, budget: budget), karis: karis, edge: edge, budget: budget)
-        case .gaussian(let radius, let sigma, let axis, let edge): Self.gaussianPass(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
-        case .variableMask(let maxRadius, let center, let maskExtent, let cornerRadius, let feather, let invertMask):
-            EffectShaderID.variableMaskBlur.pass(
-                SIMD4(max(0, maxRadius) * scale, center.x, center.y, Double(budget.maxBlurTaps)), SIMD4(maskExtent.width, maskExtent.height, max(0, cornerRadius), max(0.02, feather)),
-                flags: invertMask ? 1 : 0
-            ) { parameters in SIMD2(repeating: parameters.x) }
-        case .variableRadius(let maxRadius, let field, let edge): Self.fieldPass(radius: maxRadius * scale, field: field, edge: edge, taps: budget.maxBlurTaps)
-        case .backdrop(let radius, let saturation, let tint, let tintOpacity):
-            EffectShaderID.backdropBlur.pass(
-                SIMD4(context.reduceTransparency ? 0 : max(0, radius) * scale, simd_clamp(saturation, 0, 2), Double(budget.maxBlurTaps + 2), 0),
-                primary: context.resolveColor(tint, fallback: \.surface, opacity: simd_clamp(tintOpacity, 0, 1))
-            ) { parameters in SIMD2(repeating: parameters.x) }
+    // --- [VIEWS]
+
+    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass { draw(context: context, budget: budget).inline }
+
+    private func draw(context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        let taps = Float(max(1, budget.maxBlurTaps))
+        switch self {
+        case .dualKawase(let radius, let karis, let passes, let edge):
+            return Self.kawase(radius: radius, passes: Self.kawasePassCount(passes, budget: budget), karis: karis, edge: edge, budget: budget)
+        case .gaussian(let radius, let sigma, let axis, let edge): return Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
+        case .variableMask(let radius, let center, let extent, let corner, let feather, let inverted):
+            let record = Self.mask(radius: radius, center: center, extent: extent, corner: corner, feather: feather, inverted: inverted, budget: budget)
+            return EffectDraw(BlurFunction.mask, record, reach: Self.square(record.radius))
+        case .variableRadius(let radius, let field, let edge):
+            let reach = Self.reach(radius, budget)
+            let record = FieldBlurRecord(coverage: field.record, radius: reach.isFinite ? reach : 0, taps: taps, edge: edge.code)
+            return EffectDraw(field.image == nil ? BlurFunction.field : .maskedField, record, image: field.image, reach: Self.square(record.radius))
+        case .backdrop(let radius, let saturation, let tint, let opacity):
+            let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, budget: budget)
+            return EffectDraw(BlurFunction.backdrop, record, colors: [context.resolveColor(tint, fallback: \.surface, opacity: min(max(opacity, 0), 1))], reach: Self.square(record.radius))
         case .directional(let mode, let strength, let angle, let center):
-            EffectShaderID.directionalRadialBlur.pass(SIMD4(max(0, strength) * scale, center.x, center.y, angle.radians), SIMD4(Double(budget.maxBlurTaps + 1), 0, 0, 0), mode: mode.rawValue) {
-                parameters in SIMD2(repeating: parameters.x)
-            }
-        case .spectralRainbow(let spread, let angle): EffectShaderID.spectralRainbowBlur.pass(SIMD4(max(0, spread) * scale, angle.radians, 0, 0)) { parameters in SIMD2(repeating: parameters.x) }
+            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, budget: budget)
+            return EffectDraw(BlurFunction.directional, record, reach: Self.square(record.radius))
+        case .spectralRainbow(let spread, let angle):
+            let record = Self.spectral(spread: spread, angle: angle, budget: budget)
+            return EffectDraw(BlurFunction.spectral, record, reach: CGSize(width: CGFloat(abs(record.axis.x)), height: CGFloat(abs(record.axis.y))))
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        try encode(source: source, destination: destination, session: nil, budget: budget, into: &graph, context: context)
+    private static func gaussian(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: SourceEdge, budget: EffectBudget) -> EffectDraw {
+        let record = gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
+        let direction = axis == .both ? SIMD2(repeating: 1) : record.direction
+        return EffectDraw(BlurFunction.gaussian, record, reach: CGSize(width: CGFloat(record.radius * direction.x), height: CGFloat(record.radius * direction.y)))
     }
 
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession?, budget: EffectBudget, into graph: inout PassGraph, context: EffectContext = .idle,
-        sourceColorSpace: PixelColorSpace? = nil, radiusField: CoverageField.Raster? = nil, applicationMask: CoverageField.Raster? = nil, sourcePixelExtent: CGRect? = nil
-    ) throws(RenderingError) {
-        try encodeSurface(
-            source: source, crop: sourcePixelExtent, availableLevel: 0, colorSpace: sourceColorSpace ?? context.destination, destination: destination, session: session, context: context,
-            budget: budget, radiusField: radiusField, applicationMask: applicationMask, into: &graph)
+    private static func kawase(radius: CGFloat, passes: Int, karis: Bool, edge: SourceEdge, budget: EffectBudget) -> EffectDraw {
+        let record = KawaseBlurRecord(radius: reach(radius, budget), stages: Float(passes), karis: karis ? 1 : 0, edge: edge.code)
+        return EffectDraw(BlurFunction.kawase, record, reach: square(record.radius))
     }
 
-    private static func gaussianPass(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: SourceEdge, budget: EffectBudget) -> InlinePass {
-        let scale = budget.sampleScale
-        let direction = axis.direction
-        return EffectShaderID.gaussianBlur.pass(
-            SIMD4(max(0, radius) * scale, direction.x, direction.y, deviation(sigma, radius: radius) * scale), SIMD4(Double(budget.maxBlurTaps), Double(edge.rawValue), 0, 0)
-        ) { parameters in parameters.x * (axis == .both ? .one : direction) }
+    // --- [RECORDS]
+
+    internal static func reach(_ radius: CGFloat, _ budget: EffectBudget) -> Float { Float(max(0, radius) * budget.sampleScale) }
+
+    internal static func gaussianRecord(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: SourceEdge, budget: EffectBudget) -> GaussianBlurRecord {
+        GaussianBlurRecord(
+            direction: SIMD2(axis.direction), radius: reach(radius, budget), sigma: Float(max(0.1, sigma ?? max(radius * 0.42, 0.5)) * budget.sampleScale), taps: Float(max(1, budget.maxBlurTaps)),
+            edge: edge.code)
     }
 
-    private static func kawasePass(radius: CGFloat, passes: Int, karis: Bool, edge: SourceEdge, budget: EffectBudget) -> InlinePass {
-        EffectShaderID.dualKawaseBlur.pass(SIMD4(max(0, radius) * budget.sampleScale, Double(passes), Double(edge.rawValue), 0), flags: karis ? 0 : BlurFlags.noKaris.rawValue) { parameters in
-            SIMD2(repeating: parameters.x)
-        }
+    internal static func mask(radius: CGFloat, center: UnitPoint, extent: CGSize, corner: CGFloat, feather: CGFloat, inverted: Bool, budget: EffectBudget) -> MaskBlurRecord {
+        MaskBlurRecord(
+            center: SIMD2(Float(center.x), Float(center.y)), halfExtent: SIMD2(Float(extent.width), Float(extent.height)), radius: reach(radius, budget), taps: Float(max(1, budget.maxBlurTaps)),
+            corner: Float(max(0, corner)), feather: Float(max(0.02, feather)), inverted: inverted ? 1 : 0)
     }
 
-    private static func fieldPass(radius: CGFloat, field: CoverageField, edge: SourceEdge, taps: Int) -> InlinePass {
-        let quantized = Float(radius)
-        let radius = quantized.isFinite ? max(quantized, 0) : 0
-        let binding = field.binding
-        let function = binding.image == nil ? "field_radius_blur" : "image_radius_blur"
-        let shader = Shader(
-            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: function),
-            arguments: [.boundingRect, .float4(radius, Float(taps), Float(edge.rawValue), 0)] + binding.arguments + VisualShaderParameters.destinationColorArguments
-                + (binding.image.map { [$0] } ?? []))
-        return .layer(shader, maxSampleOffset: CGSize(width: CGFloat(radius), height: CGFloat(radius)))
+    internal static func backdrop(radius: CGFloat, saturation: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
+        BackdropBlurRecord(radius: reach(radius, budget), saturation: Float(min(max(0, saturation), 2)), taps: Float(max(1, budget.maxBlurTaps) + 2))
     }
 
-    internal static func deviation(_ sigma: CGFloat?, radius: CGFloat) -> CGFloat { max(0.1, sigma ?? max(radius * 0.42, 0.5)) }
+    internal static func directional(mode: DirectionalMode, strength: CGFloat, angle: Angle, center: UnitPoint, budget: EffectBudget) -> DirectionalBlurRecord {
+        DirectionalBlurRecord(
+            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taps: Float(max(1, budget.maxBlurTaps) + 1), smear: mode.smear)
+    }
+
+    internal static func spectral(spread: CGFloat, angle: Angle, budget: EffectBudget) -> SpectralBlurRecord {
+        SpectralBlurRecord(axis: reach(spread, budget) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))))
+    }
 
     internal static func kawasePassCount(_ passes: Int, budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }
+
+    private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }
 }

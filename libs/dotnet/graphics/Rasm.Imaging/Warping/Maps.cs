@@ -114,7 +114,7 @@ public abstract partial record CoordinateMap {
         => new GaussLegendreRule(0d, 1d, rule.Order) switch {
             var panel => Seq(-1d, 0d)
                 .Bind(start => toSeq(Range(0, panel.Order)).Map(step => (Shift: start + panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
-                .Traverse(node => LensDistortion.Validated(lens.K1 + (node.Shift * dispersion / 4d), lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
+                .Traverse(node => LensDistortion.Validated(lens.K1 + node.Shift * dispersion / 4d, lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
                     map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
                 .As(),
         };

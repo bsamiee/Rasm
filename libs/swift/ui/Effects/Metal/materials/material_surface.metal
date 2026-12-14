@@ -1,67 +1,76 @@
-#include "materials/fluted_optics.h"
+#include <metal_stdlib>
+
+#include "effect.h"
 #include "materials/material_field.h"
-#include "surface.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-static inline auto finish_inline(const float2 position, const half4 current, const float4 bounds, const device float* const values, const int count, const uint encoding, const float coverage)
-    -> half4 {
-    const Surface_words words{values};
-    const float2 dx = metal::dfdx(position);
-    const float2 dy = metal::dfdy(position);
-    const float4 straight = unpremultiply(float4(current));
-    const float3 source = display_decoded(straight.rgb, encoding);
-    const float luminance = rec709_luma(source);
-    const float2 source_slope = float2(metal::dfdx(luminance), metal::dfdy(luminance));
-    const auto finished = [&]() {
-        const Material_field field = material_field(words);
-        const float4 domain = words[7];
-        const Surface_location location{
-            float3((position - bounds.xy) * domain.w, 0.0F) + words[11U + uint(words[10].y) * 2U].xyz,
-            float3(dx * domain.w, 0.0F),
-            float3(dy * domain.w, 0.0F),
+template <typename Pattern>
+struct Material_view {
+    Pattern pattern;
+
+    [[gnu::always_inline]] auto covered(const Site at, const float coverage) const -> half4 {
+        const float4 straight = unpremultiply(at.linear(at.color));
+        const float2 dx = metal::dfdx(at.position);
+        const float2 dy = metal::dfdy(at.position);
+        const auto finished = [&] {
+            const Material_field field{pattern.record.finish, at.payload};
+            const float scale = field.finish.scale;
+            const Surface_location place{float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(dx * scale, 0.0F), float3(dy * scale, 0.0F)};
+            const Surface_material surface = pattern(field, place, straight);
+            const float2 slope = float2(metal::dfdx(surface.height), metal::dfdy(surface.height));
+            const float3 normal = height_normal(slope, float2(metal::length(place.dx), metal::length(place.dy)));
+            const float variance = metal::min(0.5F, 0.2F * metal::length_squared(metal::fwidth(normal)));
+            const float3 lit = pattern_color(pattern, surface, normal, variance, field, straight);
+            const float4 finish = premultiply(float4(lit, straight.a * surface.color.a));
+            return at.shown(metal::mix(premultiply(straight), finish, coverage * field.finish.opacity));
         };
-        const Finish_kind kind = field.kind();
-        const bool source_driven = kind >= Finish_kind::lit;
-        const Surface_material authored = sample_material(kind, field, location);
-        const float4 base = source_driven && field.first.y > 0.5F ? float4(source, 1.0F) : authored.color;
-        const bool liquid_mask = kind == Finish_kind::liquid && field.third.x > 0.5F;
-        const float height = liquid_mask ? authored.height * metal::smoothstep(0.02F, 0.92F, float(current.a)) : authored.height;
-        const Surface_material surface = field.built(base, height, authored.grain, authored.roughness, authored.anisotropy_weight);
-        const float2 geometry = float2(metal::dfdx(height), metal::dfdy(height));
-        const float2 slopes = source_driven ? field.first.x * source_slope : geometry;
-        const float3 normal = height_normal(slopes, float2(metal::length(location.dx), metal::length(location.dy)));
-        const float variance = metal::min(0.5F, 0.2F * metal::length_squared(metal::fwidth(normal)));
-        const float4 film = words[9];
-        const float3 lit = kind == Finish_kind::film ? film_color(base.rgb, field.first.z, film + float4(field.first.w * luminance, 0.0F, 0.0F, 0.0F)) : finish_color(surface, normal, variance, words);
-        const float4 composite = metal::mix(premultiply(float4(source, straight.a)), premultiply(float4(lit, straight.a * base.a)), coverage * words[10].z);
-        const float4 mixed = unpremultiply(composite);
-        return half4(premultiply(float4(display_encoded(mixed.rgb, encoding), mixed.a)));
-    };
-    return count >= 48 ? finished() : current;
-}
+        return metal::quad_any(coverage > 0.0F && straight.a > 0.0F) ? finished() : at.color;
+    }
 
-[[stitchable]] half4 material_finish(
-    const float2 position, const half4 current, const float4 bounds, const device float* const values, const int count, const half4 gray, const half4 red, const float4 shape, const float4 control) {
-    return finish_inline(position, current, bounds, values, count, swiftui_display_encoding(gray, red), analytic_coverage(position, bounds, shape, control));
-}
+    auto operator()(const Site at) const -> half4 { return covered(at, analytic_coverage(pattern.record.finish.coverage, at.position, at.bounds)); }
 
-[[stitchable]] half4 image_material_finish(const float2 position,
-    const half4 current,
-    const float4 bounds,
-    const device float* const values,
-    const int count,
-    const half4 gray,
-    const half4 red,
-    const float4,
-    const float4 control,
-    const metal::texture2d<half> image) {
-    return finish_inline(position, current, bounds, values, count, swiftui_display_encoding(gray, red), texture_coverage(swiftui_normalized_uv(position, bounds), bounds.zw, control, image));
-}
+    auto operator()(const Site at, const metal::texture2d<half> image) const -> half4 { return covered(at, image_coverage(pattern.record.finish.coverage, at.uv(), at.extent(), image)); }
+};
 
-[[stitchable]] half4 fluted_glass_finish(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device float* const values, const int count) {
-    const Surface_words words{values};
-    const Surface_location at{float3(position, 0.0F), float3(metal::dfdx(position), 0.0F), float3(metal::dfdy(position), 0.0F)};
-    const auto tap = [&](const float2 p) { return swiftui_sample_clamped(layer, p, bounds); };
-    return count >= 12 ? half4(fluted_glass(tap, at, words)) : tap(position);
-}
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+template [[host_name("paper")]] [[stitchable]] decltype(color_effect<Material_view<Paper>>) color_effect<Material_view<Paper>>;
+template [[host_name("timber")]] [[stitchable]] decltype(color_effect<Material_view<Timber>>) color_effect<Material_view<Timber>>;
+template [[host_name("stone")]] [[stitchable]] decltype(color_effect<Material_view<Stone>>) color_effect<Material_view<Stone>>;
+template [[host_name("concrete")]] [[stitchable]] decltype(color_effect<Material_view<Concrete>>) color_effect<Material_view<Concrete>>;
+template [[host_name("masonry_running")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::running>>>) color_effect<Material_view<Masonry<Bond::running>>>;
+template [[host_name("masonry_flemish")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::flemish>>>) color_effect<Material_view<Masonry<Bond::flemish>>>;
+template [[host_name("masonry_herringbone")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::herringbone>>>) color_effect<Material_view<Masonry<Bond::herringbone>>>;
+template [[host_name("masonry_patterned")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::patterned>>>) color_effect<Material_view<Masonry<Bond::patterned>>>;
+template [[host_name("fabric")]] [[stitchable]] decltype(color_effect<Material_view<Fabric>>) color_effect<Material_view<Fabric>>;
+template [[host_name("liquid_metal")]] [[stitchable]] decltype(color_effect<Material_view<Liquid_metal>>) color_effect<Material_view<Liquid_metal>>;
+template [[host_name("metal_flake")]] [[stitchable]] decltype(color_effect<Material_view<Metal_flake>>) color_effect<Material_view<Metal_flake>>;
+template [[host_name("ceramic")]] [[stitchable]] decltype(color_effect<Material_view<Ceramic>>) color_effect<Material_view<Ceramic>>;
+template [[host_name("terrazzo")]] [[stitchable]] decltype(color_effect<Material_view<Terrazzo>>) color_effect<Material_view<Terrazzo>>;
+template [[host_name("machined_linear")]] [[stitchable]] decltype(color_effect<Material_view<Machined<Machining::linear>>>) color_effect<Material_view<Machined<Machining::linear>>>;
+template [[host_name("machined_circular")]] [[stitchable]] decltype(color_effect<Material_view<Machined<Machining::circular>>>) color_effect<Material_view<Machined<Machining::circular>>>;
+template [[host_name("machined_crossed")]] [[stitchable]] decltype(color_effect<Material_view<Machined<Machining::crossed>>>) color_effect<Material_view<Machined<Machining::crossed>>>;
+template [[host_name("lit")]] [[stitchable]] decltype(color_effect<Material_view<Lit>>) color_effect<Material_view<Lit>>;
+template [[host_name("thin_film")]] [[stitchable]] decltype(color_effect<Material_view<Thin_film>>) color_effect<Material_view<Thin_film>>;
+
+// --- [MASKED]
+
+template [[host_name("masked_paper")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Paper>>) imaged_color_effect<Material_view<Paper>>;
+template [[host_name("masked_timber")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Timber>>) imaged_color_effect<Material_view<Timber>>;
+template [[host_name("masked_stone")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Stone>>) imaged_color_effect<Material_view<Stone>>;
+template [[host_name("masked_concrete")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Concrete>>) imaged_color_effect<Material_view<Concrete>>;
+template [[host_name("masked_masonry_running")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::running>>>) imaged_color_effect<Material_view<Masonry<Bond::running>>>;
+template [[host_name("masked_masonry_flemish")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::flemish>>>) imaged_color_effect<Material_view<Masonry<Bond::flemish>>>;
+template [[host_name("masked_masonry_herringbone")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::herringbone>>>) imaged_color_effect<Material_view<Masonry<Bond::herringbone>>>;
+template [[host_name("masked_masonry_patterned")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::patterned>>>) imaged_color_effect<Material_view<Masonry<Bond::patterned>>>;
+template [[host_name("masked_fabric")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Fabric>>) imaged_color_effect<Material_view<Fabric>>;
+template [[host_name("masked_liquid_metal")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Liquid_metal>>) imaged_color_effect<Material_view<Liquid_metal>>;
+template [[host_name("masked_metal_flake")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Metal_flake>>) imaged_color_effect<Material_view<Metal_flake>>;
+template [[host_name("masked_ceramic")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Ceramic>>) imaged_color_effect<Material_view<Ceramic>>;
+template [[host_name("masked_terrazzo")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Terrazzo>>) imaged_color_effect<Material_view<Terrazzo>>;
+template [[host_name("masked_machined_linear")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::linear>>>) imaged_color_effect<Material_view<Machined<Machining::linear>>>;
+template [[host_name("masked_machined_circular")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::circular>>>) imaged_color_effect<Material_view<Machined<Machining::circular>>>;
+template [[host_name("masked_machined_crossed")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::crossed>>>) imaged_color_effect<Material_view<Machined<Machining::crossed>>>;
+template [[host_name("masked_lit")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Lit>>) imaged_color_effect<Material_view<Lit>>;
+template [[host_name("masked_thin_film")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Thin_film>>) imaged_color_effect<Material_view<Thin_film>>;

@@ -47,11 +47,17 @@ public sealed class UnsetSentinelTests : CSharpAnalyzerVerifier<UnsetSentinelRul
 
             internal static bool ChecksInvalidAndNonFinite(float distance) => RhinoMath.IsValidSingle(distance);
 
+            internal static bool TestsFiniteSentinel(Interval range, double value) {
+                double fraction = range.NormalizedParameterAt(value);
+                return !{|#4:double.IsNaN(fraction)|} && RhinoMath.IsValidDouble(fraction) && double.IsFinite(range.Length);
+            }
+
             private static bool HasFrame(Plane plane) => plane.IsValid;
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("length != RhinoMath.UnsetValue", "RhinoMath.UnsetValue", "an equality test"),
         Diagnostic().WithLocation(1).WithArguments("Point3d.Unset", "Point3d.Unset", "a fallback"),
         Diagnostic().WithLocation(2).WithArguments("length is RhinoMath.UnsetValue", "RhinoMath.UnsetValue", "an equality test"),
-        Diagnostic().WithLocation(3).WithArguments("distance != missing", "RhinoMath.UnsetSingle", "an equality test"));
+        Diagnostic().WithLocation(3).WithArguments("distance != missing", "RhinoMath.UnsetSingle", "an equality test"),
+        Diagnostic().WithLocation(4).WithArguments("double.IsNaN(fraction)", "Interval.NormalizedParameterAt", "an ordinary number"));
 }

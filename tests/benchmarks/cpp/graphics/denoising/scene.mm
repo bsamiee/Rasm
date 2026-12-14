@@ -262,7 +262,7 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
         const double error = static_cast<double>(output[at]) - static_cast<double>(scene.clean[at]);
         return held + (error * error);
     });
-    const Oracle oracle{.digest = digest_floats(output), .denoised_mse = squared / static_cast<double>(scene.pixels() * 3U)};
+    const Oracle oracle{.digest = digest(output), .denoised_mse = squared / static_cast<double>(scene.pixels() * 3U)};
     const double ceiling = scene.spec.kind == rasm_metal_denoise_kind_normal ? 0.75 : 0.55;
     return std::ranges::all_of(output, [](float level) { return std::isfinite(level); }) && oracle.denoised_mse < frame.initial_mse * ceiling
                ? std::expected<Oracle, std::string>{oracle}

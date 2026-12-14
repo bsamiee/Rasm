@@ -44,12 +44,12 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const float4 world = positions.read(p);
     const auto ink = [&]() {
         const float4 style = settings[0];
-        const float shade_coverage = 1.0F - saturate(luminance(shade.read(p)));
+        const float shade_coverage = 1.0F - saturate(straight_luma(shade.read(p)));
         const float4 paper = paper_sample(positions, p, world.xyz, normals.read(p).xyz, style.y);
         const float scale = max(min(paper.z, paper.w), max(paper.z, paper.w) * 0.2F);
         const auto marks = [=](const float2 point, const float2 footprint) {
-            const float across_line = point.y + style.z * gradient_noise(2, float4(point.x * 0.5F, floor(point.y + 0.5F), 0.0F, 0.0F), 19U);
-            const float cross_line = point.x + style.z * gradient_noise(2, float4(floor(point.x + 0.5F), point.y * 0.5F, 0.0F, 0.0F), 43U);
+            const float across_line = point.y + style.z * gradient_noise(float2(point.x * 0.5F, floor(point.y + 0.5F)), 19U);
+            const float cross_line = point.x + style.z * gradient_noise(float2(floor(point.x + 0.5F), point.y * 0.5F), 43U);
             const float width = shade_coverage * 0.43F;
             const float first = line_coverage(periodic_distance(across_line), footprint.y, 2.0F * width / max(footprint.y, 1e-6F));
             const float cross_width = width * smoothstep(style.w, style.w + 0.2F, shade_coverage);
@@ -71,7 +71,7 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const float4 world = positions.read(p);
     const auto ink = [&]() {
         const float4 style = settings[0];
-        const float level = saturate((0.5F - luminance(shade.read(p))) * style.z + 0.5F);
+        const float level = saturate((0.5F - straight_luma(shade.read(p))) * style.z + 0.5F);
         const float4 paper = paper_sample(positions, p, world.xyz, normals.read(p).xyz, style.y);
         const float scale = max(min(paper.z, paper.w), max(paper.z, paper.w) * 0.1F);
         const auto marks = [=](const float2 point, const float2 footprint) {

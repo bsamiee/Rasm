@@ -118,5 +118,5 @@ internal static class NoiseStreams {
 }
 
 internal static class KernelTables {
-    public static Fin<PixelPass> Data(Seq<Vector4> texels) => PixelFrame.Row(texels.AsSpan()).Map(static PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row)));
+    public static Fin<PixelPass> Data(Seq<Vector4> texels) => PixelPass.Table(texels.AsSpan());
 }

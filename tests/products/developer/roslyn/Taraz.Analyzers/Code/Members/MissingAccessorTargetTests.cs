@@ -1,0 +1,50 @@
+using Taraz.Analyzers.Code;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Code.Members;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingAccessorTargetRule> {
+    [Fact]
+    public Task ComparesNamesKindsAndCountsWithTheReferencedAssembly() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+        using LanguageExt;
+        using LanguageExt.Common;
+        using MathNet.Numerics.Random;
+
+        internal sealed class Local {
+            private int _held = 1;
+
+            internal int Held => _held;
+        }
+
+        internal static class Accessors {
+            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_mti")]
+            internal static extern ref int Index(MersenneTwister source);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_position")]
+            internal static extern ref int {|TRZ3041:Position|}(MersenneTwister source);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Method)]
+            internal static extern double DoSample(MersenneTwister source);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
+            internal static extern double {|TRZ3041:Sampled|}(MersenneTwister source, int count);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+            internal static extern MersenneTwister {|TRZ3041:Made|}(int a, int b, int c, int d, int e);
+
+            [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Missing")]
+            internal static extern void {|TRZ3041:Named|}([UnsafeAccessorType("MathNet.Numerics.Random.MersenneTwister, MathNet.Numerics")] object? owner);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_size")]
+            internal static extern ref int Reference(System.Collections.Generic.List<int> source);
+
+            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_other")]
+            internal static extern ref int Sourced(Local source);
+        }
+        """);
+}

@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/optics/outlines.h"
+#include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
@@ -132,5 +133,5 @@ inline auto silhouette_step(const Bend bend, const float level, const float step
         return stroke * metal::max3(scale.r, scale.g, scale.b);
     };
     const float cover = side.x >= 0.0F ? width(claims.read(uint2(side.xy)).z) * (1.0F + side.z) / 2.0F - metal::fast::sqrt(float(metal::min(distances.x, distances.y))) : 0.0F;
-    output.write(held + (1.0F - held.a) * metal::saturate(cover) * float4(light.read(uint2(0, 0)).rgb, 1.0F), position);
+    output.write(blend_normal_premul(metal::saturate(cover) * float4(light.read(uint2(0, 0)).rgb, 1.0F), held), position);
 }

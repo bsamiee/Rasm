@@ -2,18 +2,11 @@
 
 #include <metal_stdlib>
 
+#include "graphics/effects/blur.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/optics.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Blur_edge : uint {
-    transparent = 0U,
-    clamp = 1U,
-    normalize = 2U,
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,7 +21,7 @@ struct Blur_footprint {
 struct Blur_domain {
     float4 bounds;
     float2 texel;
-    Blur_edge edge;
+    shader_blur_edge edge;
 };
 
 struct Blur_axis {
@@ -45,15 +38,16 @@ static inline auto blur_taps(const Sample sample, const Blur_domain domain) {
         const float2 local = point - domain.bounds.xy;
         const float2 within = metal::saturate(0.5F + metal::min(local, domain.bounds.zw - local) / domain.texel);
         const float covered = weight * within.x * within.y;
-        const float shown = domain.edge == Blur_edge::clamp ? weight : covered;
-        return metal::float2x4(shown > 0.0F ? float4(sample(point)) * shown : float4(0.0F), float4(domain.edge == Blur_edge::normalize ? covered : weight));
+        const float shown = domain.edge == shader_blur_edge_clamp ? weight : covered;
+        return metal::float2x4(shown > 0.0F ? float4(sample(point)) * shown : float4(0.0F), float4(domain.edge == shader_blur_edge_normalize ? covered : weight));
     };
 }
 
-static inline auto blur_mask_coverage(const float2 local, const float2 extent, const float4 shape, const bool inverted) -> float {
-    const float feather = metal::max(shape.w * metal::min(extent.x, extent.y), 1.0F);
-    const float distance = sdf_continuous_squircle(local, metal::max(shape.xy, 0.05F) * extent, shape.z) / feather;
-    return inverted ? metal::saturate(1.0F - distance) : metal::smoothstep(-0.5F, 0.5F, distance);
+static inline auto blur_mask_coverage(const shader_mask_blur mask, const float2 position, const float4 bounds) -> float {
+    const float2 local = position - bounds.xy - mask.center * bounds.zw;
+    const float feather = metal::max(mask.feather * metal::min(bounds.z, bounds.w), 1.0F);
+    const float distance = sdf_continuous_squircle(local, metal::max(mask.half_extent, 0.05F) * bounds.zw, mask.corner) / feather;
+    return mask.inverted != 0U ? metal::saturate(1.0F - distance) : metal::smoothstep(-0.5F, 0.5F, distance);
 }
 
 template <typename Tap>
@@ -83,14 +77,21 @@ template <typename Tap>
 }
 
 template <typename Tap>
-static inline auto blur_directional(const Tap tap, const float2 position, const float4 bounds, const float4 axis_options, const uint mode, const float count) -> float4 {
-    const float2 local = position - bounds.xy - axis_options.yz * bounds.zw;
+static inline auto blur_directional(const Tap tap, const shader_directional_blur blur, const float2 position, const float4 bounds) -> float4 {
+    const float2 local = position - bounds.xy - blur.center * bounds.zw;
     const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
-    const float2 axis = axis_options.x * (mode == 0U ? bearing(axis_options.w) : mode == 1U ? zoom : float2(-zoom.y, zoom.x));
+    const auto course = [&]() -> float2 {
+        switch (blur.smear) {
+        case shader_smear_straight: return bearing(blur.angle);
+        case shader_smear_zoom: return zoom;
+        case shader_smear_spin: return float2(-zoom.y, zoom.x);
+        }
+    };
+    const float2 axis = blur.radius * course();
     const float jitter = ign_dither(position) - 0.5F;
     const auto smeared = [&](const auto& self, const float index, const float4 sum) -> float4 {
-        const float progress = 2.0F * (index + 0.5F + jitter) / count - 1.0F;
-        return index < count ? self(self, index + 1.0F, sum + tap(position + progress * axis)) : sum / count;
+        const float progress = 2.0F * (index + 0.5F + jitter) / blur.taps - 1.0F;
+        return index < blur.taps ? self(self, index + 1.0F, sum + tap(position + progress * axis)) : sum / blur.taps;
     };
     return smeared(smeared, 0.0F, float4(0.0F));
 }

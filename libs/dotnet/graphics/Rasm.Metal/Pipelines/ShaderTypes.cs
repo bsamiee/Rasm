@@ -203,7 +203,7 @@ public static class ShaderTypes {
             static float Turns(float rate, double elapsed, double period) {
                 double travel = rate * elapsed;
                 double residual = double.FusedMultiplyAdd(rate, elapsed, -travel);
-                double wrapped = ((travel % period) + (residual % period)) % period;
+                double wrapped = (travel % period + residual % period) % period;
                 return (float)(wrapped / period);
             }
         }
@@ -216,34 +216,31 @@ public static class ShaderTypes {
                 perlin: static (parameters, perlin) => parameters with {
                     octaves = perlin.Noise.Octaves.Parameters,
                     distortion = perlin.Noise.Distortion,
-                    first = perlin.Noise.Offset,
-                    second = perlin.Noise.Gain,
                     dimensions = perlin.Noise.Dimensions.Key,
-                    variant = (uint)perlin.Noise.Fractal.Code,
+                    perlin = new() { fractal = perlin.Noise.Fractal.Code, offset = perlin.Noise.Offset, gain = perlin.Noise.Gain },
                 },
                 voronoi: static (parameters, voronoi) => parameters with {
                     octaves = voronoi.Noise.Octaves.Parameters,
-                    first = voronoi.Noise.Exponent,
-                    second = voronoi.Noise.Randomness,
-                    third = voronoi.Noise.Smoothness,
                     dimensions = voronoi.Noise.Dimensions.Key,
-                    variant = (uint)voronoi.Noise.Feature.Code,
+                    voronoi = new() {
+                        feature = voronoi.Noise.Feature.Code, exponent = voronoi.Noise.Exponent, randomness = voronoi.Noise.Randomness, smoothness = voronoi.Noise.Smoothness,
+                    },
                 },
                 gabor: static (parameters, gabor) => parameters with {
-                    first = gabor.Noise.Frequency,
-                    second = gabor.Noise.Anisotropy,
-                    third = (float)double.Ieee754Remainder(gabor.Noise.Orientation.Radians, double.Tau),
                     dimensions = gabor.Noise.Dimensions.Key,
+                    gabor = new() {
+                        frequency = gabor.Noise.Frequency, anisotropy = gabor.Noise.Anisotropy,
+                        orientation = (float)double.Ieee754Remainder(gabor.Noise.Orientation.Radians, double.Tau),
+                    },
                 },
-                magic: static (parameters, magic) => parameters with { distortion = magic.Noise.Distortion, dimensions = NoiseDimensions.Three.Key, variant = (uint)magic.Noise.Depth },
+                magic: static (parameters, magic) => parameters with { distortion = magic.Noise.Distortion, dimensions = NoiseDimensions.Three.Key, magic = new() { depth = (uint)magic.Noise.Depth } },
                 wave: static (parameters, wave) => parameters with {
                     octaves = wave.Noise.Octaves.Parameters,
                     distortion = wave.Noise.Distortion,
-                    first = (float)wave.Noise.Phase.Radians,
-                    second = wave.Noise.DetailScale,
                     dimensions = wave.Noise.Dimensions.Key,
-                    variant = (uint)wave.Noise.WaveType.Code,
-                    profile = wave.Noise.Profile.Code,
+                    wave = new() {
+                        type = wave.Noise.WaveType.Code, profile = wave.Noise.Profile.Code, phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
+                    },
                 },
                 white: static (parameters, white) => parameters with { dimensions = white.Dimensions.Key });
     }
@@ -263,10 +260,12 @@ public static class ShaderTypes {
     }
 
     extension(GamutCompression compression) {
-        internal Vector3 Scale
-            => (Vector3.One - compression.Threshold) switch {
-                var headroom => headroom / Vector3.Exp(Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power),
-            };
+        internal Vector3 Scale {
+            get {
+                Vector3 headroom = Vector3.One - compression.Threshold;
+                return headroom / Vector3.Exp(Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power);
+            }
+        }
     }
 
     extension(GradingStyle style) {

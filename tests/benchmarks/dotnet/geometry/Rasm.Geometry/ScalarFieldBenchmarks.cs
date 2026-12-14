@@ -26,7 +26,7 @@ public class ScalarFieldBenchmarks {
 
     public static IEnumerable<ScalarFieldCase> Cases() => [
         new("level-gyroid", static () => (
-            new ScalarField.Level(static p => (DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y)) + (DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z)) + (DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X))),
+            new ScalarField.Level(static p => DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y) + DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z) + DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X)),
             [(default, 0d), (new(double.Pi / 6d, 0d, 0d), 1d / double.Sqrt(10d)), (new(-double.Pi / 2d, 0d, 0d), -1d)])),
         new("union-8", static () => Union(8)),
         new("union-512", static () => Union(512)),
@@ -58,7 +58,7 @@ public class ScalarFieldBenchmarks {
         Seq<(ScalarField Field, double Outside)> fields = toSeq(
             from item in GeometryFixtures.Points(operands, min: -3d, max: 3d, seed: 47u).Index()
             let center = item.Item
-            let radius = 0.5d + (item.Index % 5 * 0.15d)
+            let radius = 0.5d + item.Index % 5 * 0.15d
             select int.IsEvenInteger(item.Index)
                 ? ((ScalarField)ScalarField.Ball.Validated(center, radius).ThrowIfFail(), (outside - center).Length() - radius)
                 : (new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail()), (outside - (center + half)).Length())).Strict();
@@ -84,9 +84,9 @@ public class ScalarFieldBenchmarks {
         double scale = double.Cbrt(map.X.Dot(map.Y.Cross(map.Z)));
         const double HalfThickness = Thickness / 2d;
         return (ScalarField.Moved.Of(shell, map, 0.25d).ThrowIfFail(), [
-            (map.Translation, scale * ((cut.Z / normal.Length()) - HalfThickness)),
+            (map.Translation, scale * (cut.Z / normal.Length() - HalfThickness)),
             (map.Apply(new(0d, 0d, Radius)), -scale * HalfThickness),
-            (map.Apply(new(double.Sqrt((Radius * Radius) - (extent.Z * extent.Z)), 0d, extent.Z)), scale * ((Blend / 4d) - HalfThickness)),
+            (map.Apply(new(double.Sqrt(Radius * Radius - extent.Z * extent.Z), 0d, extent.Z)), scale * (Blend / 4d - HalfThickness)),
         ]);
     }
 }

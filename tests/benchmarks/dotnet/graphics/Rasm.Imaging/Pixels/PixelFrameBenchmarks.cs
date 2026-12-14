@@ -37,8 +37,8 @@ public class PixelFrameBenchmarks {
             PixelFrame frame = From();
             _digest = DigestValidator.RequireNonZeroDigest(nameof(From), DigestValidator.HashSpan(frame.Block));
             DigestValidator.Require(nameof(Layout), Range(0, Lines).All(row => {
-                Vector4 pixel = source[(row * stride) + _extent.Width - 1];
-                Vector4 actual = MemoryMarshal.Cast<float, Vector4>(frame.Block)[((row + 1) * _extent.Width) - 1];
+                Vector4 pixel = source[row * stride + _extent.Width - 1];
+                Vector4 actual = MemoryMarshal.Cast<float, Vector4>(frame.Block)[(row + 1) * _extent.Width - 1];
                 return Layout == PixelLayout.RgbaVector ? pixel == actual : Packed(pixel) == Packed(actual);
             }));
         } catch {
@@ -50,7 +50,7 @@ public class PixelFrameBenchmarks {
     [Benchmark]
     public PixelFrame From() {
         PixelExtent extent = ProceduralFixtures.Required(_extent);
-        return PixelFrame.From(_source.AddrOfPinnedObject(), (extent.Width + Padding) * Layout.Bytes, default, extent, extent, Layout);
+        return PixelFrame.From(_source.AddrOfPinnedObject(), (extent.Width + Padding) * Layout.Bytes, default, extent, extent, Layout, new PixelContent.Values());
     }
 
     private static int Packed(Vector4 pixel) {

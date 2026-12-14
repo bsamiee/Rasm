@@ -1,17 +1,27 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
-#include <string_view>
+#include <optional>
 
 #include "bench/reading.hpp"
 
 namespace rasm::bench {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Thermal : std::uint8_t {
+    nominal,
+    fair,
+    serious,
+    critical,
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto prepare_host() -> void;
 
-auto thermal_state() noexcept -> std::string_view;
+auto thermal_state() noexcept -> std::optional<Thermal>;
 
 auto thread_meter() -> std::function<Reading()>;
 

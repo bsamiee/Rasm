@@ -29,7 +29,7 @@ public sealed class TransformAndCalibrationTests {
         Assert.Equal(forward, reversed.Inverse().ThrowIfFail());
 
         Lut1D halfDomain = Lut1D.From(new float[3 * 65536], Vector3.Zero, Vector3.One, halfDomain: true).ThrowIfFail();
-        _ = Expect.FailedReason(CurveInversion.Of(halfDomain), ImagingReason.Unsupported);
+        _ = Expect.FailedReason(CurveInversion.Of(halfDomain), ImagingReason.NoInverse);
         _ = Expect.FailedReason(Lut1D.From(new float[3], Vector3.Zero, Vector3.One), ImagingReason.Miscounted);
         _ = Expect.FailedReason(Lut1D.From(new float[7], Vector3.Zero, Vector3.One), ImagingReason.Miscounted);
         _ = Expect.FailedReason(Lut1D.From((float[])[0f, 0f, 0f, float.NaN, 1f, 1f], Vector3.Zero, Vector3.One), ImagingReason.Range);
@@ -42,6 +42,20 @@ public sealed class TransformAndCalibrationTests {
         _ = Expect.FailedReason(CurveInversion.Of(nonMonotonic), ImagingReason.NoInverse);
 
         _ = Expect.FailedReason(Lut3D.From(1, new float[3], Vector3.Zero, Vector3.One), ImagingReason.Refused);
+    }
+
+    [Fact]
+    public void HalfDomainTablesInvertToTheSignalTheyEncode() {
+        float[] halves = [.. Enumerable.Range(0, 1 << 16).Select(static bits => (float)BitConverter.UInt16BitsToHalf((ushort)bits))];
+        Lut1D doubled = Lut1D.From(halves.SelectMany(static value => Enumerable.Repeat(float.IsFinite(value) ? float.Clamp(value, -65504f, 65504f) * 2f : 0f, 3)).ToArray(), Vector3.Zero, Vector3.One, halfDomain: true).ThrowIfFail();
+
+        Lut1D inverse = Assert.IsType<ColorTransform.ChannelCurve>(new ColorTransform.ChannelCurve(doubled).Inverse().ThrowIfFail()).Table;
+
+        Assert.True(inverse.HalfDomain);
+        Assert.All((float[])[-12f, -0.5f, 0.18f, 1f, 1000f], signal => {
+            int row = 3 * BitConverter.HalfToUInt16Bits((Half)signal);
+            Assert.Equal((float)(Half)signal / 2f, inverse.Data[row], float.Abs(signal) * 1e-5f);
+        });
     }
 
     // --- [TRANSFORMS]

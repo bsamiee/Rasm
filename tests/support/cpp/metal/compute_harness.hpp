@@ -4,8 +4,10 @@
 
 #include <array>
 #include <expected>
+#include <functional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -19,13 +21,11 @@ namespace rasm::test::metal {
 
 template <typename Value>
 auto checked(std::expected<Value, Compute_error> result) -> Value {
-    const auto [kind, detail] = result.error_or(Compute_error{});
-    INFO(detail);
-    if (!result && kind == Compute_failure::feature) {
-        SKIP(detail);
-    }
-    REQUIRE(result.has_value());
-    return *std::move(result);
+    return *std::move(result).or_else([](const Compute_error& refused) -> std::expected<Value, Compute_error> {
+        const auto verdict = refused.kind == Compute_failure::feature ? +[](const std::string& detail) { SKIP(detail); } : +[](const std::string& detail) { FAIL(detail); };
+        std::invoke(verdict, refused.detail);
+        return std::unexpected{refused};
+    });
 }
 
 template <typename Values>

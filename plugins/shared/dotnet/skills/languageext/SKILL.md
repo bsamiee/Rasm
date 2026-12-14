@@ -145,7 +145,7 @@ internal static class Construction {
 internal static class Leases {
     public static IO<A> Queried<A>(Func<DbConnection> open, Func<DbConnection, IO<A>> query) => use(open).Bind(query).Bracket();
     public static IO<A> Joined<A>(Func<string, DbConnection> open, Func<Seq<DbConnection>, IO<A>> query, Seq<string> sources) =>
-        sources.TraverseM(source => use(() => open(source))).As().Bind(query).Bracket();
+        sources.Each(source => use(() => open(source))).Bind(query).Bracket();
 }
 ```
 
@@ -156,14 +156,20 @@ internal static class Leases {
 - `timeout(duration, effect)` fails the effect after the duration, and `Uninterruptible` masks cancellation
 - `Traverse` under `IO` starts every element effect before awaiting any, and fails whole with one error
 - `IO.liftAsync` effects overlap without a bound, and `IO.lift` effects run in order on the calling thread until the first failure
+- `TraverseM` over a `Seq` under `IO` wraps every earlier step again for each element (8.6 MB for 256), and one awaited loop replaces it (`TRZ1027`)
 - `PartitionFallible` runs every effect in order and returns `(Seq<Error> Fails, Seq<A> Succs)`, over elements typed `K<IO, A>`
 - `ValidationT` over `IO` applies in order, and `FinT<IO>` `Apply` and `Traverse` overlap effects and join errors
 - `AsyncSemaphore.EnterAsync()` under `use` serializes access to one resource, and host dispatchers supply thread affinity
 
 ```csharp
+internal static class Loops {
+    public static IO<Seq<B>> Each<A, B>(this Seq<A> items, Func<A, IO<B>> step) =>
+        IO.liftVAsync(async env => toSeq(await items.ToAsyncEnumerable().Select((A item, CancellationToken _) => step(item).RunAsync(env)).ToArrayAsync(env.Token)));
+}
+
 internal static class Concurrency {
     public static IO<Seq<B>> Bounded<A, B>(int width, Func<A, IO<B>> work, Seq<A> items) =>
-        toSeq(items.Chunk(width)).TraverseM(chunk => toSeq(chunk).Traverse(work).As()).As().Map(static chunks => chunks.Flatten());
+        toSeq(items.Chunk(width)).Each(chunk => toSeq(chunk).Traverse(work).As()).Map(static chunks => chunks.Flatten());
     public static IO<(Seq<Error> Fails, Seq<B> Succs)> BestEffort<A, B>(Func<A, IO<B>> work, Seq<A> items) =>
         items.Map<K<IO, B>>(item => work(item)).PartitionFallible().As();
 }
@@ -293,7 +299,7 @@ Forms the compiler rejects take another:
 | [INDEX] | [FORM]                                                           | [CODE] | [REPLACEMENT]                          |
 | :-----: | :--------------------------------------------------------------- | :----- | :------------------------------------- |
 |  [01]   | `Contains` on a `Seq`                                            | CS0121 | `Exists`                               |
-|  [02]   | `Sum`, `Average` on a `Seq`                                      | CS0121 | `Fold`                                 |
+|  [02]   | Argument-free `Sum`, `Average` on a `Seq`                        | CS0121 | `Sum(selector)`, `Average(selector)`   |
 |  [03]   | Argument-free `Max`, `Min` on a `Seq`                            | CS0121 | `Max(seed)`, `Max<Seq, A>()`           |
 |  [04]   | `Scan` over `IEnumerable<A>` or `Lst<A>` under `using SuperLinq` | CS0121 | `Seq<A>` receiver                      |
 |  [05]   | `Zip` result compared with unnamed tuples                        | CS9342 | Elements named `First` and `Second`    |

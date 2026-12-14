@@ -36,14 +36,15 @@ public abstract partial record Decomposition {
         : Fault.Unless(xform.DecomposeAffine(out Vector3d translation, out Transform linear), RhinoReason.Declined, xform).Map(Decomposition (_) => new Singular(translation, linear));
 
     public Fin<Transform> Interpolate(Decomposition other, double t)
-        => (Conversions.Within(new Interval(0d, 1d), t), Toward(other)).Apply(static (at, blend) => blend(at)).As();
+        => (Conversions.Within(new Interval(0d, 1d), t), Toward(other)).Apply(static (at, blend) => blend(at)).As().Bind(static moved => moved);
 
-    public Fin<Func<double, Transform>> Toward(Decomposition other)
+    public Fin<Func<double, Fin<Transform>>> Toward(Decomposition other)
         => from ends in (Polar.ToFin(Fault.Of(RhinoReason.Unsupported, this)), other.Polar.ToFin(Fault.Of(RhinoReason.Unsupported, other))).Apply(static (start, end) => (Start: start, End: end)).As()
            from oriented in Fault.Unless(ends.Start.Orientation == ends.End.Orientation, RhinoReason.Mismatched, (ends.Start.Orientation, ends.End.Orientation))
-           select fun((double t) => Placed(
-               ends.Start.Translation + (t * (ends.End.Translation - ends.Start.Translation)),
-               Turned(Quaternion.Slerp(ends.Start.Turn, Nearer(ends.Start.Turn, ends.End.Turn), t)) * Blend(ends.Start.Stretch, ends.End.Stretch, t)));
+           from turning in (Turned(ends.Start.Turn), Turned(ends.End.Turn)).Apply(static (start, end) => (Start: start, End: end)).As()
+           select fun((double t) => Turned(Quaternion.Slerp(ends.Start.Turn, Nearer(ends.Start.Turn, ends.End.Turn), t)).Map(turn => Placed(
+               ends.Start.Translation + t * (ends.End.Translation - ends.Start.Translation),
+               turn * Blend(ends.Start.Stretch, ends.End.Stretch, t))));
 
     private static (Vector3d Translation, Quaternion Turn, double Orientation, Transform Stretch) Polarized(Vector3d translation, Transform rotation, Transform orthogonal, Vector3d diagonal) {
         Transform back = orthogonal.Transpose();
@@ -57,9 +58,9 @@ public abstract partial record Decomposition {
     }
 
     private static Quaternion Nearer(Quaternion start, Quaternion end)
-        => (start.A * end.A) + (start.B * end.B) + (start.C * end.C) + (start.D * end.D) < 0d ? end * -1d : end;
+        => start.A * end.A + start.B * end.B + start.C * end.C + start.D * end.D < 0d ? end * -1d : end;
 
-    private static Transform Turned(Quaternion turn) => turn.GetRotation(out Transform rotation) ? rotation : Transform.Identity;
+    private static Fin<Transform> Turned(Quaternion turn) => Fault.Unless(turn.GetRotation(out Transform rotation), RhinoReason.Invalid, turn).Map(_ => rotation);
 
     private static Transform Placed(Vector3d translation, Transform linear) => linear with { M03 = translation.X, M13 = translation.Y, M23 = translation.Z };
 

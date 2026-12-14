@@ -13,6 +13,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -122,13 +123,15 @@ internal static class Statistics {
             ? from rows in IO.lift(PixelExtent.Validated(Bounds.Width, region.Height))
               from column in scope.Scratch(rows)
               from total in scope.Scratch(Bounds)
-              from across in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceRowSum(d), values, column, configured: kernel => kernel.ClipRectSource = Clipped(region))
-              from down in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d), column, total, configured: kernel => kernel.ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)))
+              from row in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(region) })
+              from across in scope.Encode(row, values, column)
+              from stack in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
+              from down in scope.Encode(stack, column, total)
               select (MPSImage)total
             : IO.lift(PixelTable.Row(new Vector4[Bounds.Width])).Bind(scope.Table);
 
     private static IO<Seq<(MPSImage Source, Rectangle Region, Point Place)>> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts)
-        => parts.TraverseM(part => Totaled(scope, part.Values, part.Region)).As().Map(static totals => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0))).Strict());
+        => parts.MapM(part => Totaled(scope, part.Values, part.Region)).Map(static totals => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0))).Strict());
 
     private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged
         => (from values in target.Scratch
@@ -147,16 +150,16 @@ internal static class Statistics {
 
     // --- [LEVELS]
 
-    private static IO<Unit> Summarize(Target target, FrameStatistic statistic, Gamut working)
-        => (Luminance(Region(target.Extent), working) with { logarithmic = statistic.Logarithmic.Flag }) switch {
-            var samples => statistic.Quantile.Match(
-                Some: rank => rank switch {
-                    0f => Extreme(target, samples with { uncovered = float.PositiveInfinity }, Reduction.minimum),
-                    1f => Extreme(target, samples with { uncovered = float.NegativeInfinity }, Reduction.maximum),
-                    _ => Rank(target, samples, [rank]),
-                },
-                None: () => statistic.PerChannel ? Averaged(target, new Color_samples { region = Region(target.Extent) }) : Averaged(target, samples)),
-        };
+    private static IO<Unit> Summarize(Target target, FrameStatistic statistic, Gamut working) {
+        Luminance_samples samples = Luminance(Region(target.Extent), working) with { logarithmic = statistic.Logarithmic.Flag };
+        return statistic.Quantile.Match(
+            Some: rank => rank switch {
+                0f => Extreme(target, samples with { uncovered = float.PositiveInfinity }, Reduction.minimum),
+                1f => Extreme(target, samples with { uncovered = float.NegativeInfinity }, Reduction.maximum),
+                _ => Rank(target, samples, [rank]),
+            },
+            None: () => statistic.PerChannel ? Averaged(target, new Color_samples { region = Region(target.Extent) }) : Averaged(target, samples));
+    }
 
     private static IO<Unit> Rank(Target target, Luminance_samples samples, Seq<float> ranks)
         => (from levels in target.Scratch
@@ -222,7 +225,7 @@ internal static class Statistics {
             from counts in target.Scope.Rented(length)
             from cleared in IO.lift(() => {
                 using NSAutoreleasePool pool = new();
-                using IMTLCommandBuffer root = target.Scope.Buffer.RootCommandBuffer;
+                using IMTLCommandBuffer root = target.Scope.Settled().RootCommandBuffer;
                 return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Binned))).Map(blit => {
                     using (blit) {
                         blit.FillBuffer(counts, new NSRange(0, (nint)length), 0);
@@ -286,12 +289,13 @@ internal static class Statistics {
             from turned in target.Scope.Dispatch(new Lighting_gradients(), moments, [levels, across, down])
             from sloped in target.Scope.Dispatch(new Lighting_gradients { steepest = true.Flag }, slopes, [levels, across, down])
             from ranked in Rank(whole, Luminance(Region(regions.Subject), lighting.Working), LuminanceBand.Ranks)
-            from bands in LuminanceBand.Items.TraverseM(band => Banded(whole, band, levels)).As()
+            from bands in LuminanceBand.Items.MapM(band => Banded(whole, band, levels))
             from logged in target.Scope.Dispatch(Luminance(Region(regions.Subject), lighting.Working) with { logarithmic = true.Flag }, logs, [sample])
             from summed in Tabled(
                 target.Scope,
                 [(moments, regions.Subject), .. areas.Map(region => ((MPSImage)levels, region)), .. bands.Map(band => ((MPSImage)band, regions.Subject)), (logs, regions.Subject)])
-            from extreme in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), slopes, steepest, configured: kernel => kernel.ClipRectSource = Clipped(regions.Subject))
+            from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(regions.Subject) })
+            from extreme in target.Scope.Encode(bounds, slopes, steepest)
             from clustered in Cluster(whole with { Destination = palette }, Region(regions.Subject), clusters)
             from placed in target.Scope.Copy(target.Destination, [
                 .. summed, (steepest, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0)),
@@ -385,7 +389,7 @@ internal static class Statistics {
             return new MeasuredValue.Comparison(
                 10d * double.Log10(peak * peak * 3d * extent.Width * extent.Height / totals.X),
                 totals.Y > 0f ? Some(double.Sqrt(totals.X / (double)totals.Y)) : None,
-                new PixelFrame(Point.Empty, extent, extent, block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
+                new PixelFrame(Point.Empty, extent, extent, new PixelContent.Values(), block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
         });
 
     private static Fin<MeasuredValue> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters)
@@ -397,8 +401,8 @@ internal static class Statistics {
             Func<Vector3, float> luma = color => float.Max(Vector3.Dot(working.Luminance, color), FrameStatistic.Floor);
             Vector2 asymmetry = Saturated(new Vector2(Asymmetry(regions[4], regions[5]), Asymmetry(regions[6], regions[7])));
             Vector2 turn = sums[0].Z > 0f ? sums[0].AsVector2() / sums[0].Z : Vector2.Zero;
-            Vector2 direction = (0.42f * asymmetry) + (0.28f * Saturated(1.25f * (bands[LuminanceBand.Bright] - bands[LuminanceBand.Dark]).AsVector2()))
-                + (0.18f * Saturated(bands[LuminanceBand.Upper].AsVector2())) + (0.12f * turn);
+            Vector2 direction = 0.42f * asymmetry + 0.28f * Saturated(1.25f * (bands[LuminanceBand.Bright] - bands[LuminanceBand.Dark]).AsVector2())
+                + 0.18f * Saturated(bands[LuminanceBand.Upper].AsVector2()) + 0.12f * turn;
             (Vector3 key, Vector3 fill) = (bands[LuminanceBand.Key].AsVector3(), bands[LuminanceBand.Fill].AsVector3());
             (double overall, double subject) = (Mean(regions[0]).IfNone(0d), Mean(regions[1]).IfNone(0d));
             bool backlit =

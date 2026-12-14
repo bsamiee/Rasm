@@ -13,6 +13,11 @@
             "url": "https://code.claude.com/docs/mcp",
             "default_tools_approval_mode": "approve"
         },
+        "geminiApiDocs": {
+            "type": "http",
+            "url": "https://gemini-api-docs-mcp.dev",
+            "default_tools_approval_mode": "approve"
+        },
         "github": {
             "type": "http",
             "url": "https://api.githubcopilot.com/mcp/",

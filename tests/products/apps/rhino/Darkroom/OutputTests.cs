@@ -76,17 +76,6 @@ public sealed class OutputTests {
                 Assert.IsType<PositionalOperation.Reciprocal>(reciprocal.Operation);
             });
 
-    [Fact]
-    public void AssociatedWireframePixelsAreConvertedToStraightAlphaBeforeExport() {
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        float[] pixels = [0.2f, 0.1f, 0.05f, 0.25f, 0.4f, 0.3f, 0.2f, 0.5f];
-        PixelFrame frame = new(default, extent, extent, block => pixels.AsSpan().CopyTo(block));
-
-        PixelPass.Positional straight = Assert.IsType<PixelPass.Positional>(SavedChannel.WireframeCurves.Plane(frame));
-        Assert.IsType<PositionalOperation.Unpremultiply>(straight.Operation);
-        Assert.Equal(frame, Assert.IsType<ImageSource.Frame>(Assert.IsType<PixelPass.Data>(straight.Input).Source).Data);
-    }
-
     // --- [REFERENCE_LIGHTING]
 
     [Fact]

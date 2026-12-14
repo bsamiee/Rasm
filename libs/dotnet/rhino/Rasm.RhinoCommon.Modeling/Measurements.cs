@@ -54,7 +54,7 @@ public static class Measurements {
         Func<IEnumerable<T>, IEnumerable<double>, T> Weighted,
         Option<Func<T, Transform, Fin<T>>> Moved) where T : class, IDisposable {
         public IO<(Seq<Seq<T>> Parts, T Total)> Of(Seq<MassSubject> subjects)
-            => (from parts in Products.Each(subjects.Map(Placed))
+            => (from parts in Products.Transfer(subjects.Map(Placed))
                 let measured = parts.Flatten().Strict()
                 from held in Products.Acquired(IO.pure(measured))
                 from total in Products.Of(() => Weighted(measured, from row in subjects.Zip(parts) from _ in row.Second select row.First.Density))
@@ -81,7 +81,7 @@ public static class Measurements {
                                           ? MovedCopy(computed, move, xform)
                                           : Recomputed(source, xform, index)),
                         None: () => IO.pure(fun((Transform xform) => Recomputed(source, xform, index))))
-                    .Bind(place => Products.Each(placements.Map(place)));
+                    .Bind(place => Products.Transfer(placements.Map(place)));
 
         private IO<T> MovedCopy(T computed, Func<T, Transform, Fin<T>> move, Transform xform)
             => Products.Acquired(Products.Of(() => Weighted([computed], [1d]))).Bind(copy => IO.lift(move(copy, xform))).BracketFail();

@@ -42,7 +42,7 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
     private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes) {
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * Size.Height * Size.Width));
         return Products.Each(planes, (plane, index) => Plane(file, plane, samples.Memory.Slice(index * Size.Height * Size.Width, Size.Height * Size.Width)))
-            .Bind(PixelLanes.Widened);
+            .Bind(PixelLanes.Interleaved);
     }
 
     private Fin<(Memory2D<float> Native, int Width)> Plane(FileStream file, (Guid Id, long At) plane, Memory<float> samples) {

@@ -197,7 +197,7 @@ auto copy_and_digest_half4(id<MTLCommandBuffer> _Nonnull cmd,
     const auto halfs = buffer_span<const _Float16>(staging).first(std::size_t{width} * height * 4U);
     const auto floats = halfs | std::views::transform([](_Float16 val) { return static_cast<float>(val); }) | std::ranges::to<std::vector>();
     const bool all_finite = std::ranges::all_of(floats, [](float val) { return std::isfinite(val); });
-    return cmd.status == MTLCommandBufferStatusCompleted && all_finite ? std::expected<std::uint64_t, std::string>{digest_floats(floats)}
+    return cmd.status == MTLCommandBufferStatusCompleted && all_finite ? std::expected<std::uint64_t, std::string>{digest(floats)}
                                                                        : std::unexpected{std::string{"MetalFX output readback failed or contained non-finite values"}};
 }
 

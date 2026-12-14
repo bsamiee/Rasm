@@ -9,12 +9,6 @@ namespace Rasm.RhinoCommon.Modeling;
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Alignment {
-    internal Option<(SweepFrame Frame, Vector3d Normal)> Host => Switch(
-        freeform: static _ => Some((SweepFrame.Freeform, Vector3d.Unset)),
-        frenet: static _ => Option<(SweepFrame, Vector3d)>.None,
-        roadlike: static alignment => Some((SweepFrame.Roadlike, alignment.Up)),
-        surface: static _ => Some((SweepFrame.AlignWithSurface, Vector3d.Unset)));
-
     internal Fin<Seq<Plane>> Frames(Curve path, Seq<double> at) => Switch(
         (Path: path, At: at),
         freeform: static (of, _) => Minimized(of.Path, of.At),
@@ -45,13 +39,15 @@ public abstract partial record Alignment {
 
     private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop)
         => from frames in Whole(path.GetPerpendicularFrames(loop.Add(path.Domain.T1)), loop.Count + 1)
-           let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, frames[0])
+           let residual = Turn(frames[^1], frames[0])
            let domain = path.Domain
            select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Spun(frame, residual * domain.NormalizedParameterAt(at[index]))).Strict();
 
+    internal static double Turn(Plane from, Plane to) => Math.Atan2(to.ZAxis * Vector3d.CrossProduct(from.XAxis, to.XAxis), from.XAxis * to.XAxis);
+
     internal static Plane Spun(Plane frame, double angle) {
         (double sin, double cos) = double.SinCos(angle);
-        return frame with { XAxis = (cos * frame.XAxis) + (sin * frame.YAxis), YAxis = (cos * frame.YAxis) - (sin * frame.XAxis) };
+        return frame with { XAxis = cos * frame.XAxis + sin * frame.YAxis, YAxis = cos * frame.YAxis - sin * frame.XAxis };
     }
 
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Vector3d up) {
@@ -99,7 +95,7 @@ public abstract partial record Spacing {
 
     internal Fin<Seq<(double Parameter, double Normalized)>> Along(Tolerances tolerances, Curve path)
         => from found in Found(tolerances, path)
-           let reached = CurveEvaluation.Reached(path, toSeq(found.Distinct().Order()).Add(path.Domain.T1))
+           from reached in CurveEvaluation.Reached(path, toSeq(found.Distinct().Order()).Add(path.Domain.T1))
            let length = reached[^1].Length
            select reached.Init.Map(station => (station.Parameter, Normalized: length > 0d ? station.Length / length : 0d)).Strict();
 
@@ -192,7 +188,7 @@ public sealed record LawPlacement {
     }
 
     private static Vector3d Carried(Plane basis, Plane placed, Vector3d vector)
-        => (vector * basis.XAxis * placed.XAxis) + (vector * basis.YAxis * placed.YAxis) + (vector * basis.ZAxis * placed.ZAxis);
+        => vector * basis.XAxis * placed.XAxis + vector * basis.YAxis * placed.YAxis + vector * basis.ZAxis * placed.ZAxis;
 }
 
 public sealed record Station(double Parameter, double Normalized, Plane Frame);
@@ -221,7 +217,7 @@ public abstract partial record Frames {
             tolerances,
             through: static (_, through) => Indexed(through.At),
             linear: static (_, linear) => Fault.Unless(linear.Count >= 1, RhinoReason.OutOfRange, linear.Count)
-                .Map(_ => Indexed(toSeq(Range(0, linear.Count)).Map(at => linear.Start with { Origin = linear.Start.Origin + (linear.Step * at) }).Strict())),
+                .Map(_ => Indexed(toSeq(Range(0, linear.Count)).Map(at => linear.Start with { Origin = linear.Start.Origin + linear.Step * at }).Strict())),
             polar: static (_, polar) => Fault.Unless(polar.Count >= 1 && double.IsFinite(polar.Sweep), RhinoReason.OutOfRange, (polar.Count, polar.Sweep))
                 .Bind(_ => Products.Each(toSeq(Range(0, polar.Count)).Map(step => Transform.Rotation(polar.Step * step, polar.Axis.Direction, polar.Axis.From))
                     .Map(turn => new Plane(turn * polar.Start.Origin, turn * polar.Start.XAxis, turn * polar.Start.YAxis)), static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Declined, plane, index).Map(_ => plane)))
@@ -239,7 +235,7 @@ public abstract partial record Frames {
         => Stations(tolerances).Map(stations => stations.Map(station => (Station: station, Xform: placement.At(basis, station.Frame, station.Normalized))).Strict());
 
     public IO<Seq<(Station Station, T Copy)>> Arrayed<T>(Tolerances tolerances, T geometry, Plane basis, LawPlacement placement) where T : GeometryBase
-        => IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row => Edits.Transformed(geometry, row.Xform)))
+        => IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Transfer(placed.Map(row => Edits.Transformed(geometry, row.Xform)))
             .Map(copies => placed.Zip(copies, static (row, copy) => (row.Station, Copy: copy)).Strict()));
 
     private static Seq<Station> Indexed(Seq<Plane> planes)

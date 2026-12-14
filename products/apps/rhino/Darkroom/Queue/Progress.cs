@@ -99,7 +99,7 @@ internal sealed record QueueProgress(
 
     public static IO<Option<QueueProgress>> Read(OutputPath path) => FilePublication.Read(path, s_info, static record => Fin.Succ(record));
 
-    public static IO<Unit> Write(OutputPath path, QueueProgress progress) => FilePublication.Write(path, progress, s_info);
+    public static IO<Unit> Write(OutputPath path, QueueProgress progress) => FilePublication.Write(path, progress, s_info, overwrite: true);
 
     public static IO<QueueProgress> Started(Option<string> job, QueueDocument document, RenderBatch batch, Option<QueueProgress> resumed, QueueSettings settings)
         => (from self in use(Process.GetCurrentProcess)
@@ -262,11 +262,11 @@ internal static partial class QueueRuns {
             select unit).Bracket();
 
     private static IO<Unit> Listened(Atom<FrameEvents> heard, TimeProvider clock)
-        => from began in Subscriptions.Inline<CommandEventArgs>(static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h).Attach(args =>
+        => from began in Subscriptions.On<CommandEventArgs>(static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h).Within(args =>
             from at in IO.lift(clock.GetTimestamp)
             from recorded in heard.SwapIO(was => was.Begin(args.CommandId, args.DocumentRuntimeSerialNumber, at))
             select unit)
-           from saved in Subscriptions.Inline<ImageFileEventArgs>(static h => ImageFile.Saved += h, static h => ImageFile.Saved -= h).Attach(args =>
+           from saved in Subscriptions.On<ImageFileEventArgs>(static h => ImageFile.Saved += h, static h => ImageFile.Saved -= h).Within(args =>
                from at in IO.lift(clock.GetTimestamp)
                from binding in Rimage.Open(args.FileName).Bind(static image => IO.lift(EffectList.State<DarkroomEffect, ChainState>(image)))
                    .Map(static state => Fin.Succ(state.Frame))
@@ -275,7 +275,7 @@ internal static partial class QueueRuns {
                select unit)
            from finished in Subscriptions.Rendering.Of<RenderingEvent.Finished>().Attach(args =>
                args.Document.Traverse(doc => heard.SwapIO(was => was.Finish(args.Session, doc.RuntimeSerialNumber, args.Succeeded))).As().Map(unit))
-           from ended in Subscriptions.Inline<CommandEventArgs>(static h => Command.EndCommand += h, static h => Command.EndCommand -= h).Attach(args =>
+           from ended in Subscriptions.On<CommandEventArgs>(static h => Command.EndCommand += h, static h => Command.EndCommand -= h).Within(args =>
                heard.SwapIO(was => was.End(args.CommandId, args.DocumentRuntimeSerialNumber, args.CommandResult)).Map(unit))
            select unit;
 
@@ -379,9 +379,9 @@ internal static partial class QueueRuns {
         => (from resolved in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             from completed in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             from heard in atomIO(new FrameEvents(scope.Doc.RuntimeSerialNumber, scope.RenderCommandId, binding))
-            from watched in Subscriptions.Inline<AtomChangedEvent<FrameEvents>, FrameEvents>(
+            from watched in Subscriptions.On<AtomChangedEvent<FrameEvents>, FrameEvents>(
                 handler => heard.Change += handler, handler => heard.Change -= handler, static handler => value => handler(sender: null, value))
-                .Attach(events =>
+                .Within(events =>
                     from finished in when(events.Completed, IO.lift(() => ignore(completed.TrySetResult()))).As()
                     from accepted in when(events.Resolved, IO.lift(() => ignore(resolved.TrySetResult()))).As()
                     select unit)

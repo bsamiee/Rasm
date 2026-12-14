@@ -22,9 +22,10 @@ internal enum SimulationSuite {
                 let output = try makeTexture(device: device, width: 64, height: 64, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
                 let src = try naturalTexture(device: device, width: 64, height: 64, frame: 0)
                 let grid = SIMD2<UInt32>(UInt32(512 / Int(cellSize)), UInt32(512 / Int(cellSize)))
+                let session = ComputeEffectSession(device: device)
                 return WorkloadDescriptor(label: "Sim.cellSort", outputTexture: output, evolves: true, trackedAllocations: [ptsA, ptsB, output, src]) { frame, graph throws(RenderingError) in
                     _ = try SpatialCellIndex.encode(points: frame == 0 ? ptsA : ptsB, count: count, cellSize: cellSize, size: grid, into: &graph)
-                    try BlurEffect.gaussian(radius: 0.1).encode(source: src, destination: output, context: .idle, budget: .full, into: &graph)
+                    try BlurEffect.gaussian(radius: 0.1).encode(source: src, destination: output, context: .idle, budget: .full, session: session, into: &graph)
                 }
             }
         }
@@ -82,8 +83,9 @@ internal enum SimulationSuite {
                 let maskA = try signedDistanceMaskTexture(device: surfaces.device, width: width, height: height, frame: 0)
                 let maskB = try signedDistanceMaskTexture(device: surfaces.device, width: width, height: height, frame: 1)
                 let effect = FieldImageEffect.signedDistance(alphaThreshold: 0.5)
+                let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.jumpFlood", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [maskA, maskB]) { frame, graph throws(RenderingError) in
-                    try effect.encode(source: frame == 0 ? maskA : maskB, destination: surfaces.output, context: .idle, budget: .full, into: &graph)
+                    try effect.encode(source: frame == 0 ? maskA : maskB, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                 }
             }
 
@@ -91,8 +93,9 @@ internal enum SimulationSuite {
                 registerMetalWorkload("FieldImageEffect.radiance", tags: ["levels": "\(levels)", "resolution": resolution]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(width: width, height: height)
                     let effect = FieldImageEffect.radiance(baseInterval: 4, probeSpacing: 2, maximumLevels: levels)
+                    let session = ComputeEffectSession(device: surfaces.device)
                     return WorkloadDescriptor(label: "Sim.radiance", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                        try effect.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: .idle, budget: .full, into: &graph)
+                        try effect.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                     }
                 }
             }
@@ -100,8 +103,9 @@ internal enum SimulationSuite {
             registerMetalWorkload("FieldEffect.plasma", tags: ["resolution": resolution]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(width: width, height: height)
                 let effect = FieldEffect.plasma()
+                let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.plasma", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try effect.encode(source: surfaces.naturalA, destination: surfaces.output, context: EffectContext(time: Double(frame) * 0.6 + 0.2), budget: .full, into: &graph)
+                    try effect.encode(source: surfaces.naturalA, destination: surfaces.output, context: EffectContext(time: Double(frame) * 0.6 + 0.2), budget: .full, session: session, into: &graph)
                 }
             }
 
@@ -112,7 +116,7 @@ internal enum SimulationSuite {
                 return WorkloadDescriptor(label: "Sim.reactionDiffusion", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) {
                     frame, graph throws(RenderingError) in
                     let stepped = try effect.encodeStep(session: session, width: width, height: height, context: EffectContext(time: Double(frame) * 0.1), budget: .full, into: &graph)
-                    try effect.encode(source: stepped, destination: surfaces.output, context: .idle, budget: .full, into: &graph)
+                    try effect.encode(source: stepped, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                 }
             }
         }
@@ -242,7 +246,8 @@ internal enum SimulationSuite {
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.imagePyramid", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     _ = try PlatformImagePass.imagePyramid(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, levels: 5, session: session, into: &graph)
-                    try BlurEffect.gaussian(radius: 0.1).encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: .idle, budget: .full, into: &graph)
+                    try BlurEffect.gaussian(radius: 0.1).encode(
+                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                 }
             }
 

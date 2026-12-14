@@ -36,7 +36,7 @@ public sealed record GradingPrimary(
         static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
         (float white, Vector3 stops) = (float.Max(PivotWhite, PivotBlack + LowerBound), Exposure.Sum);
         PrimaryCorrection log = new(
-            Brightness.Sum * 6.25f / 1023f, 0.5f + (Pivot * 0.5f), Contrast.Product(), PivotBlack, white, Vector3.One / Gamma.Product(LowerBound),
+            Brightness.Sum * 6.25f / 1023f, 0.5f + Pivot * 0.5f, Contrast.Product(), PivotBlack, white, Vector3.One / Gamma.Product(LowerBound),
             Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
         return style.Map(
             log: log,
@@ -51,7 +51,7 @@ public sealed record GradingPrimary(
             video: log with {
                 Offset = Offset.Sum + Lift.Sum,
                 Anchor = PivotBlack,
-                Scale = new Vector3(white - PivotBlack) / Nonzero((new Vector3(white) / Nonzero(Gain.Product())) + Lift.Sum - new Vector3(PivotBlack)),
+                Scale = new Vector3(white - PivotBlack) / Nonzero(new Vector3(white) / Nonzero(Gain.Product()) + Lift.Sum - new Vector3(PivotBlack)),
             });
     }
 }

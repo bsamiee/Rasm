@@ -2,6 +2,7 @@ using Darkroom.Chain;
 using Darkroom.Output;
 using Darkroom.Queue;
 using MathNet.Numerics.Integration;
+using Rasm.Metal;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Persistence;
@@ -29,10 +30,11 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Commands = Dispatch.Commands + Exports.Commands,
+        Instrumentation = [PassEncoder.InstrumentationName],
         Load = [
             IO.lift(static () => new SnapshotDefinition<ChainState, Unit>(new Guid(0x6affd2cd, 0x7fc8, 0x41fb, 0x8c, 0x42, 0x79, 0x67, 0x63, 0x65, 0x60, 0xb3), Session.PlugIn.Name, SnapShotsClient.RenderingCategory) {
                 Document = Some(new SnapshotRecord<RhinoDoc, ChainState>(
-                    ChainSnapshot, ArchivableDictionaries.Json(nameof(ChainState), 5, Some(new RecordUpgrade<ChainState>(ArchivableDictionaries.Json<ChainState>(nameof(ChainState), 4).Decode))), ChainState.Read,
+                    ChainSnapshot, ArchivableDictionaries.Json<ChainState>(nameof(ChainState), 5), ChainState.Read,
                     static (doc, state) => state.Restored(doc).Map(static _ => unit))),
             }).Bind(static snapshots => snapshots.Register),
             Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => GuideRoles.Requested(args.Document, chain.Needs))),

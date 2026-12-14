@@ -177,12 +177,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     FuzzedDataProvider input{data, size};
     Model model;
-    for (std::size_t step = 0UZ; input.remaining_bytes() != 0UZ; ++step) {
+    std::ranges::for_each(std::views::indices(size) | std::views::take_while([&input](std::size_t) { return input.remaining_bytes() != 0UZ; }), [&](std::size_t step) {
         const auto failure = applied(model, input, step).or_else([&model, step] { return disagreement(model, step); });
         std::ranges::for_each(failure, [] [[noreturn]] (const std::string& message) static {
             std::println(stderr, "{}", message);
             std::abort();
         });
-    }
+    });
     return 0;
 }

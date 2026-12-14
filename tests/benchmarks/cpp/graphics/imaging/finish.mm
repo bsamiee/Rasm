@@ -103,7 +103,6 @@ auto film_quadrature_of(const Compute_harness& harness) -> std::expected<id<MTLT
                     const auto frame = [&](id<MTLTexture> source) {
                         return Dispatch{
                             .entry = "uniform_diffusion_kernel",
-                            .grid = MTLSizeMake(1U, 1U, 1U),
                             .buffers = {{.index = 0, .buffer = params_buf}, {.index = 1, .buffer = win_buf}},
                             .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
                             .threadgroup = tile_group,
@@ -183,7 +182,6 @@ auto film_quadrature_of(const Compute_harness& harness) -> std::expected<id<MTLT
                     const auto frame = [&](id<MTLTexture> source) {
                         return Dispatch{
                             .entry = "palette_diffusion_kernel",
-                            .grid = MTLSizeMake(1U, 1U, 1U),
                             .buffers = {{.index = 0, .buffer = params_buf}, {.index = 1, .buffer = win_buf}},
                             .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = entries}},
                             .threadgroup = tile_group,

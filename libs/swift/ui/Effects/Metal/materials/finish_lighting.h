@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/material.h"
 #include "graphics/shading/optics.h"
 #include "materials/surface_words.h"
 
@@ -76,7 +77,9 @@ static inline auto film_reflectance(const float angle, const float3 optical) -> 
     return wavelength(0U) + wavelength(1U) + wavelength(2U) + wavelength(3U) + wavelength(4U);
 }
 
-static inline auto film_color(const float3 base, const float angle, const float4 film) -> float3 { return base + film.w * film_reflectance(angle, film.xyz) * (1.0F - base); }
+static inline auto film_color(const float3 base, const float angle, const shader_finish_film film) -> float3 {
+    return base + film.strength * film_reflectance(angle, float3(film.thickness, film.refractive_index, film.substrate_index)) * (1.0F - base);
+}
 
 // --- [MICROFACETS]
 
@@ -145,40 +148,15 @@ static inline auto studio_environment(const float3 bearing, const float2 roughne
     return roughness_level.y * (sky * float3(0.39F, 0.47F, 0.59F) + edge * float3(0.56F, 0.42F, 0.30F) + strip * 0.85F);
 }
 
-static inline auto shade_finish(const Surface_lighting surface, const Surface_words words, const uint first_light) -> float3 {
-    const float4 environment = words[first_light];
+static inline auto shade_finish(const Surface_lighting surface, const float environment, const device shader_finish_light* const lights, const uint count) -> float3 {
     const float3 reflected = metal::reflect(-surface.view, surface.normal);
     const float facing = metal::saturate(metal::dot(surface.view, surface.normal));
     const float fresnel = fresnel_schlick(facing, 0.04F);
     const float3 specular = metal::mix(float3(fresnel), surface.base, surface.metalness);
-    const float3 ambient = surface.base * ((1.0F - surface.metalness) * environment.x) + studio_environment(reflected, float2(surface.roughness, environment.x)) * specular;
+    const float3 ambient = surface.base * ((1.0F - surface.metalness) * environment) + studio_environment(reflected, float2(surface.roughness, environment)) * specular;
     const Surface_lobes lobes = surface_lobes(surface);
-    const auto lights = [&](const auto& self, const float3 sum, const uint index) -> float3 {
-        const uint pair = first_light + 1U + 2U * index;
-        return index < uint(environment.y) ? self(self, sum + lit_lobe(lobes, words[pair]) * words[pair + 1U].rgb, index + 1U) : sum;
+    const auto lit = [&](const auto& self, const float3 sum, const uint index) -> float3 {
+        return index < count ? self(self, sum + lit_lobe(lobes, float4(lights[index].direction.xyz, lights[index].angular_radius)) * lights[index].color.rgb, index + 1U) : sum;
     };
-    return lights(lights, ambient, 0U);
-}
-
-static inline auto finish_color(const Surface_material sample, const float3 normal, const float variance, const Surface_words words) -> float3 {
-    const float4 surface = words[8];
-    const float3 across = float3(sample.grain, 0.0F);
-    const float3 projected = across - normal * metal::dot(across, normal);
-    const float3 fallback = metal::cross(normal, float3(0.0F, 1.0F, 0.0F));
-    const float3 tangent = safe_normalize(metal::length_squared(projected) > 1e-6F ? projected : fallback);
-    const float roughness = metal::saturate(metal::sqrt(sample.roughness * sample.roughness + variance));
-    const Surface_lighting lighting{
-        normal,
-        tangent,
-        sample.color.rgb,
-        float3(0.0F, 0.0F, 1.0F),
-        roughness,
-        sample.metalness,
-        surface.x * sample.anisotropy_weight,
-        surface.y,
-        surface.z,
-        sample.sheen,
-        words[9],
-    };
-    return shade_finish(lighting, words, 10U);
+    return lit(lit, ambient, 0U);
 }

@@ -76,7 +76,7 @@ public sealed class PlanarAndFieldsTests {
             Plane plane = new(origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis);
             double longSide = length + shortSide;
             Point3d[] corners = [plane.PointAt(-3, 2), plane.PointAt(longSide - 3, 2), plane.PointAt(longSide - 3, shortSide + 2), plane.PointAt(-3, shortSide + 2)];
-            PlanarGeometry input = PlanarGeometry.Validated([corners[2], corners[0], plane.PointAt((longSide / 2d) - 3d, (shortSide / 2d) + 2d), corners[3], corners[1]], [], []).ThrowIfFail();
+            PlanarGeometry input = PlanarGeometry.Validated([corners[2], corners[0], plane.PointAt(longSide / 2d - 3d, shortSide / 2d + 2d), corners[3], corners[1]], [], []).ThrowIfFail();
             Rectangle3d bounds = Assert.IsType<PlanarEnclosure.Rectangle>(await RhinoHost.RunAsync(Planar.EnclosingRectangle(ModelGrid.Model, plane, input))).Bounds;
             (Line diameter, Line _, PlanarEnclosure _) = await RhinoHost.RunAsync(Planar.Width(ModelGrid.Model, plane, input));
             Assert.Equal(longSide * shortSide, bounds.Area, 2d * (longSide + shortSide) * ModelGrid.Model.Absolute);
@@ -140,10 +140,10 @@ public sealed class PlanarAndFieldsTests {
     public async Task VoronoiCellsAreClippedToTheFrameAndMeetAtTheSitesBisector(double rightSite, double bisector) {
         Rectangle3d frame = new(Plane.WorldXY, 10d, 6d);
         Seq<Point3d> sites = [new(2, 3, 0), new(rightSite, 3, 0)];
-        Seq<(Point3d Site, Polyline Cell)> cells = await RhinoHost.RunAsync(Planar.Voronoi(ModelGrid.Model, frame, sites));
-        Assert.Equal(sites.OrderBy(static site => site.X), cells.Map(static cell => cell.Site).OrderBy(static site => site.X));
-        Polyline left = cells.Single(static cell => cell.Site.X is 2d).Cell;
-        Polyline right = cells.Single(cell => cell.Site.X == rightSite).Cell;
+        Seq<Polyline> cells = await RhinoHost.RunAsync(Planar.Voronoi(ModelGrid.Model, frame, sites));
+        Assert.Equal(2, cells.Count);
+        Polyline left = cells[0];
+        Polyline right = cells[1];
         Assert.True(left.IsClosed && right.IsClosed);
         Assert.Equal(6d * bisector, Area(left), ModelGrid.Model.Absolute);
         Assert.Equal(6d * (10d - bisector), Area(right), ModelGrid.Model.Absolute);
@@ -151,7 +151,7 @@ public sealed class PlanarAndFieldsTests {
         Assert.Equal(bisector, left.Max(static p => p.X), ModelGrid.Model.Absolute);
         Assert.Equal(bisector, right.Min(static p => p.X), ModelGrid.Model.Absolute);
         Assert.Equal(10d, right.Max(static p => p.X), ModelGrid.Model.Absolute);
-        Assert.All(cells.Bind(static cell => toSeq(cell.Cell)), static point => {
+        Assert.All(cells.Bind(static cell => toSeq(cell)), static point => {
             Assert.InRange(point.Y, 0d, 6d);
             Assert.Equal(0d, point.Z, ModelGrid.Model.Absolute);
         });
@@ -178,9 +178,9 @@ public sealed class PlanarAndFieldsTests {
         });
 
     [Fact]
-    public void CurveDistanceUsesTheClosestPointIncludingPastTheEndpoint() {
+    public async Task CurveDistanceUsesTheClosestPointIncludingPastTheEndpoint() {
         using LineCurve line = new(new Point3d(1, 3, 5), new Point3d(9, 3, 5));
-        ScalarField field = ScalarFields.Distance(line).ThrowIfFail();
+        ScalarField field = await RhinoHost.RunAsync(ScalarFields.Distance(line));
         Assert.Equal(5d, field.Distance(new(4, 0, 1)), ModelGrid.Model.Absolute);
         Assert.Equal(13d, field.Distance(new(21, 0, 1)), ModelGrid.Model.Absolute);
         Assert.Equal(0d, field.Distance(new(7, 3, 5)), ModelGrid.Model.Absolute);
@@ -226,7 +226,7 @@ public sealed class PlanarAndFieldsTests {
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]
     public async Task AnyNonFiniteSampleInvalidatesTheIsosurface(double nonFinite) {
-        ScalarField field = new ScalarField.Measured(point => point.X > 5d ? nonFinite : Math.Sqrt((point.X * point.X) + (point.Y * point.Y) + (point.Z * point.Z)) - 4d, None);
+        ScalarField field = new ScalarField.Measured(point => point.X > 5d ? nonFinite : Math.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z) - 4d, None);
         Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(ScalarFields.Isosurface(field, 16, 4,
             Some(new BoundingBox(-6, -6, -6, 6, 6, 6))))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
@@ -237,5 +237,5 @@ public sealed class PlanarAndFieldsTests {
         plane.PointAt(-halfSide, -halfSide), plane.PointAt(halfSide, -halfSide), plane.PointAt(halfSide, halfSide), plane.PointAt(-halfSide, halfSide), plane.PointAt(-halfSide, -halfSide),
     ]);
 
-    private static double Area(Polyline polygon) => Math.Abs(Enumerable.Range(1, polygon.Count - 1).Sum(index => (polygon[index - 1].X * polygon[index].Y) - (polygon[index].X * polygon[index - 1].Y))) / 2d;
+    private static double Area(Polyline polygon) => Math.Abs(Enumerable.Range(1, polygon.Count - 1).Sum(index => polygon[index - 1].X * polygon[index].Y - polygon[index].X * polygon[index - 1].Y)) / 2d;
 }

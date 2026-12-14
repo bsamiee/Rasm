@@ -21,7 +21,7 @@ public sealed class FramesAndMorphsTests {
         Assert.All(keys, key => Assert.Equal(key.Value, law.At(key.At), RhinoMath.SqrtEpsilon));
         Assert.All(keys.OrderBy(static key => key.At).Zip(keys.OrderBy(static key => key.At).Skip(1)), pair => {
             double[] values = [.. Enumerable.Range(0, 101).Select(step => sign * law.At(double.Lerp(pair.First.At, pair.Second.At, step / 100d)))];
-            Assert.All(values, value => Assert.InRange(value, (sign * pair.First.Value) - RhinoMath.SqrtEpsilon, (sign * pair.Second.Value) + RhinoMath.SqrtEpsilon));
+            Assert.All(values, value => Assert.InRange(value, sign * pair.First.Value - RhinoMath.SqrtEpsilon, sign * pair.Second.Value + RhinoMath.SqrtEpsilon));
             Assert.All(values.Zip(values.Skip(1)), static adjacent => Assert.True(adjacent.Second >= adjacent.First - RhinoMath.SqrtEpsilon, string.Create(CultureInfo.InvariantCulture, $"non-monotone values {adjacent.First} and {adjacent.Second}")));
         });
     }
@@ -30,7 +30,7 @@ public sealed class FramesAndMorphsTests {
     public void ThroughLawWithTwoKeysInterpolatesLinearlyBetweenThem()
         => ModelGrid.Fraction.Sample(static t => {
             Law law = Law.Through.Validated([(1d, 7d), (0d, -3d)]).ThrowIfFail();
-            Assert.Equal((10d * t) - 3d, law.At(t), RhinoMath.SqrtEpsilon);
+            Assert.Equal(10d * t - 3d, law.At(t), RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
@@ -92,7 +92,7 @@ public sealed class FramesAndMorphsTests {
         Assert.All(stations.Select(static (station, index) => (station, index)), pair => {
             Assert.Equal(pair.index, pair.station.Parameter);
             Assert.Equal(pair.index * 0.25, pair.station.Normalized);
-            Assert.Equal(start with { Origin = start.Origin + (step * pair.index) }, pair.station.Frame);
+            Assert.Equal(start with { Origin = start.Origin + step * pair.index }, pair.station.Frame);
         });
     }
 
@@ -116,30 +116,21 @@ public sealed class FramesAndMorphsTests {
     }
 
     [Fact]
-    public void FreeformClosedRailDistributesTheUncorrectedSeamTwistAcrossItsStations() {
-        Point3d seam = new(8, 0, 0);
-        using Curve path = Curve.CreateInterpolatedCurve([seam, new(5, 5, 6), new(-3, 7, 1), new(-8, 2, -4), new(-5, -4, 3), new(2, -8, 7), new(7, -4, -2), seam], 3, CurveKnotStyle.ChordPeriodic);
-        Assert.True(path.IsClosed && path.IsPeriodic);
-        double[] parameters = [.. Enumerable.Range(0, 33).Select(step => path.Domain.ParameterAt(step / 32d))];
-        Plane[] uncorrected = path.GetPerpendicularFrames(parameters);
-        Assert.Equal(parameters.Length, uncorrected.Length);
-        Plane first = uncorrected[0];
-        Plane closure = uncorrected[^1];
-        double residual = Math.Atan2(first.ZAxis * Vector3d.CrossProduct(closure.XAxis, first.XAxis), closure.XAxis * first.XAxis);
-        double directed = (residual + Math.Tau) % Math.Tau;
-        Assert.InRange(Math.Abs(residual), 2d * ModelGrid.Model.Angle, Math.PI);
-        Seq<Station> stations = new Frames.Along(new SweepRail(path), new Spacing.Parameters(toSeq(parameters[..^1]))).Stations(ModelGrid.Model).ThrowIfFail();
-        Assert.Equal(parameters.Length - 1, stations.Count);
-        Assert.All(stations.Select(static (station, index) => (station, index)), pair => {
-            Plane raw = uncorrected[pair.index];
-            double angle = directed * (pair.index / 32d);
-            (double sin, double cos) = double.SinCos(angle);
-            Vector3d expectedX = (raw.XAxis * cos) + (raw.YAxis * sin);
-            Assert.InRange((pair.station.Frame.XAxis - expectedX).Length, 0d, ModelGrid.Model.Angle);
-            Assert.InRange(pair.station.Frame.Origin.DistanceTo(path.PointAt(parameters[pair.index])), 0d, ModelGrid.Model.Absolute);
-            Assert.InRange((pair.station.Frame.ZAxis - path.TangentAt(parameters[pair.index])).Length, 0d, ModelGrid.Model.Angle);
+    public void EveryClosedRailClosesWithoutAnExtraTurn()
+        => ModelGrid.Turn.Select(ModelGrid.Offset, Gen.Int[0, 4], Gen.Int[1, 3]).Sample(static (turn, offset, rise, waves) => {
+            Transform place = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
+            using Curve path = Curve.CreateInterpolatedCurve(Enumerable.Range(0, 25).Select(step => {
+                (double sin, double cos) = double.SinCos(step % 24 * Math.Tau / 24d);
+                return place * new Point3d(20d * cos, 12d * sin, rise * Math.Sin(waves * (step % 24) * Math.Tau / 24d));
+            }), 3, CurveKnotStyle.ChordPeriodic);
+            Seq<Plane> frames = new Frames.Along(new SweepRail(path), new Spacing.Count(96)).Stations(ModelGrid.Model).ThrowIfFail().Map(static station => station.Frame).Strict();
+            double[] twists = [.. frames.Zip(frames.Tail.Add(frames[0]), static (from, to) => {
+                Vector3d carried = Transform.Rotation(from.ZAxis, to.ZAxis, Point3d.Origin) * from.XAxis;
+                return Math.Atan2(to.ZAxis * Vector3d.CrossProduct(carried, to.XAxis), carried * to.XAxis);
+            })];
+            Assert.InRange(Math.Abs(twists.Sum()), 0d, rise is 0 ? ModelGrid.Model.Angle : Math.PI);
+            Assert.All(twists, static twist => Assert.InRange(Math.Abs(twist), 0d, 2d * Math.PI / 96d));
         });
-    }
 
     [Fact]
     public void PlacementAppliesTwistAndScaleInBasisThenOffsetInTargetFrame() {
@@ -167,7 +158,7 @@ public sealed class FramesAndMorphsTests {
                 new MorphKind.Sequence([new MorphKind.Point(static p => new Point3d(2d * p.X, p.Y, -p.Z)), new MorphKind.Point(static p => new Point3d(p.X, p.Y + 2d, p.Z - 4d))]),
             ]);
             Seq<Point3d> result = await RhinoHost.RunAsync(Morphs.MorphPoint(ModelGrid.Model, [first, second], kind));
-            Point3d[] expected = [new((2d * first.X) + 6d, first.Y - 5d, -first.Z - 4d), new((2d * second.X) + 6d, second.Y - 5d, -second.Z - 4d)];
+            Point3d[] expected = [new(2d * first.X + 6d, first.Y - 5d, -first.Z - 4d), new(2d * second.X + 6d, second.Y - 5d, -second.Z - 4d)];
             Assert.Equal(expected.Length, result.Count);
             Assert.All(result.AsEnumerable().Zip(expected), static pair => Assert.InRange(pair.First.DistanceTo(pair.Second), 0d, RhinoMath.SqrtEpsilon));
         });
@@ -178,9 +169,9 @@ public sealed class FramesAndMorphsTests {
             Plane plane = new(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis);
             Box reference = new(plane, new Interval(-2, 6), new Interval(3, 7), new Interval(-5, 5));
             BezierVolume volume = BezierVolume.Validated(1, 1, 1, [new(11, -3, 5), new(18, -1, 4), new(9, 6, 9), new(16, 8, 8), new(14, -4, 17), new(21, -2, 16), new(12, 5, 21), new(19, 7, 20)]).ThrowIfFail();
-            Point3d input = plane.PointAt(-2d + (8d * u), 3d + (4d * v), -5d + (10d * w));
+            Point3d input = plane.PointAt(-2d + 8d * u, 3d + 4d * v, -5d + 10d * w);
             Point3d actual = Assert.Single(await RhinoHost.RunAsync(Morphs.MorphPoint(ModelGrid.Model, [input], new MorphKind.Lattice(reference, volume))));
-            Point3d expected = new Point3d(11, -3, 5) + (new Vector3d(7, 2, -1) * u) + (new Vector3d(-2, 9, 4) * v) + (new Vector3d(3, -1, 12) * w);
+            Point3d expected = new Point3d(11, -3, 5) + new Vector3d(7, 2, -1) * u + new Vector3d(-2, 9, 4) * v + new Vector3d(3, -1, 12) * w;
             Assert.InRange(actual.DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
         });
 
@@ -193,6 +184,16 @@ public sealed class FramesAndMorphsTests {
         Point3d[] expected = [new(9, -7, 2), new(9, -7, 9.5), new(9, -7, 24.5), new(9, -7, 32)];
         Assert.Equal(expected.Length, actual.Count);
         Assert.All(actual.AsEnumerable().Zip(expected), static pair => Assert.InRange(pair.First.DistanceTo(pair.Second), 0d, ModelGrid.Model.Absolute));
+    }
+
+    [Fact]
+    public async Task AlongMorphCarriesAParallelLineWithoutJumpingWhereItsStationFramesTurn() {
+        using LineCurve source = new(Point3d.Origin, new Point3d(60d, 0d, 0d));
+        using NurbsCurve target = NurbsCurve.CreateSpiral(Point3d.Origin, Vector3d.ZAxis, new Point3d(10d, 0d, 0d), 8d, 2d, 10d, 10d);
+        MorphKind kind = new MorphKind.Along(new SweepRail(source), new SweepRail(target) { Alignment = new Alignment.Roadlike(Vector3d.ZAxis) }, new Spacing.Count(9));
+        Seq<Point3d> moved = await RhinoHost.RunAsync(Morphs.MorphPoint(ModelGrid.Model, toSeq(Enumerable.Range(0, 601)).Map(static step => new Point3d(step / 10d, 2d, 1d)), kind));
+        double[] steps = [.. moved.Zip(moved.Tail, static (from, to) => from.DistanceTo(to))];
+        Assert.InRange(steps.Max(), 0d, 2d * steps.Average());
     }
 
     // --- [NATIVE_MORPHS]

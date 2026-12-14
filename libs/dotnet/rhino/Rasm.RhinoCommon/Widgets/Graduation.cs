@@ -37,9 +37,6 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
 
     private static Seq<Graduation> Spanned(Seq<Graduation> series, double span) => toSeq(series.AsEnumerable().TakeUntil(row => row.Step >= span).ToArray());
 
-    private static (double Radix, string Separator, int Padding) Piece(double radix, string separator)
-        => Fault.Unless(double.IsFinite(radix) && radix > 0d, RhinoReason.OutOfRange, radix).Map(_ => (radix, separator, int.Max(0, (int)Math.Ceiling(Math.Log10(radix))))).ThrowIfFail();
-
     // --- [NUMBERS]
 
     private static readonly ConcurrentDictionary<(int Decimals, ValueFormat Format), Seq<Graduation>> s_numbers = [];
@@ -49,7 +46,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
             Series(Decades(QuantityValue.FromPowerOfTen(1, -key.Decimals)), static count => count.ToDouble(), key.Format)), span);
 
     public static Seq<Graduation> Stations(UnitsAndTolerances units, double span, double interval)
-        => Number(units.Resolution.Precision(DistanceDisplayMode.Decimal, units.LengthUnit), span, new ValueFormat.Split(Piece(interval, "+")));
+        => Number(units.Resolution.Precision(DistanceDisplayMode.Decimal, units.LengthUnit), span, new ValueFormat.Split(new SplitPiece(interval, "+")));
 
     // --- [LENGTHS]
 
@@ -119,7 +116,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
     ];
 
     private static readonly ValueFormat s_elapsed =
-        new ValueFormat.Split(Piece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), Piece(NodaTime.Duration.FromHours(1).TotalMinutes, ":"));
+        new ValueFormat.Split(new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":"));
 
     public static Seq<Graduation> Time { get; } = s_clock.Map(static row => new Graduation(row.Step.TotalSeconds, row.Divisions, s_elapsed)).Strict();
 }

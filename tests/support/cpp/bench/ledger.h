@@ -13,6 +13,7 @@ extern "C" {
 
 enum {
     rasm_bench_site_capacity = 8192,
+    rasm_bench_stack_depth = 4,
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,7 +31,7 @@ typedef struct rasm_bench_reading {
 } rasm_bench_reading;
 
 typedef struct rasm_bench_site {
-    const void* _Nullable caller;
+    const void* _Nullable stack[rasm_bench_stack_depth];
     uint64_t count;
     uint64_t bytes;
 } rasm_bench_site;

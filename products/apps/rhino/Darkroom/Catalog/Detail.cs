@@ -65,7 +65,7 @@ internal sealed record FilmGrain(
     public static Fin<Option<PixelPass>> Pass(FilmGrain state, PixelPass input, PassContext context)
         => state.Grainless ? Option<PixelPass>.None
             : from scores in state.Scan.Traverse(scan => context.Image(scan).Bind(frame =>
-                  GrainNoise.NormalScores(new PixelPass.Data(new ImageSource.Frame(frame)), frame.Size, state.ScanSpan.Pixels(context.Extent)))).As()
+                  GrainNoise.NormalScores(PixelPass.Of(frame.As(new PixelContent.Values())), frame.Extent, state.ScanSpan.Pixels(context.Extent)))).As()
               let seed = NoiseStream.FilmGrain.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))
               let draw = scores.Match<(ProceduralField Field, double Sigma)>(
                   Some: tile => (new ProceduralField.Tiled(tile, Matrix3x2.Identity, Some(seed)), 0d),

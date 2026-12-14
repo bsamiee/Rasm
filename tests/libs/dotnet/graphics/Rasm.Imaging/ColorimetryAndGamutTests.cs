@@ -60,9 +60,9 @@ public sealed class ColorimetryAndGamutTests {
                 Matrix4x4 reverse = target.MatrixTo(source);
                 AssertMatrixClose(Matrix4x4.Identity, forward * reverse, 1e-4f);
                 Vector3 white = Vector3.Transform(Vector3.One, forward);
-                Assert.Equal(1f, white.X, 1e-4f);
-                Assert.Equal(1f, white.Y, 1e-4f);
-                Assert.Equal(1f, white.Z, 1e-4f);
+                Assert.Equal(1f, white.X, 2e-7f);
+                Assert.Equal(1f, white.Y, 2e-7f);
+                Assert.Equal(1f, white.Z, 2e-7f);
             }));
     }
 

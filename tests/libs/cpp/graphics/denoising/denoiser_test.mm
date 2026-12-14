@@ -26,7 +26,6 @@
 #include <limits>
 #include <memory>
 #include <new>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -42,6 +41,7 @@
 
 namespace {
 
+using rasm::test::metal::buffer_span;
 using rasm::test::metal::checked;
 using rasm::test::metal::select_device;
 using rasm::test::metal::supporting;
@@ -158,12 +158,12 @@ constexpr auto noisy_step = [](std::size_t index) static -> std::array<float, 4>
     return {red + noise, green + noise, blue + noise, alpha};
 };
 
-constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::iota(std::size_t{}, count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
+constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::indices(count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
 
 constexpr auto alpha_bits = [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::uint32_t>(pixel.back()); };
 
 constexpr auto rmse = [](std::span<const std::array<float, 4>> image, auto truth) static {
-    const auto errors = std::views::iota(std::size_t{}, image.size()) | std::views::transform([image, truth](std::size_t index) {
+    const auto errors = std::views::indices(image.size()) | std::views::transform([image, truth](std::size_t index) {
         const auto& pixel = image[index];
         const auto expected = truth(index);
         const auto squared = std::views::zip_transform(
@@ -178,23 +178,11 @@ constexpr auto rmse = [](std::span<const std::array<float, 4>> image, auto truth
     return std::sqrt(std::ranges::fold_left(errors, 0.0, std::plus{}) / (3.0 * static_cast<double>(image.size())));
 };
 
-auto buffer_bytes(id<MTLBuffer> buffer, std::size_t size) noexcept -> std::span<std::byte> {
-#pragma clang unsafe_buffer_usage begin
-    return std::span{static_cast<std::byte*>(buffer.contents), size};
-#pragma clang unsafe_buffer_usage end
-}
-
-auto buffer_const_bytes(id<MTLBuffer> buffer, std::size_t size) noexcept -> std::span<const std::byte> {
-#pragma clang unsafe_buffer_usage begin
-    return std::span{static_cast<const std::byte*>(buffer.contents), size};
-#pragma clang unsafe_buffer_usage end
-}
-
 template <typename Value = std::array<float, 4>>
 auto read_pixels(id<MTLBuffer> buffer, std::size_t count) -> std::vector<Value> {
     std::vector<Value> output(count);
     const auto destination = std::as_writable_bytes(std::span{output});
-    std::ranges::copy(buffer_const_bytes(buffer, destination.size()), destination.begin());
+    std::ranges::copy(buffer_span<const std::byte>(buffer).first(destination.size()), destination.begin());
     return output;
 }
 
@@ -285,14 +273,6 @@ TEST_CASE("Denoiser rejects absent required arguments before accessing them", "[
     }
 }
 
-TEST_CASE("Null error and denoiser handles can be released and null error has no message", "[abi]") {
-    const rasm_metal_error* const absent = nullptr;
-    rasm_metal_denoiser* const denoiser = nullptr;
-    rasm_metal_error_destroy(nullptr);
-    rasm_metal_denoiser_destroy(denoiser);
-    CHECK(std::string_view{rasm_metal_error_message_read(absent)}.empty());
-}
-
 TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-8 messages", "[abi]") {
     const auto [operation, expected, message] = GENERATE(table<std::expected<void, graphics::denoising::Failure> (*)(), rasm_metal_status, std::string_view>({
         {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); },
@@ -321,7 +301,7 @@ TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-
     const auto result = graphics::denoising::boundary(graphics::denoising::borrowed(&error), operation);
     REQUIRE(error != &stale);
     const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
-    CHECK(result == expected);
+    CHECK_THAT(result, rasm::test::expected_refusal(expected));
     CHECK(std::string_view{rasm_metal_error_message_read(error)} == message);
 }
 
@@ -404,7 +384,7 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         const id<MTLBuffer> candidate = [fixture.device newBufferWithLength:candidate_bytes options:MTLResourceStorageModeShared];
         REQUIRE(candidate != nil);
         const auto initialized = channel == &rasm_metal_denoise_request::normal_buffer ? std::vector<std::array<float, 4>>(count, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}) : input;
-        const auto actual_bytes = buffer_bytes(candidate, candidate_bytes);
+        const auto actual_bytes = buffer_span<std::byte>(candidate).first(candidate_bytes);
         std::ranges::fill(actual_bytes, std::byte{0xA5});
         std::ranges::copy(std::as_bytes(std::span{initialized}).first(std::min(bytes, candidate_bytes)), actual_bytes.begin());
         const auto original = std::ranges::to<std::vector>(actual_bytes);
@@ -533,8 +513,7 @@ TEST_CASE("Half4 out-of-place denoising preserves the input and output alpha whi
         filter.setImage("output", target, oidn::Format::Half3, width, height, 0U, sizeof(std::array<_Float16, 4>));
         filter.set("hdr", !ldr);
         filter.set("srgb", ldr);
-        const auto scale = input_scale > 0.0F ? std::optional{input_scale} : std::nullopt;
-        std::ranges::for_each(scale, [&](float value) { filter.set("inputScale", value); });
+        filter.set("inputScale", input_scale > 0.0F ? input_scale : std::numeric_limits<float>::quiet_NaN());
         filter.set("quality", oidn::Quality::Balanced);
         filter.commit();
         const char* commit_diagnostic = nullptr;
@@ -600,25 +579,37 @@ TEST_CASE("Reserved fields, unknown formats and non-finite or negative input sca
     }
 }
 
-TEST_CASE("Queued HDR denoising reduces error to an independent clean edge and preserves radiance", "[gpu]") {
+TEST_CASE("Queued denoises of unlike sizes and kinds each match a denoiser of their own", "[gpu]") {
     @autoreleasepool {
-        const Fixture fixture;
-        const auto input = image_of(pixels, noisy_step);
-        const auto first = fixture.buffer(input);
-        const auto second = fixture.buffer(input);
-        fixture.sync();
-        REQUIRE(fixture.execute(Fixture::request(first)) == rasm_metal_status_done);
-        REQUIRE(fixture.execute(Fixture::request(second)) == rasm_metal_status_done);
-        fixture.sync();
-        const auto input_error = rmse(input, clean_step);
-        std::ranges::for_each(std::array<id<MTLBuffer>, 2>{first, second}, [&](id<MTLBuffer> image) {
-            const auto result = read_pixels(image, pixels);
-            CHECK(rmse(result, clean_step) < input_error);
-            CHECK(std::ranges::all_of(result, [](const std::array<float, 4>& pixel) static { return std::ranges::all_of(pixel, [](float value) static { return std::isfinite(value); }); }));
-            CHECK(result[((height / 2U) * width) + width - 1U].front() > 1.0F);
-            CHECK(std::ranges::equal(result, input, std::equal_to{}, alpha_bits, alpha_bits));
+        constexpr std::array jobs{
+            std::tuple{width, height, rasm_metal_denoise_kind_beauty},
+            std::tuple{24U, 17U, rasm_metal_denoise_kind_beauty},
+            std::tuple{width, height, rasm_metal_denoise_kind_albedo},
+        };
+        const auto queued = [](const Fixture& fixture, const std::tuple<std::uint32_t, std::uint32_t, rasm_metal_denoise_kind>& job) -> id<MTLBuffer> {
+            const auto [columns, rows, kind] = job;
+            const auto image = fixture.buffer(image_of(std::size_t{columns} * rows, [](std::size_t index) static -> std::array<float, 4> {
+                const auto [red, green, blue, alpha] = noisy_step(index);
+                return {red / 6.0F, green / 6.0F, blue / 6.0F, alpha};
+            }));
+            auto request = Fixture::request(image, kind);
+            request.width = columns;
+            request.height = rows;
+            REQUIRE(fixture.execute(request) == rasm_metal_status_done);
+            return image;
+        };
+        const Fixture shared;
+        const std::array<id<MTLBuffer>, jobs.size()> images{queued(shared, jobs[0]), queued(shared, jobs[1]), queued(shared, jobs[2])};
+        shared.sync();
+        std::ranges::for_each(std::views::indices(jobs.size()), [&](std::size_t at) {
+            const auto [columns, rows, kind] = jobs[at];
+            CAPTURE(columns, rows, magic_enum::enum_name(kind));
+            const Fixture own;
+            const auto alone = queued(own, jobs[at]);
+            own.sync();
+            const auto count = std::size_t{columns} * rows;
+            CHECK_THAT(read_pixels(images[at], count) | std::views::join, rasm::test::approx_vec(read_pixels(alone, count) | std::views::join, 1.0e-5, 1.0e-5));
         });
-        fixture.sync();
     }
 }
 

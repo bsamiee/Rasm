@@ -36,20 +36,11 @@ auto rasm::bench::register_benchmarks() -> void {
         20000,
         10);
     benchmark::RegisterBenchmark("interactive/draw", interactive::draw)->ArgName("parts")->RangeMultiplier(10)->Range(50, 5000)->Complexity(benchmark::oAuto);
-    family(interactive::host_cycle,
-        std::array{std::pair{"interactive/hosts/conduit", rasm_rhino_host_kind_conduit},
-            std::pair{"interactive/hosts/grips", rasm_rhino_host_kind_grips},
-            std::pair{"interactive/hosts/widget", rasm_rhino_host_kind_widget},
-            std::pair{"interactive/hosts/overlay", rasm_rhino_host_kind_overlay},
-            std::pair{"interactive/hosts/phantom", rasm_rhino_host_kind_phantom}},
-        "parts",
-        4,
-        256,
-        4);
     benchmark::RegisterBenchmark("interactive/validate_list_rows", interactive::validate_list_rows)->ArgName("parts")->RangeMultiplier(10)->Range(50, 5000)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("interactive/set_list_values", interactive::set_list_values)->ArgName("components")->RangeMultiplier(4)->Range(16, 4096)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("interactive/gumball/selection_frame", interactive::gumball)->ArgName("objects")->RangeMultiplier(4)->Range(4, 4096)->Complexity(benchmark::oAuto);
-    benchmark::RegisterBenchmark("interactive/gestures/point_guide", interactive::guide)->ArgName("points")->RangeMultiplier(4)->Range(4, 256)->Complexity(benchmark::oAuto);
+    benchmark::RegisterBenchmark("interactive/overlay/pointer_move", interactive::pointer_move)->ArgName("parts")->RangeMultiplier(4)->Range(16, 4096)->Complexity(benchmark::oAuto);
+    benchmark::RegisterBenchmark("interactive/gestures/drag_step", interactive::drag_step)->ArgName("parts")->RangeMultiplier(4)->Range(16, 4096)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("core/release", interactive::release)->ArgName("handles")->RangeMultiplier(4)->Range(1, 256)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("session/open_publish_close", interactive::lifecycle)->ArgName("lists")->RangeMultiplier(4)->Range(1, 64)->Complexity(benchmark::oAuto);
 }

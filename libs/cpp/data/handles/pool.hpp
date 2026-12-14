@@ -127,14 +127,20 @@ private:
 
     auto reserve() -> std::expected<HandleType, Error> {
         return free_ != no_slot          ? std::expected<HandleType, Error>{handle_at(std::exchange(free_, slots_[free_].next))}
-               : slots_.size() < no_slot ? std::expected<HandleType, Error>{(slots_.emplace_back(), handle_at(static_cast<std::uint32_t>(slots_.size() - 1U)))}
+               : slots_.size() < no_slot ? std::expected<HandleType, Error>{appended()}
                                          : std::expected<HandleType, Error>{std::unexpect, Error::out_of_range};
     }
 
+    auto appended() -> HandleType {
+        const Slot& slot = slots_.emplace_back();
+        return {.index = static_cast<std::uint32_t>(slots_.size() - 1U), .generation = slot.generation, .pool = serial_};
+    }
+
     auto vacate(std::uint32_t index) noexcept -> void {
-        slots_[index].generation += 1U;
-        slots_[index].value.reset();
-        slots_[index].next = slots_[index].generation == no_slot ? no_slot : std::exchange(free_, index);
+        Slot& slot = slots_[index];
+        slot.generation += 1U;
+        slot.value.reset();
+        slot.next = slot.generation == no_slot ? no_slot : std::exchange(free_, index);
     }
 
     std::vector<Slot> slots_{};

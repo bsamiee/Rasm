@@ -1,0 +1,41 @@
+using Taraz.Analyzers.Code;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Code.Expressions;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class NamedValueTests : CSharpCodeFixVerifier<NamedValueRule> {
+    [Fact]
+    public Task WritesAValueReadOnceInPlace() => VerifyCodeFixAsync(
+        """
+        internal static class Labels {
+            internal static string Trimmed(string text) => {|TRZ3045:text switch { var held => held.Trim() }|};
+            internal static int Next(int count, int step) => {|TRZ3045:(count + step) switch { var total => total * 2 }|};
+            internal static int Ignored(int count) => {|TRZ3045:count switch { _ => 1 }|};
+        }
+        """,
+        """
+        internal static class Labels {
+            internal static string Trimmed(string text) => text.Trim();
+            internal static int Next(int count, int step) => (count + step) * 2;
+            internal static int Ignored(int count) => 1;
+        }
+        """);
+
+    [Fact]
+    public Task ReportsNamesWithSeveralReadsAndKeepsDecisions() => VerifyAnalyzerAsync(
+        """
+        using System;
+
+        internal static class Labels {
+            internal static int Squared(Func<int> read) => {|TRZ3045:read() switch { var held => held * held }|};
+            internal static int Parts((int Low, int High) range) => {|TRZ3045:range switch { var (low, high) => high - low }|};
+            internal static Func<int> Later(Func<int> read) => {|TRZ3045:read() switch { var held => () => held }|};
+            internal static int Sized(string text) => text switch { { Length: > 0 and var length } => length, _ => 0 };
+            internal static int Guarded(int count) => count switch { var held when held > 0 => held, _ => 0 };
+            internal static string Typed(object value) => value switch { string text => text, _ => "" };
+        }
+        """);
+}

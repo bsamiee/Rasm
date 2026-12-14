@@ -1,15 +1,14 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using BitMiracle.LibTiff.Classic;
-using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp.Advanced;
-using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
@@ -19,7 +18,6 @@ using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
-using static Wacton.Unicolour.RgbModels;
 
 namespace Rasm.Imaging.Files;
 
@@ -27,22 +25,31 @@ namespace Rasm.Imaging.Files;
 
 public sealed record FileMetadata(string Software, DateTimeOffset Created, double Density, Map<string, string> Fields) {
     internal string Stamp => Created.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture);
+    internal Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => $"{row.Key}: {row.Value}"))).Filter(static text => text.Length > 0);
 }
 
 [SmartEnum<string>]
 public sealed partial class JpegColor {
-    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance, profiled: false);
-    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, profiled: true);
-    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, profiled: true);
-    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, profiled: true);
-    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, profiled: true);
-    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, profiled: true);
-    public static readonly JpegColor Rgb = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rgb)), JpegColorType.Rgb, profiled: true);
-    public static readonly JpegColor Cmyk = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cmyk)), JpegColorType.Cmyk, profiled: false);
-    public static readonly JpegColor Ycck = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ycck)), JpegColorType.Ycck, profiled: false);
+    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance, static (encoding, created) => encoding.Gray(created).ToFin(Untagged(encoding)).Map(Some));
+    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, Profiled);
+    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, Profiled);
+    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, Profiled);
+    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, Profiled);
+    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, Profiled);
+    public static readonly JpegColor Rgb = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rgb)), JpegColorType.Rgb, Profiled);
+    public static readonly JpegColor Cmyk = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cmyk)), JpegColorType.Cmyk, Implied);
+    public static readonly JpegColor Ycck = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ycck)), JpegColorType.Ycck, Implied);
 
     internal JpegColorType Type { get; }
-    internal bool Profiled { get; }
+
+    [UseDelegateFromConstructor]
+    internal partial Fin<Option<IccProfile>> Tag(ColorEncoding encoding, DateTimeOffset created);
+
+    private static Fin<Option<IccProfile>> Profiled(ColorEncoding encoding, DateTimeOffset created) => encoding.Icc(created).ToFin(Untagged(encoding)).Map(Some);
+
+    private static Fin<Option<IccProfile>> Implied(ColorEncoding encoding, DateTimeOffset created) => encoding == ColorEncoding.Srgb ? Option<IccProfile>.None : Untagged(encoding);
+
+    private static Fault<ImagingReason> Untagged(ColorEncoding encoding) => Fault.Of(ImagingReason.Unsupported, encoding);
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -66,51 +73,67 @@ public abstract partial record ImageFile {
 
     public abstract IO<Unit> Write(FileMetadata metadata, Stream stream);
 
-    public sealed record Raster(PixelFrame Frame, Option<ColorEncoding> Encoding, bool Alpha, RasterCodec Codec) : ImageFile {
+    public sealed record Raster(PixelFrame Frame, bool Alpha, RasterCodec Codec) : ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
             => Codec.Switch(
                 (File: this, Metadata: metadata, Stream: stream),
                 png: static (state, png) => (png.Wide, state.File.Alpha) switch {
-                    (false, false) => state.File.Saved<Associated, Rgb24>(new PngEncoder { BitDepth = PngBitDepth.Bit8, ColorType = PngColorType.Rgb }, state.File.Encoding, state.Metadata, state.Stream),
-                    (false, true) => state.File.Saved<Straight, Rgba32>(new PngEncoder { BitDepth = PngBitDepth.Bit8, ColorType = PngColorType.RgbWithAlpha }, state.File.Encoding, state.Metadata, state.Stream),
-                    (true, false) => state.File.Saved<Associated, Rgb48>(new PngEncoder { BitDepth = PngBitDepth.Bit16, ColorType = PngColorType.Rgb }, state.File.Encoding, state.Metadata, state.Stream),
-                    (true, true) => state.File.Saved<Straight, Rgba64>(new PngEncoder { BitDepth = PngBitDepth.Bit16, ColorType = PngColorType.RgbWithAlpha }, state.File.Encoding, state.Metadata, state.Stream),
+                    (false, false) => state.File.Portable<Rgb24>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.Rgb, state.Metadata, state.Stream),
+                    (false, true) => state.File.Portable<Rgba32>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.RgbWithAlpha, state.Metadata, state.Stream),
+                    (true, false) => state.File.Portable<Rgb48>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.Rgb, state.Metadata, state.Stream),
+                    (true, true) => state.File.Portable<Rgba64>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.RgbWithAlpha, state.Metadata, state.Stream),
                 },
-                jpeg: static (state, jpeg) => state.File.Saved<Associated, Rgb24>(
-                    new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, state.File.Encoding.Filter(_ => jpeg.Color.Profiled), state.Metadata, state.Stream))
+                jpeg: static (state, jpeg) => state.File.Compressed(jpeg, state.Metadata, state.Stream))
             | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
 
-        private IO<Unit> Saved<TAlpha, TPixel>(IImageEncoder encoder, Option<ColorEncoding> profile, FileMetadata metadata, Stream stream)
-            where TAlpha : struct, IKernel<Vector4, Vector4> where TPixel : unmanaged, IPixel<TPixel>
-            => (from image in use(() => new SixLabors.ImageSharp.Image<TPixel>(Frame.Extent.Width, Frame.Extent.Height))
+        private IO<Unit> Portable<TPixel>(OutputDepth depth, PngBitDepth bits, PngColorType color, FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixel<TPixel>
+            => (from tagged in IO.lift(Frame.Content.Encoding.Traverse(encoding => (Icc: encoding.Icc(metadata.Created), encoding.Cicp) switch {
+                    { Icc.IsNone: true, Cicp.IsNone: true } => Fault.Of(ImagingReason.Unsupported, encoding),
+                    var forms => Fin.Succ(forms),
+                }).As())
+                from image in use(() => new SixLabors.ImageSharp.Image<TPixel>(1, 1))
+                from header in use(static () => new MemoryStream())
                 from described in IO.lift(() => {
-                    ExifProfile exif = new();
-                    exif.SetValue(ExifTag.Software, metadata.Software);
-                    exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
-                    exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
-                    exif.SetValue(ExifTag.XResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
-                    exif.SetValue(ExifTag.YResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
-                    exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
-                    exif.SetValue(ExifTag.ColorSpace, Encoding == Some(ReadEncoding) ? (ushort)1 : ushort.MaxValue);
-                    image.Metadata.HorizontalResolution = metadata.Density;
-                    image.Metadata.VerticalResolution = metadata.Density;
-                    image.Metadata.ExifProfile = exif;
-                    profile.Bind(held => held.Icc(metadata.Created)).Iter(icc => image.Metadata.IccProfile = icc);
-                    profile.Bind(static held => held.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
+                    Described(image.Metadata, metadata, tagged.Bind(static forms => forms.Icc));
+                    tagged.Bind(static forms => forms.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
                     image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
-                    _ = Parallel.For(0, image.Height, y => Frame.Scanline(y, image.DangerousGetPixelRowMemory(y).Span, default(Stored<TAlpha, TPixel>)));
                 })
-                from saved in IO.liftAsync(environment => image.SaveAsync(stream, encoder, environment.Token).ToUnit())
+                from encoded in IO.liftAsync(environment => image.SaveAsync(header, new PngEncoder { BitDepth = bits, ColorType = color }, environment.Token).ToUnit())
+                from written in PngBands.Written(header.GetBuffer().AsMemory(0, (int)header.Length), Frame, depth, Alpha ? 4 : 3, stream)
+                select written).Bracket();
+
+        private IO<Unit> Compressed(RasterCodec.Jpeg codec, FileMetadata metadata, Stream stream)
+            => (from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => codec.Color.Tag(encoding, metadata.Created)).As())
+                from image in use(() => new SixLabors.ImageSharp.Image<Rgb24>(Frame.Extent.Width, Frame.Extent.Height))
+                from described in IO.lift(() => {
+                    Described(image.Metadata, metadata, profile.Flatten());
+                    metadata.Description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
+                    _ = Parallel.For(0, image.Height, y => {
+                        using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * image.Width);
+                        Frame.Samples(y, samples.Span);
+                        OutputDepth.UInt8.Encode(samples.Span, MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span));
+                    });
+                })
+                from saved in IO.liftAsync(environment => image.SaveAsync(stream, new JpegEncoder { Quality = codec.Quality, ColorType = codec.Color.Type }, environment.Token).ToUnit())
                 select saved).Bracket();
 
-        private readonly struct Stored<TAlpha, TPixel> : IKernel<Vector4, TPixel> where TAlpha : struct, IKernel<Vector4, Vector4> where TPixel : unmanaged, IPixel<TPixel> {
-            public TPixel Invoke(Vector4 source) => TPixel.FromVector4(default(TAlpha).Invoke(source));
+        private void Described(ImageMetadata image, FileMetadata metadata, Option<IccProfile> profile) {
+            ExifProfile exif = new();
+            exif.SetValue(ExifTag.Software, metadata.Software);
+            exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
+            exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
+            exif.SetValue(ExifTag.XResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
+            exif.SetValue(ExifTag.YResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
+            exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
+            exif.SetValue(ExifTag.ColorSpace, Frame.Content.Encoding == Some(ColorEncoding.Srgb) ? (ushort)1 : ushort.MaxValue);
+            image.HorizontalResolution = metadata.Density;
+            image.VerticalResolution = metadata.Density;
+            image.ExifProfile = exif;
+            profile.Iter(icc => image.IccProfile = icc);
         }
     }
 
     // --- [READING]
-
-    public static ColorEncoding ReadEncoding { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
@@ -118,100 +141,76 @@ public abstract partial record ImageFile {
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
-    // --- [RASTER]
+    private static DecoderOptions Preserving { get; } = Decoding(ColorProfileHandling.Preserve);
+    private static DecoderOptions Converting { get; } = Decoding(ColorProfileHandling.Convert);
 
-    private static DecoderOptions Decoding { get; } = new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = ColorProfileHandling.Compact };
+    private static DecoderOptions Decoding(ColorProfileHandling handling) => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 
     private static IO<PixelFrame> Decoded(Stream stream, string path)
-        => (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding, stream, environment.Token))
-            from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
-            from image in iff(
-                toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
+        => (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
+            from chunked in IO.lift(() => PngBands.Encoding(stream))
+            from stated in (toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
                     frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
-                Floating(stream, path),
-                use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))).As()
-            from converted in IO.lift(Conversion(image.Metadata, path))
-            from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
-            from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
-            from frame in PixelFrame.Filled(size, canvas => IO.lift(() => {
-                _ = canvas.TryGetMemory(out Memory<Vector4> pixels);
-                image.CopyPixelDataTo(MemoryMarshal.Cast<Vector4, RgbaVector>(pixels.Span));
-                converted(pixels);
-            }))
+                info.PixelType.ComponentInfo?.GetMaximumComponentPrecision()) switch {
+                    (true, _) => Floating(stream, path),
+                    (_, <= 8) => Preserved<Rgba32>(stream, chunked),
+                    (_, <= 16) => Preserved<Rgba64>(stream, chunked),
+                    _ => Preserved<RgbaVector>(stream, chunked),
+                }
+            from frame in stated.Match(Some: IO.pure, None: () => Pixels<RgbaVector>(stream, Converting, static _ => Some(ColorEncoding.Srgb)).Bind(converted => IO.lift(converted.ToFin(Fault.Of(ImagingReason.Unsupported, path)))))
             select frame)
-            .Bracket()
             | @catch(
                 static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
                 error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
 
-    // --- [COLOR]
+    private static IO<Option<PixelFrame>> Preserved<TPixel>(Stream stream, Option<ColorEncoding> chunked) where TPixel : unmanaged, IPixel<TPixel>
+        => Pixels<TPixel>(stream, Preserving, metadata => (metadata.CicpProfile, metadata.IccProfile) switch {
+            ({ } cicp, _) => ColorEncoding.Of(cicp).Map(Some),
+            (null, { } icc) => ColorEncoding.Of(icc),
+            (null, null) => Some(chunked.IfNone(ColorEncoding.Srgb)),
+        });
 
-    private static readonly Action<Memory<Vector4>> s_kept = static _ => { };
-    private static readonly Fin<IccProfile> s_readProfile = ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer));
-    private static readonly Lazy<float[]> s_perceptual = new(static () => Codes(static code => Rec2100Pq.ToLinear(code, Transfer.Pq.High.Range)));
-    private static readonly Lazy<float[]> s_hybrid = new(static () => Codes(static code => Rec2100Hlg.ToLinear(code, Transfer.Hlg.High.Range) / Rec2100Hlg.ToLinear(1d, Transfer.Hlg.High.Range)));
+    private static IO<Option<PixelFrame>> Pixels<TPixel>(Stream stream, DecoderOptions options, Func<ImageMetadata, Fin<Option<ColorEncoding>>> encoded) where TPixel : unmanaged, IPixel<TPixel>
+        => (from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
+            from image in use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<TPixel>(options, stream, environment.Token)))
+            from encoding in IO.lift(encoded(image.Metadata))
+            from frame in encoding.Traverse(held => Framed(image, new PixelContent.Colors(AlphaConvention.Straight, Some(held)))).As()
+            select frame).Bracket();
 
-    private static float[] Codes(Func<double, double> linear) => [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(code => (float)linear(code / (double)ushort.MaxValue))];
+    private static IO<PixelFrame> Framed<TPixel>(SixLabors.ImageSharp.Image<TPixel> image, PixelContent content) where TPixel : unmanaged, IPixel<TPixel>
+        => from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
+           from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
+           let expansion = Optional(image.Metadata.CicpProfile).Filter(static cicp => !cicp.FullRange).Map(static _ => Expanding.Of(8 * Unsafe.SizeOf<TPixel>() / 4))
+           from frame in PixelFrame.Filled(size, content, canvas => IO.lift(() => ignore(Parallel.For(0, canvas.Height, y => {
+               Span<Vector4> line = canvas.Span.GetRowSpan(y);
+               PixelOperations<TPixel>.Instance.ToVector4(image.Configuration, image.DangerousGetPixelRowMemory(y).Span, line);
+               _ = expansion.Iter(kernel => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel));
+           }))))
+           select frame;
 
-    private static Fin<Action<Memory<Vector4>>> Conversion(ImageMetadata metadata, string path)
-        => (metadata.CicpProfile, metadata.IccProfile) switch {
-            ( { } cicp, _) => ColorEncoding.Of(cicp).Bind(encoding => encoding switch {
-                { Transfer: Transfer.Pq { Range: var range } } => Displayed(encoding.Gamut, range.WhiteLuminance, 0f, s_perceptual.Value),
-                { Transfer: Transfer.Hlg { Range: var range } } => Displayed(
-                    encoding.Gamut, range.MaxLuminance, 0.2f + (0.42f * float.Log10((float)(range.MaxLuminance / Wacton.Unicolour.DynamicRange.High.MaxLuminance))), s_hybrid.Value),
-                _ when encoding == ReadEncoding => s_kept,
-                _ => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, (path, encoding.Transfer))).Bind(Profiled),
-            }),
-            (null, { } profile) => Profiled(profile),
-            (null, null) => s_kept,
-        };
+    private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
+        public static Expanding Of(int bits)
+            => (Codes: float.ScaleB(1f, bits) - 1f, Step: float.ScaleB(1f, bits - 8)) switch {
+                var (codes, step) => new(new Vector4(new Vector3(codes / (219f * step)), 1f), new Vector4(new Vector3(-16f / 219f), 0f)),
+            };
 
-    private static Action<Memory<Vector4>> Displayed(Gamut gamut, double white, float systemExponent, float[] codes)
-        => new DisplayLight(codes, gamut.Luminance, systemExponent, gamut.MatrixTo(ReadEncoding.Gamut) * Matrix4x4.CreateScale((float)(white / ReadEncoding.Transfer.Range.WhiteLuminance))) switch {
-            var light => pixels => pixels.Span.Into(pixels.Span, light),
-        };
-
-    private static Fin<Action<Memory<Vector4>>> Profiled(IccProfile profile)
-        => s_readProfile.Map(target => new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))
-            .Map(static Action<Memory<Vector4>> (converter) => pixels => ignore(Parallel.ForEach(Partitioner.Create(0, pixels.Length, 1 + int.Max(pixels.Length / Environment.ProcessorCount, 1 << 14)), run => {
-                Span<float> band = MemoryMarshal.Cast<Vector4, float>(pixels.Span[run.Item1..run.Item2]);
-                using SpanOwner<Rgb> colors = SpanOwner<Rgb>.Allocate(run.Item2 - run.Item1);
-                Rgb.FromScaledVector4(MemoryMarshal.Cast<float, Vector4>(band), colors.Span);
-                converter.Convert(colors.Span, colors.Span);
-                MemoryMarshal.Cast<Rgb, float>(colors.Span).AsSpan2D(colors.Length, 3).CopyTo(band.AsSpan2D(colors.Length, 4)[.., ..3]);
-            })));
-
-    private readonly struct DisplayLight(float[] codes, Vector3 luminance, float systemExponent, Matrix4x4 display) : IKernel<Vector4, Vector4> {
-        private static readonly Vector3 s_offset = new(Transfer.Gamma.Srgb.Offset);
-        private static readonly Vector3 s_power = new(1f / Transfer.Gamma.Srgb.Exponent);
-        private static readonly (Vector3 Knee, Vector3 Slope) s_joint = ExponentStyle.Joint(new(Transfer.Gamma.Srgb.Exponent), s_offset);
-
-        public Vector4 Invoke(Vector4 source) {
-            Vector3 scene = new(Linear(source.X), Linear(source.Y), Linear(source.Z));
-            return new(Coded(Vector3.Transform(scene * float.Pow(Vector3.Dot(scene, luminance), systemExponent), display)), source.W);
-        }
-
-        private float Linear(float code) => codes[(int)float.Round(float.Clamp(code, 0f, 1f) * ushort.MaxValue, MidpointRounding.ToEven)];
-
-        private static Vector3 Coded(Vector3 linear) {
-            Vector3 magnitude = Vector3.Abs(linear);
-            return Vector3.CopySign(
-                Vector3.ConditionalSelect(
-                    Vector3.GreaterThan(magnitude, s_joint.Knee * s_joint.Slope),
-                    ((Vector3.One + s_offset) * Vector3.Exp(Vector3.Log(magnitude) * s_power)) - s_offset,
-                    magnitude / s_joint.Slope),
-                linear);
-        }
+        public Vector4 Invoke(Vector4 source) => source * gain + offset;
     }
 
     // --- [WRITING]
 
-    private static Fin<PixelFrame> Canvas(Seq<PixelFrame> frames, bool windowed)
+    private static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelFrame> frames, bool windowed)
         => from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.NoSamples, frames.Count))
            from matched in frames.Map(static (frame, index) => (Frame: frame, Index: index))
                .Traverse(entry => Fault.Unless(entry.Frame.Extent == canvas.Extent && (!windowed || entry.Frame.Window == canvas.Window), ImagingReason.Mismatch, (entry.Frame.Window, entry.Frame.Extent), entry.Index))
                .As()
-           select canvas;
+           from encoding in Encoded(frames)
+           select (canvas, encoding);
 
-    public static void Unassociated(Span<Vector4> pixels) => pixels.Into(pixels, default(Unassociated));
+    private static Fin<Option<ColorEncoding>> Encoded(Seq<PixelFrame> frames)
+        => frames.Choose(static frame => frame.Content.Encoding).Distinct().Strict() switch {
+            [] => Option<ColorEncoding>.None,
+            [var one] => Some(one),
+            var several => Fault.Of(ImagingReason.Mismatch, several),
+        };
 }

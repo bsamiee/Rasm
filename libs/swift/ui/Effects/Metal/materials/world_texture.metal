@@ -1,3 +1,4 @@
+#include "graphics/effects/material.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
@@ -17,7 +18,7 @@ static inline auto projection_for(const float3 normal, const uint axis) -> metal
 }
 
 template <bool Normal, typename Tap>
-static inline auto hex_tiled(const Tap sample, const Surface_location at, const float4 controls, const uint seed) -> float4 {
+static inline auto hex_tiled(const Tap sample, const Surface_location at, const shader_world_texture record, const uint seed) -> float4 {
     const float2 uv = at.point.xy;
     const float2 triangle = float2(uv.x - uv.y * (1.0F / material_sqrt_three), uv.y * (2.0F / material_sqrt_three));
     const float2 base = metal::floor(triangle);
@@ -26,10 +27,10 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
     const float3 weights = upper ? float3(phase.x + phase.y - 1.0F, 1.0F - phase.y, 1.0F - phase.x) : float3(1.0F - phase.x - phase.y, phase.x, phase.y);
     const float3 shaped = leading_shares(weights * weights);
     const auto tiled = [&](const uint corner, const float2 cell) -> float4 {
-        const float4 random = unit_draws(lattice_split(float4(cell, 0.0F, 0.0F)).cell, seed);
-        const float angle = controls.z + controls.w * (2.0F * M_PI_F) * random.x;
+        const float4 random = white(cell, seed);
+        const float angle = record.rotation + record.variation * (2.0F * M_PI_F) * random.x;
         const auto turn = rotation(angle);
-        const float2 offset = controls.w * random.yz;
+        const float2 offset = record.variation * random.yz;
         const float4 sampled = sample(turn * uv + offset, turn * at.dx.xy, turn * at.dy.xy);
         const float3 decoded = sampled.rgb * 2.0F - 1.0F;
         const float3 bumped = float3(metal::transpose(turn) * decoded.xy, decoded.z);
@@ -45,11 +46,10 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
     const metal::texture2d<uint, metal::access::read> ids,
     const metal::texture2d<float, metal::access::sample> map,
     const uint2 pixel,
-    const Surface_words words) -> float4 {
+    const shader_world_texture record) -> float4 {
     const float4 position = positions.read(pixel);
     const auto shade = [&]() {
         constexpr metal::sampler mipmapped(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
-        const float4 control = words[0];
         const float3 normal = normals.read(pixel).xyz;
         const float3 world_normal = metal::length_squared(normal) > 1e-8F ? safe_normalize(normal) : float3(0.0F, 1.0F, 0.0F);
         const uint object = ids.read(pixel).x;
@@ -63,15 +63,15 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
                    : prior.w > 0.0F && ids.read(back).x == object                             ? position.xyz - prior.xyz
                                                                                               : float3(0.0F);
         };
-        const float3 dx = neighbor(uint2(1, 0)) / control.x;
-        const float3 dy = neighbor(uint2(0, 1)) / control.x;
-        const float3 weight = leading_shares(metal::fast::powr(metal::max(metal::abs(world_normal), 1e-5F), float3(control.y)));
+        const float3 dx = neighbor(uint2(1, 0)) / record.tile;
+        const float3 dy = neighbor(uint2(0, 1)) / record.tile;
+        const float3 weight = leading_shares(metal::fast::powr(metal::max(metal::abs(world_normal), 1e-5F), float3(record.sharpness)));
         const auto project = [&](const uint axis) -> float4 {
             const auto frame = projection_for(world_normal, axis);
             const auto local = metal::transpose(frame);
-            const Surface_location at{local * position.xyz / control.x, local * dx, local * dy};
+            const Surface_location at{local * position.xyz / record.tile, local * dx, local * dy};
             const float4 result =
-                hex_tiled<Normal>([&](const float2 uv, const float2 du, const float2 dv) { return map.sample(mipmapped, uv, metal::gradient2d(du, dv)); }, at, control, branch(object, axis));
+                hex_tiled<Normal>([&](const float2 uv, const float2 du, const float2 dv) { return map.sample(mipmapped, uv, metal::gradient2d(du, dv)); }, at, record, branch(object, axis));
             const float3 perturbation = frame * float3(result.xy, result.z - 1.0F);
             return (Normal ? float4(perturbation, result.a) : result) * weight[axis];
         };
@@ -90,10 +90,10 @@ template <bool Normal>
     metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     metal::texture2d<uint, metal::access::read> ids [[texture(3)]],
     metal::texture2d<float, metal::access::sample> image [[texture(4)]],
-    const device float* const values [[buffer(0)]],
+    constant shader_world_texture& record [[buffer(0)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    output.write(world_material<Normal>(positions, normals, ids, image, pixel, {values}), pixel);
+    output.write(world_material<Normal>(positions, normals, ids, image, pixel, record), pixel);
 }
 
-template [[host_name("finish_world_texture_color")]] [[kernel]] decltype(world_texture<false>) world_texture<false>;
-template [[host_name("finish_world_texture_normal")]] [[kernel]] decltype(world_texture<true>) world_texture<true>;
+template [[host_name("world_texture_color")]] [[kernel]] decltype(world_texture<false>) world_texture<false>;
+template [[host_name("world_texture_normal")]] [[kernel]] decltype(world_texture<true>) world_texture<true>;

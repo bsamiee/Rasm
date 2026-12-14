@@ -99,7 +99,7 @@ public static class MeshConstruction {
 
     public static IO<Seq<Option<Mesh>>> CreateFromIterativeCleanup(Tolerances tolerances, Seq<Mesh> meshes)
         => IO.lift(() => toSeq(Mesh.CreateFromIterativeCleanup(meshes, tolerances.Absolute) ?? new Mesh?[meshes.Count]))
-            .Bind(static cleaned => Products.Each(cleaned.Map(static mesh => Products.Maybe(() => mesh))));
+            .Bind(static cleaned => Products.Transfer(cleaned.Map(static mesh => Products.Maybe(() => mesh))));
 
     public static IO<Mesh> CreateFromFilteredFaceList(Mesh mesh, Seq<int> faces)
         => IO.lift(() => mesh.Within(ComponentIndexType.MeshFace, faces))

@@ -39,6 +39,10 @@ internal sealed record IccReport(
     string ConnectionSpace,
     ImmutableArray<ImmutableArray<int>> ConvertedSamples);
 
+internal sealed record SampleReport(string Name, string Gamut, string Transfer, bool Associated, ImmutableArray<ImmutableArray<float>> Pixels, float Tolerance);
+
+internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
+
 internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 internal sealed record ExrWritePart(ImmutableDictionary<string, object> Header, ImmutableDictionary<string, ExrWriteChannel> Channels);
@@ -63,7 +67,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     public ImageProbeFixture()
         : this("uv", AppContext.BaseDirectory, ["run", "--no-project", "--script", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve"]) { }
 
-    internal ImageProbeFixture(string executable, string directory, string[] arguments) {
+    private ImageProbeFixture(string executable, string directory, string[] arguments) {
         _start = new(executable) {
             WorkingDirectory = directory,
             UseShellExecute = false,
@@ -101,6 +105,9 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     internal Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation)
         => CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);
+
+    internal async Task<ImmutableArray<SampleReport>> WriteSamplesAsync(string folder, CancellationToken cancellation)
+        => (await CallAsync<SamplesReport>(new { op = "write-samples", folder }, cancellation).ConfigureAwait(false)).Samples;
 
     private async Task<TResult> CallAsync<TResult>(object request, CancellationToken cancellation) {
         string line = JsonSerializer.Serialize(request, s_json);

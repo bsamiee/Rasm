@@ -9,21 +9,22 @@ public enum FieldImageEffect: ComputeEffect {
 
     // --- [ENCODING]
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        let allocator = ComputeEffectSession(device: graph.commandQueue.device)
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
         switch self {
-        case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: destination, allocator: allocator, into: &graph)
+        case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: destination, session: session, into: &graph)
         case .radiance(let interval, let spacing, let count) where interval.isFinite && interval > 0 && spacing > 0 && count > 0:
-            try radiance(interval: interval, spacing: spacing, levelLimit: count, scene: source, output: destination, allocator: allocator, into: &graph)
+            try radiance(interval: interval, spacing: spacing, levelLimit: count, scene: source, output: destination, session: session, into: &graph)
         case .signedDistance, .radiance: throw .init(.unmet(.parameters))
         }
     }
 
     // --- [DISTANCE]
 
-    private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, allocator: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
-        try output.validateField(inputs: [mask], device: allocator.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
-        let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(mask, session: allocator, label: "Distance.Labels")
+    private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
+        try output.validateField(inputs: [mask], device: session.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
+        let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, session: session, in: graph)
         let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel.rawValue)])
         let resolve = EffectLibrary.pass("field_jump_flood_resolve", textures: [output, field])
         try EffectLibrary.encode([seed] + flood + [resolve], into: &graph)
@@ -32,18 +33,19 @@ public enum FieldImageEffect: ComputeEffect {
     // --- [RADIANCE]
 
     private func radiance(
-        interval: Float, spacing: Int, levelLimit: Int, scene: any MTLTexture, output: any MTLTexture, allocator: ComputeEffectSession, into graph: inout PassGraph
+        interval: Float, spacing: Int, levelLimit: Int, scene: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try output.validateField(inputs: [scene], device: allocator.device, matchingSize: false)
+        try output.validateField(inputs: [scene], device: session.device, matchingSize: false)
         let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
         let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
         let diagonalSquared = Float(scene.width * scene.width + scene.height * scene.height)
         let coverageLevels = sequence(first: interval) { $0 * 4 }.prefix(max(0, min(atlasLevels, levelLimit) - 1)).prefix(while: { $0 * $0 < diagonalSquared }).count + 1
-        let ranks = (0..<coverageLevels).reversed()
-        let cascades = try ranks.map { level throws(RenderingError) in
-            let side = 2 << level
-            let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
-            return (level: UInt32(level), atlas: try allocator.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
+        let cascades = try session.resources(of: Self.self, for: (baseProbes, coverageLevels), in: graph) { () throws(RenderingError) in
+            try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
+                let side = 2 << level
+                let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
+                return (level: UInt32(level), atlas: try session.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
+            }
         }
         let passes = zip(cascades, [nil] + cascades.map(Optional.some)).map { cascade, upper in
             EffectLibrary.pass(

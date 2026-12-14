@@ -78,9 +78,9 @@ internal sealed partial class PackageFile {
     public static readonly PackageFile Copy = new(FileExtension.Create(".3dm"), None, static (doc, _, path, _) =>
         Exchange.WriteFile(doc, path, static options => (options.IncludeBitmapTable, options.IncludeRenderMeshes) = (true, true)).Map(unit));
     public static readonly PackageFile Job = new(FileExtension.Create(".json"), None, static (_, batch, path, copy) =>
-        FilePublication.Write(path, QueueJob.Of(batch, copy), QueueJob.s_info));
+        FilePublication.Write(path, QueueJob.Of(batch, copy), QueueJob.s_info, overwrite: true));
     public static readonly PackageFile Schema = new(FileExtension.Create(".json"), Some(NamePart.Create(nameof(Schema))), static (_, _, path, _) =>
-        FilePublication.Write(path, QueueJob.s_info.GetJsonSchemaAsNode(), s_node));
+        FilePublication.Write(path, QueueJob.s_info.GetJsonSchemaAsNode(), s_node, overwrite: true));
 
     public FileExtension Extension { get; }
 

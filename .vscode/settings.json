@@ -1,7 +1,7 @@
 {
     // --- [CLANGD] ----------------------------------------------------------------------
 
-    "clangd.arguments": ["--background-index-priority=background", "--query-driver=/usr/bin/clang,/usr/bin/clang++", "-j=1"],
+    "clangd.arguments": ["--background-index-priority=background", "--query-driver=/usr/bin/clang", "-j=1"],
     "clangd.path": "${workspaceFolder}/.cache/editor-tools/bin/clangd",
 
     // --- [CMAKE] -----------------------------------------------------------------------

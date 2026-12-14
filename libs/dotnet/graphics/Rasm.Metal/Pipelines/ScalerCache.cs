@@ -116,8 +116,9 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     private delegate void* DescriptorFactory(rasm_metal_error** error);
 
     private static Fin<T> Descriptor<T>(DescriptorFactory create, object key) where T : NSObject
-        => Denoiser.Called(error => Optional(Runtime.GetNSObject<T>((nint)create(error), owns: true)) switch {
-            var made => (made.IsSome ? rasm_metal_status.done : rasm_metal_status.failed, made),
+        => Denoiser.Called(error => {
+            Option<T> made = Optional(Runtime.GetNSObject<T>((nint)create(error), owns: true));
+            return (made.IsSome ? rasm_metal_status.done : rasm_metal_status.failed, made);
         }, key).Bind(made => made.ToFin(Fault.Of(MetalReason.Refused, key)));
 
     private static Fin<LockedScaler<T>> Locked<T>(T? scaler, object key) where T : class, IDisposable
@@ -254,12 +255,12 @@ internal static class Upscaling {
 
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
-                ignore(scope.Buffer.Spent((long)extent.Width * extent.Height));
+                ignore(scope.Settled().Spent((long)extent.Width * extent.Height));
                 try {
                     configure();
                     System.Array.ForEach(inputs, static input => input.Bind(input.Texture));
                     output.Bind(written);
-                    using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
+                    using IMTLCommandBuffer root = scope.Settled().RootCommandBuffer;
                     encode(root);
                     return unit;
                 } finally {

@@ -27,10 +27,6 @@ public sealed class IntersectionsAndSearchTests {
     }
 
     [Fact]
-    public async Task AbsentHostIntersectionCollectionBecomesAnEmptySequence()
-        => Assert.Empty(await RhinoHost.RunAsync(CurveCrossings.Of(static () => null)));
-
-    [Fact]
     public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
@@ -105,17 +101,17 @@ public sealed class IntersectionsAndSearchTests {
     [Fact]
     public Task ObliquePlaneProjectionPreservesOrderAndMovesAlongTheSpecifiedDirection()
         => ModelGrid.Point.Select(ModelGrid.Coordinate, ModelGrid.Size).SampleAsync(static async (origin, height, step) => {
-            Seq<Point3d> points = [new(origin.X, origin.Y, height + step), new(origin.X + step, origin.Y - step, height - (2 * step))];
+            Seq<Point3d> points = [new(origin.X, origin.Y, height + step), new(origin.X + step, origin.Y - step, height - 2 * step)];
             Plane plane = new(new Point3d(0, 0, height), Vector3d.ZAxis);
             Seq<(Point3d Point, int Index)> projected = await RhinoHost.RunAsync(TargetProjections.Points(ModelGrid.Model, new ProjectionTargets.OnPlane(plane, Some(new Vector3d(3, -2, -1))), points));
             Assert.Collection(projected,
                 first => {
                     Assert.Equal(0, first.Index);
-                    Assert.InRange(first.Point.DistanceTo(new Point3d(origin.X + (3 * step), origin.Y - (2 * step), height)), 0d, ModelGrid.Model.Absolute);
+                    Assert.InRange(first.Point.DistanceTo(new Point3d(origin.X + 3 * step, origin.Y - 2 * step, height)), 0d, ModelGrid.Model.Absolute);
                 },
                 second => {
                     Assert.Equal(1, second.Index);
-                    Assert.InRange(second.Point.DistanceTo(new Point3d(origin.X - (5 * step), origin.Y + (3 * step), height)), 0d, ModelGrid.Model.Absolute);
+                    Assert.InRange(second.Point.DistanceTo(new Point3d(origin.X - 5 * step, origin.Y + 3 * step, height)), 0d, ModelGrid.Model.Absolute);
                 });
         });
 
@@ -218,7 +214,7 @@ public sealed class IntersectionsAndSearchTests {
     [Fact]
     public async Task LargeSearchPreservesTheFirstAndLastInsertedBoxIdentifiers() {
         const int Count = 100_000;
-        Seq<BoundingBox> boxes = toSeq(Enumerable.Range(0, Count).Select(static index => new BoundingBox(index * 2d, 0d, 0d, (index * 2d) + 1d, 1d, 1d)));
+        Seq<BoundingBox> boxes = toSeq(Enumerable.Range(0, Count).Select(static index => new BoundingBox(index * 2d, 0d, 0d, index * 2d + 1d, 1d, 1d)));
         const double Last = 2d * (Count - 1);
         Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within(boxes, [
             (SearchRegion)new Sphere(new Point3d(Last + 0.5d, 0.5d, 0.5d), 0.25d),

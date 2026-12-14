@@ -20,15 +20,36 @@ public abstract partial record ValueFormat {
         public Option<string> Suffix { get; init; }
     }
 
-    public sealed record Split(params Seq<(double Radix, string Separator, int Padding)> Pieces) : ValueFormat;
+    public sealed record Split(params Seq<SplitPiece> Pieces) : ValueFormat;
 
     public sealed record Item(Seq<string> Labels) : ValueFormat;
 
     internal Option<DimensionStyle.AngleDisplayFormat> Turned => SwitchPartially(@default: static _ => None, angle: static held => Some(held.Display));
 }
 
+public sealed record SplitPiece {
+    public SplitPiece(double radix, string separator) => (Radix, Separator) = (radix, separator);
+
+    public double Radix { get; init => field = Fault.Unless(double.IsFinite(value) && value > 0d, RhinoReason.OutOfRange, value).Map(_ => value).ThrowIfFail(); }
+
+    public string Separator { get; init; }
+
+    public Option<int> Digits {
+        get;
+        init => field = value.Traverse(static digits => Fault.Unless(digits >= 0, RhinoReason.OutOfRange, digits).Map(_ => digits)).As().ThrowIfFail();
+    }
+
+    internal int Padding => Digits.IfNone(() => int.Max(0, (int)Math.Ceiling(Math.Log10(Radix))));
+}
+
 public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
-    public Option<Interval> Soft { get; init; }
+    public NumberRange Range { get; } = Range;
+
+    public Option<Interval> Soft {
+        get;
+        init => field = value.Traverse(soft => Fault.Unless(soft.IsValid && Range.Low <= soft.T0 && soft.T0 <= soft.T1 && soft.T1 <= Range.High, RhinoReason.OutOfRange, soft).Map(_ => soft)).As().ThrowIfFail();
+    }
+
     public bool Adaptive { get; init; }
 
     public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
@@ -71,7 +92,8 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
 
     internal Scalar Fraction(Scalar value, Interval across)
         => across.IsSingleton ? 0d
-        : Range.Scale == NumberScale.Logarithmic ? (value / across.T0).Logarithm(across.T1 / across.T0) : (value - across.T0) / across.Length;
+        : Range.Scale == NumberScale.Logarithmic ? (value / across.T0).Logarithm(across.T1 / across.T0) : double.IsFinite(across.Length) ? (value - across.T0) / across.Length
+        : (value * 0.5d - across.T0 * 0.5d) / (across.T1 * 0.5d - across.T0 * 0.5d);
 }
 
 public abstract record Measure(Seq<MeasureComponent> Components) {

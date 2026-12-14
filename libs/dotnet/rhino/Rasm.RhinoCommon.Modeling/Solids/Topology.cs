@@ -1,7 +1,5 @@
-using System.Runtime.Versioning;
+using System.Collections.Generic;
 using Rasm.RhinoCommon.Document.Units;
-using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
@@ -45,36 +43,15 @@ public static class SolidTopology {
                 Accepted: Brep.ExtendBrepFacesToConnect(state.Face0, picks.Pick0, state.Face1, picks.Pick1, state.Tolerances.Absolute, state.Tolerances.Angle, out Brep extended0, out Brep extended1),
                 First: extended0, Second: extended1)))
            from accepted in Products.Accepted(() => answered.Accepted)
-           from extended in Products.Each(Seq(Products.Of(() => answered.First), Products.Of(() => answered.Second)))
+           from extended in Products.Transfer(Seq(Products.Of(() => answered.First), Products.Of(() => answered.Second)))
            select (extended[0], extended[1]);
 
     // --- [SPLITS]
 
     public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep)
-        => IO.pure(brep).Bind(static held => Morphs.NativeAvailable ? SplitNative(held) : SplitManaged(held));
-
-    [SupportedOSPlatform("macos")]
-    private static unsafe IO<Seq<Grouped<Brep, ComponentIndex>>> SplitNative(Brep brep)
-        => Native.WithGeometry([brep], () => {
-            using SimpleArrayGeometryPointer pieces = new();
-            using SimpleArrayInt origins = new();
-            rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_brep_split_disjoint((void*)Interop.NativeGeometryConstPointer(brep),
-                (void*)pieces.NonConstPointer(), (void*)origins.NonConstPointer());
-            return status.ToFin(nameof(SplitDisjointPieces), unit).Map(_ => {
-                int[] faces = origins.ToArray();
-                Seq<Brep> shapes = toSeq(pieces.ToNonConstArray().Cast<Brep>()).Strict();
-                return shapes.Zip(shapes.Scan(0, static (offset, part) => offset + part.Faces.Count), (part, offset) =>
-                    new Grouped<Brep, ComponentIndex>(part, toSeq(faces.AsSpan(offset, part.Faces.Count).ToArray()).Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict()))
-                    .Strict();
-            });
-        });
-
-    private static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitManaged(Brep brep)
-        => Products.OnGeometry([brep], IO.lift(() => TopologySource.Of(brep, Adjacency.Dual).ConnectedComponents()).Bind(components => components.Count < 2
-            ? IO.pure(Seq<Grouped<Brep, ComponentIndex>>())
-            : Products.Each(components.Map(faces => Products.Of(() => brep.DuplicateSubBrep(faces))))
-                .Map(pieces => pieces.Zip(components, static (piece, faces) => new Grouped<Brep, ComponentIndex>(piece,
-                    faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict())));
+        => Products.OnGeometry([brep], Products.Many(() => (Brep.SplitDisjointPieces(brep, out List<int[]>? origins), Conversions.Rows(origins)), required: false))
+            .Map(static split => split.Values.Zip(split.Out, static (piece, faces) =>
+                new Grouped<Brep, ComponentIndex>(piece, toSeq(faces).Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict());
 
     public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut)
         => cut.Switch(
@@ -97,6 +74,6 @@ public static class SolidTopology {
                     open.Curve, at.Direction, open.TrimDirection, Conversions.Unset(open.Depth.Map(static depth => depth.Depth)), Conversions.Unset(open.Depth.Map(static depth => depth.TrimDepth)),
                     open.BothSides, open.Depth.Exists(static depth => depth.TrimBothSides), at.Tolerance, at.SplitKinkyFaces, out Brep[] kept, out Brep[] cutAway),
                 (Kept: kept, CutAway: cutAway))))
-           from parts in Products.Each(Seq(Products.Many(() => cut.Kept, required: false), Products.Many(() => cut.CutAway, required: false)))
+           from parts in Products.Transfer(Seq(Products.Many(() => cut.Kept, required: false), Products.Many(() => cut.CutAway, required: false)))
            select (Kept: parts[0], CutAway: parts[1]);
 }

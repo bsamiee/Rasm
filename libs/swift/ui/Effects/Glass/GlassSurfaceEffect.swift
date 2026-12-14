@@ -6,15 +6,38 @@ internal import Interface
 public import Rendering
 public import SwiftUI
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum GlassFunction: String, EffectFunction {
+    case clear = "clear_glass"
+    case lens = "liquid_lens"
+    case bevel = "glass_bevel"
+    case relief = "glass_relief"
+    case fluted = "fluted_glass"
+
+    var usage: Shader.UsageType { .layerEffect }
+    var kernelReadsImage: Bool { self == .clear }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
+public enum GlassEffect: DrawnEffect {
     public enum Material: UInt32, CaseIterable, Sendable {
         case bk7
         case crown
         case flint
         case diamond
         case water
+
+        fileprivate var code: GlassMaterial {
+            switch self {
+            case .bk7: .bk7
+            case .crown: .crown
+            case .flint: .flint
+            case .diamond: .diamond
+            case .water: .water
+            }
+        }
     }
 
     case clearGlass(
@@ -51,125 +74,73 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    // --- [DRAWING]
+
+    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        let scale = Float(budget.sampleScale)
         switch self {
-        case .clearGlass(_, _, _, _, _, _, _, _, _, _, _, _, _, let material):
-            let uniforms = makeClearGlassUniforms(size: size, context: context, budget: budget)
-            let frostReach = uniforms.frost > 0 ? 0.5 + 0.75 * uniforms.frost : 0
-            let pad = CGFloat(abs(uniforms.bend) * Float(max(size.width, size.height)) * 0.5 + abs(uniforms.dispersion) + frostReach)
-            return .layer(EffectShaderID.clearGlassSurface.shader(uniforms, material: material), maxSampleOffset: CGSize(width: pad, height: pad))
-        case .liquidLens(_, _, _, _, _, _, _, _, _, _, _, _, let material):
-            let uniforms = makeLiquidLensUniforms(size: size, context: context, budget: budget)
-            let reach = CGFloat(uniforms.thickness)
-            let sampleOffset = CGSize(width: min(reach, max(0, size.width)), height: min(reach, max(0, size.height)))
-            return .layer(EffectShaderID.liquidLensSurface.shader(uniforms, material: material), maxSampleOffset: sampleOffset)
-        case .enclosureBevel(let cornerRadius, let bevelWidth, let keyStrength, let fillStrength, let tint, let tintOpacity, let highlightColor):
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), secondary: context.resolveColor(highlightColor, fallback: \.primaryInk),
-                params0: SIMD4(Float(max(0, cornerRadius)), Float(max(1, bevelWidth)), Float(max(0, keyStrength)), Float(max(0, fillStrength))))
-            return .layer(EffectShaderID.glassEnclosureBevel.shader(uniforms), maxSampleOffset: CGSize(width: 2, height: 2))
-        case .reliefSurface(let depth, let smoothness, let lightAngle, let highlightColor, let highlightOpacity):
-            let clampedDepth = Float(min(max(depth, 0), 12)) * Float(budget.sampleScale)
-            let clampedSmooth = Float(min(max(smoothness, 0.5), 4.0))
-            let uniforms = EffectUniforms.make(
-                primary: context.resolveColor(highlightColor, fallback: \.primaryInk, opacity: min(max(highlightOpacity, 0), 1)),
-                params0: SIMD4(clampedDepth, clampedSmooth, Float(lightAngle.radians), 0))
-            let pad = CGFloat(clampedDepth + clampedSmooth)
-            return .layer(EffectShaderID.glassReliefSurface.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
+        case .clearGlass(
+            let radii, let continuous, let tint, let tintOpacity, let rimColor, let rimOpacity, let feather, let bend, let dispersion, let frost, let rimWidth, let index, let specular, let material):
+            let record = ClearGlassRecord(
+                radii: radii ?? SIMD4(repeating: context.theme.cornerRadius), material: material.code, continuous: continuous ? 1 : 0, feather: Float(max(0.5, feather)), bend: Float(bend) * scale,
+                dispersion: Float(dispersion) * scale, frost: context.reduceTransparency ? 0 : Float(max(0, frost)) * scale, rim: Float(max(0, rimWidth)), index: Self.indexOverride(index),
+                specular: Float(max(0, specular)))
+            let frostReach = record.frost > 0 ? 0.5 + 0.75 * record.frost : 0
+            let pad = CGFloat(abs(record.bend) * Float(max(size.width, size.height)) * 0.5 + abs(record.dispersion) + frostReach)
+            return EffectDraw(GlassFunction.clear, record, colors: Self.colors(tint: tint, tintOpacity, rim: rimColor, rimOpacity, in: context), reach: CGSize(width: pad, height: pad))
+        case .liquidLens(
+            let cornerRadius, let thickness, let index, let dispersion, let fresnel, let bandAngle, let bandWidth, let tint, let tintOpacity, let rimColor, let rimOpacity, let continuous, let material
+        ):
+            let interaction = context.interaction
+            let center = interaction.isActive ? SIMD2(Float(interaction.normalizedLocation.x), Float(interaction.normalizedLocation.y)) : SIMD2(repeating: 0.5)
+            let record = LiquidLensRecord(
+                center: center, band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))), material: material.code, continuous: continuous ? 1 : 0,
+                radius: max(0, cornerRadius.map(Float.init) ?? context.theme.cornerRadius), thickness: thickness.isFinite ? Float(max(0, thickness)) * scale : 0, index: Self.indexOverride(index),
+                dispersion: Float(max(0, dispersion)) * scale, fresnel: Float(max(0, fresnel)))
+            let reach = CGFloat(record.thickness)
+            return EffectDraw(
+                GlassFunction.lens, record, colors: Self.colors(tint: tint, tintOpacity, rim: rimColor, rimOpacity, in: context),
+                reach: CGSize(width: min(reach, max(0, size.width)), height: min(reach, max(0, size.height))))
+        case .enclosureBevel(let cornerRadius, let bevelWidth, let keyStrength, let fillStrength, let tint, let tintOpacity, let highlight):
+            let record = GlassBevelRecord(
+                strength: SIMD2(Float(min(max(0, keyStrength), 2)), Float(min(max(0, fillStrength), 2)) * 0.45), radius: Float(max(0, cornerRadius)), width: Float(max(1.5, bevelWidth)))
+            let colors = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(highlight, fallback: \.primaryInk)]
+            return EffectDraw(GlassFunction.bevel, record, colors: colors, reach: CGSize(width: 2, height: 2))
+        case .reliefSurface(let depth, let smoothness, let lightAngle, let highlight, let opacity):
+            let record = GlassReliefRecord(depth: Float(min(max(depth, 0), 12)) * scale, smoothness: Float(min(max(smoothness, 0.5), 4)), bearing: Float(lightAngle.radians))
+            let pad = CGFloat(record.depth + record.smoothness)
+            return EffectDraw(GlassFunction.relief, record, colors: [context.resolveColor(highlight, fallback: \.primaryInk, opacity: min(max(opacity, 0), 1))], reach: CGSize(width: pad, height: pad))
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        try destination.validateField(inputs: [source], device: graph.commandQueue.device)
-        switch (source.storageMode, destination.storageMode) {
-        case (.memoryless, _), (_, .memoryless): throw .init(.unmet(.storageMode(.memoryless)))
-        default: ()
-        }
-        try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
-        let size = CGSize(width: destination.width, height: destination.height)
-        switch self {
-        case .clearGlass(_, _, _, _, _, _, _, _, _, _, _, _, _, let material):
-            let uniforms = makeClearGlassUniforms(size: size, context: context, budget: budget, colorSpace: context.destination)
-            let backdrop = try frostBackdrop(source: source, radius: uniforms.frost, into: &graph)
-            let constants: FunctionConstants = [0: .uint32(material.rawValue), 1: .bool(uniforms.dispersion != 0), 2: .bool(uniforms.frost > 0)]
-            let pass = EffectLibrary.pass("clear_glass_effect", textures: [destination, backdrop], buffers: [.value(uniforms)], constants: constants)
-            try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearGlassSurface")
-        case .liquidLens(_, _, _, _, _, _, _, _, _, _, _, _, let material):
-            let uniforms = makeLiquidLensUniforms(size: size, context: context, budget: budget, colorSpace: context.destination, samplesPerPoint: Float(1 / context.pixelLength))
-            let constants: FunctionConstants = [0: .uint32(material.rawValue), 1: .bool(uniforms.dispersion != 0)]
-            let pass = EffectLibrary.pass("liquid_lens_effect", textures: [destination, source], buffers: [.value(uniforms)], constants: constants)
-            try EffectLibrary.encode([pass], into: &graph, label: "Effects.PhysicalLiquidLens")
-        case .enclosureBevel, .reliefSurface: throw .init(.unmet(.effectCase))
-        }
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let backdrop: (any MTLTexture)? =
+            switch self {
+            case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _):
+                try frosted(source, radius: context.reduceTransparency ? 0 : max(0, frost) * budget.sampleScale / context.pixelLength, session: session, into: &graph)
+            case .liquidLens, .enclosureBevel, .reliefSurface: nil
+            }
+        try encode(source: source, image: backdrop, destination: destination, context: context, budget: budget, into: &graph)
     }
 
-    private func frostBackdrop(source: any MTLTexture, radius: Float, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let availableLevels = Int.bitWidth - max(source.width, source.height).leadingZeroBitCount
-        let levelCount = 1 + Int(min(Float(availableLevels - 1), ceil(log2(max(radius, 1)))))
-        switch levelCount {
+    private func frosted(_ source: any MTLTexture, radius: CGFloat, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let available = Int.bitWidth - max(source.width, source.height).leadingZeroBitCount
+        let count = 1 + Int(min(CGFloat(available - 1), ceil(log2(max(radius, 1)))))
+        switch count {
         case ...1: return source
         default:
-            let (pyramid, views) = try ComputeEffectSession(device: source.device).pyramid(
-                of: Self.self, width: source.width, height: source.height, pixelFormat: source.pixelFormat, levels: levelCount, in: &graph)
-            let uniforms = BlurUniforms(direction: .zero, radius: 1, sigma: 0, tapCount: 0, flags: .noKaris)
-            let copy = Pass.copy(from: source, to: views[0])
-            let reductions = views.adjacentPairs().map { input, output in EffectLibrary.pass("blur_kawase_downsample", textures: [output, input], buffers: [.value(uniforms)]) }
-            try EffectLibrary.encode([copy] + reductions, into: &graph, label: "Effects.GlassFrost")
+            let (pyramid, views) = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: source.pixelFormat, levels: count, in: &graph)
+            let stage = BlurStageRecord(radius: 1, karis: 0)
+            let reductions = views.adjacentPairs().map { input, output in EffectLibrary.pass("blur_kawase_downsample", textures: [output, input], buffers: [.value(stage)]) }
+            try EffectLibrary.encode([Pass.copy(from: source, to: views[0])] + reductions, into: &graph, label: "Effects.GlassFrost")
             return pyramid
         }
     }
 
-    internal func makeClearGlassUniforms(size: CGSize, context: EffectContext, budget: EffectBudget, colorSpace: PixelColorSpace = .extendedLinearDisplayP3) -> ClearGlassUniforms {
-        switch self {
-        case .clearGlass(
-            let cornerRadii, let continuousCorners, let tint, let tintOpacity, let rimColor, let rimOpacity, let feather, let bend, let dispersion, let frost, let rimWidth, let refractiveIndex,
-            let specularStrength, _):
-            let scale = Float(budget.sampleScale)
-            let bounds = SIMD4<Float>(0, 0, Float(size.width), Float(size.height))
-            let effectiveRadii = cornerRadii ?? SIMD4<Float>(repeating: context.theme.cornerRadius)
-            let tintRGBA = context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1))
-            let rimRGBA = context.resolveColor(rimColor, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))
-            let frostAmount: Float = context.reduceTransparency ? 0 : Float(max(0, frost)) * scale
-            let glassFlags: ClearGlassFlags = continuousCorners ? .continuous : []
-            return ClearGlassUniforms(
-                bounds: bounds, cornerRadii: effectiveRadii, tintColor: EffectContext.convertLinearDisplayP3(tintRGBA, to: colorSpace),
-                rimColor: EffectContext.convertLinearDisplayP3(rimRGBA, to: colorSpace), feather: Float(max(0.5, feather)), bend: Float(bend) * scale, dispersion: Float(dispersion) * scale,
-                frost: frostAmount, rimWidth: Float(max(0, rimWidth)), refractiveIndex: Self.indexOverride(refractiveIndex), flags: glassFlags, specularStrength: Float(max(0, specularStrength)))
-        default: return ClearGlassUniforms()
-        }
-    }
-
-    internal func makeLiquidLensUniforms(
-        size: CGSize, context: EffectContext, budget: EffectBudget, colorSpace: PixelColorSpace = .extendedLinearDisplayP3, samplesPerPoint: Float = 1
-    ) -> LiquidLensUniforms {
-        switch self {
-        case .liquidLens(
-            let cornerRadius, let thickness, let refractiveIndex, let dispersion, let fresnelStrength, let bandAngle, let bandWidth, let tint, let tintOpacity, let rimColor, let rimOpacity,
-            let continuousCorners, _):
-            let halfW = Float(size.width) * 0.5
-            let halfH = Float(size.height) * 0.5
-            let interaction = context.interaction
-            let centerX = interaction.isActive ? Float(interaction.normalizedLocation.x) * Float(size.width) : halfW
-            let centerY = interaction.isActive ? Float(interaction.normalizedLocation.y) * Float(size.height) : halfH
-            let scale = Float(budget.sampleScale)
-            let tintRGBA = context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1))
-            let rimRGBA = context.resolveColor(rimColor, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))
-            let boundsVec = SIMD4<Float>(0, 0, Float(size.width), Float(size.height))
-            let centerVec = SIMD2<Float>(centerX, centerY)
-            let extentVec = SIMD2<Float>(halfW, halfH)
-            let radiusValue = max(0, cornerRadius.map(Float.init) ?? context.theme.cornerRadius) * samplesPerPoint
-            let sampleThickness = Float(thickness) * samplesPerPoint * scale
-            let thicknessValue = sampleThickness.isFinite ? max(0, sampleThickness) : 0
-            let dispersionValue = Float(max(0, dispersion)) * scale
-            let fresnelValue = Float(max(0, fresnelStrength))
-            let bandAngleValue = Float(bandAngle.radians)
-            let bandWidthValue = Float(max(0.02, bandWidth))
-            return LiquidLensUniforms(
-                bounds: boundsVec, tintColor: EffectContext.convertLinearDisplayP3(tintRGBA, to: colorSpace), rimColor: EffectContext.convertLinearDisplayP3(rimRGBA, to: colorSpace),
-                center: centerVec, extent: extentVec, cornerRadius: radiusValue, thickness: thicknessValue, refractiveIndex: Self.indexOverride(refractiveIndex), dispersion: dispersionValue,
-                fresnelStrength: fresnelValue, bandAngle: bandAngleValue, bandWidth: bandWidthValue, flags: continuousCorners ? .continuous : [])
-        default: return LiquidLensUniforms()
-        }
+    private static func colors(tint: Color?, _ tintOpacity: CGFloat, rim: Color?, _ rimOpacity: CGFloat, in context: EffectContext) -> [SIMD4<Float>] {
+        [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))]
     }
 
     private static func indexOverride(_ value: CGFloat?) -> Float { value.map(Float.init).flatMap { $0.isFinite ? max(1, $0) : nil } ?? 0 }

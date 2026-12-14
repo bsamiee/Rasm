@@ -89,7 +89,7 @@ public abstract partial record SubDEdit {
     public Step<SubD> Apply => Step.Derived<SubD>(staged => RunStaged(staged).Map(_ => staged));
 
     [SupportedOSPlatform("macos")]
-    public IO<(SubD Geometry, Seq<ComponentIndex> Added)> Run(SubD source) => Edits.Apply(source, RunStaged);
+    public IO<(SubD Geometry, Seq<ComponentIndex> Added)> Run(SubD source) => Edits.Apply(Stage.Geometry<SubD>(), source, RunStaged);
 
     [SupportedOSPlatform("macos")]
     internal unsafe IO<Seq<ComponentIndex>> RunStaged(SubD staged)
@@ -250,6 +250,6 @@ public static class SubDs {
     private static IO<SubDChain> Read(SubD subd, SubDEdge start, Action<SubDEdgeChain> extend)
         => use(() => new SubDEdgeChain(subd, start)).Bind(chain =>
             from extended in IO.lift(() => extend(chain))
-            from curves in Products.Each(Seq(Products.Maybe(chain.ToNurbsCurve), Products.Maybe(chain.ToLoftCurve)))
+            from curves in Products.Transfer(Seq(Products.Maybe(chain.ToNurbsCurve), Products.Maybe(chain.ToLoftCurve)))
             select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curves[0], curves[1])).Bracket();
 }

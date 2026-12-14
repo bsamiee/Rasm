@@ -312,7 +312,7 @@ struct RadialMenuOverlayView: View {
         let spatial = motionPolicy.permitsSpatialMotion
         let spring = theme.motion.spring(for: .snappy)
         ZStack {
-            HUDMetalCanvas(accent: accent) { viewport, context, budget in
+            HUDMetalCanvas(cadence: spatial ? .display : .demand, accent: accent) { viewport, context, budget in
                 let elapsed = context.frameTiming.map { max(0, $0.presentationTimestamp - appeared) } ?? context.time
                 let entry: Float? = (spatial && !budget.isPaused ? spring : nil).map { spring in
                     let progress: Double = spring.value(target: 1, time: elapsed)

@@ -62,11 +62,12 @@ public struct OceanSurface: Equatable, Sendable {
 
     public func prepare(into graph: inout PassGraph) throws(RenderingError) -> Spectrum {
         let texture = try texture(layers: 3, on: graph.commandQueue.device, label: "Ocean spectrum")
-        let parameters = VisualShaderParameters([
+        let parameters = Pass.Argument.array([
             SIMD4(sea.sizes, 0.5 * Float(sea.resolution)), SIMD4(sea.wind.x, sea.wind.y, max(sea.fetch, 1), max(sea.depth, 0.01)),
             SIMD4(Float(UInt16(truncatingIfNeeded: sea.seed)), Float(sea.seed >> 16), 0, 0)
         ])
-        try parameters.encode("seed_ocean_spectrum", output: texture, into: &graph, depth: 3)
+        let coefficients = Pass.Grid.threads(MTLSize(width: texture.width, height: texture.height, depth: texture.arrayLength))
+        try EffectLibrary.encode([EffectLibrary.pass("seed_ocean_spectrum", textures: [texture], buffers: [parameters], grid: coefficients)], into: &graph)
         return Spectrum(sea: sea, coefficients: texture)
     }
 
@@ -87,12 +88,15 @@ public struct OceanSurface: Equatable, Sendable {
     }
 
     public func encode(_ workspace: Workspace, to output: any MTLTexture, into graph: inout PassGraph, sky: ClearSky.Lookup? = nil, context: EffectContext = .idle) throws(RenderingError) {
-        let parameters = VisualShaderParameters([
+        try output.validateWrite(inputs: [sky?.scattering].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        try RenderingError.require(workspace.waveMaps.device === output.device, .sameDevice)
+        let parameters = Pass.Argument.array([
             SIMD4(sea.sizes, min(max(waterRoughness, 0.015), 1)), SIMD4(observer.x, observer.y, max(observer.z, 0.01), min(max(foam, 0), 1)), SIMD4(sun, max(sunlight, 0)), camera.parameters,
             context.resolveRGBA(waterColor), context.resolveRGBA(foamColor)
         ])
         let function = sky == nil ? "render_ocean" : "render_ocean_with_sky"
-        try parameters.encode(function, output: output, into: &graph, inputs: [workspace.waveMaps] + [sky?.scattering].compactMap(\.self))
+        let pass = EffectLibrary.pass(function, textures: [output, workspace.waveMaps] + [sky?.scattering].compactMap(\.self), buffers: [parameters])
+        try EffectLibrary.encode([pass], into: &graph)
     }
 
     private func texture(layers: Int, on device: any MTLDevice, label: String) throws(RenderingError) -> any MTLTexture {

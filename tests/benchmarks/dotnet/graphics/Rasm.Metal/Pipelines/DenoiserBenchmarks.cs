@@ -42,9 +42,9 @@ public class DenoiserBenchmarks : FramePassBenchmarks {
         };
 
     private static double Variance(Vector4[] pixels, int width, int height)
-        => (from y in Enumerable.Range((height / 2) - (Window / 2), Window)
-            from x in Enumerable.Range((width / 4) - (Window / 2), Window)
-            select (double)pixels[(y * width) + x].X).Aggregate((Sum: 0d, Squares: 0d), static (totals, value) => (totals.Sum + value, totals.Squares + (value * value))) switch {
-                var (sum, squares) => (squares / (Window * Window)) - (sum / (Window * Window) * (sum / (Window * Window))),
+        => (from y in Enumerable.Range(height / 2 - Window / 2, Window)
+            from x in Enumerable.Range(width / 4 - Window / 2, Window)
+            select (double)pixels[y * width + x].X).Aggregate((Sum: 0d, Squares: 0d), static (totals, value) => (totals.Sum + value, totals.Squares + value * value)) switch {
+                var (sum, squares) => squares / (Window * Window) - sum / (Window * Window) * (sum / (Window * Window)),
             };
 }

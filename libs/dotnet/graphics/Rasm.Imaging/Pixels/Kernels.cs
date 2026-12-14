@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
@@ -24,24 +25,34 @@ internal static class Kernels {
     }
 
     public static IO<Unit> Banded<TItem, TResource>(TItem[] items, IO<TResource> opened, Func<TResource, TItem, Fin<Unit>> step)
-        => IO.liftAsync(environment => Task.WhenAll(items.Chunk(1 + (items.Length / Environment.ProcessorCount)).Select(band => Task.Run(() =>
-                opened.Bind(held => IO.lift(Fin<Unit> (running) => band
-                    .Select(item => running.Token.IsCancellationRequested ? Errors.Cancelled : step(held, item))
-                    .FirstOrDefault(static outcome => outcome.IsFail, unit))).Bracket().RunSafe(environment), environment.Token))))
-            .Bind(static outcomes => IO.lift(outcomes.FirstOrDefault(static outcome => outcome.IsFail, unit)));
+        => from shared in IO.lift(() => Partitioner.Create(items, loadBalance: true).GetDynamicPartitions())
+           let worker = opened.Bind(held => IO.lift(Fin<Unit> (EnvIO running) => shared
+                   .Select(Fin<Unit> (TItem item) => running.Token.IsCancellationRequested ? Errors.Cancelled : step(held, item))
+                   .FirstOrDefault(static outcome => outcome.IsFail, unit))).Bracket()
+           from outcomes in IO.liftAsync(environment =>
+               Task.WhenAll(Enumerable.Range(0, int.Min(items.Length, Environment.ProcessorCount)).Select(_ => Task.Run(Fin<Unit> () => worker.RunSafe(environment), environment.Token))))
+           from passed in IO.lift(outcomes.FirstOrDefault(static outcome => outcome.IsFail, unit))
+           select passed;
 
     public static IO<Unit> Ordered(int count, Action<int, ArrayPoolBufferWriter<byte>> produce, Func<int, ArrayPoolBufferWriter<byte>, CancellationToken, ValueTask<Fin<Unit>>> commit)
-        => (from opened in toSeq(Range(0, int.Clamp(count, 1, 2 * Environment.ProcessorCount))).TraverseM(static _ => use(static () => new ArrayPoolBufferWriter<byte>())).As()
-            let writers = opened.ToArray()
-            from outcome in IO.liftVAsync(environment => Enumerable.Range(0, count).Chunk(writers.Length).ToAsyncEnumerable()
+        => Ordered(
+            count,
+            use(static () => new ArrayPoolBufferWriter<byte>()),
+            (index, writer) => {
+                writer.Clear();
+                produce(index, writer);
+            },
+            commit);
+
+    public static IO<Unit> Ordered<TLane>(int count, IO<TLane> opened, Action<int, TLane> produce, Func<int, TLane, CancellationToken, ValueTask<Fin<Unit>>> commit)
+        => (from held in toSeq(Range(0, int.Clamp(count, 1, 2 * Environment.ProcessorCount))).TraverseM(_ => opened).As()
+            let lanes = held.ToArray()
+            from outcome in IO.liftVAsync(environment => Enumerable.Range(0, count).Chunk(lanes.Length).ToAsyncEnumerable()
                 .SelectMany(wave => {
-                    _ = Parallel.For(0, wave.Length, slot => {
-                        writers[slot].Clear();
-                        produce(wave[slot], writers[slot]);
-                    });
+                    _ = Parallel.For(0, wave.Length, slot => produce(wave[slot], lanes[slot]));
                     return wave;
                 })
-                .Select((index, token) => commit(index, writers[index % writers.Length], token))
+                .Select((index, token) => commit(index, lanes[index % lanes.Length], token))
                 .FirstOrDefaultAsync(static outcome => outcome.IsFail, unit, environment.Token))
             from committed in IO.lift(outcome)
             select committed).Bracket();
@@ -54,23 +65,13 @@ internal static class Kernels {
 
 // --- [ALPHA] ---------------------------------------------------------------------------
 
-internal readonly struct Straight : IKernel<Vector4, Vector4> {
-    public Vector4 Invoke(Vector4 source) => source;
+internal readonly struct Associating : IKernel<Vector4, Vector4> {
+    public Vector4 Invoke(Vector4 source) => source * new Vector4(new Vector3(source.W), 1f);
 }
 
-internal readonly struct Associated : IKernel<Vector4, Vector4> {
-    public Vector4 Invoke(Vector4 source) => source * Weight(source);
-
-    internal static Vector4 Weight(Vector4 pixel) {
-        Vector4 alpha = new(new Vector3(pixel.W), 1f);
-        return Vector4.ConditionalSelect(Vector4.GreaterThan(alpha, Vector4.Zero) & Vector4.LessThan(alpha, Vector4.One), alpha, Vector4.One);
+internal readonly struct Unassociating : IKernel<Vector4, Vector4> {
+    public Vector4 Invoke(Vector4 source) {
+        Vector4 alpha = new(new Vector3(source.W), 1f);
+        return source / Vector4.ConditionalSelect(Vector4.Equals(alpha, Vector4.Zero), Vector4.One, alpha);
     }
-}
-
-internal readonly struct Unassociated : IKernel<Vector4, Vector4> {
-    public Vector4 Invoke(Vector4 source) => source / Associated.Weight(source);
-}
-
-internal readonly struct Opaque : IKernel<Vector4, Vector3> {
-    public Vector3 Invoke(Vector4 source) => default(Associated).Invoke(source).AsVector3();
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <boost/scope/unique_resource.hpp>
+
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
@@ -82,7 +84,7 @@ struct Held_row {
 
 struct Focus {
     Part part;
-    CRhinoUserInterfaceObject::FocusReason reason;
+    boost::scope::unique_resource<id, input::Remove_monitor> shortcuts;
 };
 
 struct Hover {
@@ -105,7 +107,6 @@ struct Dragging {
 };
 
 struct Committing {
-    rasm_rhino_handle list;
     input::Hold held;
 };
 
@@ -132,13 +133,13 @@ struct Pressing {
 struct Running {};
 
 struct Solving {
+    input::Hold held;
     std::unique_ptr<input::Resolver> solver;
-    Committing edit;
     bool moved{};
 };
 
 struct Stepping {
-    Committing edit;
+    input::Hold held;
     CRhinoMouseEventArgs mouse;
     double steps{};
 };
@@ -254,20 +255,22 @@ auto announce(const ON_wString& text) -> void;
 
 // --- [GESTURES]
 
+auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoViewport&>;
+
 auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoMouseEventArgs>;
 
-auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, scene::Clock::time_point now) -> void;
+auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, scene::Clock::time_point now)
     -> std::expected<void, Refusal>;
 
-auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, scene::Clock::time_point now) -> void;
+auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto stage_of(const Gesture& gesture) noexcept -> Stage;
 
-auto revert(const Overlay& overlay, Gesture gesture, scene::Clock::time_point now) -> void;
+auto abandon(const Overlay& overlay, Gesture& gesture, scene::Clock::time_point now) -> void;
 
-auto vacate(Overlay& overlay, scene::Clock::time_point now) -> bool;
+auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto enter_value(const std::shared_ptr<Overlay>& overlay, CRhinoDoc& document, Part part, scene::Clock::time_point now, std::optional<wchar_t> initial = std::nullopt) -> bool;
 

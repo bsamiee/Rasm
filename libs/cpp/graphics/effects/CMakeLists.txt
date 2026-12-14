@@ -10,7 +10,9 @@ target_compile_options(rasm-effects-layouts INTERFACE "$<$<COMPILE_LANGUAGE:Swif
 target_sources(
     rasm-effects-layouts
     INTERFACE
-        FILE_SET HEADERS BASE_DIRS ../.. FILES blur_surface.h effects.h interface_effects.h luma.h ripple.h theme.h transitions.h
+        FILE_SET HEADERS
+            BASE_DIRS ../..
+            FILES background.h blur.h color.h coverage.h effects.h finishing.h glass.h interface.h light.h luma.h material.h media.h procedural.h theme.h transitions.h warp.h
         FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES pair.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )

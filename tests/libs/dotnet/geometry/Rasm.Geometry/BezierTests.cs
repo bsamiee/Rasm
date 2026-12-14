@@ -35,7 +35,7 @@ public sealed class BezierTests {
         HermiteSpline open = HermiteSpline.Tcb(points, 0d, 0d, 0d, closed: false).ThrowIfFail();
         Assert.Equal(3, open.Spans.Count);
 
-        TransformsTests.Close(points[1] + ((points[2] - points[0]) / 6d), open.Spans[1].StartControl, 1e-12, "Catmull-Rom interior tangent");
+        TransformsTests.Close(points[1] + (points[2] - points[0]) / 6d, open.Spans[1].StartControl, 1e-12, "Catmull-Rom interior tangent");
         TransformsTests.Close(open.Spans[0].End, open.Spans[1].Start, 1e-12, "C0 continuity");
         TransformsTests.Close(open.Spans[0].End - open.Spans[0].EndControl, open.Spans[1].StartControl - open.Spans[1].Start, 1e-12, "C1 continuity");
     }
@@ -98,7 +98,7 @@ public sealed class BezierTests {
             Vector3D<double> point = EvaluateRationalQuadratic(arc, t);
             double xRatio = point.X / A;
             double yRatio = point.Y / B;
-            double implicitResidual = (xRatio * xRatio) - (yRatio * yRatio) - 1d;
+            double implicitResidual = xRatio * xRatio - yRatio * yRatio - 1d;
             Assert.True(double.Abs(implicitResidual) <= 1e-11, string.Create(CultureInfo.InvariantCulture, $"t={t}: residual {implicitResidual} at ({point.X}, {point.Y})"));
             Assert.True(point.X > 0d, string.Create(CultureInfo.InvariantCulture, $"t={t}: expected right branch X > 0, got {point.X}"));
         });
@@ -157,8 +157,8 @@ public sealed class BezierTests {
         Assert.All(from iu in Enumerable.Range(0, 5)
                    from iv in Enumerable.Range(0, 5)
                    select (Su: iu / 4d, Sv: iv / 4d), sample => {
-                       double u = uSpan.Start + (sample.Su * uSpan.Length);
-                       double v = vSpan.Start + (sample.Sv * vSpan.Length);
+                       double u = uSpan.Start + sample.Su * uSpan.Length;
+                       double v = vSpan.Start + sample.Sv * vSpan.Length;
                        Assert.Equal(EvalPower(px, u, v), EvalBernstein(net.X, sample.Su, sample.Sv), 1e-11);
                        Assert.Equal(EvalPower(py, u, v), EvalBernstein(net.Y, sample.Su, sample.Sv), 1e-11);
                        Assert.Equal(EvalPower(pz, u, v), EvalBernstein(net.Z, sample.Su, sample.Sv), 1e-11);
@@ -223,7 +223,7 @@ public sealed class BezierTests {
         double b0 = oneMinus * oneMinus;
         double b1 = 2d * oneMinus * t * arc.Weight;
         double b2 = t * t;
-        return ((arc.Start * b0) + (arc.Apex * b1) + (arc.End * b2)) / (b0 + b1 + b2);
+        return (arc.Start * b0 + arc.Apex * b1 + arc.End * b2) / (b0 + b1 + b2);
     }
 
     internal static double EvalPower(Matrix<double> coefficients, double u, double v)

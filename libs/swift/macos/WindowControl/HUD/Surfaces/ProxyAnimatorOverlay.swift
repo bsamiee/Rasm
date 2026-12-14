@@ -190,7 +190,7 @@ private struct ProxyAnimatorOverlayView: View {
 
     var body: some View {
         let motion: WindowProxyFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
-        HUDMetalCanvas(renderActivity: items.isEmpty ? .paused : .active, onPresentation: onPresentation) { _, context, _ in
+        HUDMetalCanvas(onPresentation: onPresentation) { _, context, _ in
             items.map { item, sample in
                 var pass = style
                 (pass.mode, pass.instances) = (item.mode, [item.instance(in: canvas)])

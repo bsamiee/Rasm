@@ -46,18 +46,18 @@ public abstract partial record ProceduralField {
             double cell = (float)Cells.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
             return toSeq(Enumerable.Range(0, strata)).Map(stratum => strata is 1
                 ? Stratum(cell, middle - spread, 2d * spread, extent)
-                : Stratum(cell, middle - spread + ((stratum + 0.5d) * 2d * spread / strata), 0d, extent));
+                : Stratum(cell, middle - spread + (stratum + 0.5d) * 2d * spread / strata, 0d, extent));
         }
 
         private (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span, PixelExtent extent) {
             double side = extent.ShortSide;
             (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
-            double support = (Aperture.Reach * (1d + (Cells.Softness / (2d * Aperture.Circumradius))) * ((Cells.Reach * nearest) + (Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal)))))
-                + (Turbulence * double.Max(nearest, farthest));
+            double support = Aperture.Reach * (1d + Cells.Softness / (2d * Aperture.Circumradius)) * (Cells.Reach * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal)))
+                + Turbulence * double.Max(nearest, farthest);
             ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
-            double left = double.Floor(((-extent.Width / 2d / side) - support - across.Offset - across.High) / cell) - 1d;
-            double right = double.Floor(((extent.Width / 2d / side) + support - across.Offset - across.Low) / cell);
-            double lines = double.Ceiling(((Band / side) + down.High - down.Low + (2d * support)) / cell) + 2d;
+            double left = double.Floor((-extent.Width / 2d / side - support - across.Offset - across.High) / cell) - 1d;
+            double right = double.Floor((extent.Width / 2d / side + support - across.Offset - across.Low) / cell);
+            double lines = double.Ceiling((Band / side + down.High - down.Low + 2d * support) / cell) + 2d;
             return (
                 new Vector4((float)cell, (float)left, (float)(right - left + 1d), (float)lines),
                 new Vector4((float)across.Shift, (float)down.Shift, (float)across.Offset, (float)down.Offset),
@@ -66,7 +66,7 @@ public abstract partial record ProceduralField {
             (double Shift, double Offset, double Low, double High) Travel(double rate)
                 => (rate * nearest * Time, rate * nearest * Shutter) switch {
                     var (travel, swept) => double.Floor(travel / cell) switch {
-                        var shift => (double.Ieee754Remainder(shift, Period), travel - (shift * cell), double.Min(0d, -swept), double.Max(0d, -swept)),
+                        var shift => (double.Ieee754Remainder(shift, Period), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept)),
                     },
                 };
         }

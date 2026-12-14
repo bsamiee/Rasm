@@ -71,7 +71,9 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
     internal static Seq<RuiPlatforms> Hosts { get; } = toSeq(RuiPlatforms.Items).Filter(static platform => platform != RuiPlatforms.Both).Strict();
 
     internal static Option<RuiPlatforms> Within(RuiPlatforms scope, RuiPlatforms own)
-        => Some(scope == RuiPlatforms.Both ? own : scope).Filter(met => own == RuiPlatforms.Both || own == met);
+        => scope == RuiPlatforms.Both ? own : Covers(own, scope) ? scope : None;
+
+    private static bool Covers(RuiPlatforms own, RuiPlatforms scope) => own == RuiPlatforms.Both || own == scope;
 
     // --- [COMMANDS]
 
@@ -85,8 +87,8 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
         => command.Switch(
             scope,
             run: static (_, run) => Some(run),
-            choice: static (on, choice) => choice.Members.Find(run => Within(on, run.Appearance.Platforms) == Some(on)),
-            menu: static (on, menu) => menu.Primary.Filter(run => Within(on, run.Appearance.Platforms) == Some(on)));
+            choice: static (on, choice) => choice.Members.Find(run => Covers(run.Appearance.Platforms, on)),
+            menu: static (on, menu) => menu.Primary.Filter(run => Covers(run.Appearance.Platforms, on)));
 
     // --- [IDENTIFIERS]
 
@@ -154,7 +156,7 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
         Seq<(RuiPlatforms Platform, Option<Command<Macro>.Run> Left, Option<Command<Macro>.Run> Right)> routed = (
             from platform in scope == RuiPlatforms.Both ? Hosts : Seq(scope)
             let left = Press(command, platform)
-            let right = left.Bind(static run => run.Alternate).Filter(run => Within(platform, run.Appearance.Platforms) == Some(platform))
+            let right = left.Bind(static run => run.Alternate).Filter(run => Covers(run.Appearance.Platforms, platform))
             select (Platform: platform, Left: left, Right: right)).Strict() switch {
                 [var first, var second] when first.Left == second.Left && first.Right == second.Right => [first with { Platform = scope }],
                 var separate => separate,

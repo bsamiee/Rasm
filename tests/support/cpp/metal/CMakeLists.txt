@@ -12,7 +12,7 @@ project(rasm-test-metal LANGUAGES CXX)
 add_library(rasm-test-metal-buffer INTERFACE)
 target_include_directories(rasm-test-metal-buffer INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR NOT TARGET rasm-imaging-shaders)
+if(NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode" OR NOT TARGET rasm-imaging-shaders)
     return()
 endif()
 
@@ -52,4 +52,4 @@ target_sources(rasm-test-metal-tests PRIVATE FILE_SET generated_artifacts TYPE S
 target_compile_definitions(rasm-test-metal-tests PRIVATE "RASM_TEST_METALLIB=\"${probe_library}\"")
 target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal rasm-test-catch2-main)
 add_dependencies(rasm-test-metal-tests rasm-test-metal-metallib)
-rasm_test(rasm-test-metal-tests TIMEOUT 60 LOCK rasm_gpu)
+rasm_test(rasm-test-metal-tests GPU TIMEOUT 60)

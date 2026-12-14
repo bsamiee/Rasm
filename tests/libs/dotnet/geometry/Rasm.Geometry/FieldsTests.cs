@@ -94,11 +94,11 @@ public sealed class FieldsTests {
 
     [Fact]
     public void LevelFieldIsExactOnLinearFieldsAndFiniteAtZeroGradientCriticalPoints() {
-        ScalarField.Level plane = new(static p => (3d * p.X) + (4d * p.Y) - 10d);
+        ScalarField.Level plane = new(static p => 3d * p.X + 4d * p.Y - 10d);
         Assert.Equal(0d, plane.Distance(new(2d, 1d, 99d)), 1e-12);
         Assert.Equal(1d, plane.Distance(new(5d, 0d, 0d)), 1e-12);
 
-        ScalarField.Level sphere = new(static p => (p.X * p.X) + (p.Y * p.Y) + (p.Z * p.Z) - 4d);
+        ScalarField.Level sphere = new(static p => p.X * p.X + p.Y * p.Y + p.Z * p.Z - 4d);
         Assert.Equal(0d, sphere.Distance(new(2d, 0d, 0d)), 1e-12);
         double atOrigin = sphere.Distance(new(0d, 0d, 0d));
         Assert.True(double.IsFinite(atOrigin), string.Create(CultureInfo.InvariantCulture, $"expected finite distance at sphere origin critical point, got {atOrigin}"));

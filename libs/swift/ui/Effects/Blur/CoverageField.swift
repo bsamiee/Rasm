@@ -67,23 +67,6 @@ public struct CoverageField: Equatable, Sendable {
         self.source = source
         self.inverted = inverted
     }
-
-    internal var layout: (geometry: SIMD4<Float>, control: SIMD4<Float>, image: Image?) {
-        let (kind, geometry, detail, image): (Float, SIMD4<Float>, SIMD2<Float>, Image?) =
-            switch source {
-            case .constant(let opacity): (0, SIMD4(opacity, 0, 0, 0), .zero, nil)
-            case .linear(let start, let end): (1, SIMD4(Float(start.x), Float(start.y), Float(end.x), Float(end.y)), .zero, nil)
-            case .roundedRectangle(let center, let extent, let radius, let feather):
-                (2, SIMD4(Float(center.x), Float(center.y), Float(max(extent.width, 0)), Float(max(extent.height, 0))), SIMD2(Float(max(radius, 0)), Float(max(feather, 0))), nil)
-            case .image(let image, let fit): (3, .zero, SIMD2(Float(fit.rawValue), 0), image)
-            }
-        return (geometry, SIMD4(kind, inverted ? 1 : 0, detail.x, detail.y), image)
-    }
-
-    internal var binding: (arguments: [Shader.Argument], image: Shader.Argument?) {
-        let (shape, control, image) = layout
-        return ([.float4(shape.x, shape.y, shape.z, shape.w), .float4(control.x, control.y, control.z, control.w)], image.map(Shader.Argument.image))
-    }
 }
 
 extension MTLPixelFormat {

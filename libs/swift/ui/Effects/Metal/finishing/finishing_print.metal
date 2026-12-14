@@ -1,175 +1,172 @@
-#include "graphics/shading/filter.h"
-#include "graphics/shading/finishing.h"
-#include "graphics/shading/noise.h"
-#include "viewport/viewport.h"
+#include <metal_stdlib>
 
-using namespace finishing;
+#include "graphics/effects/finishing.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/filter.h"
+#include "graphics/shading/hash.h"
+#include "graphics/shading/noise.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr sampler artwork_pixel(coord::pixel, address::clamp_to_edge, filter::linear);
-constexpr sampler artwork_nearest(coord::pixel, address::clamp_to_edge);
-constexpr sampler artwork_uv(coord::normalized, address::repeat, filter::linear);
+constexpr metal::sampler artwork_pixel(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr metal::sampler artwork_nearest(metal::coord::pixel, metal::address::clamp_to_edge);
+constexpr metal::sampler artwork_uv(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Wash_halves {
-    float2x4 left;
-    float2x4 right;
+    metal::float2x4 left;
+    metal::float2x4 right;
 
     friend auto operator+(const Wash_halves x, const Wash_halves y) -> Wash_halves { return {x.left + y.left, x.right + y.right}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [STRUCTURE_TENSOR]
+static inline auto texel_center(const uint2 id) -> float2 { return float2(id) + 0.5F; }
 
-static inline auto ink_shade(const float4 input) -> float { return 1.0F - saturate(rec709_luma(unpremultiply(input).rgb)); }
+static inline auto ink_shade(const float4 input) -> float { return 1.0F - metal::saturate(straight_luma(input)); }
+
+static inline auto ink_tone(const float4 ink, const float4 paper, const float coverage, const float alpha) -> float4 { return metal::mix(paper, ink, metal::saturate(coverage)) * alpha; }
 
 static inline auto tensor_direction(const float3 tensor) -> float3 {
     const float2 principal(tensor.x - tensor.y, 2.0F * tensor.z);
-    const float strength = length(principal);
+    const float strength = metal::length(principal);
     const float2 orientation = strength > FLT_EPSILON ? principal / strength : float2(1.0F, 0.0F);
-    return float3(orientation, saturate(strength / max(tensor.x + tensor.y, FLT_EPSILON)));
+    return float3(orientation, metal::saturate(strength / metal::max(tensor.x + tensor.y, FLT_EPSILON)));
 }
 
-static inline auto ink_tone(const float4 colors, const float4 paper, const float coverage, const float alpha) -> float4 { return mix(paper, colors, saturate(coverage)) * alpha; }
-
-// --- [SPOT_PRINTING]
-
-static inline auto plate_density(const float3 color, const float3 paper) -> float3 { return -log(clamp(color / max(paper, 1e-5F), 1e-5F, 1.0F)); }
+static inline auto plate_density(const float3 color, const float3 paper) -> float3 { return -metal::fast::log(metal::clamp(color / metal::max(paper, 1e-5F), 1e-5F, 1.0F)); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [STRUCTURE_TENSOR]
 
-[[kernel]] void finishing_ink_tensor(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], texture2d<float, access::sample> source [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {
-    const auto luminance = [&](const float2 p) { return rec709_luma(unpremultiply(source.sample(artwork_pixel, p)).rgb); };
-    const float2 gradient = central_difference(luminance, viewport::sample_position(id), 1.0F);
+[[kernel]] void ink_tensor(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {
+    const float2 gradient = central_difference([&](const float2 p) { return straight_luma(source.sample(artwork_pixel, p)); }, texel_center(id), 1.0F);
     output.write(float4(gradient * gradient, gradient.x * gradient.y, 1.0F), id);
 }
 
-[[kernel]] void finishing_ink_tensor_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> tensor [[texture(1)]],
-    const constant float4& settings [[buffer(0)]],
+template <uint Column>
+[[kernel]] void ink_tensor_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> tensor [[texture(1)]],
+    constant float& sigma [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 direction = settings.y > 0.0F ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F);
-    const float2 at = viewport::sample_position(id);
+    constexpr float2 direction(1U - Column, Column);
+    const float2 at = texel_center(id);
     const auto pair = [&](const float near) {
         const float2 lanes = float2(near, near + 1.0F);
-        const float2 weights = gaussian_weight(lanes * lanes, settings.x);
+        const float2 weights = gaussian_weight(lanes * lanes, sigma);
         const float weight = weights.x + weights.y;
-        const float2 reach = direction * (near + weights.y / max(weight, FLT_MIN));
+        const float2 reach = direction * (near + weights.y / metal::max(weight, FLT_MIN));
         return (tensor.sample(artwork_pixel, at + reach) + tensor.sample(artwork_pixel, at - reach)) * weight;
     };
     const float4 result = tensor.read(id) + pair(1.0F) + pair(3.0F);
     output.write(float4(result.xyz / result.w, 1.0F), id);
 }
 
+template [[host_name("ink_tensor_rows")]] [[kernel]] decltype(ink_tensor_blur<0U>) ink_tensor_blur<0U>;
+template [[host_name("ink_tensor_columns")]] [[kernel]] decltype(ink_tensor_blur<1U>) ink_tensor_blur<1U>;
+
 // --- [INK_CONTOURS]
 
-[[kernel]] void finishing_ink_dog(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> source [[texture(1)]],
+[[kernel]] void ink_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
-    const constant float4& settings [[buffer(0)]],
+    constant shader_ink_contours& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float3 form = tensor_direction(tensor.read(id).xyz);
-    const float2 axis = float2(sqrt(saturate(0.5F + 0.5F * form.x)), copysign(sqrt(saturate(0.5F - 0.5F * form.x)), form.y));
-    const float2 p = viewport::sample_position(id);
-    const auto shade = [&](const auto i) {
-        const float offset = 0.5F * float(i) * settings.x;
-        const float2 weights = gaussian_weight(float2(offset * offset, offset * offset / 2.56F), settings.x * 0.7F);
-        const float luma = 1.0F - ink_shade(source.sample(artwork_pixel, p + offset * axis));
-        return float4(weights * luma, weights);
+    const float2 axis = float2(metal::sqrt(metal::saturate(0.5F + 0.5F * form.x)), metal::copysign(metal::sqrt(metal::saturate(0.5F - 0.5F * form.x)), form.y));
+    const float2 p = texel_center(id);
+    const auto shade = [&](const int step) {
+        const float offset = 0.5F * float(step) * record.width;
+        const float2 weights = gaussian_weight(float2(offset * offset, offset * offset / 2.56F), record.width * 0.7F);
+        return float4(weights * metal::saturate(straight_luma(source.sample(artwork_pixel, p + offset * axis))), weights);
     };
-    const auto sum = [&](const auto... i) { return (... + shade(i)); };
+    const auto sum = [&](const auto... step) { return (... + shade(step)); };
     const float4 mean = sum(-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5);
     output.write(float4(mean.y / mean.w - mean.x / mean.z, float2(-axis.y, axis.x), form.z), id);
 }
 
-[[kernel]] void finishing_ink_contours(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void ink_contours(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    texture2d<float, access::sample> dog [[texture(2)]],
-    const constant float4* const words [[buffer(0)]],
+    metal::texture2d<float> response [[texture(2)]],
+    constant shader_ink_contours& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 p = viewport::sample_position(id);
-    const float4 local = dog.sample(artwork_pixel, p);
-    const float4 settings = words[0];
-    const float reach = settings.x * settings.w * local.w;
-    const auto term = [&](const auto i) {
-        const float weight = gaussian_weight(float(i * i), 1.25F);
-        return float2(dog.sample(artwork_pixel, p + float(i) * reach * local.yz).x, 1.0F) * weight;
-    };
-    const auto sum = [&](const auto... i) { return (... + term(i)); };
-    const float2 response = sum(-3, -2, -1, 0, 1, 2, 3);
-    const float intensity = response.x / response.y;
-    const float coverage = smoothstep(settings.y, settings.y + settings.z, intensity);
-    output.write(ink_tone(words[1], words[2], coverage, source.read(id).a), id);
+    const float2 p = texel_center(id);
+    const float4 local = response.read(id);
+    const float reach = record.width * record.coherence * local.w;
+    const auto term = [&](const int step) { return float2(response.sample(artwork_pixel, p + float(step) * reach * local.yz).x, 1.0F) * gaussian_weight(float(step * step), 1.25F); };
+    const auto sum = [&](const auto... step) { return (... + term(step)); };
+    const float2 mean = sum(-3, -2, -1, 0, 1, 2, 3);
+    const float coverage = metal::smoothstep(record.threshold, record.threshold + record.softness, mean.x / mean.y);
+    output.write(ink_tone(record.ink, record.paper, coverage, source.read(id).a), id);
 }
 
 // --- [IMAGE_HATCH]
 
-[[kernel]] void finishing_image_hatch(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void image_hatch(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
-    const constant float4* const words [[buffer(0)]],
+    constant shader_image_hatch& record [[buffer(0)]],
+    const constant shader_hatch_layer* const layers [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float4 input = source.read(id);
     const float3 form = tensor_direction(tensor.read(id).xyz);
-    const float2 angle = mix(bearing(words[0].x * 2.0F), -form.xy, smoothstep(0.05F, 0.4F, form.z));
-    const float2x2 turned = rotation(words[0].x - 0.5F * atan2(angle.y, angle.x));
-    const float2 at = viewport::sample_position(id);
+    const float2 heading = metal::mix(bearing(record.angle * 2.0F), -form.xy, metal::smoothstep(0.05F, 0.4F, form.z));
+    const metal::float2x2 turned = rotation(record.angle - 0.5F * metal::precise::atan2(heading.y, heading.x));
+    const float2 at = texel_center(id);
     const float shade = ink_shade(input);
-    const auto layered = [&](const auto& self, const float uncovered, const uint index) -> float {
-        const auto stroke = [&] {
-            const float4 plate = words[4U + index * 2U];
-            const float4 controls = words[5U + index * 2U];
-            const float2 canvas = rotation(-(plate.x + words[0].x)) * at;
-            const float2 pitch(max(plate.y, plate.w * 0.85F), plate.y);
-            const float2 cell = floor(canvas / pitch);
-            const float3 randomness = unit_draws(pcg(uint3(as_type<uint2>(int2(cell)), as_type<uint>(words[0].y) + index)));
-            const float2 origin = (cell + 0.5F + (randomness.xy - 0.5F) * controls.y) * pitch;
+    const auto uncovered = [&](const auto& self, const float held, const uint index) -> float {
+        const auto passed = [&](const constant shader_hatch_layer& layer) {
+            const float2 canvas = rotation(-(layer.angle + record.angle)) * at;
+            const float2 pitch(metal::max(layer.spacing, layer.length * 0.85F), layer.spacing);
+            const float2 cell = metal::floor(canvas / pitch);
+            const float3 draws = unit_draws(pcg(uint3(as_type<uint2>(int2(cell)), record.seed + index)));
+            const float2 origin = (cell + 0.5F + (draws.xy - 0.5F) * layer.jitter) * pitch;
             const float2 local = turned * (canvas - origin);
-            const float tone = smoothstep(plate.z, plate.z + controls.x, shade);
-            const float length = plate.w * mix(0.5F, 1.0F, randomness.z);
-            const float mark = field_stroke(local.y, controls.z * mix(0.55F, 1.0F, randomness.y), 1.0F);
-            const float cap = 1.0F - smoothstep(0.6F * length, length, abs(local.x) * 2.0F);
+            const float tone = metal::smoothstep(layer.onset, layer.onset + layer.softness, shade);
+            const float length = layer.length * metal::mix(0.5F, 1.0F, draws.z);
+            const float mark = field_stroke(local.y, layer.pressure * metal::mix(0.55F, 1.0F, draws.y), 1.0F);
+            const float cap = 1.0F - metal::smoothstep(0.6F * length, length, metal::abs(local.x) * 2.0F);
             return 1.0F - mark * cap * tone;
         };
-        const auto inked = [&] { return shade > words[4U + index * 2U].z ? uncovered * stroke() : uncovered; };
-        return index < uint(words[0].z) ? self(self, inked(), index + 1U) : uncovered;
+        const auto next = [&] { return self(self, shade > layers[index].onset ? held * passed(layers[index]) : held, index + 1U); };
+        return index < record.layers ? next() : held;
     };
-    output.write(ink_tone(words[1], words[2], 1.0F - layered(layered, 1.0F, 0U), input.a), id);
+    output.write(ink_tone(record.ink, record.paper, 1.0F - uncovered(uncovered, 1.0F, 0U), input.a), id);
 }
 
 // --- [WATERCOLOR]
 
-[[kernel]] void finishing_wash_flatten(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> source [[texture(1)]],
-    texture2d<uint, access::read> regions [[texture(2)]],
-    const constant float& spacing [[buffer(0)]],
+[[kernel]] void wash_flatten(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> source [[texture(1)]],
+    metal::texture2d<uint, metal::access::read> regions [[texture(2)]],
+    constant float& spacing [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 p = viewport::sample_position(id);
+    const float2 p = texel_center(id);
     const float4 center = source.sample(artwork_pixel, p);
-    const uint label = is_null_texture(regions) ? 0U : regions.read(id).r;
-    const auto matches = [&](const float2 at) { return is_null_texture(regions) || regions.read(artwork_nearest, int2(floor(at))).r == label; };
+    const uint label = metal::is_null_texture(regions) ? 0U : regions.read(id).r;
+    const auto matches = [&](const float2 at) { return metal::is_null_texture(regions) || regions.read(artwork_nearest, int2(metal::floor(at))).r == label; };
     const auto tap = [&](const int column, const int row) {
         const float2 at = p + float2(float(column), float(row)) * spacing;
         const float4 color = source.sample(artwork_pixel, at);
         const float weight = matches(at) ? color.a : 0.0F;
-        const float luma = rec709_luma(unpremultiply(color).rgb);
-        return float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
+        const float luma = straight_luma(color);
+        return metal::float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
     };
     const auto halves = [&](const int row) -> Wash_halves {
-        const float2x4 middle = tap(0, row);
+        const metal::float2x4 middle = tap(0, row);
         return {tap(-2, row) + tap(-1, row) + middle, middle + tap(1, row) + tap(2, row)};
     };
-    const auto calmer = [](const float4 held, const float2x4 sums) {
-        const float weight = sums[0].w;
-        const float mean = sums[1].x / max(weight, FLT_MIN);
-        const float score = max(0.0F, sums[1].y / max(weight, FLT_MIN) - mean * mean) + 0.002F / max(weight, FLT_MIN);
-        return held.a <= score ? held : float4(sums[0].rgb / max(weight, FLT_MIN), score);
+    const auto calmer = [](const float4 held, const metal::float2x4 sums) {
+        const float weight = metal::max(sums[0].w, FLT_MIN);
+        const float mean = sums[1].x / weight;
+        const float score = metal::max(0.0F, sums[1].y / weight - mean * mean) + 0.002F / weight;
+        return held.a <= score ? held : float4(sums[0].rgb / weight, score);
     };
     const Wash_halves level = halves(0);
     const Wash_halves above = halves(-2) + halves(-1) + level;
@@ -178,64 +175,59 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
     output.write(float4(flattened.rgb * center.a, center.a), id);
 }
 
-[[kernel]] void finishing_watercolor(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> pigment [[texture(1)]],
-    texture2d<float, access::sample> paper [[texture(2)]],
-    texture2d<uint, access::read> regions [[texture(3)]],
-    const constant float4* const words [[buffer(0)]],
+[[kernel]] void watercolor(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> pigment [[texture(1)]],
+    metal::texture2d<float> paper [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> regions [[texture(3)]],
+    constant shader_watercolor& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float4 settings = words[0];
-    const float4 controls = words[1];
-    const float2 at = viewport::sample_position(id);
-    const float2 field = at / controls.x;
-    const uint seed = as_type<uint>(controls.y);
-    const float2 tide(gradient_noise(field, seed), gradient_noise(field, branch(seed, 1U)));
-    const float2 phase = at + settings.y * tide;
+    const float2 at = texel_center(id);
+    const float2 field = at / record.scale;
+    const float2 tide(gradient_noise(field, record.seed), gradient_noise(field, branch(record.seed, 1U)));
+    const float2 phase = at + record.bleed * tide;
     const float4 paint = unpremultiply(pigment.sample(artwork_pixel, phase));
-    const auto lightness = [&](const float2 p) { return rec709_luma(unpremultiply(pigment.sample(artwork_pixel, p)).rgb); };
-    const float difference = length(central_difference(lightness, phase, 1.0F));
+    const float difference = metal::length(central_difference([&](const float2 p) { return straight_luma(pigment.sample(artwork_pixel, p)); }, phase, 1.0F));
     const auto bordered = [&](const auto... step) {
-        const auto label = [&](const int2 offset) { return regions.read(artwork_nearest, int2(floor(phase)) + offset).r; };
+        const auto label = [&](const int2 offset) { return regions.read(artwork_nearest, int2(metal::floor(phase)) + offset).r; };
         const uint own = label(int2(0));
         return (... || (label(step) != own));
     };
-    const bool border = !is_null_texture(regions) && bordered(int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1));
-    const float edge = border ? 1.0F : smoothstep(0.015F, 0.15F, difference);
-    const float height = paper.sample(artwork_uv, at * controls.z / float2(texture_extent(pigment))).r;
-    const float density = max(0.0F, 1.0F + settings.x * edge + settings.z * (height - 0.5F) + settings.w * tide.y * edge);
-    const float3 absorbed = powr(clamp(paint.rgb, 1e-5F, 1.0F), float3(density));
-    output.write(float4((absorbed + max(0.0F, paint.rgb - 1.0F)) * paint.a, paint.a), id);
+    const bool border = !metal::is_null_texture(regions) && bordered(int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1));
+    const float edge = border ? 1.0F : metal::smoothstep(0.015F, 0.15F, difference);
+    const float height = paper.sample(artwork_uv, at * record.paper_repeat / float2(texture_extent(pigment))).r;
+    const float density = metal::max(0.0F, 1.0F + record.edge_darkening * edge + record.granulation * (height - 0.5F) + record.bloom * tide.y * edge);
+    const float3 absorbed = metal::fast::powr(metal::clamp(paint.rgb, 1e-5F, 1.0F), float3(density));
+    output.write(float4((absorbed + metal::max(0.0F, paint.rgb - 1.0F)) * paint.a, paint.a), id);
 }
 
 // --- [SPOT_INK]
 
-[[kernel]] void finishing_spot_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void spot_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    const constant float4* const settings [[buffer(0)]],
+    constant shader_spot_ink& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float4 original = source.read(id);
-    const float3 target = plate_density(unpremultiply(original).rgb, settings[0].rgb);
-    const float4 options = settings[1];
-    const uint count = uint(options.x);
-    const auto density = [&](const uint i) { return plate_density(settings[2U + 2U * i].rgb, settings[0].rgb) * float(i < count); };
-    const float4x3 plates(density(0U), density(1U), density(2U), density(3U));
+    const float3 target = plate_density(unpremultiply(original).rgb, record.paper);
+    const auto density = [&](const uint i) { return i < record.count ? plate_density(record.plates[i].color, record.paper) : float3(0.0F); };
+    const metal::float4x3 plates(density(0U), density(1U), density(2U), density(3U));
     const float4 projected = target * plates;
-    const float4x4 gram = transpose(plates) * plates + float4x4(0.002F);
-    const float step_size = 1.0F / max(0.01F, length_squared(plates[0]) + length_squared(plates[1]) + length_squared(plates[2]) + length_squared(plates[3]));
-    const auto solve = [&](const auto& self, const float4 value, const uint i) -> float4 {
-        const float4 next = saturate(value + step_size * (projected - gram * value));
-        return i < 17U ? self(self, next, i + 1U) : next;
+    const metal::float4x4 gram = metal::transpose(plates) * plates + metal::float4x4(0.002F);
+    const float stride =
+        1.0F / metal::max(0.01F, metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]));
+    const auto solved = [&](const auto& self, const float4 value, const uint step) -> float4 {
+        return step < 18U ? self(self, metal::saturate(value + stride * (projected - gram * value)), step + 1U) : value;
     };
-    const float4 coverage = solve(solve, float4(0.0F), 0U);
-    const float2 position = viewport::sample_position(id);
-    const float grain = options.y * gradient_noise(position * 0.65F, as_type<uint>(options.z));
-    const auto screen = [&](const uint i) {
-        const float4 plate = settings[3U + 2U * i];
-        const float2 turn = bearing(plate.x) / plate.y;
-        const rasm_metal_packed_float3x2 matrix{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
-        const auto shape = rasm_metal_spot_function_code(uint(settings[2U + 2U * i].w));
-        return i < count ? plates[int(i)] * spot_coverage(shape, position - plate.zw, saturate(coverage[i] + grain), matrix, 0.0F) : float3(0.0F);
+    const float4 coverage = solved(solved, float4(0.0F), 0U);
+    const float2 position = texel_center(id);
+    const float grain = record.grain * gradient_noise(position * 0.65F, record.seed);
+    const auto screened = [&](const int i) {
+        const auto inked = [&](const constant shader_ink_plate& plate) {
+            const float2 turn = bearing(plate.angle) / plate.spacing;
+            const rasm_metal_packed_float3x2 screen{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
+            return plates[i] * spot_coverage(plate.screen, position - plate.offset, metal::saturate(coverage[i] + grain), screen, 0.0F);
+        };
+        return uint(i) < record.count ? inked(record.plates[i]) : float3(0.0F);
     };
-    const float3 absorbed = screen(0U) + screen(1U) + screen(2U) + screen(3U);
-    output.write(float4(settings[0].rgb * exp(-absorbed) * original.a, original.a), id);
+    const float3 absorbed = screened(0) + screened(1) + screened(2) + screened(3);
+    output.write(float4(record.paper * metal::fast::exp(-absorbed) * original.a, original.a), id);
 }

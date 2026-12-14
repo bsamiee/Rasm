@@ -22,16 +22,33 @@ target_link_libraries(rasm-test-catch2-main PUBLIC rasm-test-catch2)
 # --- [DISCOVERY] ------------------------------------------------------------------------
 
 function(rasm_test target)
-    cmake_parse_arguments(PARSE_ARGV 1 test "" "TIMEOUT;LOCK" "")
+    cmake_parse_arguments(PARSE_ARGV 1 test "GPU" "TIMEOUT" "")
     if(test_UNPARSED_ARGUMENTS OR test_KEYWORDS_MISSING_VALUES)
-        message(FATAL_ERROR "Use rasm_test(target [TIMEOUT seconds] [LOCK name])")
+        message(FATAL_ERROR "Use rasm_test(target [GPU] [TIMEOUT seconds])")
     endif()
     set(properties "")
     if(DEFINED test_TIMEOUT)
         list(APPEND properties TIMEOUT "${test_TIMEOUT}")
     endif()
-    if(DEFINED test_LOCK)
-        list(APPEND properties RESOURCE_LOCK "${test_LOCK}")
-    endif()
     catch_discover_tests(${target} DISCOVERY_MODE PRE_TEST TEST_PREFIX "${target}::" ADD_TAGS_AS_LABELS SKIP_IS_FAILURE PROPERTIES ${properties})
+    if(test_GPU)
+        set(validation "${CMAKE_CURRENT_BINARY_DIR}/${target}-metal-validation.cmake")
+        file(
+            CONFIGURE
+            OUTPUT "${validation}"
+            CONTENT
+                [[
+if(@target@_TESTS)
+    set_tests_properties(
+        ${@target@_TESTS}
+        PROPERTIES
+            RESOURCE_LOCK rasm_gpu
+            ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1;MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1"
+    )
+endif()
+]]
+            @ONLY
+        )
+        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${validation}")
+    endif()
 endfunction()

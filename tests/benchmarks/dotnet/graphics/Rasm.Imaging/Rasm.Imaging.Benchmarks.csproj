@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless BenchmarkDotNet suite for Rasm.Imaging file codecs, LUT formats, alpha, and chart calibration</Description>
+        <Description>Benchmarks of Rasm.Imaging</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

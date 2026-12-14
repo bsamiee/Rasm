@@ -1,7 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
-using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -18,7 +15,7 @@ namespace Taraz.Analyzers.Code;
 public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ImmutableDictionary<(SpecialType Type, bool Even), IMethodSymbol> predicates =
-            (from primitive in new[] { SpecialType.System_Int32, SpecialType.System_UInt32, SpecialType.System_Int64, SpecialType.System_UInt64, SpecialType.System_IntPtr, SpecialType.System_UIntPtr }
+            (from primitive in new[] { SpecialType.System_Int32, SpecialType.System_Int64, SpecialType.System_IntPtr }
              let owner = compilation.GetSpecialType(primitive)
              from member in Members(owner, "IsEvenInteger", "IsOddInteger")
              where member is { IsStatic: true, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: [var parameter] }
@@ -36,9 +33,10 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
             && Stripped(divisor) is ILiteralOperation literal && Small(literal) is 2 && dividend.Syntax is ExpressionSyntax operand
             && Chain<IOperation>(arithmetic, static held => held.Parent is IParenthesizedOperation or IConversionOperation { IsImplicit: true, OperatorMethod: null } ? held.Parent : null).Last().Parent is { } test
             && Test(test, arithmetic, 0) is { } even && Test(test, arithmetic, 1) is { } odd && even != odd
-            && (integral.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr
-                || Stripped(dividend).Type?.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char
-                || Test(test, arithmetic, -1) == odd)
+            && integral.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr
+            && Stripped(dividend).Type?.SpecialType is not (SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char or SpecialType.System_UInt32)
+            && Stripped(dividend) is not IPropertyReferenceOperation { Property.Name: nameof(Array.Length) or nameof(ICollection<>.Count) }
+            && Test(test, arithmetic, -1) is { } negative && negative != odd
             && predicates.TryGetValue((integral.SpecialType, even), out IMethodSymbol? target)
             && test.Syntax is ExpressionSyntax { ContainsDirectives: false } syntax
             && syntax.DescendantTrivia().All(trivia => operand.Span.Contains(trivia.Span) || trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia))
@@ -149,40 +147,6 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
                 : []),
         ];
     }
-}
-
-public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeCharacter) {
-    private static readonly Regex s_escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
-
-    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
-        => compilation is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }
-        && Declared(compilation, "M:System.Convert.ToChar(System.Int32)", "M:System.Char.ConvertFromUtf32(System.Int32)") is var spellings
-            ? [
-                new SyntaxRule(
-                    [SyntaxKind.CharacterLiteralExpression, SyntaxKind.StringLiteralExpression, SyntaxKind.Utf8StringLiteralExpression, SyntaxKind.InterpolatedStringText],
-                    static (node, _) => node switch {
-                        LiteralExpressionSyntax { Token: var literal } when literal.Kind() is SyntaxKind.CharacterLiteralToken or SyntaxKind.StringLiteralToken or SyntaxKind.Utf8StringLiteralToken && literal.Text[0] is not '@' => literal,
-                        InterpolatedStringTextSyntax { TextToken: var text, Parent: InterpolatedStringExpressionSyntax { StringStartToken: var opening } } when opening.IsKind(SyntaxKind.InterpolatedStringStartToken) => text,
-                        _ => default,
-                    } is var token
-                        && token.Text?.Contains('\\') is true ? s_escape.Matches(token.Text).Cast<Match>()
-                            .Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B)
-                            .Select(escape => (escape.Value, Site: Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length))))
-                            .Select(static escape => Edit.Report(Descriptors.s_escapeCharacter, escape.Site, $@"\e", escape.Value))
-                        : []),
-                new Rule.Operations<IOperation>([OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
-                    operation switch {
-                        IConversionOperation { IsImplicit: false, Type.SpecialType: SpecialType.System_Char, Operand: ILiteralOperation,
-                            ConstantValue: { HasValue: true, Value: '\e' } } => @"'\e'",
-                        IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, spellings) && Stripped(argument.Value) is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } } =>
-                            call.Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'",
-                        _ => null,
-                    } is { } spelled
-                        ? [Edit.Report(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(),
-                            FormattableStringFactory.Create(spelled), operation.Syntax)]
-                        : []),
-                ]
-            : [];
 }
 
 public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma) {
@@ -298,4 +262,74 @@ public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
                     $"{access.Expression}.{nameof(Enumerable.Sum)}({(lambda.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "")}{item.Name} => {expression})", access, access.Expression, item.Name, expression)]
                 : [])];
     }
+}
+
+public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProduct) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ImmutableArray<INamedTypeSymbol> wide = types.Present("System.Int128", "System.UInt128");
+        ImmutableArray<IMethodSymbol> sizes = Members(types.GetOrCreateTypeByMetadataName("System.Runtime.CompilerServices.Unsafe"), "SizeOf");
+        int Bits(ITypeSymbol? type)
+            => type?.SpecialType switch {
+                SpecialType.System_SByte => 7,
+                SpecialType.System_Byte => 8,
+                SpecialType.System_Int16 => 15,
+                SpecialType.System_UInt16 or SpecialType.System_Char => 16,
+                SpecialType.System_Int32 => 31,
+                SpecialType.System_UInt32 => 32,
+                SpecialType.System_Int64 or SpecialType.System_IntPtr => 63,
+                SpecialType.System_UInt64 or SpecialType.System_UIntPtr => 64,
+                _ when Among(type, wide) => 127,
+                _ => 0,
+            };
+        bool Small(IOperation operand) => operand.ConstantValue.HasValue || operand is ISizeOfOperation || (operand is IInvocationOperation call && Among(call.TargetMethod, sizes));
+        bool Overflows(IBinaryOperation formed)
+            => (Stripped(formed.LeftOperand), Stripped(formed.RightOperand), Bits(formed.Type)) is var (left, right, held)
+            && (formed.OperatorKind, Bits(left.Type)) switch {
+                (BinaryOperatorKind.Multiply, var bits) => !Small(left) && !Small(right) && bits + Bits(right.Type) > held,
+                (BinaryOperatorKind.LeftShift, var bits) => right.ConstantValue is { HasValue: true, Value: int amount } ? bits < held && bits + amount > held : bits > 0,
+                _ => false,
+            };
+        return [new Rule.Operations<IConversionOperation>([OperationKind.Conversion], (widened, _) =>
+            widened is { Type: { } target, Operand: IBinaryOperation { OperatorMethod: null, IsLifted: false, ConstantValue.HasValue: false, Type: { } narrow } formed }
+            && Bits(narrow) is > 0 and var held && Bits(target) > held + 1 && Overflows(formed) && !Quoted(widened)
+            && (Edit.Bound(widened, $"({target}){formed.LeftOperand} {(formed.OperatorKind is BinaryOperatorKind.Multiply ? "*" : "<<")} {formed.RightOperand}") is { IsEmpty: false } single ? single
+                : Edit.Bound(widened, $"({target}){formed.LeftOperand} * ({target}){formed.RightOperand}")) is var edits
+                ? [Edit.Report(Descriptors.s_widenedProduct, formed.Syntax.GetLocation(), edits, formed.Syntax, narrow.ToDisplayString(s_shown), target.ToDisplayString(s_shown))]
+                : [])];
+    }
+}
+
+public sealed class NamedValueRule() : RuleSource(Descriptors.s_namedValue) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) => [new Rule.Operations<ISwitchExpressionOperation>([OperationKind.SwitchExpression], static (switched, _) =>
+        switched is { Arms: [{ Pattern: var pattern, Guard: null, Value: var result } arm], Value: var subject } && CatchAllArmRule.CatchesAll(pattern, guard: null)
+            ? [Edit.Report(
+                Descriptors.s_namedValue, switched.Syntax.GetLocation(),
+                Stable(subject) && Reads(arm) is { } reads
+                    ? [(switched.Syntax.GetLocation(), $"{result}"), .. reads.Select(read => (read.Syntax.GetLocation(), (FormattableString)$"{subject}"))]
+                    : [],
+                subject.Syntax,
+                arm.Locals switch {
+                    [] => "write the arm",
+                    [var sole] when References(arm, sole).ToImmutableArray() is [var read] && Immediate(read, arm) => $"write the value where `{sole.Name}` is read",
+                    _ => $"declare {string.Join(", ", arm.Locals.Select(static local => $"`{local.Name}`"))} in a local or a query `let`",
+                })]
+            : [])];
+
+    private static ImmutableArray<IOperation>? Reads(ISwitchExpressionArmOperation arm)
+        => arm switch {
+            { Locals.IsEmpty: true, Pattern: IDiscardPatternOperation } => [],
+            { Locals: [var named], Pattern: IDeclarationPatternOperation } when References(arm, named).ToImmutableArray() is [var read] && Immediate(read, arm) => [read],
+            _ => null,
+        };
+
+    private static bool Immediate(IOperation read, IOperation arm)
+        => Chain(read.Parent, static held => held.Parent).TakeWhile(held => held != arm)
+            .All(static held => held is not (IAnonymousFunctionOperation or IConditionalOperation or ISwitchExpressionOperation or ICoalesceOperation or IConditionalAccessOperation
+                or INameOfOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr }));
+
+    private static bool Stable(IOperation value)
+        => value.DescendantsAndSelf().All(static part => part is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation
+            or IFieldReferenceOperation { Field.IsReadOnly: true } or IFieldReferenceOperation { Field.IsConst: true } or IPropertyReferenceOperation { Property.SetMethod: null, Arguments.IsEmpty: true }
+            or ITupleOperation or IUnaryOperation or IBinaryOperation or IConversionOperation { OperatorMethod: null });
 }

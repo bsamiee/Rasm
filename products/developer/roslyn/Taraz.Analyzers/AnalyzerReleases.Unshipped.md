@@ -15,7 +15,22 @@ TRZ3029 | Code.CSharp | Error | CoalescedStreamRule
 TRZ3030 | Code.CSharp | Error | WindowProjectionRule
 TRZ3032 | Code.CSharp | Error | TensorPredicateRule
 TRZ3033 | Code.CSharp | Error | QuantityProjectionRule
-TRZ3034 | Code.CSharp | Error | UuidNamespaceRule
 TRZ3035 | Code.CSharp | Error | DerivativeElementRule
 TRZ3036 | Code.CSharp | Error | KdTreeCosineRule
 TRZ3037 | Code.CSharp | Error | DuplicateBodyRule
+TRZ1027 | Code.LanguageExt | Error | QuadraticTraversalRule
+TRZ3038 | Code.CSharp | Error | StaleInitializerRule
+TRZ3039 | Code.CSharp | Error | WidenedProductRule
+TRZ3040 | Code.CSharp | Error | DroppedOutcomeRule
+TRZ3041 | Code.CSharp | Error | MissingAccessorTargetRule
+TRZ3042 | Code.CSharp | Error | BypassedFactoryRule
+TRZ3043 | Code.CSharp | Error | TeardownConstructionRule
+TRZ3044 | Code.CSharp | Error | DisposablePropertyRule
+TRZ3045 | Code.CSharp | Error | NamedValueRule
+TRZ3046 | Code.CSharp | Error | UnownedTemporaryRule
+
+### Removed Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+TRZ3116 | Code.CSharp | Error | EscapeCharacterRule

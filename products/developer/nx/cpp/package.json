@@ -19,7 +19,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/bench/decode": "./executors/bench/decode.ts",
+        "./executors/bench/report": "./executors/bench/report.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },

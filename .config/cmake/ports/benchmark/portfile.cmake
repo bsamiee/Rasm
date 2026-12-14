@@ -3,8 +3,8 @@
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO google/benchmark
-    REF 029abf3a1cd88e4c501ae34e14a89ac19757a444 # Preserves diagnostics when all runs in a complexity family fail
-    SHA512 f756a2788399a63d0ee9bf3a42eb8f2c40a2765cb253c5095a2bd7498ca9e1e11961d8af499e0e5d0be9fa187e1189f197dda84888e8bfebc15cb94325827907
+    REF 7440d55e581abea0a69bc29967df8b0dd9a66b97
+    SHA512 add0fa66bbe1dacd8a6d796e2e9a4942d8a7747ca748564d25125972e8c77c5965671fd990343806e4bc85aeb35f2b8c8a64dc31a7d74186916fd725b98fa5da
     HEAD_REF main
 )
 

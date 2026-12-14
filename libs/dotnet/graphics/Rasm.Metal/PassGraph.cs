@@ -167,8 +167,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
         => pass.Switch(this,
             frame: static (graph, frame) => graph.Lower(frame, new Work.Frame()),
             guide: static (graph, guide) => graph.Lower(guide, new Work.Guide(guide.Role)),
-            image: static (graph, image) => graph.Digest(new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply())),
-            data: static (graph, data) => graph.Lower(data, new Work.Data(data.Source)),
+            image: static (graph, image) => graph.Lower(image, new Work.Data(image.Source)),
             point: static (graph, point) => ColorSteps(point.Transform, point.Input) switch { [] => graph.Digest(point.Input), var steps => graph.Lower(point, new Work.FusedChain(point.Input, steps)) },
             positional: static (graph, positional) => graph.Positioned(positional),
             filtered: static (graph, filtered) => graph.Lower(filtered, new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter))),
@@ -196,8 +195,9 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
                             width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
                         }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
                         [state.Owner.Input]) {
-                        Coded = jpeg.Coded.Map(coded => (coded, Some(jpeg.Encoding).Filter(_ => jpeg.Generations <= 0)
-                            .Map(encoding => (ColorSteps(encoding.Encode, state.Owner.Input), ColorSteps(encoding.Decode, state.Owner.Input))))),
+                        Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations > 0
+                            ? None
+                            : Some((ColorSteps(jpeg.Encoding.Encode, state.Owner.Input), ColorSteps(jpeg.Encoding.Decode, state.Owner.Input))))),
                     }),
                 }),
             sorted: static (graph, sorted) => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? graph.Digest(spans.Pass(sorted.Input)) : graph.Lower(sorted, new Work.Sorted(sorted)),
@@ -228,10 +228,11 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
     internal Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
         => value is null
             ? (held.Digest.Integer((byte)0), held.Edges)
-            : s_shapes(value.GetType()) switch { var shape => Typed(held.Digest.Integer(shape.Key), held.Edges, value, shape) };
+            : Typed(held, value, s_shapes(value.GetType()));
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Typed(XxHash128 digest, Seq<UInt128> edges, object value, Shape shape)
-        => value switch {
+    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Typed((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape) {
+        (XxHash128 digest, Seq<UInt128> edges) = (held.Digest.Integer(shape.Key), held.Edges);
+        return value switch {
             PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass).Map(edge => (digest.Integer(edge), edges.Add(edge))),
             PixelPass => Fields((digest, edges), value, shape),
             ImageSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
@@ -255,7 +256,7 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
             IConvertible<string> text => (digest.Text(text.ToValue()), edges),
             IConvertible<int> number => (digest.Integer(number.ToValue()), edges),
             IEnumerable items when shape.Unordered => Ordered((digest, edges), items),
-            IEnumerable items when shape.Enumerated => toSeq(items.Cast<object?>()).Strict() switch { var listed => listed.FoldM((digest.Integer(listed.Count), edges), Appended).As() },
+            IEnumerable items when shape.Enumerated => Listed((digest, edges), toSeq(items.Cast<object?>()).Strict()),
             ValueType => Fields((digest, edges), value, shape),
             _ when s_settled.TryGetValue(value, out StrongBox<UInt128>? settled) => (digest.Integer(settled.Value), edges),
             _ => Fields((new XxHash128(), []), value, shape).Map(hashed => hashed switch {
@@ -263,6 +264,10 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
                 var (own, read) => (digest.Integer(own.GetCurrentHashAsUInt128()), edges + read),
             }),
         };
+    }
+
+    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Listed((XxHash128 Digest, Seq<UInt128> Edges) held, Seq<object?> items)
+        => items.FoldM((held.Digest.Integer(items.Count), held.Edges), Appended).As();
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Fields((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape)
         => shape.Fields.FoldM(held, (written, field) => Appended(written, field.GetValue(value))).As();

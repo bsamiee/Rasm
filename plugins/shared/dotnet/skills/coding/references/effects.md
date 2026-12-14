@@ -122,9 +122,10 @@ internal sealed record Quote(string Provider, decimal Price);
 internal static class Quotes {
     public static IO<Option<Quote>> Cheapest(Seq<IO<Quote>> requests) =>
         requests.Traverse(identity).As().Map(static quotes => toSeq(quotes.OrderBy(static quote => quote.Price)).Head);
-    public static IO<Seq<Quote>> InOrder(Seq<IO<Quote>> requests) => requests.TraverseM(identity).As();
+    public static IO<Seq<A>> InOrder<A>(Seq<IO<A>> requests) =>
+        IO.liftVAsync(async env => toSeq(await requests.ToAsyncEnumerable().Select((IO<A> request, CancellationToken _) => request.RunAsync(env)).ToArrayAsync(env.Token)));
     public static IO<Seq<Quote>> Bounded(int width, Seq<IO<Quote>> requests) =>
-        toSeq(requests.Chunk(width)).TraverseM(static chunk => toSeq(chunk).Traverse(identity).As()).As().Map(static chunks => chunks.Flatten());
+        InOrder(toSeq(requests.Chunk(width)).Map(static chunk => toSeq(chunk).Traverse(identity).As())).Map(static chunks => chunks.Flatten());
     public static IO<(Seq<Error> Fails, Seq<Quote> Succs)> BestEffort(Seq<IO<Quote>> requests) =>
         requests.Map(static request => request.Kind()).PartitionFallible().As();
 }

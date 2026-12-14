@@ -5,7 +5,7 @@ Covers C++ and Objective-C++ against the Rhino C++ SDK. Use `cpp:build` for CMak
 ## [01]-[BUILD]
 
 Rhino units compile with the settings `Base.xcconfig`, `Debug.xcconfig`, and `Release.xcconfig` of `rhino_sdk_cpp` give plug-ins:
-- Units are `.mm` files built by Apple clang against the system libc++, as SDK headers pass `std::shared_ptr` and `std::vector` across its boundary
+- Units are `.mm` files linking the system libc++, as SDK headers pass `std::shared_ptr` and `std::vector` across its boundary
 - `-fno-operator-names` applies to every unit, which spells `&&`, `||`, and `!`
 - Defines come from `GCC_PREPROCESSOR_DEFINITIONS`, where `Debug` adds `_DEBUG=1` and `ON__DEBUG` and `Release` adds `NDEBUG=1`
 - `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` precede every other include in that order, precompiled

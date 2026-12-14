@@ -1,6 +1,6 @@
 # [TRZ3027]
 
-Use the integer type's parity predicate when the literal divisor `2` classifies a value as even or odd. Divisors such as `sizeof(char)` express alignment and stay intact.
+Parity test false for negative odd numbers, use the numeric predicate.
 
 ## [01]-[RULE]
 
@@ -15,22 +15,14 @@ Use the integer type's parity predicate when the literal divisor `2` classifies 
 
 ## [02]-[REFUSES]
 
-```csharp
-bool alternating = row % 2 != 0;
-bool paired = count % 2 is 0;
-```
+The remainder of a negative odd number is -1, so `row % 2 == 1` answers false for -3 and `row % 2 != 1` answers true. `int.IsOddInteger(row)` and `int.IsEvenInteger(row)` read the low bit.
 
-```csharp
-bool alternating = int.IsOddInteger(row);
-bool paired = int.IsEvenInteger(count);
-```
-
-Signed remainder can be negative. `count % 2 == 1` on an unconstrained signed integer tests only one odd remainder. The rule preserves divisors derived from a format width, bitmask checks, remainders used as values, lifted arithmetic, and expression trees.
+Comparisons with 0 are right for every sign and stay silent, as do unsigned operands, `Length` and `Count`, divisors other than a literal `2`, lifted arithmetic, and expression trees.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` tests integral parity, write `{1}.{2}({3})`
+`{0}` is wrong for a negative odd `{3}`, whose remainder is -1, write `{1}.{2}({3})`
 ```

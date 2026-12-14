@@ -77,16 +77,20 @@ public final class ComputeEffectSession: Sendable {
     ) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
         let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
         let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { () throws(RenderingError) in
-            let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
-            let levels = try (0..<count).map { level throws(RenderingError) in
-                try created(
-                    texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1),
-                    .texture(width: max(1, width >> level), height: max(1, height >> level)), label: "Effects.Pyramid.\(level)")
-            }
-            return (texture: texture, levels: levels)
+            try makePyramid(width: width, height: height, pixelFormat: pixelFormat, levels: count)
         }
         graph.residency.retain(pyramid.texture)
         return pyramid
+    }
+
+    internal func makePyramid(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
+        let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
+        let levels = try (0..<count).map { level throws(RenderingError) in
+            try created(
+                texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1),
+                .texture(width: max(1, width >> level), height: max(1, height >> level)), label: "Effects.Pyramid.\(level)")
+        }
+        return (texture: texture, levels: levels)
     }
 
     internal func makeTexture(
@@ -136,5 +140,13 @@ extension MTLTexture {
         try RenderingError.require(!matchingSize || compatible.allSatisfy { texture in texture.width == width && texture.height == height }, .matchingExtent)
         try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, self) }, .disjointStorage)
         try RenderingError.require(formats?.contains(pixelFormat) ?? true, .pixelFormat(pixelFormat))
+    }
+    internal func validateWrite(inputs: [any MTLTexture], device: any MTLDevice, matchingSize: Bool = true) throws(RenderingError) {
+        try validateField(inputs: inputs, device: device, matchingSize: matchingSize)
+        try RenderingError.require(usage.contains(.shaderWrite), .textureUsage(usage))
+        switch inputs.first(where: { image in image.usage != .unknown && !image.usage.contains(.shaderRead) }) {
+        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case nil: ()
+        }
     }
 }

@@ -70,12 +70,10 @@ internal static class RampTables {
     public static SignalLight Light(Unicolour color, PassContext context) => new(context.Working.Linear(color), context.Signal.Encode);
 
     public static Fin<PixelPass> Table(ImmutableArray<Vector4> lights, PassContext context)
-        => PixelFrame.Row(lights.AsSpan()).Map(PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row)) switch {
-            var straight => new PixelPass.Point(straight.Opaque, context.Signal.Encode).WithAlpha(straight),
-        });
+        => PixelPass.Table(lights.AsSpan()).Map(straight => new PixelPass.Point(straight.Opaque, context.Signal.Encode).WithAlpha(straight));
 
     public static Fin<PixelPass> Associated(ImmutableArray<Vector4> lights, PassContext context)
-        => PixelFrame.Row(lights.AsSpan()).Map(PixelPass (row) => new PixelPass.Point(new PixelPass.Image(new ImageSource.Frame(row)), context.Signal.Encode));
+        => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(context.Working, new Transfer.Linear()))).Map(PixelPass (row) => new PixelPass.Point(PixelPass.Of(row), context.Signal.Encode));
 }
 
 internal static class Presets {

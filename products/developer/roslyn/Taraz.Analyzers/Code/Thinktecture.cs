@@ -1,30 +1,35 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchAll) {
+    private const string Called = "call generated `Switch`";
+
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Generated generated = Generated.For(compilation);
         bool HasSwitch(INamedTypeSymbol owner)
             => generated.Closed(owner) is not null && Members(owner, "Switch").Any(method => !method.IsStatic && generated.Emitted(method));
         INamedTypeSymbol? Owned(ITypeSymbol type)
             => type switch {
-                INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type)).FirstOrDefault(static owner => owner is not null),
+                INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type)).OfType<INamedTypeSymbol>().ToImmutableArray() is [var sole] ? sole : null,
                 INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => Owned(nullable.TypeArguments[0]),
-                INamedTypeSymbol named when HasSwitch(named) => named,
+                INamedTypeSymbol named when Native(named) || HasSwitch(named) => named,
                 _ => null,
             };
         (INamedTypeSymbol Owner, IOperation Value)? Subject(IOperation value)
             => Stripped(value) switch {
+                IPropertyReferenceOperation { Instance: { Type: INamedTypeSymbol { IsUnion: true } owner } receiver, Property.Name: "Value" } => (owner, Stripped(receiver)),
                 IPropertyReferenceOperation { Instance: { Type: INamedTypeSymbol owner } receiver, Property: var payload }
                     when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
                     && string.Equals(payload.Name, mark.NamedArguments.FirstOrDefault(static setting => setting.Key is "ValueMemberName").Value.Value as string ?? "Value", StringComparison.Ordinal)
@@ -32,25 +37,25 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
                 { Type: { } type } held when Owned(type) is { } owner => (owner, held),
                 _ => null,
             };
-        bool Case(INamedTypeSymbol owner, ISymbol? held)
+        bool Case(INamedTypeSymbol owner, ISymbol? held, CancellationToken token)
             => held switch {
+                ITypeSymbol type when Native(owner) => Cases(owner, token).Any(known => Within(type, known) || (Native(known) && Case((INamedTypeSymbol)known, type, token))),
                 ITypeSymbol type => generated.Cases(owner).Contains(type, SymbolEqualityComparer.Default) || (!Same(type, owner) && Derives(type, owner)),
                 IFieldSymbol item => generated.SmartEnum(owner) && generated.Cases(owner).Contains(item, SymbolEqualityComparer.Default),
                 _ => false,
             };
-        static ISymbol? CaseSymbol(IOperation test) => test switch {
-            IPatternOperation pattern => pattern.NarrowedType,
-            IFieldReferenceOperation field => field.Field,
-            _ => null,
-        };
-        (INamedTypeSymbol Owner, Func<IOperation, bool> Names)? Union(IOperation subject)
+        (INamedTypeSymbol Owner, Func<IOperation, bool> Names)? Union(IOperation subject, CancellationToken token)
             => Stripped(subject) switch {
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && HasSwitch(owner) =>
                     (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
-                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, CaseSymbol(test))),
+                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, test switch {
+                    IPatternOperation pattern => pattern.NarrowedType,
+                    IFieldReferenceOperation field => field.Field,
+                    _ => null,
+                }, token)),
                 _ => null,
             };
-        (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation)
+        (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation, CancellationToken token)
             => (operation switch {
                 IConditionalOperation { Type: not null, Condition: var condition } => Test(Stripped(condition)),
                 ICoalesceOperation { Value: var value } when Stripped(value) is IConversionOperation { IsTryCast: true } cast => cast,
@@ -62,26 +67,32 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
                 IConversionOperation { Operand: var value, Type: { } narrowed } => (value, narrowed),
                 _ => default,
             }) is ( { } tested, { } held)
-            && Subject(tested) is (var owner, var subject) && Case(owner, held)
+            && Subject(tested) is (var owner, var subject) && Case(owner, held, token)
                 ? (test, subject, owner, held)
                 : null;
         return [
-            new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Switch], (operation, _) =>
-                Dispatch(operation) is ( { } subject, var arms) && Union(subject) is ( { } owner, var names)
+            new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) =>
+                Dispatch(operation) is ( { } subject, var arms) && Union(subject, analysis.CancellationToken) is ( { } owner, var names)
                 && arms.Any(arm => !CatchAllArmRule.CatchesAll(arm.Test, arm.Guard) && new[] { arm.Test, arm.Guard }.OfType<IOperation>().Any(part => part.DescendantsAndSelf().Any(names)))
-                    ? arms.Where(static arm => CatchAllArmRule.CatchesAll(arm.Test, arm.Guard))
-                        .Select(arm => Diagnostic.Create(Descriptors.s_closedCatchAll, arm.Arm.Syntax.GetLocation(), "Catch-all arm", owner.Name, "Switch"))
+                    ? arms.Where(static arm => CatchAllArmRule.CatchesAll(arm.Test, arm.Guard)).SelectMany(arm => (Native(owner), arm.Arm) switch {
+                        (true, ISwitchExpressionArmOperation caught) when SymbolEqualityComparer.Default.Equals(Stripped(subject).Type, owner) =>
+                            Caught((ISwitchExpressionOperation)operation, caught, owner, analysis.CancellationToken),
+                        (true, _) => [Diagnostic.Create(Descriptors.s_closedCatchAll, arm.Arm.Syntax.GetLocation(), "Catch-all arm", owner.Name, Switched(subject))],
+                        _ => [Diagnostic.Create(Descriptors.s_closedCatchAll, arm.Arm.Syntax.GetLocation(), "Catch-all arm", owner.Name, Called)],
+                    })
                     : []),
-            new Rule.Operations<IOperation>([OperationKind.Conditional, OperationKind.Coalesce], (operation, _) =>
-                Choice(operation) is (var test, var value, var owner, var held)
+            new Rule.Operations<IOperation>([OperationKind.Conditional, OperationKind.Coalesce], (operation, analysis) =>
+                Choice(operation, analysis.CancellationToken) is (var test, var value, var owner, var held)
                 && !(Consumer(operation) is { } enclosing && Fallback(enclosing) == operation
-                    && Choice(enclosing) is (_, var before, var earlier, _) && Same(earlier, owner) && Reads(before, value))
-                && Chain(Fallback(operation), Fallback).Select(Choice)
+                    && Choice(enclosing, analysis.CancellationToken) is (_, var before, var earlier, _) && Same(earlier, owner) && Reads(before, value))
+                && Chain(Fallback(operation), Fallback).Select(next => Choice(next, analysis.CancellationToken))
                     .TakeWhile(next => next is (_, var other, var target, _) && Same(target, owner) && Reads(other, value))
                     .Any(next => next is (_, _, _, var named) && !Same(named, held))
-                    ? [Diagnostic.Create(Descriptors.s_closedCatchAll, test.Syntax.GetLocation(), "Conditional dispatch", owner.Name, "Switch")]
+                    ? [Diagnostic.Create(Descriptors.s_closedCatchAll, test.Syntax.GetLocation(), "Conditional dispatch", owner.Name, Native(owner) ? Switched(value) : Called)]
                     : []),
         ];
+
+        static string Switched(IOperation value) => $"name every case in a `switch` expression over `{value.Syntax}`";
 
         static IOperation? Test(IOperation operation)
             => operation switch {
@@ -103,6 +114,61 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             || (left is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
                 && right is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance });
     }
+
+    // --- [CASES]
+
+    private static bool Native(ITypeSymbol type) => type.IsUnion || type.IsClosed;
+
+    private static bool Within(ITypeSymbol type, ITypeSymbol known) => Bases(type).Concat(type.AllInterfaces).Contains(known, SymbolEqualityComparer.Default);
+
+    private static ImmutableArray<ITypeSymbol> Cases(ITypeSymbol owner, CancellationToken token)
+        => owner switch {
+            { IsUnion: true } => [.. owner.UnionCaseTypes],
+            { IsClosed: true } => [.. owner.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes],
+            _ => [],
+        };
+
+    private static ImmutableArray<ITypeSymbol> Unnamed(ITypeSymbol owner, ImmutableArray<ITypeSymbol> named, CancellationToken token)
+        => [
+            .. Cases(owner, token).Where(known => !named.Any(held => Within(known, held))).SelectMany(known =>
+                Native(known) && Unnamed(known, named, token) is var inner && inner.Length < Cases(known, token).Length ? inner : [known]),
+        ];
+
+    private static IEnumerable<ITypeSymbol> Named(IPatternOperation pattern)
+        => pattern switch {
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => [.. Named(either.LeftPattern), .. Named(either.RightPattern)],
+            IDeclarationPatternOperation { MatchedType: { } type } => [type],
+            ITypePatternOperation { MatchedType: var type } => [type],
+            IRecursivePatternOperation { MatchedType: var type } whole when whole.DeconstructionSubpatterns.Concat(whole.PropertySubpatterns.Select(static part => part.Pattern)).All(static part => CatchAllArmRule.CatchesAll(part, guard: null)) => [type],
+            _ => [],
+        };
+
+    // --- [ARMS]
+
+    private static IEnumerable<Diagnostic> Caught(ISwitchExpressionOperation switched, ISwitchExpressionArmOperation arm, INamedTypeSymbol owner, CancellationToken token) {
+        SemanticModel model = switched.SemanticModel!;
+        ImmutableArray<ITypeSymbol> unnamed = Unnamed(owner, [.. switched.Arms.Where(static held => held.Guard is null).SelectMany(static held => Named(held.Pattern))], token);
+        bool absent = switched.Value.Type is { IsReferenceType: true } && model.GetTypeInfo(switched.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull;
+        return (unnamed, absent) switch {
+            ([], false) => [Edit.Report(Descriptors.s_closedCatchAll, arm.Syntax.GetLocation(), Deleted(switched, arm, model, token), "Catch-all arm", owner.Name, "delete it, as every case has an arm")],
+            ([], true) => [Edit.Report(Descriptors.s_closedCatchAll, arm.Syntax.GetLocation(), Replaced(arm, $"null"), "Catch-all arm", owner.Name, "write `null` in its place")],
+            _ when (owner.IsClosed && !owner.GetClosedDerivedTypeInfo(token).IsComplete) || unnamed.Any(known => !model.IsAccessible(arm.Syntax.SpanStart, known)) || CatchAllArmRule.Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol) => [],
+            _ => [Edit.Report(Descriptors.s_closedCatchAll, arm.Syntax.GetLocation(),
+                Replaced(arm, FormattableStringFactory.Create(string.Join(" or ", Enumerable.Range(0, unnamed.Length).Select(static at => $"{{{at.ToString(CultureInfo.InvariantCulture)}}}").Concat(absent ? ["null"] : [])), [.. unnamed])),
+                "Catch-all arm", owner.Name, $"write `{string.Join(" or ", unnamed.Select(known => known.ToMinimalDisplayString(model, arm.Syntax.SpanStart)).Concat(absent ? ["null"] : []))}` in its place")],
+        };
+    }
+
+    private static ImmutableArray<(Location Target, FormattableString Replacement)> Replaced(ISwitchExpressionArmOperation arm, FormattableString pattern)
+        => arm.Pattern is IDiscardPatternOperation ? [(arm.Pattern.Syntax.GetLocation(), pattern)] : [];
+
+    private static ImmutableArray<(Location Target, FormattableString Replacement)> Deleted(ISwitchExpressionOperation switched, ISwitchExpressionArmOperation arm, SemanticModel model, CancellationToken token)
+        => switched.Syntax is SwitchExpressionSyntax syntax && syntax.Arms.IndexOf((SwitchExpressionArmSyntax)arm.Syntax) is > 0 and var at
+        && SymbolEqualityComparer.IncludeNullability.Equals(model.GetTypeInfo(syntax, token).Type, model.GetSpeculativeTypeInfo(syntax.SpanStart, syntax.WithArms(syntax.Arms.RemoveAt(at)), SpeculativeBindingOption.BindAsExpression).Type)
+            ? [(Location.Create(syntax.SyntaxTree, arm.Syntax.GetLastToken().GetNextToken() is var next && next.IsKind(SyntaxKind.CommaToken)
+                ? TextSpan.FromBounds(arm.Syntax.FullSpan.Start, next.FullSpan.End)
+                : TextSpan.FromBounds(syntax.Arms[at - 1].Span.End, arm.Syntax.Span.End)), $"")]
+            : [];
 }
 
 public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFactory) {

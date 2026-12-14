@@ -56,19 +56,9 @@ struct Treemap_vertex {
 
 static inline auto hex_axial(const float2 local) -> float2 { return float2(local.x * (sqrt_three / 3.0F) - local.y / 3.0F, local.y * (2.0F / 3.0F)); }
 
-static inline auto hex_cell(const float2 local) -> float2 {
-    const float2 axial = hex_axial(local);
-    const float3 cube = float3(axial, -axial.x - axial.y);
-    const float3 rounded = round(cube);
-    const float3 error = abs(rounded - cube);
-    const bool fix_x = error.x > max(error.y, error.z);
-    const bool fix_y = !fix_x && error.y > error.z;
-    return select(rounded.xy, -rounded.yx - rounded.z, bool2(fix_x, fix_y));
-}
-
 static inline auto hex_center(const float2 axial) -> float2 { return float2(sqrt_three * (axial.x + axial.y * 0.5F), axial.y * 1.5F); }
 
-static inline auto heat_cell(const float2 local, const bool hexagonal) -> float2 { return hexagonal ? hex_cell(local) : floor(local); }
+static inline auto heat_cell(const float2 local, const bool hexagonal) -> float2 { return hexagonal ? hexagon_rounded(hex_axial(local)) : floor(local); }
 
 static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const auto index = [&]() {

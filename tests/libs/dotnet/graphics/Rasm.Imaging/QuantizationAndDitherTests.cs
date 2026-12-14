@@ -64,7 +64,7 @@ public sealed class QuantizationAndDitherTests {
                 });
         });
 
-        PixelPass.Data blueNoise = Assert.IsType<PixelPass.Data>(ThresholdMap.BlueNoise.Texture);
+        PixelPass.Image blueNoise = Assert.IsType<PixelPass.Image>(ThresholdMap.BlueNoise.Texture);
         PixelFrame texture = Assert.IsType<ImageSource.Frame>(blueNoise.Source).Data;
         Assert.Equal(256, texture.Size.Width);
         Assert.Equal(256, texture.Size.Height);

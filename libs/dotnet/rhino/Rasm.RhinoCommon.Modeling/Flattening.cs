@@ -22,7 +22,7 @@ public sealed record SquishResult(
     Seq<(Line Flat, Line Source)> LengthConstrainedLines,
     Seq<MeshFace> AreaConstrainedTriangles) {
     public Seq<Option<double>> Strain => LengthConstrainedLines.Map(static pair => (Flat: pair.Flat.Length, Source: pair.Source.Length))
-        .Map(static pair => Conversions.Present(pair.Source > 0d, (pair.Flat / pair.Source) - 1d)).Strict();
+        .Map(static pair => Conversions.Present(pair.Source > 0d, pair.Flat / pair.Source - 1d)).Strict();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,12 +48,18 @@ public static class Flattening {
             from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] curves, out Point3d[] points, out TextDot[] dots), Curves: curves, Points: points, Dots: dots))
             from flatCurves in Products.Acquired(Products.Many(() => unrolled.Curves, required: false))
             from flatDots in Products.Acquired(Products.Many(() => unrolled.Dots, required: false))
-            from flat in Products.Acquired(Products.Many(() => unrolled.Flat))
+            from flat in Products.Acquired(explode.IsSome ? Products.Many(() => unrolled.Flat) : Rejoined(tolerances, Products.Many(() => unrolled.Flat)))
             select new UnrollResult(
                 flat,
                 flatCurves.Map(curve => (Curve: curve, Source: Conversions.Present(unroller.FollowingGeometryIndex(curve)))).Strict(),
                 Conversions.Rows(unrolled.Points),
                 flatDots.Map(dot => (Dot: dot, Source: Conversions.Present(unroller.FollowingGeometryIndex(dot)))).Strict())).BracketFail();
+
+    private static IO<Seq<Brep>> Rejoined(Tolerances tolerances, IO<Seq<Brep>> unrolled)
+        => (from laid in Products.Acquired(unrolled)
+            from faces in Products.Acquired(Products.Many(() => laid.Bind(static brep => toSeq(brep.Faces)).Map(static face => face.DuplicateFace(duplicateMeshes: false))))
+            from joined in Products.Many(() => Brep.JoinBreps(faces, tolerances.Absolute, tolerances.Angle))
+            select joined).Bracket();
 
     // --- [SQUISHING]
 
@@ -80,12 +86,12 @@ public static class Flattening {
            from slots in Slots(back)
            select marks.Zip(slots).Strict();
 
-    private static IO<Seq<Option<GeometryBase>>> Slots(IEnumerable<GeometryBase?> marks) => Products.Each(toSeq(marks).Map(static mark => Products.Maybe(() => mark)));
+    private static IO<Seq<Option<GeometryBase>>> Slots(IEnumerable<GeometryBase?> marks) => Products.Transfer(toSeq(marks).Map(static mark => Products.Maybe(() => mark)));
 
     // --- [UNWRAPPING]
 
     public static IO<Seq<Mesh>> Unwrap(Seq<Mesh> meshes, MeshUnwrapMethod method, Option<Plane> symmetry)
-        => Products.Acquired(Products.Each(meshes.Map(static mesh => Products.Copied(mesh)))).Bind(copies =>
+        => Products.Acquired(Products.Transfer(meshes.Map(static mesh => Products.Copied(mesh)))).Bind(copies =>
             (from unwrapper in use(() => new MeshUnwrapper(copies))
              from configured in IO.lift(() => symmetry.Iter(plane => unwrapper.SymmetryPlane = plane))
              from applied in Products.Accepted(() => unwrapper.Unwrap(method))

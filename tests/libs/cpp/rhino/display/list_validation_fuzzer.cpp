@@ -26,6 +26,7 @@
 namespace {
 
 using rasm::rhino::Refusal;
+using rasm::rhino::scene::indexed;
 using rasm::rhino::scene::prepare_list_parts;
 using rasm::rhino::scene::Program;
 using rasm::rhino::scene::Rows;
@@ -52,6 +53,25 @@ struct Parsed {
     std::size_t unused;
     std::size_t stack;
 };
+
+struct Token_row {
+    Token token;
+    rasm_rhino_operation_kind kind;
+};
+
+struct Scenario_row {
+    Scenario scenario;
+    auto (*run)(FuzzedDataProvider& input) -> std::optional<std::string_view>;
+};
+
+// --- [TABLES] --------------------------------------------------------------------------
+
+constexpr std::array token_rows{
+    Token_row{.token = Token::literal, .kind = rasm_rhino_operation_kind_constant},
+    Token_row{.token = Token::add, .kind = rasm_rhino_operation_kind_add},
+    Token_row{.token = Token::unknown, .kind = std::bit_cast<rasm_rhino_operation_kind>(99U)},
+};
+static_assert(indexed(token_rows, &Token_row::token));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -107,8 +127,7 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
 auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     const auto tokens = input.ConsumeBytes<std::uint8_t>(64UZ) | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % 3U); }) | std::ranges::to<std::vector>();
     const auto operations = tokens | std::views::transform([](Token token) {
-        const auto kind = token == Token::literal ? rasm_rhino_operation_kind_constant : token == Token::add ? rasm_rhino_operation_kind_add : std::bit_cast<rasm_rhino_operation_kind>(99U);
-        return rasm_rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = kind, .reserved = 0U};
+        return rasm_rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = token_rows[std::to_underlying(token)].kind, .reserved = 0U};
     }) | std::ranges::to<std::vector>();
     const std::array scalars{rasm_rhino_scalar{.constant = -3.5, .program = {.first = 0U, .count = static_cast<std::uint32_t>(operations.size())}}};
     rasm_rhino_display_list list{};
@@ -123,8 +142,12 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     return valid ? (stack_matches ? std::nullopt : std::optional<std::string_view>{"postfix maximum stack and deduplication"}) : std::optional<std::string_view>{"postfix grammar"};
 }
 
-constexpr std::array scenarios{&spans, &characters, &programs};
-static_assert(scenarios.size() == magic_enum::enum_count<Scenario>());
+constexpr std::array scenarios{
+    Scenario_row{.scenario = Scenario::span, .run = &spans},
+    Scenario_row{.scenario = Scenario::characters, .run = &characters},
+    Scenario_row{.scenario = Scenario::postfix, .run = &programs},
+};
+static_assert(indexed(scenarios, &Scenario_row::scenario));
 
 }
 
@@ -137,7 +160,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t len
     @autoreleasepool {
         ON::Begin();
         const auto scenario = input.PickValueInArray(magic_enum::enum_values<Scenario>());
-        std::ranges::for_each(scenarios[std::to_underlying(scenario)](input), [](std::string_view failure) static {
+        std::ranges::for_each(scenarios[std::to_underlying(scenario)].run(input), [](std::string_view failure) static {
             std::println(stderr, "Display list oracle failed: {}", failure);
             std::abort();
         });

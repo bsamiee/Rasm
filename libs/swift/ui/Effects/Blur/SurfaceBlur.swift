@@ -8,68 +8,67 @@ internal import Interface
 public import Rendering
 internal import SwiftUI
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-private enum SurfaceBlurKernel: String {
-    case copy = "blur_surface_copy"
-    case field = "blur_surface_field"
-    case squircle = "blur_surface_squircle"
-    case backdrop = "blur_surface_backdrop"
-    case directional = "blur_surface_directional"
-    case spectral = "blur_surface_spectral"
-    case gaussian = "blur_surface_gaussian"
-    case karis = "blur_surface_karis"
-    case downsample = "blur_surface_downsample"
-    case upsample = "blur_surface_upsample"
+private struct SurfaceBlurStage {
+    enum Kernel: String {
+        case copy = "blur_surface_copy"
+        case field = "blur_surface_field"
+        case squircle = "blur_surface_squircle"
+        case backdrop = "blur_surface_backdrop"
+        case directional = "blur_surface_directional"
+        case spectral = "blur_surface_spectral"
+        case gaussian = "blur_surface_gaussian"
+        case karis = "blur_surface_karis"
+        case downsample = "blur_surface_downsample"
+        case upsample = "blur_surface_upsample"
+    }
 
-    var usesSourcePyramid: Bool {
-        switch self {
-        case .field, .squircle, .backdrop: true
-        default: false
-        }
+    static let copy = Self(.copy, UInt32.zero)
+
+    let kernel: Kernel
+    let record: [UInt8]
+
+    init(_ kernel: Kernel, _ record: some BitwiseCopyable) {
+        self.kernel = kernel
+        self.record = withUnsafeBytes(of: record) { bytes in unsafe Array(bytes) }
     }
 }
 
-private enum SurfaceBlurPasses {
-    case sample(SurfaceBlurKernel)
-    case gaussian(BlurEffect.GaussianAxis)
-    case kawase(Int, karis: Bool)
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 private struct SurfaceBlurRecipe {
-    let passes: SurfaceBlurPasses
-    var parameters: SIMD4<Float> = .zero
-    var geometry: SIMD4<Float> = .zero
-    var coverage: SIMD4<Float> = .zero
-    var tint: SIMD4<Float> = .zero
-    var edge: BlurEffect.SourceEdge = .transparent
-    var mode: UInt32 = 0
-    var taps: Int = 1
+    enum Passes {
+        case copy
+        case single(SurfaceBlurStage, support: Float = 0)
+        case gaussian([GaussianBlurRecord])
+        case kawase(radius: Float, passes: Int, karis: Bool)
+    }
+
+    let passes: Passes
+    var scalars: [Float] = []
+    var edge = BlurEdge.transparent
+    var tint = SIMD4<Float>.zero
 
     var isCopy: Bool {
         switch passes {
-        case .sample(.copy): true
-        default: false
+        case .copy: true
+        case .single, .gaussian, .kawase: false
         }
     }
 
-    func sourceSupport(sampleLength: Float) -> Double {
+    var support: Float {
         switch passes {
-        case .sample(let kernel) where kernel.usesSourcePyramid: Double(parameters.x) / (Double(sampleLength) * Double(taps).squareRoot())
-        default: 0
+        case .single(_, let support): support
+        case .copy, .gaussian, .kawase: 0
         }
     }
-}
-
-private struct SurfaceBlurStage {
-    let kernel: SurfaceBlurKernel
-    let parameters: SIMD4<Float>
-    var mode: UInt32 = 0
 }
 
 extension BlurEffect {
+    public enum Source: Sendable {
+        case texture(any MTLTexture, colorSpace: PixelColorSpace? = nil, pixelExtent: CGRect? = nil)
+        case prepared(PreparedSource)
+    }
+
     public struct PreparedSource: Sendable {
         public let revision: UInt64
         fileprivate let texture: any MTLTexture
@@ -80,118 +79,100 @@ extension BlurEffect {
         _ source: any MTLTexture, colorSpace: PixelColorSpace, revision: UInt64, using ring: FrameRing, pixelExtent: CGRect? = nil, after producers: [GPUSubmission] = []
     ) async throws(RenderingError) -> PreparedSource {
         let crop = try source.blurCrop(pixelExtent, device: ring.device)
-        let encoding = UInt32(colorSpace.textureEncoding(source.pixelFormat))
-        let levels = Self.levelCount(width: Int(crop.z), height: Int(crop.w))
-        let session = ComputeEffectSession(device: ring.device)
-        let pyramid = try session.makeTexture(width: Int(crop.z), height: Int(crop.w), pixelFormat: source.pixelFormat.blurIntermediate, label: "Effects.Blur.Source", levels: levels)
+        let encoding = colorSpace.stored(in: source.pixelFormat).displayEncoding
+        let pyramid = try ComputeEffectSession(device: ring.device).makePyramid(
+            width: crop.width, height: crop.height, pixelFormat: source.pixelFormat.blurIntermediate(on: ring.device), levels: Self.levelCount(width: crop.width, height: crop.height))
         let submission = try await ring.submit(label: "Effects.Blur.Prepare", after: producers) { graph throws(RenderingError) in
-            let views = try (0..<levels).map { level throws(RenderingError) in
-                switch pyramid.makeTextureView(pixelFormat: pyramid.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1) {
-                case let view?: view
-                case nil: throw .init(.unavailable(.texture(width: max(1, Int(crop.z) >> level), height: max(1, Int(crop.w) >> level))))
-                }
-            }
-            graph.residency.retain(pyramid)
-            try EffectLibrary.encode(Self.sourcePasses(source: source, crop: crop, encoding: encoding, levels: views), into: &graph)
+            graph.residency.retain(pyramid.texture)
+            try EffectLibrary.encode(Self.sourcePasses(source: source, origin: crop.origin, encoding: encoding, levels: pyramid.levels), into: &graph)
         }
         _ = try await submission.completion()
-        let workingSpace: PixelColorSpace = encoding == 1 || encoding == 2 ? .extendedLinearDisplayP3 : .extendedLinearSRGB
-        return PreparedSource(revision: revision, texture: pyramid, colorSpace: workingSpace)
+        return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: encoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB)
     }
+
+    // --- [SURFACES]
 
     public func encode(
-        source: PreparedSource, destination: any MTLTexture, budget: EffectBudget, into graph: inout PassGraph, session: ComputeEffectSession? = nil, context: EffectContext = .idle,
-        radiusField: CoverageField.Raster? = nil, applicationMask: CoverageField.Raster? = nil
-    ) throws(RenderingError) {
-        try encodeSurface(
-            source: source.texture, crop: nil, availableLevel: source.texture.mipmapLevelCount - 1, colorSpace: source.colorSpace, destination: destination, session: session, context: context,
-            budget: budget, radiusField: radiusField, applicationMask: applicationMask, into: &graph)
-    }
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(source: .texture(source), destination: destination, context: context, budget: budget, session: session, into: &graph) }
 
-    internal func encodeSurface(
-        source: any MTLTexture, crop sourcePixelExtent: CGRect?, availableLevel: Int, colorSpace: PixelColorSpace, destination: any MTLTexture, session: ComputeEffectSession?, context: EffectContext,
-        budget: EffectBudget, radiusField: CoverageField.Raster?, applicationMask: CoverageField.Raster?, into graph: inout PassGraph
+    public func encode(
+        source: Source, destination: any MTLTexture, context: EffectContext = .idle, budget: EffectBudget, session: ComputeEffectSession, radiusField: CoverageField.Raster? = nil,
+        applicationMask: CoverageField.Raster? = nil, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let label = "Effects.SurfaceBlur"
         let device = graph.commandQueue.device
-        let session = session ?? ComputeEffectSession(device: device)
-        let crop = try source.blurCrop(sourcePixelExtent, device: device)
+        let (texture, colorSpace, pixelExtent, availableLevel): (any MTLTexture, PixelColorSpace, CGRect?, Int) =
+            switch source {
+            case .texture(let texture, let colorSpace, let extent): (texture, colorSpace ?? context.destination, extent, 0)
+            case .prepared(let prepared): (prepared.texture, prepared.colorSpace, nil, prepared.texture.mipmapLevelCount - 1)
+            }
+        let crop = try texture.blurCrop(pixelExtent, device: device)
         let recipe = try surfaceRecipe(context: context, budget: budget, raster: radiusField)
         let radiusField = recipe.isCopy ? nil : radiusField
         let applicationMask = recipe.isCopy ? nil : applicationMask
-        try destination.validateField(inputs: [source] + [radiusField, applicationMask].compactMap { $0?.texture }, device: device, matchingSize: false)
+        try destination.validateField(inputs: [texture] + [radiusField, applicationMask].compactMap { $0?.texture }, device: device, matchingSize: false)
         try RenderingError.require(session.device === device, .sameDevice)
         try RenderingError.require(destination.pixelFormat.isBlurColor, .pixelFormat(destination.pixelFormat))
         try RenderingError.require(destination.storageMode != .memoryless, .storageMode(destination.storageMode))
         try RenderingError.require((destination.usage.isEmpty || destination.usage.contains(.shaderWrite)) && !destination.isFramebufferOnly, .textureUsage(destination.usage))
         let pixelLength = Float(context.pixelLength)
         let points = SIMD2(Float(destination.width), Float(destination.height)) * pixelLength
-        let sampleLengths = points / SIMD2(Float(crop.z), Float(crop.w))
-        let sourceSampleLength =
-            switch (crop.z, crop.w) {
+        let sampleLengths = points / SIMD2(Float(crop.width), Float(crop.height))
+        let sampleLength =
+            switch (crop.width, crop.height) {
             case (1, _): sampleLengths.y
             case (_, 1): sampleLengths.x
             default: max(sampleLengths.x, sampleLengths.y)
             }
-        try RenderingError.require(
-            [points.x, points.y, sourceSampleLength].allSatisfy(\.isFinite)
-                && [recipe.parameters, recipe.geometry, recipe.coverage, recipe.tint].allSatisfy { value in value.x.isFinite && value.y.isFinite && value.z.isFinite && value.w.isFinite }
-                && pixelLength > 0 && sourceSampleLength > 0, .parameters)
-        let radiusFit: CoverageField.ImageFit? =
-            switch self {
-            case .variableRadius(_, let field, _):
-                switch field.source {
-                case .image(_, let fit): fit
-                default: nil
-                }
-            default: nil
-            }
-        let field = try radiusField?.shaderField(fit: radiusFit) ?? BlurImageField()
-        let mask = try applicationMask?.shaderField() ?? BlurImageField()
-        let sourceEncoding = UInt32(colorSpace.textureEncoding(source.pixelFormat))
-        let destinationEncoding = UInt32(context.destination.textureEncoding(destination.pixelFormat))
-        let width = Int(crop.z)
-        let height = Int(crop.w)
-        let fullSource = width == source.width && height == source.height
-        let aligned = width == destination.width && height == destination.height
-        let targetLevel = min(Int(ceil(log2(max(1, recipe.sourceSupport(sampleLength: sourceSampleLength))))), Self.levelCount(width: width, height: height) - 1)
-        let workingEncoding: UInt32 = sourceEncoding == 1 || sourceEncoding == 2 ? 1 : 0
-        let format = source.pixelFormat.blurIntermediate
-        let (working, preparation): (any MTLTexture, [Pass]) =
-            switch (recipe.passes, fullSource, sourceEncoding, targetLevel) {
-            case (.sample(.copy), _, _, _) where aligned: (source, [])
-            case (_, true, 0...1, _) where targetLevel <= availableLevel: (source, [])
-            default:
-                try { () throws(RenderingError) in
-                    let pyramid = try session.pyramid(of: SurfaceBlurPasses.self, width: width, height: height, pixelFormat: format, levels: targetLevel + 1, in: &graph)
-                    return (pyramid.texture, Self.sourcePasses(source: source, crop: crop, encoding: sourceEncoding, levels: pyramid.levels))
-                }()
-            }
+        let scalars = recipe.scalars + [points.x, points.y, sampleLength, recipe.tint.x, recipe.tint.y, recipe.tint.z, recipe.tint.w]
+        try RenderingError.require(scalars.allSatisfy(\.isFinite) && pixelLength > 0 && sampleLength > 0, .parameters)
+
+        let format = texture.pixelFormat.blurIntermediate(on: device)
+        let encoding = colorSpace.stored(in: texture.pixelFormat).displayEncoding
+        let working = encoding.linear
+        let aligned = crop.width == destination.width && crop.height == destination.height
+        let uncropped = crop.width == texture.width && crop.height == texture.height
+        let filterable = texture.pixelFormat != .rgba32Float || format == .rgba32Float
+        let targetLevel = min(Int(ceil(log2(max(1, recipe.support / sampleLength)))), Self.levelCount(width: crop.width, height: crop.height) - 1)
+        let importsSource = !(recipe.isCopy && aligned) && !(uncropped && filterable && encoding == working && targetLevel <= availableLevel)
+        let pyramid = importsSource ? try session.pyramid(of: PreparedSource.self, width: crop.width, height: crop.height, pixelFormat: format, levels: targetLevel + 1, in: &graph) : nil
+        let preparation = pyramid.map { pyramid in Self.sourcePasses(source: texture, origin: crop.origin, encoding: encoding, levels: pyramid.levels) } ?? []
+        let input = pyramid?.texture ?? texture
 
         let (stages, intermediates) = try Self.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
-        let alignedCrop: SIMD4<UInt32> = aligned ? crop : .zero
-        let sampledCrop = SIMD4<UInt32>.zero
-        let filterConstants: FunctionConstants = format == .rgba32Float && !device.supports32BitFloatFiltering ? [0: .bool(true)] : [:]
-        let path = [working] + intermediates + [destination]
+        let field = try radiusField?.shaderField(fit: coverageFit) ?? BlurRasterRecord()
+        let mask = try applicationMask?.shaderField() ?? BlurRasterRecord()
+        let path = [input] + intermediates + [destination]
         let filtering = zip(stages, path.adjacentPairs()).enumerated().map { index, pair in
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
-            let original = final ? (aligned ? source : working) : input
-            let uniforms = SurfaceBlurUniforms(
-                parameters: stage.parameters, geometry: recipe.geometry, coverage: recipe.coverage, tint: recipe.tint, radiusField: field, applicationMask: final ? mask : BlurImageField(),
-                pixelLength: sourceSampleLength, taps: Float(recipe.taps), edge: UInt32(recipe.edge.rawValue), mode: stage.mode, sourceEncoding: final && aligned ? sourceEncoding : workingEncoding,
-                destinationEncoding: final ? destinationEncoding : workingEncoding, maxLOD: Float(targetLevel), reserved: 0, extent: points)
+            let direct = final && aligned
+            let frame = SurfaceBlurRecord(
+                radiusField: field, applicationMask: final ? mask : BlurRasterRecord(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
+                size: Int32(stage.record.count), pixelLength: sampleLength, maxLOD: Float(targetLevel), edge: recipe.edge, sourceEncoding: direct ? encoding : working,
+                destinationEncoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(
-                stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, original],
-                buffers: [.value(uniforms), .value(final ? alignedCrop : sampledCrop)], constants: filterConstants)
+                stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, direct ? texture : final ? path[0] : input],
+                buffers: [.value(frame), .bytes(stage.record)])
         }
-        try EffectLibrary.encode(preparation + filtering, into: &graph, label: label)
+        try EffectLibrary.encode(preparation + filtering, into: &graph, label: "Effects.SurfaceBlur")
+    }
+
+    private var coverageFit: CoverageField.ImageFit? {
+        switch self {
+        case .variableRadius(_, let field, _):
+            switch field.source {
+            case .image(_, let fit): fit
+            case .constant, .linear, .roundedRectangle: nil
+            }
+        case .dualKawase, .gaussian, .variableMask, .backdrop, .directional, .spectralRainbow: nil
+        }
     }
 
     private static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
 
-    private static func sourcePasses(source: any MTLTexture, crop: SIMD4<UInt32>, encoding: UInt32, levels: [any MTLTexture]) -> [Pass] {
-        let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(SIMD4(crop.x, crop.y, encoding, 0))])
+    private static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: DisplayEncoding, levels: [any MTLTexture]) -> [Pass] {
+        let prepare = EffectLibrary.pass("blur_import_source", textures: [levels[0], source], buffers: [.value(BlurImportRecord(origin: origin, encoding: encoding))])
         let reduce = PlatformImagePass.PyramidReduction.average.rawValue
         return [prepare] + levels.adjacentPairs().map { upper, lower in EffectLibrary.pass("image_pyramid", textures: [lower, upper], buffers: [.value(reduce)]) }
     }
@@ -199,88 +180,86 @@ extension BlurEffect {
     private static func filterStages(
         _ recipe: SurfaceBlurRecipe, format: MTLPixelFormat, destination: any MTLTexture, pixelLength: Float, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> ([SurfaceBlurStage], [any MTLTexture]) {
-        let width = destination.width
-        let height = destination.height
+        let (width, height) = (destination.width, destination.height)
         switch recipe.passes {
-        case .sample(let kernel): return ([SurfaceBlurStage(kernel: kernel, parameters: recipe.parameters, mode: recipe.mode)], [])
-        case .gaussian(let axis):
-            let stages = axis.spatialOrder.map { axis in
-                SurfaceBlurStage(kernel: .gaussian, parameters: SIMD4(recipe.parameters.x, Float(axis.direction.x), Float(axis.direction.y), recipe.parameters.w))
+        case .copy: return ([.copy], [])
+        case .single(let stage, _): return ([stage], [])
+        case .gaussian(let axes):
+            let intermediate = { () throws(RenderingError) in
+                try session.resources(of: GaussianBlurRecord.self, for: (width, height, format), in: graph) { () throws(RenderingError) in
+                    try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.GaussianBlur.Intermediate")
+                }
             }
-            let intermediates: [any MTLTexture] = stages.count > 1 ? [try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.GaussianBlur.Intermediate")] : []
-            return (stages, intermediates)
-        case .kawase(let passes, let karis):
-            let support = Double(recipe.parameters.x) / Double(pixelLength)
-            let count = Int(min(floor(log2(max(1, support))), Double(min(passes, Self.levelCount(width: width, height: height) - 1))))
-            let first = SurfaceBlurStage(kernel: .karis, parameters: SIMD4(recipe.parameters.x * 0.5, 0, 0, 0), mode: karis ? 1 : 0)
+            return (axes.map { axis in SurfaceBlurStage(.gaussian, axis) }, axes.count > 1 ? [try intermediate()] : [])
+        case .kawase(let radius, let passes, let karis):
+            let count = Int(min(floor(log2(max(1, radius / pixelLength))), Float(min(passes, Self.levelCount(width: width, height: height) - 1))))
+            let weighted: UInt32 = karis ? 1 : 0
             switch count {
-            case 0: return ([first], [])
+            case 0: return ([SurfaceBlurStage(.karis, BlurStageRecord(radius: radius * 0.5, karis: weighted))], [])
             default:
-                let pyramid = try session.pyramid(of: SurfaceBlurStage.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: &graph)
-                let levels = pyramid.levels
+                let levels = try session.pyramid(of: BlurStageRecord.self, width: max(1, width / 2), height: max(1, height / 2), pixelFormat: format, levels: count, in: &graph).levels
                 let largest = Float(1 << count)
-                let step = recipe.parameters.x / (largest + 4 * (largest - 1))
-                let down = (0..<count).map { index in SurfaceBlurStage(kernel: index == 0 ? .karis : .downsample, parameters: SIMD4(step * Float(1 << index), 0, 0, 0), mode: karis ? 1 : 0) }
-                let up = (1...count).reversed().map { index in SurfaceBlurStage(kernel: .upsample, parameters: SIMD4(step * Float(1 << index), 0, 0, 0)) }
-                return (down + up, levels + Array(levels.dropLast().reversed()))
+                let step = radius / (largest + 4 * (largest - 1))
+                let down = (0..<count).map { index in SurfaceBlurStage(index == 0 ? .karis : .downsample, BlurStageRecord(radius: step * Float(1 << index), karis: index == 0 ? weighted : 0)) }
+                let up = (1...count).reversed().map { index in SurfaceBlurStage(.upsample, BlurStageRecord(radius: step * Float(1 << index), karis: 0)) }
+                return (down + up, levels + levels.dropLast().reversed())
             }
         }
     }
 
     private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: CoverageField.Raster?) throws(RenderingError) -> SurfaceBlurRecipe {
-        let scale = budget.sampleScale
-        let taps = max(1, budget.maxBlurTaps)
+        let taps = Float(max(1, budget.maxBlurTaps))
         let active = budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency)
         let isVariableRadius: Bool =
             switch self {
             case .variableRadius: true
-            default: false
+            case .dualKawase, .gaussian, .variableMask, .backdrop, .directional, .spectralRainbow: false
             }
         try RenderingError.require(!active || isVariableRadius || raster == nil, .parameters)
         switch active ? self : nil {
-        case nil: return SurfaceBlurRecipe(passes: .sample(.copy))
+        case nil: return SurfaceBlurRecipe(passes: .copy)
         case .variableRadius(let maxRadius, let field, let edge):
-            let maximum = Float(max(0, maxRadius) * scale)
-            let shape = field.layout
-            let (reach, geometry, control): (Float, SIMD4<Float>, SIMD4<Float>) =
+            let maximum = Self.reach(maxRadius, budget)
+            let (reach, coverage): (Float, CoverageRecord) =
                 switch (raster, field.source) {
-                case (nil, .constant(let value)) where value.isFinite: (maximum * min(max(0, field.inverted ? 1 - value : value), 1), SIMD4(1, 0, 0, 0), .zero)
-                default: (maximum, shape.geometry, shape.control)
+                case (nil, .constant(let value)) where value.isFinite: (maximum * min(max(0, field.inverted ? 1 - value : value), 1), CoverageField().record)
+                default: (maximum, field.record)
                 }
-            try RenderingError.require(reach < 0.25 || shape.image == nil || raster != nil, .parameters)
-            return SurfaceBlurRecipe(passes: .sample(reach < 0.25 ? .copy : .field), parameters: SIMD4(reach, 0, 0, 0), geometry: geometry, coverage: control, edge: edge, taps: taps)
-        case .variableMask(let maxRadius, let center, let extent, let cornerRadius, let feather, let inverted):
-            let reach = Float(max(0, maxRadius) * scale)
+            try RenderingError.require(reach < 0.25 || field.image == nil || raster != nil, .parameters)
+            let stage = SurfaceBlurStage(.field, FieldBlurRecord(coverage: coverage, radius: reach, taps: taps, edge: edge.code))
             return SurfaceBlurRecipe(
-                passes: .sample(reach < 0.25 ? .copy : .squircle), parameters: SIMD4(reach, Float(center.x), Float(center.y), 0),
-                geometry: SIMD4(Float(extent.width), Float(extent.height), Float(max(0, cornerRadius)), Float(max(0.02, feather))), coverage: SIMD4(0, inverted ? 1 : 0, 0, 0), taps: taps)
+                passes: reach < 0.25 ? .copy : .single(stage, support: reach / taps.squareRoot()),
+                scalars: [reach, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather])
+        case .variableMask(let radius, let center, let extent, let corner, let feather, let inverted):
+            let record = Self.mask(radius: radius, center: center, extent: extent, corner: corner, feather: feather, inverted: inverted, budget: budget)
+            return SurfaceBlurRecipe(
+                passes: record.radius < 0.25 ? .copy : .single(.init(.squircle, record), support: record.radius / taps.squareRoot()),
+                scalars: [record.radius, record.center.x, record.center.y, record.halfExtent.x, record.halfExtent.y, record.corner, record.feather])
         case .backdrop(let radius, let saturation, let tint, let opacity):
-            let reach = Float(max(0, radius) * scale)
-            let saturation = Float(min(max(0, saturation), 2))
-            let strength = min(max(0, opacity), 1)
-            let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.surface, opacity: strength), to: .extendedLinearSRGB)
-            let neutral = reach < 0.25 && saturation == 1 && color.w == 0
-            return SurfaceBlurRecipe(passes: .sample(neutral ? .copy : .backdrop), parameters: SIMD4(reach, saturation, 0, 0), tint: color, taps: taps + 2)
+            let record = Self.backdrop(radius: radius, saturation: saturation, budget: budget)
+            let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.surface, opacity: min(max(0, opacity), 1)), to: .extendedLinearSRGB)
+            let neutral = record.radius < 0.25 && record.saturation == 1 && color.w == 0
+            return SurfaceBlurRecipe(
+                passes: neutral ? .copy : .single(.init(.backdrop, record), support: record.radius / record.taps.squareRoot()), scalars: [record.radius, record.saturation], tint: color)
         case .directional(let mode, let strength, let angle, let center):
-            let reach = Float(max(0, strength) * scale)
-            return SurfaceBlurRecipe(
-                passes: .sample(reach < 0.25 ? .copy : .directional), parameters: SIMD4(reach, Float(center.x), Float(center.y), Float(angle.radians)), mode: mode.rawValue, taps: taps + 1)
+            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, budget: budget)
+            return SurfaceBlurRecipe(passes: record.radius < 0.25 ? .copy : .single(.init(.directional, record)), scalars: [record.radius, record.center.x, record.center.y, record.angle])
         case .spectralRainbow(let spread, let angle):
-            let reach = Float(max(0, spread) * scale)
-            return SurfaceBlurRecipe(passes: .sample(reach < 0.1 ? .copy : .spectral), parameters: SIMD4(reach, Float(angle.radians), 0, 0))
+            let record = Self.spectral(spread: spread, angle: angle, budget: budget)
+            return SurfaceBlurRecipe(passes: Self.reach(spread, budget) < 0.1 ? .copy : .single(.init(.spectral, record)), scalars: [record.axis.x, record.axis.y])
         case .gaussian(let radius, let sigma, let axis, let edge):
-            let reach = Float(max(0, radius) * scale)
-            return SurfaceBlurRecipe(
-                passes: reach < 0.25 ? .sample(.copy) : .gaussian(axis), parameters: SIMD4(reach, 0, 0, Float(Self.deviation(sigma, radius: radius) * scale)), edge: edge, taps: taps)
+            let records = axis.spatialOrder.map { axis in Self.gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget) }
+            let reach = Self.reach(radius, budget)
+            return SurfaceBlurRecipe(passes: reach < 0.25 ? .copy : .gaussian(records), scalars: [reach] + records.map(\.sigma))
         case .dualKawase(let radius, let karis, let passes, let edge):
-            let reach = Float(max(0, radius) * scale)
-            return SurfaceBlurRecipe(passes: reach < 0.25 ? .sample(.copy) : .kawase(Self.kawasePassCount(passes, budget: budget), karis: karis), parameters: SIMD4(reach, 0, 0, 0), edge: edge)
+            let reach = Self.reach(radius, budget)
+            return SurfaceBlurRecipe(passes: reach < 0.25 ? .copy : .kawase(radius: reach, passes: Self.kawasePassCount(passes, budget: budget), karis: karis), scalars: [reach], edge: edge.code)
         }
     }
 }
 
 extension MTLTexture {
-    fileprivate func blurCrop(_ pixelExtent: CGRect?, device: any MTLDevice) throws(RenderingError) -> SIMD4<UInt32> {
+    fileprivate func blurCrop(_ pixelExtent: CGRect?, device: any MTLDevice) throws(RenderingError) -> (origin: SIMD2<UInt32>, width: Int, height: Int) {
         try RenderingError.require(self.device === device, .sameDevice)
         try RenderingError.require(textureType == .type2D, .textureType(textureType))
         try RenderingError.require(pixelFormat.isBlurColor, .pixelFormat(pixelFormat))
@@ -289,12 +268,12 @@ extension MTLTexture {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let extent = pixelExtent ?? bounds
         try RenderingError.require(extent.size.width > 0 && extent.size.height > 0 && extent.integral == extent && bounds.contains(extent), .region)
-        return SIMD4(UInt32(extent.origin.x), UInt32(extent.origin.y), UInt32(extent.width), UInt32(extent.height))
+        return (SIMD2(UInt32(extent.origin.x), UInt32(extent.origin.y)), Int(extent.width), Int(extent.height))
     }
 }
 
 extension CoverageField.Raster {
-    fileprivate func shaderField(fit override: CoverageField.ImageFit? = nil) throws(RenderingError) -> BlurImageField {
+    fileprivate func shaderField(fit override: CoverageField.ImageFit? = nil) throws(RenderingError) -> BlurRasterRecord {
         try RenderingError.require(
             texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
             .pixelFormat(texture.pixelFormat))
@@ -307,12 +286,25 @@ extension CoverageField.Raster {
             case .signedDistance(let width) where width.isFinite && width > 0: width
             case .signedDistance: throw .init(.unmet(.parameters))
             }
-        return BlurImageField(extent: try geometry(), fit: UInt32((override ?? fit).rawValue), channel: channel.rawValue, feather: feather, reserved: 0)
+        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).coverage, channel: channel.code, feather: feather)
+    }
+}
+
+extension CoverageField.Raster.Channel {
+    fileprivate var code: TextureChannel {
+        switch self {
+        case .red: .red
+        case .green: .green
+        case .blue: .blue
+        case .alpha: .alpha
+        }
     }
 }
 
 extension MTLPixelFormat {
-    fileprivate var blurIntermediate: MTLPixelFormat { self == .rgba32Float ? .rgba32Float : PixelContract.sdr.pixelFormat(for: .intermediate) }
+    fileprivate func blurIntermediate(on device: any MTLDevice) -> Self {
+        self == .rgba32Float && device.supports32BitFloatFiltering ? .rgba32Float : PixelContract.sdr.pixelFormat(for: .intermediate)
+    }
 
     fileprivate var isBlurColor: Bool {
         switch self {

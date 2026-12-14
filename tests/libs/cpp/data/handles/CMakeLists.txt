@@ -12,7 +12,7 @@ target_link_libraries(rasm-handles-model PRIVATE rasm-handles magic_enum::magic_
 
 add_executable(rasm-handles-tests handles_test.cpp)
 target_compile_definitions(rasm-handles-tests PRIVATE RASM_HANDLES_SEED_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/handles_fuzzer_seed_corpus")
-target_link_libraries(rasm-handles-tests PRIVATE rasm-handles rasm-handles-model rasm-test-catch2-main magic_enum::magic_enum)
+target_link_libraries(rasm-handles-tests PRIVATE rasm-handles rasm-handles-model rasm-test-catch2-main)
 rasm_test(rasm-handles-tests)
 
 if("fuzzer-no-link" IN_LIST TOOLCHAIN_SANITIZERS)

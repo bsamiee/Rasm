@@ -166,7 +166,7 @@ public sealed class ScalerCoreImagePresenterTests {
         IMTLDevice? device = MTLDevice.SystemDefault;
         Assert.IsNotNull(device);
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
-        Vector4[] color = [.. Enumerable.Range(0, 48 * 32).Select(static i => new Vector4(0.5f + (((i * 7 % 13) - 6) * 0.05f), 0.4f, 0.3f, 1f))];
+        Vector4[] color = [.. Enumerable.Range(0, 48 * 32).Select(static i => new Vector4(0.5f + (i * 7 % 13 - 6) * 0.05f, 0.4f, 0.3f, 1f))];
         Vector4[] normal = [.. Enumerable.Repeat(new Vector4(0f, 0f, 1f, 1f), 48 * 32)];
         PixelPass data = MetalTests.Data(color, extent).Opaque;
 

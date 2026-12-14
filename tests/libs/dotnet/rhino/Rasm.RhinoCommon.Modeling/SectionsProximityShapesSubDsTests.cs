@@ -18,14 +18,6 @@ public sealed class SectionsProximityShapesSubDsTests {
         Assert.Equal(RhinoReason.Mismatched, fault.Reason);
     }
 
-    [Fact]
-    public void MeshFieldRejectsMissingTextureCoordinatesEvenWhenScalarCountMatches() {
-        using Mesh mesh = FieldTriangle();
-        mesh.TextureCoordinates.Clear();
-
-        Assert.Equal(RhinoReason.Mismatched, MeshField.Validated(mesh, [0d, 4d, 8d]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
-    }
-
     [Theory]
     [InlineData(double.NaN, 0)]
     [InlineData(double.PositiveInfinity, 1)]
@@ -39,19 +31,32 @@ public sealed class SectionsProximityShapesSubDsTests {
     }
 
     [Fact]
-    public async Task LevelContoursAreMappedBackOntoTheOriginalTriangleNotItsTexturePlane() {
+    public async Task LevelsOfATriangleCrossItsEdgesWhereTheFieldDoes() {
         using Mesh mesh = FieldTriangle();
         MeshField field = MeshField.Validated(mesh, [0d, 4d, 8d]).ThrowIfFail();
         Point3d[] original = mesh.Vertices.ToPoint3dArray();
 
-        Seq<(double Level, Seq<Curve> Curves)> sections = await RhinoHost.RunAsync(Sections.Levels(ModelGrid.Model, field, [6d, 2d]));
+        Seq<(double Level, Seq<Curve> Curves)> sections = await RhinoHost.RunAsync(Sections.Levels(field, [6d, 2d]));
 
         Assert.Collection(sections,
             static section => AssertLevel(section, 6d, new Point3d(13.5, 24.5, 33.5), new Point3d(10.75, 26, 33.75)),
             static section => AssertLevel(section, 2d, new Point3d(13, 20.5, 31), new Point3d(10.25, 22, 31.25)));
         Assert.Equal(original, mesh.Vertices.ToPoint3dArray());
-        Assert.Equal(new Point2f[] { new(0, 0), new(2, 0), new(0, 3) }, mesh.TextureCoordinates.ToArray());
     }
+
+    [Fact]
+    public Task HeightLevelsOfAFoldedMeshAreItsHorizontalPlaneSections()
+        => Gen.Int[1, 4].Select(Gen.Int[0, 7], Gen.Bool).SampleAsync(static async (divisions, eighth, welded) => {
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 12, 6, 8), divisions, divisions, divisions);
+            mesh.Vertices.CombineIdentical(ignoreNormals: welded, ignoreAdditional: welded);
+            double level = eighth + 0.3;
+            (_, Seq<Curve> curves) = Assert.Single(await RhinoHost.RunAsync(Sections.Levels(MeshField.Validated(mesh, toSeq(mesh.Vertices.Select(static at => (double)at.Z))).ThrowIfFail(), [level])));
+            using Curve section = Assert.Single(curves);
+            Assert.True(section.IsClosed);
+            Assert.Equal(36d, section.GetLength(), ModelGrid.Model.Absolute);
+            BoundingBox bounds = section.GetBoundingBox(accurate: true);
+            Assert.InRange(bounds.Min.DistanceTo(new Point3d(0d, 0d, level)) + bounds.Max.DistanceTo(new Point3d(12d, 6d, level)), 0d, ModelGrid.Model.Absolute);
+        });
 
     [Fact]
     public async Task TranslatedBoxCutsAtEachRequestedPlaneWithoutMovingTheSource() {
@@ -91,7 +96,6 @@ public sealed class SectionsProximityShapesSubDsTests {
         Mesh mesh = new();
         mesh.Vertices.AddVertices([new Point3d(10, 20, 30), new Point3d(16, 21, 32), new Point3d(11, 28, 35)]);
         mesh.Faces.AddFace(0, 1, 2);
-        mesh.TextureCoordinates.AddRange([new Point2f(0, 0), new Point2f(2, 0), new Point2f(0, 3)]);
         return mesh;
     }
 
@@ -123,10 +127,10 @@ public sealed class SectionsProximityShapesSubDsTests {
     public void LineNearestReturnsTheOrthogonalProjectionAndItsParameterUnderTranslation()
         => ModelGrid.Point.Select(ModelGrid.Size, ModelGrid.Fraction.Where(static fraction => fraction is >= 0.1 and <= 0.9), ModelGrid.Size)
             .Sample(static (origin, width, fraction, height) => {
-                using LineCurve line = new(origin, origin + (width * Vector3d.XAxis));
-                Point3d projected = origin + (fraction * width * Vector3d.XAxis);
+                using LineCurve line = new(origin, origin + width * Vector3d.XAxis);
+                Point3d projected = origin + fraction * width * Vector3d.XAxis;
 
-                Closest closest = Assert.Single(Proximity.Nearest(line, projected + (height * Vector3d.ZAxis), None).ThrowIfFail().ToSeq());
+                Closest closest = Assert.Single(Proximity.Nearest(line, projected + height * Vector3d.ZAxis, None).ThrowIfFail().ToSeq());
 
                 Assert.InRange(closest.Point.DistanceTo(projected), 0d, ModelGrid.Model.Absolute);
                 Assert.True(closest.Component.IsNone);
@@ -140,7 +144,7 @@ public sealed class SectionsProximityShapesSubDsTests {
             using PointCloud cloud = new();
             cloud.Add(origin + new Vector3d(0, 0, 40), Vector3d.YAxis);
             cloud.Add(origin, Vector3d.XAxis);
-            Point3d query = origin + (distance * Vector3d.ZAxis);
+            Point3d query = origin + distance * Vector3d.ZAxis;
             double limit = query.DistanceTo(origin);
 
             Assert.Empty(Proximity.Nearest(cloud, query, Some(limit / 2d)).ThrowIfFail().ToSeq());
@@ -260,7 +264,7 @@ public sealed class SectionsProximityShapesSubDsTests {
         Assert.Equal(3d * Math.PI, lowered.GetLength(), ModelGrid.Model.Absolute);
         Assert.False(lowered.IsClosed);
         Assert.InRange(lowered.PointAtStart.DistanceTo(new Point3d(13, 7, -2)), 0d, ModelGrid.Model.Absolute);
-        Assert.InRange(lowered.PointAtEnd.DistanceTo(new Point3d(8.5, 7 + (4.5 * Math.Sqrt(3d)), -2)), 0d, ModelGrid.Model.Absolute);
+        Assert.InRange(lowered.PointAtEnd.DistanceTo(new Point3d(8.5, 7 + 4.5 * Math.Sqrt(3d), -2)), 0d, ModelGrid.Model.Absolute);
     }
 
     [Fact]

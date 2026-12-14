@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document.Units;
+using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling;
@@ -50,97 +51,114 @@ public abstract partial record Interior {
 
     public PointContainment Contains(Tolerances tolerances, Point3d point)
         => Distance(tolerances, point) switch {
-            < 0d => PointContainment.Inside,
-            0d => PointContainment.Coincident,
-            > 0d => PointContainment.Outside,
             double.NaN => PointContainment.Unset,
+            var signed when Math.Abs(signed) <= tolerances.Absolute => PointContainment.Coincident,
+            < 0d => PointContainment.Inside,
+            _ => PointContainment.Outside,
         };
 
     public double Distance(Tolerances tolerances, Point3d point)
         => Switch(
             (Point: point, Tolerance: tolerances.Absolute),
-            solid: static (at, solid) => Signed(at.Point, at.Tolerance, solid.Brep.ClosestPoint(at.Point), solid.Extent, solid.Brep.IsPointInside),
-            closed: static (at, closed) => Signed(at.Point, at.Tolerance, closed.Mesh.ClosestPoint(at.Point), closed.Extent, closed.Mesh.IsPointInside),
-            planar: static (at, planar) => planar.Curve.Contains(at.Point, planar.Plane, at.Tolerance) switch {
-                PointContainment.Inside => -Proximity.Distance(planar.Curve, planar.Plane.ClosestPoint(at.Point)),
-                PointContainment.Coincident => 0d,
-                PointContainment.Outside => Proximity.Distance(planar.Curve, planar.Plane.ClosestPoint(at.Point)),
-                PointContainment.Unset => double.NaN,
-            });
+            solid: static (at, solid) => Signed(
+                Proximity.Reached(solid.Brep.ClosestPoint(at.Point), at.Point), at.Tolerance,
+                within => solid.Extent.MinimumDistanceTo(at.Point) <= within && solid.Brep.IsPointInside(at.Point, within, strictlyIn: true) ? PointContainment.Inside : PointContainment.Outside),
+            closed: static (at, closed) => Signed(
+                Proximity.Reached(closed.Mesh.ClosestPoint(at.Point), at.Point), at.Tolerance,
+                within => closed.Extent.MinimumDistanceTo(at.Point) <= within && closed.Mesh.IsPointInside(at.Point, within, strictlyIn: true) ? PointContainment.Inside : PointContainment.Outside),
+            planar: static (at, planar) => Signed(
+                Proximity.Distance(planar.Curve, planar.Plane.ClosestPoint(at.Point)), at.Tolerance, within => planar.Curve.Contains(at.Point, planar.Plane, within)));
 
-    private static double Signed(Point3d point, double tolerance, Point3d foot, BoundingBox extent, Func<Point3d, double, bool, bool> inside)
-        => Proximity.Reached(foot, point) switch {
-            var reach when reach <= tolerance => 0d,
-            var reach when extent.MinimumDistanceTo(point) <= tolerance && inside(point, tolerance, true) => -reach,
-            var reach => reach,
-        };
+    private static double Signed(double reach, double tolerance, Func<double, PointContainment> side)
+        => reach > RhinoMath.ZeroTolerance
+            ? side(Math.Min(tolerance, reach / 2d)) switch {
+                PointContainment.Inside => -reach,
+                PointContainment.Outside => reach,
+                PointContainment.Coincident => 0d,
+                PointContainment.Unset => double.NaN,
+            }
+            : double.IsNaN(reach) ? reach : 0d;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Proximity {
+    internal const double Unlimited = 0d;
+
     public static Fin<Option<Closest>> Nearest(GeometryBase subject, Point3d query, Option<double> limit)
+        => from reach in Reach(limit)
+           from foot in Foot(subject, query, reach)
+           from found in Found(foot.Filter(held => Within(held.At.DistanceTo(query), limit)).Map(static held => held.Closest()), limit)
+           select found;
+
+    public static Fin<Option<(Point3d OnCurve, Point3d OnObject, T Geometry)>> Nearest<T>(Curve curve, Seq<T> candidates, Option<double> limit) where T : GeometryBase
+        => Reach(limit).Bind(reach => Found(
+            Conversions.Present(curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int index, reach), (OnCurve: onCurve, OnObject: onObject, Index: index))
+                .Filter(held => Within(held.OnCurve.DistanceTo(held.OnObject), limit))
+                .Map(held => (held.OnCurve, held.OnObject, Geometry: candidates[held.Index])),
+            limit));
+
+    internal static double Distance(GeometryBase subject, Point3d query)
+        => Foot(subject, query, Unlimited).Match(Succ: foot => foot.Map(held => Reached(held.At, query)).IfNone(double.NaN), Fail: static _ => double.NaN);
+
+    internal static Fin<Option<(Point3d At, Func<Closest> Closest)>> Foot(GeometryBase subject, Point3d query, double reach)
         => subject switch {
-            Curve curve => Found(curve.ClosestPoint(query, out double t, limit.IfNone(0d)) ? Some(new Closest(
-                curve.PointAt(t), curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None, [t], Some(curve.TangentAt(t)))) : None, limit),
-            BrepFace face => Found(face.ClosestPointOnFace(query, out double u, out double v, limit.IfNone(0d)) ? Some(new Closest(
-                face.PointAt(u, v), Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Some(face.NormalAt(u, v)))) : None, limit),
-            Extrusion { CapCount: > 0 } extrusion => Capped(extrusion, query, limit),
-            Surface surface => Found(surface.ClosestPoint(query, out double u, out double v) ? Within(query, limit, new Closest(
-                surface.PointAt(u, v), None, [u, v], Some(surface.NormalAt(u, v)))) : None, limit),
-            Brep brep => Found(brep.ClosestPoint(query, out Point3d point, out ComponentIndex component, out double s, out double t, limit.IfNone(0d), out Vector3d normal) ? Some(new Closest(
-                point, Some(component), component.ComponentIndexType is ComponentIndexType.BrepEdge ? [s] : [s, t], Some(normal))) : None, limit),
-            Mesh mesh => Found(mesh.ClosestMeshPoint(query, limit.IfNone(0d)) is { } at ? Some(new Closest(
-                at.Point, Some(at.ComponentIndex), at.ComponentIndex.ComponentIndexType switch {
-                    ComponentIndexType.MeshFace => toSeq(at.T),
-                    ComponentIndexType.MeshTopologyEdge => [at.EdgeParameter],
+            Curve curve => curve.ClosestPoint(query, out double t, reach) && curve.PointAt(t) is var at
+                ? Some((At: at, Closest: fun(() => new Closest(
+                    at, curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None, [t], Some(curve.TangentAt(t))))))
+                : None,
+            BrepFace face => face.ClosestPointOnFace(query, out double u, out double v, reach) && face.PointAt(u, v) is var at
+                ? Some((At: at, Closest: fun(() => new Closest(at, Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Some(face.NormalAt(u, v))))))
+                : None,
+            Extrusion { CapCount: > 0 } extrusion => Capped(extrusion, query, reach),
+            Surface surface => surface.ClosestPoint(query, out double u, out double v) && surface.PointAt(u, v) is var at
+                ? Some((At: at, Closest: fun(() => new Closest(at, None, [u, v], Some(surface.NormalAt(u, v))))))
+                : None,
+            Brep brep => brep.ClosestPoint(query, out Point3d at, out ComponentIndex component, out double s, out double t, reach, out Vector3d normal)
+                ? Some((At: at, Closest: fun(() => new Closest(at, Some(component), component.ComponentIndexType is ComponentIndexType.BrepEdge ? [s] : [s, t], Some(normal)))))
+                : None,
+            Mesh mesh => Optional(mesh.ClosestMeshPoint(query, reach)).Map(found => (At: found.Point, Closest: fun(() => new Closest(
+                found.Point, Some(found.ComponentIndex), found.ComponentIndex.ComponentIndexType switch {
+                    ComponentIndexType.MeshFace => toSeq(found.T),
+                    ComponentIndexType.MeshTopologyEdge => [found.EdgeParameter],
                     _ => Seq<double>(),
-                }, Some(mesh.NormalAt(at)))) : None, limit),
-            SubD subd => Found(subd.ClosestPoint(query, out Point3d point, out SubDComponentParameter at, limit.IfNone(0d)) ? Some(new Closest(
-                point, Some(at.ComponentIndex), at.IsFaceParameter ? [at.FaceCornerIndex, at.FaceCornerParameters.X, at.FaceCornerParameters.Y] : at.IsEdgeParameter ? [at.EdgeParameter] : [], None)) : None, limit),
-            PointCloud cloud => Found(cloud.ClosestPoint(query) is >= 0 and var index ? Within(query, limit, new Closest(
-                cloud.PointAt(index), Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, index)), [], cloud.ContainsNormals ? Some(cloud[index].Normal) : None)) : None, limit),
+                }, Some(mesh.NormalAt(found)))))),
+            SubD subd => subd.ClosestPoint(query, out Point3d at, out SubDComponentParameter on, reach)
+                ? Some((At: at, Closest: fun(() => new Closest(
+                    at, Some(on.ComponentIndex), on.IsFaceParameter ? [on.FaceCornerIndex, on.FaceCornerParameters.X, on.FaceCornerParameters.Y] : on.IsEdgeParameter ? [on.EdgeParameter] : [], None))))
+                : None,
+            PointCloud cloud => Conversions.Present(cloud.ClosestPoint(query)).Map(index => (At: cloud.PointAt(index), Closest: fun(() => new Closest(
+                cloud.PointAt(index), Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, index)), [], cloud.ContainsNormals ? Some(cloud[index].Normal) : None)))),
             _ => Fault.Of(RhinoReason.Mismatched, subject.ObjectType),
         };
 
-    public static Fin<Option<(Point3d OnCurve, Point3d OnObject, T Geometry)>> Nearest<T>(Curve curve, Seq<T> candidates, Option<double> limit) where T : GeometryBase
-        => Found(curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int index, limit.IfNone(0d)) ? Some((OnCurve: onCurve, OnObject: onObject, Geometry: candidates[index])) : None, limit);
-
-    internal static double Distance(GeometryBase subject, Point3d query)
-        => subject switch {
-            Curve curve when curve.ClosestPoint(query, out double t) => Reached(curve.PointAt(t), query),
-            BrepFace face when face.ClosestPointOnFace(query, out double u, out double v, 0d) => Reached(face.PointAt(u, v), query),
-            Surface surface when surface.ClosestPoint(query, out double u, out double v) => Reached(surface.PointAt(u, v), query),
-            Brep brep => Reached(brep.ClosestPoint(query), query),
-            Mesh mesh => Reached(mesh.ClosestPoint(query), query),
-            SubD subd when subd.ClosestPoint(query, out Point3d point, out _, 0d) => Reached(point, query),
-            PointCloud cloud when cloud.ClosestPoint(query) is >= 0 and var index => Reached(cloud.PointAt(index), query),
-            _ => double.NaN,
-        };
+    private static Fin<Option<(Point3d At, Func<Closest> Closest)>> Capped(Extrusion extrusion, Point3d query, double reach) {
+        using Brep? brep = extrusion.ToBrep(splitKinkyFaces: false);
+        return Conversions.Required(brep).Bind(solid => Foot(solid, query, reach));
+    }
 
     internal static double Reached(Point3d foot, Point3d query) => foot.IsValid ? foot.DistanceTo(query) : double.NaN;
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Option<(Closest A, Closest B)>> Between(Mesh a, Mesh b, Option<double> limit, bool threaded = true)
-        => Native.WithGeometry([a, b], () => {
+        => IO.lift(() => Reach(limit)).Bind(_ => Native.WithGeometry([a, b], () => {
             rasm_rhino_mesh_proximity result = default;
             rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_meshes_closest_read((void*)Interop.NativeGeometryConstPointer(a),
                 (void*)Interop.NativeGeometryConstPointer(b), Conversions.Unset(limit), threaded, &result);
             return status is rasm_rhino_status.declined ? Option<(Closest A, Closest B)>.None
                 : status.ToFin(limit, result).Map(static found => Some((A: Located(found.a), B: Located(found.b))));
-        });
+        }));
 
     private static Closest Located(rasm_rhino_mesh_location at)
         => new(at.point, Some(new ComponentIndex(ComponentIndexType.MeshFace, at.face)), toSeq(((ReadOnlySpan<double>)at.weights).ToArray()), None);
 
-    private static Fin<Option<Closest>> Capped(Extrusion extrusion, Point3d query, Option<double> limit) {
-        using Brep? brep = extrusion.ToBrep(splitKinkyFaces: false);
-        return Conversions.Required(brep).Bind(solid => Nearest(solid, query, limit));
-    }
+    private static Fin<double> Reach(Option<double> limit)
+        => limit.Match(
+            Some: static reach => Fault.Unless(reach > 0d, RhinoReason.OutOfRange, reach).Map(_ => double.IsPositiveInfinity(reach) ? Unlimited : reach),
+            None: static () => Unlimited);
 
     private static Fin<Option<T>> Found<T>(Option<T> found, Option<double> limit)
         => found.IsSome || limit.IsSome ? found : Fault.Of(RhinoReason.Missing, nameof(Nearest));
 
-    private static Option<Closest> Within(Point3d query, Option<double> limit, Closest found)
-        => Reached(found.Point, query) <= limit.IfNone(double.PositiveInfinity) ? found : None;
+    private static bool Within(double distance, Option<double> limit) => limit.ForAll(reach => distance <= reach);
 }

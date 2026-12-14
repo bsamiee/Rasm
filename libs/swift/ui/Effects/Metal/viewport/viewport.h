@@ -94,8 +94,6 @@ static inline auto across(const float3 normal) -> float3 { return unit(cross(abs
 
 static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, saturate(coverage)); }
 
-static inline auto luminance(const float4 premultiplied) -> float { return rec709_luma(unpremultiply(premultiplied).rgb); }
-
 static inline auto surface_delta(const texture2d<float, access::read> positions, const uint2 p, const float3 center, const int2 offset) -> float3 {
     const float4 next = clamped(positions, int2(p) + offset);
     const float4 previous = clamped(positions, int2(p) - offset);

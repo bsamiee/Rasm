@@ -1,5 +1,6 @@
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Document.Units;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -21,23 +22,21 @@ public abstract partial record ParametricCurve {
     }
 
     public sealed record Involute : ParametricCurve {
-        private Involute(Curve baseCurve, double start) : base(Unwound(baseCurve, start), Joined(baseCurve.Domain, [start])) => (Base, Start) = (baseCurve, start);
+        private Involute(Curve baseCurve, double start, Func<double, Point3d> unwound) : base(unwound, Joined(baseCurve.Domain, [start])) => (Base, Start) = (baseCurve, start);
         public Curve Base { get; }
         public double Start { get; }
 
         public static Fin<Involute> Validated(Tolerances tolerances, Curve baseCurve, double start)
             => (Conversions.Within(baseCurve.Domain, start),
-             Smooth(CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G1_continuous)))
-                .Apply((at, _) => new Involute(baseCurve, at)).As();
+             Smooth(CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G1_continuous)),
+             ArcLengths.Of(baseCurve))
+                .Apply((at, _, arcs) => arcs.At(at).Map(wound => new Involute(baseCurve, at, Unwound(baseCurve, arcs, wound)))).As().Bind(static involute => involute);
 
-        private static Func<double, Point3d> Unwound(Curve baseCurve, double start) {
-            ArcLengths arcs = new(baseCurve);
-            double wound = arcs.At(start);
-            return t => {
+        private static Func<double, Point3d> Unwound(Curve baseCurve, ArcLengths arcs, double wound)
+            => t => {
                 (Point3d point, Vector3d tangent) = CurveEvaluation.Ray(baseCurve, t);
-                return point - (tangent * (arcs.At(t) - wound));
+                return point - tangent * (arcs.At(t).ThrowIfFail() - wound);
             };
-        }
     }
 
     public sealed record Evolute : ParametricCurve {
@@ -45,10 +44,16 @@ public abstract partial record ParametricCurve {
         public Curve Base { get; }
 
         public static Fin<Evolute> Validated(Tolerances tolerances, Curve baseCurve)
-            => (new Spacing.Inflections().Found(tolerances, baseCurve).Bind(Smooth), new Spacing.CurvatureMaxima().Found(tolerances, baseCurve))
-                .Apply((_, maxima) => new Evolute(baseCurve, Joined(baseCurve.Domain, maxima + CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G2_continuous)))).As();
+            => (new Spacing.Inflections().Found(tolerances, baseCurve).Bind(Smooth),
+             Products.Each(toSeq(Enumerable.Range(0, baseCurve.SpanCount).Select(baseCurve.SpanDomain)), (span, index) => Bent(baseCurve, span, index)),
+             new Spacing.CurvatureMaxima().Found(tolerances, baseCurve))
+                .Apply((_, _, maxima) => new Evolute(baseCurve, Joined(baseCurve.Domain, maxima + CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G2_continuous)))).As();
 
-        private static Point3d Center(Point3d point, Vector3d curvature) => point + (curvature / curvature.SquareLength);
+        private static Fin<Unit> Bent(Curve curve, Interval span, int index)
+            => CurveEvaluation.Measured(curve, span.T0, span.T1)
+                .Bind(length => Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(at => curve.CurvatureAt(span.ParameterAt(at)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index));
+
+        private static Point3d Center(Point3d point, Vector3d curvature) => point + curvature / curvature.SquareLength;
     }
 
     private static Fin<Unit> Smooth(Seq<double> breaks) => Fault.Unless(breaks.IsEmpty, RhinoReason.Invalid, breaks.Count);
@@ -94,9 +99,21 @@ public static class CurveLowerings {
 
     // --- [TRACING]
 
+    private const int Samples = 32;
+
     internal static IO<NurbsCurve> Traced(Func<double, Point3d> point, Seq<double> joins, Tolerances tolerances)
-        => (from lines in Products.Acquired(Products.Many(() => joins.Zip(joins.Tail, static (start, end) => NurbsCurve.CreateFromLine(new Line(start, 0d, 0d, end, 0d, 0d)))))
-            from pieces in Products.Acquired(Morphs.Morph(tolerances, lines, new MorphKind.Point(at => point(at.X)), preserveStructure: false, quickPreview: false))
-            from whole in Edits.Apply(Stage.Geometry<NurbsCurve>(), pieces[0], [Step.Of<NurbsCurve>(held => pieces.Tail.ForAll(held.Append))])
-            select whole).Bracket();
+        => Products.Acquired(Products.Transfer(joins.Zip(joins.Tail, (start, end) => Piece(point, new Interval(start, end), tolerances))))
+            .Bind(static pieces => Edits.Apply(Stage.Geometry<NurbsCurve>(), pieces[0], [Step.Of<NurbsCurve>(held => pieces.Tail.ForAll(held.Append))])).Bracket();
+
+    private static IO<NurbsCurve> Piece(Func<double, Point3d> point, Interval domain, Tolerances tolerances)
+        => (from reach in IO.lift(() => Reach(point, domain))
+            from line in Products.Acquired(Products.Of(() => NurbsCurve.CreateFromLine(new Line(Point3d.Origin, Vector3d.XAxis, reach))))
+            from traced in Morphs.Morph(tolerances, Seq(line), new MorphKind.Point(at => point(domain.ParameterAt(at.X / reach))), preserveStructure: false, quickPreview: false)
+            from spanned in IO.lift(() => traced[0].Domain = domain)
+            select traced[0]).Bracket();
+
+    internal static Fin<double> Reach(Func<double, Point3d> point, Interval domain) {
+        double reach = new Polyline(Enumerable.Range(0, Samples + 1).Select(sample => point(domain.ParameterAt((double)sample / Samples)))).Length;
+        return Fault.Unless(reach is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, domain).Map(_ => reach);
+    }
 }

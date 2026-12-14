@@ -217,7 +217,7 @@ public static class Fields {
     // --- [TEXT]
 
     public static PanelField Note(WidgetState<string> text, LocalizeStringPair caption) {
-        PartInput edit = new PartInput.Press(text.Run(held => Uncanceled(HostDialogs.ShowEditBox(caption, caption, held, multiline: true), held)));
+        PartInput edit = new PartInput.Press(text.Run(held => Uncanceled(Showing.ShowEditBox(caption, caption, held, multiline: true), held)));
         return new PanelField.Drawn(cell =>
             new Part(cell.Outline(0d, cell.Width), new Primitive.Label(text.Value, new Place(Inset, Inset, 0d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }) {
                 Role = WidgetRole.Field, Input = edit,

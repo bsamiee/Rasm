@@ -55,14 +55,15 @@ public sealed record Hull {
 
     public Fin<Seq<Point3d>> Poles(Point3d centre, double tolerance) {
         Point3d inside = Middle(Points);
-        return Products.Each(Facets, (facet, index) =>
+        Fin<Seq<Point3d>> feet = Products.Each(Facets, (facet, index) =>
             from corners in Fin.Succ(facet.Map(at => Points[at]).Strict())
             from normal in FacetNormal(corners, index)
             let middle = Middle(corners)
             let outward = normal * double.Sign(normal * (middle - inside))
             let distance = outward * (middle - centre)
             from clear in Fault.Unless(distance > tolerance, RhinoReason.OutOfRange, distance, index)
-            select centre + (outward / distance));
+            select centre + outward * distance);
+        return feet.Map(planes => Conversions.Rows(Point3d.CullDuplicates(planes, tolerance)).Map(foot => centre + (foot - centre) / centre.DistanceToSquared(foot)).Strict());
     }
 
     private static Point3d Middle(Seq<Point3d> points) => points.Fold(Point3d.Origin, static (sum, point) => sum + point) / points.Count;

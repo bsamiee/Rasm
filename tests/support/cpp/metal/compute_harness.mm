@@ -15,9 +15,7 @@ auto rgba32f_pass(const Compute_harness& harness, std::string_view entry, MTLSiz
     const id<MTLTexture> input = input_pixels.empty() ? nil : checked(harness.texture(extent, output.pixelFormat, MTLTextureUsageShaderRead, std::as_bytes(input_pixels)));
     const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = input}};
     const auto active = std::span{textures}.first(input_pixels.empty() ? 1UZ : textures.size());
-    const auto dispatched = harness.dispatch(entry, extent, buffers, std::nullopt, active);
-    INFO(dispatched.error_or(Compute_error{}).detail);
-    REQUIRE_THAT(dispatched, expected_value());
+    checked(harness.dispatch(entry, extent, buffers, std::nullopt, active));
     return checked(harness.read_texture<std::array<float, 4>>(output));
 }
 

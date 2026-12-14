@@ -541,6 +541,7 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
         };
         return joined(uploaded_value(harness, bins_a),
             uploaded_value(harness, bins_b),
+            uploaded_value(harness, std::uint32_t{0U}),
             uploaded_value(harness, std::uint32_t{1U}),
             uploaded_value(harness, grad_p),
             uploaded_value(harness, stripe_p),
@@ -552,20 +553,20 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float))
             .transform([&](const auto& held) {
-                const auto& [ba, bb, prefix_flag, grad_buf, stripe_buf, colors, bins, within, totals, groups, grad_out, stripe_out] = held;
+                const auto& [ba, bb, exclusive, inclusive, grad_buf, stripe_buf, colors, bins, within, totals, groups, grad_out, stripe_out] = held;
                 const auto frame = [&](id<MTLBuffer> bin_buf) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{
                             .entry = "ramp_bins", .grid = bin_ext.size(), .buffers = {{.index = 0, .buffer = bin_buf}}, .textures = {{.index = 0, .texture = bins}, {.index = 1, .texture = colors}}},
                         Dispatch{.entry = "image_row_prefix",
                             .grid = bin_ext.size(),
-                            .buffers = {{.index = 0, .buffer = prefix_flag}},
+                            .buffers = {{.index = 0, .buffer = exclusive}},
                             .textures = {{.index = 0, .texture = within}, {.index = 1, .texture = bins}},
                             .threadgroup = MTLSizeMake(64U, 1U, 1U)},
                         Dispatch{.entry = "ramp_totals", .grid = total_ext.size(), .textures = {{.index = 0, .texture = totals}, {.index = 1, .texture = bins}, {.index = 2, .texture = within}}},
                         Dispatch{.entry = "image_row_prefix",
                             .grid = total_ext.size(),
-                            .buffers = {{.index = 0, .buffer = prefix_flag}},
+                            .buffers = {{.index = 0, .buffer = inclusive}},
                             .textures = {{.index = 0, .texture = groups}, {.index = 1, .texture = totals}},
                             .threadgroup = MTLSizeMake(16U, 1U, 1U)},
                         Dispatch{.entry = "ramp_gradient",

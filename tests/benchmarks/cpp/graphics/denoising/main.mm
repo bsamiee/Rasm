@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "bench/metric.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "metal/gpu_case.hpp"
@@ -147,6 +148,7 @@ auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int
 
 auto rasm::bench::register_benchmarks() -> void {
     record_gpu_context();
+    describe("denoising", std::array{Metric{.name = "denoised_mse", .sampling = Sampling::context}});
     const std::function<std::chrono::steady_clock::time_point()> clock = std::ref(std::chrono::steady_clock::now);
     std::ranges::for_each(execute_rows, [&](const Execute_row& row) {
         const std::span<const std::array<std::int64_t, 2>> sizes = row.all_sizes ? std::span<const std::array<std::int64_t, 2>>{resolutions} : std::span<const std::array<std::int64_t, 2>>{hd_and_4k};

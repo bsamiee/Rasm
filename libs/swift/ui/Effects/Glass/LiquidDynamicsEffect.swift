@@ -3,9 +3,20 @@ internal import EffectsLayout
 internal import Interface
 public import SwiftUI
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum LiquidFunction: String, EffectFunction {
+    case organicGlass = "organic_glass"
+    case drops = "liquid_drops"
+    case jelly
+    case caustics
+
+    var usage: Shader.UsageType { .layerEffect }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum LiquidDynamicsEffect: InlineSurfaceEffect {
+public enum LiquidDynamicsEffect: DrawnEffect {
     case organicLiquidGlass(morphSmoothness: CGFloat = 24, dropletScale: CGFloat = 0.28, shadowFeather: CGFloat = 12, refractionPixels: CGFloat = 10, tint: Color? = nil, tintOpacity: CGFloat = 0.1)
     case orbitingDrops(dropCount: Int = 3, dropRadius: CGFloat = 18, orbitRadius: CGFloat = 34, morphSmoothness: CGFloat = 14, rimColor: Color? = nil)
     case volumetricJelly(thickness: CGFloat = 16, squash: CGFloat = 0.08, absorptionDensity: CGFloat = 0.08, tint: Color? = nil, tintOpacity: CGFloat = 0.25, specularColor: Color? = nil)
@@ -34,47 +45,31 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let scale = Float(budget.sampleScale)
-        return switch self {
-        case .organicLiquidGlass(let morphSmoothness, let dropletScale, let shadowFeather, let refractionPixels, let tint, let tintOpacity):
-            {
-                let pointer = context.interaction.isActive ? context.interaction.normalizedLocation : .zero
-                let refract = Float(min(max(refractionPixels, 0), 24)) * scale
-                let uniforms = EffectUniforms.make(
-                    primary: context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), secondary: context.theme.shadow,
-                    params0: SIMD4(Float(max(4, morphSmoothness)), Float(min(max(dropletScale, 0.12), 0.48)), Float(max(2, shadowFeather)), refract),
-                    params1: SIMD4(Float(pointer.x), Float(pointer.y), 0, 0), time: Float(context.time))
-                return .layer(EffectShaderID.organicLiquidGlass.shader(uniforms), maxSampleOffset: CGSize(width: CGFloat(refract), height: CGFloat(refract)))
-            }()
-        case .orbitingDrops(let dropCount, let dropRadius, let orbitRadius, let morphSmoothness, let rimColor):
-            {
-                let clampedRadius = max(4, dropRadius)
-                let pad = clampedRadius * 0.55 * CGFloat(budget.sampleScale)
-                let uniforms = EffectUniforms.make(
-                    primary: context.resolveColor(rimColor, fallback: \.border),
-                    params0: SIMD4(Float(min(max(dropCount, 1), 6)), Float(clampedRadius), Float(max(0, orbitRadius)), Float(max(4, morphSmoothness))), params1: SIMD4(scale, 0, 0, 0),
-                    time: Float(context.time))
-                return .layer(EffectShaderID.orbitingRefractiveDrops.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
-            }()
-        case .volumetricJelly(let thickness, let squash, let absorptionDensity, let tint, let tintOpacity, let specularColor):
-            {
-                let effThickness = Float(min(max(thickness, 4), 48)) * scale
-                let uniforms = EffectUniforms.make(
-                    primary: context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)), secondary: context.resolveColor(specularColor, fallback: \.primaryInk),
-                    params0: SIMD4(effThickness, Float(min(max(squash, -0.35), 0.35)), Float(min(max(absorptionDensity, 0.01), 0.25)), 0), time: Float(context.time))
-                let pad = CGFloat(effThickness * 0.7)
-                return .layer(EffectShaderID.volumetricJellySDF.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
-            }()
-        case .waterCaustics(let waveScale, let amplitude, let causticGain, let speed, let tint):
-            {
-                let effectiveAmp = Float(min(max(amplitude, 0), 24)) * scale
-                let uniforms = EffectUniforms.make(
-                    primary: context.resolveColor(tint, fallback: \.primaryInk), params0: SIMD4(Float(max(1, waveScale)), effectiveAmp, Float(min(max(causticGain, 0), 2)), Float(speed)),
-                    time: Float(context.time))
-                let pad = CGFloat(effectiveAmp) * 40.4
-                return .layer(EffectShaderID.waterCausticRefraction.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
-            }()
+        let time = Float(context.time)
+        switch self {
+        case .organicLiquidGlass(let smoothness, let droplet, let shadow, let refraction, let tint, let tintOpacity):
+            let pointer = context.interaction.normalizedLocation
+            let record = OrganicGlassRecord(
+                pointer: SIMD2(Float(pointer.x), Float(pointer.y)), pointed: context.interaction.isActive ? 1 : 0, time: time, smoothness: Float(max(8, smoothness)),
+                droplet: Float(min(max(droplet, 0.12), 0.48)), shadow: Float(max(4, shadow)), refraction: Float(min(max(refraction, 0), 24)) * scale)
+            let colors = [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.theme.shadow]
+            return EffectDraw(LiquidFunction.organicGlass, record, colors: colors, reach: Self.square(record.refraction))
+        case .orbitingDrops(let count, let radius, let orbit, let smoothness, let rimColor):
+            let record = LiquidDropsRecord(
+                count: UInt32(min(max(count, 1), 6)), time: time, radius: Float(max(4, radius)), orbit: Float(max(0, orbit)), smoothness: Float(max(6, smoothness)), refraction: scale)
+            return EffectDraw(LiquidFunction.drops, record, colors: [context.resolveColor(rimColor, fallback: \.border)], reach: Self.square(record.radius * 0.55 * scale))
+        case .volumetricJelly(let thickness, let squash, let absorption, let tint, let tintOpacity, let specular):
+            let record = JellyRecord(
+                time: time, thickness: max(Float(min(max(thickness, 4), 48)) * scale, 4), squash: Float(min(max(squash, -0.35), 0.35)), absorption: Float(min(max(absorption, 0.01), 0.25)))
+            let colors = [context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(specular, fallback: \.primaryInk)]
+            return EffectDraw(LiquidFunction.jelly, record, colors: colors, reach: Self.square(record.thickness * 0.7))
+        case .waterCaustics(let waveScale, let amplitude, let gain, let speed, let tint):
+            let record = CausticsRecord(drift: time * Float(speed), scale: Float(max(1, waveScale)), amplitude: Float(min(max(amplitude, 0), 24)) * scale, gain: Float(min(max(gain, 0), 2)))
+            return EffectDraw(LiquidFunction.caustics, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], reach: Self.square(record.amplitude * 40.4))
         }
     }
+
+    private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }
 }

@@ -40,7 +40,7 @@ public static class ToneCurve {
         double blackResponse = double.Pow(black / white, 1d / paperPower);
         double slope = contrast * (1d - Metering.MiddleGray) / (1d - grayResponse);
         double filmPower = slope / paperPower;
-        double filmFog = Metering.MiddleGray / ((double.Pow(Metering.MiddleGray / black, 1d / slope) * double.Pow((1d - blackResponse) / (1d - grayResponse), 1d / filmPower)) - 1d);
+        double filmFog = Metering.MiddleGray / (double.Pow(Metering.MiddleGray / black, 1d / slope) * double.Pow((1d - blackResponse) / (1d - grayResponse), 1d / filmPower) - 1d);
         ToneCurveShape.Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
         ReadOnlySpan<float> constants = [curve.White, curve.Offset, curve.Exponent, curve.Skew];
         return Fault.Unless(!constants.ContainsAnyExceptInRange(0f, float.MaxValue), ImagingReason.Range, (contrast, skew, black, peak)).Map(ToneCurveShape (_) => curve);
@@ -49,12 +49,12 @@ public static class ToneCurve {
     public static ToneCurveShape Piecewise(float toeStrength, float toeLength, float shoulderAngle, float gamma, float shoulderStrength, float shoulderLength) {
         double toeX = 0.5d * double.Pow(double.Clamp(toeLength, 0d, 1d), 2.2d);
         double toeY = (1d - double.Clamp(toeStrength, 0d, 1d)) * toeX;
-        double shoulderX = toeX + ((1d - double.Clamp(shoulderLength, 1e-5d, 1d)) * (1d - toeY));
+        double shoulderX = toeX + (1d - double.Clamp(shoulderLength, 1e-5d, 1d)) * (1d - toeY);
         double stops = double.Max(shoulderStrength, 0d);
         double white = toeX - toeY + double.Exp2(stops);
         double overshoot = double.Clamp(shoulderAngle, 0d, 1d) * stops;
         return new ToneCurveShape.Segmented(
-            new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + (2d * overshoot))), (float)(1d + (0.5d * overshoot)), gamma, (float)white);
+            new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + 2d * overshoot)), (float)(1d + 0.5d * overshoot), gamma, (float)white);
     }
 
     public static Fin<ToneCurveShape> Drago(float bias, WhiteLevel white, Luminance peak)

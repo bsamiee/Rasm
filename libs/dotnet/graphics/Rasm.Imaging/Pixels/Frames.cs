@@ -3,6 +3,8 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
+using Rasm.Imaging.Color;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
@@ -20,8 +22,8 @@ public sealed partial class PixelExtent {
 
     public PixelExtent Fitted(PixelExtent bound)
         => (long)bound.Width * Height <= (long)bound.Height * Width
-            ? bound.Width < Width ? new(bound.Width, (int)((((long)Height * bound.Width) + Width - 1) / Width)) : this
-            : bound.Height < Height ? new((int)((((long)Width * bound.Height) + Height - 1) / Height), bound.Height) : this;
+            ? bound.Width < Width ? new(bound.Width, (int)(((long)Height * bound.Width + Width - 1) / Width)) : this
+            : bound.Height < Height ? new((int)(((long)Width * bound.Height + Height - 1) / Height), bound.Height) : this;
 
     public static Fin<PixelExtent> Validated(int width, int height)
         => Fault.Unless(width >= 1 && height >= 1 && width <= System.Array.MaxLength / 4 / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
@@ -65,45 +67,104 @@ public abstract partial class PixelLayout {
 
         internal override unsafe void Read(nint address, int stride, Memory2D<Vector4> target)
             => _ = Parallel.For(0, target.Height, y => PixelOperations<TPixel>.Instance.ToVector4(
-                SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + ((nint)y * stride)), target.Width), target.Span.GetRowSpan(y)));
+                SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + (nint)y * stride), target.Width), target.Span.GetRowSpan(y)));
     }
+}
+
+[SmartEnum]
+public abstract partial class AlphaConvention {
+    public static readonly AlphaConvention Straight = new Law<Unassociating>();
+    public static readonly AlphaConvention Associated = new Law<Associating>();
+
+    internal abstract void Convert(ReadOnlySpan<Vector4> source, Span<Vector4> destination);
+
+    private sealed class Law<TKernel> : AlphaConvention where TKernel : struct, IKernel<Vector4, Vector4> {
+        internal override void Convert(ReadOnlySpan<Vector4> source, Span<Vector4> destination) => source.Into(destination, default(TKernel));
+    }
+}
+
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record PixelContent {
+    public Option<ColorEncoding> Encoding => Switch(values: static _ => None, colors: static colors => colors.Stated);
+
+    public sealed record Values : PixelContent;
+
+    public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent;
+
+    public PixelContent Encoded(Option<ColorEncoding> encoding) => Switch(encoding, values: static PixelContent (_, values) => values, colors: static (stated, colors) => colors with { Stated = stated });
+
+    internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> To(AlphaConvention alpha)
+        => this is Colors colors && colors.Alpha != alpha ? alpha.Convert : static (source, destination) => source.CopyTo(destination);
 }
 
 public sealed class PixelFrame {
     private readonly Vector4[] _pixels;
 
-    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent)
+    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content) : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, _pixels) = (origin, size, extent, pixels);
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels)
+        => (Origin, Size, Extent, Content, _pixels) = (origin, size, extent, content, pixels);
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
     public PixelExtent Extent { get; }
+    public PixelContent Content { get; }
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
 
-    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels)
-        => texels.ToArray() switch { var row => PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, row)) };
+    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content)
+        => texels.ToArray() switch { var row => PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row)) };
 
-    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout) {
-        PixelFrame frame = new(origin, size, extent);
+    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout, PixelContent content) {
+        PixelFrame frame = new(origin, size, extent, content);
         layout.Read(address, stride, new(frame._pixels, size.Height, size.Width));
         return frame;
     }
 
-    internal static IO<PixelFrame> Filled(PixelExtent extent, Func<Memory2D<Vector4>, IO<Unit>> fill)
-        => from frame in IO.lift(() => new PixelFrame(default, extent, extent))
-           from filled in fill(new(frame._pixels, extent.Height, extent.Width))
+    internal static IO<PixelFrame> Filled(PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill) => Filled(default, extent, extent, content, fill);
+
+    internal static IO<PixelFrame> Filled(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill)
+        => from frame in IO.lift(() => new PixelFrame(origin, size, extent, content))
+           from filled in fill(new(frame._pixels, size.Height, size.Width))
            select frame;
 
-    internal void Scanline<TResult, TKernel>(int y, Span<TResult> line, TKernel kernel) where TResult : unmanaged where TKernel : struct, IKernel<Vector4, TResult> {
-        Rectangle visible = Rectangle.Intersect(Window, new Rectangle(0, y, Extent.Width, 1));
+    public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels);
+
+    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha)
+        => _ = Parallel.For(0, Extent.Height, y => Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha));
+
+    internal PixelFrame Placed(Point origin, PixelExtent extent) => new(origin, Size, extent, Content, _pixels);
+
+    internal void Samples(int y, Span<float> samples) {
+        int lanes = samples.Length / Extent.Width;
+        using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Extent.Width);
+        Action<int, Span<Vector4>> read = lanes is 4 ? (at, row) => Scanline(at, row, AlphaConvention.Straight) : Covered;
+        read(y, line.Span);
+        MemoryMarshal.Cast<Vector4, float>(line.Span).AsSpan2D(Extent.Width, 4)[.., ..lanes].CopyTo(samples.AsSpan2D(Extent.Width, lanes));
+    }
+
+    private void Covered(int y, Span<Vector4> line) {
+        Scanline(y, line, AlphaConvention.Straight);
+        Span<Vector4> colors = Content is PixelContent.Values ? [] : line;
+        colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response)));
+    }
+
+    internal void Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {
+        Rectangle visible = Rectangle.Intersect(Window, new Rectangle(0, y, Extent.Width, 1)) is { Width: > 0, Height: > 0 } shown ? shown : Rectangle.Empty;
         line[..visible.Left].Clear();
         line[visible.Right..].Clear();
-        (visible.IsEmpty ? [] : View.Span.GetRowSpan(y - Origin.Y).Slice(visible.Left - Origin.X, visible.Width)).Into(line[visible.Left..visible.Right], kernel);
+        Content.To(alpha)(visible.IsEmpty ? [] : View.Span.GetRowSpan(y - Origin.Y).Slice(visible.Left - Origin.X, visible.Width), line[visible.Left..visible.Right]);
+    }
+
+    private readonly struct Flattening(Option<(Func<float, float> Light, Func<float, float> Signal)> response) : IKernel<Vector4, Vector4> {
+        public Vector4 Invoke(Vector4 source)
+            => source.W is 0f or 1f || response.IsNone
+                ? new(source.AsVector3() * source.W, 1f)
+                : response.Map(curve => new Vector4(
+                    curve.Signal(curve.Light(source.X) * source.W), curve.Signal(curve.Light(source.Y) * source.W), curve.Signal(curve.Light(source.Z) * source.W), 1f)).IfNone(source);
     }
 }

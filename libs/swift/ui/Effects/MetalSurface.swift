@@ -690,7 +690,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private var lastSubmittedSize: CGSize = .zero
     private var pipelineError: RenderingError?
     private var presentationGeneration: UInt64 = 0
-    private var lastPresentation: (order: (CFTimeInterval, Int), state: State)?
+    private var lastPresentation: (order: (CFTimeInterval, Int), state: State?)?
     fileprivate var onPresentation: (@MainActor @Sendable (State?) -> Void)?
     public private(set) var metalLayer: CAMetalLayer?
     public var lastPipelineError: RenderingError? {
@@ -936,6 +936,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                         }
                         try encoding.get()
                         try tick.validate()
+                        presentationObserver()?(nil, tick.drawable)
                     }
                     finishSubmission(ticket, clock: nextClock, on: ring, tick: tick, presentation: configuration.presentation)
                 case (.reflected(let bundle, let passes), let renderer?):
@@ -1175,11 +1176,11 @@ private final class DedicatedDisplayLinkRunner: Thread {
 
     // --- [PRESENTATION]
 
-    private func presentationObserver() -> (@Sendable (State, any CAMetalDrawable) -> Void)? {
+    private func presentationObserver() -> (@Sendable (State?, any CAMetalDrawable) -> Void)? {
         let origin = presentationGeneration
         let presentation = configuration.presentation
         switch (scheduling, onPresentation) {
-        case (.onDemandPasses, _), (_, .some):
+        case (.onDemand, _), (.onDemandPasses, _), (_, .some):
             return { @Sendable [weak self] state, drawable in
                 drawable.addPresentedHandler { [weak self] presented in
                     let timestamp = presented.presentedTime
@@ -1201,9 +1202,10 @@ private final class DedicatedDisplayLinkRunner: Thread {
                         case (let surface?, let time) where time > 0 && time.isFinite && surface.presentationGeneration == origin && surface.lastPresentation.map({ $0.order < order }) != false:
                             let previous = surface.lastPresentation?.state
                             surface.lastPresentation = (order, state)
-                            switch previous {
-                            case let previous? where previous == state: ()
-                            default: surface.onPresentation?(state)
+                            switch (previous, state) {
+                            case (_, nil): ()
+                            case (let previous?, _) where previous == state: ()
+                            case (_, let state?): surface.onPresentation?(state)
                             }
                         default: ()
                         }
@@ -1335,25 +1337,32 @@ extension MetalSurfaceView where State == EmptySurfaceState {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
-    private let configuration: MetalSurfaceConfiguration
-    private let scheduling: MetalSurfaceScheduling<State>
-    private let authoredColors: Set<Color>
-    private let pipelines: Set<EffectLibrary.Pipeline>
-    private let onPresentation: (@MainActor @Sendable (State?) -> Void)?
+public struct MetalSurface<State: Equatable & Sendable>: View {
+    @SwiftUI.State private var isInView = true
+    private let host: MetalSurfaceHost<State>
 
     public init(
         scheduling: MetalSurfaceScheduling<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         onPresentation: (@MainActor @Sendable (State?) -> Void)? = nil
-    ) {
-        self.configuration = configuration
-        self.scheduling = scheduling
-        self.authoredColors = authoredColors
-        self.pipelines = pipelines
-        self.onPresentation = onPresentation
-    }
+    ) { host = MetalSurfaceHost(configuration: configuration, scheduling: scheduling, authoredColors: authoredColors, pipelines: pipelines, onPresentation: onPresentation) }
 
-    public func makeNSView(context: Context) -> MetalSurfaceView<State> {
+    public var body: some View {
+        host.renderActivity(isInView ? .active : .paused).onGeometryChange(for: Bool.self) { proxy in
+            proxy.bounds(of: .scrollView).map { viewport in viewport.intersects(CGRect(origin: .zero, size: proxy.size)) } ?? true
+        } action: { shown in
+            isInView = shown
+        }
+    }
+}
+
+private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentable {
+    let configuration: MetalSurfaceConfiguration
+    let scheduling: MetalSurfaceScheduling<State>
+    let authoredColors: Set<Color>
+    let pipelines: Set<EffectLibrary.Pipeline>
+    let onPresentation: (@MainActor @Sendable (State?) -> Void)?
+
+    func makeNSView(context: Context) -> MetalSurfaceView<State> {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
         let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
@@ -1362,7 +1371,7 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
         return surface
     }
 
-    public func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
+    func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
         let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
@@ -1370,7 +1379,7 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
         nsView.update(configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, scheduling: scheduling, pipelines: pipelines)
     }
 
-    public static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) { nsView.tearDown() }
+    static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) { nsView.tearDown() }
 }
 
 extension MetalSurface where State == EmptySurfaceState {
@@ -1379,7 +1388,14 @@ extension MetalSurface where State == EmptySurfaceState {
     ) { self.init(scheduling: .reflected(bundle: bundle, passes: passes), configuration: configuration) }
 
     public init(
-        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
+        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
         encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
-    ) { self.init(scheduling: .mainDisplayLink(encoder: encoder), configuration: configuration) }
+    ) {
+        let scheduling: MetalSurfaceScheduling<State> =
+            switch cadence {
+            case .display: .mainDisplayLink(encoder: encoder)
+            case .demand: .onDemand(encoder: encoder)
+            }
+        self.init(scheduling: scheduling, configuration: configuration, pipelines: pipelines)
+    }
 }

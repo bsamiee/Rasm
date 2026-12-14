@@ -43,14 +43,14 @@ public sealed partial class HueCurveKind {
     private readonly float _slope;
     private readonly float _level;
 
-    internal PointCurve Neutral(GradingStyle style) => new(_inputs(style).Map(x => new Vector2(x, (_slope * x) + _level)));
+    internal PointCurve Neutral(GradingStyle style) => new(_inputs(style).Map(x => new Vector2(x, _slope * x + _level)));
 
-    internal bool IsIdentity(PointCurve curve) => curve.Points.ForAll(point => point.Y == (_slope * point.X) + _level);
+    internal bool IsIdentity(PointCurve curve) => curve.Points.ForAll(point => point.Y == _slope * point.X + _level);
 
     internal CurveKnots Fit(PointCurve curve) {
         double Turns(double x) => _periodic ? double.Floor(x) : 0d;
         Seq<(double X, double Y)> points = toSeq(curve.Points
-            .Map(point => (X: point.X - Turns(point.X), Y: point.Y - (_slope * Turns(point.X))))
+            .Map(point => (X: point.X - Turns(point.X), Y: point.Y - _slope * Turns(point.X)))
             .DistinctBy(static point => point.X)
             .OrderBy(static point => point.X));
         Seq<(double X, double Y)> knots = _periodic ? [(points[^1].X - 1d, points[^1].Y - _slope), .. points, (points[0].X + 1d, points[0].Y + _slope)] : points;

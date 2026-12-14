@@ -105,11 +105,11 @@ public sealed class DefinedChangeFeed : ChangeQueue {
         => Collect(
             from view in Products.Acquired(Products.Maybe(GetQueueView))
             from rows in toSeq(lightChanges).MapM(light => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
-                ? IO.pure((light.Id, Option<SceneLight>.None))
+                ? IO.pure<(Guid, SceneChange<SceneLight>)>((light.Id, new SceneChange<SceneLight>.Deleted()))
                 : from data in Products.Of(() => light.Data)
                   from converted in IO.lift(() => view.Filter(_ => data.CoordinateSystem is CoordinateSystem.Camera).Iter(held => ConvertCameraBasedLightToWorld(this, light, held)))
                   from copy in Products.Copied(data)
-                  select (light.Id, Some(new SceneLight(copy, Conversions.Present(light.MaterialId)))))
+                  select (light.Id, (SceneChange<SceneLight>)new SceneChange<SceneLight>.Written(new SceneLight(copy, Conversions.Present(light.MaterialId)))))
             select new SceneBatch { Lights = new(rows, tryAdd: false) });
 
     protected override void ApplyMaterialChanges(List<Rhino.Render.ChangeQueue.Material> mats)
@@ -160,8 +160,9 @@ public sealed class DefinedChangeFeed : ChangeQueue {
                 .Map(attributes => (plane.Id, new SceneClip(plane.IsEnabled, plane.Plane, toSeq(plane.ViewIds), attributes))))
             .Map(clips => new SceneBatch { ClippingPlanes = Changed(deleted, clips) });
 
-    private static HashMap<TKey, Option<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed)
-        => new(toSeq(deleted).Map(static id => (id, Option<T>.None)).Concat(changed.Map(static held => (held.Id, Some(held.Row)))), tryAdd: false);
+    private static HashMap<TKey, SceneChange<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed) where T : notnull
+        => new(toSeq(deleted).Map<(TKey, SceneChange<T>)>(static id => (id, new SceneChange<T>.Deleted()))
+            .Concat(changed.Map<(TKey, SceneChange<T>)>(static held => (held.Id, new SceneChange<T>.Written(held.Row)))), tryAdd: false);
 
     // --- [NOTICES]
 

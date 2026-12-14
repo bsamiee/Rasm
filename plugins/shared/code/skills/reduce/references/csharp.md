@@ -133,7 +133,7 @@ C# states behavior on nominal types, and its compiler and source generators writ
 - Text forms: `[ObjectFactory<string>]` with one `Validate` and one `ToValue` writes `Parse`, `TryParse`, `IParsable`, and serializer conversions
 - Smart enums: `[SmartEnum]` items holding data and `[UseDelegateFromConstructor]` behavior replace an `enum` and a `switch` per reader
 - Item sets: `Items` lists a set once, and generic code reaches `Items`, `Get`, and `TryGet` of every set through `ISmartEnum<TKey, T, TError>`
-- Unions: `[RegularUnion]` partial record, `closed` on .NET 11, closes nested `sealed` cases under a private constructor and an exhaustive `Switch`
+- Unions: `[RegularUnion]` partial record, `closed` where `IsClosedTypeAttribute` exists, closes nested `sealed` cases under a private constructor and an exhaustive `Switch`
 - Language unions: `union X(A, B)` closes a union over existing types, and switch expressions missing a case fail CS8509
 - Accessors: `[UnsafeAccessor]` extern methods read non-public host members by signature, in place of reflection over a name string
 

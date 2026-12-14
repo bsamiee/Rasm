@@ -105,18 +105,20 @@ auto rows_of(const ON_DepthImage& image, const ON_3dPoint& point) -> rasm_rhino_
 auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> source) -> std::expected<std::unique_ptr<const rasm_rhino_depth_scene::Triangles>, Refusal> {
     auto held = std::make_unique<rasm_rhino_depth_scene::Triangles>();
     auto& mesh = held->mesh;
-    return require(source && !source->IsEmpty() && mesh.Set(&*source, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, Refusal::declined).transform([&] {
-        const auto vertices = std::views::indices(static_cast<unsigned int>(mesh.m_V_count)) | std::views::transform([&](unsigned int vertex) {
-            ON_3dPoint location;
-            return mesh.GetVertexLocation(vertex, &location) ? rows_of(image, location) : rasm_rhino_depth_scene::Rows{};
-        }) | std::ranges::to<std::vector>();
-        const auto corners = std::views::counted(mesh.m_T, static_cast<std::ptrdiff_t>(mesh.m_T_count * mesh.m_T_stride));
-        held->rows = std::views::indices(mesh.m_T_count) | std::views::transform([&](std::size_t triangle) {
-            return std::ranges::fold_left(corners.subspan(triangle * mesh.m_T_stride, 3U), rasm_rhino_depth_scene::Rows{}, [&](auto rows, unsigned int vertex) { return rows | vertices[vertex]; });
-        }) | std::ranges::to<std::vector>();
-        held->covered = std::ranges::fold_left(held->rows, rasm_rhino_depth_scene::Rows{}, std::bit_or{});
-        return std::unique_ptr<const rasm_rhino_depth_scene::Triangles>{std::move(held)};
-    });
+    const auto located = [&](unsigned int vertex) {
+        ON_3dPoint location;
+        return require(mesh.GetVertexLocation(vertex, &location), Refusal::declined).transform([&] { return rows_of(image, location); });
+    };
+    return require(source && !source->IsEmpty() && mesh.Set(&*source, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, Refusal::declined)
+        .and_then([&] { return decode_each(std::views::indices(static_cast<unsigned int>(mesh.m_V_count)), located); })
+        .transform([&](const std::vector<rasm_rhino_depth_scene::Rows>& vertices) {
+            const auto corners = std::views::counted(mesh.m_T, static_cast<std::ptrdiff_t>(mesh.m_T_count * mesh.m_T_stride));
+            held->rows = std::views::indices(mesh.m_T_count) | std::views::transform([&](std::size_t triangle) {
+                return std::ranges::fold_left(corners.subspan(triangle * mesh.m_T_stride, 3U), rasm_rhino_depth_scene::Rows{}, [&](auto rows, unsigned int vertex) { return rows | vertices[vertex]; });
+            }) | std::ranges::to<std::vector>();
+            held->covered = std::ranges::fold_left(held->rows, rasm_rhino_depth_scene::Rows{}, std::bit_or{});
+            return std::unique_ptr<const rasm_rhino_depth_scene::Triangles>{std::move(held)};
+        });
 }
 
 auto capture_meshes(const ON_DepthImage& image, const std::ranges::sized_range auto& meshes) -> std::expected<rasm_rhino_depth_scene::Geometry, Refusal> {

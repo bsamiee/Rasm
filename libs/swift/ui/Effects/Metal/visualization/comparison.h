@@ -9,7 +9,10 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto compare_vector(const float4 pixel, const bool encoded) -> float4 { return float4(rgb_to_oklab(display_decoded(unpremultiply(pixel).rgb, encoded ? 3U : 0U)) * pixel.a, pixel.a); }
+static inline auto compare_vector(const float4 pixel, const bool encoded) -> float4 {
+    const float3 rgb = unpremultiply(pixel).rgb;
+    return float4(rgb_to_oklab(encoded ? srgb_decoded(rgb) : rgb) * pixel.a, pixel.a);
+}
 
 template <typename Reference, typename Candidate>
 static inline auto compare_magnitude(const Reference a, const Candidate b, const int radius, const bool encoded) -> float2 {

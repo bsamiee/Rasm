@@ -32,6 +32,35 @@ public sealed class Lut1D {
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
+
+    // --- [HALF_DOMAIN]
+
+    private static readonly int[] s_ascending = [.. Enumerable.Range(0, 0x7C00).Select(static step => 0xFBFF - step), .. Enumerable.Range(0, 0x7C00)];
+    private static readonly float[] s_halves = [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(static code => (float)BitConverter.UInt16BitsToHalf((ushort)code)).Select(static half =>
+        float.IsNaN(half) ? 0f : float.Clamp(half, (float)Half.MinValue, (float)Half.MaxValue))];
+
+    internal Fin<Lut1D> Reversed()
+        => Seq(0, 1, 2).Traverse(Solved).As().Map(solved => new Lut1D(
+            [.. Enumerable.Range(0, _data.Length).Select(at => solved[at % 3](s_halves[at / 3]))], DomainMinimum, DomainMaximum, halfDomain: true));
+
+    private Fin<Func<float, float>> Solved(int channel) {
+        float[] entries = [.. s_ascending.Select(code => float.Clamp(_data[3 * code + channel], float.MinValue, float.MaxValue))];
+        return CurveInversion.Monotonic(entries, channel).Map(Func<float, float> (run) => {
+            float sign = run.Rising ? 1f : -1f;
+            float[] held = [.. entries[run.Start..(run.End + 1)].Select(entry => sign * entry)];
+            return value => float.Clamp(sign * value, held[0], held[^1]) switch {
+                var target => ~held.AsSpan().BinarySearch(new AtLeast(target)) switch {
+                    0 => s_halves[s_ascending[run.Start]],
+                    var above => float.Lerp(
+                        s_halves[s_ascending[run.Start + above - 1]], s_halves[s_ascending[run.Start + above]], (target - held[above - 1]) / (held[above] - held[above - 1])),
+                },
+            };
+        });
+    }
+
+    private readonly struct AtLeast(float target) : IComparable<float> {
+        public int CompareTo(float other) => target <= other ? -1 : 1;
+    }
 }
 
 public sealed record CurveInversion {
@@ -40,14 +69,15 @@ public sealed record CurveInversion {
     public Seq<(bool Rising, int Start, int End)> Channels { get; }
 
     internal static Fin<CurveInversion> Of(Lut1D table)
-        => Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
-            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table, channel)).As())
-            .Map(static channels => new CurveInversion(channels));
+        => Seq(0, 1, 2).Traverse(channel => Monotonic(table, channel)).As().Map(static channels => new CurveInversion(channels));
 
     private static Fin<(bool Rising, int Start, int End)> Monotonic(Lut1D table, int channel) {
         using SpanOwner<float> column = SpanOwner<float>.Allocate(table.Length);
         table.Channel(channel).CopyTo(column.Span);
-        ReadOnlySpan<float> entries = column.Span;
+        return Monotonic(column.Span, channel);
+    }
+
+    internal static Fin<(bool Rising, int Start, int End)> Monotonic(ReadOnlySpan<float> entries, int channel) {
         ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);
         ReadOnlyTensorSpan<float> following = new(entries[1..]);
         bool rising = Tensor.LessThanOrEqualAll(in preceding, in following);
@@ -63,7 +93,7 @@ public sealed record LogCurve(float Base, Vector3 LogSideSlope, Vector3 LogSideO
 
     public static LogCurve Of(float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
-            Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / (((linSideSlope * linSideBreak) + linSideOffset) * float.Log(logBase))))));
+            Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
 }
 
 [SmartEnum<string>]
@@ -144,9 +174,11 @@ public abstract partial record ColorTransform {
 
     public Fin<ColorTransform> Inverse() => SwitchPartially(
         @default: static step => Fault.Of(ImagingReason.NoInverse, step),
-        channelCurve: static curve => curve.Inversion.IsSome
-            ? curve with { Inversion = None }
-            : CurveInversion.Of(curve.Table).Map(inversion => (ColorTransform)(curve with { Inversion = inversion })),
+        channelCurve: static curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
+            (true, _) => curve with { Inversion = None },
+            (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
+            (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
+        },
         affine: static affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
         range: static range =>
             Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
