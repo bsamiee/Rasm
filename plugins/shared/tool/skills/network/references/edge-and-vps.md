@@ -116,7 +116,7 @@ Overlay selection trades kernel throughput and raw protocol freedom against zero
 | [INDEX] | [OVERLAY]         | [DATA_PLANE]     | [NAT_TRAVERSAL]          | [PROTOCOLS]     | [FIT]                      |
 | :-----: | :---------------- | :--------------- | :----------------------- | :-------------- | :------------------------- |
 |  [01]   | Kernel WireGuard  | In-kernel UDP    | Static peer or forward   | Any IPv4/v6/UDP | Site-to-site, VPS, top PPS |
-|  [02]   | Tailscale         | `wireguard-go`   | STUN, DISCO, Relay, DERP | Any IPv4/v6/UDP | Mesh fleets, CGNAT, Grants |
+|  [02]   | Tailscale         | `wireguard-go`   | STUN, DISCO, Relay, DERP | Any IPv4/v6/UDP | Host meshes, CGNAT, Grants |
 |  [03]   | Cloudflare Tunnel | Outbound QUIC/H2 | Zero open ports          | HTTP, WARP L4   | Web origins behind CGNAT   |
 
 Use `references/tailscale.md` for Tailscale direct paths, Peer Relays, Linux UDP GRO, subnet routers, and Grants.

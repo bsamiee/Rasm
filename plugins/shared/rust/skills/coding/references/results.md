@@ -58,16 +58,16 @@ impl Bid {
 
 ## [03]-[TRAVERSAL]
 
-Schedules resolve the unit of each block, refusing every block whose unit the fleet lacks:
+Schedules resolve the unit of each block, refusing every block whose unit the registry lacks:
 
 ```rust
 #[must_use]
-pub fn units<'fleet>(fleet: &'fleet Fleet, blocks: &[Block]) -> Validated<Vec<&'fleet Unit>, FleetError> {
-    blocks.iter().map(|&Block { unit }| fleet.units.get(&unit).ok_or(FleetError::Refused { unit, reason: Reason::Missing })).collect()
+pub fn units<'registry>(registry: &'registry Registry, blocks: &[Block]) -> Validated<Vec<&'registry Unit>, RegistryError> {
+    blocks.iter().map(|&Block { unit }| registry.units.get(&unit).ok_or(RegistryError::Refused { unit, reason: Reason::Missing })).collect()
 }
 ```
 
-`Fleet` holds `units` keyed by the `unit` each `Block` names. Consumers read the found units with no second lookup, and empty `blocks` pass:
+`Registry` holds `units` keyed by the `unit` each `Block` names. Consumers read the found units with no second lookup, and empty `blocks` pass:
 - Items yielding `Validated` collect the same way, each item's failures appended in item order
 - `Validated` implements `Sum` over `Result` and `Validated` items, a total holding every failure of its terms
 - Foreign batch calls stopping at their first failure run once per item, every item's failure joining

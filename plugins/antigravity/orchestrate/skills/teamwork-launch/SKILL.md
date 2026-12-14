@@ -64,7 +64,7 @@ Verify `teamwork_dependency` pre-flights before launching or recommending a spec
 
 ## [04]-[DUO_DISCOVER_OPTIMIZATION]
 
-Use `benchmark-and-metrics.md` for Duo-Discover yardstick co-discovery and fleet compounding. Ready-to-paste `teamwork_optimizer` prompt:
+Use `benchmark-and-metrics.md` for Duo-Discover yardstick co-discovery and gains compounded across agents. Ready-to-paste `teamwork_optimizer` prompt:
 
 ```text
 /teamwork [skip-interview] Workspace: <abs-path>. Integrity mode: development.

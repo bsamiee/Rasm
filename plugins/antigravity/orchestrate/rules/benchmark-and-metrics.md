@@ -37,4 +37,4 @@ Performance optimization, anti-gaming ratchets, and Duo-Discover yardsticks.
 - Yardsticks screen edits by rank order alone (not absolute scale)
 - Rebuild drifted yardsticks in place without stopping workers or discarding branch lessons
 - Cross-seed wins onto peer branches; run Combiner passes retaining only gains that compose
-- Invoke read-only Analyst on fleet plateaus for structural steering, keeping an Answer-Agnostic Pitfall Registry of refuted routes
+- Invoke read-only Analyst when every agent plateaus for structural steering, keeping an Answer-Agnostic Pitfall Registry of refuted routes

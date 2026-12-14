@@ -191,7 +191,7 @@ ExecStart=/usr/bin/env uv run --locked --script <script> remote <ssh-host>
 
 - `LaunchAgent` privileges -> user agents run unprivileged (empty `arp`/`ndp`); use passwordless `sudoers` or a root `LaunchDaemon` for `lan`
 - Golden baselines -> overwrite snapshots manually after verifying a planned change via readback, never automatically from timer output
-- Staggered timers -> set `RandomizedDelaySec` on Linux hosts to prevent synchronized fleet SSH and probe bursts
+- Staggered timers -> set `RandomizedDelaySec` on Linux hosts to prevent synchronized SSH and probe bursts across hosts
 - Unreachable hosts -> treat non-zero exit from `network.py remote <ssh-host>` as a reachability alert before inspecting stack findings
 - High-severity LAN drift -> `gateway_mac_changed` requires immediate verification against a planned router swap or ARP spoofing
 

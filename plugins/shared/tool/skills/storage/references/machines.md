@@ -19,7 +19,7 @@ ruling: <file> <field> from=<value> to=<value> effect=<bytes>
 ## [01]-[OWNERS]
 
 Owner files of the project state each setting a read meets, and a finding against one starts from that file:
-- Use the machine config's host and service modules for NixOS, Nix retention, journals, Docker, and fleet storage
+- Use the machine config's host and service modules for NixOS, Nix retention, journals, Docker, and host storage
 - Use Pulumi for local container stack definitions and cloud bucket lifecycles
 - Use workflow definitions for what each workflow keeps, prunes, and caches on a runner instance
 
