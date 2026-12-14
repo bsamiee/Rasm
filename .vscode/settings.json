@@ -181,6 +181,12 @@
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/json_rule.json": ["tools/ast-grep/rules/json/**"],
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/project.json": ["sgconfig.yml"],
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/rule.json": ["tools/ast-grep/rules/csharp/**", "tools/ast-grep/{rules,utils}/{python,swift}/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/yaml_rule.json": ["tools/ast-grep/{rules,utils}/yaml/**"]
-    }
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/yaml_rule.json": ["tools/ast-grep/{rules,utils}/yaml/**"],
+        "https://www.schemastore.org/clang-format-21.x.json": [".clang-format"],
+        "https://www.schemastore.org/clang-tidy.json": [".clang-tidy"],
+        "https://www.schemastore.org/clangd.json": [".clangd"],
+        "https://www.schemastore.org/github-action.json": [".github/actions/*/action.yml"],
+        "https://www.schemastore.org/pnpm-workspace.json": ["pnpm-workspace.yaml"]
+    },
+    "yaml.schemaStore.enable": false
 }
