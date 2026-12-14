@@ -2,7 +2,7 @@
 
 name: CI
 description: Runs affected browser, Blender, Rhino, and Unreal Engine suites
-run-name: ${{ case(github.event_name == 'workflow_dispatch', format('CI on {0}{1}{2}', github.ref_name, case(inputs.uncached, ', uncached', ''), case(inputs.profile, ', profiled', '')), '') }}
+run-name: ${{ case(github.event_name == 'workflow_dispatch', format('CI on {0}{1}{2}', github.ref_name, case(inputs.uncached == true, ', uncached', ''), case(inputs.profile == true, ', profiled', '')), '') }}
 
 on:
     pull_request: {}

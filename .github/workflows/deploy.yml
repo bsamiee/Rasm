@@ -2,7 +2,7 @@
 
 name: Deploy
 description: Previews or applies cloud stacks from main
-run-name: ${{ case(github.event_name == 'push', '', github.event_name == 'repository_dispatch', 'Apply Doppler secret change', inputs.preview, 'Preview cloud stacks', 'Apply cloud stacks') }}
+run-name: ${{ case(github.event_name == 'push', '', github.event_name == 'repository_dispatch', 'Apply Doppler secret change', inputs.preview == true, 'Preview cloud stacks', 'Apply cloud stacks') }}
 
 on:
     push:

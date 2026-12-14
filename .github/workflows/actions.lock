@@ -84,7 +84,7 @@ dependencies:
         repo_id: 1044457900
         uses:
             - 'actions/github-script@v9.0.0'
-            - 'nixos/nix-installer-action@v1.1.0'
+            - 'nixos/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e'
     'google-github-actions/auth@v3.0.0':
         ref: 'v3.0.0'
         commit: 'sha1-7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
@@ -95,7 +95,7 @@ dependencies:
         commit: 'sha1-095a5ff63cdb7dc8383e229fc40ffa779915b0af'
         owner_id: 518254
         repo_id: 760722478
-    'nixos/nix-installer-action@v1.1.0':
+    'nixos/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e':
         ref: 'v1.1.0'
         commit: 'sha1-525a109640dd0e2661aece85cabc342927c86c4e'
         owner_id: 487568
