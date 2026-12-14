@@ -150,7 +150,7 @@ internal sealed class ControlFlow {
         internal Walk<TNode, T>? Deeper(Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, CancellationToken token)
             => (Next.Aggregate(Held, static (held, node) => held.Push(node)), token.IsCancellationRequested) switch {
                 (_, true) => throw new OperationCanceledException(token),
-                ({ IsEmpty: true }, _) => null,
+                ( { IsEmpty: true }, _) => null,
                 (var held, _) => step(held.Peek()) switch { var (next, found) => new(held.Pop(), next, found) },
             };
 

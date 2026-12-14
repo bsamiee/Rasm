@@ -460,7 +460,7 @@ internal static class Descriptors {
         "TRZ3118", Categories.CSharp,
         "Copy or view of a held collection stored, derive it at each use",
         "`{0}` stores a copy or view of held collection `{1}`, derive the view from `{1}` at each use",
-        "Instance fields and properties initialized, or assigned in a constructor, with `ToArray`, `AsSpan`, `ToImmutableArray`, `ToSeq`, a lone spread, or a `Memory` over another member of the same type hold a second copy that drifts from the first.");
+        "Instance fields and properties initialized, or assigned in a constructor, with `ToArray`, `AsSpan`, `ToImmutableArray`, `ToSeq`, a lone spread, or a `Memory` over another member of the same type hold a second copy that drifts from the first. A record property redeclared over its own parameter, and a copy of a class parameter no member reads, hold the only one.");
 
     internal static readonly DiagnosticDescriptor s_statement = Rule(
         "TRZ3119", Categories.CSharp,

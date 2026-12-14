@@ -196,7 +196,7 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
                         where !watched.Contains(call.Syntax)
                         select Edit.Report(Descriptors.s_scriptRunner, call.Syntax.GetLocation(),
                             Marked(implementation.Type, host.CommandStyle)?.ApplicationSyntaxReference?.GetSyntax(analysis.CancellationToken) is AttributeSyntax { ArgumentList.Arguments: [{ Expression: var stated }] }
-                                ? [(stated.GetLocation(), (FormattableString)$"{stated} | {host.Style}.ScriptRunner")]
+                                ? [(stated.GetLocation(), $"{stated} | {host.Style}.ScriptRunner")]
                                 : [], implementation.Type.Name));
                 })]
             : [];

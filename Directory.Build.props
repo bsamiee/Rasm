@@ -48,7 +48,8 @@
     <PropertyGroup Label="Diagnostics">
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
-        <AnalysisLevel>preview-all</AnalysisLevel>
+        <AnalysisLevel>latest-all</AnalysisLevel> <!-- SDKs ship CA severity files up to the released level, and preview loads none -->
+        <AnalysisLevelStyle>preview-all</AnalysisLevelStyle>
         <WarningLevel>9999</WarningLevel> <!-- Every compiler warning wave, past the one the target framework selects -->
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
         <Features>$(Features);strict</Features>

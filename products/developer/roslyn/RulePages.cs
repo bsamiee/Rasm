@@ -12,7 +12,7 @@ internal static class RulePages {
 
     private static readonly string s_help = Stated("Help");
 
-    private static string Stated(string key) => typeof(RulePages).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(data => string.Equals(data.Key, key, StringComparison.Ordinal)).Value!;
+    private static string Stated(string key) => typeof(RulePages).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(data => string.Equals(data.Key, key, StringComparison.Ordinal)).Value;
 
     internal static DiagnosticDescriptor Rule(string id, string category, string title, string message, string description, string[]? tags = null, [CallerMemberName] string rule = "")
         => new(id, title, message, category, DiagnosticSeverity.Error, isEnabledByDefault: true, description, s_help + char.ToUpperInvariant(rule[2]).ToString() + rule[3..] + ".md", tags ?? []);

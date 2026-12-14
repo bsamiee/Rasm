@@ -27,7 +27,7 @@ internal readonly record struct Edit(TextSpan Target, string Text, ImmutableArra
         ];
         return Diagnostic.Create(
             rule, site, held,
-            edits.IsEmpty ? ImmutableDictionary<string, string?>.Empty : ImmutableDictionary<string, string?>.Empty.Add(nameof(Edit), string.Join(Next.ToString(), edits.Select(edit =>
+            ImmutableDictionary<string, string?>.Empty.Add(nameof(Edit), string.Join(Next.ToString(), edits.Select(edit =>
                 Marked(held, edit.Target) + string.Format(CultureInfo.InvariantCulture, edit.Replacement.Format, [
                     .. edit.Replacement.GetArguments().Select(argument => argument switch {
                         _ when Node(argument) is { } operand => Marked(held, operand.GetLocation()),
@@ -52,7 +52,7 @@ internal readonly record struct Edit(TextSpan Target, string Text, ImmutableArra
             : [];
 
     internal static (Location Target, FormattableString Replacement) Removed(AttributeSyntax attribute)
-        => (Location.Create(attribute.SyntaxTree, attribute.Parent is AttributeListSyntax { Attributes: var held } list && held.Count > 1
+        => (Location.Create(attribute.SyntaxTree, attribute.Parent is AttributeListSyntax { Attributes: var held } && held.Count > 1
             ? held.IndexOf(attribute) is > 0 and var at ? TextSpan.FromBounds(held[at - 1].Span.End, attribute.Span.End) : TextSpan.FromBounds(attribute.SpanStart, held[1].SpanStart)
             : TextSpan.FromBounds(attribute.Parent!.SpanStart, attribute.Parent.GetLastToken().GetNextToken().SpanStart)), $"");
 
@@ -67,7 +67,7 @@ internal readonly record struct Edit(TextSpan Target, string Text, ImmutableArra
 
     internal static ImmutableArray<Edit> Read(Diagnostic diagnostic) {
         ImmutableArray<TextSpan> spans = [.. diagnostic.AdditionalLocations.Select(static location => location.SourceSpan)];
-        return diagnostic.Properties.TryGetValue(nameof(Edit), out string? text) && text is not null
+        return diagnostic.Properties.TryGetValue(nameof(Edit), out string? text) && text is { Length: > 0 }
             ? [.. text.Split(Next).Select(edit => new Edit(spans[edit[0] - First], edit[1..], spans))]
             : [];
     }

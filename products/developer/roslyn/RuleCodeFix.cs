@@ -52,7 +52,7 @@ public abstract class RuleCodeFix : CodeFixProvider {
             [.. WellKnownFixAllProviders.BatchFixer.GetSupportedFixAllScopes()]);
 
     public sealed override Task RegisterCodeFixesAsync(CodeFixContext context) {
-        foreach (Diagnostic diagnostic in context.Diagnostics.Where(held => _fixes.ContainsKey(held.Id) || held.Properties.ContainsKey(nameof(Edit))))
+        foreach (Diagnostic diagnostic in context.Diagnostics.Where(held => _fixes.ContainsKey(held.Id) || !Edit.Read(held).IsEmpty))
             context.RegisterCodeFix(CodeAction.Create(
                 diagnostic.Descriptor.Title.ToString(CultureInfo.InvariantCulture), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic);
         return Task.CompletedTask;

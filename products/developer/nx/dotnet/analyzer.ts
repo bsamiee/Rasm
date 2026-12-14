@@ -56,7 +56,7 @@ const buildEditable = Effect.fnUntraced(function* (cwd: string) {
     return yield* Option.match(hit, {
         onSome: Effect.succeed,
         onNone: () =>
-            run(['dotnet', 'build', PROJECT, '--configuration', 'Release', '-target:Build', '-getProperty:TargetPath'], { cwd, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
+            run(['dotnet', 'build', PROJECT, '--configuration', 'Release', '-target:Build', '-property:RunAnalyzers=false', '-getProperty:TargetPath'], { cwd, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                 Effect.map(({ stdout }) => String.trim(stdout)),
                 Effect.tap((targetPath) =>
                     Effect.scoped(

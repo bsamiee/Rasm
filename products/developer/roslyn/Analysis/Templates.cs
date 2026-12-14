@@ -15,7 +15,7 @@ namespace Taraz.Analyzers;
 internal sealed record Operand(IOperation Value, ImmutableArray<ISymbol> Over);
 
 internal sealed record Bindings(ImmutableDictionary<int, Operand> Operands, ImmutableDictionary<int, ITypeSymbol> Types, ImmutableDictionary<ISymbol, ISymbol> Locals) {
-    internal static readonly Bindings s_empty = new(ImmutableDictionary<int, Operand>.Empty, ImmutableDictionary<int, ITypeSymbol>.Empty, ImmutableDictionary.Create<ISymbol, ISymbol>(SymbolEqualityComparer.Default));
+    internal static readonly Bindings s_empty = new([], [], ImmutableDictionary.Create<ISymbol, ISymbol>(SymbolEqualityComparer.Default));
 }
 
 internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, IAnonymousFunctionOperation Written, LambdaExpressionSyntax Call, SemanticModel Model) {
@@ -207,7 +207,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             (null, _) => [piece.AsToken().Text + string.Concat(piece.GetTrailingTrivia().Where(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)))],
             (IdentifierNameSyntax, IParameterSymbol parameter) when parameter.ContainingSymbol is IMethodSymbol owner && Same(owner, Model.GetSymbolInfo(Call, CancellationToken.None).Symbol) && match.Operands.TryGetValue(parameter.Ordinal, out Operand? operand) =>
                 [
-                    operand.Over.Any(static variable => variable is IParameterSymbol { ContainingSymbol: { IsStatic: true } }) ? "static " : "",
+                    operand.Over.Any(static variable => variable is IParameterSymbol { ContainingSymbol.IsStatic: true }) ? "static " : "",
                     operand.Over switch {
                         [] => "",
                         [var only] => $"{only.Name} => ",

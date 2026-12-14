@@ -15,7 +15,7 @@ Copy or view of a held collection stored, derive it at each use.
 
 ## [02]-[REFUSES]
 
-Instance fields and properties initialized, or assigned in a constructor, with `ToArray`, `AsSpan`, `ToImmutableArray`, `ToSeq`, a lone spread, or a `Memory` over another member of the same type hold a second copy that drifts from the first.
+Instance fields and properties initialized, or assigned in a constructor, with `ToArray`, `AsSpan`, `ToImmutableArray`, `ToSeq`, a lone spread, or a `Memory` over another member of the same type hold a second copy that drifts from the first. A record property redeclared over its own parameter, and a copy of a class parameter no member reads, hold the only one.
 
 ## [03]-[MESSAGE]
 

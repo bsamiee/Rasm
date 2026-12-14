@@ -174,30 +174,31 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 | [INDEX] | [SETTING]                                                        | [FILE]          | [ENABLES]                                    |
 | :-----: | :--------------------------------------------------------------- | :-------------- | :------------------------------------------- |
 |  [01]   | `AnalysisLevel` `latest-all`, `WarningLevel` `9999`              | Root props      | Every CA rule and compiler warning wave      |
-|  [02]   | `Features` `strict`                                              | Root props      | Compiler strict mode                         |
-|  [03]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`          | Root props      | Compiler and MSBuild warnings fail           |
-|  [04]   | `dotnet_analyzer_diagnostic.severity` `error`                    | `.globalconfig` | Every analyzer rule at error                 |
-|  [05]   | `MeziantouAnalysisMode` `all-errors`                             | Root props      | Every Meziantou rule enabled at error        |
-|  [06]   | `GenerateDocumentationFile`                                      | Root props      | Comment parsing `IDE0005` reads              |
-|  [07]   | `Nullable`, `CheckForOverflowUnderflow`                          | Root props      | Nullable analysis, checked arithmetic        |
-|  [08]   | `ImplicitUsings`                                                 | Root props      | SDK global usings                            |
-|  [09]   | `Frozen` and `Immutable` usings in place of `Generic`            | Root targets    | Immutable collections by default             |
-|  [10]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Every restore matches its lock               |
-|  [11]   | `RestoreUseStaticGraphEvaluation`, `RestoreEnableAnalyzerAssets` | Root props      | Static-graph restore, analyzers in locks     |
-|  [12]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`       | Root props      | No framework fallback, no audit fetch        |
-|  [13]   | `CentralPackageVersionOverrideEnabled` `false`                   | Catalog         | One version per package                      |
-|  [14]   | `CentralPackageTransitivePinningEnabled`                         | Root targets    | Pins on every project that is not packable   |
-|  [15]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`               | Root props      | No commit stamp, sources inside each PDB     |
-|  [16]   | `DebugType` `embedded`, `ContinuousIntegrationBuild`             | Root props      | PDB inside each assembly, `/_/` paths        |
-|  [17]   | `DeterministicTimestamp`                                         | Root props      | Identical packages from identical input      |
-|  [18]   | `SatelliteResourceLanguages` `en`                                | Root props      | English satellite assemblies alone           |
-|  [19]   | `CreateHardLinksForCopyLocalIfPossible`                          | Root props      | Hard-linked copy-local files                 |
-|  [20]   | `Configuration` `Release` default                                | Root props      | Optimized builds unless `-c` names another   |
-|  [21]   | `xcode-asan` configuration                                       | Root targets    | Address Sanitizer native libraries on macOS  |
-|  [22]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content  |
-|  [23]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
-|  [24]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
-|  [25]   | `-check` and `-mt` on batched builds                             | Build executor  | BuildCheck rules, multithreaded MSBuild      |
+|  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild`    | Root props      | Every `IDE*` rule reported by builds         |
+|  [03]   | `Features` `strict`                                              | Root props      | Compiler strict mode                         |
+|  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`          | Root props      | Compiler and MSBuild warnings fail           |
+|  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                    | `.globalconfig` | Every analyzer rule at error                 |
+|  [06]   | `MeziantouAnalysisMode` `all-errors`                             | Root props      | Every Meziantou rule enabled at error        |
+|  [07]   | `GenerateDocumentationFile`                                      | Root props      | Comment parsing `IDE0005` reads              |
+|  [08]   | `Nullable`, `CheckForOverflowUnderflow`                          | Root props      | Nullable analysis, checked arithmetic        |
+|  [09]   | `ImplicitUsings`                                                 | Root props      | SDK global usings                            |
+|  [10]   | `Frozen` and `Immutable` usings in place of `Generic`            | Root targets    | Immutable collections by default             |
+|  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Every restore matches its lock               |
+|  [12]   | `RestoreUseStaticGraphEvaluation`, `RestoreEnableAnalyzerAssets` | Root props      | Static-graph restore, analyzers in locks     |
+|  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`       | Root props      | No framework fallback, no audit fetch        |
+|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                   | Catalog         | One version per package                      |
+|  [15]   | `CentralPackageTransitivePinningEnabled`                         | Root targets    | Pins on every project that is not packable   |
+|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`               | Root props      | No commit stamp, sources inside each PDB     |
+|  [17]   | `DebugType` `embedded`, `ContinuousIntegrationBuild`             | Root props      | PDB inside each assembly, `/_/` paths        |
+|  [18]   | `DeterministicTimestamp`                                         | Root props      | Identical packages from identical input      |
+|  [19]   | `SatelliteResourceLanguages` `en`                                | Root props      | English satellite assemblies alone           |
+|  [20]   | `CreateHardLinksForCopyLocalIfPossible`                          | Root props      | Hard-linked copy-local files                 |
+|  [21]   | `Configuration` `Release` default                                | Root props      | Optimized builds unless `-c` names another   |
+|  [22]   | `xcode-asan` configuration                                       | Root targets    | Address Sanitizer native libraries on macOS  |
+|  [23]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content  |
+|  [24]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
+|  [25]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
+|  [26]   | `-check` and `-mt` on batched builds                             | Build executor  | BuildCheck rules, multithreaded MSBuild      |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -211,7 +212,7 @@ Facts the files cannot show:
 | [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                          |
 | :-----: | :------------------- | :----------------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable      |
-|  [02]   | `check`              | Every project                              | `dotnet format style --verify-no-changes`, each `NxCheckTarget` |
+|  [02]   | `check`              | Every project                              | Each `NxCheckTarget`, `dotnet format style` unless builds do it |
 |  [03]   | `fix`                | Every project                              | `dotnet format` runs `style`, `analyzers`, then `whitespace`    |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                           |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                              |
@@ -225,6 +226,7 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
 - Inside the workspace the plugin builds `MsbuildAnalyzer` with incremental `dotnet build` on graph load, and a package runs its packaged DLL
+- `RunAnalyzers=false` drops the source-built `Taraz.Analyzers` references from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets the analyzer time limit in seconds
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
@@ -372,6 +374,5 @@ Cases that cost sessions time:
 - `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row with a range below that major
 - `AnalysisLevel` `preview-all` -> keep `latest-all`, as the SDK holds no `all` configuration for the preview level
-- `EnforceCodeStyleInBuild` set -> leave it unset, as `check` owns `IDE*` rules and a build would report them twice
 - File-based C# app in the tree -> set `ManagePackageVersionsCentrally` and `ImportDirectoryBuildTargets` false, and move `#:package` pins by hand
 - Graph holds no .NET project and no error -> set `NX_DOTNET_REQUIRE_PROJECT_GRAPH=true` to fail when `dotnet` is off `PATH`

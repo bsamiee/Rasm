@@ -20,11 +20,11 @@ internal sealed record Combination(BinaryOperatorKind Family, double Factor, Imm
 
     private static double Folded(BinaryOperatorKind family, ImmutableArray<(IOperation Term, bool Inverse)> terms)
         => terms.Select(static term => (Value: Number(term.Term), term.Inverse)).Aggregate(family is BinaryOperatorKind.Multiply ? 1d : 0d, (held, term) => (family, term) switch {
-            (BinaryOperatorKind.Multiply, ({ } value, false)) => held * value,
-            (BinaryOperatorKind.Multiply, ({ } value, true)) => held / value,
+            (BinaryOperatorKind.Multiply, ( { } value, false)) => held * value,
+            (BinaryOperatorKind.Multiply, ( { } value, true)) => held / value,
             (BinaryOperatorKind.Multiply, (null, _)) => held,
-            (_, ({ } value, false)) => held + value,
-            (_, ({ } value, true)) => held - value,
+            (_, ( { } value, false)) => held + value,
+            (_, ( { } value, true)) => held - value,
             _ => held,
         });
 

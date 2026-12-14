@@ -229,6 +229,12 @@ public sealed class StoredCollectionViewRule() : RuleSource(Descriptors.s_stored
                 IObjectCreationOperation { Type: { } created, Arguments: [var first, ..] } when Among(created.OriginalDefinition, memories) => Held(first.Value, owner) ?? Copied(first.Value, owner),
                 _ => null,
             };
+        static bool Kept(IParameterSymbol parameter, ISymbol stored, SemanticModel model, CancellationToken token)
+            => parameter.ContainingType.IsRecord
+                ? !string.Equals(parameter.Name, stored.Name, StringComparison.Ordinal)
+                : parameter.DeclaringSyntaxReferences.Select(held => held.GetSyntax(token).FirstAncestorOrSelf<TypeDeclarationSyntax>()).OfType<TypeDeclarationSyntax>()
+                    .SelectMany(static type => type.Members).SelectMany(static member => member.DescendantNodes(static node => node is not EqualsValueClauseSyntax { Parent: PropertyDeclarationSyntax or VariableDeclaratorSyntax { Parent.Parent: BaseFieldDeclarationSyntax } })).OfType<IdentifierNameSyntax>()
+                    .Any(name => string.Equals(name.Identifier.ValueText, parameter.Name, StringComparison.Ordinal) && Same(model.GetSymbolInfo(name, token).Symbol, parameter));
         return [new Rule.Operations<IOperation>([OperationKind.FieldInitializer, OperationKind.PropertyInitializer, OperationKind.SimpleAssignment], (operation, analysis) =>
             (operation switch {
                 IFieldInitializerOperation { InitializedFields: [{ IsStatic: false, IsConst: false, ContainingType: var owner } field], Value: var value } => (Stored: (ISymbol?)field, Held: Copied(value, owner)),
@@ -236,7 +242,7 @@ public sealed class StoredCollectionViewRule() : RuleSource(Descriptors.s_stored
                 ISimpleAssignmentOperation { Target: var target, Value: var value } when analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner }
                     && Held(target, owner) is IFieldSymbol or IPropertySymbol => (Stored: Held(target, owner), Held: Copied(value, owner)),
                 _ => (Stored: null, Held: null),
-            }) is ({ } stored, { } held)
+            }) is ({ } stored, { } held) && (held is not IParameterSymbol parameter || Kept(parameter, stored, operation.SemanticModel!, analysis.CancellationToken))
                 ? [Diagnostic.Create(Descriptors.s_storedCollectionView, operation.Syntax.GetLocation(), stored.Name, held.Name)]
                 : [])];
     }

@@ -47,7 +47,7 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
             && (UsesSpectrum(call)
                 || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } } && LocalOnly(call, local))
                 || (call.SemanticModel is { } model && QueryOnly(call, model, analysis.CancellationToken)))
-            && (supplied.ArgumentKind is ArgumentKind.Explicit ? (vectors.Syntax, FormattableStringFactory.Create("false")) : (call.Syntax, (FormattableString)$"{callee}(false)")) is var (target, written)
+            && (supplied.ArgumentKind is ArgumentKind.Explicit ? (vectors.Syntax, FormattableStringFactory.Create("false")) : (call.Syntax, $"{callee}(false)")) is var (target, written)
                 ? [Edit.Report(Descriptors.s_svdVectors, Named(call), target.GetLocation(), written)]
                 : [])];
     }
