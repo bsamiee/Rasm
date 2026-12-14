@@ -13,7 +13,7 @@ import type { KnipConfiguration } from 'knip';
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
 const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
-const PNPMFILE_PATTERN = /^pnpmfile:\s*['"]?([^\s'"#]+)['"]?/mu;
+const PNPMFILE_PATTERN = /^pnpmfile:\s*['"]?(?<file>[^\s'"#]+)['"]?/mu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -71,11 +71,8 @@ const knip = () =>
             vitestConfigs: 'vitest.config.ts',
             corpora: 'fixtures/README.md',
         } as const;
-        const [nxConfig, workspaceYaml] = yield* Effect.all(
-            [fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)), fs.readFileString(join(top, 'pnpm-workspace.yaml'))],
-            { concurrency: 'unbounded' },
-        );
-        const pnpmfile = PNPMFILE_PATTERN.exec(workspaceYaml)?.[1] ?? '.pnpmfile.cjs';
+        const [nxConfig, workspaceYaml] = yield* Effect.all([fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)), fs.readFileString(join(top, 'pnpm-workspace.yaml'))], { concurrency: 'unbounded' });
+        const pnpmfile = PNPMFILE_PATTERN.exec(workspaceYaml)?.groups?.['file'] ?? '.pnpmfile.cjs';
         const tracked = globSync(
             Record.values(suffixes).map((file) => `**/${file}`),
             { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) },

@@ -1,11 +1,12 @@
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { dirname, join, matchesGlob } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Option, Result, Schema } from 'effect';
+import { Array, Match, Result, Schema, String } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import taraz from 'stylelint-taraz';
@@ -15,22 +16,14 @@ import { themeReference } from 'stylelint-taraz/theme-loader';
 
 const VENDOR_PREFIX = /^-(?!-)/u;
 const TOP = dirname(import.meta.dirname);
-const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
-const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
-const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
+const UI_PACKAGE = '@rasm/web-ui';
+const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve(`${UI_PACKAGE}/theme`));
+const IGNORED = ['**/dist/**', 'tests/benchmarks/typescript/stylelint/fixtures/**'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(
-    Schema.Struct({
-        name: Schema.optionalKey(Schema.String),
-        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    }),
-);
-const decodeManifest = Schema.decodeOption(Manifest);
-const EMPTY_MANIFEST: typeof Manifest.Type = {};
+const Dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.String));
+const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.String), dependencies: Dependencies, devDependencies: Dependencies, peerDependencies: Dependencies })));
 
 // --- [GRAMMAR] -------------------------------------------------------------------------
 
@@ -59,31 +52,19 @@ const colorFunctions = grammar('color-function')
 
 // --- [SHEETS] --------------------------------------------------------------------------
 
-const manifestOf = (file: string) => findPackageJSON(pathToFileURL(file)) ?? file;
-const readManifest = (file: string) =>
-    Result.try(() => readFileSync(file, 'utf-8')).pipe(
-        Result.getSuccess,
-        Option.flatMap(decodeManifest),
-        Option.getOrElse(() => EMPTY_MANIFEST),
-    );
-const uiPackage = readManifest(manifestOf(DEFAULT_THEME_FILE)).name ?? '';
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
 const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
-
-const sheets = globSync('**/*.css', {
-    cwd: TOP,
-    exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) || path === 'docs/research' || path === 'tests/benchmarks/typescript/stylelint/fixtures',
-})
-    .sort()
+const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: TOP, encoding: 'utf-8' })
+    .split('\0')
+    .filter(String.isNonEmpty)
     .map((file) => join(TOP, file))
-    .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob)));
+    .filter(existsSync);
 
-const overrides = [...Map.groupBy(sheets, manifestOf)].flatMap(([owner, files]) => {
-    const config = join(dirname(owner), 'theme.config.ts');
-    const { name, dependencies, devDependencies, peerDependencies } = owner === files[0] ? EMPTY_MANIFEST : readManifest(owner);
-    const usesUi = uiPackage !== '' && (name === uiPackage || [dependencies, devDependencies, peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, uiPackage)));
-    const defaults = usesUi ? [defaultTheme] : [];
-    const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : defaults;
+const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].flatMap(([manifest = join(TOP, 'package.json'), files]) => {
+    const config = join(dirname(manifest), 'theme.config.ts');
+    const { name, dependencies = {}, devDependencies = {}, peerDependencies = {} } = decodeManifest(readFileSync(manifest, 'utf-8'));
+    const uiThemes = name === UI_PACKAGE || [dependencies, devDependencies, peerDependencies].some((declared) => Object.hasOwn(declared, UI_PACKAGE)) ? [defaultTheme] : [];
+    const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : uiThemes;
     return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));
 });
 
@@ -102,7 +83,7 @@ const stylelintConfig: Config = {
         '@csstools/stylelint-no-invalid-at-import-rules-when-bundling',
     ],
     ignoreDisables: true,
-    ignoreFiles: IGNORE_FILES,
+    ignoreFiles: IGNORED.map((glob) => join(TOP, glob)),
     languageOptions: {
         ...taraz.languageOptions,
         directionality: { block: 'top-to-bottom', inline: 'left-to-right' },

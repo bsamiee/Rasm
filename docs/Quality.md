@@ -189,7 +189,8 @@ Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbol
 C# checkers:
 - `.config/dotnet/.globalconfig` raises every analyzer diagnostic to error and turns on rules off by default, each `none` row naming its owner
 - Analyzer product rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
-- Taraz ships `BannedSymbols.txt` and `BannedSymbols.Library.txt` with BannedApiAnalyzers as a package dependency. Source builds reference BannedApiAnalyzers privately and import the same files
+- Taraz ships `BannedSymbols.txt` and `BannedSymbols.Library.txt` with BannedApiAnalyzers as a package dependency
+- Source builds reference BannedApiAnalyzers privately and import the same `BannedSymbols` files
 - File-based apps sit outside every project, so `hk` steps `dotnet-file-apps` and `dotnet-file-app-style` build and style each one
 
 ### [04.4]-[RUST]
@@ -238,7 +239,8 @@ C, C++, Objective-C++, and Metal checkers:
 - `.clang-tidy` turns check groups on by glob and drops alias checks, which register the check they redirect to again and run its matchers twice
 - `CustomChecks` matchers run under `--experimental-custom-checks` as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `clang-analyzer-alpha.*` stays off but for checkers `.clang-tidy` names, which register under `--allow-enabling-analyzer-alpha-checkers` alone
-- `hk` checks the clang-tidy configuration and standalone fixtures and templates. `nx check` uses CMake lint presets, Swift package Clang flags or the Darwin generator's compile database
+- `hk` checks the clang-tidy configuration and standalone fixtures and templates
+- `nx check` uses CMake lint presets, Swift package Clang flags, or the Darwin generator's compile database
 - `ast-grep` keeps what a matcher cannot see (comments, macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Metal shaders take the compiler, its analyzer, and a search of AIR for recursion, which Nx `analyze` and `hk` step `metal` share
 - `gersemi` formats CMake files, `cmake --list-presets` checks preset files, and `vcpkg format-manifest` formats `vcpkg.json`
@@ -262,8 +264,7 @@ Remaining file kinds hold one checker each:
 |  [04]   | Markdown        | `prose` script, `ryl` over front matter | `.config/ryl.toml` `[files].markdown`        |
 |  [05]   | Pkl             | `pkl-format`, `hk validate`             | None                                         |
 |  [06]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
-|  [07]   | Commit messages | `hk` hook `commit-msg`                  | `.config/hk.pkl` `hooks`                     |
-|  [08]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl` `lint` profile              |
+|  [07]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl` `lint` profile              |
 
 ## [05]-[RUNNERS]
 
@@ -282,12 +283,15 @@ Placement:
 - Formatters and checkers reading one file are `hk` steps alone
 - Checkers reading a built dependency, a package archive, or the project graph are Nx targets alone
 - Linters reading types run in both: `hk` over changed files outside CI, Nx over every file of an affected project
+- Step `tsc` hands changed files to `nx affected`, which runs `build` and `check--tsc` for their projects and consumers
 
 `hk` steps share one form:
 - Each step sits under one CI profile, and steps under `local` (`oxlint`, `tsc`, `metal`) run outside profile `ci`, as Nx `check` owns them in CI
 - `check` exits nonzero on any finding, and `fix` writes only files whose content changes
 - Steps whose configuration decides results of unchanged files list it in `recheck_on`
-- Steps derive their file set and skip list from the configuration of the tool they run, so no tool receives a file it ignores
+- Tools skip paths their own configuration ignores when `hk` passes them
+- Steps derive an `exclude` from a tool's configuration only where the tool fails a run whose every file it ignores (`oxfmt`)
+- `cache = true` sits on steps whose result reads their files and `recheck_on` inputs alone, as `hk` keys a passed check on those contents
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Builtin tests run in an empty folder, so a step naming a repository config writes that config into each case
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes

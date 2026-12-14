@@ -4,11 +4,15 @@
 
 // --- [BUILD_OPTIONS]
 
+ALWAYS_SEARCH_USER_PATHS = NO
 DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
 
 // --- [OPTIMIZATION]
 
+GCC_OPTIMIZATION_LEVEL[config=Debug] = 0
+SWIFT_COMPILATION_MODE[config=Release] = wholemodule
 SWIFT_CROSS_MODULE_OPTIMIZATION[config=Release] = YES
+SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone
 
 // --- [WARNINGS]
 
@@ -24,10 +28,11 @@ SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY = YES
 SWIFT_UPCOMING_FEATURE_INTERNAL_IMPORTS_BY_DEFAULT = YES
 SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES
 SWIFT_VERSION = 6.0
-OTHER_SWIFT_FLAGS = -Xcc -std=c23 -enable-upcoming-feature ImmutableWeakCaptures -enable-experimental-feature Lifetimes -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 1000
+OTHER_SWIFT_FLAGS = -Xcc -std=c2x -enable-upcoming-feature ImmutableWeakCaptures -enable-experimental-feature Lifetimes -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 1000
 
 // --- [LINKING]
 
+DEAD_CODE_STRIPPING = YES
 LD_RUNPATH_SEARCH_PATHS = @executable_path/../Frameworks
 OTHER_LDFLAGS = -Xlinker -fatal_warnings
 
@@ -39,10 +44,15 @@ GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.utilities
 INFOPLIST_KEY_NSHumanReadableCopyright = © Bardia Samiee
 PRODUCT_BUNDLE_IDENTIFIER = app.rasm.$(PRODUCT_NAME:rfc1034identifier:lower)
+PRODUCT_NAME = $(TARGET_NAME)
 
 // --- [VERSIONING]
 
 CURRENT_PROJECT_VERSION = $(MARKETING_VERSION)
+
+// --- [DEPLOYMENT]
+
+COPY_PHASE_STRIP = NO
 
 // --- [SIGNING] -------------------------------------------------------------------------
 

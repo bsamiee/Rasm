@@ -102,6 +102,7 @@ local function anyDepth(patterns: List<String>): List<String> =
 
 local function standaloneClang(pattern: String, flags: List<String>): Dependent = new Dependent {
   glob = pattern
+  cache = true
   recheck_on = List("**/.clang-tidy")
   check = new CommandSpec {
     command = new Command {
@@ -125,7 +126,8 @@ local macOS = platform.current.operatingSystem.name == "macOS"
 local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
 local typescript =
   nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
-local typescriptInputs = List("tsconfig.base.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+local typescriptInputs =
+  List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
 local checkDependsKeep = Set("pmd")
 
@@ -184,9 +186,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           }
     }
     ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
-    ["check-shebang-scripts-are-executable"] = (Builtins.check_shebang_scripts_are_executable) {
-      cache = true
-    }
+    ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
     ["check-symlinks"] = (Builtins.check_symlinks) {
       cache = true
       types = List("symlink")
@@ -199,7 +199,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           }
     }
     ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
-      cache = true
       check = new CommandSpec {
         command = new Command { argv = List("hk", "util", "destroyed-symlinks", "{{files}}") }
         effect = "read"
@@ -315,7 +314,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           )
       }
     }
-    ["hk"] = (Builtins.hk_validate) { cache = true }
+    ["hk"] = Builtins.hk_validate
     ["jactionlint"] = (rechecked(Builtins.jactionlint, List(".github/jactionlint.yaml"))) {
       cache = true
       local jactionlint = List("jactionlint", "--strict-exit", "--ruff=ruff")
@@ -364,6 +363,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       glob =
         "**/*.{md,py,sh,nix,toml,yml,yaml,cs,ts,mts,cts,tsx,js,jsx,json,jsonc,java,swift,sql,lua,rs}"
       exclude = "docs/research/**"
+      batch = true
       cache = true
       recheck_on =
         List(
@@ -529,7 +529,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["pmd"] = new Dependent {
       local ruleset = ".config/pmd.xml"
       glob = "**/*.java"
-      cache = true
       recheck_on = List(ruleset)
       depends = "javac"
       check = new CommandSpec {
@@ -676,10 +675,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
       local definitions = List(".config/cmake", "libs/cpp/rhino/core", "tests/support/cpp")
       glob = "**/\(cmakeFiles)"
-      cache = true
-      recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
+      recheck_on = definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
       local gersemi =
-        #"gersemi --line-length 200 --safe --warnings-as-errors --cache-dir "${CACHE_DIR:?}/gersemi" --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
+        #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
           + " "
           + definitions.join(" ")
       check = new CommandSpec {
@@ -766,7 +764,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
             "lint",
             "--quiet",
             "--force-exclude",
-            "--no-cache",
             "--config",
             swiftlintConfig,
           )
@@ -815,7 +812,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         List(typescript.stylelintConfig, "products/developer/stylelint/**/*.{ts,json}"),
       )
     ) {
-      exclude = List("tests/benchmarks/typescript/stylelint/fixtures/**", "docs/research/**")
       local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
       env { ["NODE_OPTIONS"] = "--throw-deprecation" }
       check { command { argv = stylelint + List("{{files}}") } }
@@ -832,7 +828,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         typescriptInputs + List(typescript.oxlintConfig, "products/developer/oxlint/**/*.{ts,json}"),
       )
     ) {
-      exclude = List("tests/benchmarks/typescript/oxlint/fixtures/**")
       local oxlint = List("oxlint", "--config", typescript.oxlintConfig)
       check { command { argv = oxlint + List("--format", "sarif", "{{files}}") } }
       fix { command { argv = oxlint + List("--fix", "{{files}}") } }
@@ -866,21 +861,25 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           },
         )
     }
-    ["tsc"] = new Dependent {
-      glob = List("**/*.{ts,tsx,mts,cts}", ".config/*.mjs")
-      exclude = List("tests/benchmarks/typescript/oxlint/fixtures/**")
-      recheck_on = typescriptInputs
-      shell = "bash -o errexit -o pipefail -c"
+    ["tsc"] = new Step {
+      glob = typescriptInputs + List("**/*.{ts,tsx,mts,cts}", ".config/*.mjs")
       check = new CommandSpec {
-        command =
-          #"git ls-files -z --cached --others --exclude-standard --deduplicate -- ':(glob)**/tsconfig.json' | jq -Rs --raw-output0 --args 'split("\u0000") | map(select(length > 0) | rtrimstr("tsconfig.json")) as $dirs | [$ARGS.positional[] as $file | $dirs | map(select(. as $dir | $file | startswith($dir))) | max_by(length) | if . == "" then "tsconfig.node.json" else . + "tsconfig.json" end] | unique[]' {{files}} | xargs -0 tsc --build"#
+        command = new Command {
+          argv =
+            List(
+              "nx",
+              "affected",
+              "--targets=build,check--tsc",
+              "--files={{ files_list | join(sep=',') }}",
+            )
+        }
         effect = "write"
       }
-      diagnostic_format = "tsc"
     }
     ["cmake-presets"] = new Step {
       glob = "**/CMakePresets.json"
       workspace_indicator = "CMakePresets.json"
+      cache = true
       check = new CommandSpec {
         command = new Command { argv = List("cmake", "-S", "{{workspace}}", "--list-presets=all") }
         effect = "read"
