@@ -1,6 +1,6 @@
 # [INFRASTRUCTURE]
 
-Cloud resources, local containers, and fleet operations. Hosts and stacks run no backups, every state except Atuin records rebuilds from Pulumi and Forge, and recovery deploys a known-good revision.
+Cloud resources, local containers, and NixOS hosts. Hosts and stacks run no backups, every state except Atuin records rebuilds from Pulumi and Forge, and recovery deploys a known-good revision.
 
 ## [01]-[CLOUD]
 
@@ -26,7 +26,7 @@ On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcont
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers
 - `nx upgrade @rasm/infra` updates provider and image pins. Image pulls and base images resolve to digests
 
-## [03]-[FLEET]
+## [03]-[HOSTS]
 
 Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel.
 
@@ -37,8 +37,8 @@ Forge owns installation, activation, services, ports, Traefik routes, Tailscale 
 
 ## [04]-[CACHES]
 
-- R2 bucket `nix-cache` holds signed Nix paths as an `s3://` store, and Pulumi syncs its keys to each repository using the cache
-- Forge's `nix-env` action reads and writes the cache with those keys, and a job without them, a fork pull request among them, runs with no cache
+- R2 bucket `nix-cache` holds signed Nix paths as an `s3://` store, and Pulumi writes its keys to each repository's environments
+- Forge's `nix-env` action reads the cache from its public URL in every job and uploads with those keys, held by environments `cache` and `registry`
 - Nx Cache on Derby stores task results in R2 bucket `nx-cache`
 - Rasm CI restores pnpm store, NuGet downloads, and vcpkg binary archives from GitHub Actions caches in parallel with Nix setup
 - Forge rows with `ciCache` share R2 bucket `ci-cache` through RunsOn. Actions holds bucket variables and Doppler config `ci` holds keys
