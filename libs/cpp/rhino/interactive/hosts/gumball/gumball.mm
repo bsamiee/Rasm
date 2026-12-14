@@ -190,7 +190,7 @@ auto action_of(const CRhinoGumballFrame& frame, const CRhinoGumballPickResult& p
                                                                                                                   : std::nullopt;
 }
 
-constexpr auto step_for(const Action& action, Steps steps) noexcept -> double {
+constexpr auto step_for(const Action& action, Steps steps) -> double {
     return action.visit<double>(Overloaded{
         [](Scale) static { return 0.0; },
         [steps](Turn) { return steps.turn; },

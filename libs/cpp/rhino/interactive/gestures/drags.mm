@@ -549,7 +549,7 @@ private:
 
     scene::State& state_;
     std::shared_ptr<scene::List> list_;
-    CRhinoDoc& document_;
+    const CRhinoDoc& document_;
     std::optional<CRhinoObjRef> receiver_;
     scene::Clock::time_point last_at_;
     std::uint32_t part_;
@@ -816,7 +816,8 @@ namespace {
 
 auto accepts(CRhinoGet::result result) noexcept -> bool { return result == CRhinoGet::point || result == CRhinoGet::number || result == CRhinoGet::nothing; }
 
-auto hold(scene::State&, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> CRhinoCommand::result {
+auto hold(scene::State&, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
+    -> CRhinoCommand::result {
     const std::uint32_t serial = document.RuntimeSerialNumber();
     const Pointer pointer = pointer_of(mouse, mouse.MousePosition3d(), now);
     const auto run = [&](Hold held) {
@@ -834,7 +835,8 @@ auto hold(scene::State&, const std::shared_ptr<scene::List>& list, std::uint32_t
     return outcome ? *outcome : outcome.error() == Refusal::declined ? CRhinoCommand::nothing : CRhinoCommand::failure;
 }
 
-auto carry(scene::State& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs&, scene::Clock::time_point now) -> CRhinoCommand::result {
+auto carry(scene::State& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs&, scene::Clock::time_point now)
+    -> CRhinoCommand::result {
     const rasm_rhino_range tooltip = list->rows->parts[part].tooltip;
     Carry_getter getter{state, list, document, part, now};
     getter.SetDocument(document.RuntimeSerialNumber());
@@ -1000,7 +1002,7 @@ auto drag(scene::State& state, const std::shared_ptr<scene::List>& list, std::ui
         .value_or(CRhinoCommand::nothing);
 }
 
-// --- [POINT GUIDES]
+// --- [POINT_GUIDES]
 
 namespace {
 

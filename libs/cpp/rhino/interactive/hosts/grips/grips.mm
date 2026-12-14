@@ -435,9 +435,9 @@ private:
         const auto getter = doc.and_then([](const CRhinoDoc& found) { return borrowed<const CRhinoGetPoint>(found.InGetPoint()); });
         const auto viewport = viewport_of(getter).and_then([&](const CRhinoViewport& candidate) { return drag_viewport_ == candidate.RuntimeSerialNumber() ? borrowed(&candidate) : std::nullopt; });
         m_bNewLocation = false;
-        auto dragged = live(list->rows) | std::views::filter(&Defined_grip::GripMoved);
+        const auto dragged = [&] { return live(list->rows) | std::views::filter(&Defined_grip::GripMoved); };
         const auto held = [this](const Defined_grip& grip) { return held_.contains(grip.part()); };
-        std::ranges::for_each(dragged | std::views::filter(std::not_fn(held)), [&](const Defined_grip& grip) {
+        std::ranges::for_each(dragged() | std::views::filter(std::not_fn(held)), [&](const Defined_grip& grip) {
             auto point = viewport ? input::pointer_at(*viewport, grip.GripBasePoint(), getter, now).and_then([&](const input::Pointer& at) {
                 return input::press(list, grip.part(), *viewport, at, viewport->DocumentRuntimeSerialNumber());
             })
@@ -445,7 +445,7 @@ private:
                                   : std::expected<input::Hold, Refusal>{std::unexpected{Refusal::missing}};
             return std::move(point).transform([&](input::Hold pressed) { held_.try_emplace(grip.part(), std::move(pressed)); });
         });
-        std::ranges::for_each(dragged | std::views::filter(held), [&](const Defined_grip& grip) {
+        std::ranges::for_each(dragged() | std::views::filter(held), [&](const Defined_grip& grip) {
             input::Holding& active = *held_.at(grip.part());
             const ON_Xform motion = grip.xform();
             return viewport && motion.IsTranslation()

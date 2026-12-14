@@ -122,7 +122,7 @@ auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::v
 
 // --- [GESTURES]
 
-auto stage_of(const Gesture& gesture) noexcept -> Stage {
+auto stage_of(const Gesture& gesture) -> Stage {
     return gesture.visit(Overloaded{
         [](std::monostate) { return Stage::idle; },
         [](const One_of<Waiting, Running> auto&) { return Stage::commanded; },

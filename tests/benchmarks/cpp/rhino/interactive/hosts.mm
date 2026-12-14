@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <vector>
@@ -32,7 +33,7 @@ namespace rasm::bench::interactive {
         rasm_rhino_gumball_frame frame{};
         const auto status = measure(state, [&] { return rasm_rhino_gumball_frame_read(serial, ids.data(), ids.size(), nullptr, &frame); });
         verify_oracle(state, status == rasm_rhino_status_done && frame.plane.origin.x > 0.0 && frame.plane.origin.y > 0.0, "selection did not produce a gumball frame");
-        processed(state, count, static_cast<std::int64_t>(count * sizeof(rasm_rhino_uuid)));
+        processed(state, count, count * std::int64_t{sizeof(rasm_rhino_uuid)});
     });
 }
 
@@ -75,16 +76,17 @@ namespace rasm::bench::interactive {
     Deterministic_lcg lcg{interactive_seed ^ count};
     const auto fixture = draggable(display_list_of(count, list_components, lcg, chained, marker_of));
     with_list(state, fixture, [&](rasm_rhino_session* session, auto handle) {
-        const auto now = rhino::scene::Clock::now();
+        constexpr rhino::scene::Clock::time_point now{};
         auto held = session->scene->lists.find(handle).and_then(
             [&](const std::shared_ptr<rhino::scene::List>& list) { return rhino::input::press(list, 0U, ON_3dPoint::Origin, CRhinoDoc::NullRuntimeSerialNumber, now); });
         verify_oracle(state, held.has_value(), "the pressed part was refused");
-        std::ranges::for_each(rhino::borrowed(held ? held->get() : nullptr), [&](rhino::input::Holding& hold) {
+        const auto pressed = [&] { return rhino::borrowed(held ? held->get() : nullptr); };
+        std::ranges::for_each(pressed(), [&](rhino::input::Holding& hold) {
             const std::array steps{ON_Xform::TranslationTransformation(1.0, 0.0, 0.0), ON_Xform::TranslationTransformation(0.0, 1.0, 1.0)};
             const bool moved = measure(state, [&] { return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::input::apply_move(hold, step, now).has_value(); }); });
             const double travelled = hold.list->values[1].current - fixture.values[1];
             verify_oracle(state, moved && std::fabs(travelled - 1.0) < ON_ZERO_TOLERANCE, "a step moved its component by another distance");
-            processed(state, steps.size(), static_cast<std::int64_t>(steps.size() * sizeof(ON_Xform)));
+            processed(state, steps.size(), std::ssize(steps) * std::int64_t{sizeof(ON_Xform)});
             state.SetComplexityN(state.range(0));
         });
     });

@@ -424,8 +424,7 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto enter_document() -> void {
-        const scene::Clock::time_point now = scene::Clock::now();
+    auto enter_document(scene::Clock::time_point now) -> void {
         contain([this] {
             const ON_UUID id = this->ModelObjectId();
             const bool owns = binding_->hosted() && this->DocumentRuntimeSerialNumber() == binding_->document && (ON_UuidIsNil(binding_->object) || binding_->object == id);
@@ -613,7 +612,7 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto AddToDocNotification() -> void override { enter_document(); }
+    auto AddToDocNotification() -> void override { enter_document(scene::Clock::now()); }
 
     auto DeleteFromDocNotification() -> void override { leave_document(); }
 
@@ -637,7 +636,7 @@ public:
 
     // --- [NOTIFICATIONS]
 
-    auto AddToDocNotification() -> void override { enter_document(); }
+    auto AddToDocNotification() -> void override { enter_document(scene::Clock::now()); }
 
     auto DeleteFromDocNotification() -> void override { leave_document(); }
 

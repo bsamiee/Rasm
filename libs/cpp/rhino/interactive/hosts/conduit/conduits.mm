@@ -186,7 +186,7 @@ private:
         const bool named = std::ranges::none_of(scopes, [](const Scope& scope) static { return scope.objects.empty(); });
         ON_SimpleArray<ON_UUID> objects;
         std::ranges::for_each(
-            scopes | std::views::filter([named](const Scope&) { return named; }), [&objects](const Scope& scope) { objects.Append(static_cast<int>(scope.objects.size()), scope.objects.data()); });
+            scopes | std::views::take(named ? std::ssize(scopes) : 0), [&objects](const Scope& scope) { objects.Append(static_cast<int>(scope.objects.size()), scope.objects.data()); });
         SetGeometryFilter(std::ranges::fold_left(scopes | std::views::transform(&Scope::geometry), 0U, std::bit_or{}));
         SetSelectedFilter(!scopes.empty() && std::ranges::all_of(scopes, selects), std::ranges::contains(scopes, rasm_rhino_selection_scope_selected_including_subobjects, &Scope::selection));
         SetObjectFilter(objects);

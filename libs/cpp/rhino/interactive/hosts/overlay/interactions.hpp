@@ -266,7 +266,7 @@ auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_hand
 
 auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
-auto stage_of(const Gesture& gesture) noexcept -> Stage;
+auto stage_of(const Gesture& gesture) -> Stage;
 
 auto abandon(const Overlay& overlay, Gesture& gesture, scene::Clock::time_point now) -> void;
 

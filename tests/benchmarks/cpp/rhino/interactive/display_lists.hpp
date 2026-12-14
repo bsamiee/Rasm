@@ -140,7 +140,7 @@ inline auto marker_of(Deterministic_lcg&) -> rasm_rhino_primitive {
 
 inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of, rasm_rhino_frame_kind odd_frame = rasm_rhino_frame_kind_model)
     -> Display_list {
-    const auto programs = std::views::iota(0U, count) | std::views::transform([&](std::uint32_t part) {
+    const auto programs = std::views::indices(count) | std::views::transform([&](std::uint32_t part) {
         const auto first = static_cast<std::uint32_t>(lcg.next_index(components));
         const auto second = static_cast<std::uint32_t>(lcg.next_index(components));
         return origin_of(part, first, second);
@@ -181,14 +181,14 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                              .reserved = 0U,
                          };
                      },
-                     std::views::iota(0U, count),
+                     std::views::indices(count),
                      firsts,
                      lengths)
                  | std::ranges::to<std::vector>(),
-        .primitives = std::views::iota(0U, count) | std::views::transform([&](std::uint32_t) { return primitive_of(lcg); }) | std::ranges::to<std::vector>(),
+        .primitives = std::views::indices(count) | std::views::transform([&](std::uint32_t) { return primitive_of(lcg); }) | std::ranges::to<std::vector>(),
         .operations = programs | std::views::join | std::ranges::to<std::vector>(),
         .components = std::vector<rasm_rhino_component>(components),
-        .values = std::views::iota(0U, components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
+        .values = std::views::indices(components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
         .drags = {},
         .formats = {format},
         .fonts =
@@ -207,14 +207,16 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
 
 inline auto draggable(Display_list list) -> Display_list {
     constexpr std::uint32_t axes = 3U;
-    list.motions = {rasm_rhino_motion{.plane = world_plane(0.0),
+    list.motions = {rasm_rhino_motion{
+        .plane = world_plane(0.0),
         .origin = {},
         .spans = {},
         .components = {.first = 0U, .count = axes},
         .rail = 0U,
         .axes = (1U << axes) - 1U,
         .kind = rasm_rhino_motion_kind_translate,
-        .flags = rasm_rhino_motion_flags_none}};
+        .flags = rasm_rhino_motion_flags_none,
+    }};
     list.drags.front().motions = {.first = 0U, .count = 1U};
     std::ranges::for_each(list.components | std::views::take(axes), [](rasm_rhino_component& component) { component.range = std::bit_cast<rasm_rhino_interval>(ON_Interval{-1000.0, 1000.0}); });
     return list;

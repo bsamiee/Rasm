@@ -274,7 +274,7 @@ constexpr std::array motion_kinds{
         .modes = {},
         .solve = solve_along,
         .shift = [](const Solving&, CRhinoGumballFrame&) { return false; },
-        .place = [](const Frame&, const CRhinoGumballFrame&, CRhinoGumballFrame&, double) -> std::optional<ON_Plane> { return std::nullopt; },
+        .place = [](const Frame&, const CRhinoGumballFrame&, const CRhinoGumballFrame&, double) -> std::optional<ON_Plane> { return std::nullopt; },
     },
 };
 

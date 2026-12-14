@@ -46,6 +46,11 @@ struct Outcome {
     bool clamped{};
 };
 
+struct Resolving {
+    Outcome outcome;
+    std::span<double> values;
+};
+
 struct Feedback {
     bool aligned{};
     bool stepped{};
@@ -151,10 +156,9 @@ auto ruler_label(const scene::Reader& reader, const rasm_rhino_ruler& ruler, dou
 
 auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const scene::Rows& rows = reader.rows();
-    return magnet.ruler
-        .and_then([&](std::uint32_t primitive) { return ruler_label(reader.at(rows.owners[primitive]), *scene::as<rasm_rhino_ruler>(rows.primitives[primitive]), magnet.value, document); })
-        .or_else([&] { return std::optional{scene::format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document)}; })
-        .value();
+    const auto labelled = magnet.ruler.and_then(
+        [&](std::uint32_t primitive) { return ruler_label(reader.at(rows.owners[primitive]), *scene::as<rasm_rhino_ruler>(rows.primitives[primitive]), magnet.value, document); });
+    return labelled ? *labelled : scene::format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document);
 }
 
 auto gather(
@@ -326,7 +330,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
                 .ray = pointer.ray,
                 .trackball = trackball,
                 .transform = from_start,
-                .constrained = pointer.snap.has_value() || !std::holds_alternative<std::monostate>(drag.settings.constraint),
+                .constrained = pointer.snap.has_value() || drag.settings.constraint.visit(Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }}),
                 .snapped = pointer.snap.has_value() || from_start.has_value(),
             },
             resolution.currents,
@@ -338,33 +342,42 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const std::vector<std::uint32_t> members = members_of(reader, held);
     const auto in_frame = [&](std::uint32_t component) { return std::ranges::any_of(drag.frames, [component](rasm_rhino_range frame) { return scene::contains(frame, component); }); };
     const bool exact = pointer.typed || pointer.snap || from_start;
-    const Outcome freed = std::ranges::fold_left(asked.components | std::views::filter(std::not_fn(in_frame)),
-        Outcome{.capture = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; })},
-        [&](Outcome prior, std::uint32_t component) {
+    const Resolving freed = std::ranges::fold_left(asked.components | std::views::filter(std::not_fn(in_frame)),
+        Resolving{
+            .outcome = {.capture = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; })},
+            .values = resolved,
+        },
+        [&](Resolving prior, std::uint32_t component) {
+            const std::span<double> values = prior.values;
             const ON_Interval limit = limit_of(reader, drag, component);
             const double inside = std::clamp(requested[component], limit.Min(), limit.Max());
-            resolved[component] = inside;
-            const auto pulled = exact ? std::nullopt : attract(reader, base, drag, component, members, resolved, limit);
-            resolved[component] = exact    ? inside
-                                  : pulled ? pulled->value
-                                           : std::clamp(round_to(rows.components[component], held.increments.find(component)->second, inside, 0.0), limit.Min(), limit.Max());
+            values[component] = inside;
+            const auto pulled = exact ? std::nullopt : attract(reader, base, drag, component, members, values, limit);
+            values[component] = exact    ? inside
+                                : pulled ? pulled->value
+                                         : std::clamp(round_to(rows.components[component], held.increments.find(component)->second, inside, 0.0), limit.Min(), limit.Max());
             const auto captured = [&](const Magnet& magnet) {
                 const auto kept = drag.capture.and_then([&magnet](const Capture& last) { return last.magnet == magnet ? std::optional{last.name} : std::nullopt; });
+                const auto name = [&] { return name_of(reader, magnet, borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document))); };
                 return Capture{
-                    .at = placement_of(base, scene::slice(base.rows().motions, base.row().motions), resolved) * (drag.inverse * drag.start),
-                    .name = kept.or_else([&] { return std::optional{name_of(reader, magnet, borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document)))}; }).value(),
+                    .at = placement_of(base, scene::slice(base.rows().motions, base.row().motions), values) * (drag.inverse * drag.start),
+                    .name = kept ? *kept : name(),
                     .magnet = magnet,
                 };
             };
-            return Outcome{
-                .capture = pulled.transform(captured).or_else([&prior] { return std::move(prior.capture); }),
-                .clamped = prior.clamped || !limit.Includes(requested[component]),
+            return Resolving{
+                .outcome =
+                    {
+                        .capture = pulled.transform(captured).or_else([&prior] { return std::move(prior.outcome.capture); }),
+                        .clamped = prior.outcome.clamped || !limit.Includes(requested[component]),
+                    },
+                .values = values,
             };
         });
-    const Outcome framed = std::ranges::fold_left(asked.frames, freed, [&](Outcome prior, rasm_rhino_range frame) {
+    const Resolving framed = std::ranges::fold_left(asked.frames, freed, [&](Resolving prior, rasm_rhino_range frame) {
         const bool allowed = std::ranges::all_of(scene::indices_of(frame), [&](std::uint32_t component) { return limit_of(reader, drag, component).Includes(requested[component]); });
-        std::ranges::copy(scene::slice(allowed ? requested : resolution.currents, frame), scene::slice(resolved, frame).begin());
-        return Outcome{.capture = std::move(prior.capture), .clamped = prior.clamped || !allowed};
+        std::ranges::copy(scene::slice(allowed ? requested : resolution.currents, frame), scene::slice(prior.values, frame).begin());
+        return Resolving{.outcome = {.capture = std::move(prior.outcome.capture), .clamped = prior.outcome.clamped || !allowed}, .values = prior.values};
     });
     auto pressable = scene::indices_of(scene::drag_of(rows, drag.part)->pressure) | std::views::filter([&rows](std::uint32_t component) { return !scene::is_locked(rows, component); });
     std::ranges::for_each(pressable, [&](std::uint32_t component) {
@@ -372,7 +385,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
         resolved[component] = pressed.value_or(resolved[component]);
         requested[component] = pressed.value_or(requested[component]);
     });
-    apply_resolution(held, drag.primary, resolution, join(reader, drag, members, drag.primary, resolution, framed), pointer.at);
+    apply_resolution(held, drag.primary, resolution, join(reader, drag, members, drag.primary, resolution, framed.outcome), pointer.at);
 }
 
 auto assign_joined(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
@@ -427,7 +440,10 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
         std::vector<Motion_start> starts = motions | std::views::transform([&](const rasm_rhino_motion& motion) { return start_of(reader, motion, initials); }) | std::ranges::to<std::vector>();
         return settings_of(reader, starts, placement_of(reader, outer, initials), pointer.point, document).transform([&](Settings settings) {
             std::flat_map<std::uint32_t, double> increments{
-                std::sorted_unique, writes, writes | std::views::transform([&reader](std::uint32_t component) { return increment_of(reader, component); }) | std::ranges::to<std::vector>()};
+                std::sorted_unique,
+                writes,
+                writes | std::views::transform([&reader](std::uint32_t component) { return increment_of(reader, component); }) | std::ranges::to<std::vector>(),
+            };
             std::vector<std::uint32_t> order =
                 motions | std::views::transform([](const rasm_rhino_motion& motion) { return scene::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
             const rasm_rhino_range step = reader.row().step;
