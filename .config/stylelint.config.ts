@@ -1,12 +1,11 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Option, Result, Schema, String } from 'effect';
+import { Array, Match, Option, Result, Schema } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import taraz from 'stylelint-taraz';
@@ -18,6 +17,7 @@ const VENDOR_PREFIX = /^-(?!-)/u;
 const TOP = dirname(import.meta.dirname);
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
 const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
+const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -70,11 +70,13 @@ const uiPackage = readManifest(manifestOf(DEFAULT_THEME_FILE)).name ?? '';
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
 const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
 
-const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' })
-    .split('\0')
-    .filter(String.isNonEmpty)
+const sheets = globSync('**/*.css', {
+    cwd: TOP,
+    exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) || path === 'docs/research' || path === 'tests/benchmarks/typescript/stylelint/fixtures',
+})
+    .sort()
     .map((file) => join(TOP, file))
-    .filter((file) => existsSync(file) && !IGNORE_FILES.some((glob) => matchesGlob(file, glob)));
+    .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob)));
 
 const overrides = [...Map.groupBy(sheets, manifestOf)].flatMap(([owner, files]) => {
     const config = join(dirname(owner), 'theme.config.ts');

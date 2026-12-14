@@ -1,17 +1,19 @@
+import { globSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
-import { run } from '@rasm/process/child/run';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Array, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema } from 'effect';
 import type { KnipConfiguration } from 'knip';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
+const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
+const PNPMFILE_PATTERN = /^pnpmfile:\s*['"]?([^\s'"#]+)['"]?/mu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,7 +56,6 @@ const PackageManifest = Schema.fromJsonString(
 
 const decodeNxConfig = Schema.decodeEffect(NxConfig);
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
-const decodePnpmfile = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyString));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -70,16 +71,14 @@ const knip = () =>
             vitestConfigs: 'vitest.config.ts',
             corpora: 'fixtures/README.md',
         } as const;
-        const [nxConfig, tracked, pnpmfile] = yield* Effect.all(
-            [
-                fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
-                run(['git', 'ls-files', '-z', '--', ...Record.values(suffixes).map((file) => `:(glob)**/${file}`)], { cwd: top }).pipe(Effect.map(({ stdout }) => stdout.split('\0').filter(String.isNonEmpty))),
-                run(['pnpm', 'config', 'get', 'pnpmfile', '--json'], { cwd: top }).pipe(
-                    Effect.map(({ stdout }) => stdout),
-                    Effect.flatMap(decodePnpmfile),
-                ),
-            ],
+        const [nxConfig, workspaceYaml] = yield* Effect.all(
+            [fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)), fs.readFileString(join(top, 'pnpm-workspace.yaml'))],
             { concurrency: 'unbounded' },
+        );
+        const pnpmfile = PNPMFILE_PATTERN.exec(workspaceYaml)?.[1] ?? '.pnpmfile.cjs';
+        const tracked = globSync(
+            Record.values(suffixes).map((file) => `**/${file}`),
+            { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) },
         );
         const { manifests, packages, hostings, tsconfigs, vitestConfigs, corpora } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));

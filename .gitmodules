@@ -1,5 +1,0 @@
-[submodule "assets"]
-	path = assets
-	url = https://github.com/bsamiee/Rasm-Assets.git
-	update = none
-	ignore = dirty
