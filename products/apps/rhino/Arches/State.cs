@@ -11,7 +11,7 @@ namespace Arches;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchForm {
-    public static readonly ArchForm Profile = new(nameof(Profile), static (tolerances, arch) => arch.Intrados(tolerances).Whole(tolerances, arch.Frame).Map(static GeometryBase (profile) => profile));
+    public static readonly ArchForm Profile = new(nameof(Profile), static (tolerances, arch) => arch.Intrados(tolerances).Whole(arch.Frame).Map(static GeometryBase (profile) => profile));
     public static readonly ArchForm Body = new(nameof(Body), static (tolerances, arch) => ArchGeometry.Body(tolerances, arch).Map(static GeometryBase (body) => body));
 
     [UseDelegateFromConstructor]
@@ -85,8 +85,10 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
 
     public double Rise { get => Nearest(field, 0d); init; } = Rise;
 
-    public Fin<ArchState> Risen(Tolerances tolerances, double rise)
-        => Nearest(rise, tolerances.Absolute) is var nearest && nearest == rise ? this with { Rise = rise } : Fault.Of(ArchReason.RiseOutside, (rise, nearest));
+    public Fin<ArchState> Risen(Tolerances tolerances, double rise) {
+        double nearest = Nearest(rise, tolerances.Absolute);
+        return nearest == rise ? this with { Rise = rise } : Fault.Of(ArchReason.RiseOutside, (rise, nearest));
+    }
 
     public Interval Rises(double margin) {
         double length = Span.Baseline.Length;
@@ -95,13 +97,14 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
         return new Interval(double.Min(rises.T0 + margin, rises.Mid), double.Max(rises.T1 - margin, rises.Mid));
     }
 
-    private double Nearest(double rise, double margin) => Rises(margin) switch { var rises => double.CopySign(double.Clamp(double.Abs(rise), rises.T0, rises.T1), rise) };
+    private double Nearest(double rise, double margin) {
+        Interval rises = Rises(margin);
+        return double.CopySign(double.Clamp(double.Abs(rise), rises.T0, rises.T1), rise);
+    }
 
     // --- [LINES]
 
-    public ArchFrame Frame => Span.Frame switch {
-        var frame => new(new Plane(frame.Origin, frame.XAxis, double.CopySign(1d, Rise) * frame.YAxis), Span.Baseline.Length),
-    };
+    public ArchFrame Frame => new(Span.Facing(Rise), Span.Baseline.Length);
 
     public Intrados Intrados(Tolerances tolerances)
         => Choice.Construction.Drawn(double.Abs(Nearest(Rise, tolerances.Absolute)) / Span.Baseline.Length);

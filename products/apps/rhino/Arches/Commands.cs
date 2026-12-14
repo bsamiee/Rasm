@@ -16,11 +16,11 @@ internal abstract partial record ArchStage {
     public sealed record Ending(ArchChoice Choice, bool BothSides, Point3d Start, Vector3d Normal, bool Flip) : ArchStage {
         public Line Baseline(Point3d end) => new(BothSides ? Start + (Start - end) : Start, end);
 
-        public Fin<ArchState> Spanned(Point3d end)
-            => Baseline(end) switch {
-                var line => ArchSpan.Validated(line.From, line.To, Flip ? -Normal : Normal)
-                    .Map(span => new ArchState(Choice, span, line.Length / 2d, ArchForm.Profile, ArchBody.Proportioned(line.Length))),
-            };
+        public Fin<ArchState> Spanned(Point3d end) {
+            Line line = Baseline(end);
+            return ArchSpan.Validated(line.From, line.To, Flip ? -Normal : Normal)
+                .Map(span => new ArchState(Choice, span, line.Length / 2d, ArchForm.Profile, ArchBody.Proportioned(line.Length)));
+        }
     }
 
     public sealed record Rising(ArchState Arch) : ArchStage;
@@ -54,8 +54,8 @@ internal static class ArchCommand {
                     Options = Seq(
                             Toggle(at.Transitions, nameof(ArchStage.Ending.BothSides), end.BothSides, both => end with { BothSides = both }),
                             Toggle(at.Transitions, nameof(ArchStage.Ending.Flip), end.Flip, flip => end with { Flip = flip }))
-                        + Varied(at.Transitions, end, nameof(ArchChoice.Crown), end.Choice.Type.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key), static choice => choice.Crown, static (choice, crown) => ArchChoice.Validated(choice.Type, crown, choice.Lobes))
-                        + Varied(at.Transitions, end, nameof(ArchChoice.Lobes), end.Choice.Type.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Type, choice.Crown, lobes)),
+                        + Varied(at.Transitions, end, ArchChoice.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key))
+                        + Varied(at.Transitions, end, ArchChoice.LobeCounts, static counts => OptionType.Integer(counts.Head, counts.Last)),
                     Handlers = handlers,
                 }, pick => end.Spanned(pick.Pick.Point).Match(
                     Succ: arch => end.Choice.Construction.RiseRatios.IsSingleton ? Finished(at.Doc, at.Transitions, arch) : at.Transitions.Advance(new ArchStage.Rising(arch)),
@@ -67,10 +67,8 @@ internal static class ArchCommand {
                             Succ: arch => Finished(at.Doc, at.Transitions, arch),
                             Fail: at.Transitions.Retry)),
                     },
-                    Configure = [getter => rise.Arch.Span.Frame switch {
-                        var frame => IO.lift(() => getter.DrawLineFromPoint(frame.Origin, showDistanceInStatusBar: true))
-                            >> Products.Accepted(() => getter.Constrain(new Line(frame.Origin, frame.YAxis, 1d))),
-                    }],
+                    Configure = [getter => IO.lift(() => getter.DrawLineFromPoint(rise.Arch.Span.Frame.Origin, showDistanceInStatusBar: true))
+                        >> Products.Accepted(() => getter.Constrain(new Line(rise.Arch.Span.Frame.Origin, rise.Arch.Span.Frame.YAxis, 1d)))],
                     Handlers = handlers,
                 }, pick => Finished(at.Doc, at.Transitions, rise.Arch with { Rise = rise.Arch.Span.Rise(pick.Pick.Point) }))));
 
@@ -79,12 +77,9 @@ internal static class ArchCommand {
     private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageTransitions<ArchStage, Unit> transitions, string caption, bool initial, Func<bool, ArchStage> next)
         => OptionSpec.Of(caption, OptionType.Toggle(LabelPair.NoYes), initial, value => transitions.Replace(next(value)));
 
-    private static Seq<OptionSpec<StageStep<ArchStage, Unit>>> Varied<T>(
-        StageTransitions<ArchStage, Unit> transitions, ArchStage.Ending end, string caption, IterableNE<T> values, Func<Seq<T>, OptionType<T>> type, Func<ArchChoice, T> held, Func<ArchChoice, T, Fin<ArchChoice>> chosen)
-        => toSeq(values) switch {
-            { Tail.IsEmpty: true } => [],
-            var several => [OptionSpec.Of(caption, type(several), held(end.Choice), value => chosen(end.Choice, value).Match(Succ: choice => transitions.Replace(end with { Choice = choice }), Fail: transitions.Retry))],
-        };
+    private static Seq<OptionSpec<StageStep<ArchStage, Unit>>> Varied<T>(StageTransitions<ArchStage, Unit> transitions, ArchStage.Ending end, ArchVariation<T> variation, Func<Seq<T>, OptionType<T>> type)
+        => variation.Several(end.Choice).Map(offered => OptionSpec.Of(variation.Caption, type(offered), variation.Held(end.Choice),
+            value => variation.Chosen(end.Choice, value).Match(Succ: choice => transitions.Replace(end with { Choice = choice }), Fail: transitions.Retry))).ToSeq();
 
     private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, StageTransitions<ArchStage, Unit> transitions, ArchState arch)
         => Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true), ArchState.Definition.Add(doc, arch, None, None))

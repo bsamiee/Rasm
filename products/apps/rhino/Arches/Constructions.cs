@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
-using Rhino.Geometry.Intersect;
 
 namespace Arches;
 
@@ -18,11 +17,17 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     public double Radius => Complex.Abs(Start - Center);
 
-    public Complex End => Center + ((Start - Center) * Complex.FromPolarCoordinates(1d, Sweep));
+    public Complex End => Turned(Sweep);
+
+    public Complex Middle => Turned(Sweep / 2d);
+
+    public ArchArc Mirrored => new(Mirror(Center), Mirror(End), Sweep);
 
     public static Complex Mirror(Complex at) => -Complex.Conjugate(at);
 
     public static Complex Crown(Complex center, double radius) => new(0d, center.Imaginary + double.Sqrt((radius * radius) - (center.Real * center.Real)));
+
+    private Complex Turned(double angle) => Center + ((Start - Center) * Complex.FromPolarCoordinates(1d, angle));
 
     // --- [LINES]
 
@@ -38,8 +43,6 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     // --- [OFFSETS]
 
-    private Circle Circle => new(new Point3d(Center.Real, Center.Imaginary, 0d), Radius);
-
     public static Fin<Seq<ArchArc>> Offset(Seq<ArchArc> line, double distance)
         => from springing in Fault.Unless(line[0].Clears(distance), ArchReason.RingThick, (line[0].Radius, distance))
            let arcs = (line.Choose(arc => arc.Clears(distance) ? Some(arc.Moved(distance)) : None) + line[^1].RoundJoin(distance)).Strict()
@@ -54,14 +57,15 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
     private Seq<ArchArc> RoundJoin(double distance)
         => Sweep < 0d ? [] : Struck(End + ((Center - End) * (distance / Radius)), [new(End, End + new Complex(0d, distance))]);
 
-    private static Fin<Complex> Joint(ArchArc arc, ArchArc next, int at)
-        => Complex.Abs(arc.End - next.Start) <= RhinoMath.ZeroTolerance
+    private static Fin<Complex> Joint(ArchArc arc, ArchArc next, int at) {
+        (double radius, double other, double apart) = (arc.Radius, next.Radius, Complex.Abs(next.Center - arc.Center));
+        Complex axis = (next.Center - arc.Center) / apart;
+        double along = (apart + (((radius * radius) - (other * other)) / apart)) / 2d;
+        double across = double.CopySign(double.Sqrt(double.Max((radius * radius) - (along * along), 0d)), ((arc.End - arc.Center) / axis).Imaginary);
+        return Complex.Abs(arc.End - next.Start) <= RhinoMath.ZeroTolerance
             ? arc.End
-            : toSeq((Intersection.CircleCircle(arc.Circle, next.Circle, out Point3d first, out Point3d second) switch {
-                CircleCircleIntersection.Multiple => Seq(first, second),
-                CircleCircleIntersection.Single => Seq(first),
-                CircleCircleIntersection.None or CircleCircleIntersection.Overlap => Seq<Point3d>(),
-            }).Map(static met => new Complex(met.X, met.Y)).OrderBy(met => Complex.Abs(met - arc.End))).Head.ToFin(Fault.Of(ArchReason.RingThick, (arc.Radius, next.Radius), at));
+            : Fault.Unless(double.Abs(along) <= radius + RhinoMath.ZeroTolerance, ArchReason.RingThick, (radius, other), at).Map(_ => arc.Center + (axis * new Complex(along, across)));
+    }
 }
 
 internal sealed record ArchConstruction(Interval RiseRatios, Func<double, Intrados> Drawn);
@@ -124,10 +128,10 @@ internal sealed partial class Arch {
         new(new(-0.5, 0.25), new(-0.25, 0.25)),
         new(new(0.25, 0.25), ArchArc.Crown(new(0.25, 0.25), 0.5))]));
     public static readonly Arch Cinquefoil = new(nameof(Cinquefoil), "Cinquefoil", "Cinquefoil arch: five lobes", s_eitherCrown, IterableNE.create(5),
-        static choice => Foils(choice, pointed: choice.Crown == ArchCrown.Pointed));
+        static choice => Foils(choice, choice.Crown == ArchCrown.Pointed ? static guide => ArchArc.Mirror(guide[^2]) : static guide => guide[^1]));
     public static readonly Arch Trefoil = new(nameof(Trefoil), "Trefoil", "Trefoil arch: three lobes", s_eitherCrown, IterableNE.create(3), QuarterFoils);
     public static readonly Arch Multifoil = new(nameof(Multifoil), "Multifoil", "Multifoil arch: odd lobe count centering a lobe at the crown", s_eitherCrown, IterableNE.create(7, 9, 11, 13, 15, 17),
-        static choice => Foils(choice, pointed: false));
+        static choice => Foils(choice, static guide => guide[^1]));
     public static readonly Arch Parabolic = new(nameof(Parabolic), "Parabolic", "Parabolic arch: parabola at a chosen rise", ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
         new Intrados.Conic(frame => Products.Of(() => NurbsCurve.CreateParabolaFromVertex(frame.At(new(0d, rise)), frame.At(ArchArc.Springing), frame.At(-ArchArc.Springing))))));
     public static readonly Arch Elliptical = new(nameof(Elliptical), "Elliptical", "Elliptical arch: half ellipse at a chosen rise", ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
@@ -191,18 +195,17 @@ internal sealed partial class Arch {
         return Foiled([new(new(-0.25, 0d), joint), new(crown, apex)], apex.Imaginary);
     }
 
-    private static ArchConstruction Foils(ArchChoice choice, bool pointed) {
+    private static ArchConstruction Foils(ArchChoice choice, Func<Seq<Complex>, Complex> crowned) {
         int divisions = choice.Lobes - 1;
         double step = choice.Crown.Sweep / divisions;
         double radius = 0.5 / (1d - choice.Crown.Center + (2d * double.Sin(step / 2d)));
         Complex center = choice.Crown.Center * radius;
         Seq<Complex> guide = toSeq(Range(0, choice.Lobes)).Map(at => center + Complex.FromPolarCoordinates(radius, double.Pi - (step * at))).Strict();
-        Complex cusp = guide[divisions - 1];
-        Complex crown = pointed ? ArchArc.Mirror(cusp) : guide[divisions];
+        Complex crown = crowned(guide);
         Seq<Stroke> lobes = toSeq(Range(0, divisions / 2, 2)).Bind(at => Seq(
             new Stroke(guide[at], center + Complex.FromPolarCoordinates(center.Real + 0.5, double.Pi - (step * at))),
             new Stroke(guide[at], guide[at + 1])));
-        return Foiled(lobes.Add(new(crown, ArchArc.Crown(crown, Complex.Abs(cusp - crown)))), double.Sqrt(0.25 + center.Real));
+        return Foiled(lobes.Add(new(crown, ArchArc.Crown(crown, Complex.Abs(guide[^2] - crown)))), double.Sqrt(0.25 + center.Real));
     }
 
     private static ArchConstruction Foiled(Seq<Stroke> strokes, double enclosure)
@@ -230,7 +233,12 @@ internal sealed partial class ArchChoice {
     public ArchCrown Crown { get; }
     public int Lobes { get; }
 
-    public ArchConstruction Construction => Type.Construction(this);
+    [IgnoreMember]
+    public ArchConstruction Construction => field ??= Type.Construction(this);
+
+    public static ArchVariation<ArchCrown> Crowns { get; } = new(nameof(Crown), static type => toSeq(type.Crowns), static held => held.Crown, static (held, crown) => Validated(held.Type, crown, held.Lobes));
+
+    public static ArchVariation<int> LobeCounts { get; } = new(nameof(Lobes), static type => toSeq(type.Lobes), static held => held.Lobes, static (held, lobes) => Validated(held.Type, held.Crown, lobes));
 
     public static ArchChoice First(Arch type) => new(type, type.Crowns.Head, type.Lobes.Head);
 
@@ -243,4 +251,8 @@ internal sealed partial class ArchChoice {
             (_, false) => Fault.Of(ArchReason.LobesOutside, (type, lobes)),
             _ => null,
         };
+}
+
+internal sealed record ArchVariation<T>(string Caption, Func<Arch, Seq<T>> Offered, Func<ArchChoice, T> Held, Func<ArchChoice, T, Fin<ArchChoice>> Chosen) {
+    public Option<Seq<T>> Several(ArchChoice choice) => Some(Offered(choice.Type)).Filter(static offered => offered.Count > 1);
 }
