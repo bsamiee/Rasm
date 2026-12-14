@@ -57,7 +57,4 @@ pub(crate) fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub(crate) mod formatting;
-pub(crate) mod renamed_function_params_in_macro;
-pub(crate) mod restriction_in_macro;
+rules!(formatting, renamed_function_params_in_macro, restriction_in_macro);

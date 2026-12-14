@@ -1,5 +1,9 @@
+#include <metal_stdlib>
+
 #include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -20,5 +24,5 @@
     const rasm_metal_focus_parameters parameters = *reinterpret_cast<const device rasm_metal_focus_parameters*>(buffer);
     const uint2 position = grid_position(within, origin);
     const float reach = metal::saturate(field_sample(step_after<rasm_metal_focus_parameters>(buffer), parameters.program, float2(position) + 0.5F).distance / parameters.feather);
-    output.write(float4(float3(parameters.cap * metal::pow(reach, float(parameters.power))), 1.0F), position);
+    output.write(float4(float3(parameters.cap * metal::fast::powr(metal::max(reach, FLT_MIN), float(parameters.power))), 1.0F), position);
 }

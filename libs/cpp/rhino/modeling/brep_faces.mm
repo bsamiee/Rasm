@@ -1,8 +1,14 @@
+#include <magic_enum/magic_enum.hpp>
+
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
@@ -16,49 +22,80 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto constraint_of(const ON_BrepFace& face, double tolerance, const rasm_rhino_bend_constraint& row) -> std::expected<ON_BendFaceConstraint, Refusal> {
-    auto constraint = ON_BendFaceConstraint{};
-    const auto side = [&] -> std::expected<ON_Surface::ISO, Refusal> {
-        switch (row.trim_or_side) {
-        case ON_Surface::W_iso:
-        case ON_Surface::S_iso:
-        case ON_Surface::E_iso:
-        case ON_Surface::N_iso:
-            return static_cast<ON_Surface::ISO>(row.trim_or_side);
-        default:
-            return std::unexpected{Refusal::invalid};
-        }
-    };
-    const auto trim = [&] {
-        const auto* const attached = face.Brep()->Trim({ON_COMPONENT_INDEX::brep_trim, row.trim_or_side});
-        return present(attached != nullptr && attached->Face() == &face ? attached : nullptr, Refusal::out_of_range);
-    };
-    const auto set = [&] -> std::expected<bool, Refusal> {
-        switch (row.kind) {
-        case rasm_rhino_bend_constraint_kind_trim_curve:
-            return build_from([&](const ON_BrepTrim& edge, const ON_Curve& curve) { return constraint.SetCurveConstraint(&edge, &curve, tolerance); }, trim(), geometry_of<ON_Curve>(row.geometry));
-        case rasm_rhino_bend_constraint_kind_trim_surface:
+auto side_of(const rasm_rhino_bend_constraint& row) -> std::expected<ON_Surface::ISO, Refusal> {
+    constexpr std::array sides{ON_Surface::W_iso, ON_Surface::S_iso, ON_Surface::E_iso, ON_Surface::N_iso};
+    const auto found = std::ranges::find(sides, row.trim_or_side, [](ON_Surface::ISO side) static { return static_cast<int>(side); });
+    return found == sides.end() ? std::unexpected{Refusal::invalid} : std::expected<ON_Surface::ISO, Refusal>{*found};
+}
+
+auto trim_of(const ON_BrepFace& face, const rasm_rhino_bend_constraint& row) -> std::expected<std::reference_wrapper<const ON_BrepTrim>, Refusal> {
+    const auto* const attached = face.Brep()->Trim({ON_COMPONENT_INDEX::brep_trim, row.trim_or_side});
+    return present(attached != nullptr && attached->Face() == &face ? attached : nullptr, Refusal::out_of_range);
+}
+
+constexpr Correspondence bend_constraints{
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_trim_curve,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace& face, const rasm_rhino_bend_constraint& row, double tolerance) static -> std::expected<bool, Refusal> {
+            return build_from([&](const ON_BrepTrim& trim, const ON_Curve& curve) { return held.SetCurveConstraint(&trim, &curve, tolerance); }, trim_of(face, row), geometry_of<ON_Curve>(row.geometry));
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_trim_surface,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace& face, const rasm_rhino_bend_constraint& row, double tolerance) static -> std::expected<bool, Refusal> {
             return build_from(
-                [&](const ON_BrepTrim& edge, const ON_Surface& surface) { return constraint.SetSurfaceConstraint(&edge, &surface, tolerance); }, trim(), geometry_of<ON_Surface>(row.geometry));
-        case rasm_rhino_bend_constraint_kind_side_curve:
-            return build_from([&](ON_Surface::ISO iso, const ON_Curve& curve) { return constraint.SetSurfaceSideConstraint(iso, &curve, tolerance); }, side(), geometry_of<ON_Curve>(row.geometry));
-        case rasm_rhino_bend_constraint_kind_side_surface:
+                [&](const ON_BrepTrim& trim, const ON_Surface& surface) { return held.SetSurfaceConstraint(&trim, &surface, tolerance); }, trim_of(face, row), geometry_of<ON_Surface>(row.geometry));
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_side_curve,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace&, const rasm_rhino_bend_constraint& row, double tolerance) static -> std::expected<bool, Refusal> {
+            return build_from([&](ON_Surface::ISO side, const ON_Curve& curve) { return held.SetSurfaceSideConstraint(side, &curve, tolerance); }, side_of(row), geometry_of<ON_Curve>(row.geometry));
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_side_surface,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace&, const rasm_rhino_bend_constraint& row, double tolerance) static -> std::expected<bool, Refusal> {
             return build_from(
-                [&](ON_Surface::ISO iso, const ON_Surface& surface) { return constraint.SetSurfaceSideConstraint(iso, &surface, tolerance); }, side(), geometry_of<ON_Surface>(row.geometry));
-        case rasm_rhino_bend_constraint_kind_point:
+                [&](ON_Surface::ISO side, const ON_Surface& surface) { return held.SetSurfaceSideConstraint(side, &surface, tolerance); }, side_of(row), geometry_of<ON_Surface>(row.geometry));
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_point,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace& face, const rasm_rhino_bend_constraint& row, double) static -> std::expected<bool, Refusal> {
             return require(face.Domain(0).Includes(row.uv.x) && face.Domain(1).Includes(row.uv.y), Refusal::out_of_range)
                 .and_then([&] { return point_of(row.point); })
-                .transform([&](ON_3dPoint point) { return constraint.SetPointConstraint(row.uv.x, row.uv.y, point); });
-        case rasm_rhino_bend_constraint_kind_singular_side:
-            return build_from([&](ON_Surface::ISO iso, ON_3dPoint point) { return constraint.SetSingularConstraint(iso, point); }, side(), point_of(row.point));
-        case rasm_rhino_bend_constraint_kind_closed_side:
-            return side().transform([&](ON_Surface::ISO iso) { return constraint.SetClosedSurfaceConstraint(iso); });
-        case rasm_rhino_bend_constraint_kind_seam:
-            return side().transform([&](ON_Surface::ISO iso) { return constraint.SetSurfaceSeamFromEndsConstraint(iso); });
-        }
-        return std::unexpected{Refusal::invalid};
-    };
-    return set().and_then([](bool accepted) { return require(accepted, Refusal::invalid); }).transform([&] { return constraint; });
+                .transform([&](ON_3dPoint point) { return held.SetPointConstraint(row.uv.x, row.uv.y, point); });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_singular_side,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace&, const rasm_rhino_bend_constraint& row, double) static -> std::expected<bool, Refusal> {
+            return build_from([&](ON_Surface::ISO side, ON_3dPoint point) { return held.SetSingularConstraint(side, point); }, side_of(row), point_of(row.point));
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_closed_side,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace&, const rasm_rhino_bend_constraint& row, double) static -> std::expected<bool, Refusal> {
+            return side_of(row).transform([&](ON_Surface::ISO side) { return held.SetClosedSurfaceConstraint(side); });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_bend_constraint_kind_seam,
+        .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace&, const rasm_rhino_bend_constraint& row, double) static -> std::expected<bool, Refusal> {
+            return side_of(row).transform([&](ON_Surface::ISO side) { return held.SetSurfaceSeamFromEndsConstraint(side); });
+        },
+    },
+};
+
+static_assert(bend_constraints.rows.size() == magic_enum::enum_count<rasm_rhino_bend_constraint_kind>());
+
+auto constraint_of(const ON_BrepFace& face, double tolerance, const rasm_rhino_bend_constraint& row) -> std::expected<ON_BendFaceConstraint, Refusal> {
+    ON_BendFaceConstraint constraint;
+    return bend_constraints.decode(row.kind)
+        .and_then([&](auto constrain) { return constrain(constraint, face, row, tolerance); })
+        .and_then([](bool accepted) { return require(accepted, Refusal::invalid); })
+        .transform([&] { return constraint; });
 }
 
 auto bend_face(const ON_BrepFace& face, std::span<const rasm_rhino_bend_constraint> rows, double tolerance, double time_limit) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {

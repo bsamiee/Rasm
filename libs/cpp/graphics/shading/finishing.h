@@ -75,17 +75,18 @@ template <typename Tap, typename Protection>
 [[gnu::always_inline]] static inline auto edge_antialiased(const Tap tap, const Protection protection, const float2 pixel, const float footprint, const Edge_antialias options) -> float4 {
     const auto signals = [&](const float4 color) {
         const float3 rgb = unpremultiply(color).rgb;
-        const float3 signal = options.linear ? power_curve_with_toe(rgb, float3(2.4F), float3(0.055F), false) : rgb;
+        const float3 signal = options.linear ? display_encoded(rgb, 3U) : rgb;
         return float2(rec709_luma(signal) * color.a, color.a);
     };
     const float4 center = tap(pixel);
     const float2 middle = signals(center);
     const float2 x(footprint, 0.0F);
     const float2 y = x.yx;
-    const float2 west = signals(tap(pixel - x));
-    const float2 east = signals(tap(pixel + x));
-    const float2 north = signals(tap(pixel - y));
-    const float2 south = signals(tap(pixel + y));
+    const float4 neighbors[4] = {tap(pixel - x), tap(pixel + x), tap(pixel - y), tap(pixel + y)};
+    const float2 west = signals(neighbors[0]);
+    const float2 east = signals(neighbors[1]);
+    const float2 north = signals(neighbors[2]);
+    const float2 south = signals(neighbors[3]);
     const float4 luminance = abs(float4(west.x, east.x, north.x, south.x) - middle.x);
     const float4 opacity = abs(float4(west.y, east.y, north.y, south.y) - middle.y);
     const auto peak = [](const float4 value) { return max(max(value.x, value.y), max(value.z, value.w)); };
@@ -99,12 +100,13 @@ template <typename Tap, typename Protection>
     const float2 across = pair.x > pair.y ? -axis : axis;
     const float2 along = axis.yx;
     const float normal_contrast = max(pair.x, pair.y);
+    const float exposed = normal_contrast > options.threshold ? 1.0F - saturate(protection(pixel)) : 0.0F;
     const auto blend = [&] {
-        const float4 neighbor = tap(pixel + across);
+        const float4 neighbor = horizontal ? (pair.x > pair.y ? neighbors[0] : neighbors[1]) : (pair.x > pair.y ? neighbors[2] : neighbors[3]);
         const float other = level(neighbor);
         const float midpoint = 0.5F * (mid + other);
         const float polarity = sign(mid - other);
-        const auto trace = [&](const auto& self, const float2 direction, const uint step) -> float2 {
+        const auto trace = [&](const auto& self, const float2 direction, const uint step) __attribute__((always_inline)) -> float2 {
             const float2 sample = pixel + float(step) * direction;
             const float2 border(level(tap(sample)), level(tap(sample + across)));
             const bool end = (border.x - border.y) * polarity < 0.5F * normal_contrast;
@@ -115,10 +117,10 @@ template <typename Tap, typename Protection>
         const float2 nearest = left.x < right.x ? left : right;
         const float coverage = saturate(0.5F - nearest.x / (left.x + right.x));
         const bool crosses = nearest.y >= 0.0F && (nearest.y > 0.0F) != (mid > midpoint);
-        const float mask = 1.0F - saturate(max(protection(pixel), protection(pixel + across)));
+        const float mask = min(exposed, 1.0F - saturate(protection(pixel + across)));
         return mix(center, neighbor, coverage * float(crosses) * mask);
     };
-    return normal_contrast > options.threshold && protection(pixel) < 1.0F ? blend() : center;
+    return exposed > 0.0F ? blend() : center;
 }
 
 // --- [ENGRAVING]
@@ -146,7 +148,7 @@ template <typename Tap>
     const float4 center = tap(at);
     const float3 base = unpremultiply(center).rgb;
     const int2 pixel = int2(floor(at / options.pixel_width));
-    const auto probe = [&](const auto index) {
+    const auto probe = [&](const auto index) __attribute__((always_inline)) {
         const float2 draw = unit_draws(int4(pixel, int(index), 0), 0U).xy;
         const float heading = 0.5F * M_PI_F * (float(index) + draw.x);
         const float distance = mix(0.5F, 1.0F, draw.y) * options.radius;
@@ -166,8 +168,9 @@ template <typename Tap>
 // --- [LIGHT_LEAK]
 
 static inline auto leaked(const float4 color, const float2 point, const float aspect, const float4 animation, const float4 tint, const uint seed) -> float4 {
-    const float2 at = rotation(-animation.x) * ((point - 0.5F) * float2(aspect, 1.0F));
-    const float2 support = abs(bearing(animation.x)) * float2(aspect, 1.0F) * 0.5F;
+    const float2 turn = bearing(animation.x);
+    const float2 at = ((point - 0.5F) * float2(aspect, 1.0F)) * rotation(turn);
+    const float2 support = abs(turn) * float2(aspect, 1.0F) * 0.5F;
     const float from_edge = (at.x + support.x + support.y) / max(2.0F * (support.x + support.y), FLT_MIN);
     const float time = animation.y;
     const auto lobe = [&](const auto index) {

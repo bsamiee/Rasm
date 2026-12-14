@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SingleFailureCodeTests : CSharpAnalyzerVerifier<SingleFailureCodeAnalyzer> {
+public sealed class SingleFailureCodeTests : CSharpAnalyzerVerifier<SingleFailureCodeRule> {
     [Fact]
     public Task ReadsTheDefinitionsThatReachTheComparison()
         => VerifyAnalyzerAsync("""

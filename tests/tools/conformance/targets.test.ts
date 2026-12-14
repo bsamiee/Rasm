@@ -9,13 +9,13 @@ const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
 const run = (target: Omit<TargetConfiguration, 'executor' | 'options'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 
-const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
+const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', inputs: [], dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
 
 const loaded = await resolveRule({ rule: './tools/conformance/targets/rule.ts' });
 assert(loaded.data !== null, String(loaded.error));
 const checked = reported(loaded.data.ruleModule, undefined);
 
-const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean' }, test: run(), build: run() } };
+const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean', inputs: [] }, test: run(), build: run() } };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -90,9 +90,9 @@ describe('targets', () => {
                     configurations: { watch: { command: 'tsc --watch' } },
                 }),
                 group: { dependsOn: ['build'] },
-                clean: { executor: '@rasm/nx:clean' },
+                clean: { executor: '@rasm/nx:clean', inputs: [] },
                 attach: { executor: '@rasm/nx:attach', dependsOn: ['build'] },
-                noop: { executor: 'nx:noop', dependsOn: ['build'] },
+                noop: { executor: 'nx:noop', inputs: [], dependsOn: ['build'] },
                 upgrade: aggregate('upgrade'),
                 'upgrade--tool': run(),
             },
@@ -151,7 +151,7 @@ describe('targets', () => {
                     dependsOn: ['install', '^compile', '^compile--tsc', 'missing--*', { dependencies: true, target: 'install' }, { projects: ['app'], target: 'pack' }, { projects: ['app'], target: 'build--*' }, { projects: '*', target: 'install' }, 'build', '^test', '^build'],
                 }),
                 build: run(),
-                check: run(),
+                check: run({ cache: true }),
             },
         };
 
@@ -192,6 +192,33 @@ describe('targets', () => {
                         configured: { configurations: { ci: { commands: ['first && second'] } } },
                     },
                 },
+            },
+        });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
+
+    it('rejects clean and nx:noop targets missing inputs: [] and uncached deterministic check targets', async () => {
+        const expected = [
+            { sourceProject: 'bad', message: 'bad:clean uses @rasm/nx:clean without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
+            { sourceProject: 'bad', message: 'bad:check uses nx:noop without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
+            { sourceProject: 'bad', message: 'bad:noop-nonempty uses nx:noop without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
+            { sourceProject: 'bad', message: 'bad:check--conformance omits cache: true, enable caching on deterministic check targets' },
+            { sourceProject: 'leaf', message: 'leaf:check omits cache: true, enable caching on deterministic check targets' },
+        ];
+
+        const violations = await checked({
+            projects: {
+                bad: {
+                    targets: {
+                        clean: { executor: '@rasm/nx:clean' },
+                        check: { executor: 'nx:noop', dependsOn: ['check--*'] },
+                        'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] },
+                        'check--conformance': run(),
+                    },
+                },
+                leaf: { targets: { check: run() } },
             },
         });
 

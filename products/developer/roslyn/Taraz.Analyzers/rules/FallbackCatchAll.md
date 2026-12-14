@@ -9,7 +9,7 @@ Catch-all arm or fallback branch over enum, name each member.
 |  [01]   | Name     | `FallbackCatchAll`               |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `CatchAllArmAnalyzer`            |
+|  [04]   | Analyzer | `CatchAllArmRule`                |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

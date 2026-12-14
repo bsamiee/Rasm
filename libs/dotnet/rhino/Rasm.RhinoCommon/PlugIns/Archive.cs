@@ -25,9 +25,7 @@ public record ArchiveFrame<T>(
         => Newer(doc).Bind(newer => newer.Match(Some: raw => IO.fail<Unit>(Codec.Refusal(raw)), None: static () => IO.pure(unit)));
 
     internal override IO<bool> Filled(RhinoDoc doc, FileWriteOptions options)
-        => from newer in Newer(doc)
-           from held in Held(doc, options)
-           select newer.IsSome || !held.Equals(Default);
+        => Newer(doc).Bind(newer => newer.IsSome ? IO.pure(value: true) : Held(doc, options).Map(held => !held.Equals(Default)));
 
     internal override IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options)
         => Newer(doc).Bind(newer => newer.Match(

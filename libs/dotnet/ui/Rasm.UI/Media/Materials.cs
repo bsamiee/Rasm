@@ -26,20 +26,17 @@ public abstract partial record Material {
 
     internal virtual Option<SKShader> Shader(PaintTarget target) => None;
 
-    private static SKMatrix Placed(SKRect frame, SKSize natural, Option<Matrix3x2> transform)
+    private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
         => transform.Match(
-            Some: static held => ((SKMatrix44)new Matrix4x4(held)).Matrix,
-            None: () => SKMatrix.CreateScale(frame.Width / natural.Width, frame.Height / natural.Height)).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top));
+            Some: held => ((SKMatrix44)new Matrix4x4(held)).Matrix.PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)),
+            None: () => ImageFit.Mapping(natural, frame));
 
     // --- [CASES]
 
     public sealed record Solid(ColorValue Color) : Material {
         internal override Option<ColorValue> BaseColor => Some(Color);
 
-        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => {
-            using SKColorSpace space = SKColorSpace.CreateSrgb();
-            return SKShader.CreateColor(color, space);
-        });
+        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, SKColorSpace.CreateSrgb()));
     }
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
@@ -102,7 +99,7 @@ public abstract partial record Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, s_sampling, Placed(target.Frame, new SKSize(Source.Width, Source.Height), Transform));
+        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, s_sampling, Placed(target.Frame, Source.Info.Rect, Transform));
     }
 
     public sealed record Art(GlyphSource Glyph) : Material {
@@ -112,7 +109,7 @@ public abstract partial record Material {
         internal override Seq<GlyphSource> Arts => [Glyph];
 
         internal override Option<SKShader> Shader(PaintTarget target)
-            => target.Art(Glyph).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect.Size, Transform), picture.CullRect));
+            => target.Art(Glyph).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect));
     }
 }
 
@@ -126,8 +123,7 @@ public abstract partial record GradientShape {
     private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + (frame.Width * (float)at.X), frame.Top + (frame.Height * (float)at.Y));
 
     private static float Reach(SKRect frame, SKPoint from)
-        => Seq(new SKPoint(frame.Left, frame.Top), new SKPoint(frame.Right, frame.Top), new SKPoint(frame.Right, frame.Bottom), new SKPoint(frame.Left, frame.Bottom))
-            .Fold(0f, (farthest, corner) => float.Max(farthest, SKPoint.Distance(from, corner)));
+        => float.Hypot(float.Max(MathF.Abs(from.X - frame.Left), MathF.Abs(frame.Right - from.X)), float.Max(MathF.Abs(from.Y - frame.Top), MathF.Abs(frame.Bottom - from.Y)));
 
     // --- [CASES]
 

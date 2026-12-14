@@ -52,6 +52,11 @@ typedef struct rasm_vector_clip_span {
     uint32_t count;
 } rasm_vector_clip_span;
 
+typedef struct rasm_vector_tile_range {
+    simd_uint2 first;
+    simd_uint2 extent;
+} rasm_vector_tile_range;
+
 typedef struct rasm_vector_tile_bin {
     uint32_t offset;
     uint32_t count;
@@ -85,64 +90,70 @@ static_assert(sizeof(rasm_vector_clip_span) == 8U);
 static_assert(alignof(rasm_vector_clip_span) == 4U);
 static_assert(__builtin_offsetof(rasm_vector_clip_span, offset) == 0U);
 static_assert(__builtin_offsetof(rasm_vector_clip_span, count) == 4U);
+static_assert(sizeof(rasm_vector_tile_range) == 16U);
+static_assert(alignof(rasm_vector_tile_range) == 8U);
+static_assert(__builtin_offsetof(rasm_vector_tile_range, first) == 0U);
+static_assert(__builtin_offsetof(rasm_vector_tile_range, extent) == 8U);
 static_assert(sizeof(rasm_vector_tile_bin) == 8U);
 static_assert(alignof(rasm_vector_tile_bin) == 4U);
 static_assert(__builtin_offsetof(rasm_vector_tile_bin, offset) == 0U);
 static_assert(__builtin_offsetof(rasm_vector_tile_bin, count) == 4U);
 
 #ifdef __METAL_VERSION__
-
 struct Vector_quad_vertex_out {
     float4 position [[position]];
     float2 sample_point;
     uint primitive_index [[flat]];
 };
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto unpack_point16(const uint32_t packed, const float4 bounds) -> float2 {
-    const uint2 coordinates = (uint2(packed) >> uint2(0U, 16U)) & 0x7FFFU;
-    return bounds.xy + float2(coordinates) * (bounds.zw / 32767.0F);
-}
+static inline float rasm_vector_pad(const float stroke_width) { return stroke_width > 0.0F ? 0.5F * stroke_width + 2.0F : 2.0F; }
 
-static inline auto vector_padded_bounds(const device rasm_vector_primitive& primitive) -> float4 {
-    const float pad = 0.5F * metal::max(primitive.stroke_width, 0.0F) + 2.0F;
-    const float4 bounds = primitive.bounds;
-    return float4(bounds.xy - pad, bounds.xy + bounds.zw + pad);
-}
-
-static inline auto vector_reaches(const device rasm_vector_primitive& primitive, const float2 low, const float2 high) -> bool {
-    const float4 bounds = vector_padded_bounds(primitive);
-    return metal::all(float4(high, bounds.zw) >= float4(bounds.xy, low));
-}
-
-static inline auto vector_tile_extent(const rasm_vector_tile_uniforms uniforms) -> uint2 {
-    const uint2 viewport = uint2(uniforms.viewport_width, uniforms.viewport_height);
+static inline simd_uint2 rasm_vector_tile_grid(const rasm_vector_tile_uniforms uniforms) {
+    const simd_uint2 viewport = {uniforms.viewport_width, uniforms.viewport_height};
     return (viewport - 1U) / uniforms.tile_size + 1U;
 }
 
-static inline auto vector_tile_origin(const rasm_vector_tile_uniforms uniforms, const uint tile) -> float2 {
-    const uint width = vector_tile_extent(uniforms).x;
-    return float2(uint2(tile % width, tile / width) * uniforms.tile_size);
+#ifndef __METAL_VERSION__
+static inline rasm_vector_tile_range rasm_vector_tiles_covered(const simd_float4 bounds, const float stroke_width, const rasm_vector_tile_uniforms uniforms) {
+    const simd_uint2 side = {uniforms.tile_size, uniforms.tile_size};
+    const simd_float2 none = {0.0F, 0.0F};
+    const simd_float2 grid = __builtin_convertvector(rasm_vector_tile_grid(uniforms), simd_float2);
+    const simd_float2 low = (bounds.xy - rasm_vector_pad(stroke_width)) / __builtin_convertvector(side, simd_float2);
+    const simd_float2 high = (bounds.xy + bounds.zw + rasm_vector_pad(stroke_width)) / __builtin_convertvector(side, simd_float2);
+    const simd_float2 first = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_ceil(low) - 1.0F, none), grid);
+    const simd_float2 end = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_floor(high) + 1.0F, first), grid);
+    const rasm_vector_tile_range range = {__builtin_convertvector(first, simd_uint2), __builtin_convertvector(end - first, simd_uint2)};
+    return range;
+}
+#else
+static inline auto vector_padded_bounds(const device rasm_vector_primitive& primitive) -> float4 {
+    const float4 bounds = primitive.bounds;
+    const float pad = rasm_vector_pad(primitive.stroke_width);
+    return float4(bounds.xy - pad, bounds.xy + bounds.zw + pad);
 }
 
+static inline auto vector_reaches(const device rasm_vector_primitive& primitive, const float2 pixel) -> bool {
+    const float4 bounds = vector_padded_bounds(primitive);
+    return metal::all(float4(pixel, bounds.zw) >= float4(bounds.xy, pixel));
+}
+
+static inline auto unpack_point16(const uint32_t packed, const float4 bounds) -> float2 { return bounds.xy + float2((uint2(packed) >> uint2(0U, 16U)) & 0x7FFFU) * (bounds.zw / 32767.0F); }
+
 template <typename Geometry>
-[[gnu::always_inline]] static inline auto vector_field(const Geometry geometry, const device uint32_t* const molecules, const float2 pixel) -> float2 {
-    const auto evaluate = [=](const uint quad) {
-        const uint first = geometry.molecule_offset + quad * 3U;
+[[gnu::always_inline]] static inline auto vector_field(const Geometry geometry, const device uint32_t* const molecules, const float2 pixel, const float reach) -> float2 {
+    const auto step = [&](const float2 field, const uint first) __attribute__((always_inline)) {
         const metal::float3x2 curve =
             metal::float3x2(unpack_point16(molecules[first], geometry.bounds), unpack_point16(molecules[first + 1U], geometry.bounds), unpack_point16(molecules[first + 2U], geometry.bounds));
-        return float2(float(sq_bezier_winding(curve, pixel)), sq_bezier_distance_sq(curve, pixel));
+        const float2 outside = metal::max(metal::max(metal::min3(curve[0], curve[1], curve[2]) - pixel, pixel - metal::max3(curve[0], curve[1], curve[2])), 0.0F);
+        return float2(field.x + float(sq_bezier_winding(curve, pixel)), metal::length_squared(outside) < field.y ? metal::min(field.y, sq_bezier_distance_sq(curve, pixel)) : field.y);
     };
-    const auto trace = [=](const auto& self, const float2 field, const uint quad) __attribute__((always_inline)) -> float2 {
-        const auto step = [=] {
-            const float2 value = evaluate(quad);
-            return float2(field.x + value.x, metal::min(field.y, value.y));
-        };
-        return quad < geometry.quad_count ? self(self, step(), quad + 1U) : field;
-    };
-    const float2 field = trace(trace, float2(0.0F, FLT_MAX), 0U);
-    return float2(field.x, metal::sqrt(field.y));
+    const auto trace = [&](const auto& self, const float2 field, const uint quad)
+                           __attribute__((always_inline)) -> float2 { return quad < geometry.quad_count ? self(self, step(field, geometry.molecule_offset + quad * 3U), quad + 1U) : field; };
+    const float2 field = trace(trace, float2(0.0F, reach * reach), 0U);
+    return float2(field.x, metal::fast::sqrt(field.y));
 }
 
 static inline auto vector_signed_distance(const float2 field, const uint rule) -> float {
@@ -151,10 +162,9 @@ static inline auto vector_signed_distance(const float2 field, const uint rule) -
 }
 
 static inline auto vector_composite(const rasm_vector_primitive primitive, const float pixel_width, const float2 draws, const float clip_mask = 1.0F) {
-    const auto layer = [pixel_width, clip_mask, mode = uint(primitive.blend_mode)](const half4 backdrop, const float4 color, const float signed_distance, const float draw) {
+    const auto layer = [pixel_width, clip_mask, mode = static_cast<Blending_mode_code>(primitive.blend_mode)](const half4 backdrop, const float4 color, const float signed_distance, const float draw) {
         const float coverage = sdf_aa_fill(signed_distance, pixel_width) * clip_mask;
-        const float alpha = color.a * coverage;
-        const half4 source = mode == blending_mode_code_dissolve ? premultiply(half4(half3(color.rgb), half(draw < alpha))) : premultiply(half4(color), half(coverage));
+        const half4 source = mode == blending_mode_code_dissolve ? premultiply(half4(half3(color.rgb), half(draw < color.a * coverage))) : premultiply(half4(color), half(coverage));
         return blend_premultiplied(backdrop, source, mode);
     };
     return [=](const half4 backdrop, const float2 field) {
@@ -165,13 +175,15 @@ static inline auto vector_composite(const rasm_vector_primitive primitive, const
 
 [[gnu::always_inline]] static inline auto vector_clip_mask(
     const rasm_vector_clip_span span, const device rasm_vector_clip* const clips, const device uint32_t* const molecules, const float2 pixel, const float pixel_width) -> float {
-    const auto clip_alpha = [clips, molecules, pixel, pixel_width](const uint slot) {
+    const auto clip_alpha = [=](const uint slot) __attribute__((always_inline)) {
         const rasm_vector_clip clip = clips[slot];
-        return sdf_aa_fill(vector_signed_distance(vector_field(clip, molecules, pixel), clip.fill_rule), pixel_width) * clip.opacity;
+        const auto covered = [&]() __attribute__((always_inline)) {
+            return sdf_aa_fill(vector_signed_distance(vector_field(clip, molecules, pixel, pixel_width), clip.fill_rule), pixel_width) * clip.opacity;
+        };
+        return metal::all(float4(clip.bounds.xy - pixel, pixel - clip.bounds.xy - clip.bounds.zw) < pixel_width) ? covered() : 0.0F;
     };
-    const auto mask = [clip_alpha, end = span.offset + span.count](const auto& self, const uint slot, const float coverage)
-                          __attribute__((always_inline)) -> float { return slot < end && coverage > 0.0F ? self(self, slot + 1U, coverage * clip_alpha(slot)) : coverage; };
-    return mask(mask, span.offset, 1.0F);
+    const auto mask = [=, end = span.offset + span.count](const auto& self, const float coverage, const uint slot)
+                          __attribute__((always_inline)) -> float { return slot < end && coverage > 0.0F ? self(self, coverage * clip_alpha(slot), slot + 1U) : coverage; };
+    return mask(mask, 1.0F, span.offset);
 }
-
 #endif

@@ -64,8 +64,8 @@ public sealed class NamingTests {
         const string Text = "A_____BC01234";
         StandardName name = StandardName.From(standard, Text).ThrowIfFail();
         Assert.Equal(Text, name.Text);
-        Assert.Equal(Some("BC"), name.Fields.Find(segment));
-        Assert.True(name.Fields.Find(variant).IsNone);
+        Assert.Equal(Some("BC"), name.Find(segment));
+        Assert.True(name.Find(variant).IsNone);
         Expect.FailedReason(StandardName.From(standard, "A_____B"), DraftingReason.NameBroken);
     }
 

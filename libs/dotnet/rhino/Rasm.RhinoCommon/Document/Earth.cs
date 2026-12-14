@@ -33,10 +33,10 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     public string Description { get; init; } = "";
 
-    public static Plane Toward(Angle north, Point3d modelPoint)
-        => Math.SinCos(north.Radians.ToDouble()) switch {
-            var (sin, cos) => new Plane(modelPoint, new Vector3d(cos, sin, 0d), new Vector3d(-sin, cos, 0d)),
-        };
+    public static Plane Toward(Angle north, Point3d modelPoint) {
+        (double sin, double cos) = Math.SinCos(north.Radians.ToDouble());
+        return new(modelPoint, new Vector3d(cos, sin, 0d), new Vector3d(-sin, cos, 0d));
+    }
 
     // --- [DOCUMENT]
 
@@ -78,10 +78,10 @@ public sealed record Georeference {
             from earthToModel in Products.Accepted(() => (modelToEarth.TryGetInverse(out Transform inverse), inverse))
             select new Georeference(modelToEarth, earthToModel)).Bracket();
 
-    public Fin<EarthLocation> ToEarth(Point3d point)
-        => (ModelToEarth * point) switch {
-            var earth => GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(earth.Z)))),
-        };
+    public Fin<EarthLocation> ToEarth(Point3d point) {
+        Point3d earth = ModelToEarth * point;
+        return GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(earth.Z))));
+    }
 
     public Point3d ToModel(EarthLocation location)
         => EarthToModel * new Point3d(location.Place.Longitude.Degrees.ToDouble(), location.Place.Latitude.Degrees.ToDouble(), location.Elevation.Meters.ToDouble());

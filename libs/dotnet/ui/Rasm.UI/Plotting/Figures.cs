@@ -1,11 +1,10 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using MathNet.Numerics.Interpolation;
-using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
-using NetTopologySuite.Simplify;
 using Rasm.UI.Motion;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
@@ -60,65 +59,62 @@ public sealed partial class Interpolation {
     [IgnoreMember]
     private Option<PhysicalAxis> Bump { get; init; }
 
-    internal Seq<SKPoint> Traced(Seq<SKPoint> knots, double[] at, float density)
-        => (Spline.Filter(_ => knots.Count >= 3).Map(held => Splined(knots, at, density, held)) | Bump.Filter(_ => knots.Count >= 2).Map(along => Tabulated(knots, density, (index, step) => {
+    internal SKPoint[] Traced(SKPoint[] knots, Func<double[]> at, float density)
+        => Controls(knots, at).Map(controls => (SKPoint[])[.. controls.SelectMany((held, index) => {
             (Vector2 from, Vector2 to) = ((Vector2)knots[index], (Vector2)knots[index + 1]);
-            float middle = (along.Of(from) + along.Of(to)) / 2f;
-            float rest = 1f - step;
-            return (SKPoint)((rest * rest * rest * from) + (3f * rest * rest * step * along.With(from, middle)) + (3f * rest * step * step * along.With(to, middle)) + (step * step * step * to));
-        }))).IfNone(knots);
+            int steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(Vector2.Distance(from, to) * density)));
+            return Enumerable.Range(0, steps).Select(step => (SKPoint)Bezier(from, held.First, held.Second, to, step / (float)steps));
+        }), knots[^1]]).IfNone(knots);
 
-    internal void Edges(SKPathBuilder path, Seq<SKPoint> knots, double[] at, float density, bool closed) {
-        Option<Func<int, (SKPoint First, SKPoint Second, SKPoint End)>> controls = Spline.Filter(_ => knots.Count >= 3).Map(spline => {
-            (CubicSpline across, CubicSpline up) = Curves(knots, at, spline);
-            SKPoint Tangent(double t, double distance) => new((float)(across.Differentiate(t) * distance), (float)(up.Differentiate(t) * distance));
-            return fun((int index) => {
-                double third = (at[index] - at[index - 1]) / 3d;
-                SKPoint next = knots[index];
-                return (First: knots[index - 1] + Tangent(at[index - 1], third), Second: next - Tangent(at[index], third), End: next);
-            });
-        }) || Bump.Filter(_ => knots.Count >= 2).Map(along => fun((int index) => {
+    internal void Edges(SKPathBuilder path, SKPoint[] knots, Func<double[]> at, float density, bool closed)
+        => Controls(knots, at).Match(
+            Some: controls => {
+                path.MoveTo(knots[0]);
+                controls.ForEach((held, index) => path.CubicTo(held.First, held.Second, knots[index + 1]));
+                Some(path).Filter(_ => closed).Iter(static held => held.Close());
+            },
+            None: () => path.AddPoly(knots.Length < 3 ? knots : Thinned(knots, 2f * density), closed));
+
+    internal static double[] Chords(SKPoint[] knots)
+        => [.. SuperEnumerable.Scan(Enumerable.Range(0, knots.Length).Select(index => (double)SKPoint.Distance(knots[int.Max(0, index - 1)], knots[index])), static (length, step) => length + step)];
+
+    private Option<(Vector2 First, Vector2 Second)[]> Controls(SKPoint[] knots, Func<double[]> at)
+        => Spline.Filter(_ => knots.Length >= 3).Map(spline => Fitted(knots, at(), spline)) || Bump.Filter(_ => knots.Length >= 2).Map(along => Bumped(knots, along));
+
+    private static (Vector2 First, Vector2 Second)[] Fitted(SKPoint[] knots, double[] at, Func<double[], double[], CubicSpline> spline) {
+        CubicSpline across = spline(at, System.Array.ConvertAll(knots, static knot => (double)knot.X));
+        CubicSpline up = spline(at, System.Array.ConvertAll(knots, static knot => (double)knot.Y));
+        Vector2[] tangents = System.Array.ConvertAll(at, held => new Vector2((float)across.Differentiate(held), (float)up.Differentiate(held)));
+        return [.. Enumerable.Range(1, knots.Length - 1).Select(index => (float)((at[index] - at[index - 1]) / 3d) switch {
+            var third => ((Vector2)knots[index - 1] + (tangents[index - 1] * third), (Vector2)knots[index] - (tangents[index] * third)),
+        })];
+    }
+
+    private static (Vector2 First, Vector2 Second)[] Bumped(SKPoint[] knots, PhysicalAxis along)
+        => [.. Enumerable.Range(1, knots.Length - 1).Select(index => {
             (Vector2 from, Vector2 to) = ((Vector2)knots[index - 1], (Vector2)knots[index]);
             float middle = (along.Of(from) + along.Of(to)) / 2f;
-            return (First: (SKPoint)along.With(from, middle), Second: (SKPoint)along.With(to, middle), End: (SKPoint)to);
-        }));
-        controls.Match(
-            Some: segment => {
-                path.MoveTo(knots[0]);
-                Range(1, knots.Count - 1).ForEach(index => {
-                    (SKPoint first, SKPoint second, SKPoint next) = segment(index);
-                    path.CubicTo(first, second, next);
-                });
-                if (closed) path.Close();
-            },
-            None: () => path.AddPoly([.. knots.Count < 3
-                ? knots
-                : toSeq(DouglasPeuckerSimplifier.Simplify(GeometryFactory.Default.CreateLineString((closed ? knots + knots.Take(1) : knots).Coordinates), 0.5f / density).Coordinates).Map(static at => at.Point) switch {
-                    var line => closed && line.Count > 1 ? line.Init : line,
-                }], closed));
+            return (along.With(from, middle), along.With(to, middle));
+        })];
+
+    private static Vector2 Bezier(Vector2 from, Vector2 first, Vector2 second, Vector2 to, float step) {
+        float rest = 1f - step;
+        return (rest * rest * rest * from) + (3f * rest * rest * step * first) + (3f * rest * step * step * second) + (step * step * step * to);
     }
 
-    internal static double[] Chords(Seq<SKPoint> knots) => [.. knots.Zip(knots.Tail, static (from, to) => (double)SKPoint.Distance(from, to)).Scan(0d, static (length, step) => length + step)];
-
-    private static Seq<SKPoint> Splined(Seq<SKPoint> knots, double[] at, float density, Func<double[], double[], CubicSpline> spline) {
-        (CubicSpline across, CubicSpline up) = Curves(knots, at, spline);
-        return Tabulated(knots, density, (index, step) => double.Lerp(at[index], at[index + 1], step) switch { var t => new SKPoint((float)across.Interpolate(t), (float)up.Interpolate(t)) });
+    private static SKPoint[] Thinned(SKPoint[] knots, float cells) {
+        Vector2[] cell = System.Array.ConvertAll(knots, at => Vector2.Round((Vector2)at * cells));
+        int settled = System.Array.FindLastIndex(cell, held => held != cell[^1]);
+        return [.. knots.Where((_, index) => index == 0 || index == knots.Length - 1 || (index <= settled && cell[index] != cell[index - 1]))];
     }
-
-    private static (CubicSpline Across, CubicSpline Up) Curves(Seq<SKPoint> knots, double[] at, Func<double[], double[], CubicSpline> spline)
-        => (spline(at, [.. knots.Map(static knot => (double)knot.X)]), spline(at, [.. knots.Map(static knot => (double)knot.Y)]));
-
-    private static Seq<SKPoint> Tabulated(Seq<SKPoint> knots, float density, Func<int, float, SKPoint> at)
-        => toSeq(from index in Enumerable.Range(0, knots.Count - 1)
-                 let steps = int.Max(1, (int)MathF.Ceiling(SKPoint.Distance(knots[index], knots[index + 1]) * density))
-                 from step in Enumerable.Range(0, steps)
-                 select at(index, step / (float)steps)).Add(knots[knots.Count - 1]);
 }
 
 public sealed record Marker(GlyphSource Art, float Size);
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Floor : IInterpolated<Floor> {
+    internal Option<float> At(int index) => Switch(index, baseline: static (_, baseline) => Some(baseline.Value), lower: static (at, lower) => lower.Samples.At(at));
+
     public Option<Floor> Toward(Floor to, float progress)
         => Switch(
             (To: to, Progress: progress),
@@ -132,6 +128,8 @@ public abstract partial record Floor : IInterpolated<Floor> {
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record Figure : IInterpolated<Figure> {
+    private static readonly (float Low, float High) s_whole = (0f, 1f);
+
     public bool Continuous => this is Path or Curve or Graph;
 
     public virtual Seq<Datum> Data => [];
@@ -187,28 +185,45 @@ public abstract partial record Figure : IInterpolated<Figure> {
 
     internal virtual Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along) => None;
 
+    internal virtual Option<Datum> Stepped(Option<Datum> from, Option<int> by, int sign) => Data.At(Target(from, by, sign, Data.Count));
+
+    internal virtual int Shown(PlotPlane plane) => Data.Count(datum => plane.Contains(PhysicalAxis.Horizontal, None, datum.Value.X));
+
     internal virtual float Weight(PlotFrame frame, Pen pen) => 1f;
 
     internal virtual Seq<Marker> Art => [];
 
     internal virtual Seq<(Marker Marker, SKPoint At, float Degrees)> Markers(SKPath edge) => [];
 
-    private static Seq<Vector2> Lerped(Seq<Vector2> from, Seq<Vector2> to, float progress) => toSeq(from.Zip(to, (one, two) => Vector2.Lerp(one, two, progress)));
+    private static int Target(Option<Datum> from, Option<int> by, int sign, int count)
+        => int.Clamp(from.Bind(held => by.Map(stride => held.Index + (sign * stride))).IfNone(by.IsSome == sign > 0 ? 0 : count - 1), 0, int.Max(0, count - 1));
+
+    private static Seq<Vector2> Lerped(Seq<Vector2> from, Seq<Vector2> to, float progress) {
+        Vector2[] blended = new Vector2[to.Count];
+        TensorPrimitives.Lerp(MemoryMarshal.Cast<Vector2, float>(from.AsSpan()), MemoryMarshal.Cast<Vector2, float>(to.AsSpan()), progress, MemoryMarshal.Cast<Vector2, float>(blended.AsSpan()));
+        return toSeq(blended);
+    }
 
     private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T> => to.Map(target => from.Bind(source => source.Toward(target, progress)).IfNone(target));
 
-    private static float Reach(Seq<SKPoint> line, SKPoint at) => line.IsEmpty ? float.PositiveInfinity : (float)DistanceComputer.PointToSegmentString(at.Coordinate, line.Coordinates);
+    private static float Reach(SKPoint[] line, SKPoint at)
+        => line.Length is 0 ? float.PositiveInfinity : TensorPrimitives.MinNumber<float>([.. Enumerable.Range(0, line.Length).Select(index => Apart(line[int.Max(0, index - 1)], line[index], at))]);
 
-    private static bool Inside(Seq<Seq<SKPoint>> rings, SKPoint at)
-        => int.IsOddInteger(rings.Filter(static ring => !ring.IsEmpty).Count(ring => PointLocation.IsInRing(at.Coordinate, (ring + ring.Take(1)).Coordinates)));
-
-    private static void Filled(SKPathBuilder path, Seq<Seq<SKPoint>> rings) {
-        if (rings.Count > 1) path.FillType = SKPathFillType.EvenOdd;
-        rings.Iter(ring => path.AddPoly([.. ring], close: true));
+    private static float Apart(Vector2 from, Vector2 to, Vector2 at) {
+        Vector2 edge = to - from;
+        float along = edge.LengthSquared() switch { 0f => 0f, var length => float.Clamp(Vector2.Dot(at - from, edge) / length, 0f, 1f) };
+        return Vector2.Distance(at, from + (edge * along));
     }
 
-    private static float Distance(SKPoint point, SKPoint local, Option<PhysicalAxis> along)
-        => along.Match(Some: axis => MathF.Abs(axis.Of((Vector2)point - (Vector2)local)), None: () => SKPoint.Distance(point, local));
+    internal static bool Inside(Seq<SKPoint[]> rings, SKPoint at)
+        => int.IsOddInteger(rings.Sum(ring => Enumerable.Range(0, ring.Length).Count(index => Crossed(ring[index], ring[(index + 1) % ring.Length], at))));
+
+    private static bool Crossed(SKPoint from, SKPoint to, SKPoint at) => from.Y > at.Y != to.Y > at.Y && at.X < from.X + ((to.X - from.X) * (at.Y - from.Y) / (to.Y - from.Y));
+
+    private static void Filled(SKPathBuilder path, Seq<SKPoint[]> rings) {
+        path.FillType = rings.Count > 1 ? SKPathFillType.EvenOdd : path.FillType;
+        rings.Iter(ring => path.AddPoly(ring, close: true));
+    }
 
     private static float Turned(SKPoint from, SKPoint to) => float.RadiansToDegrees(MathF.Atan2(to.Y - from.Y, to.X - from.X));
 
@@ -227,15 +242,16 @@ public abstract partial record Figure : IInterpolated<Figure> {
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Outlined(path, frame, pen, Closed);
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => Ribbon(frame).Match(Some: ribbon => Filled(path, ribbon), None: () => {
-                if (Closed) Outlined(path, frame, pen, closed: true);
-            });
+            => Ribbon(frame).Match(
+                Some: ribbon => Filled(path, ribbon),
+                None: () => Some(this).Filter(static held => held.Closed).Iter(held => held.Outlined(path, frame, pen, closed: true)));
 
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => Inside(Ribbon(frame).IfNone(() => Closed ? Loops(frame, Pen.Hit, closing: false) : []), local) || Loops(frame, Pen.Hit, closing: true).Exists(line => Reach(line, local) <= reach);
+        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) {
+            Seq<SKPoint[]> loops = Vertices.Cons(Holes).Map((loop, index) => Traced(frame, loop, Closed || index > 0)).Strict();
+            return Inside(Ribbon(frame).IfNone(() => Closed ? loops : []), local) || loops.Exists(line => Reach(line, local) <= reach);
+        }
 
-        internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
-            => Indexed.Closest(Data, datum => Distance(frame.Point(datum.Value), local, along));
+        internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along) => frame.Closest(Vertices, local, along).Map(index => new Datum(index, Vertices[index]));
 
         internal override Seq<(Marker Marker, SKPoint At, float Degrees)> Markers(SKPath edge)
             => Closed || edge.PointCount < 2
@@ -244,39 +260,35 @@ public abstract partial record Figure : IInterpolated<Figure> {
                     + End.Map(marker => (Marker: marker, At: edge.LastPoint, Degrees: Turned(edge.GetPoint(edge.PointCount - 2), edge.LastPoint))).ToSeq();
 
         private void Outlined(SKPathBuilder path, PlotFrame frame, Pen pen, bool closed) {
-            if (!Holes.IsEmpty) path.FillType = SKPathFillType.EvenOdd;
-            Emitted(path, frame, pen, Vertices, closed);
-            Holes.Iter(hole => Emitted(path, frame, pen, hole, closed: true));
+            path.FillType = Holes.IsEmpty ? path.FillType : SKPathFillType.EvenOdd;
+            Vertices.Cons(Holes).Iter((index, loop) => {
+                SKPoint[] knots = Knots(frame, pen, loop, closed || index > 0);
+                Interpolation.Edges(path, knots, () => Interpolation.Chords(knots), pen.Density, closed || index > 0);
+            });
         }
 
-        private void Emitted(SKPathBuilder path, PlotFrame frame, Pen pen, Seq<Vector2> loop, bool closed) {
-            Seq<SKPoint> knots = Knots(frame, pen, loop, closed);
-            Interpolation.Edges(path, knots, Interpolation.Chords(knots), pen.Density, closed);
+        private SKPoint[] Traced(PlotFrame frame, Seq<Vector2> loop, bool closed) {
+            SKPoint[] knots = Knots(frame, Pen.Hit, loop, closed);
+            SKPoint[] line = Interpolation.Traced(knots, () => Interpolation.Chords(knots), Pen.Hit.Density);
+            return [.. line, .. closed ? line.Take(1) : []];
         }
 
-        private Seq<Seq<SKPoint>> Loops(PlotFrame frame, Pen pen, bool closing)
-            => Traced(frame, pen, Vertices, Closed, closing).Cons(Holes.Map(hole => Traced(frame, pen, hole, closed: true, closing)));
-
-        private Seq<SKPoint> Traced(PlotFrame frame, Pen pen, Seq<Vector2> loop, bool closed, bool closing)
-            => Knots(frame, pen, loop, closed) switch {
-                var knots => Interpolation.Traced(knots, Interpolation.Chords(knots), pen.Density) switch { var line => closed && closing ? line + line.Take(1) : line },
-            };
-
-        private Seq<SKPoint> Knots(PlotFrame frame, Pen pen, Seq<Vector2> loop, bool closed)
+        private SKPoint[] Knots(PlotFrame frame, Pen pen, Seq<Vector2> loop, bool closed)
             => (Interpolation == Interpolation.Linear, loop) switch {
-                (true, [var from, var to]) when !closed && frame.Plane.Separable => pen.Snapped(frame.Point(from), frame.Point(to)) switch { var (start, end) => Seq(start, end) },
-                (true, _) => toSeq(frame.Walked(loop.Map(frame.Plane.Fraction), closed, pen).DistinctUntilChanged()),
-                _ => toSeq(frame.Points(loop).DistinctUntilChanged()),
+                (_, []) => [],
+                (true, [var from, var to]) when !closed && frame.Plane.Separable => pen.Snapped(frame.Point(from), frame.Point(to)) switch { var (start, end) => [start, end] },
+                (true, _) => frame.Walked(frame.Plane.Fractions(loop.AsSpan()), closed, pen),
+                _ => [.. frame.Placed(loop).DistinctUntilChanged()],
             };
 
-        private Option<Seq<Seq<SKPoint>>> Ribbon(PlotFrame frame)
+        private Option<Seq<SKPoint[]>> Ribbon(PlotFrame frame)
             => Widths.Filter(widths => widths.Values.Length == Vertices.Count && Vertices.Count >= 2).Map(widths => {
                 double[] distances = new double[widths.Values.Length];
                 TensorPrimitives.ConvertTruncating(widths.Values.Span, distances);
                 TensorPrimitives.Multiply(distances, 0.5d, distances);
-                return VariableBuffer.Buffer(GeometryFactory.Default.CreateLineString(frame.Points(Vertices).Coordinates), distances).Paths
+                return VariableBuffer.Buffer(GeometryFactory.Default.CreateLineString(System.Array.ConvertAll(frame.Placed(Vertices), static at => at.Coordinate)), distances).Paths
                     .Bind(static ring => ring.Vertices.Cons(ring.Holes))
-                    .Map(static ring => ring.Map(static at => (SKPoint)at));
+                    .Map(static ring => MemoryMarshal.Cast<Vector2, SKPoint>(ring.AsSpan()).ToArray());
             });
     }
 
@@ -303,51 +315,67 @@ public abstract partial record Figure : IInterpolated<Figure> {
         public override Seq<Datum> Data => Samples.Data(Domain);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => Runs(frame, pen, Samples, Shared(frame, None)).Iter(run => Shaping(frame, pen).Edges(path, Knots(frame, pen, run), Abscissa(run), pen.Density, closed: false));
+            => Lines(frame, pen, Samples, Runs(frame, s_whole, None)).Iter(line => Shaping(frame, pen).Edges(path, Knots(frame, pen, line), () => Abscissa(line), pen.Density, closed: false));
 
-        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Filled(path, Outlines(frame, pen));
+        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Filled(path, Outlines(frame, pen, s_whole));
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => Inside(Outlines(frame, Pen.Hit), local) || Runs(frame, Pen.Hit, Samples, Shared(frame, None)).Exists(run => Reach(Traced(frame, Pen.Hit, run), local) <= reach);
+            => (Shaping(frame, Pen.Hit) == Interpolation.Linear ? frame.Window(local, reach) : Some(s_whole)).Exists(window =>
+                Inside(Outlines(frame, Pen.Hit, window), local) || Lines(frame, Pen.Hit, Samples, Runs(frame, window, None)).Exists(line => Reach(Traced(frame, Pen.Hit, line), local) <= reach));
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along) => frame.At(local).Bind(at => Samples.Nearest(Domain, at.X));
 
-        private Seq<Seq<SKPoint>> Outlines(PlotFrame frame, Pen pen)
+        internal override Option<Datum> Stepped(Option<Datum> from, Option<int> by, int sign) => Samples.Settled(Domain, Target(from, by, sign, Samples.Values.Length), sign);
+
+        internal override int Shown(PlotPlane plane) => Samples.Shown(plane, Domain);
+
+        private Seq<SKPoint[]> Outlines(PlotFrame frame, Pen pen, (float Low, float High) window)
             => Fill.Map(floor => floor.Switch(
-                (Curve: this, Frame: frame, Pen: pen),
+                (Curve: this, Frame: frame, Pen: pen, Window: window),
                 baseline: static (held, baseline) => held.Frame.Plane.Fraction(PhysicalAxis.Vertical, baseline.Value) switch {
-                    var level => held.Curve.Runs(held.Frame, held.Pen, held.Curve.Samples, held.Curve.Shared(held.Frame, None))
-                        .Map(run => held.Curve.Traced(held.Frame, held.Pen, run) + held.Frame.Walked([run[run.Count - 1] with { Y = level }, run[0] with { Y = level }], closed: false, held.Pen)),
+                    var level => held.Curve.Lines(held.Frame, held.Pen, held.Curve.Samples, held.Curve.Runs(held.Frame, held.Window, None)).Map(line => (SKPoint[])[
+                        .. held.Curve.Traced(held.Frame, held.Pen, line),
+                        .. held.Frame.Walked([line[^1] with { Y = level }, line[0] with { Y = level }], closed: false, held.Pen),
+                    ]),
                 },
-                lower: static (held, floor) => held.Curve.Shared(held.Frame, Some(floor.Samples)) switch {
-                    var shared => toSeq(held.Curve.Runs(held.Frame, held.Pen, held.Curve.Samples, shared).Zip(held.Curve.Runs(held.Frame, held.Pen, floor.Samples, shared),
-                        (upper, under) => held.Curve.Traced(held.Frame, held.Pen, upper) + held.Curve.Traced(held.Frame, held.Pen, under).Rev())),
-                })).IfNone([]);
+                lower: static (held, floor) => held.Curve.Runs(held.Frame, held.Window, Some(floor.Samples)) switch {
+                    var shared => toSeq(held.Curve.Lines(held.Frame, held.Pen, held.Curve.Samples, shared).Zip(held.Curve.Lines(held.Frame, held.Pen, floor.Samples, shared), (upper, under) => (SKPoint[])[
+                        .. held.Curve.Traced(held.Frame, held.Pen, upper),
+                        .. Enumerable.Reverse(held.Curve.Traced(held.Frame, held.Pen, under)),
+                    ])),
+                }).Strict()).IfNone([]);
 
-        private Seq<(int Start, int End)> Shared(PlotFrame frame, Option<Samples> paired) => Samples.Runs(Samples.Visible(frame, Domain), paired);
+        private Seq<(int Start, int End)> Runs(PlotFrame frame, (float Low, float High) window, Option<Samples> paired)
+            => Samples.Runs(Samples.Visible(frame.Plane, Domain, window)) switch { var runs => paired.Map(other => runs.Bind(other.Runs)).IfNone(runs) };
 
-        private Seq<Seq<Vector2>> Runs(PlotFrame frame, Pen pen, Samples samples, Seq<(int Start, int End)> runs)
-            => samples.Decimated(frame, Domain, Columns(frame, pen), runs).Map(run => Step.Match(
-                Some: step => toSeq(run.Window(2).SelectMany(pair => float.Lerp(pair[0].X, pair[1].X, (float)step) switch { var jump => Seq(pair[0], pair[0] with { X = jump }, pair[1] with { X = jump }) })).Add(run[run.Count - 1]),
-                None: () => run));
+        private Seq<Vector2[]> Lines(PlotFrame frame, Pen pen, Samples samples, Seq<(int Start, int End)> runs)
+            => samples.Decimated(frame.Plane, Domain, Columns(frame, pen), runs).Map(line => Step.Map<Vector2[]>(step => [
+                    .. Enumerable.Range(1, line.Length - 1).SelectMany(index => float.Lerp(line[index - 1].X, line[index].X, (float)step) switch {
+                        var jump => (Vector2[])[line[index - 1], line[index - 1] with { X = jump }, line[index] with { X = jump }],
+                    }),
+                    line[^1],
+                ]).IfNone(line)).Strict();
 
         private Interpolation Shaping(PlotFrame frame, Pen pen) => Step.IsNone && Samples.Values.Length <= Columns(frame, pen) ? Interpolation : Interpolation.Linear;
 
-        private Seq<SKPoint> Knots(PlotFrame frame, Pen pen, Seq<Vector2> run) => Shaping(frame, pen) == Interpolation.Linear ? frame.Walked(run, closed: false, pen) : frame.Projected(run);
+        private SKPoint[] Knots(PlotFrame frame, Pen pen, Vector2[] line) => Shaping(frame, pen) == Interpolation.Linear ? frame.Walked(line, closed: false, pen) : frame.Projected(line);
 
-        private Seq<SKPoint> Traced(PlotFrame frame, Pen pen, Seq<Vector2> run) => Shaping(frame, pen).Traced(Knots(frame, pen, run), Abscissa(run), pen.Density);
+        private SKPoint[] Traced(PlotFrame frame, Pen pen, Vector2[] line) => Shaping(frame, pen).Traced(Knots(frame, pen, line), () => Abscissa(line), pen.Density);
 
-        private static double[] Abscissa(Seq<Vector2> run) => [.. run.Map(static at => (double)at.X)];
+        private static double[] Abscissa(Vector2[] line) => System.Array.ConvertAll(line, static at => (double)at.X);
 
         private static float Columns(PlotFrame frame, Pen pen) => frame.Pixels(PhysicalAxis.Horizontal) * pen.Density;
     }
 
     public sealed record Graph(AxisRange Domain, Func<float, float> Function) : Figure {
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => Traced(frame, pen).Iter(line => Interpolation.Linear.Edges(path, line, [], pen.Density, closed: false));
+            => Traced(frame, pen, Across(frame).Domain).Iter(line => Interpolation.Linear.Edges(path, line, static () => [], pen.Density, closed: false));
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => Traced(frame, Pen.Hit).Exists(line => Reach(line, local) <= reach);
+            => (from window in frame.Window(local, reach)
+                let across = Across(frame)
+                from shown in AxisRange.Validated(across.Value(window.Low), across.Value(window.High)).ToOption()
+                select Traced(frame, Pen.Hit, shown)).Exists(lines => lines.Exists(line => Reach(line, local) <= reach));
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
             => from at in frame.At(local)
@@ -356,32 +384,30 @@ public abstract partial record Figure : IInterpolated<Figure> {
                where float.IsFinite(value) && float.IsFinite(frame.Plane.Fraction(PhysicalAxis.Vertical, value))
                select new Datum(0, new Vector2(at.X, value));
 
-        private Seq<Seq<SKPoint>> Traced(PlotFrame frame, Pen pen) {
-            PlotPlane plane = frame.Plane;
-            Axis across = plane.Dimension(PhysicalAxis.Horizontal).IfNone(PlotPlane.Cartesian.Unit.X);
-            Axis up = plane.Dimension(PhysicalAxis.Vertical).IfNone(PlotPlane.Cartesian.Unit.Y);
+        private static Axis Across(PlotFrame frame) => frame.Plane.Dimension(PhysicalAxis.Horizontal).IfNone(PlotPlane.Cartesian.Unit.X);
+
+        private Seq<SKPoint[]> Traced(PlotFrame frame, Pen pen, AxisRange shown) {
+            Axis across = Across(frame);
             float width = pen.Device.MapVector(frame.Matrix.MapVector(1f, 0f)).Length;
-            float length = plane.Separable ? width : float.Max(width, pen.Device.MapVector(frame.Matrix.MapVector(0f, 1f)).Length);
-            return (from visible in Some((Low: float.Max(Domain.Low, across.Domain.Low), High: float.Min(Domain.High, across.Domain.High)))
+            float length = frame.Plane.Separable ? width : float.Max(width, pen.Device.MapVector(frame.Matrix.MapVector(0f, 1f)).Length);
+            return (from visible in Some((Low: float.Max(Domain.Low, float.Max(shown.Low, across.Domain.Low)), High: float.Min(Domain.High, float.Min(shown.High, across.Domain.High))))
                     where visible.Low <= visible.High
                     let ends = Domain.From < Domain.To ? (First: visible.Low, Last: visible.High) : (First: visible.High, Last: visible.Low)
-                    let start = across.Fraction(ends.First)
-                    let end = across.Fraction(ends.Last)
-                    let pixels = MathF.Abs(end - start) * length * plane.Length(PhysicalAxis.Horizontal)
+                    let span = (Start: across.Fraction(ends.First), End: across.Fraction(ends.Last))
+                    let pixels = MathF.Abs(span.End - span.Start) * length * frame.Plane.Length(PhysicalAxis.Horizontal)
                     where pixels is >= 0f and < int.MaxValue
-                    let steps = int.Max(1, (int)MathF.Ceiling(pixels))
-                    select toSeq(Enumerable.Range(0, steps + 1)
-                        .Select(index => index switch {
-                            0 => ends.First,
-                            var last when last == steps => ends.Last,
-                            _ => float.Clamp(across.Value(float.Lerp(start, end, index / (float)steps)), visible.Low, visible.High),
-                        })
-                        .DistinctUntilChanged()
-                        .Select(at => (At: at, Value: float.IsFinite(at) ? Function(at) : float.NaN))
-                        .Select(held => float.IsFinite(held.Value) ? new Vector2(across.Fraction(held.At), up.Fraction(held.Value)) : new Vector2(float.NaN))
-                        .GroupAdjacent(static at => float.IsFinite(at.X) && float.IsFinite(at.Y))
-                        .Where(static run => run.Key)
-                        .Select(run => frame.Walked(toSeq(run), closed: false, pen)))).IfNone([]);
+                    select Evaluated(across, visible, ends, span, int.Max(1, (int)MathF.Ceiling(pixels)))).Map(line => {
+                        Vector2[] points = frame.Plane.Fractions(line.At, line.Values);
+                        return new Samples(System.Array.ConvertAll(points, static at => at.X + at.Y)).Runs((0, points.Length)).Map(run => frame.Walked(points[run.Start..run.End], closed: false, pen)).Strict();
+                    }).IfNone([]);
+        }
+
+        private (float[] At, float[] Values) Evaluated(Axis across, (float Low, float High) visible, (float First, float Last) ends, (float Start, float End) span, int steps) {
+            float[] inner = [.. Enumerable.Range(1, steps - 1).Select(index => float.Lerp(span.Start, span.End, index / (float)steps))];
+            across.Values(inner);
+            TensorPrimitives.Clamp(inner, visible.Low, visible.High, inner);
+            float[] at = [.. ((float[])[ends.First, .. inner, ends.Last]).DistinctUntilChanged()];
+            return (at, System.Array.ConvertAll(at, held => float.IsFinite(held) ? Function(held) : float.NaN));
         }
     }
 
@@ -390,12 +416,21 @@ public abstract partial record Figure : IInterpolated<Figure> {
         public Option<float> Spacing { get; init; }
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => frame.Plane.Dimension(Along).Iter(axis => axis.Ticks(Least(frame, pen)).Filter(tick => tick.Major == Major).Iter(tick => frame.Plane.GridLine(path, frame, pen, Along, axis.Fraction(tick.Value))));
+            => System.Array.ForEach(Placed(frame, pen, tick => tick.Major == Major), at => frame.Plane.GridLine(path, frame, pen, Along, at));
 
-        internal override float Weight(PlotFrame frame, Pen pen)
-            => Major ? 1f : frame.Plane.Dimension(Along).Map(axis => axis.Ticks(Least(frame, pen)).Map(tick => axis.Fraction(tick.Value)).Window(2)
-                .Select(pair => MathF.Abs(pair[1] - pair[0]) * frame.Pixels(Along)).DefaultIfEmpty(0f).Min())
-                .Map(spacing => float.Clamp((spacing / pen.Spacing) - 1f, 0f, 1f)).IfNone(0f);
+        internal override float Weight(PlotFrame frame, Pen pen) => Major ? 1f : Faded(frame, pen, Placed(frame, pen, static _ => true));
+
+        private float Faded(PlotFrame frame, Pen pen, float[] places) {
+            float[] apart = new float[int.Max(0, places.Length - 1)];
+            TensorPrimitives.Subtract(places.AsSpan(places.Length - apart.Length), places.AsSpan(0, apart.Length), apart);
+            return apart.Length is 0 ? 0f : float.Clamp((MathF.Abs(TensorPrimitives.MinMagnitude<float>(apart)) * frame.Pixels(Along) / pen.Spacing) - 1f, 0f, 1f);
+        }
+
+        private float[] Placed(PlotFrame frame, Pen pen, Func<Tick, bool> shown) {
+            float[] places = frame.Plane.Dimension(Along).Map(axis => axis.Ticks(Least(frame, pen)).Filter(shown)).IfNone([]).Map(static tick => tick.Value).ToArray();
+            frame.Plane.Fractions(Along, places);
+            return places;
+        }
 
         private float Least(PlotFrame frame, Pen pen) => Spacing.IfNone(pen.Spacing) / frame.Pixels(Along);
     }
@@ -425,11 +460,9 @@ public abstract partial record Figure : IInterpolated<Figure> {
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Nearest(frame, local, None).Exists(datum => SKPoint.Distance(frame.Point(datum.Value), local) <= reach);
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
-            => Indexed.Nearest(s_trees.GetValue(this, static points => {
-                RBush<Indexed> tree = new();
-                tree.BulkLoad(points.At.Map(static (at, index) => new Indexed(index, new RBush.Envelope(at.X, at.Y, at.X, at.Y))));
-                return tree;
-            }), frame, local, along, index => Distance(frame.Point(At[index]), local, along)).Map(index => new Datum(index, At[index]));
+            => (frame.Plane.Separable
+                ? Indexed.Nearest(s_trees.GetValue(this, static points => Indexed.Tree(points.At)), frame, local, along, index => PlotFrame.Apart(frame.Point(At[index]), local, along))
+                : frame.Closest(At, local, along)).Map(index => new Datum(index, At[index]));
 
         private Seq<(SKPoint At, Option<float> Size)> Dots(PlotFrame frame) => Marker.IsSome ? [] : frame.Points(At).Map((at, index) => (at, Sizes.Bind(sizes => sizes.At(index))));
     }
@@ -443,23 +476,30 @@ public abstract partial record Figure : IInterpolated<Figure> {
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) {
-            (int start, int end) = Values.Visible(frame, Domain);
-            toSeq(Range(start, end - start)).Choose(index => Bar(frame, index)).Iter(bar => bar.Interior(path, frame, pen));
+            PlotPlane plane = frame.Plane;
+            (int start, int end) = Values.Visible(plane, Domain, s_whole);
+            Enumerable.Range(start, end - start).ForEach(index => Bar(plane, index).Iter(bar =>
+                plane.Enclose(path, frame, pen, plane.Spans(PhysicalAxis.Horizontal, bar.Left, bar.Right), plane.Spans(PhysicalAxis.Vertical, bar.Top, bar.Bottom))));
         }
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => frame.Valued(local).Bind(at => Values.Nearest(Domain, at.X)).Bind(datum => Bar(frame, datum.Index)).Exists(bar => bar.Hits(frame, local, reach));
+            => (from at in frame.Valued(local)
+                from datum in Values.Nearest(Domain, at.X)
+                from bar in Bar(frame.Plane, datum.Index)
+                from region in Region.Spanning(bar.Left, bar.Right, bar.Top, bar.Bottom)
+                select region).Exists(region => region.Hits(frame, local, reach));
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along) => frame.At(local).Bind(at => Values.Nearest(Domain, at.X));
 
-        private Option<Region> Bar(PlotFrame frame, int index) {
-            float slot = Values.Slot(Domain);
-            float half = (float)Width * frame.Plane.Bandwidth * MathF.Abs(slot) / 2f;
+        internal override Option<Datum> Stepped(Option<Datum> from, Option<int> by, int sign) => Values.Settled(Domain, Target(from, by, sign, Values.Values.Length), sign);
+
+        internal override int Shown(PlotPlane plane) => Values.Shown(plane, Domain);
+
+        private Option<SKRect> Bar(PlotPlane plane, int index) {
+            float half = (float)Width * plane.Bandwidth * MathF.Abs(Values.Slot(Domain)) / 2f;
             float center = Values.Across(Domain, index);
-            return from value in Values.At(index)
-                   from floor in Floor.Switch(index, baseline: static (_, baseline) => Some(baseline.Value), lower: static (at, sampled) => sampled.Samples.At(at))
-                   from bar in Region.Spanning(center - half, center + half, floor, value)
-                   select bar;
+            return Some(new SKRect(center - half, Floor.At(index).IfNone(float.NaN), center + half, Values.Values.Span[index]))
+                .Filter(static bar => bar.Width > 0f && float.IsFinite(bar.Height) && bar.Height is not 0f);
         }
     }
 
@@ -503,8 +543,8 @@ public abstract partial record Figure : IInterpolated<Figure> {
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
             => from at in frame.At(local)
-               let column = int.Clamp((int)MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Horizontal, at.X) * Columns), 0, Columns - 1)
-               let row = int.Clamp((int)MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Vertical, at.Y) * Rows), 0, Rows - 1)
+               let column = int.Clamp(int.CreateSaturating(MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Horizontal, at.X) * Columns)), 0, Columns - 1)
+               let row = int.Clamp(int.CreateSaturating(MathF.Floor(frame.Plane.Fraction(PhysicalAxis.Vertical, at.Y) * Rows)), 0, Rows - 1)
                select new Datum((row * Columns) + column, frame.Plane.Valued(new Vector2((column + 0.5f) / Columns, (row + 0.5f) / Rows)));
     }
 

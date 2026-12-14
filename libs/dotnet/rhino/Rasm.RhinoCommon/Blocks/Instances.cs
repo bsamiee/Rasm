@@ -57,11 +57,11 @@ public static class Instances {
 
     // --- [ATTRIBUTES]
 
-    public static Fin<Seq<Step<ObjectAttributes>>> Filled(InstanceDefinition definition, HashMap<string, string> values)
-        => values.IsEmpty ? Seq<Step<ObjectAttributes>>() : toHashSet(Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)).Map(static field => field.Key)) switch {
-            var keys => Products.Each(toSeq<(string Key, string Value)>(values), (entry, index) => Fault.Unless(keys.Contains(entry.Key), RhinoReason.Missing, entry.Key, index)
-                .Map(_ => Step.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value)))),
-        };
+    public static Fin<Seq<Step<ObjectAttributes>>> Filled(InstanceDefinition definition, HashMap<string, string> values) {
+        HashSet<string> keys = values.IsEmpty ? [] : toHashSet(Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)).Map(static field => field.Key));
+        return Products.Each(toSeq<(string Key, string Value)>(values), (entry, index) => Fault.Unless(keys.Contains(entry.Key), RhinoReason.Missing, entry.Key, index)
+            .Map(_ => Step.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value))));
+    }
 
     // --- [WRITES]
 
@@ -82,5 +82,5 @@ public static class Instances {
             ? IO.lift(() => Conversions.Required(nested.InstanceDefinition, index).Bind(definition =>
                 Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Xform * nested.InstanceXform, piece.Attributes)), index)))
             : use(Edits.Transformed(piece.Piece.Geometry, piece.Xform)).Bind(copy =>
-                IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(copy, piece.Attributes)), index))).Bracket();
+                IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(copy, piece.Attributes)), index))).Bracket();
 }

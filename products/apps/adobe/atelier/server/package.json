@@ -39,15 +39,5 @@
         "@types/photoshop": "catalog:",
         "indesign-uxp-types": "catalog:",
         "vite": "catalog:"
-    },
-    "nx": {
-        "targets": {
-            "build": {
-                "inputs": [
-                    "...",
-                    "{workspaceRoot}/flake.lock"
-                ]
-            }
-        }
     }
 }

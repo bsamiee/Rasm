@@ -23,9 +23,9 @@ public abstract partial record PickRegion {
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
 
 public readonly ref struct PickCandidate {
-    internal PickCandidate(rasm_rhino_pick_filter_event candidate) => _candidate = candidate;
+    internal PickCandidate(ref readonly rasm_rhino_pick_filter_event candidate) => _candidate = ref candidate;
 
-    private readonly rasm_rhino_pick_filter_event _candidate;
+    private readonly ref readonly rasm_rhino_pick_filter_event _candidate;
 
     public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(_candidate.@object));
 
@@ -131,13 +131,11 @@ public static class Selections {
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status Register(rasm_rhino_session* session, rasm_rhino_handle* handle, PickFilterDefinition definition, rasm_rhino_pick_filter_callbacks callbacks) {
-        Guid[] ids = [.. definition.Objects];
-        PickStyle[] styles = [.. definition.Styles];
-        fixed (Guid* heldIds = ids)
-        fixed (PickStyle* heldStyles = styles) {
+        fixed (Guid* ids = definition.Objects.AsSpan())
+        fixed (PickStyle* styles = definition.Styles.AsSpan()) {
             rasm_rhino_pick_filter description = new() {
                 attributes = (uint)definition.ParentAttributes, types = definition.ObjectTypes,
-                ids = heldIds, id_count = (nuint)ids.Length, styles = heldStyles, style_count = (nuint)styles.Length,
+                ids = ids, id_count = (nuint)definition.Objects.Count, styles = styles, style_count = (nuint)definition.Styles.Count,
             };
             return NativeMethods.rasm_rhino_input_pick_filter_register(session, &description, callbacks, handle);
         }
@@ -147,7 +145,7 @@ public static class Selections {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rasm_rhino_status Decide(void* context, rasm_rhino_pick_filter_event* candidate)
         => Native.Dispatch<Func<PickCandidate, bool>>(context, accepts => {
-            *candidate->accepted = accepts(new PickCandidate(*candidate)) ? 1U : 0U;
+            *candidate->accepted = accepts(new PickCandidate(in *candidate)) ? 1U : 0U;
             return rasm_rhino_status.done;
         });
 }

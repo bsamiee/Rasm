@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadAnalyzer, LanguageExtCodeFix> {
+public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadRule, LanguageExtCodeFix> {
     [Fact]
     public Task RewritesSpreadThatCopiesTheSeqStepAccumulatorAndKeepsSpreadsOfOtherSequencesAndArrays() {
         const string OtherSpreads = """

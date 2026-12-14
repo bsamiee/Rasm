@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.UI.Rows;
@@ -55,9 +56,7 @@ public static class Notices {
 
     public static IO<T> Paced<T>(RhinoDoc doc, string label, int total, Func<WorkProgress<T>, IO<T>> work) where T : notnull
         => (from reading in atomIO<Loading<T>>(new Loading<T>.Pending(None))
-            from metered in Metered(doc, label, total, reading).OnUiThread()
-            from taskbar in use(reading.ValueIO.Bind(DisplayProgress), static _ => IO.lift(static () => Taskbar.SetProgress(TaskbarProgressState.None, 0f)).OnUiThread())
-            from progress in Subscriptions.Changed(reading).Attach(DisplayProgress).OnUiThread()
+            from metered in Metered(doc, label, total, reading)
             from forked in use(work(new WorkProgress<T>(reading, total)).Fork(), static fork => fork.Cancel)
             from escaped in Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h, static handler => handler.Invoke).Attach(_ => forked.Cancel).OnUiThread()
             from value in forked.Await
@@ -69,21 +68,35 @@ public static class Notices {
                1 => unit,
                -1 => Fault.Of(RhinoReason.Taken, label),
                var answer => Fault.Of(RhinoReason.Declined, (label, answer)),
-           })
-           from hidden in Products.Released(IO.lift(() => StatusBar.HideProgressMeter(serial)).OnUiThread())
-           from moved in Subscriptions.Changed(reading).Choose(static work => Optional(work as Loading<T>.Pending)).Attach(pending => IO.lift(() => ignore(StatusBar.UpdateProgressMeter(
-               serial, LocalText.Of(pending.Stage.IfNone(label)).Local, pending.Work.Map(static progress => progress.Positions.Value).IfNone(RhinoMath.UnsetIntIndex), absolute: true))).OnUiThread())
+           }).OnUiThread()
+           from hidden in Products.Released(IO.lift(() => {
+               StatusBar.HideProgressMeter(serial);
+               Taskbar.SetProgress(TaskbarProgressState.None, 0f);
+           }).OnUiThread())
+           from queued in IO.lift(static () => new StrongBox<int>())
+           let drawn = IO.lift(() => {
+               Volatile.Write(ref queued.Value, 0);
+               Displayed(serial, label, reading.Value);
+           }).OnUiThread()
+           from opened in drawn
+           from moved in Subscriptions.On<AtomChangedEvent<Loading<T>>, Loading<T>>(
+                   h => reading.Change += h, h => reading.Change -= h,
+                   raise => work => (Interlocked.Exchange(ref queued.Value, 1) is 0 ? raise : null)?.Invoke(reading, work))
+               .Attach(_ => drawn)
            select unit;
 
-    private static IO<Unit> DisplayProgress<T>(Loading<T> work) where T : notnull
+    private static void Displayed<T>(uint serial, string label, Loading<T> work) where T : notnull
         => work.Switch(
-            pending: static pending => pending.Work.Match(
-                Some: static progress => (State: TaskbarProgressState.Progress, Progress: (float)progress.Fraction),
-                None: static () => (State: TaskbarProgressState.Indeterminate, Progress: 0f)),
-            ready: static _ => (State: TaskbarProgressState.None, Progress: 0f),
-            failed: static _ => (State: TaskbarProgressState.Error, Progress: 0f)) switch {
-                var shown => IO.lift(() => Taskbar.SetProgress(shown.State, shown.Progress)).OnUiThread(),
-            };
+            (Serial: serial, Label: label),
+            pending: static (meter, pending) => {
+                pending.Work.Match(
+                    Some: static progress => Taskbar.SetProgress(TaskbarProgressState.Progress, (float)progress.Fraction),
+                    None: static () => Taskbar.SetProgress(TaskbarProgressState.Indeterminate, 0f));
+                StatusBar.UpdateProgressMeter(
+                    meter.Serial, LocalText.Of(pending.Stage.IfNone(meter.Label)).Local, pending.Work.Map(static progress => progress.Positions.Value).IfNone(RhinoMath.UnsetIntIndex), absolute: true);
+            },
+            ready: static (_, _) => Taskbar.SetProgress(TaskbarProgressState.None, 0f),
+            failed: static (_, _) => Taskbar.SetProgress(TaskbarProgressState.Error, 0f));
 
     // --- [PANES]
 
@@ -99,13 +112,12 @@ public static class Notices {
     // --- [TOASTS]
 
     public static IO<Seq<uint>> Toast(RhinoDoc doc, ViewportSet views, string message, Option<int> textHeight = default)
-        => Viewports.Resolve(doc, views)
-            .Bind(rows => IO.lift(() => LocalText.Of(message).Local switch {
-                var local => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber))
-                    .Map(view => textHeight.Match(Some: height => view.ShowToast(local, height), None: () => view.ShowToast(local)))
-                    .Strict(),
-            }))
-            .Bracket();
+        => (from rows in Viewports.Resolve(doc, views)
+            let local = LocalText.Of(message).Local
+            from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber))
+                .Map(view => textHeight.Match(Some: height => view.ShowToast(local, height), None: () => view.ShowToast(local)))
+                .Strict())
+            select shown).Bracket();
 
     // --- [NOTICES]
 

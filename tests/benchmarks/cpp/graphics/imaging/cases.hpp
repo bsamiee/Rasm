@@ -1,8 +1,8 @@
 #pragma once
 
-#include <benchmark/state.h>
-
-#include <cstdint>
+#include <expected>
+#include <memory>
+#include <string>
 
 #include "images.hpp"
 
@@ -10,22 +10,18 @@ namespace rasm::bench::imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto convolution(benchmark::State& state, std::uint32_t side, bool tiled) -> void;
+auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto histogram(benchmark::State& state, Content content) -> void;
+auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto luminance_samples(benchmark::State& state) -> void;
+auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto row_sort(benchmark::State& state) -> void;
+auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto bokeh_gather(benchmark::State& state) -> void;
+auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto kuwahara_quadrants(benchmark::State& state) -> void;
+auto register_present(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto kuwahara_sectors(benchmark::State& state) -> void;
-
-auto bloom(benchmark::State& state) -> void;
-
-auto copy(benchmark::State& state) -> void;
+auto register_pipeline(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 }

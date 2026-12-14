@@ -51,7 +51,7 @@ if(NOT load_commands MATCHES "cmd LC_RPATH[\r\n]+[^\n]*[\n]+[ \t]*path @loader_p
     message(FATAL_ERROR "Installed Metal bridge has no @loader_path LC_RPATH: ${library}")
 endif()
 execute_process(COMMAND xcrun otool -L "${library}" OUTPUT_VARIABLE dependencies COMMAND_ERROR_IS_FATAL ANY)
-string(REGEX MATCHALL "@rpath/librasm-oidn[^ \r\n]*\\.dylib" oidn "${dependencies}")
+string(REGEX MATCHALL "@rpath/liboidn-metal[^ \r\n]*\\.dylib" oidn "${dependencies}")
 if(NOT oidn)
     message(FATAL_ERROR "Installed Metal bridge has no @rpath OIDN dependency: ${dependencies}")
 endif()

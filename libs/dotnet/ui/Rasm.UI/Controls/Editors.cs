@@ -82,23 +82,28 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
     public View Drawn(CultureInfo culture)
         => Placed.Match(
             Succ: axis => Shown(axis, culture),
-            Fail: error => Shown(Laid(SoftRange.IfNone(Domain)), culture).WithState(StyleState.Faulted) switch {
-                var faulted => faulted with { Accessible = faulted.Accessible.Combine(new Accessible { Help = error.Message }) },
+            Fail: error => {
+                View shown = Shown(Laid(SoftRange.IfNone(Domain)), culture).WithState(StyleState.Faulted);
+                return shown with { Accessible = shown.Accessible.Combine(new Accessible { Help = error.Message }) };
             });
 
     private Fin<Axis> Placed {
         get {
             Axis soft = Laid(SoftRange.IfNone(Domain));
-            (float low, float high) = Value.Fold((Low: 0f, High: 1f), (held, value) => soft.Fraction(value) switch { var at => (float.Min(held.Low, at), float.Max(held.High, at)) });
+            Seq<float> along = Value.Map(soft.Fraction).Strict();
+            (float low, float high) = (along.Fold(0f, static (least, at) => float.Min(least, at)), along.Fold(1f, static (most, at) => float.Max(most, at)));
             return low < 0f || high > 1f
-                ? AxisRange.Validated(low < 0f ? float.Max(soft.Value((2f * low) - 1f), Domain.Low) : soft.Domain.From, high > 1f ? float.Min(soft.Value(2f * high), Domain.High) : soft.Domain.To).Map(Laid)
+                ? AxisRange.Validated(low < 0f ? Bounded(soft.Value((2f * low) - 1f)) : soft.Domain.From, high > 1f ? Bounded(soft.Value(2f * high)) : soft.Domain.To).Map(Laid)
                 : soft;
         }
     }
 
     private Option<float> ValidStep => Step.Filter(static step => float.IsFinite(step) && step > 0f);
 
-    private Axis Laid(AxisRange range) => Track(range) switch { var axis => axis with { Places = axis.Places || ValidStep.Map(Axis.Digits) } };
+    private Axis Laid(AxisRange range) {
+        Axis axis = Track(range);
+        return axis with { Places = axis.Places || ValidStep.Map(Axis.Digits) };
+    }
 
     private View Shown(Axis axis, CultureInfo culture) {
         PlotPlane.Track plane = new(Along, axis);
@@ -144,7 +149,9 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
 
     private static float Neighbor(Seq<float> values, int index, float boundary) => index >= 0 ? values.At(index).IfNone(boundary) : boundary;
 
-    private float Quantized(float shown) => float.Clamp(ValidStep.Map(step => MathF.Round(shown / step, MidpointRounding.ToEven) * step).IfNone(shown), Domain.Low, Domain.High);
+    private float Quantized(float shown) => Bounded(ValidStep.Map(step => MathF.Round(shown / step, MidpointRounding.ToEven) * step).IfNone(shown));
+
+    private float Bounded(float value) => float.Clamp(value, Domain.Low, Domain.High);
 }
 
 public sealed record Swatch(Unicolour Color, Func<SKRect, IO<Unit>> Pressed) {
@@ -161,7 +168,10 @@ public sealed record Swatch(Unicolour Color, Func<SKRect, IO<Unit>> Pressed) {
     internal static View.Box Patch(Seq<Material> fills)
         => new() { Role = StyleRole.Field, Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit, Sheet = new StyleSheet(HashMap((StyleRole.Field, new ViewStyle { Fills = fills }))) };
 
-    internal static string Hex(Unicolour colour) => colour.MapToRgbGamut(GamutMap.OklchChromaReduction) switch { var shown => shown.Alpha.A < 1d ? shown.Hex + shown.Alpha.Hex : shown.Hex };
+    internal static string Hex(Unicolour colour) {
+        Unicolour shown = colour.MapToRgbGamut(GamutMap.OklchChromaReduction);
+        return shown.Alpha.A < 1d ? shown.Hex + shown.Alpha.Hex : shown.Hex;
+    }
 }
 
 public sealed record SwatchList(Seq<Unicolour> Colors, Selection Selection, Func<Edit<Selection>, IO<Unit>> Selected) {
@@ -171,16 +181,18 @@ public sealed record SwatchList(Seq<Unicolour> Colors, Selection Selection, Func
         get {
             Seq<Key> keys = Colors.Map(static (_, index) => (Key)new Key.Ordinal((uint)index)).Strict();
             return new Part.Choice(keys, Selection, Selected).Drawn(Colors.Map(static colour => (View)Swatch.Patch(colour)), static items => new View.Flex(PhysicalAxis.Horizontal, items) { Width = Sizing.Grow.Unit }) with {
-                Lift = new Lift(moved => IO.lift(moved.Head.Bind(key => keys.Position(key)).Bind(index => Colors.At(index)).Map(static colour => (Transfer)new Transfer.Color(colour.ToSKColorF())).ToFin(Fault.Of(UIReason.Missing, moved)))),
-                Drop = Edited.Map(edited => Drop.Of<Transfer.Color>((color, target, placement) => color.Value.ToUnicolour() switch {
-                    var colour => edited(Edit.Of(EditPhase.Commit, target.Bind(key => keys.Position(key)).Match(
-                        Some: index => placement.Map(before: (Cut: index, Resume: index), inside: (Cut: index, Resume: index + 1), after: (Cut: index + 1, Resume: index + 1)) switch {
-                            var (cut, resume) => toSeq(Enumerable.Take(Colors, cut)) + Seq(colour) + Colors.Skip(resume),
-                        },
-                        None: () => Colors.Add(colour)))),
-                })),
+                Lift = new Lift(moved => IO.lift(moved.Head.Bind(Index).Bind(index => Colors.At(index)).Map(static colour => (Transfer)new Transfer.Color(colour.ToSKColorF())).ToFin(Fault.Of(UIReason.Missing, moved)))),
+                Drop = Edited.Map(edited => Drop.Of<Transfer.Color>((color, target, placement) =>
+                    edited(Edit.Of(EditPhase.Commit, target.Bind(Index).Map(index => Placed(color.Value.ToUnicolour(), index, placement)).IfNone(() => Colors.Add(color.Value.ToUnicolour())))))),
             };
         }
+    }
+
+    private Option<int> Index(Key key) => Optional(key as Key.Ordinal).Filter(ordinal => ordinal.Index < (uint)Colors.Count).Map(static ordinal => (int)ordinal.Index);
+
+    private Seq<Unicolour> Placed(Unicolour colour, int index, Placement placement) {
+        (int cut, int resume) = placement.Map(before: (index, index), inside: (index, index + 1), after: (index + 1, index + 1));
+        return Colors.Strict().Take(cut).Add(colour) + Colors.Skip(resume);
     }
 }
 
@@ -248,9 +260,10 @@ public sealed record Scrub(string Label, AxisRange Domain, float Value, Func<Edi
     public Option<float> Gearing { get; init; }
     public Option<float> Rest { get; init; }
 
-    public View Handle
-        => new PlotPlane.Track(PhysicalAxis.Horizontal, Track(Domain)) switch {
-            var plane => new Handles<float>(Value, Points.Scalar(plane, Lens.identity<float>()), Edited) {
+    public View Handle {
+        get {
+            PlotPlane.Track plane = new(PhysicalAxis.Horizontal, Track(Domain));
+            return new Handles<float>(Value, Points.Scalar(plane, Lens.identity<float>()), Edited) {
                 Gearing = Gearing,
                 Rest = Rest,
                 Handle = (_, _) => new View.Pin(new Vector2(Domain.Low, 0f), new View.Box().Grown) {
@@ -260,17 +273,18 @@ public sealed record Scrub(string Label, AxisRange Domain, float Value, Func<Edi
                 },
             }.Drawn(plane, [new View.Text([Label]) { Role = StyleRole.Label }]) with {
                 Width = Sizing.Fit.Content,
-            },
-        };
+            };
+        }
+    }
 
-    public View Entry(CultureInfo culture)
-        => Track(Domain) switch {
-            var axis => new View.Text([axis.Formatted(Value, culture)]) {
-                MaxLines = 1,
-                Width = Sizing.Grow.Unit,
-                Edited = Some<Func<Edit<string>, IO<Unit>>>(edit => Edit.Typed(edit, text => axis.Parsed(Domain, text, culture), Edited)),
-            },
+    public View Entry(CultureInfo culture) {
+        Axis axis = Track(Domain);
+        return new View.Text([axis.Formatted(Value, culture)]) {
+            MaxLines = 1,
+            Width = Sizing.Grow.Unit,
+            Edited = Some<Func<Edit<string>, IO<Unit>>>(edit => Edit.Typed(edit, text => axis.Parsed(Domain, text, culture), Edited)),
         };
+    }
 
     public View Drawn(CultureInfo culture) => new View.Flex(PhysicalAxis.Horizontal, [Handle, Entry(culture)]) { Width = Sizing.Grow.Unit };
 }

@@ -2,16 +2,14 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SvdVectorsAnalyzer() : RuleAnalyzer(Descriptors.s_svdVectors) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         IMethodSymbol? svd = Declared(compilation, "M:MathNet.Numerics.LinearAlgebra.Matrix`1.Svd(System.Boolean)").OfType<IMethodSymbol>().SingleOrDefault();
         ImmutableArray<ISymbol> spectrum = Declared(compilation,
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.S",

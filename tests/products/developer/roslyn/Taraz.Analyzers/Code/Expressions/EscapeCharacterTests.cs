@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacterAnalyzer, ExpressionsCodeFix> {
+public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacterRule, ExpressionsCodeFix> {
 
     // --- [FIXES]
 

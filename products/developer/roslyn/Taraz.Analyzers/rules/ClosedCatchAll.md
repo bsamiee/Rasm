@@ -9,7 +9,7 @@ Catch-all arm or conditional dispatch over a smart enum or union, call generated
 |  [01]   | Name     | `ClosedCatchAll`                 |
 |  [02]   | Category | `Code.Thinktecture`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ClosedCatchAllAnalyzer`         |
+|  [04]   | Analyzer | `ClosedCatchAllRule`             |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

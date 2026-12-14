@@ -1,7 +1,6 @@
 import { relative, resolve } from 'node:path';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Option, Predicate, Pull, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { Runtime } from '#/runtime';
@@ -33,15 +32,21 @@ class Command extends Schema.Opaque<Command>()(
         const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
         const spawned = { cwd: resolve(options.root, stated.cwd ?? options.cwd), env: { ...options.env, ...stated.env } };
         const when = Option.fromUndefinedOr(stated.when);
-        const gate = Option.match(when, {
-            onNone: () => Effect.succeed(true),
-            onSome: (probe) =>
-                run(probe, spawned).pipe(
-                    Effect.as(true),
-                    Effect.catchTag('ExitError', ({ message }) => Effect.as(Console.log(`skipped: ${CommandLine.display(argv)}, ${message}`), false)),
-                ),
-        });
-        return options.dryRun ? Console.log(`would run: ${CommandLine.display(argv)}${Option.match(when, { onNone: () => '', onSome: (probe) => ` when ${CommandLine.display(probe)} succeeds` })}`) : Effect.when(run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }), gate);
+        return options.dryRun
+            ? Console.log(`would run: ${CommandLine.display(argv)}${Option.match(when, { onNone: () => '', onSome: (probe) => ` when ${CommandLine.display(probe)} succeeds` })}`)
+            : Effect.promise(() => import('@rasm/process/child/run')).pipe(
+                  Effect.flatMap(({ run }) => {
+                      const gate = Option.match(when, {
+                          onNone: () => Effect.succeed(true),
+                          onSome: (probe) =>
+                              run(probe, spawned).pipe(
+                                  Effect.as(true),
+                                  Effect.catchTag('ExitError', ({ message }) => Effect.as(Console.log(`skipped: ${CommandLine.display(argv)}, ${message}`), false)),
+                              ),
+                      });
+                      return Effect.when(run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }), gate);
+                  }),
+              );
     };
 }
 

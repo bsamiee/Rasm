@@ -85,9 +85,10 @@ public sealed record SunSite {
     public IO<SunSample> Sample(LocalDateTime local)
         => Observed(sun => Universal(InstantOf(local)).Map(utc => {
             sun.SetDateTime(utc, DateTimeKind.Utc);
+            double altitude = sun.Altitude;
             return new SunSample(
-                            sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(sun.Altitude)), Sun.ColorFromAltitude(sun.Altitude),
-                            Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour));
+                sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(altitude)), Sun.ColorFromAltitude(altitude),
+                Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour));
         }));
 
     internal IO<T> Observed<T>(Func<Sun, Fin<T>> read)
@@ -109,8 +110,8 @@ public sealed record SunSite {
 
     public Fin<SunDay> Day(LocalDate date)
         => from dated in Fault.Unless(s_dated.Contains(date), RhinoReason.OutOfRange, date)
-           let altitude = fun((double hour) => Sun.AltitudeFromValues(
-               Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
+           let site = (Latitude: Place.Latitude.Degrees.ToDouble(), Longitude: Place.Longitude.Degrees.ToDouble(), Hours, Minutes, Day: date.ToDateTimeUnspecified())
+           let altitude = fun((double hour) => Sun.AltitudeFromValues(site.Latitude, site.Longitude, site.Hours, site.Minutes, site.Day, hour))
            let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
            from noon in Root(hour => altitude(hour + HourAccuracy) - altitude(hour - HourAccuracy), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
            from daylight in Lit(altitude, noon, RiseAltitude)
@@ -154,9 +155,8 @@ public sealed partial class SunWindow {
 
     public Seq<LocalDateTime> Frames {
         get {
-            Int128 step = Step.ToDuration().ToInt128Nanoseconds() / NodaConstants.NanosecondsPerTick;
-            long span = Period.Between(Start, End, PeriodUnits.Ticks).Ticks;
-            return toSeq(Enumerable.Range(0, int.CreateChecked(span / step) + 1).Select(index => Start.PlusTicks(long.CreateChecked(index * step))));
+            long step = Step.ToDuration().BclCompatibleTicks;
+            return toSeq(Enumerable.Range(0, int.CreateChecked(Period.Between(Start, End, PeriodUnits.Ticks).Ticks / step) + 1).Select(index => Start.PlusTicks(index * step)));
         }
     }
 
@@ -185,12 +185,17 @@ public sealed partial class SunWindow {
     // --- [ANIMATION]
 
     public static Fin<Option<SunWindow>> Read(AnimationProperties properties)
-        => (properties.CaptureType, Start: new LocalDateTime(properties.StartYear, properties.StartMonth, properties.StartDay, properties.StartHour, properties.StartMinutes, properties.StartSeconds),
-            End: new LocalDateTime(properties.EndYear, properties.EndMonth, properties.EndDay, properties.EndHour, properties.EndMinutes, properties.EndSeconds)) switch {
-                (AnimationProperties.CaptureTypes.DaySunStudy, var start, var end) => Validated(start, end, Period.FromMinutes(properties.MinutesBetweenFrames)).Map(Some),
-                (AnimationProperties.CaptureTypes.SeasonalSunStudy, var start, var end) => Validated(start, end, Period.FromDays(properties.DaysBetweenFrames)).Map(Some),
-                _ => Option<SunWindow>.None,
-            };
+        => properties.CaptureType switch {
+            AnimationProperties.CaptureTypes.DaySunStudy => Studied(properties, Period.FromMinutes(properties.MinutesBetweenFrames)),
+            AnimationProperties.CaptureTypes.SeasonalSunStudy => Studied(properties, Period.FromDays(properties.DaysBetweenFrames)),
+            _ => Option<SunWindow>.None,
+        };
+
+    private static Fin<Option<SunWindow>> Studied(AnimationProperties held, Period step)
+        => Validated(
+            new LocalDateTime(held.StartYear, held.StartMonth, held.StartDay, held.StartHour, held.StartMinutes, held.StartSeconds),
+            new LocalDateTime(held.EndYear, held.EndMonth, held.EndDay, held.EndHour, held.EndMinutes, held.EndSeconds),
+            step).Map(Some);
 
     public void Write(AnimationProperties properties) {
         (properties.StartYear, properties.StartMonth, properties.StartDay, properties.StartHour, properties.StartMinutes, properties.StartSeconds) =
@@ -198,9 +203,8 @@ public sealed partial class SunWindow {
         (properties.EndYear, properties.EndMonth, properties.EndDay, properties.EndHour, properties.EndMinutes, properties.EndSeconds) =
             (End.Year, End.Month, End.Day, End.Hour, End.Minute, End.Second);
         properties.CaptureType = CaptureType;
-        if (Step.HasTimeComponent)
-            properties.MinutesBetweenFrames = (int)Step.ToDuration().TotalMinutes;
-        else
-            properties.DaysBetweenFrames = (int)Step.ToDuration().TotalDays;
+        (properties.MinutesBetweenFrames, properties.DaysBetweenFrames) = Step.HasTimeComponent
+            ? ((int)Step.ToDuration().TotalMinutes, properties.DaysBetweenFrames)
+            : (properties.MinutesBetweenFrames, (int)Step.ToDuration().TotalDays);
     }
 }

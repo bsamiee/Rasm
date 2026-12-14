@@ -68,10 +68,16 @@ public struct ImageParticles: Sendable {
         case 0: return (source, [])
         default:
             let pair = try [ImageGPU.surface(source, width: size), ImageGPU.surface(source, width: size)]
-            let network = (0..<levels).flatMap { level in (0...level).reversed().map { SIMD2<UInt32>(1 << (level + 1), 1 << $0) } }
+            let local = min(levels, 8)
+            let network = ((local - 1)..<levels).flatMap { level in
+                ((local - 1)...level).reversed().map { step in
+                    level < local ? RowSortStage(block: 2, step: 1, last: 2 << UInt32(level)) : RowSortStage(block: 2 << UInt32(level), step: 1 << UInt32(step), last: 2 << UInt32(level))
+                }
+            }
+            let grid = Pass.Grid.threads(MTLSize(width: size, height: source.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 1 << local, height: 1, depth: 1))
             let passes = network.enumerated().map { index, stage in
                 let input = index == 0 ? source : pair[(index - 1) % 2]
-                return ImageGPU.kernel("image_row_sort", into: pair[index % 2], reading: [input], buffers: [.value(stage)])
+                return ImageGPU.kernel("image_row_sort", into: pair[index % 2], reading: [input], buffers: [.value(stage)], grid: grid)
             }
             return (pair[(passes.count - 1) % 2], passes)
         }

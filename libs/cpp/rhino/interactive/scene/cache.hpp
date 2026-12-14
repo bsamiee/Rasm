@@ -1,7 +1,10 @@
 #pragma once
 
+#include <ankerl/unordered_dense.h>
+
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -11,19 +14,20 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/pen.hpp"
 
 namespace rasm::rhino::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Clock : std::chrono::steady_clock {
-    static auto at_uptime(time_point boot, double seconds) noexcept -> time_point { return boot + std::chrono::duration_cast<duration>(std::chrono::duration<double>{seconds}); }
+    static auto after(time_point since, double seconds) noexcept -> time_point { return since + std::chrono::duration_cast<duration>(std::chrono::duration<double>{seconds}); }
 
     static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
 };
@@ -77,15 +81,13 @@ struct Run {
 };
 
 struct Shaft {
-    ON_Xform model;
-    ON_SHA1_Hash projection;
-    std::array<double, 1> extent;
+    std::uint64_t digest;
     std::array<std::optional<ON_Xform>, 2> heads;
     std::optional<ON_Interval> span;
 };
 
 struct Dashes {
-    ON_SHA1_Hash digest;
+    std::uint64_t digest;
     std::vector<ON_Line> lines;
 };
 
@@ -95,7 +97,6 @@ struct Stroke {
     ON_BoundingBox bounds{};
     std::optional<double> length{};
     CRhinoCacheHandle cache{};
-    std::vector<Pen> pens{};
     std::optional<Shaft> shaft{};
     std::optional<Dashes> dashes{};
     std::array<CRhinoCacheHandle, 2> head_caches{};
@@ -129,20 +130,25 @@ struct Render_form {
     ON_SHA1_Hash parameters;
 };
 
-struct Primitive_cache {
+struct Solid {
     std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     std::shared_ptr<const ON_Brep> form{};
-    std::vector<Stroke> strokes{};
-    std::vector<Run> runs{};
     std::vector<ON_NurbsCurve> edges{};
     CRhinoSubDDisplay subd{};
-    CRhinoCacheHandle filled{};
     CRhinoCacheHandle wires{};
-    Marks marks{};
-    std::optional<ON_Hatch> fill{};
     std::optional<CDisplayPipelineMaterial> material{};
     std::optional<Render_form> rendered{};
-    ON_SHA1_Hash digest{};
+};
+
+struct Primitive_cache {
+    std::vector<Stroke> strokes{};
+    std::vector<Run> runs{};
+    std::unique_ptr<ON_Hatch, std::default_delete<ON_Object>> fill{};
+    std::unique_ptr<Solid> solid{};
+    CRhinoCacheHandle filled{};
+    Marks marks{};
+    ON_BoundingBox bounds{};
+    std::optional<std::uint64_t> digest{};
 };
 
 // --- [EVALUATIONS]
@@ -178,7 +184,7 @@ struct View {
     ON_Xform camera;
     ON_Xform device;
     ON_Xform local;
-    ON_SHA1_Hash projection{};
+    std::uint64_t projection{};
     ON_4iRect port{};
     double dpi;
     double point_size{};
@@ -193,9 +199,13 @@ struct Frame {
     unsigned int serial;
 };
 
+struct Memo {
+    double value;
+    std::uint64_t revision;
+};
+
 struct Evaluation {
-    std::vector<double> results;
-    std::vector<std::uint64_t> stamps;
+    std::vector<Memo> memos;
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<ON_Xform> cell_inverses;
@@ -206,8 +216,11 @@ struct Evaluation {
     std::vector<ON_3dPoint> points{};
     std::vector<double> components{};
     std::optional<Frame> frame{};
+    std::optional<ON_BoundingBox> bounds{};
     ON_Xform screen{};
     Clock::time_point at{};
+    std::uint64_t defined{};
+    std::uint64_t digest{};
     std::uint64_t revision{};
     std::uint64_t sampled_revision{};
     std::uint64_t cell_revision{};
@@ -218,9 +231,9 @@ struct Evaluation {
     std::optional<unsigned int> labeled_frame{};
     std::optional<unsigned int> redraw_frame{};
     ON_SHA1_Hash formatting{};
-    ON_SHA1_Hash digest{};
     bool dark{};
     bool complete{};
+    bool fading{};
 };
 
 struct Look {
@@ -277,7 +290,7 @@ public:
 
     auto placement() const noexcept -> const Placement& { return evaluation().placements[part_]; }
 
-    auto cache(std::uint32_t primitive) const noexcept -> Primitive_cache& { return (source_ == Source::initial ? evaluation().ghosted : evaluation().built)[primitive]; }
+    auto cache(std::uint32_t primitive) const noexcept -> Primitive_cache&;
 
     auto part() const noexcept -> std::uint32_t { return part_; }
 
@@ -312,6 +325,14 @@ struct Pick_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline constexpr auto mixed = []<typename Value>(std::uint64_t digest, const Value& value) static noexcept -> std::uint64_t
+    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
+{
+    return std::ranges::fold_left(std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(value), digest, [](std::uint64_t held, std::uint64_t word) static noexcept {
+        return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t>>{}({held, word});
+    });
+};
+
 inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return std::pair{pick.distance, -pick.selection_depth}; };
 
 inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
@@ -333,6 +354,16 @@ inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
 }
 
 inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
+
+inline auto painted(const ON_Color& color, double opacity) -> std::optional<ON_Color> {
+    const ON_Color faded = with_opacity(color, opacity);
+    return visible(faded) ? std::optional{faded} : std::nullopt;
+}
+
+template <std::ranges::forward_range Range>
+auto filled(Range range) -> std::optional<Range> {
+    return std::ranges::empty(range) ? std::nullopt : std::optional{std::move(range)};
+}
 
 inline auto shades(const CDisplayPipelineMaterial& material, const ON_Color& fill, const ON_Xform& model) -> bool {
     return visible(fill) && (material.m_FrontMaterial.m_textures.Count() == 0 || model.IsSimilarity() != 0);
@@ -368,7 +399,7 @@ auto evaluation_for(List& list, unsigned int viewport, bool complete = false) ->
 
 auto fit_to_port(const List& list, Evaluation& evaluation, const Selection& selection, double dpi) -> bool;
 
-auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void;
+auto refresh(List& list, Evaluation& evaluation [[clang::lifetimebound]], const View& view, Clock::time_point now) -> Evaluation&;
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
 
@@ -428,9 +459,9 @@ auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_
 
 auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
 
-auto build(const Reader& reader, std::uint32_t primitive) -> void;
+auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cache&;
 
-auto render_form(Primitive_cache& built [[clang::lifetimebound]], std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
+auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
 auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
@@ -438,13 +469,9 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox;
 
-auto pick_sample(const Reader& reader,
-    std::uint32_t primitive,
-    const CRhinoPickContext& context,
-    const ON_Xform& placed,
-    const std::optional<ON_Xform>& device,
-    std::optional<ON_2dPoint> pointer,
-    double pick_radius) -> std::optional<Pick_sample>;
+auto pick_sample(
+    const Reader& reader, std::uint32_t primitive, const CRhinoPickContext& world, const ON_Xform& placed, const std::optional<ON_Xform>& device, std::optional<ON_2dPoint> pointer, double pick_radius)
+    -> std::optional<Pick_sample>;
 
 auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool;
 

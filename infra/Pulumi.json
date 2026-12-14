@@ -5,9 +5,6 @@
         "url": "https://api.pulumi.com"
     },
     "stackConfigDir": ".cache/stacks",
-    "options": {
-        "refresh": "always"
-    },
     "packages": {
         "doppler": {
             "source": "terraform-provider",

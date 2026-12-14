@@ -86,14 +86,19 @@ public abstract class SelectionHost(CommandDefinition<CommandInput.Selection> de
 }
 
 public abstract class SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : SelCommandHost<CommandInput.Subobjects>(definition) {
-    protected sealed override bool SelFilter(RhinoObject rhObj) => Body.Definition.Input.Filter(rhObj) is SelectionAnswer.Whole;
+    private SelectionAnswer _answer = new SelectionAnswer.Skipped();
 
-    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
-        if (Body.Definition.Input.Filter(rhObj) is not SelectionAnswer.Subobjects parts)
-            return false;
-        indicesToSelect.AddRange(parts.Indices);
-        return true;
-    }
+    protected sealed override bool SelFilter(RhinoObject rhObj) => (_answer = Body.Definition.Input.Filter(rhObj)) is SelectionAnswer.Whole;
+
+    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect)
+        => _answer.Switch(
+            indicesToSelect,
+            whole: static (_, _) => false,
+            subobjects: static (indices, parts) => {
+                indices.AddRange(parts.Indices);
+                return true;
+            },
+            skipped: static (_, _) => false);
 }
 
 public abstract class TransformationHost(CommandDefinition<CommandInput.Transformation> definition) : TransformCommand {

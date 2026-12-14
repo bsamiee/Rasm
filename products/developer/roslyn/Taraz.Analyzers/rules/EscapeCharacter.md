@@ -9,7 +9,7 @@ Escape character spelled by its code point, write `\e`.
 |  [01]   | Name     | `EscapeCharacter`                |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `EscapeCharacterAnalyzer`        |
+|  [04]   | Analyzer | `EscapeCharacterRule`            |
 |  [05]   | Code fix | `ExpressionsCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

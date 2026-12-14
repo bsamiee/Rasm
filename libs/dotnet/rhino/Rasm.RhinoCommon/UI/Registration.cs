@@ -33,18 +33,16 @@ internal static class ViewRegistration {
         => Each<View.PropertiesPage>(row => IO.lift(() => collection.Add(new DefinedPropertiesPage(row))));
 
     internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
-        => Each<View.Page>(row => when(row.Kind == dialog, Tree(row, document).Bind(page => IO.lift(() => page.Iter(pages.Add)))).As());
+        => RowScope.Open(document, new CommitMode.Immediate()).Bind(scope =>
+            Each<View.Page>(row => when(row.Kind == dialog, Tree(row, scope).Bind(page => IO.lift(() => page.Iter(pages.Add)))).As()));
 
-    internal static IO<Option<OptionsDialogPage>> Tree(View.Page row, Option<RhinoDoc> document)
-        => from scope in RowScope.Open(document, new CommitMode.Immediate())
-           from shown in scope.Holds(row.Visible)
-           from page in shown
-               ? from built in IO.lift(() => new DefinedOptionsPage(row, document))
-                 from children in row.SubPages.TraverseM(sub => Tree(sub, document)).As()
-                 from added in IO.lift(() => built.Children.AddRange(children.Somes()))
-                 select Some<OptionsDialogPage>(built)
-               : IO.pure(Option<OptionsDialogPage>.None)
-           select page;
+    internal static IO<Option<OptionsDialogPage>> Tree(View.Page row, RowScope scope)
+        => scope.Holds(row.Visible).Bind(shown => shown
+            ? from built in IO.lift(() => new DefinedOptionsPage(row, scope.Document))
+              from children in row.SubPages.TraverseM(sub => Tree(sub, scope)).As()
+              from added in IO.lift(() => built.Children.AddRange(children.Somes()))
+              select Some<OptionsDialogPage>(built)
+            : IO.pure(Option<OptionsDialogPage>.None));
 
     // --- [SECTIONS]
 

@@ -115,9 +115,10 @@ public struct ViewportDrawing: Sendable {
             format: format, drafting: drafting, hidden: hidden, pencil: pencil, pencilHidden: pencilHidden,
             sectionWinding: library.renderPipeline(vertexFunction: "viewport_mesh_vertex", fragmentFunction: "viewport_section_winding", colorPixelFormats: [.r32Float], blendModes: [.additive]),
             sectionFill: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_section_cap", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
-            xrayAccumulate: library.renderPipeline(vertexFunction: "viewport_xray_vertex", fragmentFunction: "viewport_xray_accumulate", colorPixelFormats: [.rgba32Float], blendModes: [.additive]),
+            xrayAccumulate: library.renderPipeline(vertexFunction: "viewport_xray_vertex", fragmentFunction: "viewport_xray_accumulate", colorPixelFormats: [format, .rgba32Float], blendModes: [.additive, .additive], writeMasks: [[], .all]),
             xrayResolve: library.renderPipeline(
-                vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_xray_resolve", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
+                vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_xray_resolve", colorPixelFormats: [format, .rgba32Float], blendModes: [.premultipliedAlpha, .additive],
+                writeMasks: [.all, []]),
             glassInitialize: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_initialize", colorPixelFormats: [format], writeMasks: [[]]),
             glassAccumulate: library.renderPipeline(vertexFunction: "viewport_glass_vertex", fragmentFunction: "viewport_glass_accumulate", colorPixelFormats: [format], writeMasks: [[]]),
             glassResolve: library.renderPipeline(
@@ -178,19 +179,19 @@ public struct ViewportDrawing: Sendable {
         to target: any MTLTexture, into graph: inout PassGraph, focusedObject: UInt32? = nil, otherObjectDensity: Float = 1, load: MTLLoadAction = .load
     ) throws(RenderingError) {
         try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
-        let accumulation = try viewportRenderTexture(target, format: .rgba32Float)
+        let descriptor = viewportRenderDescriptor(target, load: load)
+        descriptor.colorAttachments[1].texture = try viewportRenderTexture(target, format: .rgba32Float, storage: .memoryless)
+        descriptor.colorAttachments[1].loadAction = .clear
+        descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        descriptor.colorAttachments[1].storeAction = .dontCare
         let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1))
         let selection = SIMD4(Float(bitPattern: focusedObject ?? .max), max(0, depthBias), 0, 0)
         let geometry = try renderArguments(camera.uniforms + [style, selection], into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
-        let fill = try graph.argumentTable(textures: [accumulation])
-        try graph.renderPass(descriptor: viewportRenderDescriptor(accumulation, load: .clear), label: "Viewport.Xray.Accumulation", usages: geometry.usages) { scope in
+        try graph.renderPass(descriptor: descriptor, label: "Viewport.Xray", usages: geometry.usages) { scope in
             scope.setRenderPipelineState(xrayAccumulate)
             scope.setArgumentTable(geometry.table, atStages: [.vertex, .fragment])
             scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
-        }
-        try graph.renderPass(descriptor: viewportRenderDescriptor(target, load: load), label: "Viewport.Xray.Resolve", usages: renderReads([accumulation])) { scope in
             scope.setRenderPipelineState(xrayResolve)
-            scope.setArgumentTable(fill, atStages: .fragment)
             scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         }
     }
@@ -256,9 +257,9 @@ func viewportRenderDescriptor(_ target: any MTLTexture, load: MTLLoadAction) -> 
     return descriptor
 }
 
-func viewportRenderTexture(_ target: any MTLTexture, format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
+func viewportRenderTexture(_ target: any MTLTexture, format: MTLPixelFormat, storage: MTLStorageMode = .private) throws(RenderingError) -> any MTLTexture {
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: target.width, height: target.height, mipmapped: false)
-    descriptor.storageMode = .private
-    descriptor.usage = [.renderTarget, .shaderRead]
+    descriptor.storageMode = storage
+    descriptor.usage = storage == .memoryless ? .renderTarget : [.renderTarget, .shaderRead]
     return try viewportResource(target.device.makeTexture(descriptor: descriptor), .texture(width: target.width, height: target.height))
 }

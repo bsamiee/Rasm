@@ -32,19 +32,4 @@ fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub(crate) mod fallback;
-pub(crate) mod formatted_tracing_value;
-pub(crate) mod manual_reference_impl;
-pub(crate) mod manual_serialization;
-pub(crate) mod manual_variant_array;
-pub(crate) mod needless_reference_field;
-pub(crate) mod needless_struct;
-pub(crate) mod option_field_pairs;
-pub(crate) mod restated_constant;
-pub(crate) mod single_impl_trait;
-pub(crate) mod stringified_uuid;
-pub(crate) mod stringly_typed_value;
-pub(crate) mod type_alias;
-pub(crate) mod untyped_json_access;
-pub(crate) mod variant_constant_functions;
+rules!(fallback, formatted_tracing_value, manual_reference_impl, manual_variant_array, needless_reference_field, needless_struct, option_field_pairs, restated_constant, single_impl_trait, stringified_uuid, stringly_typed_value, type_alias, untyped_json_access, variant_constant_functions);

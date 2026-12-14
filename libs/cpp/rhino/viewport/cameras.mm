@@ -1,8 +1,9 @@
+#include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <span>
-#include <vector>
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
@@ -16,15 +17,21 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& world, std::span<const rasm_rhino_screen_point> screen) -> std::expected<ON_Viewport, Refusal> {
-    return require(screen.size() >= 6U, Refusal::out_of_range).and_then([serial] { return view_of(serial); }).and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
+auto world_points_of(std::span<const rasm_rhino_point> world) -> std::expected<ON_SimpleArray<ON_3dPoint>, Refusal> {
+    constexpr auto decoded = [](const rasm_rhino_point& point) static { return std::bit_cast<ON_3dPoint>(point); };
+    return require(std::ranges::all_of(world, &ON_3dPoint::IsValid, decoded), Refusal::invalid).and_then([&] { return simple_array_of(world, decoded); });
+}
+
+auto match_perspective(std::uint32_t serial, std::span<const rasm_rhino_point> world, std::span<const rasm_rhino_screen_point> screen) -> std::expected<ON_Viewport, Refusal> {
+    return require(screen.size() >= 6U, Refusal::out_of_range).and_then([&] {
         return build_from(
-            [&view](const ON_SimpleArray<POINT>& pixels, const ON_SimpleArray<ON_3dPoint>& world_points) -> std::expected<ON_Viewport, Refusal> {
+            [](CRhinoView& view, const ON_SimpleArray<POINT>& pixels, const ON_SimpleArray<ON_3dPoint>& points) static -> std::expected<ON_Viewport, Refusal> {
                 ON_3dmView matched;
-                return RhinoPerspectiveMatch(&view, pixels, world_points, matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::declined};
+                return require(RhinoPerspectiveMatch(&view, pixels, points, matched), Refusal::declined).transform([&] { return matched.m_vp; });
             },
-            simple_array_of(screen, [](const rasm_rhino_screen_point& point) { return POINT{.x = point.x, .y = point.y}; }),
-            simple_array_of(world));
+            view_of(serial),
+            simple_array_of(screen, [](const rasm_rhino_screen_point& point) static { return POINT{.x = point.x, .y = point.y}; }),
+            world_points_of(world));
     });
 }
 
@@ -34,15 +41,11 @@ auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& worl
 
 extern "C" rasm_rhino_status rasm_rhino_display_perspective_match(
     uint32_t view, const rasm_rhino_point* _Nullable world, const rasm_rhino_screen_point* _Nullable screen, size_t count, void* viewport) noexcept {
-    return boundary([view, world, screen, count, viewport] {
-        return build_from(
-            [view](ON_Viewport& target, const std::vector<ON_3dPoint>& world_points, std::span<const rasm_rhino_screen_point> screen_points) {
-                return match_perspective(view, world_points, screen_points).transform([&target](const ON_Viewport& matched) { target = matched; });
-            },
-            present(static_cast<ON_Viewport*>(viewport), Refusal::invalid),
-            elements_of(world, count).and_then(points_of),
-            elements_of(screen, count));
-    });
+    return boundary(
+        [=](ON_Viewport& target) {
+            return build_from(std::bind_front(match_perspective, view), elements_of(world, count), elements_of(screen, count)).transform([&target](const ON_Viewport& matched) { target = matched; });
+        },
+        borrowed(static_cast<ON_Viewport*>(viewport)));
 }
 
 }

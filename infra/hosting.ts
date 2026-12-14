@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { DEFAULT_WORKER_DIRECTORY_NAME } from '@cloudflare/build-output-utils';
 import { workspaceRoot } from '@nx/devkit';
 import { Provider, R2Bucket } from '@pulumi/cloudflare';
-import { all, getOrganization, getProject, output, secret, StackReference } from '@pulumi/pulumi';
+import { all, output, secret } from '@pulumi/pulumi';
 import { run } from '@rasm/process/child/run';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -21,7 +21,6 @@ const PORT = 8080;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
-const decodeOrigin = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.URLFromString }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,15 +36,14 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
     // --- [CLOUD]
 
     static readonly #cloudName = (app: App, environment: keyof typeof App.environments) => `${app.resourceName(environment)}.cloudflare`;
-    static readonly receiver = Effect.fnUntraced(function* (variable: string) {
+    static readonly receiver = Effect.fnUntraced(function* (variable: string, domain: string) {
         const { stdout } = yield* run(['git', 'ls-files', '-z', '--', `:(glob)**/${manifest.nx.metadata.pulumi.hosts}`], { cwd: workspaceRoot });
         const hosted = yield* Effect.forEach(stdout.split('\0').filter(String.isNonEmpty), (file) => Hosting.load(join(workspaceRoot, file)), { concurrency: 'unbounded' });
-        const { path, stack } = yield* Effect.fromOption(
-            Array.findFirst(hosted, ({ app }) => Option.map(Option.liftPredicate(app.env[variable], App.Binding.$is('Webhook')), ({ path: mounted }) => ({ path: mounted, stack: Hosting.#cloudName(app, 'production') }))),
+        const { app, path } = yield* Effect.fromOption(
+            Array.findFirst(hosted, ({ app: candidate }) => Option.map(Option.liftPredicate(candidate.env[variable], App.Binding.$is('Webhook')), ({ path: mounted }) => ({ app: candidate, path: mounted }))),
             () => new Cause.NoSuchElementError(`No hosted app binds the webhook ${variable}`),
         );
-        const { value } = yield* Effect.tryPromise({ try: () => new StackReference(`${getOrganization()}/${getProject()}/${stack}`).getOutputDetails('origin'), catch: (cause) => new Cause.UnknownError(cause, `${stack} has no readable origin`) }).pipe(Effect.flatMap(decodeOrigin));
-        return new URL(path, value).href;
+        return new URL(path, `https://${app.resourceName('production')}.${domain}`).href;
     });
 
     cloud(environment: keyof typeof App.environments) {
@@ -55,7 +53,7 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
             program: Effect.gen(function* () {
                 const { deployCloudflare } = yield* Effect.promise(() => import('@rasm/web-hosting/deploy/cloudflare.node'));
                 const workers = yield* deployCloudflare({ app, environment, root });
-                return { ...workers, origin: output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => worker?.url ?? UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`)) };
+                return { ...workers, origin: output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`) ?? worker?.url) };
             }).pipe(
                 Effect.provide(
                     ConfigProvider.layerAdd(

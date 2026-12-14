@@ -136,9 +136,8 @@ public enum ImageContours: Sendable {
             return ImageGPU.kernel("outlines_crease", into: target, reading: [normals, depth, prior], buffers: [.value(CreaseOutlineParameters(first: beginning, cosine: cos(radians)))])
         case .silhouette(let depthGuide, let orthographic, let threshold):
             try RenderingError.require(threshold.isFinite && threshold >= 0, .parameters)
-            let marking = SilhouetteOutlineParameters(first: beginning, stepSquared: threshold * threshold)
-            let record = FusedSilhouetteOutlineParameters(marking: marking, orthographic: orthographic ? 1 : 0)
-            return ImageGPU.kernel("outlines_silhouette_fused", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record), ImageGPU.origin])
+            let record = SilhouetteOutlineParameters(first: beginning, stepSquared: threshold * threshold, orthographic: orthographic ? 1 : 0)
+            return ImageGPU.kernel("outlines_silhouette", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record), ImageGPU.origin])
         }
     }
 }

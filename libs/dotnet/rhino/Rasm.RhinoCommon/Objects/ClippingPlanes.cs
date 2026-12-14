@@ -22,9 +22,9 @@ public static class ClippingPlanes {
             (from live in IO.lift(() => plane.ClippingPlaneGeometry)
              let stage = RhinoObjects.Replacement<ClippingPlaneSurface>(valid => Products.Accepted(() => doc.Objects.Replace(plane.Id, valid, ignoreModes: true)))
              from changed in Edits.Retained(live, Edits.Apply(stage, live, steps(plane)))
-             select plane.Id).Bracket().OnUiThread()
+             select plane.Id).Bracket()
                 .MapFail(error => Fault.Of(RhinoReason.Declined, plane.Id, index, error)))
-            .TraverseM(static edit => edit).As();
+            .TraverseM(static edit => edit).As().OnUiThread();
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<RhinoViewport> viewports)
         => IO.lift(() => toSeq(viewports.Bind(viewport => Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(viewport, includeHidden: true))).DistinctBy(static plane => plane.Id)).Strict())
@@ -52,10 +52,9 @@ public static class ClippingPlanes {
     public static IO<Seq<(Guid Object, Seq<Brep> Fills)>> Fills(RhinoDoc doc, Seq<ClippingPlaneObject> planes, bool unclippedFills)
         => IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = false, LockedObjects = true, ReferenceObjects = true }))
                 .Filter(found => found is not ClippingPlaneObject && planes.Exists(plane => plane.ObjectParticipates(found.Id))).Strict())
-            .Bind(objects => objects.TraverseM(found =>
-                Products.Maybe(() => RhinoObject.GetFillSurfaces(found, planes, unclippedFills)).Bind(fills => fills.Filter(static held => held.Length > 0)
-                    .Traverse(held => Products.Many(() => held).Map(owned => (Object: found.Id, Fills: owned))).As())).As())
-            .Map(static rows => rows.Somes());
+            .Bind(objects => objects.TraverseM(found => Products.Acquired(Products.Many(() => RhinoObject.GetFillSurfaces(found, planes, unclippedFills) ?? [], required: false))
+                .Map(fills => (Object: found.Id, Fills: fills))).As())
+            .Map(static rows => rows.Filter(static row => !row.Fills.IsEmpty).Strict());
 
     // --- [FACTS]
 

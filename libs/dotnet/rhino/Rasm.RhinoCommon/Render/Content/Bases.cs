@@ -31,10 +31,12 @@ internal sealed class ContentBody<TState> where TState : notnull {
     private readonly RenderContent _content;
     private readonly ContentDefinition<TState> _definition;
     private readonly Seq<(Field Field, ContentField<TState> Row)> _fields;
+    private readonly Seq<string> _unhashed;
 
     public ContentBody(RenderContent content, ContentDefinition<TState> definition) {
         (_content, _definition) = (content, definition);
         _fields = definition.Fields.Map(row => (Field: row.Add(content.Fields, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default), Row: row)).Strict();
+        _unhashed = definition.Fields.Filter(static field => !field.Hashed).Map(static field => field.Key).Strict();
         _fields.Iter(bound => content.BindParameterToField(bound.Field.Name, bound.Field, RenderContent.ChangeContexts.UI));
     }
 
@@ -70,7 +72,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
 
     public Option<string> SlotName(RenderMaterial.StandardChildSlots slot) => _definition.Fields.Find(field => field.Slot == Some(slot)).Map(static field => field.Key);
 
-    public string[] Excluded(string[] names) => [.. names, .. _definition.Fields.Filter(static field => !field.Hashed).Map(static field => field.Key)];
+    public string[] Excluded(string[] names) => _unhashed.IsEmpty ? names : [.. names, .. _unhashed];
 }
 
 public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial
@@ -109,8 +111,13 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial
 
     public sealed override void SimulateMaterial(ref Material simulation, RenderTexture.TextureGeneration tg) {
         Material target = simulation;
-        if (!Session.Run(Products.Of(() => Simulated(_body.State(), tg)).Bind(built => IO.lift(() => target.CopyFrom(built))).Map(static _ => true), failed: false))
-            base.SimulateMaterial(ref simulation, tg);
+        simulation = Session.Run(
+                () => Products.Acquired(Products.Of(() => Simulated(_body.State(), tg))).Bind(built => IO.lift(() => target.CopyFrom(built))).Bracket().Map(_ => Some(target)).RunSafe(),
+                Option<Material>.None)
+            .IfNone(() => {
+                base.SimulateMaterial(ref target, tg);
+                return target;
+            });
     }
 }
 
@@ -147,10 +154,16 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
-        => new Evaluator(evaluatorFlags, _body.State(), evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) ? Transform.Identity : LocalMappingTransform, Sample);
+        => evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) || LocalMappingTransform is not { IsIdentity: false } mapping
+            ? new Evaluator(evaluatorFlags, this, _body.State())
+            : new MappedEvaluator(evaluatorFlags, this, _body.State(), mapping);
 
-    private sealed class Evaluator(TextureEvaluatorFlags flags, TState state, Transform mapping, Func<TState, Point3d, Vector3d, Vector3d, Color4f> sample) : TextureEvaluator(flags) {
-        public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy) => sample(state, mapping * uvw, mapping * duvwdx, mapping * duvwdy);
+    private sealed class Evaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state) : TextureEvaluator(flags) {
+        public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy) => texture.Sample(state, uvw, duvwdx, duvwdy);
+    }
+
+    private sealed class MappedEvaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state, Transform mapping) : TextureEvaluator(flags) {
+        public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy) => texture.Sample(state, mapping * uvw, mapping * duvwdx, mapping * duvwdy);
     }
 }
 
@@ -188,7 +201,9 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment
 
     public sealed override void SimulateEnvironment(ref SimulatedEnvironment simulation, bool isForDataOnly) {
         SimulatedEnvironment target = simulation;
-        if (!Session.Run(Simulated(_body.State(), target, isForDataOnly).Map(static _ => true), failed: false))
-            base.SimulateEnvironment(ref simulation, isForDataOnly);
+        simulation = Session.Run(Simulated(_body.State(), target, isForDataOnly).Map(_ => Some(target)), Option<SimulatedEnvironment>.None).IfNone(() => {
+            base.SimulateEnvironment(ref target, isForDataOnly);
+            return target;
+        });
     }
 }

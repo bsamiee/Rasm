@@ -528,8 +528,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let firstCompute = concurrentCompute[0]
         concurrentCompute.forEach { state in #expect(state === firstCompute) }
 
-        let directParticles = try await pipelineLibrary.computePipeline(functionName: "vector_tile_count", supportIndirectCommandBuffers: false)
-        let indirectParticles = try await pipelineLibrary.computePipeline(functionName: "vector_tile_count", supportIndirectCommandBuffers: true)
+        let directParticles = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins", supportIndirectCommandBuffers: false)
+        let indirectParticles = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins", supportIndirectCommandBuffers: true)
         #expect(directParticles !== indirectParticles)
 
         let concurrentRender: [any MTLRenderPipelineState] = try await withThrowingTaskGroup(of: (any MTLRenderPipelineState).self) { group in

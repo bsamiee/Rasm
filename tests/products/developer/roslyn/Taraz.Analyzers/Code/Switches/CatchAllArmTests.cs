@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Switches;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer, CatchAllArmCodeFix> {
+public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmRule, CatchAllArmCodeFix> {
 
     // --- [TRZ3002]
 

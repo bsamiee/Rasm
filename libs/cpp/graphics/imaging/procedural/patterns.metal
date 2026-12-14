@@ -1,9 +1,13 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,26 +66,24 @@ inline auto ramp_periodic_mean(const rasm_metal_table_texture bins, const F segm
 // --- [GRADIENTS]
 
 inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> float2 {
-    switch (kind) {
-    case gradient_kind_code_linear:
-        return float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x));
-    case gradient_kind_code_radial: {
+    const auto radial = [&] {
         const float2 scaled = point / extent;
-        const float level = metal::length(scaled);
-        return float2(level, metal::select(1.0F / extent.y, metal::length(scaled / (extent * level)), level > 0.0F));
-    }
-    case gradient_kind_code_angular:
-        return float2(metal::atan2(point.y, point.x) / math_tau + 0.5F, 1.0F / (math_tau * metal::length(point)));
-    case gradient_kind_code_box: {
+        const float level = metal::fast::length(scaled);
+        return float2(level, level > 0.0F ? metal::fast::length(scaled / (extent * level)) : 1.0F / extent.y);
+    };
+    const auto box = [&] {
         const float2 reach = metal::abs(point / extent);
-        return metal::select(float2(reach.y, 1.0F / extent.y), float2(reach.x, 1.0F / extent.x), bool2(reach.x >= reach.y));
-    }
-    }
+        return reach.x >= reach.y ? float2(reach.x, 1.0F / extent.x) : float2(reach.y, 1.0F / extent.y);
+    };
+    return kind == gradient_kind_code_linear    ? float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x))
+           : kind == gradient_kind_code_radial  ? radial()
+           : kind == gradient_kind_code_angular ? float2(metal::precise::atan2(point.y, point.x) / math_tau + 0.5F, 1.0F / (math_tau * metal::fast::length(point)))
+                                                : box();
 }
 
 // --- [GRID]
 
-inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_table_texture colors, const float2 point) -> float4 {
+inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_texture colors, const float2 point) -> float4 {
     const auto course = [&](const int row) {
         const int2 frequency = int2(parameters.squash_frequency, parameters.offset_frequency);
         const bool2 altered = frequency > 0 && row % metal::max(frequency, 1) == 0;
@@ -147,7 +149,7 @@ inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_tab
     const uint2 position [[thread_position_in_grid]]) {
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
     const float travel = metal::dot(float2(point.y, metal::abs(point.x)), float2(parameters.bend));
-    const float at = metal::fmod(travel, parameters.wavelength) / parameters.wavelength + parameters.start;
+    const float at = metal::fract(travel / parameters.wavelength) + parameters.start;
     output.write(ramp_periodic_mean(bins, ramp_segment(bins, within, totals, groups), at, 1.0F / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
 }
 
@@ -163,6 +165,5 @@ inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_tab
     metal::texture2d<float, metal::access::read> colors [[texture(1)]],
     constant Grid_layer& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const Grid_layer local = parameters;
-    output.write(grid_shade(local, colors, transform(local.frame) * float3(float2(position), 1.0F)), position);
+    output.write(grid_shade(parameters, colors, transform(parameters.frame) * float3(float2(position), 1.0F)), position);
 }

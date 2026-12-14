@@ -739,7 +739,7 @@ public static unsafe class Hosts {
             from presence in binding.Presence
             select Declare(state, tolerances, definition)
                 .Map((property, position) => property.Measure.Components.Map((component, at) => Field(binding, property, component, at, tolerances) with {
-                    Enabled = Conversions.Present(!presence.Enabled || presence.Locked.Exists(locked => locked == position), new RowRule(static _ => IO.pure(value: false))),
+                    Enabled = Conversions.Present(!presence.Enabled || presence.Locked.Contains(position), new RowRule(static _ => IO.pure(value: false))),
                 }))
                 .Bind(static rows => rows)
                 .Strict()) {
@@ -769,9 +769,7 @@ public static unsafe class Hosts {
                 edit => Sent(binding, property, at, edit.Mapped(static index => (double)index))));
 
     private static Row Numbered<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, MeasureComponent component, int at) where T : notnull
-        => component.Displayed switch {
-            var (range, shown, held) => Row.Of(property.Captioned(at), Values.Number(Some(shown(property.Values[at])), range, edit => Sent(binding, property, at, edit.Mapped(held)))),
-        };
+        => Row.Of(property.Captioned(at), Values.Number(Some(component.Shown(property.Values[at])), component.Displayed, edit => Sent(binding, property, at, edit.Mapped(component.Held))));
 
     private static IO<Unit> Sent<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, int at, Edit<double> edit) where T : notnull
         => binding.Edited(edit.Mapped(value => property.With(at, value)));
@@ -805,11 +803,9 @@ public static unsafe class Hosts {
     private static OptionType<double> Ranged(Measure measure, MeasureComponent component)
         => measure is Measure<int>
             ? OptionType.Integer(Whole(component.Range.Low), Whole(component.Range.High)).Map(static count => (double)count, static value => (int)Math.Round(value, MidpointRounding.ToEven))
-            : component.Displayed switch {
-                var (range, shown, held) => OptionType.Number(
-                    Conversions.Present(range.Low > double.MinValue, range.Low),
-                    Conversions.Present(range.High < double.MaxValue, range.High)).Map(held, shown),
-            };
+            : OptionType.Number(
+                Conversions.Present(component.Displayed.Low > double.MinValue, component.Displayed.Low),
+                Conversions.Present(component.Displayed.High < double.MaxValue, component.Displayed.High)).Map(component.Held, component.Shown);
 
     private static Option<int> Whole(double bound) => Optional(bound).Filter(static held => held is >= int.MinValue and <= int.MaxValue).Map(static held => (int)held);
 

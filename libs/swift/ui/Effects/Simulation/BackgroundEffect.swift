@@ -90,7 +90,9 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         }
     }
 
-    fileprivate static let backdropFunction = "generate_backdrop"
+    private static let backdropFunction = "generate_backdrop"
+
+    fileprivate var pipeline: EffectLibrary.Pipeline { .compute(Self.backdropFunction, constants: parameters(.idle, size: .zero).kindConstants) }
 
     public func inlinePass(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         .color(parameters(context, size: size).shader("generated_backdrop", arguments: VisualShaderParameters.destinationColorArguments))
@@ -98,17 +100,21 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
 
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         let size = CGSize(width: CGFloat(output.width) * context.pixelLength, height: CGFloat(output.height) * context.pixelLength)
-        try parameters(context, size: size, encoding: context.destination.textureEncoding(output.pixelFormat)).encode(Self.backdropFunction, output: output, into: &graph)
+        try render(parameters(context, size: size, encoding: context.destination.textureEncoding(output.pixelFormat)), to: output, into: &graph)
     }
 
     public func encodeGirihRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         switch self {
-        case .girih: try parameters(.idle, size: CGSize(width: output.width, height: output.height), relief: true).encode(Self.backdropFunction, output: output, into: &graph)
+        case .girih: try render(parameters(.idle, size: CGSize(width: output.width, height: output.height), relief: true), to: output, into: &graph)
         default: throw .init(.unmet(.effectCase))
         }
     }
 
     @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View { Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration)) }
+
+    private func render(_ parameters: VisualShaderParameters, to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
+        try parameters.encode(Self.backdropFunction, output: output, into: &graph, constants: parameters.kindConstants)
+    }
 
     private func parameters(_ context: EffectContext, size: CGSize, relief: Bool = false, encoding: Float = 0) -> VisualShaderParameters {
         let build = { (kind: UInt8, first: SIMD4<Float>, second: SIMD4<Float>, colors: [Color], seed: UInt32, payload: [SIMD4<Float>]) in
@@ -120,8 +126,12 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         switch self {
         case .colorField(let points, let falloff, let speed, let grain, let seed):
             let visible = points.isEmpty ? [ColorPoint(position: SIMD2(repeating: 0.5), color: .clear)] : Array(points.prefix(16))
-            let payload = visible.flatMap { point in [SIMD4(point.position.x, point.position.y, point.drift.x, point.drift.y), context.resolveLinearSRGB(point.color)] }
-            return build(0, SIMD4(Float(visible.count), min(max(falloff, 0), 64), speed, min(max(grain, 0), 1)), .zero, [], seed, payload)
+            let payload = visible.enumerated().flatMap { index, point in
+                let phase = context.time * Double(speed) + Double(index)
+                let place = point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase)))
+                return [SIMD4(place, .zero), context.resolveLinearSRGB(point.color)]
+            }
+            return build(0, SIMD4(Float(visible.count), min(max(falloff, 0), 64), 0, min(max(grain, 0), 1)), .zero, [], seed, payload)
         case .girih(let tiling, let size, let angle, let width, let gap, let weave, let height, let ground, let upper, let lower):
             return build(
                 1, SIMD4(max(size, 1), Float(tiling.rawValue), Float(angle.radians), min(max(width, 0), 0.4)), SIMD4(min(max(gap, 0), 0.4), min(max(weave, 0), 1), relief ? 1 : 0, max(height, 0)),
@@ -161,7 +171,7 @@ private struct BackdropSurface: FiniteSurfaceEffect {
 
     func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: .demand, pipelines: [.compute(BackgroundEffect.backdropFunction)]) { graph, drawable, _, _, liveContext, _, _ throws(RenderingError) in
+            .surface(configuration: configuration, cadence: .demand, pipelines: [effect.pipeline]) { graph, drawable, _, _, liveContext, _, _ throws(RenderingError) in
                 try effect.encode(to: drawable.texture, into: &graph, context: liveContext)
             }
         ]

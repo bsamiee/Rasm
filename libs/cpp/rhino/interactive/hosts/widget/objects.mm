@@ -1,3 +1,4 @@
+#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <cwctype>
 #include <expected>
+#include <flat_map>
 #include <format>
 #include <functional>
 #include <map>
@@ -71,8 +73,8 @@ struct Transform_event {
 struct Object_binding {
     std::weak_ptr<scene::State> display;
     std::weak_ptr<State> widgets;
-    std::vector<ON_UUID> associated;
-    std::map<unsigned int, CRhinoObject*> residents{};
+    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> associated;
+    std::flat_map<unsigned int, CRhinoObject*> residents{};
     std::vector<Transform_event> transforms{};
     std::optional<Feedback> feedback{};
     std::optional<Selection> selection{};
@@ -167,6 +169,8 @@ auto post_transforms(const std::shared_ptr<Object_binding>& binding) -> void {
 auto queue_transform(const std::shared_ptr<Object_binding>& binding, rasm_rhino_display_event_kind kind, const ON_Xform& xform) -> void {
     const bool first = binding->transforms.empty();
     const bool committed = kind == rasm_rhino_display_event_kind_transformed;
+    const bool supersedes = !first && !committed && binding->transforms.back().kind == kind;
+    binding->transforms.erase(binding->transforms.end() - (supersedes ? 1 : 0), binding->transforms.end());
     binding->transforms.emplace_back(xform, kind);
     std::ranges::for_each(!binding->delivering_transforms && (committed || first) ? std::optional{binding} : std::nullopt, committed ? publish_transforms : post_transforms);
 }
@@ -194,6 +198,11 @@ auto reconcile(const std::shared_ptr<Object_binding>& binding) -> void {
     });
 }
 
+template <std::derived_from<ON_Object> Object>
+auto duplicate(const Object& object) noexcept -> std::unique_ptr<ON_Object> {
+    return contain(std::unique_ptr<ON_Object>{}, [&object] -> std::unique_ptr<ON_Object> { return std::make_unique<Object>(object); });
+}
+
 auto delete_object(unsigned int document, unsigned int serial) -> std::expected<void, Refusal> {
     return build_from([](CRhinoDoc& target, const CRhinoObject& object) { return require(!object.IsDeleted() && target.DeleteObject(CRhinoObjRef{&object}, true, true), Refusal::declined); },
         document_of(document),
@@ -206,9 +215,8 @@ auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int se
     std::ranges::for_each(active && active->RuntimeSerialNumber() == serial ? active : std::nullopt, [&](CRhinoObject& object) {
         auto saved = std::exchange(live->selection, std::nullopt);
         std::ranges::for_each(saved && saved->grips && object.GripsOn() == 0U ? borrowed(&*saved->grips) : std::nullopt, [&object](CRhinoCopyGripsHelper& grips) { grips.RestoreGripStatus(&object); });
-        if (enable_grips && (!saved || saved->grips) && object.GripsOn() == 0U) {
-            object.EnableGrips(true);
-        }
+        std::ranges::for_each(
+            enable_grips && (!saved || saved->grips) && object.GripsOn() == 0U ? std::optional<CRhinoObject&>{object} : std::nullopt, [](CRhinoObject& bare) { bare.EnableGrips(true); });
         std::ranges::for_each(
             saved && saved->selected != 0 && object.IsSelected() == 0 ? std::optional{saved->selected == 2} : std::nullopt, [&object](bool persistent) { object.Select(true, true, persistent); });
     });
@@ -327,10 +335,7 @@ public:
         const scene::Clock::time_point now = scene::Clock::now();
         return contain(ON_BoundingBox::EmptyBoundingBox, [this, viewport, now] {
             const std::optional<scene::List_access> shown = access();
-            const CRhinoDisplayPipeline* const pipeline = viewport == nullptr ? nullptr : viewport->DisplayPipeline();
-            return shown == std::nullopt ? ON_BoundingBox::EmptyBoundingBox
-                   : pipeline == nullptr ? scene::bounds_of(*shown->list, borrowed(viewport), now)
-                                         : scene::bounds_of(*shown->list, *pipeline, now);
+            return shown ? scene::bounds_of(*shown->list, borrowed(viewport), now) : ON_BoundingBox::EmptyBoundingBox;
         });
     }
 
@@ -382,10 +387,10 @@ public:
         });
     }
 
-protected:
     // --- [NOTIFICATIONS]
 
-    auto added(scene::Clock::time_point now) -> void {
+    auto AddToDocNotification() -> void override {
+        const scene::Clock::time_point now = scene::Clock::now();
         contain([this] {
             const ON_UUID id = this->ModelObjectId();
             const bool owns = binding_->hosted && this->DocumentRuntimeSerialNumber() == binding_->document && (ON_UuidIsNil(binding_->object) || binding_->object == id);
@@ -399,32 +404,29 @@ protected:
         });
         contain([this, now] {
             Base::AddToDocNotification();
-            if (auto pending = std::exchange(pending_drop_, std::nullopt)) {
-                const auto binding = binding_;
-                const auto shown = scene::access_of(binding->display, binding->list);
-                const auto duplicated = [&] {
-                    if (shown) {
-                        input::cancel(*shown->list, std::move(pending->held), now);
-                    }
-                    post(std::bind_front(delete_object, this->DocumentRuntimeSerialNumber(), this->RuntimeSerialNumber()));
-                };
-                const auto dropped = [&] {
-                    if (shown && !binding->edit([&] { return input::drop(*shown->list, std::move(pending->held), now); })) {
-                        scene::redraw(*shown->list);
-                    }
-                };
-                this->ModelObjectId() != pending->source ? duplicated() : dropped();
-            }
+            std::ranges::for_each(std::exchange(pending_drop_, std::nullopt), [this, now](Pending_drop& pending) {
+                const bool duplicate = this->ModelObjectId() != pending.source;
+                std::ranges::for_each(scene::access_of(binding_->display, binding_->list), [&, binding = binding_](const scene::List_access& shown) {
+                    const auto land = [&] {
+                        const auto _ = binding->edit([&] { return input::drop(*shown.list, std::move(pending.held), now); }).or_else([&shown](Refusal refusal) -> std::expected<void, Refusal> {
+                            scene::redraw(*shown.list);
+                            return std::unexpected{refusal};
+                        });
+                    };
+                    duplicate ? input::cancel(*shown.list, std::move(pending.held), now) : land();
+                });
+                std::ranges::for_each(duplicate ? std::optional{std::bind_front(delete_object, this->DocumentRuntimeSerialNumber(), this->RuntimeSerialNumber())} : std::nullopt,
+                    [](const auto& remove) { post(remove); });
+            });
         });
     }
 
-    auto removed() -> void {
+    auto DeleteFromDocNotification() -> void override {
         contain([this] {
             std::ranges::for_each(binding_->hosted && resident_ != 0U ? std::optional{this->IsSelected()} : std::nullopt, [this](int selected) {
                 auto& saved = binding_->selection.emplace(Selection{.selected = selected, .grips = std::nullopt});
-                if (this->GripsOn() != 0U) {
-                    saved.grips.emplace().SaveGripStatus(this);
-                }
+                std::ranges::for_each(
+                    this->GripsOn() != 0U ? std::optional<CRhinoCopyGripsHelper&>{saved.grips.emplace()} : std::nullopt, [this](CRhinoCopyGripsHelper& grips) { grips.SaveGripStatus(this); });
                 binding_->removed_in_edit = binding_->removed_in_edit || binding_->editing;
                 reconcile(binding_);
             });
@@ -432,6 +434,7 @@ protected:
         contain([this] { Base::DeleteFromDocNotification(); });
     }
 
+protected:
     // --- [RESIDENCE]
 
     auto InternalVirtual_IsSelectable(bool selection, bool grips, bool locking, bool visibility) const -> bool override {
@@ -478,9 +481,7 @@ public:
 private:
     std::reference_wrapper<const ON_ClassId> identity_;
 
-    auto Internal_DeepCopy() const -> ON_Object* override {
-        return contain(std::unique_ptr<ON_Object>{}, [this] -> std::unique_ptr<ON_Object> { return std::make_unique<Defined_widget_geometry>(*this); }).release();
-    }
+    auto Internal_DeepCopy() const -> ON_Object* override { return duplicate(*this).release(); }
 };
 
 class Defined_widget final : public Defined_object<CRhinoWidget> {
@@ -509,9 +510,7 @@ public:
 
     // --- [ASSOCIATION]
 
-    auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override {
-        return contain(false, [this, &object] { return std::ranges::contains(binding()->associated, object.ModelObjectId()); });
-    }
+    auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override { return binding()->associated.contains(object.ModelObjectId()); }
 
     auto MovesWithAssociatedObjects() const -> bool override { return binding()->follows; }
 
@@ -580,17 +579,10 @@ public:
 
     auto UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void override {}
 
-protected:
-    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
-
-    auto DeleteFromDocNotification() -> void override { removed(); }
-
 private:
     std::reference_wrapper<const ON_ClassId> geometry_;
 
-    auto Internal_DeepCopy() const -> ON_Object* override {
-        return contain(std::unique_ptr<ON_Object>{}, [this] -> std::unique_ptr<ON_Object> { return std::make_unique<Defined_widget>(*this); }).release();
-    }
+    auto Internal_DeepCopy() const -> ON_Object* override { return duplicate(*this).release(); }
 };
 
 class Defined_phantom_object final : public Defined_object<CRhinoPhantomObject> {
@@ -605,10 +597,6 @@ public:
 
     // --- [DOCUMENT]
 
-    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
-
-    auto DeleteFromDocNotification() -> void override { removed(); }
-
     static auto insert(CRhinoDoc& document, const std::shared_ptr<Object_binding>& binding, const State& widgets, std::optional<const ON_3dmObjectAttributes&> attributes)
         -> std::expected<ON_UUID, Refusal> {
         auto made = std::make_unique<Defined_phantom_object>(binding, widgets.phantom(), attributes ? *attributes : document.DefaultObjectAttributes());
@@ -616,9 +604,7 @@ public:
     }
 
 private:
-    auto Internal_DeepCopy() const -> ON_Object* override {
-        return contain(std::unique_ptr<ON_Object>{}, [this] -> std::unique_ptr<ON_Object> { return std::make_unique<Defined_phantom_object>(*this); }).release();
-    }
+    auto Internal_DeepCopy() const -> ON_Object* override { return duplicate(*this).release(); }
 };
 
 class Edit_command final : public CRhinoCommand {
@@ -701,7 +687,7 @@ auto attach(scene::State& scene_state, State& widgets, const grips::State& grips
                 const auto binding = std::make_shared<Object_binding>(Object_binding{
                     .display = scene_state.weak_from_this(),
                     .widgets = widgets.weak_from_this(),
-                    .associated = associated | std::views::transform([](const rasm_rhino_uuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>(),
+                    .associated = associated | std::views::transform([](const rasm_rhino_uuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>(),
                     .grips = grips.id(),
                     .object = ON_nil_uuid,
                     .list = list,

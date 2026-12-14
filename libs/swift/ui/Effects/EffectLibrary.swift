@@ -349,6 +349,10 @@ public enum EffectLibrary: Sendable {
         return Pass(function, bindings: Dictionary(uniqueKeysWithValues: textureBindings + bufferBindings), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
+    internal static func seed(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], arguments: any MTLBuffer, record: Int = 0) -> Pass {
+        pass(function, textures: textures, buffers: buffers, grid: .indirect(arguments: arguments, offset: record * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride))
+    }
+
     internal static func jumpFlood(_ source: any MTLTexture, session: ComputeEffectSession, label: String) throws(RenderingError) -> (seedTarget: any MTLTexture, passes: [Pass], field: any MTLTexture)
     {
         let (width, height) = (source.width, source.height)
@@ -363,11 +367,15 @@ public enum EffectLibrary: Sendable {
     }
 
     internal static func encode(
-        _ passes: [Pass], into graph: inout PassGraph, label: String? = nil, marking initialized: (any MTLBuffer)? = nil, preserving copies: [(from: any MTLTexture, to: any MTLTexture)] = []
+        _ passes: [Pass], into graph: inout PassGraph, label: String? = nil, retiring seeds: (any MTLBuffer)? = nil, preserving copies: [(from: any MTLTexture, to: any MTLTexture)] = []
     ) throws(RenderingError) {
         let owner = try pipelineLibrary(on: graph.commandQueue.device)
         let trailingCopies = copies.map { Pass.copy(from: $0.from, to: $0.to) }
-        let marker = initialized.map { [Pass.fill($0, range: 0..<MemoryLayout<UInt32>.size, value: 1)] } ?? []
-        try graph.encode(passes + trailingCopies + marker, using: owner, preparedOnly: prepared != nil, label: label)
+        let retirements = seeds.map { arguments in
+            stride(from: 0, to: arguments.length, by: MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride).map { offset in
+                Pass.fill(arguments, range: offset..<(offset + 3 * MemoryLayout<UInt32>.stride), value: 0)
+            }
+        }
+        try graph.encode(passes + trailingCopies + (retirements ?? []), using: owner, preparedOnly: prepared != nil, label: label)
     }
 }

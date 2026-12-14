@@ -41,10 +41,12 @@ internal sealed record Node(
     bool Packable,
     bool Publishable,
     bool Versioned,
+    bool EnforceCodeStyle,
     Mode Evaluated,
     ImmutableArray<Mode> Declared,
     ImmutableArray<Reference> References,
     ImmutableArray<string> Inputs,
+    ImmutableArray<string> Imports,
     ImmutableArray<string> TestInputs,
     ImmutableArray<string> Bases,
     ImmutableArray<Package> Packages,
@@ -328,6 +330,7 @@ internal static partial class Workspace {
                 Flag(outer, "IsPackable"),
                 Flag(outer, "IsPublishable"),
                 ProjectRootElement.Open(path, collection).Properties.Any(static property => property.Name.Equals("Version", StringComparison.Ordinal)),
+                instances.Exists(static instance => Flag(instance, "EnforceCodeStyleInBuild")),
                 Described(defaultConfiguration, evaluated),
                 [.. declared.Map(mode => Described(mode.Configuration, mode.Instances))],
                 [.. instances
@@ -350,6 +353,7 @@ internal static partial class Workspace {
                     .Append(held.Loaded)
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
+                [.. (inside + held.Loaded).Distinct().Order(StringComparer.Ordinal)],
                 [.. Held(imports + content).Append(held.Loaded).Distinct().Order(StringComparer.Ordinal)],
                 [.. bases.Map(at => Relative(root, at)).Distinct()],
                 [.. locks

@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.UI.Inputs;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ColorRamp {
-    private ColorRamp(Seq<ColorStop> stops, bool stepped) => (Stops, Stepped) = (toSeq(stops.OrderBy(static stop => stop.Position)), stepped);
+    private ColorRamp(Seq<ColorStop> stops, bool stepped) => (Stops, Stepped) = (toSeq(stops.OrderBy(static stop => stop.Position)).Strict(), stepped);
 
     public Seq<ColorStop> Stops { get; }
     public bool Stepped { get; init; }
@@ -29,23 +29,25 @@ public sealed record ColorRamp {
     public IO<Unit> Write(ColorGradient gradient) => IO.lift(() => gradient.SetColorStops(Stops));
 
     public System.Drawing.Color At(double position)
-        => (Before: Stops.Filter(stop => stop.Position <= position).Last, After: Stops.Filter(stop => stop.Position > position).Head) switch {
-            var near => (Stepped
-                    ? Option<System.Drawing.Color>.None
-                    : from before in near.Before
-                      from after in near.After
-                      select new Color4f(before.Color).BlendTo((float)((position - before.Position) / (after.Position - before.Position)), new Color4f(after.Color)).AsSystemColor())
-                .IfNone(() => (near.Before | near.After).Map(static stop => stop.Color).IfNone(Stops[0].Color)),
+        => ~Stops.AsSpan().BinarySearch(new Following(position)) switch {
+            0 => Stops[0].Color,
+            var after when Stepped || after == Stops.Count => Stops[after - 1].Color,
+            var after => new Color4f(Stops[after - 1].Color)
+                .BlendTo((float)((position - Stops[after - 1].Position) / (Stops[after].Position - Stops[after - 1].Position)), new Color4f(Stops[after].Color)).AsSystemColor(),
         };
 
     public (ColorRamp Ramp, int Index) WithStop(int index, ColorStop stop) => Placed(Stops.Map((held, at) => at == index ? stop : held), (stop.Position, index));
 
     public (ColorRamp Ramp, int Index) Added(double position) => Placed(Stops.Add(new ColorStop(At(position), position)), (position, Stops.Count));
 
-    public Option<ColorRamp> Removed(int index) => Stops.Count > 1 ? Some(new ColorRamp(Stops.Take(index) + Stops.Skip(index + 1), Stepped)) : None;
+    public Option<ColorRamp> Removed(int index) => Stops.Count > 1 ? Some(new ColorRamp(toSeq(Stops.Where((_, at) => at != index)), Stepped)) : None;
 
     private (ColorRamp Ramp, int Index) Placed(Seq<ColorStop> stops, (double Position, int Index) placed)
         => (new ColorRamp(stops, Stepped), stops.Map(static (held, at) => (held.Position, Index: at)).Filter(held => held.CompareTo(placed) < 0).Count);
+
+    private readonly record struct Following(double Position) : IComparable<ColorStop> {
+        public int CompareTo(ColorStop other) => other.Position <= Position ? 1 : -1;
+    }
 }
 
 public sealed record ColorSource(DisplayAndPrintColorSourceMode Source, System.Drawing.Color Color);
@@ -127,7 +129,7 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
            let remove = new Command<Invoke>.Run(new CommandAppearance("color-remove", "Remove Color"), new Invoke.Effect(_ =>
                from held in removable
                from removed in held.Traverse(cut =>
-                   from edited in cut.Row.Edited(new Edit<Seq<Color4f>>.Changed(Applies: true, cut.Row.Colors.Take(cut.Index) + cut.Row.Colors.Skip(cut.Index + 1)))
+                   from edited in cut.Row.Edited(new Edit<Seq<Color4f>>.Changed(Applies: true, toSeq(cut.Row.Colors.Where((_, at) => at != cut.Index)).Strict()))
                    from chosen in picked.SwapIO(_ => Some(int.Min(cut.Index, cut.Row.Colors.Count - 2)))
                    select unit).As()
                select unit)) { Enabled = new RowRule(_ => removable.Map(static cut => cut.IsSome)) }
@@ -143,7 +145,7 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
 
     private static IO<Func<Option<Color4f>, IO<Unit>>> Swatched(IO<SwatchesRow> latest, Atom<Option<int>> picked, StackLayout strip, int index)
         => from picker in use(static () => new ColorPicker { AllowAlpha = true })
-           from show in Values.Bound(picker, Values.Colored(picker), static _ => true, Some(Values.Closed(picker)), None, edit => Recolored(latest, index, edit))
+           from show in Values.Bound(picker, Values.Colored(picker), Values.Dragged, Some(Values.Closed(picker)), edit => Recolored(latest, index, edit))
            from focused in Subscriptions.On<EventArgs>(h => picker.GotFocus += h, h => picker.GotFocus -= h).Attach(_ => picked.SwapIO(_ => Some(index)).Map(unit))
            let item = new StackLayoutItem { Control = picker }
            from placed in IO.lift(() => strip.Items.Add(item)) >> Products.Released(() => strip.Items.Remove(item))
@@ -162,7 +164,7 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
            from sized in IO.lift(() => { (strip.Height, strip.CanFocus) = ((int)MathF.Ceiling(SystemFonts.Label().LineHeight * 2f), true); })
            let stop = Stopped(latest, strip)
            from swatch in use(static () => new ColorPicker { AllowAlpha = true })
-           from colored in Values.Bound(swatch, Values.Colored(swatch), static _ => true, Some(Values.Closed(swatch)), None, stop)
+           from colored in Values.Bound(swatch, Values.Colored(swatch), Values.Dragged, Some(Values.Closed(swatch)), stop)
            from position in NumberFields.Scalar(new NumberRange(0d, 1d) { Step = Some(0.01d), Decimals = Some(2) }, edit => Positioned(latest, strip, edit))
            let shown =
                from row in latest

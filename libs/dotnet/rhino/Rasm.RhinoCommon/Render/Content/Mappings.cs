@@ -62,12 +62,13 @@ public sealed record ChannelMapping(int Channel, TextureMapping Mapping) {
     // --- [COORDINATES]
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
-        => from inverse in Products.Accepted(() => (Local.IfNone(Transform.Identity).TryGetInverse(out Transform points), points))
-           let normals = Local.IfNone(Transform.Identity).Transpose()
-           from result in IO.lift(Products.Each(samples, (sample, index) => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, inverse, normals) switch {
-               var side => Fault.Unless(side is not 0, RhinoReason.Declined, sample.Point, index).Map(_ => (Texture: texture, Side: side)),
-           }))
-           select result;
+        => from local in Local.Traverse(static local => Products.Accepted(() => (local.TryGetInverse(out Transform points), (Points: points, Normals: local.Transpose())))).As()
+           let evaluate = local.Match<Func<Point3d, Vector3d, (Point3d Texture, int Side)>>(
+               Some: held => (point, normal) => Mapping.Evaluate(point, normal, out Point3d texture, held.Points, held.Normals) switch { var side => (texture, side) },
+               None: () => (point, normal) => Mapping.Evaluate(point, normal, out Point3d texture) switch { var side => (texture, side) })
+           from evaluated in IO.lift(() => Products.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
+               evaluate(sample.Point, sample.Normal) is { Side: not 0 } hit ? hit : Fault.Of(RhinoReason.Declined, sample.Point, index)))
+           select evaluated;
 
     public IO<Option<Either<Seq<Point2d>, Seq<Point3d>>>> Coordinates(Mesh mesh) => IO.lift(() => Copied(mesh.GetCachedTextureCoordinates(Mapping.Id)));
 

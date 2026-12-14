@@ -5,7 +5,6 @@ use clippy_utils::paths::PathNS;
 use clippy_utils::{fn_def_id, sym};
 use itertools::{Either, Itertools as _};
 use rustc_ast::LitKind;
-use rustc_attr_ir::RustcVersion;
 use rustc_crate_store::ExternCrate;
 use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxHashSet};
 use rustc_errors::Applicability;
@@ -16,7 +15,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{AdtDef, Ty, TyCtxt};
 use rustc_span::{Span, Symbol};
 
-use crate::{Gate, emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
+use crate::{Gate, Shared, emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,7 +43,7 @@ pub(crate) struct Pass {
 lint!(Pass; RESTATED_CONSTANT: "literals that repeat a constant or a length the initializer determines");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         let visible = |module| path(tcx, PathNS::Type, module).filter(|module| tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct));
         Self {
             environment: paths(tcx, PathNS::Value, &["std::env::var", "std::env::var_os", "std::env::set_var", "std::env::remove_var"]),
@@ -54,7 +53,7 @@ impl Pass {
             instruments: paths(tcx, PathNS::Type, &["opentelemetry::metrics::InstrumentBuilder", "opentelemetry::metrics::AsyncInstrumentBuilder", "opentelemetry::metrics::HistogramBuilder"]),
             attribute_names: visible("opentelemetry_semantic_conventions::attribute"),
             metric_names: visible("opentelemetry_semantic_conventions::metric"),
-            inferred_length: Gate::language(tcx, msrv, sym::generic_arg_infer),
+            inferred_length: Gate::language(tcx, shared.msrv, sym::generic_arg_infer),
             variables: OnceCell::new(),
             values: FxHashMap::default(),
         }

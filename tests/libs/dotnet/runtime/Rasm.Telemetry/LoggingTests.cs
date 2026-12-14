@@ -4,8 +4,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using NLog.Targets;
 using Rasm.Testing;
 using Xunit;
@@ -13,34 +11,6 @@ using Xunit;
 [assembly: AssemblyFixture(typeof(Fixtures))]
 
 namespace Rasm.Telemetry.Tests;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed class ReloadableSettings(LogSettings initial) : IOptionsMonitor<LogSettings> {
-    private readonly Atom<ImmutableList<Subscription>> _listeners = Atom(ImmutableList<Subscription>.Empty);
-
-    public LogSettings CurrentValue { get; private set; } = initial;
-
-    public LogSettings Get(string? name) => CurrentValue;
-
-    public IDisposable OnChange(Action<LogSettings, string?> listener) {
-        Subscription subscription = new(_listeners, listener);
-        _listeners.Swap(listeners => listeners.Add(subscription));
-        return subscription;
-    }
-
-    public Action PendingUpdate(LogSettings next) {
-        CurrentValue = next;
-        ImmutableList<Subscription> snapshot = _listeners.Value;
-        return () => snapshot.ForEach(subscription => subscription.Listener(next, Options.DefaultName));
-    }
-
-    private sealed class Subscription(Atom<ImmutableList<Subscription>> listeners, Action<LogSettings, string?> listener) : IDisposable {
-        public Action<LogSettings, string?> Listener { get; } = listener;
-
-        public void Dispose() => listeners.Swap(active => active.Remove(this));
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -222,36 +192,6 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
 
         string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Service}.log"), TestContext.Current.CancellationToken);
         Assert.Equal([12, 23, 47], lines.Select(static line => JsonElement.Parse(line).GetProperty("attributes").GetProperty("Extra").GetInt32()));
-    }
-
-    // --- [RELOADER]
-
-    [Fact]
-    public void LogFilterReloaderNotifiesOnReloadAndIgnoresPendingReloadAfterDisposal() {
-        LogSettings initial = LogSettings.Read(FoldersTests.Configuration([]), "svc", ["Svc"]);
-        ReloadableSettings monitor = new(initial);
-        using LogFilterReloader reloader = new(monitor);
-
-        IChangeToken first = reloader.GetChangeToken();
-        int notified = 0;
-        using IDisposable callback = first.RegisterChangeCallback(_ => Interlocked.Increment(ref notified), state: null);
-        Assert.False(first.HasChanged);
-
-        monitor.PendingUpdate(initial)();
-        Assert.True(first.HasChanged);
-        Assert.Equal(1, Volatile.Read(ref notified));
-
-        IChangeToken second = reloader.GetChangeToken();
-        Assert.False(second.HasChanged);
-
-        int lateNotified = 0;
-        using IDisposable lateCallback = first.RegisterChangeCallback(_ => Interlocked.Increment(ref lateNotified), state: null);
-        Assert.Equal(1, Volatile.Read(ref lateNotified));
-
-        Action pending = monitor.PendingUpdate(initial);
-        reloader.Dispose();
-        pending();
-        Assert.False(second.HasChanged);
     }
 
     // --- [HELPERS]

@@ -12,7 +12,7 @@ use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::FileName;
 
 use crate::macros::{assertions, cargo_test_target};
-use crate::{emit, expanded_externally, in_test};
+use crate::{Shared, emit, expanded_externally, in_test};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ pub(crate) struct Pass {
 lint!(Pass; ASSERTIONS_OUTSIDE_TESTS: "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self { Self { assertions: assertions(tcx), test_target: cargo_test_target(tcx).then_some(true) } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self { Self { assertions: assertions(tcx), test_target: cargo_test_target(tcx).then_some(true) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

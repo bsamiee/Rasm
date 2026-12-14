@@ -5,6 +5,8 @@
 #include "simulation/particle_flow.h"
 #include "viewport/viewport.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool ribbon_planar [[function_constant(0)]];
@@ -50,7 +52,7 @@ static inline auto particle_coordinate(const float2 p, const float2 extent) -> f
 static inline auto particle_image_sample(const metal::texture2d<float> image, const float2 uv, const float2 spacing) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const auto tap = [&](const float2 corner) { return image.sample(linear, uv + spacing * corner); };
-    return 0.25F * (tap(float2(-1.0F, -1.0F)) + tap(float2(1.0F, -1.0F)) + tap(float2(-1.0F, 1.0F)) + tap(float2(1.0F, 1.0F)));
+    return 0.25F * (tap(float2(-1.0F)) + tap(float2(1.0F, -1.0F)) + tap(float2(-1.0F, 1.0F)) + tap(float2(1.0F)));
 }
 
 static inline auto image_particle_uv(const uint slot, const uint2 lattice) -> float2 { return (float2(slot % lattice.x, slot / lattice.x) + 0.5F) / float2(lattice); }
@@ -257,9 +259,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float3 old_tangent = head.y > 1U && before.point.w > 0.0F ? safe_normalize(before.point.xyz - prior()) : float3(0.0F);
         return {float4(next, float(metal::any(tangent != 0.0F))), float4(ribbon_side(before.side.xyz, old_tangent, tangent), 0.0F)};
     };
-    if (empty) {
-        history[start + last] = before;
-    }
+    history[start + last] = before;
     history[start + (last + 1U) % length] = inside ? continued() : ribbon_birth(uint3(index, settings.y, head.z + 1U), bounds);
 }
 

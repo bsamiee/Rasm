@@ -8,6 +8,19 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class WindowLayout {
+    public static readonly WindowLayout Restored = new("WindowLayout");
+    public static readonly WindowLayout Saved = new("SaveWindowLayout");
+
+    private string Command { get; }
+
+    public IO<Unit> Run(RhinoDoc doc, string name)
+        => new Macro(Command, [new ScriptStep.Literal(new ScriptValue.Quoted(name)), ScriptStep.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Run(doc);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostPanels {
@@ -32,8 +45,6 @@ public static class HostPanels {
                 .Bind(shown => Docked(panel, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show, dockBar)),
         };
 
-    public static IO<Unit> Layout(RhinoDoc doc, string name, bool save)
-        => new Macro(save ? "SaveWindowLayout" : "WindowLayout", [new ScriptStep.Literal(new ScriptValue.Quoted(name)), ScriptStep.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Run(doc);
 
     // --- [ICONS]
 

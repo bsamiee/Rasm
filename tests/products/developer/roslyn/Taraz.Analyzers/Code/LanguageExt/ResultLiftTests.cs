@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, LanguageExtCodeFix> {
+public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftRule, LanguageExtCodeFix> {
 
     // --- [TRZ1001]
 

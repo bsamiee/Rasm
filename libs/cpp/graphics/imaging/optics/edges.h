@@ -33,7 +33,7 @@ static inline auto edge_folded(const Pixel held, const Pixel response, const boo
 }
 
 static inline auto edge_resolved(const float3 folded, const Edge_response_parameters parameters) -> float4 {
-    return float4((parameters.strongest != 0 ? folded : metal::sqrt(folded)) * parameters.gain, 1.0F);
+    return float4((parameters.strongest != 0U ? folded : metal::fast::sqrt(folded)) * parameters.gain, 1.0F);
 }
 
 #endif

@@ -15,9 +15,9 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     // --- [STATE]
 
-    private readonly Ref<LiveState<TState>> _state;
+    private readonly Atom<LiveState<TState>> _state;
 
-    internal LiveModel(TState initial) => _state = Ref(new LiveState<TState>(initial, initial, Shown: 0, Stale: false, Revision: 0, Mark: 0));
+    internal LiveModel(TState initial) => _state = Atom(new LiveState<TState>(initial, initial, Shown: 0, Stale: false, Revision: 0, Mark: 0));
 
     public TState Value => _state.Value.After;
 
@@ -27,17 +27,17 @@ public sealed class LiveModel<TState> where TState : notnull {
     // --- [VISIBILITY]
 
     internal IO<Unit> Show(IO<TState> read)
-        => from shown in atomicIO(() => _state.Swap(static held => held with { Shown = held.Shown + 1 }))
-           from hidden in Products.Released(() => atomic(() => _state.Swap(static held => held with { Shown = held.Shown - 1 })))
-           from fresh in when(shown.Stale, Publish(read, shown.Mark)).As()
-           select unit;
+        => (from shown in _state.SwapIO(static held => held with { Shown = held.Shown + 1 })
+            from hidden in Products.Released(_state.SwapIO(static held => held with { Shown = held.Shown - 1 }).Map(unit))
+            select shown).Uninterruptible()
+            .Bind(shown => when(shown.Stale, Publish(read, shown.Mark)).As());
 
     internal IO<Unit> Refresh(IO<TState> read)
-        => atomicIO(() => _state.Swap(static held => held with { Stale = true, Mark = held.Mark + 1 }))
+        => _state.SwapIO(static held => held with { Stale = true, Mark = held.Mark + 1 })
             .Bind(held => when(held.Shown > 0, Publish(read, held.Mark)).As());
 
     private IO<Unit> Publish(IO<TState> read, long mark)
-        => read.Bind(next => _state.Exchange(held => held switch {
+        => read.Bind(next => _state.SwapIO(held => held switch {
             { Stale: true } when held.Mark == mark && EqualityComparer<TState>.Default.Equals(held.After, next) => held with { Stale = false },
             { Stale: true } when held.Mark == mark => held with { Before = held.After, After = next, Stale = false, Revision = held.Revision + 1 },
             _ => held,
@@ -46,10 +46,13 @@ public sealed class LiveModel<TState> where TState : notnull {
 
 public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<RhinoDoc, IO<TState>> read) where TState : notnull {
     private readonly HostEvent<Option<uint>> _marked = Subscriptions.Merged(marks);
-    private readonly Ref<bool> _attached = Ref(value: false);
+    private bool _attached;
 
     public IO<LiveModel<TState>> Watch(RhinoDoc doc)
-        => from attached in _attached.Exchange(static _ => true).Bind(prior => unless(prior, _marked.Coalesced(static serial => serial, static _ => unit).Attach(Refresh).Scoped()).As())
+        => from watching in IO.lift(() => Interlocked.Exchange(ref _attached, value: true))
+           from attached in unless(watching,
+               (Products.Released(() => Interlocked.Exchange(ref _attached, value: false))
+                   >> _marked.Coalesced(static serial => serial, static _ => unit).Attach(Refresh)).BracketFail().Scoped()).As()
            from found in Held(doc)
            from live in found.Match(Some: IO.pure, None: () => Registered(doc))
            from shown in live.Show(read(doc))
@@ -64,10 +67,10 @@ public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<R
         => read(doc).Bind(initial => IO.lift(() => doc.RuntimeData.GetValue(this, _ => new LiveModel<TState>(initial))));
 
     private IO<Unit> Refresh(HashMap<Option<uint>, Unit> marked)
-        => from docs in IO.lift(() => toSeq(marked.Keys).Exists(static serial => serial.IsNone)
+        => from docs in IO.lift(() => marked.ContainsKey(Option<uint>.None)
             ? Conversions.Rows(RhinoDoc.OpenDocuments())
             : toSeq(marked.Keys).Somes().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Strict())
-           from refreshed in Products.Each(docs.Map(doc => Held(doc).Bind(found => found.Match(Some: live => live.Refresh(read(doc)), None: static () => IO.pure(unit)))))
+           from refreshed in Products.Each(docs.Map(doc => Held(doc).Bind(found => found.Traverse(live => live.Refresh(read(doc))).As())))
            select unit;
 }
 

@@ -34,6 +34,17 @@ constant uchar jpeg_quantization[2][jpeg_side][jpeg_side] = {
     },
 };
 
+constant float jpeg_basis[jpeg_side][jpeg_side] = {
+    {0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F, 0.353553385F},
+    {0.490392625F, 0.415734798F, 0.277785122F, 0.0975451618F, -0.0975451618F, -0.277785122F, -0.415734798F, -0.490392625F},
+    {0.461939752F, 0.191341713F, -0.191341713F, -0.461939752F, -0.461939752F, -0.191341713F, 0.191341713F, 0.461939752F},
+    {0.415734798F, -0.0975451618F, -0.490392625F, -0.277785122F, 0.277785122F, 0.490392625F, 0.0975451618F, -0.415734798F},
+    {0.353553385F, -0.353553385F, -0.353553385F, 0.353553385F, 0.353553385F, -0.353553385F, -0.353553385F, 0.353553385F},
+    {0.277785122F, -0.490392625F, 0.0975451618F, 0.415734798F, -0.415734798F, -0.0975451618F, 0.490392625F, -0.277785122F},
+    {0.191341713F, -0.461939752F, 0.461939752F, -0.191341713F, -0.191341713F, 0.461939752F, -0.461939752F, 0.191341713F},
+    {0.0975451618F, -0.277785122F, 0.415734798F, -0.490392625F, 0.490392625F, -0.415734798F, 0.277785122F, -0.0975451618F},
+};
+
 constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {
     uint4(0U, 0U, 1U, 1U),
     uint4(0U, 0U, 3U, 1U),
@@ -119,11 +130,11 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
     return block * jpeg_block_samples + at.y % jpeg_side * jpeg_side + at.x % jpeg_side;
 }
 
-template <uint Axis, uint Row>
-inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples], const threadgroup float (&basis)[jpeg_block_samples], const uint item) -> float {
+template <uint Axis, bool Forward>
+inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples], const uint item) -> float {
     const uint coord = item / Axis % jpeg_side;
     const uint first = item - coord * Axis;
-    return [&](const auto... tap) { return (... + (basis[coord * Row + tap * (jpeg_side / Row)] * source[first + tap * Axis])); }(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U);
+    return [&](const auto... tap) { return (... + ((Forward ? jpeg_basis[coord][tap] : jpeg_basis[tap][coord]) * source[first + tap * Axis])); }(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -135,7 +146,6 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     const uint2 within [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
-    threadgroup float basis[jpeg_block_samples];
     threadgroup float4 pixels[jpeg_samples];
     threadgroup float planes[jpeg_coded_samples];
     threadgroup float spectra[jpeg_coded_samples];
@@ -149,7 +159,7 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     const uint2 order = jpeg_order + layout.xy;
     const uint luma_blocks = 1U << (layout.x + layout.y);
     const uint items = (luma_blocks + layout.z - 1U) * jpeg_block_samples;
-    const int scale = metal::select(200 - 2 * parameters.quality, 5000 / parameters.quality, parameters.quality < 50);
+    const int scale = metal::select(200 - 2 * parameters.quality, 5000 / metal::max(parameters.quality, 1), parameters.quality < 50);
     const float2 narrow = float2(uint2(input.get_width(), input.get_height())) / float2(coded);
     const float2 widen = float2(coded) / float2(frame);
     const float2 reach = metal::max(widen, 1.0F);
@@ -164,13 +174,7 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     const auto component_at = [&](const uint item) { return metal::max(item / jpeg_block_samples + 1U, luma_blocks) - luma_blocks; };
     const auto pixel_at = [&](const uint at) { return uint2(metal::extract_bits(at, 0U, order.x), at >> order.x); };
     const auto pass = [&](const uint count, const auto& effect) {
-        const auto run = [&](const auto& self, const uint item) -> void {
-            if (item < count) {
-                effect(item);
-                [[clang::musttail]] return self(self, item + lanes);
-            }
-        };
-        run(run, lane);
+        each(lane, count, lanes, effect);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     };
     const auto generation = [&](const uint2 inside, const uint index) {
@@ -186,15 +190,15 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             });
             planes[item] = metal::ldexp(sum, -int(shift.x + shift.y)) - 128.0F;
         });
-        pass(items, [&](const uint item) { spectra[item] = jpeg_transform<1U, jpeg_side>(planes, basis, item); });
+        pass(items, [&](const uint item) { spectra[item] = jpeg_transform<1U, true>(planes, item); });
         pass(items, [&](const uint item) {
             const uint table = layout.w & uint(layout.z == 3U && component_at(item) > 0U);
             const int coefficient = jpeg_quantization[table][item / jpeg_side % jpeg_side][item % jpeg_side];
             const float step = float(metal::clamp((coefficient * scale + 50) / 100, 1, 255));
-            planes[item] = metal::rint(jpeg_transform<jpeg_side, jpeg_side>(spectra, basis, item) / step) * step;
+            planes[item] = metal::rint(jpeg_transform<jpeg_side, true>(spectra, item) / step) * step;
         });
-        pass(items, [&](const uint item) { spectra[item] = jpeg_transform<jpeg_side, 1U>(planes, basis, item); });
-        pass(items, [&](const uint item) { planes[item] = metal::clamp(jpeg_transform<1U, 1U>(spectra, basis, item) + 128.0F, 0.0F, 255.0F); });
+        pass(items, [&](const uint item) { spectra[item] = jpeg_transform<jpeg_side, false>(planes, item); });
+        pass(items, [&](const uint item) { planes[item] = metal::clamp(jpeg_transform<1U, false>(spectra, item) + 128.0F, 0.0F, 255.0F); });
         pass(inside.y << order.x, [&](const uint at) {
             const uint2 pixel = pixel_at(at);
             const auto held = [&](const uint component) { return planes[jpeg_held(layout, metal::min(component, layout.z - 1U), pixel)]; };
@@ -204,10 +208,6 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             spectra[at] = next.w;
         });
     };
-    pass(metal::select(0U, jpeg_block_samples, generations > 0U), [&](const uint at) {
-        const float angle = float(2U * (at % jpeg_side) + 1U) * float(at / jpeg_side) / float(2U * jpeg_side);
-        basis[at] = metal::select(1.0F, M_SQRT1_2_F, at < jpeg_side) * 0.5F * metal::cospi(angle);
-    });
     const float4 sum = window_fold(float4(0.0F), metal::select(blocks, int4(0, 0, -1, -1), bool4(unchanged)), [&](const float4 gathered, const int2 block) {
         const uint2 corner = uint2(block) << order;
         const uint2 inside = metal::min(uint2(1U) << order, coded - corner);
@@ -218,13 +218,7 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             pixels[at] = float4(first.xyz, texel.a);
             spectra[at] = first.w;
         });
-        const auto iterate = [&](const auto& self, const uint index) -> void {
-            if (index < generations) {
-                generation(inside, index);
-                [[clang::musttail]] return self(self, index + 1U);
-            }
-        };
-        iterate(iterate, 0U);
+        each(0U, generations, 1U, [&](const uint index) { generation(inside, index); });
         const int2 first_tap = metal::select(metal::max(taps.xy, int2(corner)), taps.xy, corner == 0U);
         const int2 last_tap = metal::select(metal::min(taps.zw, int2(end) - 1), taps.zw, end == coded);
         const float4 next = window_fold(gathered, int4(first_tap, last_tap), [&](const float4 total, const int2 tap) {

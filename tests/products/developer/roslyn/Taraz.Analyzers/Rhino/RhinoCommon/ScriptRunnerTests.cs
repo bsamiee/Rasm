@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerAnalyzer> {
+public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerRule> {
     [Fact]
     public Task ReportsRunScriptWithoutScriptRunnerStyleIncludingBitwiseWithoutRunnerOverriddenBaseStyleAndUnsubscribedHandlers() => VerifyAnalyzerAsync(
         """

@@ -28,7 +28,7 @@ public sealed record PlotWeight {
 
     public static PlotWeight NoPlot { get; } = new(-1d);
 
-    public Option<UnitsNet.Length> Width => Conversions.Present(_millimeters > 0d, UnitsNet.Length.FromMillimeters(Quantities.Exact(_millimeters)));
+    public Option<UnitsNet.Length> Width => Some(_millimeters).Filter(static width => width > 0d).Map(static width => UnitsNet.Length.FromMillimeters(Quantities.Exact(width)));
 
     public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
 
@@ -94,16 +94,17 @@ public static class Layers {
         => LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))
             .Aggregate(Seq<string>(), static (parents, path) => path.Cons(parents));
 
-    private static Fin<Seq<RowEdit<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key)
-        => (Layer.GetLeafName(key), Layer.GetParentName(key)) switch {
-            var (leaf, parent) =>
-                from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
-                from above in Conversions.Present(parent).Traverse(path => Found(doc, path)).As()
-                from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
-                select Seq(
-                    Rows.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
-                    Rows.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, Conversions.Unset(above.Map(static held => held.Id)))),
-        };
+    private static Fin<Seq<RowEdit<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) {
+        string leaf = Layer.GetLeafName(key);
+        return from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
+               from above in Conversions.Present(Layer.GetParentName(key)).Traverse(path => Found(doc, path)).As()
+               from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
+               select Seq(
+                   Rows.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
+                   Under(Conversions.Unset(above.Map(static held => held.Id))));
+    }
+
+    private static RowEdit<Layer> Under(Guid parent) => Rows.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, parent);
 
     private static bool Holds(Layer layer, Layer candidate) => layer.Id == candidate.Id || layer.IsParentOf(candidate);
 
@@ -120,7 +121,7 @@ public static class Layers {
         => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index))).ToFin(Fault.Of(RhinoReason.Missing, path));
 
     public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc)
-        => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), toSeq(indices).Map(index => doc.Layers[index].Id).Strict()));
+        => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), indices).Map(held => toSeq(held).Map(index => doc.Layers[index].Id).Strict()));
 
     // --- [MERGE]
 
@@ -136,7 +137,7 @@ public static class Layers {
                 return doc.Objects.ModifyAttributes(found, staged, quiet: true);
             })
         from adopted in Conversions.Rows(merged.GetChildren(allChildren: false))
-            .TraverseM(child => Rows.Edit(doc, Kind, new ComponentRef<Layer>.ById(child.Id), [Rows.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, kept.Id)]))
+            .TraverseM(child => Rows.Edit(doc, Kind, new ComponentRef<Layer>.ById(child.Id), [Under(kept.Id)]))
             .As()
         from removed in Rows.Remove(doc, Kind, merged, Prune.Delete)
         select unit);

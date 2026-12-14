@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class AdvancedBufferViewTests : CSharpAnalyzerVerifier<AdvancedBufferViewAnalyzer> {
+public sealed class AdvancedBufferViewTests : CSharpAnalyzerVerifier<AdvancedBufferViewRule> {
 
     [Fact]
     public Task ReportsWritesAndWritableReturnsAfterAdvancing() => VerifyAnalyzerAsync(

@@ -99,6 +99,16 @@ typedef struct Film_parameters {
     rasm_metal_packed_float4x4 back;
 } Film_parameters;
 
+static_assert(sizeof(Tone_curve_parameters) == 4U && alignof(Tone_curve_parameters) == 4U);
+static_assert(sizeof(Tone_curve_sigmoid_parameters) == 24U && alignof(Tone_curve_sigmoid_parameters) == 4U);
+static_assert(sizeof(Tone_curve_segmented_parameters) == 32U && alignof(Tone_curve_segmented_parameters) == 4U);
+static_assert(sizeof(Tone_curve_drago_parameters) == 24U && alignof(Tone_curve_drago_parameters) == 8U);
+static_assert(sizeof(Tone_curve_reinhard_extended_parameters) == 16U && alignof(Tone_curve_reinhard_extended_parameters) == 8U);
+static_assert(sizeof(Tone_curve_hable_parameters) == 40U && alignof(Tone_curve_hable_parameters) == 8U);
+static_assert(sizeof(Eetf_parameters) == 24U && alignof(Eetf_parameters) == 4U);
+static_assert(sizeof(Photoreceptor_parameters) == 64U && alignof(Photoreceptor_parameters) == 8U);
+static_assert(sizeof(Film_parameters) == 276U && alignof(Film_parameters) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -135,28 +145,28 @@ inline auto white_level(const rasm_metal_table_texture statistic, const float va
 
 inline auto segmented(const float2 toe, const float slope, const float shoulder, const float end, const float top, const float gamma) {
     const float knee = toe.y + slope * (shoulder - toe.x);
-    const float ceiling = metal::powr(top, gamma);
-    const float bent = metal::powr(knee, gamma);
-    const float2 scale = float2(metal::powr(toe.y, gamma), bent - ceiling);
+    const float ceiling = metal::fast::powr(top, gamma);
+    const float bent = metal::fast::powr(knee, gamma);
+    const float2 scale = float2(metal::fast::powr(toe.y, gamma), bent - ceiling);
     const float2 reach = 1.0F / float2(toe.x, end - shoulder);
-    const float2 power = float2(gamma * slope * toe.x / toe.y, gamma * slope * metal::powr(knee, gamma - 1.0F) * (end - shoulder) / (ceiling - bent));
+    const float2 power = float2(gamma * slope * toe.x / toe.y, gamma * slope * metal::fast::powr(knee, gamma - 1.0F) * (end - shoulder) / (ceiling - bent));
     return [toe, scale, reach, power, slope, shoulder, end, ceiling, gamma](const float x) {
         const float4 segment = metal::select(metal::select(metal::select(float4(ceiling, 0.0F, 1.0F, 1.0F), float4(ceiling, scale.y, (end - x) * reach.y, power.y), bool4(x < end)),
                                                  float4(0.0F, 1.0F, toe.y + slope * (x - toe.x), gamma),
                                                  bool4(x < shoulder)),
             float4(0.0F, scale.x, x * reach.x, power.x),
             bool4(x < toe.x));
-        return segment.x + segment.y * metal::powr(segment.z, segment.w);
+        return segment.x + segment.y * metal::fast::powr(segment.z, segment.w);
     };
 }
 
 inline auto tone_curve_sigmoid_applied(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {
-    const float ceiling = metal::log(parameters.middle_gray / parameters.white) / parameters.skew;
+    const float ceiling = metal::fast::log(parameters.middle_gray / parameters.white) / parameters.skew;
     const float3 film =
-        parameters.exponent > 0.0F ? parameters.exponent * metal::log((parameters.offset + metal::max(color, 0.0F)) * (1.0F / (parameters.offset + parameters.middle_gray))) : float3(0.0F);
-    const float3 paper = metal::log(1.0F - metal::exp(ceiling)) - film;
+        parameters.exponent > 0.0F ? parameters.exponent * metal::fast::log((parameters.offset + metal::max(color, 0.0F)) * (1.0F / (parameters.offset + parameters.middle_gray))) : float3(0.0F);
+    const float3 paper = metal::fast::log(1.0F - metal::fast::exp(ceiling)) - film;
     const float3 mapped =
-        metal::min(parameters.white, parameters.middle_gray * metal::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::log(1.0F + metal::exp(-metal::abs(ceiling - paper))))));
+        metal::min(parameters.white, parameters.middle_gray * metal::fast::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::fast::log(1.0F + metal::fast::exp(-metal::abs(ceiling - paper))))));
     return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 
@@ -175,7 +185,7 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
     };
     const float white = white_level(parameters.statistic, parameters.white);
     const float3 light = metal::max(color, 0.0F);
-    const float3 mapped = parameters.scale * log1p(light) / (log1p(white) / M_LN10_F * metal::log(2.0F + 8.0F * metal::powr(light * (1.0F / white), -metal::log2(parameters.bias))));
+    const float3 mapped = parameters.scale * log1p(light) / (log1p(white) / M_LN10_F * metal::fast::log(2.0F + 8.0F * metal::fast::powr(light * (1.0F / white), -metal::log2(parameters.bias))));
     return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 
@@ -207,12 +217,12 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const float floor = levels.z / levels.x;
     const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
     const float power = metal::min(1.0F / floor, 4.0F);
-    const float gain = 1.0F / (1.0F + floor / peak * metal::powr(1.0F - peak, power));
+    const float gain = 1.0F / (1.0F + floor / peak * metal::fast::powr(1.0F - peak, power));
     const float3 code = metal::clamp(pq_encoded(color, parameters.signal) / ceiling, 0.0F, 1.0F);
     const float3 t = (code - start) / (1.0F - start);
     const float3 rolled = (2.0F * t * t * t - 3.0F * t * t + 1.0F) * start + (t * t * t - 2.0F * t * t + t) * (1.0F - start) + (3.0F * t * t - 2.0F * t * t * t) * peak;
     const float3 knee = metal::select(code, rolled, code > start);
-    const float3 toe = metal::powr(metal::max(1.0F - knee, 0.0F), power);
+    const float3 toe = metal::fast::powr(metal::max(1.0F - knee, 0.0F), power);
     return pq_decoded(metal::clamp(gain * (knee + floor * toe - floor) + floor, floor, peak) * ceiling, parameters.signal);
 }
 
@@ -238,14 +248,14 @@ inline auto photoreceptor_applied(const float3 color, const Photoreceptor_parame
         const float mean = parameters.log_mean.read(uint2(0U)).x;
         const float highest = parameters.log_maximum.read(uint2(0U)).x;
         const float lowest = parameters.log_minimum.read(uint2(0U)).x;
-        return highest <= lowest ? 1.0F : 0.3F + 0.7F * metal::powr((highest - mean) / (highest - lowest), 1.4F);
+        return highest <= lowest ? 1.0F : 0.3F + 0.7F * metal::fast::powr((highest - mean) / (highest - lowest), 1.4F);
     };
     const float3 weights = float3(parameters.luminance);
     const float3 mean = parameters.mean_color.read(uint2(0U)).rgb;
     const float power = parameters.has_contrast != 0U ? parameters.contrast : measured();
     const float3 global = metal::mix(float3(metal::dot(weights, mean)), mean, parameters.chromatic);
     const float3 total =
-        color + metal::powr(metal::exp(-parameters.intensity) * metal::mix(global, metal::mix(float3(metal::dot(weights, color)), color, parameters.chromatic), parameters.light), power);
+        color + metal::fast::powr(metal::fast::exp(-parameters.intensity) * metal::mix(global, metal::mix(float3(metal::dot(weights, color)), color, parameters.chromatic), parameters.light), power);
     return metal::select(color / total, float3(0.0F), total == 0.0F);
 }
 

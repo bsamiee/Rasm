@@ -2,7 +2,6 @@ use core::iter;
 
 use clippy_utils::{peel_blocks, sym};
 use itertools::Itertools as _;
-use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::FxBuildHasher;
 use rustc_hir::{TraitItem, TraitItemKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
@@ -12,7 +11,7 @@ use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ExistentialPredi
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 use rustc_type_ir::elaborate::{elaborate, supertraits};
 
-use crate::{Gate, emit, expanded_externally, exported, parameter, pointee};
+use crate::{Gate, Shared, emit, expanded_externally, exported, parameter, pointee};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -23,7 +22,7 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_UPCAST: "trait methods returning `self` as an object of a supertrait or of `Any`");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { dynamic: Gate::language(tcx, msrv, sym::trait_upcasting) } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { dynamic: Gate::language(tcx, shared.msrv, sym::trait_upcasting) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

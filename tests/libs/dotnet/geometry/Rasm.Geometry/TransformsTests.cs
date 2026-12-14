@@ -27,16 +27,16 @@ public sealed class TransformsTests {
     [Theory]
     [MemberData(nameof(NonFiniteCases))]
     public void ValidatedRejectsNonFiniteVectorsWithRange(double[] x, double[] y, double[] z, double[] translation)
-        => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), Vec(translation)), GeometryRule.Range);
+        => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), Vec(translation)), GeometryReason.Range);
 
     [Theory]
     [MemberData(nameof(SingularCases))]
     public void ValidatedRejectsSingularMapsWithSingular(double[] x, double[] y, double[] z)
-        => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d)), GeometryRule.Singular);
+        => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d)), GeometryReason.Singular);
 
     [Fact]
     public void ValidatedRejectsMapsWithUnrepresentableInverseTranslation()
-        => Expect.FailedReason(AffineMap.Validated(new(1e-300, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(1e100, 0d, 0d)), GeometryRule.Singular);
+        => Expect.FailedReason(AffineMap.Validated(new(1e-300, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(1e100, 0d, 0d)), GeometryReason.Singular);
 
     // --- [APPLICATION]
 

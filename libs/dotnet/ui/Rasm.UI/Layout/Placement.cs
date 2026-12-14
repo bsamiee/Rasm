@@ -19,19 +19,23 @@ internal abstract partial record LayoutNode {
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
     internal required Seq<Key> Path { get; init; }
+    private static readonly Lazy<float> s_nothing = new(0f);
     private readonly (Sizing Width, Sizing Height) _sized;
 
-    internal required View View { get; init { field = value; _sized = (Declared(value, PhysicalAxis.Horizontal), Declared(value, PhysicalAxis.Vertical)); } }
+    internal required View View { get; init { field = value; _sized = Declared(value); } }
     internal required Cascade Cascade { get; init; }
     internal required Cascade Inner { get; init; }
     internal required RoleStyle Style { get; init; }
     internal SKSize Intrinsic { get; init; }
-    internal SKRect Frame { get; init; }
+    internal Lazy<float> Least { get; init; } = s_nothing;
+    internal SKRect Frame { get; init { field = value; Settled = None; } }
     internal SKRect Data { get; init; }
     internal Corners Corners { get; init; } = Corners.Square;
-    internal Seq<LayoutNode> Children { get; init; }
-    internal Seq<LayoutNode> Members { get; init; }
-    internal Seq<LayoutNode> Layers { get; init; }
+    internal Seq<LayoutNode> Children { get; init { field = value; Settled = None; } }
+    internal Seq<LayoutNode> Members { get; init { field = value; Settled = None; } }
+    internal Seq<LayoutNode> Layers { get; init { field = value; Settled = None; } }
+    internal Seq<int> Ordinals { get; init; }
+    private Option<(Option<(Corners Corners, SKRect Frame)> Background, SKRect Reach, SKRect Touch, bool Layered)> Settled { get; init; }
 
     internal SKRect ContentBox {
         get {
@@ -42,10 +46,11 @@ internal abstract partial record LayoutNode {
 
     internal virtual SKRect Painted => SKRect.Inflate(Frame, Overhang, Overhang);
 
-    internal SKRect SubtreeBounds
-        => Painted.Cons(Children.Filter(child => !View.Clips(child.View)).Map(child => Place.Absolute(child.SubtreeBounds, Frame.Location))).Filter(static reach => !reach.IsEmpty) switch {
-            var reached => reached.Head.Map(first => reached.Tail.Fold(first, SKRect.Union)).IfNone(Painted),
-        };
+    internal SKRect SubtreeBounds => Settled.Map(static held => held.Reach).IfNone(Painted);
+
+    internal SKRect Touch => Settled.Map(static held => held.Touch).IfNone(Painted);
+
+    internal bool Layered => Settled.Exists(static held => held.Layered);
 
     internal SKRect LocalSubtreeBounds {
         get {
@@ -56,9 +61,7 @@ internal abstract partial record LayoutNode {
 
     internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
 
-    internal HashMap<Seq<Key>, LayoutNode> Indexed => toHashMap(Preorder.Map(static held => (held.Path, held)));
-
-    internal bool Timed => (View.Role.IsSome && Style.Timed) || View is View.Glyph { Art.Animated: true } or View.Image { Source: ImageSource.Encoded { FrameCount: > 1 } };
+    internal bool Timed => (View.Role.IsSome && Style.Timed) || View.Animated;
 
     internal Option<Matrix4x4> Transform => View.Transform.Map(turn => Turned(turn, Vector2.Zero));
 
@@ -66,11 +69,15 @@ internal abstract partial record LayoutNode {
 
     internal float Smoothing => View.Role.IsSome ? Style.Metrics[Metric.Smoothing] : 0f;
 
+    internal Option<Material.Glass> Glass => View.Role.Bind(_ => Style.Glass);
+
     internal bool HasBackground => View.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
+
+    internal bool IsHandle => Path.Last.Exists(static last => last is Key.Handle);
 
     internal Option<Text> TextNode => Optional(this as Text);
 
-    internal float Alpha(SKColorSpace target) => (Style.Dimmed && !Cascade.Enclosing.Dimmed ? Cascade.Theme.DisabledOpacity(target) : 1f) * (float)View.Opacity;
+    internal float Alpha(SKColorSpace target) => (float)View.Opacity * (ReferenceEquals(Style, Cascade.Enclosing) ? 1f : target.GammaIsLinear ? Style.Opacity.Linear : Style.Opacity.Encoded);
 
     internal Option<Seq<Key>> Lead => View.Part.Bind(part => part.Revealed(this));
 
@@ -89,9 +96,42 @@ internal abstract partial record LayoutNode {
         return Matrix4x4.CreateTranslation(-pivot) * turn * Matrix4x4.CreateTranslation(pivot);
     }
 
-    private static Sizing Declared(View node, PhysicalAxis along)
-        => SuperEnumerable.TraverseBreadthFirst(node, static current => current.Inner.AsEnumerable())
-            .Select(current => along.Map(horizontal: current.Width, vertical: current.Height)).FirstOrDefault(static sizing => sizing.IsSome).IfNone(Sizing.Fit.Content);
+    internal LayoutNode Within(Option<(Corners Corners, SKRect Frame)> background)
+        => Settled.Exists(held => held.Background == background) ? this : Cornered(background);
+
+    private LayoutNode Cornered(Option<(Corners Corners, SKRect Frame)> background) {
+        Corners corners = View.Role.IsNone ? Corners.Square
+            : (Style.Shape.SwitchPartially(
+                (Layout: this, Background: background),
+                @default: static (held, _) => held.Background.Filter(_ => !held.Layout.Style.Cascaded.Metrics.ContainsKey(Metric.Radius)).Map(outer => outer.Corners.Within(outer.Frame, held.Layout.Frame))
+                    .IfNone(() => Corners.Round(held.Layout.Style.Metrics[Metric.Radius])),
+                capsule: static (held, _) => Corners.Round(float.Min(held.Layout.Frame.Width, held.Layout.Frame.Height) / 2f))).Fitted(Frame.Size);
+        Option<(Corners Corners, SKRect Frame)> inner = (HasBackground ? Some((Corners: corners, Frame)) : background).Map(held => (held.Corners, Frame: Place.Absolute(held.Frame, SKPoint.Empty - Frame.Location)));
+        Seq<(LayoutNode Was, LayoutNode Now)> children = Children.Map(child => (Was: child, Now: child.Within(inner))).Strict();
+        Seq<LayoutNode> spilling = children.Map(static child => child.Now).Filter(child => !View.Clips(child.View)).Strict();
+        float reach = Style.Metrics[Metric.Reach] + Style.HalfStroke;
+        return this with {
+            Corners = corners,
+            Children = children.Map(static child => child.Now).Strict(),
+            Members = Members.Map((member, index) => children.At(index).Filter(child => ReferenceEquals(child.Was, member)).Map(static child => child.Now).IfNone(member)).Strict(),
+            Settled = (background,
+                spilling.Fold(Painted, (held, child) => Joined(held, Place.Absolute(child.SubtreeBounds, Frame.Location))),
+                spilling.Fold(SKRect.Inflate(Painted, reach, reach), (held, child) => Joined(held, Place.Absolute(child.View.Transform.Map(turn => ((SKMatrix44)child.Turned(turn, child.Frame.Location)).Matrix.MapRect(child.Touch)).IfNone(child.Touch), Frame.Location))),
+                !Layers.IsEmpty || children.Exists(static child => child.Now.Layered)),
+        };
+    }
+
+    private static SKRect Joined(SKRect reach, SKRect other)
+        => (reach.IsEmpty, other.IsEmpty) switch {
+            (_, true) => reach,
+            (true, false) => other,
+            (false, false) => SKRect.Union(reach, other),
+        };
+
+    private static (Sizing Width, Sizing Height) Declared(View node) {
+        (Sizing width, Sizing height) = node.Inner.Map(Declared).IfNone((Sizing.Fit.Content, Sizing.Fit.Content));
+        return (node.Width.IfNone(width), node.Height.IfNone(height));
+    }
 
     internal sealed record Box : LayoutNode;
 
@@ -123,8 +163,8 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
     internal static SKRect Absolute(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location + origin, frame.Size);
 
     internal static SKPoint Scrolled(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets)
-        => (from scroller in Layouts.Scroller(parent, None, offsets)
-            where !Layouts.IsHandle(child)
+        => (from scroller in Scroller.Of(parent, None, offsets)
+            where !child.IsHandle
             select (SKPoint)scroller.Axis.With(Vector2.Zero, -scroller.Value)).IfNone(SKPoint.Empty);
 
     internal Option<SKPoint> Local(SKPoint at) => _inverse.Map(held => held.MapPoint(at));
@@ -140,7 +180,7 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
                 .Map(next => axis.Of(origin + next.Frame.Location)).IfNone(() => axis.Of(origin) + axis.End(parent.ContentBox));
             return (SKPoint)axis.With(Vector2.Zero, float.Clamp(axis.Of(Clip.Location), start, float.Max(start, limit - axis.Of(child.Frame.Size))) - start);
         }).IfNone(SKPoint.Empty);
-        return new Place(origin + stuck, parent.View.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plotted(parent)) { Transform = Transform }.Turned(child);
+        return (this with { Origin = origin + stuck, Clip = parent.View.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plot = Plotted(parent) }).Turned(child);
     }
 
     private Place Turned(LayoutNode layout)

@@ -32,7 +32,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
     private static Seq<Graduation> Spanned(IEnumerable<(QuantityValue Count, int Divisions)> rows, Func<QuantityValue, double> value, ValueFormat format, double span)
         => toSeq(rows.Select(row => new Graduation(value(row.Count), row.Divisions, format)).TakeWhile(static row => double.IsFinite(row.Step)).TakeUntil(row => row.Step >= span)).Strict();
 
-    private static (double Radix, string Separator, int Padding) Piece(double radix, string separator) => (radix, separator, (int)Math.Ceiling(Math.Log10(radix)));
+    private static (double Radix, string Separator, int Padding) Piece(double radix, string separator) => (radix, separator, int.Max(0, (int)Math.Ceiling(Math.Log10(radix))));
 
     // --- [NUMBERS]
 
@@ -46,24 +46,22 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
 
     private static readonly ValueFormat s_lengths = new ValueFormat.Length();
 
-    private static readonly Seq<(QuantityValue Count, int Divisions)> s_inches = [(1, 2), (3, 3), (6, 2)];
+    private static readonly QuantityValue s_foot = UnitsNet.Length.FromFeet(1).Inches;
+
+    private static readonly Seq<(QuantityValue Count, int Divisions)> s_inches = [(1, 2), (3, 3), (6, 2), (s_foot, 12)];
 
     public static Seq<Graduation> Linear(UnitsAndTolerances units, double span)
         => units.Display switch {
             DistanceDisplayMode.Decimal => Number(units.Precision, span, s_lengths),
-            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches =>
-                (Least: units.Resolution.Length.Inches, Foot: UnitsNet.Length.FromFeet(1).Inches) switch {
-                    var (least, foot) => Spanned(
-                        Enumerable.Range(1, units.Precision).Reverse()
-                            .Select(halving => (Count: Resolution.Of(DistanceDisplayMode.Fractional, halving, units.LengthUnit).Length.Inches, Divisions: 2))
-                            .Concat(s_inches)
-                            .Append((foot, 12))
-                            .Select(row => Divided(row, least))
-                            .Concat(Decades(1).Skip(1).Select(row => (Count: row.Count * foot, row.Divisions))),
-                        count => Quantities.As(UnitsNet.Length.FromInches(count), units.LengthUnit),
-                        s_lengths,
-                        span),
-                },
+            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => Spanned(
+                Enumerable.Range(1, units.Precision).Reverse()
+                    .Select(halving => (Count: Resolution.Of(DistanceDisplayMode.Fractional, halving, units.LengthUnit).Length.Inches, Divisions: 2))
+                    .Concat(s_inches)
+                    .Select(row => Divided(row, units.Resolution.Length.Inches))
+                    .Concat(Decades(1).Skip(1).Select(static row => (Count: row.Count * s_foot, row.Divisions))),
+                count => Quantities.As(UnitsNet.Length.FromInches(count), units.LengthUnit),
+                s_lengths,
+                span),
         };
 
     // --- [ANGLES]
@@ -79,20 +77,28 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
 
     private static readonly Seq<string> s_points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
-    public static Seq<Graduation> Angular(AngleDisplayFormat display)
-        => display switch {
-            AngleDisplayFormat.DecimalDegrees => (Rows: Decades(s_second.Degrees).TakeWhile(static row => row.Count < 1) + s_degrees, Unit: AngleUnit.Degree),
-            AngleDisplayFormat.DegMinSec => (Rows: s_sexagesimal + s_degrees, Unit: AngleUnit.Degree),
-            AngleDisplayFormat.Radians => (Rows: Decades(s_second.Radians), Unit: AngleUnit.Radian),
-            AngleDisplayFormat.Grads => (Rows: Decades(s_second.Gradians), Unit: AngleUnit.Gradian),
-        } switch {
-            var (rows, angleUnit) => Spanned(rows, count => Angle.From(count, angleUnit).Radians.ToDouble(), new ValueFormat.Angle(display), Angle.FromRevolutions(1).Radians.ToDouble()),
-        };
+    private static readonly double s_turn = Angle.FromRevolutions(1).Radians.ToDouble();
 
-    public static Seq<Graduation> Compass(AngleDisplayFormat display)
-        => Angle.FromRevolutions(QuantityValue.FromTerms(1, s_points.Count)).Radians.ToDouble() switch {
-            var point => Angular(display).Filter(row => row.Step < point).Add(new Graduation(point, 3, new ValueFormat.Item(s_points))),
-        };
+    private static readonly double s_point = s_turn / s_points.Count;
+
+    private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_angular =
+        Enum.GetValues<AngleDisplayFormat>().ToFrozenDictionary(static display => display, static display => display switch {
+            AngleDisplayFormat.DecimalDegrees => Turned(Decades(s_second.Degrees).TakeWhile(static row => row.Count < 1) + s_degrees, AngleUnit.Degree, display),
+            AngleDisplayFormat.DegMinSec => Turned(s_sexagesimal + s_degrees, AngleUnit.Degree, display),
+            AngleDisplayFormat.Radians => Turned(Decades(s_second.Radians), AngleUnit.Radian, display),
+            AngleDisplayFormat.Grads => Turned(Decades(s_second.Gradians), AngleUnit.Gradian, display),
+        });
+
+    private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_compass = s_angular.ToFrozenDictionary(
+        static row => row.Key,
+        static row => row.Value.Filter(static graduation => graduation.Step < s_point).Add(new Graduation(s_point, 3, new ValueFormat.Item(s_points))));
+
+    private static Seq<Graduation> Turned(Seq<(QuantityValue Count, int Divisions)> rows, AngleUnit unit, AngleDisplayFormat display)
+        => Spanned(rows, count => Angle.From(count, unit).Radians.ToDouble(), new ValueFormat.Angle(display), s_turn);
+
+    public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
+
+    public static Seq<Graduation> Compass(AngleDisplayFormat display) => s_compass[display];
 
     // --- [TIME]
 
@@ -102,8 +108,8 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
         (NodaTime.Duration.FromHours(1), 4),
     ];
 
-    public static Seq<Graduation> Time()
-        => new ValueFormat.Split(Piece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), Piece(NodaTime.Duration.FromHours(1).TotalMinutes, ":")) switch {
-            var clock => s_clock.Map(row => new Graduation(row.Step.TotalSeconds, row.Divisions, clock)),
-        };
+    private static readonly ValueFormat s_elapsed =
+        new ValueFormat.Split(Piece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), Piece(NodaTime.Duration.FromHours(1).TotalMinutes, ":"));
+
+    public static Seq<Graduation> Time { get; } = s_clock.Map(static row => new Graduation(row.Step.TotalSeconds, row.Divisions, s_elapsed)).Strict();
 }

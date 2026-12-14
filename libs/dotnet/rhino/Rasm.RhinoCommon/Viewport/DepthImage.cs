@@ -22,7 +22,7 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
     public static IO<DepthImage> Render(DepthScene scene, Size extent, int? workers = null)
         => (from valid in IO.lift(() => Fault.Unless(extent is { Width: > 0, Height: > 0 }
              && (long)extent.Width * extent.Height <= System.Array.MaxLength && workers is null or > 0, RhinoReason.OutOfRange, (extent, workers)))
-            from snapshot in Products.Acquired(IO.lift(() => Capture(scene)).OnUiThread(), static held => IO.lift(() => Release(held)))
+            from snapshot in Products.Acquired(IO.lift(() => Capture(scene, extent)).OnUiThread(), static held => IO.lift(() => Release(held)))
             from rendered in Rasterize(snapshot, extent, int.Min(workers ?? System.Environment.ProcessorCount, extent.Height))
             select rendered).Bracket();
 
@@ -42,7 +42,7 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
         });
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Fin<nint> Capture(DepthScene scene) {
+    private static unsafe Fin<nint> Capture(DepthScene scene, Size extent) {
         DepthObject[] owners = [.. scene.Objects];
         rasm_rhino_depth_object[] objects = [.. owners.Select(static entry => new rasm_rhino_depth_object {
             geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
@@ -52,8 +52,8 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
         rasm_rhino_depth_scene* snapshot = null;
         fixed (rasm_rhino_depth_object* geometry = objects)
         fixed (Plane* planes = clipping) {
-            rasm_rhino_status status = NativeMethods.rasm_rhino_depth_scene_create((void*)Interop.NativeNonConstPointer(scene.Projection), geometry, (nuint)objects.Length,
-                planes, (nuint)clipping.Length, &snapshot);
+            rasm_rhino_status status = NativeMethods.rasm_rhino_depth_scene_create((void*)Interop.NativeNonConstPointer(scene.Projection), (uint)extent.Width, (uint)extent.Height,
+                geometry, (nuint)objects.Length, planes, (nuint)clipping.Length, &snapshot);
             GC.KeepAlive(scene.Projection);
             GC.KeepAlive(owners);
             return status.ToFin(typeof(DepthScene), (nint)snapshot);
@@ -69,7 +69,6 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
         int count = extent.Width * rows;
         fixed (double* depth = depths.AsSpan(start, count))
         fixed (uint* hits = ids.AsSpan(start, count))
-            return NativeMethods.rasm_rhino_depth_image_render((rasm_rhino_depth_scene*)scene, (uint)extent.Width, (uint)extent.Height,
-                (uint)top, (uint)rows, depth, hits, (nuint)count).ToFin((extent, top, rows), unit);
+            return NativeMethods.rasm_rhino_depth_image_render((rasm_rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)count).ToFin((extent, top, rows), unit);
     }
 }

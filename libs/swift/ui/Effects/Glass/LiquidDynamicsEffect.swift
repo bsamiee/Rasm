@@ -62,7 +62,7 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
                 let effThickness = Float(min(max(thickness, 4), 48)) * scale
                 let uniforms = EffectUniforms.make(
                     primary: context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)), secondary: context.resolveColor(specularColor, fallback: \.primaryInk),
-                    params0: SIMD4(effThickness, Float(min(max(squash, -0.35), 0.35)), Float(min(max(absorptionDensity, 0.01), 0.25)), Float(8 + 2 * budget.maxBlurTaps)), time: Float(context.time))
+                    params0: SIMD4(effThickness, Float(min(max(squash, -0.35), 0.35)), Float(min(max(absorptionDensity, 0.01), 0.25)), 0), time: Float(context.time))
                 let pad = CGFloat(effThickness * 0.7)
                 return .layer(EffectShaderID.volumetricJellySDF.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
             }()

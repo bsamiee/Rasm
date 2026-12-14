@@ -3,5 +3,6 @@
     "printWidth": 320,
     "singleQuote": true,
     "sortImports": { "newlinesBetween": false },
-    "ignorePatterns": ["plugins/*/*/skills/*/assets/**", "**/packages*.lock.json", "vcpkg.json", "**/*.md", "**/*.toml", "**/*.xcassets", "**/*.icon"]
+    "associations": [{ "files": ["**/.clang-format", "**/_clang-format", "**/.clang-tidy", "**/.clangd"], "language": "yaml" }],
+    "ignorePatterns": ["plugins/*/*/skills/*/assets/**", "**/packages*.lock.json", "vcpkg.json", "**/*.md", "**/*.toml", "**/*.xcassets/**", "**/*.icon/**"]
 }

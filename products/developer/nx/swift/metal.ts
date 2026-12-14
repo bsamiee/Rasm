@@ -25,10 +25,12 @@ type CompilerEnvironment = Record.ReadonlyRecord<(typeof ENVIRONMENT)[number], s
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'] as const;
+const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
 const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
+const SHARED_HOST_VARIABLES = ['CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT'] as const;
 const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
 const debug = debuglog('metal');
+const decodeSlots = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -69,8 +71,10 @@ const rules = (files: readonly string[], report: string) => {
     return units.length === files.length ? files.map((file, index) => [file, entries[index] ?? []] as const) : [];
 };
 
+const spawnEnv = () => Record.filter(process.env, (_, name) => name !== 'SDKROOT');
+
 const discover = (files: readonly string[], [tool, ...args]: readonly [string, ...string[]]): (readonly [string, readonly string[] | undefined])[] => {
-    const report = spawnSync(tool, [...args, '-MM', '-MG', '-MP', '-MT', 'shader', ...files], { encoding: 'utf-8' });
+    const report = spawnSync(tool, [...args, '-MM', '-MG', '-MP', '-MT', 'shader', ...files], { encoding: 'utf-8', env: spawnEnv() });
     assert.ifError(report.error);
     const entries = rules(files, report.stdout);
     const middle = Math.floor(files.length / 2);
@@ -163,7 +167,7 @@ const Metal = {
 if (import.meta.main) {
     Effect.gen(function* () {
         const {
-            values: { config, trigger = [], manifest = [], include = [], header = [] },
+            values: { config, trigger = [], manifest = [], include = [], header = [], slots: rawSlots },
             positionals,
         } = parseArgs({
             allowPositionals: true,
@@ -173,13 +177,19 @@ if (import.meta.main) {
                 manifest: { type: 'string', multiple: true },
                 include: { type: 'string', multiple: true },
                 header: { type: 'string', multiple: true },
+                slots: { type: 'string' },
             },
         });
         assert.ok(config !== undefined);
         const root = process.cwd();
         const standardInput = manifest.length > 0 ? yield* Effect.promise(() => text(process.stdin)) : '';
         const [selection = '', related = ''] = standardInput.split('\0\0');
-        const [environment, cacheDirectory] = yield* Config.all([Metal.configuration, Config.option(Config.String('CACHE_DIR')).pipe(Config.map(Option.getOrUndefined))]).parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }));
+        const [environment, cacheDirectory, nxTaskProject, ...sharedHosts] = yield* Config.all([
+            Metal.configuration,
+            Config.option(Config.String('CACHE_DIR')).pipe(Config.map(Option.getOrUndefined)),
+            Config.option(Config.String('NX_TASK_TARGET_PROJECT')),
+            ...SHARED_HOST_VARIABLES.map((name) => Config.option(Config.NonEmptyString(name))),
+        ]).parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }));
         const changes =
             manifest.length > 0
                 ? new Set(paths(selection))
@@ -214,7 +224,8 @@ if (import.meta.main) {
             const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
             return direct.length + indirect.length > 0 ? [{ group, headers, direct, indirect }] : [];
         });
-        const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
+        const childEnv = spawnEnv();
+        const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { env: childEnv, stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
         const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((version) => version.slice(0, Option.getOrUndefined(String.indexOf(version, '\n'))))), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
         const selected = chosen.map(({ group, headers, direct, indirect }) => {
             const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
@@ -277,26 +288,29 @@ if (import.meta.main) {
             'selected %j',
             selected.flatMap(({ files }) => files),
         );
-        const width = Math.ceil(Number.sumAll(selected.map(({ files }) => files.length)) / availableParallelism());
+        const slots = Option.fromUndefinedOr(rawSlots).pipe(
+            Option.flatMap(decodeSlots),
+            Option.getOrElse(() => (Option.isSome(nxTaskProject) || sharedHosts.some(Option.isSome) ? 2 : 1)),
+        );
+        const concurrency = Number.clamp(Math.floor(availableParallelism() / slots), { minimum: 1, maximum: availableParallelism() });
+        const width = Math.max(1, Math.ceil(Number.sumAll(selected.map(({ files }) => files.length)) / concurrency));
         const jobs = selected.flatMap(({ compiler, files, cache }, group) =>
             Map.groupBy(files, (_, index) => Math.floor(index / width))
                 .values()
                 .map((chunk) => ({ compiler, chunk, group, track: cache !== undefined }))
                 .toArray(),
         );
-        const results = yield* Effect.forEach(
-            jobs,
-            ({ compiler: [tool, ...args], chunk, group, track }) =>
-                Effect.forEach(['-fsyntax-only', '--analyze'], (mode) =>
-                    Effect.promise(() => {
-                        const deps = track && mode === '-fsyntax-only';
-                        const child = spawn(tool, [...args, mode, ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { stdio: ['ignore', 'pipe', 'pipe'] });
-                        return Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]).then(([, output, diagnostics]) => ({ group, diagnostics, passed: child.exitCode === 0, edges: deps && child.exitCode === 0 ? rules(chunk, output) : [] }));
-                    }),
-                ),
-            { concurrency: availableParallelism() },
+        const tasks = jobs.flatMap((job) => (['-fsyntax-only', '--analyze'] as const).map((mode) => ({ ...job, mode })));
+        const reports = yield* Effect.forEach(
+            tasks,
+            ({ compiler: [tool, ...args], chunk, group, track, mode }) =>
+                Effect.promise(() => {
+                    const deps = track && mode === '-fsyntax-only';
+                    const child = spawn(tool, [...args, mode, ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+                    return Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]).then(([, output, diagnostics]) => ({ group, diagnostics, passed: child.exitCode === 0, edges: deps && child.exitCode === 0 ? rules(chunk, output) : [] }));
+                }),
+            { concurrency },
         );
-        const reports = results.flat();
         yield* Effect.forEach(selected, ({ cache, discovered }, group) => cache?.save([...discovered, ...reports.flatMap((report) => (report.group === group ? report.edges : []))]) ?? Effect.void, { discard: true });
         const uniqueDiagnostics = new Map(
             reports.flatMap(({ diagnostics }) =>

@@ -11,6 +11,8 @@ typedef struct Gamut_compression_parameters {
     uint32_t inverted;
 } Gamut_compression_parameters;
 
+static_assert(sizeof(Gamut_compression_parameters) == 32U && alignof(Gamut_compression_parameters) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -25,8 +27,8 @@ inline auto gamut_compression_applied(const float3 color, const Gamut_compressio
         const bool inverted = parameters.inverted != 0U;
         const float3 over = metal::max((distance - threshold) / scale, 0.0F);
         const float3 bounded = metal::min(over, 1.0F);
-        const float3 raised = metal::powr(inverted ? bounded : metal::min(over, 1.0F / over), parameters.power);
-        const float3 fraction = bounded * metal::powr(1.0F + (inverted ? -raised : raised), -1.0F / parameters.power);
+        const float3 raised = metal::fast::powr(inverted ? bounded : metal::min(over, 1.0F / over), parameters.power);
+        const float3 fraction = bounded * metal::fast::powr(1.0F + (inverted ? -raised : raised), -1.0F / parameters.power);
         return metal::select(metal::fma(metal::fma(scale, fraction, threshold), float3(-reach), float3(achromatic)), color, in_gamut || (inverted && over >= 1.0F));
     };
     return reach == 0.0F ? float3(0.0F) : metal::all(in_gamut) ? color : compressed();

@@ -9,7 +9,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationRoundTripAnalyzer, LanguageExtCodeFix> {
+public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationRoundTripRule, LanguageExtCodeFix> {
 
     // --- [TRZ1004]
 
@@ -137,7 +137,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
     // --- [TOP_LEVEL]
 
     [Fact]
-    public Task DeletesRoundTripInTopLevelStatement() => new CSharpCodeFixTest<ValidationRoundTripAnalyzer, LanguageExtCodeFix> {
+    public Task DeletesRoundTripInTopLevelStatement() => new CSharpCodeFixTest<ValidationRoundTripRule, LanguageExtCodeFix> {
         TestState = { OutputKind = OutputKind.ConsoleApplication },
         TestCode = """
             LanguageExt.ValidationExtensions.{|TRZ1004:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};

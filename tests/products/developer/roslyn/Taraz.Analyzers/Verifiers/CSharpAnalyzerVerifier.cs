@@ -9,8 +9,8 @@ namespace Taraz.Analyzers.Tests.Verifiers;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier>
-    where TAnalyzer : DiagnosticAnalyzer, new() {
+public sealed class CSharpAnalyzerTest<TRule> : AnalyzerTest<DefaultVerifier>
+    where TRule : AnalyzerReference, new() {
     public CSharpAnalyzerTest() {
         AdditionalMetadataReferences.Configure(this);
         SolutionTransforms.Add((solution, _) => AdditionalMetadataReferences.AddPackages(solution, PackageReferences));
@@ -53,20 +53,25 @@ public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier
     protected override ParseOptions CreateParseOptions()
         => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
 
-    protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [new TAnalyzer()];
+    protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. new TRule().GetAnalyzersForAllLanguages()];
 
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 }
 
-public abstract class CSharpAnalyzerVerifier<TAnalyzer> : AnalyzerVerifier<TAnalyzer, CSharpAnalyzerTest<TAnalyzer>, DefaultVerifier>
-    where TAnalyzer : DiagnosticAnalyzer, new() {
-    protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
+public abstract class CSharpAnalyzerVerifier<TRule> where TRule : AnalyzerReference, new() {
+    protected static DiagnosticResult Diagnostic()
+        => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single());
+
+    protected static DiagnosticResult Diagnostic(string id)
+        => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
+
+    protected static Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
         => VerifyAsync(new() { TestCode = source }, expected);
 
-    protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
+    protected static Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
         => VerifyAsync(new() { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
 
-    protected static Task VerifyAsync(CSharpAnalyzerTest<TAnalyzer> test, params DiagnosticResult[] expected) {
+    protected static Task VerifyAsync(CSharpAnalyzerTest<TRule> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }

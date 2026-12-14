@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundAnalyzer> {
+public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRule> {
     [Fact]
     public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove() => VerifyThinktectureAnalyzerAsync(
         """

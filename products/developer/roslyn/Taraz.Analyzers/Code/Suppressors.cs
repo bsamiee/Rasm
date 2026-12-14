@@ -37,7 +37,7 @@ public sealed class EnumSwitchSuppressor() : RuleSuppressor(Descriptors.s_covere
         && context.GetSemanticModel(node.SyntaxTree).GetOperation(node, context.CancellationToken) is ISwitchExpressionOperation switched
         && (rule.Equals(Descriptors.s_namedEnumSwitch)
             ? switched.Value.Type is { TypeKind: TypeKind.Enum }
-            : CatchAllArmAnalyzer.Enumerated(switched, context.Compilation) is { Unnamed.IsEmpty: true });
+            : CatchAllArmRule.Enumerated(switched, context.Compilation) is { Unnamed.IsEmpty: true });
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -45,11 +45,10 @@ public sealed class TrailingCommaSuppressor() : RuleSuppressor(Descriptors.s_mea
     private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, SuppressionAnalysisContext context) => true;
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SuppressionAnalyzer() : RuleAnalyzer(Descriptors.s_suppression) {
+public sealed class SuppressionRule() : RuleSource(Descriptors.s_suppression) {
     private static readonly ImmutableArray<string> s_attributes = [typeof(SuppressMessageAttribute).FullName, "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"];
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<INamedTypeSymbol> attributes = [.. s_attributes.Select(WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         return [
             new TreeRule(static (tree, analysis) =>

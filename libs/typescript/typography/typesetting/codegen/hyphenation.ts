@@ -51,10 +51,19 @@ const encodePattern = Schema.encodeEffect(PatternJson);
 
 const main = Effect.gen(function* () {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const checkout = yield* fs.makeTempDirectoryScoped();
+    const cacheRoot = path.join('.cache', 'tex-hyphen');
+    const checkout = path.join(cacheRoot, SOURCE.revision);
     const at = (folder: keyof typeof SOURCE.folders, name: string) => path.join(checkout, SOURCE.folders[folder], name);
-    yield* run(['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--revision', SOURCE.revision, '--filter', 'blob:none', '--sparse', SOURCE.repository, checkout]);
-    yield* run(['git', '-c', 'advice.detachedHead=false', '-C', checkout, 'sparse-checkout', 'set', '--no-cone', ...Record.values(SOURCE.folders).map((folder) => `/${folder}/`)]);
+    yield* Effect.when(
+        Effect.gen(function* () {
+            yield* fs.makeDirectory(cacheRoot, { recursive: true });
+            const staging = yield* fs.makeTempDirectoryScoped({ directory: cacheRoot, prefix: '.staging-' });
+            yield* run(['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--revision', SOURCE.revision, '--filter', 'blob:none', '--sparse', SOURCE.repository, staging]);
+            yield* run(['git', '-c', 'advice.detachedHead=false', '-C', staging, 'sparse-checkout', 'set', '--no-cone', ...Record.values(SOURCE.folders).map((folder) => `/${folder}/`)]);
+            yield* fs.rename(staging, checkout).pipe(Effect.catchReasons('PlatformError', { AlreadyExists: () => Effect.void, DirectoryNotEmpty: () => Effect.void }));
+        }).pipe(Effect.scoped),
+        Effect.map(fs.exists(at('mappings', 'codemapping.xml')), (present) => !present),
+    );
     const tags = Array.filterMap(yield* fs.readDirectory(path.join(checkout, SOURCE.folders.patterns)), (name) => decodePatternFile(name)).map(([, tag]) => tag);
     const sources = yield* Effect.forEach(
         tags,
@@ -163,7 +172,7 @@ const main = Effect.gen(function* () {
         dropped: Array.difference(tags, chosen.map(Struct.get('tag'))),
         locales: chosen.flatMap(({ data }) => (Predicate.hasProperty(data, 'locale') ? [data.locale] : [])),
     });
-}).pipe(Effect.scoped);
+});
 
 if (import.meta.main) {
     runMain(main.pipe(Effect.provide(layer)));

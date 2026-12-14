@@ -16,7 +16,7 @@ struct TextureUpload {
             default: 1
             }
         let validSubresource = (0..<destination.mipmapLevelCount).contains(level) && (0..<slices).contains(slice)
-        let block = PixelBlock(format: destination.pixelFormat, options: options)
+        let block = PixelLayout(format: destination.pixelFormat, options: options).block
         try RenderingError.require(destination.device === device, .sameDevice)
         try RenderingError.require(destination.sampleCount == 1, .sampleCount(1))
         try RenderingError.require(destination.storageMode != .memoryless && !destination.isFramebufferOnly, .parameters)

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactoryAnalyzer> {
+public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactoryRule> {
     [Fact]
     public Task ReportsGeneratedThrowingFactoriesOnCallerData() => VerifyThinktectureAnalyzerAsync(
         """

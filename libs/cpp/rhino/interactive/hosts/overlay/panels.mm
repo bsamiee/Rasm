@@ -150,10 +150,13 @@ private:
     }
 
     auto draw_panel(Overlay& overlay, const scene::State& state, scene::List& list, const CRhinoViewport& viewport, CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void {
-        std::ranges::for_each(rows_->rows, [&](const Row& row) {
-            const std::shared_ptr<scene::List> held = overlay.list_of(row.list);
-            const bool shown = held != nullptr && evaluate(scene::Reader{*held, scene::evaluation_of(*held, pipeline, now), 0U}, row.shown) > 0.0;
-            std::ranges::for_each(row.controls, [&](const auto& control) { control->SetVisible(shown); });
+        std::ranges::for_each(rows_->rows | std::views::chunk_by([](const Row& left, const Row& right) { return left.list == right.list; }), [&](const auto run) {
+            const std::shared_ptr<scene::List> held = overlay.list_of(run.front().list);
+            const auto reader = borrowed(held.get()).transform([&](scene::List& shown) { return scene::Reader{shown, scene::evaluation_of(shown, pipeline, now), 0U}; });
+            std::ranges::for_each(run, [&](const Row& row) {
+                const bool shown = reader && evaluate(*reader, row.shown) > 0.0;
+                std::ranges::for_each(row.controls, [shown](const auto& control) { control->SetVisible(shown); });
+            });
         });
         const rasm_rhino_panel& panel = slots_.front().panel;
         scene::Evaluation& evaluation = scene::evaluation_of(list, pipeline, now);
@@ -195,10 +198,9 @@ private:
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         scene::shade(*state.viewport, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);
-        if (IsBoundToActiveViewport()) {
-            footprints_.clear();
-        }
-        footprints_.insert_or_assign(viewport.RuntimeSerialNumber(), scene::pixels_of(rectangle));
+        const unsigned int serial = viewport.RuntimeSerialNumber();
+        std::erase_if(footprints_, [bound = IsBoundToActiveViewport(), serial](const auto& held) { return bound && held.first != serial; });
+        footprints_.insert_or_assign(serial, scene::pixels_of(rectangle));
     }
 
     std::weak_ptr<Overlay> overlay_;
@@ -328,26 +330,27 @@ auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {
 auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> bool {
     return borrowed(overlay.panels.get())
         .transform([&](const Panels& panels) {
-            std::vector<Waiting> dismissals =
+            std::vector<Raised> dismissals =
                 panels.grids
                 | std::views::filter([&mouse](const std::shared_ptr<Panel>& grid) { return grid->footprint(mouse).has_value(); })
                 | std::views::transform(&Panel::slots)
                 | std::views::join
                 | std::views::filter([](const Slot& slot) { return slot.panel.dismissed.count != 0U; })
-                | std::views::transform([](const Slot& slot) { return Waiting{.list = slot.list, .defined = slot.defined, .action = Raising{.text = {}, .edit = slot.panel.dismissed.first}}; })
+                | std::views::transform([](const Slot& slot) { return Raised{.list = slot.list, .defined = slot.defined, .edit = slot.panel.dismissed.first}; })
                 | std::ranges::to<std::vector>();
-            std::ranges::for_each(dismissals, [&](Waiting& waiting) { run(overlay, mouse, std::move(waiting), now); });
-            return !dismissals.empty();
+            const bool dismissed = !dismissals.empty();
+            std::ranges::for_each(dismissed ? std::optional{Raising{.edits = std::move(dismissals)}} : std::nullopt, [&](const Raising& raising) { run(overlay, mouse, raising, now); });
+            return dismissed;
         })
         .value_or(false);
 }
 
-auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, scene::Clock::time_point now) -> bool {
+auto enter_panels(const Overlay& overlay, CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool {
     return borrowed(overlay.panels.get())
         .transform([&](const Panels& panels) {
             auto cells = panels.grids | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid->Visible(); }) | std::views::transform(&Panel::cells) | std::views::join;
-            const auto enters = [&](const Panel_cell& cell) { return cell.child.control->Visible() && cell.child.focusable.get().enter(document, forward, now); };
-            return forward ? std::ranges::any_of(cells, enters) : std::ranges::any_of(cells | std::views::reverse, enters);
+            const auto enters = [&](const Panel_cell& cell) { return cell.child.control->Visible() && cell.child.focusable.get().enter(document, direction, now); };
+            return direction == Direction::forward ? std::ranges::any_of(cells, enters) : std::ranges::any_of(cells | std::views::reverse, enters);
         })
         .value_or(false);
 }

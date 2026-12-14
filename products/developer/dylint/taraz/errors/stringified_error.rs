@@ -23,7 +23,7 @@ use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt}
 
 use super::{text_source, untyped_kind};
 use crate::macros::{assertions, cargo_test_target};
-use crate::{Renderings, associated_trait, constructed, emit, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, result_parts, signature};
+use crate::{Renderings, Shared, associated_trait, constructed, emit, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, result_parts, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ pub(crate) struct Pass<'tcx> {
 lint!(Pass<'_>; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
 
 impl Pass<'_> {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: Renderings) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         let calls: [(&[&str], &'static [usize], ControlFlow<Sink>); _] = [
             (
                 &[
@@ -102,8 +102,8 @@ impl Pass<'_> {
             (&["alloc::vec::Vec::push"], &[1], ControlFlow::Break(Sink::Stored)),
         ];
         Self {
-            format_args,
-            renderings,
+            format_args: shared.format_args.clone(),
+            renderings: shared.renderings.clone(),
             assertions: assertions(tcx),
             test_target: cargo_test_target(tcx),
             calls: calls.into_iter().flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow)))).collect(),

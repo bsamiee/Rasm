@@ -9,7 +9,7 @@ Callback value passed out through a captured write, return it in the result.
 |  [01]   | Name     | `CapturedWrite`                  |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `CapturedWriteAnalyzer`          |
+|  [04]   | Analyzer | `CapturedWriteRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

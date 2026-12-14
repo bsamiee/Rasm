@@ -1,12 +1,6 @@
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -14,11 +8,9 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
-#include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/runtime.h"
 #include "rhino/core/status.hpp"
@@ -49,19 +41,15 @@ auto redraw(const Host& host) -> void {
 }
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, Refusal> {
-    return require(
-        std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), rasm_rhino_range{.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::out_of_range)
-        .and_then([&] { return require(std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::invalid); })
+    return require(std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::out_of_range)
+        .and_then([&] { return require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), Refusal::invalid); })
         .transform([&] {
             const auto edit = list.editing.lock();
-            const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter([&list, &edit](const auto& entry) {
-                const auto [component, target] = entry;
+            const auto moves = [&](std::uint32_t component, double target) {
                 const Value& value = list.values[component];
                 return (!edit || !edit->components.contains(component)) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
-            }) | std::ranges::to<std::vector>();
-            std::ranges::for_each(moved, [&](const auto& entry) {
-                const auto [component, target] = entry;
-                Value& value = list.values[component];
+            };
+            const auto move = [&](Value& value, double target) {
                 value = Value{
                     .current = transition.seconds > 0.0 ? value.current : target,
                     .initial = target,
@@ -70,11 +58,17 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                     .changed = now,
                     .transition = transition,
                 };
-            });
-            const auto changed = moved.empty() ? std::nullopt : std::optional<List&>{list};
-            std::ranges::for_each(changed, [](List& advanced) {
-                advanced.revision += 1U;
-                redraw(advanced);
+                return std::optional{Clock::after(now, std::max(list.rows->longest_transition, transition.seconds))};
+            };
+            const auto settled =
+                std::ranges::fold_left(std::views::zip(std::views::iota(first), values), std::optional<Clock::time_point>{}, [&](std::optional<Clock::time_point> end, const auto& entry) {
+                    const auto [component, target] = entry;
+                    return moves(component, target) ? move(list.values[component], target) : end;
+                });
+            std::ranges::for_each(settled, [&list](Clock::time_point end) {
+                list.revision += 1U;
+                list.settled = std::max(list.settled, end);
+                redraw(list);
             });
         });
 }
@@ -108,8 +102,7 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             },
         .evaluation =
             Evaluation{
-                .results = std::vector<double>(evaluation.results.size()),
-                .stamps = std::vector<std::uint64_t>(evaluation.stamps.size()),
+                .memos = std::vector<Memo>(evaluation.memos.size()),
                 .stack = std::vector<double>(evaluation.stack.size()),
                 .placements = evaluation.placements,
                 .cell_inverses = evaluation.cell_inverses,
@@ -136,8 +129,7 @@ auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { 
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     std::ranges::for_each(indices_of(list.rows->parts), [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
-    list.interaction = next;
-    list.revision += 1U;
+    list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list);
 }
 

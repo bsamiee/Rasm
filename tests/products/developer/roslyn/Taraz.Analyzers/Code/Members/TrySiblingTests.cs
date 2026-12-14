@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer> {
+public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
     [Fact]
     public Task ReportsRejectionFromAWrapperDeclaredInAnotherFile() => VerifyAsync(new() {
         TestState = { Sources = {
@@ -27,7 +27,7 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
     }, Diagnostic().WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"));
 
     [Fact]
-    public Task ReportsMembersThatThrowOnRejectionAndLeavesUnrelatedOrInaccessibleSiblingsAlone() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
+    public Task ReportsMembersThatThrowOnRejectionAndLeavesUnrelatedOrInaccessibleSiblingsAlone() => new CSharpAnalyzerTest<TrySiblingRule> {
         TestCode = """
             using Catalog;
             using Rhino;
@@ -97,7 +97,7 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsReadsOfCallerSuppliedMapsAndLeavesDerivedTablesAndExactGuardsAlone() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
+    public Task ReportsReadsOfCallerSuppliedMapsAndLeavesDerivedTablesAndExactGuardsAlone() => new CSharpAnalyzerTest<TrySiblingRule> {
         TestCode = """
             using System.Collections.Generic;
             using System.Linq;
@@ -143,7 +143,7 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ChecksLiteralByteWidthAndTheLengthGuardOfTheSpanActuallyRead() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
+    public Task ChecksLiteralByteWidthAndTheLengthGuardOfTheSpanActuallyRead() => new CSharpAnalyzerTest<TrySiblingRule> {
         TestCode = """
             using System;
             using System.Buffers.Binary;

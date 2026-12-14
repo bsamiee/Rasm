@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RenderChangeTests : CSharpAnalyzerVerifier<RenderChangeAnalyzer> {
+public sealed class RenderChangeTests : CSharpAnalyzerVerifier<RenderChangeRule> {
     [Fact]
     public Task RequiresAReleaseThatSurvivesFailedOrInterruptedWork() => VerifyAnalyzerAsync(
         """

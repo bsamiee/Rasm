@@ -33,13 +33,17 @@ public static class DataTransfer {
 
     // --- [DROPS]
 
-    public static IO<Unit> Drops(Control target, Seq<FileTypeRow> accepted, Func<string, IO<Unit>> commit)
+    public static IO<Unit> Drops(Control target, IO<Seq<FileTypeRow>> accepted, Func<string, IO<Unit>> commit)
         => from allowed in Products.Changed(() => target.AllowDrop, held => target.AllowDrop = held, value: true)
-           from hovered in Subscriptions.Merged(
-                   Subscriptions.Inline<DragEventArgs>(h => target.DragEnter += h, h => target.DragEnter -= h),
-                   Subscriptions.Inline<DragEventArgs>(h => target.DragOver += h, h => target.DragOver -= h))
-               .Attach(args => IO.lift(() => { args.Effects = Accepted(args.Data, accepted).IsSome ? DragEffects.Copy : DragEffects.None; }))
-           from dropped in Subscriptions.On<DragEventArgs>(h => target.DragDrop += h, h => target.DragDrop -= h).Choose(args => Accepted(args.Data, accepted)).Attach(commit)
+           from effect in atomIO(DragEffects.None)
+           from entered in Subscriptions.Inline<DragEventArgs>(h => target.DragEnter += h, h => target.DragEnter -= h).Attach(args =>
+               from rows in accepted
+               from chosen in IO.lift(() => effect.Swap(_ => Accepted(args.Data, rows).IsSome ? DragEffects.Copy : DragEffects.None))
+               from shown in IO.lift(() => { args.Effects = chosen; })
+               select unit)
+           from hovered in ViewOps.Handled<DragEventArgs>(h => target.DragOver += h, h => target.DragOver -= h, args => args.Effects = effect.Value)
+           from dropped in Subscriptions.On<DragEventArgs>(h => target.DragDrop += h, h => target.DragDrop -= h)
+               .Attach(args => accepted.Bind(rows => Accepted(args.Data, rows).Traverse(commit).As()).Map(unit))
            select unit;
 
     private static Option<string> Accepted(DataObject data, Seq<FileTypeRow> accepted)

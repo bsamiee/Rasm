@@ -6,14 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <map>
+#include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <thread>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "rhino/core/boundary.hpp"
@@ -69,10 +68,13 @@ auto decal_event(const CRhinoObject& object, std::optional<const IRhRdkDecal&> d
     return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.transform(&IRhRdkDecal::CRC).value_or(0U), .previous = previous};
 }
 
-auto content_event(std::optional<const CRhRdkContent&> content) -> Event {
-    return content
-        .transform([](const CRhRdkContent& held) -> Event { return {.id = std::bit_cast<rasm_rhino_uuid>(held.InstanceId()), .document = CRhinoDoc::RuntimeSerialNumber(held.DocumentAssoc())}; })
-        .value_or(Event{});
+auto content_event(std::optional<const CRhRdkContent&> content, std::uint32_t value = 0U, std::vector<rasm_rhino_uuid> ids = {}) -> Event {
+    return {
+        .ids = std::move(ids),
+        .id = content.transform([](const CRhRdkContent& held) static { return std::bit_cast<rasm_rhino_uuid>(held.InstanceId()); }).value_or(rasm_rhino_uuid{}),
+        .document = content.transform([](const CRhRdkContent& held) static { return CRhinoDoc::RuntimeSerialNumber(held.DocumentAssoc()); }).value_or(0U),
+        .value = value,
+    };
 }
 
 auto filter_event(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) -> Event {
@@ -177,11 +179,7 @@ public:
     }
 
     auto OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> void override {
-        deliver_guarded(rasm_rhino_event_kind_content_group_id_changed, [&] {
-            Event event = content_event(content);
-            event.ids = {std::bit_cast<rasm_rhino_uuid>(group), std::bit_cast<rasm_rhino_uuid>(previous)};
-            return event;
-        });
+        deliver_guarded(rasm_rhino_event_kind_content_group_id_changed, [&] { return content_event(content, 0U, {std::bit_cast<rasm_rhino_uuid>(group), std::bit_cast<rasm_rhino_uuid>(previous)}); });
     }
 
     // --- [FACTORIES]
@@ -272,7 +270,12 @@ private:
         explicit Text_key(const CRhRdkContent& content, rasm_rhino_content_text text)
             : thread{std::this_thread::get_id()}, instance{std::bit_cast<decltype(instance)>(content.InstanceId())}, document{CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc())}, field{text} {}
 
-        auto operator<=>(const Text_key&) const = default;
+        auto operator==(const Text_key&) const -> bool = default;
+    };
+
+    struct Prior_text {
+        Text_key key;
+        ON_wString text;
     };
 
     template <std::invocable Make>
@@ -288,45 +291,33 @@ private:
 
     auto remember_text(const CRhRdkContent& content, rasm_rhino_content_text field, ON_wString (CRhRdkContent::*read)() const) -> void {
         contain([&] {
-            const auto held = interested(rasm_rhino_event_kind_content_text_changed) ? std::optional{std::invoke(read, content)} : std::nullopt;
-            std::ranges::for_each(held, [&](const ON_wString& text) {
-                const Text_key key{content, field};
-                text_gate_.run([&] {
-                    const auto prior = previous_text_.find(key);
-                    prior == previous_text_.end() ? static_cast<void>(previous_text_.emplace(key, std::vector<ON_wString>{text})) : prior->second.push_back(text);
-                });
-            });
+            auto held = interested(rasm_rhino_event_kind_content_text_changed) ? std::optional{Prior_text{.key = Text_key{content, field}, .text = std::invoke(read, content)}} : std::nullopt;
+            std::ranges::for_each(held, [this](Prior_text& prior) { text_gate_.run([&] { prior_texts_.push_back(std::move(prior)); }); });
         });
     }
 
     auto take_text(const Text_key& key) -> std::optional<ON_wString> {
-        return text_gate_.run([&] -> std::optional<ON_wString> {
-            const auto held = previous_text_.find(key);
-            return held == previous_text_.end() ? std::nullopt : [&] {
-                auto old = std::move(held->second.back());
-                held->second.pop_back();
-                const auto removed = held->second.empty() ? previous_text_.extract(held) : decltype(previous_text_)::node_type{};
-                return std::optional{std::move(old)};
-            }();
+        return text_gate_.run([&] {
+            const auto found = std::ranges::find_last(prior_texts_, key, &Prior_text::key);
+            auto taken = found.empty() ? std::nullopt : std::optional{std::move(found.front().text)};
+            prior_texts_.erase(found.begin(), std::ranges::next(found.begin(), 1, found.end()));
+            return taken;
         });
     }
 
     auto changed_text(const CRhRdkContent& content, rasm_rhino_content_text field, ON_wString (CRhRdkContent::*read)() const) -> void {
         contain([&] {
-            const auto before = take_text(Text_key{content, field});
-            deliver_guarded(rasm_rhino_event_kind_content_text_changed, [&] {
-                return before.and_then([&](const ON_wString& old) -> std::optional<Event> {
+            std::ranges::for_each(take_text(Text_key{content, field}), [&](const ON_wString& old) {
+                deliver_guarded(rasm_rhino_event_kind_content_text_changed, [&] {
                     const auto current = std::invoke(read, content);
-                    auto event = content_event(content);
-                    event.value = std::to_underlying(field);
-                    return old == current ? std::nullopt : std::optional{std::move(event).with_groups(&Event::text, utf16_of(old), utf16_of(current))};
+                    return old == current ? std::nullopt : std::optional{content_event(content, std::to_underlying(field)).with_groups(&Event::text, utf16_of(old), utf16_of(current))};
                 });
             });
         });
     }
 
     Unfair_lock text_gate_;
-    std::map<Text_key, std::vector<ON_wString>> previous_text_;
+    std::vector<Prior_text> prior_texts_;
 };
 
 constexpr auto render_window_events = Correspondence{
@@ -373,9 +364,9 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto start_rdk_event_watcher(const Watch& watch) -> std::shared_ptr<Watcher> { return std::make_shared<Rdk_event_watcher>(watch); }
+auto start_rdk_event_watcher(const Watch& watch) -> std::unique_ptr<Watcher> { return std::make_unique<Rdk_event_watcher>(watch); }
 
-auto start_render_window_watcher(const Watch& watch) -> std::shared_ptr<Watcher> { return std::make_shared<Render_window_watcher>(watch); }
+auto start_render_window_watcher(const Watch& watch) -> std::unique_ptr<Watcher> { return std::make_unique<Render_window_watcher>(watch); }
 
 }
 

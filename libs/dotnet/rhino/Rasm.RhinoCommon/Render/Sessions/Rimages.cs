@@ -27,33 +27,32 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
     private HashMap<Guid, long> Planes { get; init; }
 
     public Seq<RenderWindow.StandardChannels> Available
-        => toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
-            .Filter(channel => Channels.Components(channel) is { IsEmpty: false } components && components.ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
+        => Channels.Standard
+            .Map(static row => row.Channel)
+            .Filter(channel => Channels.Components(channel).ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
             .Strict();
 
     public IO<Memory2D<float>> Channel(RenderWindow.StandardChannels channel)
         => OnFile(FileName, file =>
-            Channels.Components(channel).Map(RenderWindow.ChannelId).Traverse(id => Planes.Find(id).Map(at => (Id: id, At: at)).ToFin(Fault.Of(RhinoReason.Missing, id))).As().Bind(planes => planes.IsEmpty ? Fault.Of(RhinoReason.Unsupported, channel) : Pixels(file, planes)));
+            from planes in Products.Each(Channels.Components(channel).Map(RenderWindow.ChannelId), (id, _) => Planes.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(at => (Id: id, At: at)))
+            from held in Fault.Unless(!planes.IsEmpty, RhinoReason.Unsupported, channel)
+            from pixels in Samples(file, planes)
+            select pixels);
 
-    private Fin<Memory2D<float>> Pixels(FileStream file, Seq<(Guid Id, long At)> planes) {
-        int count = Size.Width * Size.Height;
-        float[] rgba = GC.AllocateUninitializedArray<float>(4 * count);
-        Span2D<float> pixels = new(rgba, count, 4);
-        using SpanOwner<float> plane = SpanOwner<float>.Allocate(count);
+    private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes) {
+        using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * Size.Height * Size.Width));
+        return Products.Each(planes, (plane, index) => Plane(file, plane, samples.Memory.Slice(index * Size.Height * Size.Width, Size.Height * Size.Width)))
+            .Bind(Channels.Widened);
+    }
+
+    private Fin<(Memory2D<float> Native, int Width)> Plane(FileStream file, (Guid Id, long At) plane, Memory<float> samples) {
         Span<byte> lead = stackalloc byte[PlaneMark.Length + Unsafe.SizeOf<Guid>()];
-        for (int channel = 0; channel < planes.Count; channel++) {
-            file.Position = planes[channel].At;
-            file.ReadExactly(lead);
-            if (!Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) || new Guid(lead[PlaneMark.Length..]) != planes[channel].Id)
-                return Fault.Of(RhinoReason.Mismatched, planes[channel]);
-            file.ReadExactly(MemoryMarshal.AsBytes(plane.Span));
-            if (!BitConverter.IsLittleEndian)
-                BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<float, int>(plane.Span), MemoryMarshal.Cast<float, int>(plane.Span));
-            plane.Span.AsSpan2D(count, 1).CopyTo(pixels[.., channel..(channel + 1)]);
-        }
-
-        Channels.Widen(pixels, planes.Count);
-        return new Memory2D<float>(rgba, Size.Height, 4 * Size.Width);
+        file.Position = plane.At;
+        file.ReadExactly(lead);
+        return Fault.Unless(Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) && new Guid(lead[PlaneMark.Length..]) == plane.Id, RhinoReason.Mismatched, plane).Map(_ => {
+            file.ReadExactly(MemoryMarshal.AsBytes(samples.Span));
+            return (samples.AsMemory2D(Size.Height, Size.Width), Size.Width);
+        });
     }
 
     // --- [FILES]
@@ -74,13 +73,17 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
         Span<byte> lead = stackalloc byte[StartMark.Length + (2 * sizeof(int))];
         file.ReadExactly(lead);
         (int version, int length) = (BinaryPrimitives.ReadInt32LittleEndian(lead[StartMark.Length..]), BinaryPrimitives.ReadInt32LittleEndian(lead[^sizeof(int)..]));
-        if (!Ascii.Equals(lead[..StartMark.Length], StartMark) || version != Version || length < 0 || length % sizeof(char) is not 0
-            || length > Math.Min(file.Length - file.Position, System.Array.MaxLength) - sizeof(char) - BodyMark.Length)
-            return Fault.Of(RhinoReason.Unqualified, (StartMark, version, length));
-        byte[] header = new byte[length + sizeof(char) + BodyMark.Length];
-        file.ReadExactly(header);
-        return Ascii.Equals(header.AsSpan(length + sizeof(char)), BodyMark)
-            ? (XElement.Parse(Encoding.Unicode.GetString(header, 0, length)), file.Position)
+        return Ascii.Equals(lead[..StartMark.Length], StartMark) && version is Version && length >= 0 && length % sizeof(char) is 0
+                && length <= Math.Min(file.Length - file.Position, System.Array.MaxLength) - sizeof(char) - BodyMark.Length
+            ? Body(file, length)
+            : Fault.Of(RhinoReason.Unqualified, (StartMark, version, length));
+    }
+
+    private static Fin<(XElement Xml, long Body)> Body(FileStream file, int length) {
+        using SpanOwner<byte> header = SpanOwner<byte>.Allocate(length + sizeof(char) + BodyMark.Length);
+        file.ReadExactly(header.Span);
+        return Ascii.Equals(header.Span[(length + sizeof(char))..], BodyMark)
+            ? (XElement.Parse(new string(MemoryMarshal.Cast<byte, char>(header.Span[..length]))), file.Position)
             : Fault.Of(RhinoReason.Missing, BodyMark);
     }
 

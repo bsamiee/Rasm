@@ -156,14 +156,15 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const Camera view = camera(settings);
     const uint2 size = texture_extent(positions);
     const float4 world = positions.read(p);
-    const float3 gaze = -view_ray(view, size, sample_position(p)).direction;
-    const float3 right = unit(unproject(view, size, float3(float(size.x), 0.0F, 0.0F)) - unproject(view, size, float3(0.0F)));
-    const float3 tangent = unit(right - gaze * dot(right, gaze));
-    const float3 bitangent = cross(gaze, tangent);
-    const float3 normal = unit(normals.read(p).xyz);
-    const float2 normal_xy = rotation(settings[10].x) * float2(dot(normal, tangent), -dot(normal, bitangent));
-    const float4 color = material.sample(smooth_sample, 0.5F * normal_xy + 0.5F) * object_tint.read(p);
-    output.write(with_coverage(color, world.w), p);
+    const auto shade = [&]() {
+        const float3 gaze = -view_ray(view, size, sample_position(p)).direction;
+        const float3 right = unit(unproject(view, size, float3(float(size.x), 0.0F, 0.0F)) - unproject(view, size, float3(0.0F)));
+        const float3 tangent = unit(right - gaze * dot(right, gaze));
+        const float3 normal = unit(normals.read(p).xyz);
+        const float2 normal_xy = rotation(settings[10].x) * float2(dot(normal, tangent), -dot(normal, cross(gaze, tangent)));
+        return with_coverage(material.sample(smooth_sample, 0.5F * normal_xy + 0.5F) * object_tint.read(p), world.w);
+    };
+    output.write(world.w > 0.0F ? shade() : float4(0.0F), p);
 }
 
 [[kernel]] void viewport_surface_angle_map(const texture2d<float, access::write> output [[texture(0)]],
@@ -221,17 +222,16 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const constant float4* settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const float4 world = positions.read(p);
-    const Camera view = camera(settings);
-    const float3 incoming = -view_ray(view, texture_extent(positions), sample_position(p)).direction;
-    const float3 normal = unit(normals.read(p).xyz);
-    const float3 light = settings[10].xyz;
-    const float4 material = unpremultiply(object.read(p));
-    const float blend = 0.5F + 0.5F * dot(normal, light);
-    const float3 tint = max(oklab_to_rgb(mix(rgb_to_oklab(settings[11].rgb), rgb_to_oklab(settings[12].rgb), blend)), 0.0F);
-    const float highlight = settings[10].w * fast::powr(saturate(dot(normal, unit(light + incoming))), settings[11].w);
-    const float material_mix = settings[12].w;
-    const float3 result = mix(tint, tint * material.rgb, material_mix) + highlight;
-    output.write(with_coverage(float4(result, material.a), world.w), p);
+    const auto shade = [&]() {
+        const float3 incoming = -view_ray(camera(settings), texture_extent(positions), sample_position(p)).direction;
+        const float3 normal = unit(normals.read(p).xyz);
+        const float3 light = settings[10].xyz;
+        const float4 material = unpremultiply(object.read(p));
+        const float3 tint = max(oklab_to_rgb(mix(rgb_to_oklab(settings[11].rgb), rgb_to_oklab(settings[12].rgb), 0.5F + 0.5F * dot(normal, light))), 0.0F);
+        const float highlight = settings[10].w * fast::powr(saturate(dot(normal, unit(light + incoming))), settings[11].w);
+        return with_coverage(float4(mix(tint, tint * material.rgb, settings[12].w) + highlight, material.a), world.w);
+    };
+    output.write(world.w > 0.0F ? shade() : float4(0.0F), p);
 }
 
 [[kernel]] void viewport_reflection_lines(const texture2d<float, access::write> output [[texture(0)]],

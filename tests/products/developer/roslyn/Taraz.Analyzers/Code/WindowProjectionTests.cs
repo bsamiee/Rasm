@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class WindowProjectionTests : CSharpAnalyzerVerifier<WindowProjectionAnalyzer> {
+public sealed class WindowProjectionTests : CSharpAnalyzerVerifier<WindowProjectionRule> {
     [Fact]
     public Task ReportsImmediateIndexedProjections() => VerifyAnalyzerAsync(
         """

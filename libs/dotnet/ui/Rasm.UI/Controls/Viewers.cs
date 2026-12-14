@@ -77,8 +77,8 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
                 .Drawn(held.Viewer.View, Seq<View>(new View.Mark(new Figure.Path(measure.Points) { Closed = measure.Closed }) { Role = StyleRole.Crosshair })
                     + (from axis in held.Ruled.ToSeq()
-                       from pair in toSeq((measure.Closed ? measure.Points + measure.Points.Head.ToSeq() : measure.Points).AsIterable().Window(2))
-                       select (View)new View.Mark(new Figure.Label(new Figure.Path([pair[0], pair[1]]), [axis.Spoken(held.Viewer.Distance(pair[0], pair[1]), held.Culture)])) { Role = StyleRole.Label }))),
+                       from pair in toSeq((measure.Closed ? measure.Points + measure.Points.Head.ToSeq() : measure.Points).AsIterable().Window(2, static ends => (From: ends[0], To: ends[1])))
+                       select (View)new View.Mark(new Figure.Label(new Figure.Path([pair.From, pair.To]), [axis.Spoken(held.Viewer.Distance(pair.From, pair.To), held.Culture)])) { Role = StyleRole.Label }))),
             region: static (held, region) => Some(region.Brush.Drawn(held.Viewer.View)),
             image: static (held, image) => Some(image.Operation.Drawn(held.Viewer.View, held.Viewer.Navigation.Rest.Dimensions.Fold(Vector2.One, static (extent, dimension) => dimension.Along.With(extent, MathF.Abs(dimension.Axis.Domain.Span)))))).ToSeq()) {
             Role = Role,
@@ -119,8 +119,8 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
     }
 
     private Func<Nearest, View> Tipped(Func<TEntity, View> tip, Seq<(Series<TEntity> Series, uint Ordinal)> shown, HashSet<Key> highlighted) {
-        HashMap<Key, TEntity> entities = toHashMap(shown.Bind(static held => held.Series.Entities.Current.ToSeq().Flatten()).Map(entity => (Keyed(entity), entity)));
-        return nearest => new View.Plot(View, toSeq<(Key Key, Datum Datum)>(nearest.Data).Filter(held => highlighted.Contains(held.Key)).Choose(held => entities.Find(held.Key)
+        Lazy<HashMap<Key, TEntity>> entities = new(() => toHashMap(shown.Bind(static held => held.Series.Entities.Current.ToSeq().Flatten()).Map(entity => (Key: Keyed(entity), Entity: entity)).Filter(held => highlighted.Contains(held.Key))));
+        return nearest => new View.Plot(View, toSeq<(Key Key, Datum Datum)>(nearest.Data).Choose(held => entities.Value.Find(held.Key)
             .Map(entity => (View)new View.Pin(held.Datum.Value, new View.Flex(PhysicalAxis.Vertical, [tip(entity)]) { Role = StyleRole.Tooltip }) { Align = UnitPoint.Bottom }))).Grown;
     }
 
@@ -169,9 +169,9 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
 
     private Seq<(Series<TEntity> Series, uint Ordinal)> Ordered {
         get {
-            Seq<Key> legended = Series.Filter(static series => series.Legend.IsSome).Map(static series => series.Key).Strict();
-            HashMap<Key, uint> ordinals = toHashMap(legended.Map(static (key, index) => (key, (uint)index)));
-            return Series.Map((series, index) => (Series: series, Ordinal: ordinals.Find(series.Key).IfNone((uint)(legended.Count + index)))).Strict();
+            Seq<uint> legended = Series.Scan(0u, static (count, series) => series.Legend.IsSome ? count + 1u : count).Strict();
+            uint total = legended.Last.IfNone(0u);
+            return Series.Zip(legended).Map((held, index) => (Series: held.First, Ordinal: held.First.Legend.IsSome ? held.Second : total + (uint)index)).Strict();
         }
     }
 }

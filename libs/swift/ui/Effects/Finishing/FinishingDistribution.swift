@@ -39,8 +39,9 @@ public struct FinishingColorMatch: Sendable {
             let uniforms = Pass.Argument.array([SIMD4(sampleSize.x, sampleSize.y, UInt32(index), seed), SIMD4(UInt32(bins), 0, 0, 0)])
             let current = tables[index % 2]
             return [
-                EffectLibrary.pass("finishing_match_clear", buffers: [.buffer(histogram)], grid: .threads(MTLSize(width: 2 * bins, height: 1, depth: 1))),
+                Pass.fill(histogram, range: 0..<histogram.length, value: 0),
                 EffectLibrary.pass("finishing_match_sample", textures: [source, reference, current], buffers: [.buffer(histogram), uniforms], grid: samples),
+                EffectLibrary.pass("finishing_match_accumulate", buffers: [.buffer(histogram), .value(UInt32(bins))], grid: .threads(MTLSize(width: 2, height: 1, depth: 1))),
                 EffectLibrary.pass("finishing_match_curve", textures: [curve], buffers: [.buffer(histogram)]),
                 EffectLibrary.pass("finishing_match_remap", textures: [tables[(index + 1) % 2], current, curve], buffers: [uniforms])
             ]
@@ -93,7 +94,7 @@ public struct FinishingStipple: Equatable, Sendable {
         let allocation = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { () throws(RenderingError) in
             SeedStorage(
                 positions: try session.makeBuffer(length: dotCount * MemoryLayout<SIMD2<Float>>.stride, options: .storageModePrivate, label: "Finishing.StippleSeeds"),
-                marker: try session.initializationMarker(label: "Finishing.StippleInitialized"))
+                arguments: try session.seedArguments(MTLSize(width: dotCount, height: 1, depth: 1), label: "Finishing.StippleArguments"))
         }
         let cells = try session.makeBuffer(length: pixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleIndex")
         let sums = try session.makeBuffer(length: dotCount * 6 * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleSums")
@@ -106,14 +107,13 @@ public struct FinishingStipple: Equatable, Sendable {
             SIMD4(min(radius.lowerBound, maximumRadius), min(radius.upperBound, maximumRadius), 0, 0), FinishingPass.premultiplied(ink, context), FinishingPass.premultiplied(paper, context)
         ])
         let dotGrid = Pass.Grid.threads(MTLSize(width: dotCount, height: 1, depth: 1))
-        let initialize = EffectLibrary.pass("finishing_stipple_initialize", buffers: [.buffer(allocation.positions), .buffer(allocation.marker), parameters], grid: dotGrid)
+        let initialize = EffectLibrary.seed("finishing_stipple_initialize", buffers: [.buffer(allocation.positions), parameters], arguments: allocation.arguments)
         let scatter: [Pass] = [
-            EffectLibrary.pass("finishing_stipple_clear_grid", buffers: [.buffer(cells)], grid: .threads(MTLSize(width: pixels, height: 1, depth: 1))),
-            EffectLibrary.pass("finishing_stipple_stamp", buffers: [.buffer(cells), .buffer(allocation.positions), parameters], grid: dotGrid),
+            Pass.fill(cells, range: 0..<cells.length, value: .max), EffectLibrary.pass("finishing_stipple_stamp", buffers: [.buffer(cells), .buffer(allocation.positions), parameters], grid: dotGrid),
             EffectLibrary.pass("finishing_stipple_cells", textures: [seedTarget], buffers: [.buffer(cells)])
         ]
         let gather: [Pass] = [
-            EffectLibrary.pass("finishing_stipple_clear_sums", buffers: [.buffer(sums)], grid: .threads(MTLSize(width: dotCount * 6, height: 1, depth: 1))),
+            Pass.fill(sums, range: 0..<sums.length, value: 0),
             EffectLibrary.pass("finishing_stipple_measure", textures: [source, field], buffers: [.buffer(cells), .buffer(sums)], grid: .threads(MTLSize(width: width, height: height, depth: 1))),
             EffectLibrary.pass("finishing_stipple_centroid", buffers: [.buffer(allocation.positions), .buffer(sums), .buffer(cells), parameters], grid: dotGrid)
         ]
@@ -121,11 +121,11 @@ public struct FinishingStipple: Equatable, Sendable {
         let round = flood + gather
         let paint = EffectLibrary.pass("finishing_stipple_dots", textures: [output, source, field], buffers: [.buffer(cells), .buffer(allocation.positions), style])
         let iterations = Array(repeating: round, count: Int(rounds)).joined()
-        try EffectLibrary.encode([initialize] + Array(iterations) + flood + [paint], into: &graph, marking: allocation.marker)
+        try EffectLibrary.encode([initialize] + Array(iterations) + flood + [paint], into: &graph, retiring: allocation.arguments)
     }
 
     private struct SeedStorage: Sendable {
         let positions: any MTLBuffer
-        let marker: any MTLBuffer
+        let arguments: any MTLBuffer
     }
 }

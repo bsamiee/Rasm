@@ -28,50 +28,58 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
         from buttons in IO.lift(static () => Ref(HashMap<TKey, Owned<ImageButton>>()))
         from keep in atomIO<Func<TItem, bool>>(static _ => true)
         from loads in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+        from asked in atomIO(HashSet<(TKey Key, TItem Item, Size Size)>())
         from grid in Containers.Frame(static () => new ControlGridLayout { Wrap = true, GridWrapMode = GridWrapMode.Horizontal, ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
         from scroll in Containers.Frame(static () => new Scrollable { Border = BorderType.None, ExpandContentWidth = true, ExpandContentHeight = false })
         from placed in IO.lift(() => { scroll.Content = grid; })
         from commands in Lists.Commanded(None, first.Commands(from current in latest from kept in keep.ValueIO select current.Items.Filter(kept)), scope)
-        from post in Mailboxes.Idle<Unit, Unit>(_ => run(
-            from current in latest
-            from kept in keep.ValueIO
-            from arranged in Arranged(grid, current, latest, buttons, tiles, current.Items.Filter(kept), commands.Menu, scope, owned)
+        from post in Mailboxes.Idle<TKey, (TKey Key, TItem Item, Size Size)>(arrived => run(
+            from held in atomicIO(() => (Buttons: buttons.Value, Tiles: tiles.Value))
+            from faced in IO.lift(() => toSeq(arrived.Values).Iter(request =>
+                (from button in held.Buttons.Find(request.Key) from tile in held.Tiles.Find(request) select (Button: button.Value, Tile: tile.Value))
+                    .Iter(static pair => pair.Button.Image = pair.Tile)))
             select unit))
         let shown =
             from current in latest
             from kept in keep.ValueIO
-            let listed = current.Items.Filter(kept)
-            from loaded in Products.Clear(loads).Bind(_ => Products.Replace(loads, Loaded(current, tiles, listed, scope, owned, post(unit, unit)))).Scoped(owned)
-            from arranged in Arranged(grid, current, latest, buttons, tiles, listed, commands.Menu, scope, owned)
+            let requests = current.Items.Map(item => (Key: current.Key(item), Item: item, Size: current.TileSize)).Strict()
+            let wanted = toHashSet(requests)
+            from prior in asked.ValueIO
+            from loaded in unless(prior == wanted,
+                Products.Clear(loads) >> writeIO(asked, wanted) >> Products.Replace(loads, Loaded(current, tiles, asked, requests, scope, owned, post)).Scoped(owned)).As()
+            from arranged in Arranged(grid, current, latest, buttons, tiles, requests.Filter(request => kept(request.Item)), commands.Menu, scope, owned)
+            from images in atomicIO(() => tiles.Value)
+            from pruned in toSeq(images.Keys).Filter(request => !wanted.Contains(request)).TraverseM(request => Products.Clear(tiles, request).Scoped(owned)).As()
             from sized in IO.lift(() => { grid.ItemSize = current.TileSize; })
             select unit
         from keys in Subscriptions.Inline<KeyEventArgs>(h => grid.KeyDown += h, h => grid.KeyDown -= h).Attach(args => run(CommandRows.Pressed(commands.Keyed, args)))
-        from content in Lists.Searched(scroll, first.Search, kept => run(writeIO(keep, kept).Bind(_ => shown)))
-        select (new RowCells(content.Control, run(latest.Bind(current => content.Shown(current.Search)).Bind(_ => shown).Bind(_ => commands.Refresh))) { Menu = commands.Menu },
+        from content in Lists.Searched(scroll, first.Search, kept => run(writeIO(keep, kept) >> shown))
+        select (new RowCells(content.Control, run(latest.Bind(current => content.Shown(current.Search)) >> shown >> commands.Refresh)) { Menu = commands.Menu },
             IO.lift(grid.Items.Clear).Finally(Products.Clear(loads))));
 
+    // Keeps the button of every item a search hides, as its native view costs more than its place in the grid.
     private static IO<Unit> Arranged(
         ControlGridLayout grid, BrowserRow<TItem, TKey> current, IO<BrowserRow<TItem, TKey>> latest, Ref<HashMap<TKey, Owned<ImageButton>>> buttons, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles,
-        Seq<TItem> listed, Seq<Seq<Command<Invoke>>> menu, RowScope scope, EnvIO owned)
-        => from wanted in IO.pure(listed.Map(current.Key))
-           let chosen = toHashSet(wanted)
-           let requests = toHashSet(listed.Map(item => (Key: current.Key(item), Item: item, Size: current.TileSize)))
-           from prior in atomicIO(() => buttons.Value)
-           from made in wanted.Filter(key => !prior.ContainsKey(key)).TraverseM(key => Products.Replace(buttons, key, Tiled(latest, key, menu, scope)).Scoped(owned)).As()
-           from held in atomicIO(() => buttons.Value)
-           from images in atomicIO(() => tiles.Value)
-           from faced in listed.TraverseM(item => held.Find(current.Key(item)).Traverse(button => IO.lift(() => {
-               (button.Value.Size, button.Value.ToolTip, button.Value.Image) = (current.TileSize, current.Label(item), images.Find((current.Key(item), item, current.TileSize)).Map(static tile => tile.Value).ValueUnsafe());
-               button.Value.BackgroundColor = current.Current == Some(current.Key(item)) ? SystemColors.Highlight : Colors.Transparent;
-           })).As()).As()
-           let controls = wanted.Choose(key => held.Find(key).Map(static button => (Control)button.Value))
+        Seq<(TKey Key, TItem Item, Size Size)> listed, Seq<Seq<Command<Invoke>>> menu, RowScope scope, EnvIO owned)
+        => from prior in atomicIO(() => buttons.Value)
+           from made in listed.Filter(request => !prior.ContainsKey(request.Key)).TraverseM(request => Products.Replace(buttons, request.Key, Tiled(latest, request.Key, menu, scope)).Scoped(owned)).As()
+           from held in atomicIO(() => (Buttons: buttons.Value, Tiles: tiles.Value))
+           let placed = listed.Choose(request => held.Buttons.Find(request.Key).Map(button => (Button: button.Value, Request: request))).Strict()
+           from faced in IO.lift(() => placed.Iter(tile => Faced(
+               tile.Button, tile.Request.Size, current.Label(tile.Request.Item), held.Tiles.Find(tile.Request).Map(static image => image.Value),
+               current.Current == Some(tile.Request.Key) ? SystemColors.Highlight : Colors.Transparent)))
+           let controls = placed.Map(static tile => (Control)tile.Button)
            from ordered in unless(toSeq(grid.Items) == controls, IO.lift(() => {
                grid.Items.Clear();
                controls.Iter(control => grid.Items.Add(control));
            })).As()
-           from dropped in toSeq(held.Keys).Filter(key => !chosen.Contains(key)).TraverseM(key => Products.Clear(buttons, key).Scoped(owned)).As()
-           from pruned in toSeq(images.Keys).Filter(request => !requests.Contains(request)).TraverseM(request => Products.Clear(tiles, request).Scoped(owned)).As()
+           let kept = toHashSet(current.Items.Map(current.Key))
+           from dropped in toSeq(held.Buttons.Keys).Filter(key => !kept.Contains(key)).TraverseM(key => Products.Clear(buttons, key).Scoped(owned)).As()
            select unit;
+
+    private static void Faced(ImageButton button, Size size, string caption, Option<Image> image, Color background)
+        => Conversions.Present((button.Size, button.ToolTip, button.Image, button.BackgroundColor) != (size, caption, image.ValueUnsafe(), background), button)
+            .Iter(held => (held.Size, held.ToolTip, held.Image, held.BackgroundColor) = (size, caption, image.ValueUnsafe(), background));
 
     private static IO<ImageButton> Tiled(IO<BrowserRow<TItem, TKey>> latest, TKey key, Seq<Seq<Command<Invoke>>> menu, RowScope scope)
         => from made in use(static () => new ImageButton())
@@ -79,12 +87,18 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
            from popup in unless(menu.IsEmpty, CommandRows.Menu(menu, scope).Bind(held => IO.lift(() => { made.ContextMenu = held; }))).As()
            select made;
 
-    private static IO<Unit> Loaded(BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Seq<TItem> listed, RowScope scope, EnvIO owned, IO<Unit> refreshed)
+    // Runs one lane per processor, as each fork holds a thread of its own.
+    private static IO<Unit> Loaded(
+        BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Atom<HashSet<(TKey Key, TItem Item, Size Size)>> asked,
+        Seq<(TKey Key, TItem Item, Size Size)> requests, RowScope scope, EnvIO owned, Func<TKey, (TKey Key, TItem Item, Size Size), IO<Unit>> post)
         => from prior in atomicIO(() => tiles.Value)
-           from forked in listed.Filter(item => !prior.ContainsKey((current.Key(item), item, current.TileSize))).TraverseM(item =>
-               Products.Forked((from cached in Products.Replace(tiles, (current.Key(item), item, current.TileSize), Products.Acquired(current.Tile(scope, item, current.TileSize))).Scoped(owned.Resources)
-                                from posted in refreshed
-                                select unit)
-                       | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(BrowserRow<,>)))))).As()
+           let missing = requests.Filter(request => !prior.ContainsKey(request)).Strict()
+           let lanes = int.Min(missing.Count, Environment.ProcessorCount)
+           from forked in toSeq(Range(0, lanes)).TraverseM(lane => Products.Forked(toSeq(missing.Where((_, at) => at % lanes == lane)).TraverseM(request =>
+               (from cached in Products.Replace(tiles, request, Products.Acquired(current.Tile(scope, request.Item, request.Size))).Scoped(owned.Resources)
+                from posted in post(request.Key, request)
+                select unit)
+               | @catch(static error => !error.IsCancellation, error =>
+                   asked.SwapIO(held => held.Remove(request)) >> IO.lift(() => Session.Failed(error, nameof(BrowserRow<,>))))).As())).As()
            select unit;
 }

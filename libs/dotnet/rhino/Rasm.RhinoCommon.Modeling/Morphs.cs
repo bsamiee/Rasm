@@ -1,8 +1,8 @@
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Objects;
 using Rhino;
 using Rhino.Geometry.Morphs;
@@ -70,33 +70,24 @@ public abstract partial record MorphKind {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class MorphBatch : IDisposable {
-    private readonly System.Collections.Generic.HashSet<GeometryBase> _owned = [with(ReferenceEqualityComparer.Instance)];
+file sealed class Rail(Curve path, Seq<Station> stations) {
+    private readonly ArcLengths _arcs = new(path);
+    private readonly ImmutableArray<double> _parameters = [.. stations.Map(static station => station.Parameter)];
 
-    public T Add<T>(T geometry) where T : GeometryBase {
-        _owned.Add(geometry);
-        return geometry;
+    public Point3d Flowed(Rail target, LawPlacement placement, Point3d point) {
+        double normalized = path.ClosestPoint(point, out double t) ? _arcs.At(t) / _arcs.Total : double.NaN;
+        int station = int.Max(_parameters.BinarySearch(t) switch { >= 0 and var exact => exact, var insert => ~insert - 1 }, 0);
+        return target._arcs.TryParameter(normalized * target._arcs.Total, out double onTarget)
+            ? placement.At(Transported(station, t), target.Transported(station, onTarget), normalized, point)
+            : point;
     }
 
-    public IO<GeometryBase> Stage<T>(T target, int index, rasm_rhino_morph_settings settings) where T : GeometryBase
-        => from documentOwned in IO.lift(() => target.IsDocumentControlled)
-           let prepare = target switch {
-               Surface surface and not Extrusion when !settings.preserve_structure => Products.Of<GeometryBase>(surface.ToBrep).Map(Add),
-               _ => from copy in Products.Copied(target).Map(Add)
-                    from deformable in Edits.Deformable(copy, index)
-                    select (GeometryBase)Add(deformable),
-           }
-           from staged in documentOwned ? prepare.OnUiThread() : prepare
-           select staged;
-
-    public Seq<T> Transfer<T>(Seq<T> geometry) where T : GeometryBase {
-        geometry.Iter(part => _owned.Remove(part));
-        return geometry;
-    }
-
-    public void Dispose() {
-        toSeq(_owned).Iter(static geometry => geometry.Dispose());
-        _owned.Clear();
+    private Plane Transported(int station, double t) {
+        (Point3d origin, Vector3d tangent) = CurveEvaluation.Ray(path, t);
+        Plane frame = stations[station].Frame;
+        Vector3d side = Vector3d.CrossProduct(tangent, frame.XAxis);
+        Vector3d up = side.IsTiny() ? Vector3d.CrossProduct(frame.ZAxis, tangent) : side / side.Length;
+        return new() { Origin = origin, XAxis = Vector3d.CrossProduct(up, tangent), YAxis = up, ZAxis = tangent };
     }
 }
 
@@ -115,27 +106,34 @@ public static class Morphs {
     // --- [GEOMETRY]
 
     public static IO<Seq<T>> Morph<T>(Tolerances tolerances, Seq<T> targets, MorphKind kind, bool preserveStructure, bool quickPreview) where T : GeometryBase
-        => (from morph in Made(kind, tolerances)
-            from owned in use(static () => new MorphBatch())
-            let settings = Settings(tolerances, preserveStructure, quickPreview)
-            from staged in targets.Map((target, index) => owned.Stage(target, index, settings)).TraverseM(static stage => stage).As()
-            from applied in morph.Match(
-                Left: control => IO.lift(() => ControlApply(control, settings, staged)),
+        => Made(kind, tolerances).Bind(morph => Moved(morph, targets, Settings(tolerances, preserveStructure, quickPreview))).Bracket();
+
+    private static IO<Seq<T>> Moved<T>(Either<MorphControl, SpaceMorph> morph, Seq<T> targets, rasm_rhino_morph_settings settings) where T : GeometryBase
+        => (from staged in targets.Map((target, index) => Staged(target, index, settings)).TraverseM(static stage => stage).As()
+            from applied in IO.lift(() => morph.Match(
+                Left: control => ControlApply(control, settings, staged),
                 Right: space => NativeAvailable && NativeGeometryMorph.CanBorrow(space)
-                    ? IO.lift(() => NativeApply(space, staged, settings))
-                    : IO.lift(() => PointSpaceMorph.WithSettings(space, settings, configured =>
-                        Products.Each(staged, (geometry, index) => configured.Apply(() => configured.Morph(geometry), geometry.ObjectType, index))
-                            .Map(static _ => unit))))
-            from validated in staged.Map((geometry, index) =>
-                from valid in IO.lift(() => geometry.IsValidWithLog(out string log)
-                    ? Fin.Succ(unit)
-                    : Fault.Of(RhinoReason.Invalid, geometry.ObjectType, index, Error.New(log)))
+                    ? NativeApply(space, staged, settings)
+                    : PointSpaceMorph.WithSettings(space, settings, configured =>
+                        Products.Each(staged, (geometry, index) => configured.Apply(() => configured.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit))))
+            from moved in staged.Map((geometry, index) =>
+                from valid in IO.lift(() => geometry.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Invalid, geometry.ObjectType, index, Error.New(log)))
                 from result in targets[index] is Surface and not Extrusion && geometry is Brep brep
-                    ? Products.Of<GeometryBase>(brep.Faces[0].DuplicateSurface).Map(owned.Add)
+                    ? Superseded(brep, Products.Acquired(Products.Of<GeometryBase>(brep.Faces[0].DuplicateSurface)))
                     : IO.pure(geometry)
                 from typed in IO.lift(Conversions.Cast<T>(result, result.ObjectType))
-                select typed).TraverseM(static validate => validate).As()
-            select owned.Transfer(validated)).Bracket();
+                select typed).TraverseM(static move => move).As()
+            select moved).BracketFail();
+
+    private static IO<GeometryBase> Staged(GeometryBase target, int index, rasm_rhino_morph_settings settings)
+        => target is Surface surface and not Extrusion && !settings.preserve_structure
+            ? Products.Acquired(Products.OnGeometry([surface], Products.Of<GeometryBase>(surface.ToBrep)))
+            : Products.Acquired(Products.Copied(target)).Bind(copy => Superseded(copy, Edits.Retained(copy, Edits.Deformable(copy, index))));
+
+    private static IO<GeometryBase> Superseded(GeometryBase prior, IO<GeometryBase> make)
+        => from made in make
+           from released in when(!ReferenceEquals(prior, made), IO.lift(prior.Dispose)).As()
+           select made;
 
     public static IO<Seq<Plane>> Morph(Tolerances tolerances, Seq<Plane> planes, MorphKind kind, bool quickPreview)
         => (from morph in Made(kind, tolerances)
@@ -153,7 +151,7 @@ public static class Morphs {
             from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
             from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                 ? NativePoints(space, points)
-                : IO.lift(() => points.Map(point => PointSpaceMorph.MappedPoint(space, point)).Strict())
+                : IO.lift(() => PointSpaceMorph.Mapped(space, points))
             select morphed).Bracket();
 
     private static Fin<Unit> ControlApply(MorphControl control, rasm_rhino_morph_settings settings, Seq<GeometryBase> subjects) {
@@ -207,7 +205,7 @@ public static class Morphs {
             sequence: static (held, of) => Products.Each(of.Parts.Map(part => Made(part, held).Bind(plan =>
                     IO.lift(plan.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, part)))))).Bind(static parts => NativeAvailable && AreNative(parts)
                     ? NativeSequence(parts)
-                    : IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph((point, settings) => parts.Fold(point, (at, part) => PointSpaceMorph.MappedPoint(part, at, settings)))))),
+                    : IO.pure(Right<MorphControl, SpaceMorph>(PointSpaceMorph.Sequence(parts)))),
             point: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(of.Map))),
             lattice: static (_, of) => NativeAvailable ? NativeLattice(of) :
                 from valid in Products.Accepted(() => of.Reference.IsValid)
@@ -220,23 +218,8 @@ public static class Morphs {
                 from source in IO.lift(() => new Frames.Along(of.Source, of.Sampling).Stations(held))
                 from target in IO.lift(new Frames.Along(of.Target, new Spacing.Lengths(source.Map(static station => station.Normalized))).Stations(held))
                 from paired in IO.lift(Fault.Unless(source.Count >= 2 && source.Count == target.Count, RhinoReason.Mismatched, (source.Count, target.Count)))
-                let parameters = source.Map(static station => station.Parameter).ToArray()
-                let length = of.Source.Path.GetLength()
-                select Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => Flowed(of, parameters, length, source, target, point))));
-
-    private static Point3d Flowed(MorphKind.Along of, double[] parameters, double length, Seq<Station> source, Seq<Station> target, Point3d point)
-        => length > 0d
-        && of.Source.Path.ClosestPoint(point, out double t)
-        && of.Source.Path.GetLength(new Interval(of.Source.Path.Domain.T0, t)) / length is var normalized
-        && of.Target.Path.NormalizedLengthParameter(normalized, out double onTarget)
-        && System.Array.BinarySearch(parameters, t) switch { >= 0 and var exact => exact, var insert => Math.Max(~insert - 1, 0) } is var station
-            ? of.Placement.At(Transported(of.Source.Path, source[station].Frame, t), Transported(of.Target.Path, target[station].Frame, onTarget), normalized) * point
-            : point;
-
-    private static Plane Transported(Curve path, Plane frame, double t) {
-        Vector3d tangent = path.TangentAt(t);
-        return new(path.PointAt(t), frame.XAxis - (frame.XAxis * tangent * tangent), Vector3d.CrossProduct(tangent, frame.XAxis));
-    }
+                from rails in IO.lift(() => (Source: new Rail(of.Source.Path, source), Target: new Rail(of.Target.Path, target)))
+                select Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => rails.Source.Flowed(rails.Target, of.Placement, point))));
 
     private static IO<Either<MorphControl, SpaceMorph>> Bent(MorphKind.Bend bend, Option<double> angle, bool straight)
         => !bend.NonAttenuated
@@ -261,7 +244,7 @@ public static class Morphs {
     // --- [NATIVE]
 
     [SupportedOSPlatformGuard("macos")]
-    private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
+    internal static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
 
     [SupportedOSPlatform("macos")]
     private static bool AreNative(Seq<SpaceMorph> parts) => parts.ForAll(NativeGeometryMorph.CanBorrow);
@@ -330,11 +313,10 @@ public static class Morphs {
                Transform normalize = Transform.Scale(Plane.WorldXY, Scale(box.X), Scale(box.Y), Scale(box.Z))
                    * Transform.Translation(-box.X.T0, -box.Y.T0, -box.Z.T0)
                    * Transform.PlaneToPlane(box.Plane, Plane.WorldXY);
-               Point3d[] points = [.. lattice.Volume.Controls.Map(static point => point.ToPoint3d())];
-               fixed (Point3d* first = points) {
+               fixed (Vector3D<double>* first = lattice.Volume.Controls.AsSpan()) {
                    rasm_rhino_morph_definition definition = new() {
                        kind = rasm_rhino_morph_kind.lattice,
-                       source = new() { lattice = new() { world_to_unit = normalize, points = first, count = (uint)points.Length } },
+                       source = new() { lattice = new() { world_to_unit = normalize, points = (Point3d*)first, count = (uint)lattice.Volume.Controls.Count } },
                    };
                    definition.source.lattice.cv_count[0] = lattice.Volume.UDegree + 1;
                    definition.source.lattice.cv_count[1] = lattice.Volume.VDegree + 1;

@@ -2,16 +2,14 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThreadRead) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class UiThreadReadRule() : RuleSource(Descriptors.s_uiThreadRead) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);

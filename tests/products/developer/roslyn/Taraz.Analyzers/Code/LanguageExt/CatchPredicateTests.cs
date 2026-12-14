@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAnalyzer, LanguageExtCodeFix> {
+public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRule, LanguageExtCodeFix> {
     [Fact]
     public Task RewritesPredicateCatchOverEvaluatedFailureToCatchOperator() => VerifyCodeFixAsync(
         """

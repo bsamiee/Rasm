@@ -1,6 +1,8 @@
+#include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -20,6 +22,13 @@
 namespace rasm::rhino::viewport {
 
 namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Image_reader {
+    rasm_rhino_image_kind kind;
+    std::expected<Image, Refusal> (*read)(const rasm_rhino_image_content&);
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,14 +59,21 @@ auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
     return require(!text.IsEmpty(), Refusal::invalid).transform([&text] { return Image{Svg{.text = text}}; });
 }
 
-auto raster_of(Svg& svg, unsigned int viewport, const rasm_rhino_viewport_rectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
-    const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
+auto rasterize(Svg& svg, unsigned int viewport, unsigned int frame, const rasm_rhino_viewport_rectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
     const unsigned int previous = std::ranges::fold_left(
         svg.rasters | std::views::filter([viewport, frame](const Raster& raster) { return raster.viewport == viewport && raster.frame < frame; }) | std::views::transform(&Raster::frame),
         0U,
         std::ranges::max);
     std::erase_if(svg.rasters,
-        [viewport, previous](const Raster& raster) { return CRhinoViewport::FromRuntimeSerialNumber(raster.viewport) == nullptr || (raster.viewport == viewport && raster.frame < previous); });
+        [viewport, previous](const Raster& raster) { return raster.viewport == viewport ? raster.frame < previous : CRhinoViewport::FromRuntimeSerialNumber(raster.viewport) == nullptr; });
+    auto dib = std::make_unique<CRhinoDib>();
+    return require(dib->ReadFromSvgData(svg.text, destination.width, destination.height), Refusal::declined).transform([&] {
+        return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
+    });
+}
+
+auto raster_of(Svg& svg, unsigned int viewport, const rasm_rhino_viewport_rectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
+    const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
     const auto held = std::ranges::find_if(svg.rasters, [viewport, &destination](const Raster& raster) {
         return raster.viewport == viewport && std::cmp_equal(raster.dib->Width(), destination.width) && std::cmp_equal(raster.dib->Height(), destination.height);
     });
@@ -66,13 +82,18 @@ auto raster_of(Svg& svg, unsigned int viewport, const rasm_rhino_viewport_rectan
             cached.frame = frame;
             return std::cref(*cached.dib);
         })
-        .or_else([&](Refusal) {
-            auto dib = std::make_unique<CRhinoDib>();
-            return require(dib->ReadFromSvgData(svg.text, destination.width, destination.height), Refusal::declined).transform([&] {
-                return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
-            });
-        });
+        .or_else([&](Refusal) { return rasterize(svg, viewport, frame, destination); });
 }
+
+// --- [TABLES] --------------------------------------------------------------------------
+
+constexpr std::array image_readers{
+    Image_reader{.kind = rasm_rhino_image_kind_svg,
+        .read = [](const rasm_rhino_image_content& content) static { return present(static_cast<const ON_wString*>(content.svg), Refusal::invalid).and_then(svg_of); }},
+    Image_reader{.kind = rasm_rhino_image_kind_bitmap, .read = [](const rasm_rhino_image_content& content) static { return bitmap_of(content.bitmap); }},
+};
+
+static_assert(image_readers.size() == magic_enum::enum_count<rasm_rhino_image_kind>());
 
 }
 
@@ -109,15 +130,8 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewpo
 
 auto define_image(State& state, const rasm_rhino_image_definition& spec) -> std::expected<rasm_rhino_handle, Refusal> {
     return state.images.add([&spec](rasm_rhino_handle) {
-        return enumerator_of(spec.kind).and_then([&spec](rasm_rhino_image_kind kind) {
-            switch (kind) {
-            case rasm_rhino_image_kind_svg:
-                return present(static_cast<const ON_wString*>(spec.content.svg), Refusal::invalid).and_then(svg_of);
-            case rasm_rhino_image_kind_bitmap:
-                return bitmap_of(spec.content.bitmap);
-            }
-            unreachable_enumerator();
-        });
+        const auto found = std::ranges::find(image_readers, spec.kind, &Image_reader::kind);
+        return found == image_readers.end() ? std::unexpected{Refusal::invalid} : found->read(spec.content);
     });
 }
 

@@ -92,9 +92,11 @@ public final class ComputeEffectSession: Sendable {
     }
 
     internal func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+        width: Int, height: Int, depth: Int? = nil, pixelFormat: MTLPixelFormat, label: String, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+        descriptor.textureType = depth == nil ? .type2D : .type3D
+        descriptor.depth = depth ?? 1
         descriptor.mipmapLevelCount = levels
         descriptor.usage = usage
         descriptor.storageMode = .private
@@ -105,10 +107,14 @@ public final class ComputeEffectSession: Sendable {
         try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, .buffer(bytes: length), label: label)
     }
 
-    internal func initializationMarker(label: String) throws(RenderingError) -> any MTLBuffer {
-        let marker = try makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared, label: label)
-        unsafe marker.contents().storeBytes(of: UInt32.zero, as: UInt32.self)
-        return marker
+    /// Holds one indirect dispatch per grid, whose threads the first completed graph clears.
+    internal func seedArguments(_ grids: MTLSize..., label: String) throws(RenderingError) -> any MTLBuffer {
+        let records = grids.map { grid in
+            MTLDispatchThreadsIndirectArguments(threadsPerGrid: (UInt32(grid.width), UInt32(grid.height), UInt32(grid.depth)), threadsPerThreadgroup: (32, UInt32(min(8, grid.height)), 1))
+        }
+        let arguments = try makeBuffer(length: records.count * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride, options: .storageModeShared, label: label)
+        unsafe arguments.contents().initializeMemory(as: MTLDispatchThreadsIndirectArguments.self, from: records, count: records.count)
+        return arguments
     }
 
     private func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {

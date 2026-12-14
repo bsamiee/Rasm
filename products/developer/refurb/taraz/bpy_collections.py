@@ -1,17 +1,19 @@
 """Type tests against RNA collection structs no runtime value matches."""
 
-from mypy.nodes import CallExpr, OpExpr, RefExpr, TupleExpr, TypeAlias, TypeInfo
+from collections.abc import Iterable
+from typing import override, Self
+
+from mypy.nodes import OpExpr, RefExpr, TupleExpr, TypeAlias, TypeInfo
 from mypy.patterns import ClassPattern
 from mypy.types import flatten_nested_unions, get_proper_type, Instance
-from refurb.error import Error
 
-from .findings import Finding
+from .rules import File, Rule
 from .traversal import descended
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorCollectionTypeTest(Finding):
+class ErrorCollectionTypeTest(Rule):
     """Type test against an RNA collection struct no `bpy_prop_collection` value matches in place of a read through the owner.
 
     Bad:
@@ -31,28 +33,25 @@ class ErrorCollectionTypeTest(Finding):
     code = 105
     categories = ("bpy",)
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def check(node: CallExpr | ClassPattern, errors: list[Error]) -> None:
-    """Reports each `isinstance`, `issubclass`, or class pattern naming a struct the stubs derive from both `bpy_prop_collection` and `bpy_struct`, through nested tuples and `|` unions at any depth."""
-    match node:
-        case CallExpr(callee=RefExpr(fullname="builtins.isinstance" | "builtins.issubclass"), args=[_, tested]) | ClassPattern(class_ref=tested):
-            errors.extend(
-                ErrorCollectionTypeTest.from_node(reference, f"`{info.fullname}` names a collection declaration, read the collection as its owner's attribute")
-                for reference in descended(
-                    (tested,),
-                    lambda reference: reference.items if isinstance(reference, TupleExpr) else (reference.left, reference.right) if isinstance(reference, OpExpr) and reference.op == "|" else (),
-                )
-                if isinstance(reference, RefExpr) and isinstance(owner := reference.node, TypeInfo | TypeAlias)
-                for found in ((owner,) if isinstance(owner, TypeInfo) else map(get_proper_type, flatten_nested_unions([owner.target])))
-                if isinstance(info := found.type if isinstance(found, Instance) else found, TypeInfo) and info.has_base("bpy.types.bpy_prop_collection") and info.has_base("bpy.types.bpy_struct")
+    @override
+    @classmethod
+    def found(cls, file: File, /) -> Iterable[Self]:
+        """Reports each `isinstance`, `issubclass`, or class pattern naming a struct the stubs derive from both `bpy_prop_collection` and `bpy_struct`, through nested tuples and `|` unions at any depth."""
+        return (
+            cls.at(reference, f"`{info.fullname}` names a collection declaration, read the collection as its owner's attribute")
+            for reference in descended(
+                (
+                    *(call.args[1] for _, call in file.calls(("builtins.isinstance", "builtins.issubclass")) if len(call.args) == 2),
+                    *(pattern.class_ref for pattern in file.nodes(ClassPattern)),
+                ),
+                lambda part: part.items if isinstance(part, TupleExpr) else (part.left, part.right) if isinstance(part, OpExpr) and part.op == "|" else (),
             )
-        case _:
-            pass
+            if isinstance(reference, RefExpr) and isinstance(owner := reference.node, TypeInfo | TypeAlias)
+            for found in ((owner,) if isinstance(owner, TypeInfo) else map(get_proper_type, flatten_nested_unions([owner.target])))
+            if isinstance(info := found.type if isinstance(found, Instance) else found, TypeInfo) and info.has_base("bpy.types.bpy_prop_collection") and info.has_base("bpy.types.bpy_struct")
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorCollectionTypeTest", "check")
+__all__ = ("ErrorCollectionTypeTest",)

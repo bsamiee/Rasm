@@ -81,15 +81,13 @@ private struct PreparedRenderCommand: Sendable {
 private struct VectorRasterPass: Sendable {
     let render: Pass.Render
     let attachments: RenderAttachments
-    let windingPipeline: any MTLRenderPipelineState
-    let resolvePipeline: any MTLRenderPipelineState
+    let pipeline: any MTLRenderPipelineState
     let geometry: VectorGeometryBuffers
     let primitiveCount: Int
 
     func encode(into graph: inout PassGraph) throws(RenderingError) {
         let vertex = try graph.argumentTable(buffers: [.buffer(geometry.uniforms), .buffer(geometry.primitives)])
-        let windingArguments = try graph.argumentTable(buffers: [.address(0), .buffer(geometry.primitives), .buffer(geometry.molecules)])
-        let resolveArguments = try graph.argumentTable(buffers: [
+        let fragment = try graph.argumentTable(buffers: [
             .address(0), .buffer(geometry.primitives), .buffer(geometry.molecules), .address(0), .address(0), .buffer(geometry.clipSpans), .buffer(geometry.clips)
         ])
         let usages = [geometry.uniforms, geometry.primitives, geometry.molecules, geometry.clipSpans, geometry.clips].map { buffer in
@@ -98,14 +96,9 @@ private struct VectorRasterPass: Sendable {
         try render.descriptor.withLock { descriptor throws(RenderingError) in
             try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages) { scope in
                 scope.setArgumentTable(vertex, atStages: .vertex)
-                (0..<primitiveCount).forEach { primitive in
-                    scope.setRenderPipelineState(windingPipeline)
-                    scope.setArgumentTable(windingArguments, atStages: .fragment)
-                    scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, baseInstance: primitive)
-                    scope.setRenderPipelineState(resolvePipeline)
-                    scope.setArgumentTable(resolveArguments, atStages: .fragment)
-                    scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, baseInstance: primitive)
-                }
+                scope.setArgumentTable(fragment, atStages: .fragment)
+                scope.setRenderPipelineState(pipeline)
+                scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: primitiveCount)
             }
         }
     }
@@ -667,35 +660,17 @@ public final class Renderer: Sendable {
 
     private func prepareVectorRaster(scene: VectorSceneData, target: any MTLTexture, library: PipelineLibrary) async throws(RenderingError) -> VectorRasterPass {
         let label = "Vector raster"
-        let winding = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: target.width, height: target.height, mipmapped: false)
-        winding.storageMode = .memoryless
-        winding.usage = .renderTarget
-        let windingTexture: any MTLTexture =
-            switch device.makeTexture(descriptor: winding) {
-            case let texture?: texture
-            case nil: throw .init(.unavailable(.texture(width: target.width, height: target.height)))
-            }
         let background = scene.backgroundColor
         let descriptor = Pass.Render.color(
             target, load: .clear, clear: MTLClearColorMake(Double(background.x * background.w), Double(background.y * background.w), Double(background.z * background.w), Double(background.w)))
-        descriptor.colorAttachments[1]?.texture = windingTexture
-        descriptor.colorAttachments[1]?.loadAction = .clear
-        descriptor.colorAttachments[1]?.storeAction = .dontCare
         let attachments = try RenderAttachments(descriptor, device: device)
         let render = Pass.Render(descriptor: descriptor, label: label)
-        async let windingPipeline = Result { () async throws(RenderingError) in
-            try await library.renderPipeline(
-                vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_winding_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount,
-                writeMasks: [[], .all])
-        }
         async let resolve = Result { () async throws(RenderingError) in
             try await library.renderPipeline(
                 vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
         }
         async let geometry = Result { () async throws(RenderingError) in try await vectorPreparation.raster(for: scene) }
-        return VectorRasterPass(
-            render: render, attachments: attachments, windingPipeline: try await windingPipeline.get(), resolvePipeline: try await resolve.get(), geometry: try await geometry.get(),
-            primitiveCount: scene.primitives.count)
+        return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), geometry: try await geometry.get(), primitiveCount: scene.primitives.count)
     }
 
     private static func prepareDispatch(

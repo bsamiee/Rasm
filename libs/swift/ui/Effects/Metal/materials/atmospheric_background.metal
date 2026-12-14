@@ -15,7 +15,8 @@ struct Atmosphere {
 
 static inline auto sphere_distance(const float3 point, const float3 ray, const float radius) -> float2 {
     const float projection = metal::dot(point, ray);
-    const float discriminant = projection * projection + (radius - metal::fast::length(point)) * (radius + metal::fast::length(point));
+    const float distance = metal::fast::length(point);
+    const float discriminant = projection * projection + (radius - distance) * (radius + distance);
     const float delta = metal::sqrt(discriminant);
     return -projection + float2(-delta, delta);
 }
@@ -75,11 +76,17 @@ static inline auto sky_scattering(const float3 origin, const float3 ray, const f
 static inline auto cloud_density(const float3 p, const float4 form, const float4 travel, const float footprint, const uint seed) -> float {
     const float altitude = (p.y - form.x) / (form.y - form.x);
     const float3 place = (p + float3(travel.x, 0.0F, travel.y) * travel.z) / travel.w;
-    const float broad = 0.5F + 0.7F * fbm(3, float4(place * float3(0.72F, 0.6F, 0.72F), 0.0F), {2.0F, 0.51F, 2.07F}, seed);
-    const float erosion = 0.5F + fbm(3, float4(place * 4.3F, 0.0F), {1.0F, 0.43F, 2.1F}, branch(seed, 1U));
-    const float resolved = metal::saturate(1.0F - 3.0F * footprint / travel.w);
     const float shape = metal::smoothstep(0.0F, 0.14F, altitude) * (1.0F - metal::smoothstep(0.49F, 1.0F, altitude));
-    return metal::saturate((broad - (1.0F - form.z)) * 3.1F - 0.23F * erosion * resolved) * form.w * shape;
+    const auto filled = [&]() -> float {
+        constexpr float erosion_weight = 0.23F;
+        const float resolved = erosion_weight * metal::saturate(1.0F - 3.0F * footprint / travel.w);
+        const float broad = 0.5F + 0.7F * fbm(3, float4(place * float3(0.72F, 0.6F, 0.72F), 0.0F), {2.0F, 0.51F, 2.07F}, seed);
+        const float lifted = (broad - (1.0F - form.z)) * 3.1F;
+        const auto erosion = [&] { return 0.5F + fbm(3, float4(place * 4.3F, 0.0F), {1.0F, 0.43F, 2.1F}, branch(seed, 1U)); };
+        const bool eroded = resolved > 0.0F && lifted > -0.5F * resolved && lifted < 1.0F + 1.5F * resolved;
+        return metal::saturate(eroded ? lifted - resolved * erosion() : lifted) * form.w * shape;
+    };
+    return shape > 0.0F ? filled() : 0.0F;
 }
 
 static inline auto cloud_transmission(const float3 p, const float3 sun, const float4 form, const float4 travel, const uint seed) -> float {

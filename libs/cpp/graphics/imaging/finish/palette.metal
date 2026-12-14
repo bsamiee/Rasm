@@ -18,11 +18,16 @@ template <auto& Offset>
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
     constant Palette_parameters& parameters [[buffer(0)]],
     constant rasm_metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 within [[thread_position_in_grid]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
+    threadgroup float4 palette[256];
+    const auto entry = cached_table(palette, entries, index, size.x * size.y);
+    const uint colors = table_size(entries);
     const uint2 position = grid_position(within, origin);
     const float4 color = unpremultiply_translucent(input.read(position));
-    const float3 lift = color.a > 0.0F ? palette_spread(entries) * parameters.strength * Offset(parameters, position) : float3(0.0F);
-    output.write(premultiply_translucent(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
+    const float3 lift = color.a > 0.0F ? palette_spread(colors) * parameters.strength * Offset(parameters, position) : float3(0.0F);
+    output.write(premultiply_translucent(float4(nearest_color(entry, colors, color.rgb + lift), color.a)), position);
 }
 
 template [[host_name("palette_ordered")]] [[kernel]] decltype(palette_dithered<ordered_offset>) palette_dithered<ordered_offset>;
@@ -36,5 +41,12 @@ template [[host_name("palette_blue_noise")]] [[kernel]] decltype(palette_dithere
     constant rasm_metal_step_window& window [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
-    diffused(output, input, parameters.dither, parameters.strength, [=](const float3 value) { return nearest_entry(entries, value); }, window, local, size);
+    threadgroup float4 weights[64];
+    threadgroup float4 palette[256];
+    const uint index = local.y * size.x + local.x;
+    const uint lanes = size.x * size.y;
+    const auto weight = cached_table(weights, parameters.dither.weights, index, lanes);
+    const auto entry = cached_table(palette, entries, index, lanes);
+    const uint colors = table_size(entries);
+    diffused(output, input, parameters.dither, weight, parameters.strength, [=](const float3 value) { return nearest_color(entry, colors, value); }, window, local, size);
 }

@@ -52,6 +52,10 @@ typedef struct Dust_field {
     uint32_t height;
 } Dust_field;
 
+static_assert(sizeof(Cell_parameters) == 56U && alignof(Cell_parameters) == 4U);
+static_assert(sizeof(Particle_layer) == 280U && alignof(Particle_layer) == 4U);
+static_assert(sizeof(Dust_field) == 288U && alignof(Dust_field) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

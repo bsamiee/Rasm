@@ -210,7 +210,7 @@ extern "C" rasm_rhino_status rasm_rhino_content_selection_read(uint32_t document
         [=](ON_SimpleArray<ON_UUID>& result) {
             return with_selector(document, kind, [&](const CRhRdkSdkContentSelector& selector) {
                 CRhRdkInstanceIdArray selected;
-                return require(selector.GetSelection(selected), Refusal::declined).and_then([&] { return require(assign_range(result, selected), Refusal::out_of_memory); });
+                return require(selector.GetSelection(selected), Refusal::declined).transform([&] { result = std::move(selected); });
             });
         },
         borrowed(static_cast<ON_SimpleArray<ON_UUID>*>(contents)));
@@ -222,7 +222,7 @@ extern "C" rasm_rhino_status rasm_rhino_content_selection_set(uint32_t document,
             return with_selector(document, kind, [&](const CRhRdkSdkContentSelector& selector) {
                 CRhRdkInstanceIdArray selected;
                 return ids.Count() == 0 ? require(selector.UnselectAllContent(), Refusal::declined)
-                                        : require(assign_range(selected, ids), Refusal::out_of_memory).and_then([&] { return require(selector.SetSelection(selected), Refusal::declined); });
+                                        : assign_range(selected, ids).and_then([&] { return require(selector.SetSelection(selected), Refusal::declined); });
             });
         },
         borrowed(static_cast<const ON_SimpleArray<ON_UUID>*>(contents)));

@@ -22,7 +22,7 @@ use rustc_middle::ty::{Ty, TyCtxt};
 use rustc_span::{Span, Symbol};
 
 use super::{Cause, body_output, failure_cause, receiver_and_arguments, singular, unread, untyped_kind};
-use crate::{associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pointee, result_parts};
+use crate::{Shared, associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pointee, result_parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         let methods: [(&[&str], _); _] = [
             (
                 &[

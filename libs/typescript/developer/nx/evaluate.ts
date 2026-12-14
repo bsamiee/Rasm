@@ -27,6 +27,11 @@ type SourceTools = {
     readonly isContained: (relativePath: string) => boolean;
 };
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MAX_CACHE_ENTRIES = 512;
+const MAX_WORKER_EVALUATIONS = 512;
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluator', {
@@ -50,7 +55,7 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
         const acquire = Effect.acquireRelease(
             Effect.sync(() => {
                 const thread = new Worker(new URL(import.meta.url), {
-                    env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1', NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') },
+                    env: { ...env, NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') },
                 });
                 thread.unref();
                 threads.add(thread);
@@ -77,7 +82,7 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
                 return {
                     thread,
                     pending,
-                    isAlive: () => state.alive,
+                    isAlive: () => state.alive && state.nextId < MAX_WORKER_EVALUATIONS,
                     takeId: () => {
                         const next = state.nextId + 1;
                         state.nextId = next;
@@ -127,6 +132,19 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
 const pooled = Evaluator.make(false).pipe(Layer.effect(Evaluator), ManagedRuntime.make);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const putLru = <K, V>(store: Map<K, V>, key: K, value: V, limit = MAX_CACHE_ENTRIES): V => {
+    store.delete(key);
+    store.set(key, value);
+    Option.fromUndefinedOr(store.size > limit ? store.keys().next().value : undefined).pipe(Option.map((oldest) => store.delete(oldest)));
+    return value;
+};
+
+const getOrPutLru = <K, V>(store: Map<K, V>, key: K, create: () => V, limit = MAX_CACHE_ENTRIES): V =>
+    Option.fromUndefinedOr(store.get(key)).pipe(
+        Option.map((value) => putLru(store, key, value, limit)),
+        Option.getOrElse(() => putLru(store, key, create(), limit)),
+    );
 
 const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, string>>, frontier: readonly string[], seen: ReadonlySet<string>): readonly ModuleEdge[] =>
     Array.match(frontier, {
@@ -197,7 +215,7 @@ if (import.meta.main && parentPort !== null) {
                                       const finalUrl = Option.getOrElse(targetUrl, () => resolved.url);
                                       recording.edges.push([finalUrl, specifier]);
                                       (specifier.startsWith('file://') || isAbsolute(specifier) ? [] : Array.fromNullishOr(context.parentURL)).forEach((parentUrl) => {
-                                          staticGraph.getOrInsertComputed(parentUrl, () => new Map()).set(finalUrl, specifier);
+                                          putLru(getOrPutLru(staticGraph, parentUrl, () => new Map()), finalUrl, specifier);
                                       });
                                       return Option.match(targetUrl, { onNone: () => resolved, onSome: (url) => ({ ...resolved, url }) });
                                   },
@@ -223,7 +241,7 @@ if (import.meta.main && parentPort !== null) {
                     onSome: ({ source: current, tools: active }) => {
                         const envHash = active.hashObject(stated);
                         const entry = Option.liftThrowable(active.realpathSync)(current.entry).pipe(Option.getOrElse(() => current.entry));
-                        const root = realpaths.getOrInsertComputed(current.workspaceRoot, () => active.realpathSync(current.workspaceRoot));
+                        const root = getOrPutLru(realpaths, current.workspaceRoot, () => active.realpathSync(current.workspaceRoot));
                         recording.edges = [];
                         recording.source = Option.some({ entry, envHash, root });
                         Record.keys<string, unknown>(active.cache)
@@ -232,7 +250,7 @@ if (import.meta.main && parentPort !== null) {
                                 const mtimeMs = Option.liftThrowable((at: string) => active.statSync(at).mtimeMs)(key).pipe(Option.getOrElse(() => -1));
                                 const isEntry = key === entry;
                                 const prior = cjsMtimes.get(key);
-                                cjsMtimes.set(key, { mtimeMs, envHash });
+                                putLru(cjsMtimes, key, { mtimeMs, envHash });
                                 return prior === undefined || prior.mtimeMs !== mtimeMs || (isEntry && prior.envHash !== envHash);
                             })
                             .forEach((key) => {

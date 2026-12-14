@@ -30,6 +30,8 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
 
     // --- [STATE]
 
+    private static readonly View s_unmarked = new View.Box { Role = StyleRole.Status, Opacity = Fraction.MinValue };
+
     public Func<string, Seq<Span>> Tokens { get; init; } = static line => [line];
     public Seq<Decoration> Decorations { get; init; }
     public Search Find { get; init; } = Search.Everything;
@@ -47,91 +49,86 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
         return Drawn(culture, toSeq(Range(0, Lines.Count)).Filter(line => !hidden.Contains(line)).Map(static line => Some(line)), None);
     }
 
-    internal static System.Range Clamped(System.Range range, int length)
-        => int.Clamp(range.Start.GetOffset(length), 0, length) switch { var start => start..int.Clamp(range.End.GetOffset(length), start, length) };
+    internal static System.Range Clamped(System.Range range, int length) {
+        int start = int.Clamp(range.Start.GetOffset(length), 0, length);
+        return start..int.Clamp(range.End.GetOffset(length), start, length);
+    }
 
     internal static Seq<int> Spanned(System.Range lines) => lines.End.Value > lines.Start.Value ? toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value)) : [];
 
-    internal static View Number(Option<int> number, int count, CultureInfo culture)
-        => new View.Overlay(new View.Text([count.ToString(culture)]) { Opacity = Fraction.MinValue }, number.Map(at => (View)new View.Text([at.ToString(culture)]) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }).ToSeq());
+    internal static Func<Option<int>, View> Numbers(int count, CultureInfo culture) {
+        View widest = new View.Text([count.ToString(culture)]) { Opacity = Fraction.MinValue };
+        return number => new View.Overlay(widest, number.Map(at => (View)new View.Text([at.ToString(culture)]) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }).ToSeq());
+    }
 
     // --- [ROWS]
 
     internal View Drawn(CultureInfo culture, Seq<Option<int>> shown, Option<Seq<Key>> follows) {
         Seq<Row<Option<int>>> rows = shown.Map((line, index) => new Row<Option<int>>(line, Line(line.IfNone(Lines.Count + index)), 0, None)).Strict();
-        HashMap<Key, Option<int>> lines = toHashMap(rows.Map(static row => (row.Key, row.Item)));
-        Part.Choice choice = Choice(rows.Map(static row => row.Key));
-        HashMap<int, Seq<Decoration>> marks = toHashMap(Decorations.GroupBy(static mark => mark.Line).Select(static group => (group.Key, toSeq(group))));
+        Part.Choice choice = Choice(rows.Map(static row => row.Key).Strict());
+        ILookup<int, Decoration> marks = Decorations.ToLookup(static mark => mark.Line);
         HashSet<int> folds = toHashSet(Folds.Map(static fold => fold.Start.Value));
         bool glyphs = Decorations.Exists(static mark => mark.Glyph.IsSome);
-        View body = Row.Drawn(rows, _ => choice, row => Lined(culture, choice.Value.Holds(row.Key), row.Item, marks, folds, glyphs), Realized, Wrap) with {
-            Lift = Lift.Text(key => lines.Find(key).Bind(static line => line).Bind(line => Lines.At(line))),
+        Func<Option<int>, View> number = Numbers(Lines.Count, culture);
+        View body = Row.Drawn(rows, _ => choice, Lined, Realized, Wrap) with {
+            Lift = Lift.Text(key => Optional(key as Key.Ordinal).Bind(line => Lines.At((int)line.Index))),
         };
         View vertical = new View.Scroll(PhysicalAxis.Vertical, body) { Follows = follows }.Grown;
         return Wrap ? vertical : new View.Scroll(PhysicalAxis.Horizontal, vertical).Grown;
+
+        View Lined(Row<Option<int>> row) {
+            Seq<Decoration> here = row.Item.ToSeq().Bind(line => toSeq(marks[line])).Strict();
+            Seq<string> helps = here.Choose(static mark => mark.Help);
+            Seq<View> gutter = (Numbered ? Seq(number(row.Item.Map(static at => at + 1))) : [])
+                + (glyphs ? Seq(here.Find(static mark => mark.Glyph.IsSome).Map(static mark => (View)new View.Box { Role = mark.Glyph, States = mark.States }).IfNone(s_unmarked)) : [])
+                + Folding.Map(folding => Disclosure.Chevron(
+                    row.Item.Filter(folds.Contains).Map(_ => !folding.Closed.Contains(row.Key)),
+                    row.Item.Map(_ => folding.Toggled(Edit.Of(EditPhase.Commit, folding.Closed.SymmetricExcept([row.Key])))))).ToSeq();
+            return new View.Flex(PhysicalAxis.Horizontal, [
+                new View.Flex(PhysicalAxis.Horizontal, gutter) {
+                    Role = StyleRole.Gutter,
+                    States = choice.Value.Holds(row.Key) ? [StyleState.Selected] : [],
+                    Height = Sizing.Grow.Unit,
+                    Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal),
+                },
+                new View.Text(row.Item.Map(at => Spans(culture, Lines[at], here)).IfNone([])) { MaxLines = Wrap ? None : Some(1), Width = Sizing.Grow.Unit },
+            ]) {
+                Role = StyleRole.Line,
+                Width = Sizing.Grow.Unit,
+                States = toHashSet(here.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))),
+                Accessible = new Accessible { Help = helps.IsEmpty ? None : Some(string.Join('\n', helps)) },
+            };
+        }
     }
 
     private static Key.Ordinal Line(int index) => new((uint)index);
 
-    private View.Flex Lined(CultureInfo culture, bool current, Option<int> line, HashMap<int, Seq<Decoration>> marks, HashSet<int> folds, bool glyphs) {
-        Seq<Decoration> here = line.Bind(marks.Find).IfNone([]);
-        Seq<string> helps = here.Choose(static mark => mark.Help);
-        Seq<View> gutter = (Numbered ? Seq(Number(line.Map(static at => at + 1), Lines.Count, culture)) : [])
-            + (glyphs
-                ? Seq(here.Find(static mark => mark.Glyph.IsSome).Match(
-                    Some: static mark => (View)new View.Box { Role = mark.Glyph, States = mark.States },
-                    None: static () => new View.Box { Role = StyleRole.Status, Opacity = Fraction.MinValue }))
-                : [])
-            + Folding.Map(folding => Disclosure.Chevron(
-                line.Filter(folds.Contains).Map(start => !folding.Closed.Contains(Line(start))),
-                line.Map(start => folding.Toggled(Edit.Of(EditPhase.Commit, folding.Closed.SymmetricExcept([Line(start)])))))).ToSeq();
-        return new View.Flex(PhysicalAxis.Horizontal, [
-            new View.Flex(PhysicalAxis.Horizontal, gutter) {
-                Role = StyleRole.Gutter,
-                States = current ? [StyleState.Selected] : [],
-                Height = Sizing.Grow.Unit,
-                Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal),
-            },
-            new View.Text(line.Map(at => Spans(culture, at, here)).IfNone([])) { MaxLines = Wrap ? None : Some(1), Width = Sizing.Grow.Unit },
-        ]) {
-            Role = StyleRole.Line,
-            Width = Sizing.Grow.Unit,
-            States = toHashSet(here.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))),
-            Accessible = new Accessible { Help = helps.IsEmpty ? None : Some(string.Join('\n', helps)) },
-        };
-    }
+    private Seq<Span> Spans(CultureInfo culture, string text, Seq<Decoration> here) {
+        Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> over =
+            (here.Choose(mark => mark.Range.Map(range => (At: Clamped(range, text.Length), mark.Role, mark.States)))
+            + Find.Hits(text, culture).IfNone([]).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: default(HashSet<StyleState>)))).Strict();
+        Seq<Span> runs = Tokens(text).Filter(static run => run.Text.Length > 0);
+        return over.IsEmpty ? runs : Overlaid(Span.Cut(runs, over.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value))).Strict());
 
-    private Seq<Span> Spans(CultureInfo culture, int line, Seq<Decoration> here) {
-        string text = Lines[line];
-        Seq<(int Start, int End, Decoration Mark)> overlaid = (here + Find.Hits(text, culture).IfNone([]).Map(hit => new Decoration(line) { Range = hit, Role = StyleRole.Mark })).Choose(mark => mark.Range.Map(range => Clamped(range, text.Length) switch {
-            var clamped => (Start: clamped.Start.Value, End: clamped.End.Value, Mark: mark),
-        })).Strict();
-        Seq<Span> pieces = Span.Cut(Tokens(text), overlaid.Bind(static mark => Seq(mark.Start, mark.End)));
-        return pieces.Zip(pieces.Scan(0, static (at, piece) => at + piece.Text.Length)).Map(held =>
-            overlaid.Filter(mark => mark.Start <= held.Second && mark.End >= held.Second + held.First.Text.Length).Map(static mark => mark.Mark) switch {
-                var over => held.First with {
-                    Role = over.Choose(static mark => mark.Role).Last | held.First.Role,
-                    States = over.Fold(held.First.States, static (states, mark) => states.Union(mark.States)),
-                },
-            });
+        Seq<Span> Overlaid(Seq<Span> pieces)
+            => pieces.Zip(pieces.Scan(0, static (at, piece) => at + piece.Text.Length)).Map(held =>
+                over.Filter(mark => mark.At.Start.Value <= held.Second && mark.At.End.Value >= held.Second + held.First.Text.Length)
+                    .Fold(held.First, static (piece, mark) => piece with { Role = mark.Role | piece.Role, States = piece.States.Union(mark.States) }));
     }
 }
 
 public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(System.Range Original, System.Range Modified)> Hunks) {
     public View Drawn(CultureInfo culture) {
         (int originals, int modifieds) = (Original.Lines.Count, Modified.Lines.Count);
-        static Seq<(Option<int> Left, Option<int> Right)> Paired(System.Range left, System.Range right)
-            => toSeq(CodeView.Spanned(left).Map(static line => Some(line)).ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
-        Seq<(System.Range Original, System.Range Modified)> ordered = toSeq(Hunks
+        (System.Range Original, System.Range Modified) origin = (0..0, 0..0);
+        Seq<(System.Range Original, System.Range Modified)> edges = toSeq(Hunks
             .Map(hunk => (Original: CodeView.Clamped(hunk.Original, originals), Modified: CodeView.Clamped(hunk.Modified, modifieds)))
             .OrderBy(static hunk => hunk.Original.Start.Value)
-            .ThenBy(static hunk => hunk.Modified.Start.Value));
-        (int Original, int Modified, Seq<(Option<int> Left, Option<int> Right)> Rows) walked = ordered.Fold((Original: 0, Modified: 0, Rows: Seq<(Option<int> Left, Option<int> Right)>()), static (held, hunk) =>
-            (int.Max(held.Original, hunk.Original.Start.Value)..int.Max(held.Original, hunk.Original.End.Value),
-             int.Max(held.Modified, hunk.Modified.Start.Value)..int.Max(held.Modified, hunk.Modified.End.Value)) switch {
-                 var (original, modified) => (original.End.Value, modified.End.Value, held.Rows + Paired(held.Original..original.Start, held.Modified..modified.Start) + Paired(original, modified)),
-             });
-        Seq<(Option<int> Left, Option<int> Right)> rows = walked.Rows + Paired(walked.Original..originals, walked.Modified..modifieds);
+            .ThenBy(static hunk => hunk.Modified.Start.Value))
+            .Scan(origin, static (before, hunk) => (After(before.Original, hunk.Original), After(before.Modified, hunk.Modified)))
+            .Add((originals..originals, modifieds..modifieds)).Strict();
+        Seq<(Option<int> Left, Option<int> Right)> rows = edges.Zip(edges.Tail).Bind(static held =>
+            Paired(held.First.Original.End..held.Second.Original.Start, held.First.Modified.End..held.Second.Modified.Start) + Paired(held.Second.Original, held.Second.Modified)).Strict();
         Option<Seq<Key>> linked = Some(Seq(Key));
         return new View.Flex(PhysicalAxis.Horizontal, [
             Changed(Original, static hunk => hunk.Original, StyleState.Faulted).Drawn(culture, rows.Map(static row => row.Left), linked),
@@ -140,6 +137,11 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         ]) {
             Key = Key,
         }.Grown;
+
+        static System.Range After(System.Range before, System.Range hunk) => int.Max(before.End.Value, hunk.Start.Value)..int.Max(before.End.Value, hunk.End.Value);
+
+        static Seq<(Option<int> Left, Option<int> Right)> Paired(System.Range left, System.Range right)
+            => toSeq(CodeView.Spanned(left).Map(static line => Some(line)).ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
     }
 
     private CodeView Changed(CodeView side, Func<(System.Range Original, System.Range Modified), System.Range> lines, StyleState change)
@@ -156,8 +158,9 @@ public sealed record Document(string Text) {
     // --- [DRAWING]
 
     private static readonly MarkdownPipeline s_pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
+    private static readonly Func<string, MarkdownDocument> s_parsed = memo<string, MarkdownDocument>(static text => MarkdownParser.Parse(text, s_pipeline));
 
-    public View Drawn(CultureInfo culture) => Stacked(MarkdownParser.Parse(Text, s_pipeline), culture);
+    public View Drawn(CultureInfo culture) => Stacked(s_parsed(Text), culture);
 
     // --- [BLOCKS]
 
@@ -180,7 +183,7 @@ public sealed record Document(string Text) {
 
     private View.Flex Fenced(CodeBlock code) {
         Option<string> language = Optional(code as FencedCodeBlock).Bind(static fenced => Optional(fenced.Info)).Filter(static info => info.Length > 0);
-        Seq<Span> spans = toSeq(code.Lines.Lines.Take(code.Lines.Count)).Map((line, index) => (index > 0 ? Seq<Span>("\n") : []) + Tokens(language, line.Slice.ToString())).Bind(static line => line);
+        Seq<Span> spans = toSeq(code.Lines.Lines.Take(code.Lines.Count)).Map(line => Tokens(language, line.Slice.ToString())).Intersperse([new Span("\n")]).Flatten();
         return new View.Flex(PhysicalAxis.Vertical, [new View.Text(spans) { Role = StyleRole.Code }]) { Role = StyleRole.Section, Width = Sizing.Grow.Unit };
     }
 

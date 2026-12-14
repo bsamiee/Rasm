@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParameterTestAnalyzer> {
+public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParameterTestRule> {
 
     // --- [PATTERNS]
 

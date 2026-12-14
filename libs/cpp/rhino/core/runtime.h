@@ -5,13 +5,13 @@
 #ifdef __cplusplus
 #define RASM_RHINO_BEGIN \
     extern "C" { \
-    _Pragma("clang assume_nonnull begin")
+    _Pragma("GCC visibility push(default)") _Pragma("clang assume_nonnull begin")
 #define RASM_RHINO_END \
-    _Pragma("clang assume_nonnull end") \
+    _Pragma("clang assume_nonnull end") _Pragma("GCC visibility pop") \
     }
 #else
-#define RASM_RHINO_BEGIN _Pragma("clang assume_nonnull begin")
-#define RASM_RHINO_END _Pragma("clang assume_nonnull end")
+#define RASM_RHINO_BEGIN _Pragma("GCC visibility push(default)") _Pragma("clang assume_nonnull begin")
+#define RASM_RHINO_END _Pragma("clang assume_nonnull end") _Pragma("GCC visibility pop")
 #endif
 
 RASM_RHINO_BEGIN

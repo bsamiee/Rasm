@@ -9,7 +9,7 @@
 |  [01]   | Name     | `SeqSpread`                      |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SeqSpreadAnalyzer`              |
+|  [04]   | Analyzer | `SeqSpreadRule`                  |
 |  [05]   | Code fix | `LanguageExtCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

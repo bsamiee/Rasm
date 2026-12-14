@@ -36,11 +36,11 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
 
     // --- [ROWS]
 
-    public static IO<Seq<NamedSelection>> Read(RhinoDoc doc) => SelectionModel(doc).Map(Selections);
+    public static IO<Seq<NamedSelection>> Read(RhinoDoc doc) => SelectionModel(doc).Map(static model => Held(model).Map(Raised).Strict());
 
     public static NamedTable Table { get; } = new(Command, StringComparer.OrdinalIgnoreCase) {
         Marks = [Refreshed],
-        Entries = static doc => Read(doc).Map(static rows => rows.Map(Entry).Strict()),
+        Entries = static doc => SelectionModel(doc).Map(static model => Held(model).Map(Entry).Strict()),
         Rename = static (doc, entry, name) =>
             from found in Found(doc, entry.Name)
             from renamed in Scripted(doc, SelectionOperation.Rename, entry.Name, name)
@@ -55,7 +55,7 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
         Members = Some<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>>(static (doc, entry) => Found(doc, entry.Name).Map(static rows => rows.Bind(static row => row.Objects).Distinct().Strict())),
     };
 
-    private static NamedEntry Entry(NamedSelection row) => new(Table, row.Name, Some(row.Id));
+    private static NamedEntry Entry(object selection) => new(Table, SelectionName(selection), Some(SelectionId(selection)));
 
     // --- [SCRIPTS]
 
@@ -63,13 +63,12 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
         => Documents.RunScript(doc, $"-_{Command} _{option} {string.Join(' ', names.Map(static name => $"{Quote}{name}{Quote}"))}", echo: false, display: None);
 
     internal static IO<Unit> Saved(RhinoDoc doc, string name, Seq<Guid> objects, Seq<(Guid ObjectId, ComponentIndex Component)> parts)
-        => from created in ObjectTarget.Selection(doc).Bind(held =>
+        => ObjectTarget.Selection(doc).Bind(held =>
             (from picked in IO.lift(() => doc.Objects.SetSelectedObjects(objects, syncHighlight: true, persistentSelect: true, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))
              from parted in toSeq(parts.GroupBy(static part => part.ObjectId)).TraverseM(owned =>
                  IO.lift(() => Conversions.Required(doc.Objects.FindId(owned.Key))).Bind(found => found.SelectSubObjects(toSeq(owned).Map(static part => part.Component), ObjectSelection.Persistent, syncHighlight: true))).As()
              from made in Scripted(doc, SelectionOperation.Save, name)
-             select unit).Finally(Reverted(doc, held)))
-           select created;
+             select unit).Finally(Reverted(doc, held)));
 
     internal static IO<Unit> Reverted(RhinoDoc doc, Seq<(RhinoObject Object, bool Persistent)> held)
         => IO.lift(doc.Objects.UnselectAll).Bind(_ => ObjectTarget.Reselected(held));
@@ -94,12 +93,14 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
            from read in unless(IsDocumentEventWatchingEnabled(model), IO.lift(() => ReadSavedNamedSelectionArray(model))).As()
            select model;
 
-    internal static Seq<NamedSelection> Selections(object model)
-        => Items(TreeGridCollection(model)).Map(static item => NamedSelectionOf(item)).Map(static selection => new NamedSelection(
+    private static Seq<object> Held(object model) => Items(TreeGridCollection(model)).Map(static item => NamedSelectionOf(item));
+
+    private static NamedSelection Raised(object selection)
+        => new(
             SelectionId(selection),
             SelectionName(selection),
             Items(StandardObjectTypes(selection)).Bind(static standard => Live(Items(StandardObjects(standard)))).Map(ChildId).Distinct().Strict(),
-            Items(SelectionSubObjects(selection)).Bind(static part => Live(Items(SubObjectChildren(part)))).Map(static child => (ObjectId: ChildId(child), Component: ChildComponent(child))).Strict())).Strict();
+            Items(SelectionSubObjects(selection)).Bind(static part => Live(Items(SubObjectChildren(part)))).Map(static child => (ObjectId: ChildId(child), Component: ChildComponent(child))).Strict());
 
     private static Seq<object> Items(object list) => toSeq(((IEnumerable)list).Cast<object>());
 
@@ -160,7 +161,7 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
         => Named(doc, name).Bind(rows => IO.lift(rows.IsEmpty ? Table.Missing(name) : Fin.Succ(rows)));
 
     internal static IO<Seq<NamedSelection>> Named(RhinoDoc doc, string name)
-        => Read(doc).Map(rows => rows.Filter(row => Table.Comparer.Equals(row.Name, name)).Strict());
+        => SelectionModel(doc).Map(model => Held(model).Filter(held => Table.Comparer.Equals(SelectionName(held), name)).Map(Raised).Strict());
 
     private static IO<Unit> Watched(RhinoDoc doc, Func<Option<uint>, IO<Unit>> deliver)
         => from model in SelectionModel(doc)

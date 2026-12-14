@@ -9,7 +9,7 @@ Fixed-point state wraps itself each pass, join into a finite set.
 |  [01]   | Name     | `SelfNestingState`               |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SelfNestingStateAnalyzer`       |
+|  [04]   | Analyzer | `SelfNestingStateRule`           |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

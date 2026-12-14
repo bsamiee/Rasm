@@ -21,10 +21,11 @@ static inline auto finish_inline(const float2 position, const half4 current, con
             float3(dx * domain.w, 0.0F),
             float3(dy * domain.w, 0.0F),
         };
-        const bool source_driven = field.control.x >= float(Finish_kind::lit);
-        const Surface_material authored = sample_material(field, location);
+        const Finish_kind kind = field.kind();
+        const bool source_driven = kind >= Finish_kind::lit;
+        const Surface_material authored = sample_material(kind, field, location);
         const float4 base = source_driven && field.first.y > 0.5F ? float4(source, 1.0F) : authored.color;
-        const bool liquid_mask = uint(field.control.x) == uint(Finish_kind::liquid) && field.third.x > 0.5F;
+        const bool liquid_mask = kind == Finish_kind::liquid && field.third.x > 0.5F;
         const float height = liquid_mask ? authored.height * metal::smoothstep(0.02F, 0.92F, float(current.a)) : authored.height;
         const Surface_material surface = field.built(base, height, authored.grain, authored.roughness, authored.anisotropy_weight);
         const float2 geometry = float2(metal::dfdx(height), metal::dfdy(height));
@@ -36,7 +37,7 @@ static inline auto finish_inline(const float2 position, const half4 current, con
             const float3 reflectance = film_reflectance(field.first.z, float3(film.x + field.first.w * luminance, film.yz));
             return base.rgb + film.w * reflectance * (1.0F - base.rgb);
         };
-        const float3 lit = field.control.x == float(Finish_kind::film) ? filmed() : finish_color(surface, normal, variance, words);
+        const float3 lit = kind == Finish_kind::film ? filmed() : finish_color(surface, normal, variance, words);
         const float4 composite = metal::mix(premultiply(float4(source, straight.a)), premultiply(float4(lit, straight.a * base.a)), coverage * words[10].z);
         const float4 mixed = unpremultiply(composite);
         return half4(premultiply(float4(display_encoded(mixed.rgb, encoding), mixed.a)));

@@ -25,7 +25,6 @@ public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, 
     public void DoHelp() => Session.Run(HelpTopic.Shown(TSelf.Definition.Help));
 
     public void Destroy() => Dispose();
-
 }
 
 public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf, View.Pane>(document, HostedView.Styled) where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
@@ -37,21 +36,21 @@ public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf,
     public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
 
     public void Destroy() => Dispose();
-
 }
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
     private readonly View.ContentSection _row;
+    private readonly Guid _id;
     private readonly HostedSection _hosted;
 
     internal DefinedContentSection(View.ContentSection row) {
-        _row = row;
+        (_row, _id) = (row, row.Identity.GUID);
         _hosted = new HostedSection(this, row.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Realized);
     }
 
-    Guid ICollapsibleSection.Id => _row.Identity.GUID;
+    Guid ICollapsibleSection.Id => _id;
 
-    public override string SettingsTag => _row.Identity.GUID.ToString("D", CultureInfo.InvariantCulture);
+    public override string SettingsTag => _id.ToString("D", CultureInfo.InvariantCulture);
 
     public override LocalizeStringPair Caption => LocalText.Of(_row.Caption);
 
@@ -67,7 +66,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     private bool Excluded => base.Hidden || !Selected.Head.ForAll(_row.Scope.Covers);
 
-    private Seq<RenderContent> Selected => toSeq(GetSelection()).Strict();
+    private Seq<RenderContent> Selected => toSeq(GetSelection());
 
     private IO<ViewBody> Realized
         => from rows in RowScope.Open(Selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(this))
@@ -83,8 +82,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
            select unit;
 
     protected override void Dispose(bool disposing) {
-        if (disposing)
-            _hosted.Dispose();
+        Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());
         base.Dispose(disposing);
     }
 }

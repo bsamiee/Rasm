@@ -51,6 +51,7 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
         bin: Schema.optionalKey(Schema.Unknown),
         files: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         sideEffects: Schema.Union([Schema.Boolean, Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
+        os: Schema.optionalKey(Schema.Unknown),
         exports: Schema.optionalKey(Schema.Unknown),
         imports: Schema.optionalKey(Schema.Unknown),
         executors: Schema.optionalKey(Schema.String),
@@ -164,12 +165,15 @@ const check = {
             readonly raw: TsConfigRaw;
             readonly parsed: ParsedCommandLine;
             readonly isSolution: boolean;
+            readonly isConcrete: boolean;
+            readonly extendsRootBase: boolean;
             readonly selectedByDefault: boolean;
             readonly effectiveOptions: Record.ReadonlyRecord<string, unknown>;
             readonly inheritedOptions: Option.Option<Record.ReadonlyRecord<string, unknown>>;
         },
+        hasRootBase: boolean,
     ): readonly string[] => {
-        const { root, file, raw, parsed, isSolution, selectedByDefault, effectiveOptions, inheritedOptions } = entry;
+        const { root, file, raw, parsed, isSolution, isConcrete, extendsRootBase, selectedByDefault, effectiveOptions, inheritedOptions } = entry;
         const rawOptions = raw.compilerOptions ?? {};
         const { outDir, declarationDir, noEmit } = parsed.options;
         const configDir = dirname(resolve(treeRoot, file));
@@ -187,6 +191,8 @@ const check = {
             }),
             ...failing([
                 [rawOptions['composite'] === false, 'sets "composite": false, omit it or set "noEmit": true'],
+                [rawOptions['incremental'] === false, 'sets "incremental": false, omit it so TypeScript keeps incremental build info'],
+                [hasRootBase && isConcrete && !extendsRootBase, 'concrete tsconfig must extend tsconfig.base.json directly or transitively'],
                 ['paths' in rawOptions, 'declares compilerOptions.paths, resolve package subpaths through package.json instead'],
                 [selectedByDefault, 'states an include its base or the TypeScript default already selects, drop it'],
                 [isSolution && root !== '.' && raw.extends !== undefined, 'solution config extends a base it never compiles, drop extends'],
@@ -218,6 +224,7 @@ const check = {
         return [
             ...failing([
                 [!isRoot && manifest.type !== 'module', 'must set "type": "module"'],
+                [manifest.os !== undefined, 'must omit package.json os field, derive platform constraints structurally from inputs instead'],
                 [!isRoot && manifest.scripts !== undefined && Record.keys(manifest.scripts).length > 0, 'must not declare package.json scripts, infer targets through Nx plugins instead'],
                 [!isRoot && tree.exists(joinPathFragments(root, 'project.json')), 'must not carry a sibling project.json alongside package.json'],
                 [libraries.some((folder) => NxWorkspace.ancestors(root).includes(folder)) && manifest.sideEffects === undefined, 'must declare sideEffects in a library package manifest'],
@@ -272,11 +279,12 @@ const check = {
 const rule = createConformanceRule<Options>({
     name: 'typescript',
     category: 'consistency',
-    description: 'Validates tsconfig hygiene, outDir and exclude invariants, package manifest rules, @types/node parity, and closed 1:1 exports.',
+    description: 'Validates tsconfig hygiene, base inheritance, incremental build settings, outDir and exclude invariants, package manifest rules (including banning os fields), @types/node parity, and closed 1:1 exports.',
     implementation: ({ tree, projectGraph, ruleOptions }) =>
         Effect.gen(function* () {
             const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: tree.root })));
             const jsonCache: RawTsconfigJsonCache = new Map();
+            const rootBase = tree.isFile('tsconfig.base.json') ? normalizePath(resolve(tree.root, 'tsconfig.base.json')) : undefined;
             const nodes = Record.values(projectGraph.nodes);
             const tsconfigEntries = nodes.flatMap(({ name, data: { root } }) =>
                 tree
@@ -312,24 +320,28 @@ const rule = createConformanceRule<Options>({
                                   Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
                               )
                             : Effect.succeedNone;
+                        const inherited = new Map<string, TsConfigRaw>();
+                        const visited = new Set<string>();
+                        walkTsconfigExtendsChain(
+                            fullPath,
+                            (path, json) => {
+                                visited.add(normalizePath(path));
+                                const decoded = path === fullPath ? Option.none() : Result.getSuccess(decodeTsConfigRaw(json));
+                                Option.map(decoded, (config) => inherited.set(path, config));
+                                return 'continue';
+                            },
+                            { jsonCache },
+                        );
                         const selectedByDefault = Option.exists(Option.fromUndefinedOr(raw.include), (include) => {
-                            const inherited = new Map<string, TsConfigRaw>();
-                            walkTsconfigExtendsChain(
-                                fullPath,
-                                (path, json) => {
-                                    const decoded = path === fullPath ? Option.none() : Result.getSuccess(decodeTsConfigRaw(json));
-                                    Option.map(decoded, (config) => inherited.set(path, config));
-                                    return 'continue';
-                                },
-                                { jsonCache },
-                            );
                             const selected = inherited.entries().find(([, config]) => config.include !== undefined);
                             const absolutePatterns = (path: string, patterns: readonly string[]) => new Set(patterns.map((pattern) => resolve(dirname(path), pattern)));
                             const previous = selected?.[1].include ?? (raw.files === undefined && inherited.values().every((config) => config.files === undefined) ? ['**/*'] : []);
                             return absolutePatterns(fullPath, include).symmetricDifference(absolutePatterns(selected?.[0] ?? fullPath, previous)).size === 0;
                         });
                         const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
-                        return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, selectedByDefault, isConcrete: entry !== 'tsconfig.base.json' && !isSolution };
+                        const isConcrete = entry !== 'tsconfig.base.json' && !isSolution;
+                        const extendsRootBase = rootBase !== undefined && visited.has(rootBase);
+                        return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, selectedByDefault, isConcrete, extendsRootBase };
                     }).pipe(Effect.mapError((reason) => ({ sourceProject: name, file, message: `does not parse as a tsconfig, ${reason}` }))),
                 { concurrency: 'unbounded' },
             );
@@ -352,7 +364,7 @@ const rule = createConformanceRule<Options>({
             const violations: ConformanceViolation[] = [
                 ...configFailures,
                 ...manifestFailures,
-                ...configs.flatMap((entry) => check.tsconfig(tree.root, entry).map((message) => ({ sourceProject: entry.name, file: entry.file, message }))),
+                ...configs.flatMap((entry) => check.tsconfig(tree.root, entry, rootBase !== undefined).map((message) => ({ sourceProject: entry.name, file: entry.file, message }))),
                 ...Array.dedupe(
                     configs.flatMap(({ name, root, parsed: { options } }) =>
                         Array.fromNullishOr(options.outDir)

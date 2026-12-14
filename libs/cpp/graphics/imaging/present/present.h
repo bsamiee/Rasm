@@ -9,3 +9,5 @@ typedef struct Present_uniforms {
     uint32_t flipped;
     uint32_t software_linear;
 } Present_uniforms;
+
+static_assert(sizeof(Present_uniforms) == 12U && alignof(Present_uniforms) == 4U);

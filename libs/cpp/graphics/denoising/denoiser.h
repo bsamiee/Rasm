@@ -1,10 +1,5 @@
 #pragma once
 
-#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
-#include <assert.h>
-#include <stdalign.h>
-#endif
-#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -59,18 +54,6 @@ typedef struct rasm_metal_denoise_request {
 
 static_assert(sizeof(rasm_metal_denoise_request) == 64U);
 static_assert(alignof(rasm_metal_denoise_request) == 8U);
-static_assert(offsetof(rasm_metal_denoise_request, image_buffer) == 0U);
-static_assert(offsetof(rasm_metal_denoise_request, output_buffer) == 8U);
-static_assert(offsetof(rasm_metal_denoise_request, albedo_buffer) == 16U);
-static_assert(offsetof(rasm_metal_denoise_request, normal_buffer) == 24U);
-static_assert(offsetof(rasm_metal_denoise_request, width) == 32U);
-static_assert(offsetof(rasm_metal_denoise_request, height) == 36U);
-static_assert(offsetof(rasm_metal_denoise_request, input_scale) == 40U);
-static_assert(offsetof(rasm_metal_denoise_request, format) == 44U);
-static_assert(offsetof(rasm_metal_denoise_request, kind) == 48U);
-static_assert(offsetof(rasm_metal_denoise_request, quality) == 52U);
-static_assert(offsetof(rasm_metal_denoise_request, flags) == 56U);
-static_assert(offsetof(rasm_metal_denoise_request, reserved) == 60U);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

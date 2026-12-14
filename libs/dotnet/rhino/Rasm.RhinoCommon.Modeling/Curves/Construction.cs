@@ -79,6 +79,7 @@ public static class CurveConstruction {
 
     public static Step<Curve> Chamfer(Tolerances tolerances, double before, double after)
         => Step.Derived<Curve>(curve =>
+            from valid in IO.lift(Fault.Unless((before, after) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, (before, after)))
             from kinks in IO.lift(() => CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous))
             from corners in IO.lift(curve.IsClosed && kinks.Exists(t => t >= curve.Domain.T1)
                 ? Reseated(curve, kinks.Filter(t => t < curve.Domain.T1).Last.IfNone(curve.Domain.T0), after / (before + after)).Map(_ => CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous))
@@ -91,17 +92,18 @@ public static class CurveConstruction {
         => CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), curve.GetLength(), share))
             .Bind(seam => Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam));
 
-    private static Fin<Seq<Interval>> Cuts(Curve curve, Seq<double> corners, double before, double after) {
-        Seq<Interval> spans = corners.Map(corner => curve.GetLength(new Interval(curve.Domain.T0, corner))).Map(at => new Interval(at - before, at + after)).Strict();
-        Seq<Interval> edges = 0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(curve.GetLength()), static (start, end) => new Interval(start, end)).Strict();
-        return Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.OutOfRange, edge, index))
-            .Bind(_ => Products.Each(spans, (span, _) =>
-                (CurveMeasure.Length.Resolve(curve, span.T0), CurveMeasure.Length.Resolve(curve, span.T1)).Apply(static (start, end) => new Interval(start, end)).As()));
-    }
+    private static Fin<Seq<Interval>> Cuts(Curve curve, Seq<double> corners, double before, double after)
+        => from reached in Fin.Succ(CurveEvaluation.Reached(curve, corners.Add(curve.Domain.T1)))
+           let spans = reached.Init.Map(corner => new Interval(corner.Length - before, corner.Length + after)).Strict()
+           let edges = 0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(reached[^1].Length), static (start, end) => new Interval(start, end))
+           from apart in Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.OutOfRange, edge, index))
+           from cuts in Products.Each(spans, (span, _) =>
+               (CurveMeasure.Length.Resolve(curve, span.T0), CurveMeasure.Length.Resolve(curve, span.T1)).Apply(static (start, end) => new Interval(start, end)).As())
+           select cuts;
 
     private static IO<Curve> Cut(Tolerances tolerances, Curve curve, Seq<Interval> cuts)
-        => from pieces in Products.Many(() => curve.Split(cuts.Bind(static cut => Seq(cut.T0, cut.T1))))
-           from lines in Products.Many(() => cuts.Map(cut => new LineCurve(curve.PointAt(cut.T0), curve.PointAt(cut.T1))))
-           from joined in Joined(tolerances, pieces.Filter(piece => !cuts.Exists(cut => cut.IncludesParameter(piece.Domain.Mid))) + lines.Map(static line => (Curve)line), preserveDirection: true)
-           select joined;
+        => (from pieces in Products.Acquired(Products.Many(() => curve.Split(cuts.Bind(static cut => Seq(cut.T0, cut.T1)))))
+            from lines in Products.Acquired(Products.Many<Curve>(() => cuts.Map(cut => new LineCurve(curve.PointAt(cut.T0), curve.PointAt(cut.T1)))))
+            from joined in Joined(tolerances, pieces.Filter(piece => !cuts.Exists(cut => cut.IncludesParameter(piece.Domain.Mid))) + lines, preserveDirection: true)
+            select joined).Bracket();
 }

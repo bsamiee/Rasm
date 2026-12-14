@@ -6,7 +6,6 @@ use clippy_utils::source::snippet;
 use clippy_utils::visitors::{Descend, for_each_expr_without_closures, is_const_evaluatable};
 use clippy_utils::{fn_def_id, fn_def_id_with_node_args, is_default_equivalent, is_default_equivalent_call, peel_blocks, sym};
 use itertools::{Either, Itertools as _};
-use rustc_attr_ir::RustcVersion;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::FnKind;
@@ -18,7 +17,7 @@ use rustc_middle::ty::{self, TyCtxt, TypingEnv};
 use rustc_span::Span;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
-use crate::{Gate, associated_trait, emit, expanded_externally, impl_owner, path};
+use crate::{Gate, Shared, associated_trait, emit, expanded_externally, impl_owner, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,8 +29,8 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building each field of a local struct from a constant, directly or through a constructor");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
-        Self { fields: Gate::language(tcx, msrv, sym::default_field_values), derive: Gate::item(tcx, msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")) }
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
+        Self { fields: Gate::language(tcx, shared.msrv, sym::default_field_values), derive: Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")) }
     }
 }
 

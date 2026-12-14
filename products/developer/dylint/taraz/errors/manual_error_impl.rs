@@ -25,7 +25,7 @@ use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt as _
 use rustc_trait_selection::traits::{Obligation, ObligationCause};
 use rustc_type_ir::elaborate::elaborate;
 
-use crate::{accessed_field, emit, expanded_externally, parameter, path};
+use crate::{Shared, accessed_field, emit, expanded_externally, parameter, path};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_ERROR_IMPL: "hand-written `core::error::Error` impls with default members or a field as their source");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self { Self { source: path(tcx, PathNS::Value, "core::error::Error::source") } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self { Self { source: path(tcx, PathNS::Value, "core::error::Error::source") } }
 }
 
 impl<'ast> Visitor<'ast> for Pass {

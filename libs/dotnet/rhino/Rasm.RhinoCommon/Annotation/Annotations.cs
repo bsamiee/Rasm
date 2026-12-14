@@ -89,8 +89,8 @@ public static class Annotations {
         => (from held in use(doc.CreateDefaultAttributes)
             from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
             from layer in DimensionLayer(doc).Read
-            from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
-            from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
+            from layered in IO.lift(() => layer.Bind(dimension => Optional(doc.Layers.FindId(dimension))).Iter(row => held.LayerIndex = row.Index))
+            from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
             select id).Bracket();
 
     [SupportedOSPlatform("macos")]
@@ -139,11 +139,10 @@ public static class Annotations {
             select text).Bracket();
 
     public static IO<Transform> TextTransform(AnnotationBase annotation, DimensionStyle style, double scale, Option<RhinoViewport> viewport)
-        => viewport.Traverse(static view => use(() => new ViewportInfo(view))).As().Bind(info => IO.lift(Fin<Transform> () => (annotation, info.Case) switch {
-            (Dimension dimension, ViewportInfo view) => dimension.GetTextTransform(view, style, scale, style.DrawForward),
-            (TextEntity text, ViewportInfo view) => text.GetTextTransform(view, scale, style),
-            (TextEntity text, _) => text.GetTextTransform(scale, style),
-            var (other, _) => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
+        => viewport.Traverse(static view => use(() => new ViewportInfo(view))).As().Bind(info => IO.lift(Fin<Transform> () => annotation switch {
+            Dimension dimension => Conversions.Required(info).Map(view => dimension.GetTextTransform(view, style, scale, style.DrawForward)),
+            TextEntity text => info.Match(Some: view => text.GetTextTransform(view, scale, style), None: () => text.GetTextTransform(scale, style)),
+            var other => Fault.Of(RhinoReason.Unsupported, other.AnnotationType),
         })).Bracket();
 
     public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase
@@ -184,10 +183,12 @@ public static class Annotations {
             .Map(_ => (toSeq(lines).Filter(static line => line.IsValid).Strict(), toSeq(arcs).Filter(static arc => arc.IsValid).Strict(), toSeq(corners)));
 
     public static IO<T> Display<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
-        => (from display in IO.lift(() => {
-            hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
-            return (Bounds: bounds, Lines: lines, Solid: solid);
-        })
+        => (from display in Products.Acquired(
+                IO.lift(() => {
+                    hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
+                    return (Bounds: bounds, Lines: lines, Solid: solid);
+                }),
+                static made => IO.lift(() => (Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq()).Iter(static part => part.Dispose())))
             from bounds in Products.Many(() => display.Bounds)
             from solid in Products.Maybe(() => display.Solid)
             from value in body((bounds, toSeq(display.Lines), solid))

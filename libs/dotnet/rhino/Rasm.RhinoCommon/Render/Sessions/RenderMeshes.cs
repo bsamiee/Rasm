@@ -23,10 +23,10 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
                     RhinoApp.Wait();
                     return Option<RenderMeshes>.None;
                 }),
-            _ => IO.lift(Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
+            _ => IO.lift(() => Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
         }).Uninterruptible().OnUiThread()
         .RepeatUntil(static mesh => mesh.IsSome)
-        .Bind(mesh => IO.lift(mesh.ToFin(Fault.Of(RhinoReason.Missing, rhinoObject.Id))));
+        .Bind(mesh => IO.lift(() => Conversions.Required(mesh, subject: rhinoObject.Id)));
 
     private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
         RenderMeshProvider.Flags flags = Flags;
@@ -50,7 +50,7 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
 
     public sealed override bool HasCustomRenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, ref Flags flags, PlugIn plugin, DisplayPipelineAttributes attrs) {
         MeshRequest request = new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) };
-        (bool Provides, Flags Flags) answer = Session.Run(Provides(request, doc, objectId), failed: (Provides: false, request.Flags));
+        (bool Provides, Flags Flags) answer = Session.Run(() => Provides(request, doc, objectId).RunSafe(), failed: (Provides: false, request.Flags));
         flags = answer.Flags;
         return answer.Provides;
     }

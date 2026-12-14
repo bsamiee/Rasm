@@ -87,6 +87,7 @@ if(rhino_sdk_cpp_FOUND AND rhino_sdk_cpp_Runtime_FOUND AND NOT TARGET rhino_sdk_
     set_property(TARGET rhino_sdk_cpp::OpenImageIO PROPERTY INTERFACE_LINK_DEPENDS "${image_io}")
 endif()
 
+set(rhino_sdk_cpp_PRECOMPILE_HEADERS rhinoSdkStdafxPreamble.h rhinoSdk.h RhRdkHeaders.h rhinoSdkChecks.h)
 if(NOT rhino_sdk_cpp_FOUND OR TARGET rhino_sdk_cpp::RhCore)
     return()
 endif()
@@ -120,11 +121,15 @@ block(SCOPE_FOR VARIABLES)
         rhino_sdk_cpp::RhCore
         INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:$<IF:$<CONFIG:Debug>,${rhino_sdk_cpp_Debug_GCC_PREPROCESSOR_DEFINITIONS},${rhino_sdk_cpp_Release_GCC_PREPROCESSOR_DEFINITIONS}>>"
     )
-    target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:${rhino_sdk_cpp_Base_OTHER_CFLAGS};-fmacro-prefix-map=$ENV{RHINO_SDK_CPP_ROOT}=rhino_sdk_cpp>")
-    foreach(header IN ITEMS rhinoSdkStdafxPreamble.h rhinoSdk.h RhRdkHeaders.h rhinoSdkChecks.h)
-        target_precompile_headers(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
+    target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:${rhino_sdk_cpp_Base_OTHER_CFLAGS};-ffile-prefix-map=$ENV{RHINO_SDK_CPP_ROOT}=rhino_sdk_cpp>")
+    foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)
         target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:OBJCXX>,$<BOOL:$<TARGET_PROPERTY:DISABLE_PRECOMPILE_HEADERS>>>:-include${header}>")
     endforeach()
+    target_compile_options(
+        rhino_sdk_cpp::RhCore
+        INTERFACE
+            "$<$<AND:$<COMPILE_LANGUAGE:OBJCXX>,$<NOT:$<BOOL:$<TARGET_PROPERTY:DISABLE_PRECOMPILE_HEADERS>>>,$<OR:$<BOOL:$<TARGET_PROPERTY:PRECOMPILE_HEADERS>>,$<BOOL:$<TARGET_PROPERTY:PRECOMPILE_HEADERS_REUSE_FROM>>>>:-fpch-validate-input-files-content>"
+    )
     target_link_libraries(rhino_sdk_cpp::RhCore INTERFACE rhino_sdk_cpp::OpenNURBS)
     target_link_libraries(rhino_sdk_cpp::RhMaterialEditor INTERFACE rhino_sdk_cpp::RhCore)
 endblock()

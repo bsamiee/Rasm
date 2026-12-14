@@ -175,13 +175,13 @@ public sealed class LayoutTests {
         Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), scroller, host, shaping).ThrowIfFail();
 
         LayoutNode lazyNode = scene.Index[Seq<Key>(new Key.Named("list"))];
-        Seq<Key> visible = Layouts.Visible(scene, lazyNode, lazy);
+        Seq<Key> visible = Lattice.Visible(scene, lazyNode, lazy);
         Assert.NotEmpty(visible);
         Assert.Contains(items[0], visible);
         Assert.True(visible.Count < items.Count);
 
-        SKRect reserved0 = Require(Layouts.Reserved(lazyNode, lazy, items[0]), "reserved 0");
-        SKRect reserved4 = Require(Layouts.Reserved(lazyNode, lazy, items[4]), "reserved 4");
+        SKRect reserved0 = Require(Lattice.Reserved(lazyNode, lazy, items[0]), "reserved 0");
+        SKRect reserved4 = Require(Lattice.Reserved(lazyNode, lazy, items[4]), "reserved 4");
         Assert.Equal(20f, reserved0.Height, precision: 3);
         Assert.Equal(20f, reserved4.Top - reserved0.Top, precision: 3);
     }
@@ -197,7 +197,7 @@ public sealed class LayoutTests {
         };
 
         Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), lazy, host, shaping).ThrowIfFail();
-        Seq<Key> visible = Layouts.Visible(scene, scene.Layout, lazy);
+        Seq<Key> visible = Lattice.Visible(scene, scene.Layout, lazy);
         Assert.NotEmpty(visible);
     }
 

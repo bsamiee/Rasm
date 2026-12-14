@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ForeignInstanceIndexTests : CSharpAnalyzerVerifier<ForeignInstanceIndexAnalyzer> {
+public sealed class ForeignInstanceIndexTests : CSharpAnalyzerVerifier<ForeignInstanceIndexRule> {
     [Fact]
     public Task ReportsForeignTableSlotsOnlyWhenTheDocumentsAreDistinct()
         => VerifyAnalyzerAsync("""

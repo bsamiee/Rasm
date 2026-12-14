@@ -74,11 +74,11 @@ static inline auto display_decoded(const float3 rgb, const uint encoding) -> flo
 static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {
     const float3 spread = 1.0F + offset;
     const float3 knee = offset / (power - 1.0F);
-    const float3 slope = metal::powr(knee * power / spread, power) / knee;
+    const float3 slope = metal::fast::powr(knee * power / spread, power) / knee;
     const bool3 has_toe = offset > 0.0F;
     const bool3 upper = has_toe && magnitude >= (forward ? knee : knee * slope);
     const float3 sample = metal::select(metal::max(magnitude, 0.0F), forward ? (magnitude + offset) / spread : magnitude, upper);
-    const float3 raised = metal::powr(sample, forward ? power : 1.0F / power);
+    const float3 raised = metal::fast::powr(sample, forward ? power : 1.0F / power);
     return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
 }
 

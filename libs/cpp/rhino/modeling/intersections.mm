@@ -2,7 +2,7 @@
 #include <array>
 #include <bit>
 #include <expected>
-#include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -20,25 +20,23 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto crossing_kind(ON_SSX_EVENT::TYPE kind) -> rasm_rhino_surface_crossing_kind {
-    using enum ON_SSX_EVENT::TYPE;
-    switch (kind) {
-    case transverse:
-        return rasm_rhino_surface_crossing_kind_transverse;
-    case tangent:
-        return rasm_rhino_surface_crossing_kind_tangent;
-    case overlap:
-        return rasm_rhino_surface_crossing_kind_overlap;
-    case transverse_point:
-        return rasm_rhino_surface_crossing_kind_transverse_point;
-    case tangent_point:
-        return rasm_rhino_surface_crossing_kind_tangent_point;
-    case unset:
-    case unknown:
-    case none:
-        return rasm_rhino_surface_crossing_kind_unknown;
-    }
-    return rasm_rhino_surface_crossing_kind_unknown;
+constexpr Correspondence crossing_kinds{
+    Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rasm_rhino_surface_crossing_kind_transverse},
+    Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rasm_rhino_surface_crossing_kind_tangent},
+    Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rasm_rhino_surface_crossing_kind_overlap},
+    Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rasm_rhino_surface_crossing_kind_transverse_point},
+    Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rasm_rhino_surface_crossing_kind_tangent_point},
+};
+
+auto crossing_of(const ON_SSX_EVENT& event, int curve_index) -> rasm_rhino_surface_crossing {
+    const bool is_point = event.IsPointEvent();
+    return {
+        .point = is_point ? std::bit_cast<rasm_rhino_point>(event.m_point3d) : rasm_rhino_point{},
+        .uv_a = is_point ? rasm_rhino_vector2d{.x = event.m_pointA.x, .y = event.m_pointA.y} : rasm_rhino_vector2d{},
+        .uv_b = is_point ? rasm_rhino_vector2d{.x = event.m_pointB.x, .y = event.m_pointB.y} : rasm_rhino_vector2d{},
+        .kind = crossing_kinds.decode(event.m_type).value_or(rasm_rhino_surface_crossing_kind_unknown),
+        .curve_index = event.IsCurveEvent() ? curve_index : -1,
+    };
 }
 
 auto intersection(const ON_Surface& first,
@@ -46,58 +44,30 @@ auto intersection(const ON_Surface& first,
     const rasm_rhino_surface_intersection& options,
     std::invocable<std::span<const rasm_rhino_surface_crossing>> auto receive,
     ON_SimpleArray<ON_Curve*>& curves) -> std::expected<void, Refusal> {
-    const auto au = std::bit_cast<ON_Interval>(options.a.u);
-    const auto av = std::bit_cast<ON_Interval>(options.a.v);
-    const auto bu = std::bit_cast<ON_Interval>(options.b.u);
-    const auto bv = std::bit_cast<ON_Interval>(options.b.v);
+    const auto limit = [](bool restricted, const rasm_rhino_interval& span) static { return restricted ? std::optional{std::bit_cast<ON_Interval>(span)} : std::nullopt; };
+    const std::array limits{limit(options.a.restrict_u, options.a.u), limit(options.a.restrict_v, options.a.v), limit(options.b.restrict_u, options.b.u), limit(options.b.restrict_v, options.b.v)};
     return require(ON_IsValidPositiveNumber(options.tolerance) && ON_IsValid(options.overlap) && ON_IsValid(options.fitting) && (options.overlap <= 0.0 || options.overlap >= options.tolerance)
-                       && (!options.a.restrict_u || au.IsIncreasing()) && (!options.a.restrict_v || av.IsIncreasing()) && (!options.b.restrict_u || bu.IsIncreasing())
-                       && (!options.b.restrict_v || bv.IsIncreasing()),
+                       && std::ranges::all_of(limits, [](const std::optional<ON_Interval>& held) static { return !held || held->IsIncreasing(); }),
         Refusal::invalid)
         .and_then([&] {
+            constexpr auto address = [](const std::optional<ON_Interval>& held) static { return held ? &*held : nullptr; };
+            const auto& [a_u, a_v, b_u, b_v] = limits;
             ON_ClassArray<ON_SSX_EVENT> crossings;
-            const auto count = first.IntersectSurface(&second,
-                crossings,
-                options.tolerance,
-                options.overlap,
-                options.fitting,
-                options.a.restrict_u ? &au : nullptr,
-                options.a.restrict_v ? &av : nullptr,
-                options.b.restrict_u ? &bu : nullptr,
-                options.b.restrict_v ? &bv : nullptr);
-            auto curve_events = crossings | std::views::filter(&ON_SSX_EVENT::IsCurveEvent);
-            const auto curve_count = std::ranges::distance(curve_events);
+            const auto count = first.IntersectSurface(&second, crossings, options.tolerance, options.overlap, options.fitting, address(a_u), address(a_v), address(b_u), address(b_v));
             ON_SimpleArray<ON_Curve*> output;
             std::vector<rasm_rhino_surface_crossing> rows;
-            return require(
-                count == crossings.Count() && std::ranges::all_of(curve_events, [](const ON_SSX_EVENT& event) { return event.m_curveA && event.m_curveB && event.m_curve3d; }), Refusal::failed)
-                .and_then([&] { return require(curve_count <= std::numeric_limits<int>::max() / 3, Refusal::out_of_range); })
-                .and_then([&] { return require(curve_count == 0 || output.Reserve(3U * static_cast<std::size_t>(curve_count)), Refusal::out_of_memory); })
-                .transform([&] {
-                    rows.reserve(crossings.UnsignedCount());
-                    int offset{};
-                    std::ranges::for_each(crossings, [&](const ON_SSX_EVENT& event) {
-                        const auto kind = crossing_kind(event.m_type);
-                        const bool is_point = event.IsPointEvent();
-                        const auto raised_3d = is_point ? std::bit_cast<rasm_rhino_point>(event.m_point3d) : rasm_rhino_point{};
-                        const auto [u_a, v_a] = is_point ? std::array{event.m_pointA.x, event.m_pointA.y} : std::array{0.0, 0.0};
-                        const auto [u_b, v_b] = is_point ? std::array{event.m_pointB.x, event.m_pointB.y} : std::array{0.0, 0.0};
-                        rows.push_back({
-                            .point = raised_3d,
-                            .uv_a = {.x = u_a, .y = v_a},
-                            .uv_b = {.x = u_b, .y = v_b},
-                            .kind = kind,
-                            .curve_index = event.IsCurveEvent() ? std::exchange(offset, offset + 3) : -1,
-                        });
-                    });
-                    receive(rows);
-                    std::ranges::for_each(curve_events, [&](ON_SSX_EVENT& event) {
-                        output.Append(std::exchange(event.m_curve3d, nullptr));
-                        output.Append(std::exchange(event.m_curveA, nullptr));
-                        output.Append(std::exchange(event.m_curveB, nullptr));
-                    });
-                    curves = std::move(output);
-                });
+            rows.reserve(crossings.UnsignedCount());
+            const bool complete = count == crossings.Count() && std::ranges::all_of(crossings, [&](const ON_SSX_EVENT& event) {
+                const std::array held{event.m_curve3d, event.m_curveA, event.m_curveB};
+                rows.push_back(crossing_of(event, output.Count()));
+                output.Append(event.IsCurveEvent() ? static_cast<int>(held.size()) : 0, held.data());
+                return !event.IsCurveEvent() || !std::ranges::contains(held, nullptr);
+            });
+            return require(complete, Refusal::failed).transform([&] {
+                receive(rows);
+                std::ranges::for_each(crossings | std::views::filter(&ON_SSX_EVENT::IsCurveEvent), [](ON_SSX_EVENT& event) static { event.m_curve3d = event.m_curveA = event.m_curveB = nullptr; });
+                curves = std::move(output);
+            });
         });
 }
 

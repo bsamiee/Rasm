@@ -3,7 +3,6 @@ use clippy_utils::res::{MaybeDef as _, MaybeTypeckRes as _};
 use clippy_utils::sugg::Sugg;
 use clippy_utils::sym;
 use clippy_utils::ty::{implements_trait, option_arg_ty};
-use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
@@ -11,7 +10,7 @@ use rustc_hir::{BorrowKind, Expr, ExprKind, LetStmt, MatchSource, Mutability, Pa
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
 
-use crate::{Gate, emit, expanded_externally, path, pattern_fields, suggest};
+use crate::{Gate, Shared, emit, expanded_externally, path, pattern_fields, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -23,10 +22,10 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_DEREF_PATTERN: "`as_str`, `as_slice`, `as_deref`, or `&*` scrutinees that deref a value for its patterns");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         Self {
             views: [sym::string_as_str, sym::vec_as_slice].into_iter().filter_map(|view| tcx.get_diagnostic_item(view)).chain(path(tcx, PathNS::Value, "core::option::Option::as_deref")).collect(),
-            gate: Gate::language(tcx, msrv, sym::deref_patterns),
+            gate: Gate::language(tcx, shared.msrv, sym::deref_patterns),
         }
     }
 

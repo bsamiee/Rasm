@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextAnalyzer> {
+public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule> {
 
     // --- [STORAGE]
 
@@ -164,7 +164,7 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextAnaly
     // --- [FILES]
 
     [Fact]
-    public Task ReportsTypeNamePassedToARecordBuiltInAnotherFile() => new CSharpAnalyzerTest<TypeNameTextAnalyzer> {
+    public Task ReportsTypeNamePassedToARecordBuiltInAnotherFile() => new CSharpAnalyzerTest<TypeNameTextRule> {
         TestState = { Sources = {
             ("/Models.cs", """
             using System;

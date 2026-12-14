@@ -4,25 +4,26 @@
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
 inline auto axes(const metal::texture2d<float, metal::access::read> spectrum) {
-    return [grid = float(spectrum.get_height()), middle = float(spectrum.get_height() / 2U), inverse = 1.0F / float(spectrum.get_height())](const float scale, const int offset) -> float3 {
-        const float reach = metal::select(scale * float(offset), 0.0F, offset == 0);
-        const float window = reach * inverse;
-        const float lobe = metal::select(metal::sinpi(window) / (M_PI_F * window), 1.0F, window == 0.0F);
-        const float point = middle + reach;
-        const float base = metal::floor(point);
-        return float3(lobe * lobe, point - base, metal::fmod(base, grid));
+    return [grid = float(spectrum.get_height()), middle = float(spectrum.get_height() / 2U)](const float scale, const int offset) -> float3 {
+#pragma METAL fp math_mode(safe)
+        const float reach = offset == 0 ? 0.0F : scale * float(offset);
+        const float window = reach / grid;
+        const float lobe = window == 0.0F ? 1.0F : metal::fast::sinpi(window - metal::rint(window)) / (M_PI_F * window);
+        const float base = metal::floor(middle + reach);
+        return float3(lobe * lobe, middle + reach - base, base - grid * metal::floor(base / grid));
     };
 }
 
 inline auto diffracted(const metal::texture2d<float, metal::access::read> spectrum) {
     return [spectrum, grid = int(spectrum.get_height())](const float3 across, const float3 down) -> float {
-        const int2 remainder = int2(float2(across.z, down.z));
-        const int2 first = metal::select(remainder, remainder + grid, remainder < 0);
+        const int2 first = int2(float2(across.z, down.z));
         const int2 last = metal::select(first + 1, int2(0), first == grid - 1);
         const auto column = [&](const int x) -> float2 {
             const int3 at = int3(x, first.y, last.y);
@@ -96,5 +97,5 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
     const int2 at = int2(position);
     const float2 frequency = float2(metal::select(at, at - size, at > size / 2)) / float2(size);
     const float ratio = metal::length_squared(float3(frequency, parameters.knee)) / metal::length_squared(float2(1.0F / float(metal::max(size.x, size.y)), parameters.knee));
-    output.write(float4(metal::select(metal::pow(ratio, -parameters.exponent / 4.0F), 0.0F, metal::all(at == 0)), parameters.coverage, 0.0F, 0.0F), position);
+    output.write(float4(metal::all(at == 0) ? 0.0F : metal::fast::powr(ratio, -parameters.exponent / 4.0F), parameters.coverage, 0.0F, 0.0F), position);
 }

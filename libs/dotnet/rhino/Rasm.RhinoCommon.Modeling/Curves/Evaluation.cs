@@ -36,7 +36,7 @@ public abstract partial record CurveAddress {
     public sealed record OnSegment(int Segment, double T) : CurveAddress;
 }
 
-public sealed record CurveSample(double Parameter, Point3d Point) {
+public readonly record struct CurveSample(double Parameter, Point3d Point) {
     internal static CurveSample Of(Curve curve, double parameter) => new(parameter, curve.PointAt(parameter));
 }
 
@@ -65,15 +65,27 @@ public static class CurveEvaluation {
 
     public static Fin<CurveJet> Jet(Curve curve, CurveAddress at, int order, CurveEvaluationSide side)
         => from t in Resolve(curve, at)
-           from tangent in Conversions.Required(Conversions.Present(curve.TangentAt(t)).Filter(static tangent => !tangent.IsTiny()))
-           from derivatives in Conversions.Required(curve.DerivativeAt(t, order, side))
-           select new CurveJet(CurveSample.Of(curve, t), tangent, curve.CurvatureAt(t), curve.TorsionAt(t), toSeq(derivatives).Tail.Strict());
+           from jet in Conversions.Required(curve.DerivativeAt(t, int.Max(order, 3), side))
+           from tangent in Conversions.Required(Conversions.Present(jet[1].IsTiny() ? curve.TangentAt(t) : jet[1] / jet[1].Length).Filter(static tangent => !tangent.IsTiny()))
+           let binormal = Vector3d.CrossProduct(jet[1], jet[2])
+           let bends = binormal.SquareLength > RhinoMath.Epsilon * jet[1].SquareLength * jet[2].SquareLength
+           select new CurveJet(
+               new CurveSample(t, new Point3d(jet[0])), tangent,
+               bends ? Vector3d.CrossProduct(binormal, jet[1]) / (jet[1].SquareLength * jet[1].SquareLength) : Vector3d.Zero,
+               bends ? binormal * jet[3] / binormal.SquareLength : 0d,
+               toSeq(jet.Skip(1).Take(order).ToArray()));
+
+    internal static (Point3d Point, Vector3d Tangent) Ray(Curve curve, double t)
+        => curve.DerivativeAt(t, 1) is [var point, var along] && !along.IsTiny() ? (new Point3d(point), along / along.Length) : (curve.PointAt(t), curve.TangentAt(t));
 
     public static Fin<double> LengthAt(Curve curve, CurveAddress at)
         => from t in Resolve(curve, at)
            let length = curve.GetLength(new Interval(curve.Domain.T0, t))
-           from measured in Fault.Unless(length > 0d || t == curve.Domain.T0, RhinoReason.Declined, t).Map(_ => length)
-           select measured;
+           from measured in Fault.Unless(length > 0d || t == curve.Domain.T0, RhinoReason.Declined, t)
+           select length;
+
+    internal static Seq<(double Parameter, double Length)> Reached(Curve curve, Seq<double> ascending)
+        => ascending.Scan((Parameter: curve.Domain.T0, Length: 0d), (held, t) => (t, held.Length + curve.GetLength(new Interval(held.Parameter, t)))).Tail.Strict();
 
     // --- [SCANS]
 
@@ -81,18 +93,18 @@ public static class CurveEvaluation {
         => Breaks(tolerances, kind, curve.IsClosed, curve.Domain, (read, t0, t1, cosAngleTolerance, curvatureTolerance) =>
             Conversions.Present(curve.GetNextDiscontinuity(read, t0, t1, cosAngleTolerance, curvatureTolerance, out double t), t));
 
-    internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next)
-        => (closed ? kind switch {
+    internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next) {
+        double cosAngle = Math.Cos(tolerances.Angle);
+        Continuity read = closed ? kind switch {
             Continuity.C0_continuous => Continuity.C0_locus_continuous,
             Continuity.C1_continuous => Continuity.C1_locus_continuous,
             Continuity.C2_continuous => Continuity.C2_locus_continuous,
             Continuity.G1_continuous => Continuity.G1_locus_continuous,
             Continuity.G2_continuous => Continuity.G2_locus_continuous,
             _ => kind,
-        } : kind) switch {
-            var read => toSeq(LanguageExt.List.unfold(domain.T0, t0 =>
-                t0 < domain.T1 ? next(read, t0, domain.T1, Math.Cos(tolerances.Angle), RhinoMath.SqrtEpsilon).Map(static t => (t, t)) : None)).Strict(),
-        };
+        } : kind;
+        return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1 ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Map(static t => (t, t)) : None)).Strict();
+    }
 
     // --- [DEVIATION]
 
@@ -103,4 +115,35 @@ public static class CurveEvaluation {
             .Map(_ => (
                 Maximum: new CurveDeviation(maximum, CurveSample.Of(curveA, maximumA), CurveSample.Of(curveB, maximumB)),
                 Minimum: new CurveDeviation(minimum, CurveSample.Of(curveA, minimumA), CurveSample.Of(curveB, minimumB))));
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class ArcLengths {
+    private const int LeastPanels = 64;
+    private readonly Curve _curve;
+    private readonly ImmutableArray<double> _parameters;
+    private readonly ImmutableArray<double> _lengths;
+    internal ArcLengths(Curve curve) {
+        int panels = int.Max(LeastPanels / curve.SpanCount, 1);
+        Seq<(double Parameter, double Length)> reached = CurveEvaluation.Reached(curve, toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)
+            .SelectMany(span => Enumerable.Range(0, panels).Select(panel => span.ParameterAt((double)panel / panels)))).Add(curve.Domain.T1));
+        (_curve, _parameters, _lengths) = (curve, [.. reached.Map(static anchor => anchor.Parameter)], [.. reached.Map(static anchor => anchor.Length)]);
+    }
+
+    internal double Total => _lengths[^1];
+
+    internal double At(double t) {
+        int panel = Below(_parameters.AsSpan(), t);
+        return _lengths[panel] + _curve.GetLength(new Interval(_parameters[panel], t));
+    }
+
+    internal bool TryParameter(double length, out double t) {
+        int panel = Below(_lengths.AsSpan(), length);
+        return _curve.NormalizedLengthParameter(
+            double.Clamp((length - _lengths[panel]) / (_lengths[panel + 1] - _lengths[panel]), 0d, 1d), out t, new Interval(_parameters[panel], _parameters[panel + 1]));
+    }
+
+    private static int Below(ReadOnlySpan<double> anchors, double value)
+        => int.Clamp(anchors.BinarySearch(value) switch { >= 0 and var found => found, var next => ~next - 1 }, 0, anchors.Length - 2);
 }

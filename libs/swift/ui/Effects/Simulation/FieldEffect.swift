@@ -136,11 +136,11 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             let field = try session.resources(of: Self.self, for: shape, in: graph) { () throws(RenderingError) in
                 let current = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
                 let next = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
-                return (current: current, next: next, initialized: try session.initializationMarker(label: label))
+                return (current: current, next: next, seeds: try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label))
             }
-            let initialize = EffectLibrary.pass("field_reaction_diffusion_seed", textures: [field.current], buffers: [.value(seed), .value(fieldScale), .buffer(field.initialized)])
+            let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", textures: [field.current], buffers: [.value(seed), .value(fieldScale)], arguments: field.seeds)
             let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [field.next, field.current], buffers: [.value(try reactionUniforms(budget: budget))])
-            try EffectLibrary.encode([initialize, simulate], into: &graph, label: label, marking: field.initialized, preserving: [(field.next, field.current)])
+            try EffectLibrary.encode([initialize, simulate], into: &graph, label: label, retiring: field.seeds, preserving: [(field.next, field.current)])
             return field.next
         case .reactionDiffusion: throw .init(.unmet(.pixelFormat(pixelFormat)))
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline: throw .init(.unmet(.effectCase))

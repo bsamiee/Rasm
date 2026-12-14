@@ -22,22 +22,29 @@ public sealed partial class Easing {
     public static Fin<Easing> Validated(double x1, double y1, double x2, double y2)
         => Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
 
-    public Option<(double Progress, double Slope)> At(Fraction time)
-        => Brent.TryFindRoot(at => Bezier(at, X1, X2) - (float)time, 0d, 1d, s_accuracy, maxIterations: 64, out double s)
-            ? Some((Bezier(s, Y1, Y2), (Tangent(s, X1, X2), Tangent(s, Y1, Y2)) switch {
-                (0d, 0d) => (Acceleration(s, X1, X2), Acceleration(s, Y1, Y2)) switch {
-                    (0d, 0d) => (1d - (3d * Y2) + (3d * Y1)) / (1d - (3d * X2) + (3d * X1)),
-                    var (across, up) => up / across,
-                },
-                var (across, up) => up / across,
-            }))
+    public Option<(double Progress, double Slope)> At(Fraction time) {
+        (double at, Cubic across, Cubic up) = ((float)time, Cubic.Of(X1, X2), Cubic.Of(Y1, Y2));
+        return across.Equals(up) ? Some((at, 1d))
+            : at is 0d or 1d ? Some((at, up.Slope(at, across)))
+            : Brent.TryFindRoot(s => across.At(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.At(s), up.Slope(s, across)))
             : None;
+    }
 
-    private static double Bezier(double s, double first, double second) => (3d * (1d - s) * (1d - s) * s * first) + (3d * (1d - s) * s * s * second) + (s * s * s);
+    private readonly record struct Cubic(double Third, double Second, double First) {
+        internal static Cubic Of(double first, double second) => new(1d + (3d * (first - second)), 3d * (second - (2d * first)), 3d * first);
 
-    private static double Tangent(double s, double first, double second) => (3d * (1d - s) * (1d - s) * first) + (6d * (1d - s) * s * (second - first)) + (3d * s * s * (1d - second));
+        internal double At(double s) => ((((Third * s) + Second) * s) + First) * s;
 
-    private static double Acceleration(double s, double first, double second) => (6d * (1d - s) * (second - (2d * first))) + (6d * s * (1d - (2d * second) + first));
+        internal double Slope(double s, Cubic across) => (across.Tangent(s), Tangent(s), across.Curvature(s), Curvature(s)) switch {
+            (0d, 0d, 0d, 0d) => Third / across.Third,
+            (0d, 0d, var run, var rise) => rise / run,
+            var (run, rise, _, _) => rise / run,
+        };
+
+        private double Tangent(double s) => (((3d * Third * s) + (2d * Second)) * s) + First;
+
+        private double Curvature(double s) => (6d * Third * s) + (2d * Second);
+    }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -47,23 +54,27 @@ public abstract partial record TimingCurve {
 
     internal abstract Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed);
 
+    internal virtual bool Settled(NodaTime.Duration elapsed) => At(elapsed).IsNone;
+
     internal virtual TimingCurve WithVelocity(double velocity) => this;
 
     internal bool Animates => Map(instant: false, eased: true, spring: true, decay: true);
 
     private static Option<(double Progress, double Rate)> Oscillated(double damping, double phase, double start, Factor rest) {
         double root = double.Sqrt(double.Abs((1d - damping) * (1d + damping)));
-        double decay = double.Exp(-damping * phase);
-        double slow = double.Exp(-phase / (damping + root));
-        double gap = double.ExpM1(-2d * root * phase);
-        (double even, double odd) = (damping - 1d) switch {
-            < 0d => (decay * double.Cos(root * phase), decay * double.Sin(root * phase) / root),
-            > 0d => (0.5d * slow * (2d + gap), -0.5d * slow * gap / root),
-            _ => (decay, phase * decay),
+        (double even, double odd) = damping switch {
+            < 1d => (Decay: double.Exp(-damping * phase), Turn: double.SinCos(root * phase)) switch {
+                var (decay, turn) => (decay * turn.Cos, decay * turn.Sin / root),
+            },
+            > 1d => (Slow: 0.5d * double.Exp(-phase / (damping + root)), Gap: double.ExpM1(-2d * root * phase)) switch {
+                var (slow, gap) => (slow * (2d + gap), -slow * gap / root),
+            },
+            _ => double.Exp(-phase) switch { var decay => (decay, phase * decay) },
         };
         double remaining = even + ((damping - start) * odd);
         double rate = (start * even) + ((1d - (damping * start)) * odd);
-        return !double.IsFinite(remaining) || !double.IsFinite(rate) || (double.Abs(remaining) < (float)rest && double.Abs(rate) < (float)rest) ? None : Some((1d - remaining, rate));
+        double left = double.Max(double.Abs(remaining), double.Abs(rate));
+        return double.IsFinite(left) && left >= (float)rest ? Some((1d - remaining, rate)) : None;
     }
 
     // --- [CASES]
@@ -74,9 +85,9 @@ public abstract partial record TimingCurve {
 
     public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve {
         internal override Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed)
-            => Length > NodaTime.Duration.Zero && elapsed >= NodaTime.Duration.Zero && elapsed < Length
-                ? Fraction.Validated((float)(elapsed / Length)).ToOption().Bind(Easing.At).Map(sampled => (sampled.Progress, sampled.Slope / Length.TotalSeconds))
-                : None;
+            => Settled(elapsed) ? None : Fraction.Validated((float)(elapsed / Length)).ToOption().Bind(Easing.At).Map(sampled => (sampled.Progress, sampled.Slope / Length.TotalSeconds));
+
+        internal override bool Settled(NodaTime.Duration elapsed) => elapsed < NodaTime.Duration.Zero || elapsed >= Length;
     }
 
     public sealed record Spring(NodaTime.Duration Response, Factor Damping, Factor Rest) : TimingCurve {

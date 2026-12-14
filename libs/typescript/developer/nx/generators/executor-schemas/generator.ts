@@ -1,6 +1,6 @@
 import { type ExecutorsJson, formatFiles, getProjects, readJson, type Tree, updateJson, writeJson } from '@nx/devkit';
 import type { PackageJson, SyncGeneratorResult } from '@nx/devkit/internal';
-import { Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { getImplementationFactory } from 'nx/src/config/schema-utils';
 import { Runtime } from '#/runtime';
 
@@ -43,10 +43,12 @@ const generate = (tree: Tree) =>
             );
             derived.filter(({ at, document }) => !tree.exists(at) || !Equal.equals(readJson(tree, at), document)).forEach(({ at, document }) => writeJson(tree, at, document));
             derived.filter(({ row, stated }) => !Equal.equals(row, stated)).forEach(({ collection, executor, stated }) => updateJson(tree, collection, (held: ExecutorsJson) => ({ ...held, executors: { ...held.executors, [executor]: stated } })));
-            yield* Effect.tryPromise({
-                try: () => formatFiles(tree),
-                catch: (cause) => new Cause.UnknownError(cause, 'Failed to format generated executor schemas'),
-            });
+            yield* Array.isReadonlyArrayNonEmpty(tree.listChanges())
+                ? Effect.tryPromise({
+                      try: () => formatFiles(tree),
+                      catch: (cause) => new Cause.UnknownError(cause, 'Failed to format generated executor schemas'),
+                  })
+                : Effect.void;
             return {
                 outOfSyncMessage: 'schema.json files and executors.json rows differ from the options schemas of their executors',
                 outOfSyncDetails: tree.listChanges().map(Struct.get('path')),

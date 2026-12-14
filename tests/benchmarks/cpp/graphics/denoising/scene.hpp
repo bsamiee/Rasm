@@ -9,6 +9,7 @@
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLCommandQueue.h>
+#import <Metal/MTLDevice.h>
 #include <benchmark/state.h>
 
 #include <concepts>
@@ -16,12 +17,15 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "bench/oracle.hpp"
+#include "cases.hpp"
 #include "graphics/denoising/denoiser.h"
 #include "metal/compute.hpp"
 
@@ -49,13 +53,17 @@ struct Frame {
 };
 
 struct Scene {
-    std::uint32_t width;
-    std::uint32_t height;
     std::vector<float> clean;
+    std::vector<Frame> frames;
+    id<MTLDevice> _Nonnull device;
     id<MTLBuffer> _Nonnull albedo;
     id<MTLBuffer> _Nonnull normal;
     id<MTLBuffer> _Nonnull output;
-    std::vector<Frame> frames;
+    std::size_t resource_bytes;
+    std::size_t bytes_per_pixel;
+    std::uint32_t width;
+    std::uint32_t height;
+    Fixture_spec spec;
 
     auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
 };
@@ -68,6 +76,7 @@ struct Oracle {
 struct Queue_timing {
     test::metal::Gpu_interval gpu;
     test::metal::Gpu_interval schedule;
+    double stall_seconds;
 };
 
 struct Destroys_denoiser {
@@ -95,22 +104,19 @@ auto submit(Fixture& fixture) -> std::expected<void, std::string>;
 
 auto timing_of(const Session& session) -> std::expected<Queue_timing, std::string>;
 
-auto fixture_of(const benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string>;
+auto fixture_of(const benchmark::State& state, Fixture_spec spec, std::size_t frames) -> std::expected<Fixture, std::string>;
 
-auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration) -> void;
+auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration, std::size_t alloc_before) -> void;
 
 inline auto reported(benchmark::State& state, std::expected<void, std::string> outcome) -> std::expected<void, std::string> {
     verify_oracle(state, outcome.has_value(), outcome ? std::string_view{} : std::string_view{outcome.error()});
     return outcome;
 }
 
-auto run_fixture(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
-    const auto measured = fixture_of(state, quality, frames).and_then([&](Fixture fixture) {
-        return body(fixture).transform([&] {
-            if (!state.skipped()) {
-                verify(state, fixture, per_iteration);
-            }
-        });
+auto run_fixture(benchmark::State& state, Fixture_spec spec, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
+    const auto measured = fixture_of(state, spec, frames).and_then([&](Fixture fixture) {
+        const std::size_t alloc_before = fixture.scene.device.currentAllocatedSize;
+        return body(fixture).transform([&] { std::ranges::for_each(state.skipped() ? std::nullopt : std::optional{0}, [&](int) { verify(state, fixture, per_iteration, alloc_before); }); });
     });
     verify_oracle(state, measured.has_value(), measured.error_or(""));
 }

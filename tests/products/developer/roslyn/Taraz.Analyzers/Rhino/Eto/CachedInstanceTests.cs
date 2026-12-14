@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CachedInstanceTests : CSharpAnalyzerVerifier<CachedInstanceAnalyzer> {
+public sealed class CachedInstanceTests : CSharpAnalyzerVerifier<CachedInstanceRule> {
     [Fact]
     public Task DoesNotTreatLocalsInsideTheAcquisitionCallbackAsOwnedResources() => VerifyAnalyzerAsync(
         """

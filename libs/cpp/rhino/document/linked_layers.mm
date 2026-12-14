@@ -1,7 +1,12 @@
+#include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "rhino/core/boundary.hpp"
@@ -25,16 +30,18 @@ auto look_of(const ON_Layer& layer) -> rasm_rhino_layer_look {
 }
 
 auto layers_of(const CRhinoLayerTable& table, const ON_ReferencedComponentSettings& settings) -> std::vector<rasm_rhino_linked_layer> {
-    return std::views::iota(0, table.LayerCount())
-           | std::views::transform([&table](int index) -> const CRhinoLayer& { return table[index]; })
-           | std::views::filter([](const CRhinoLayer& layer) static { return !layer.IsDeleted(); })
-           | std::views::transform([&settings](const ON_Layer& current) {
-                 return borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
-                     return rasm_rhino_linked_layer{.id = std::bit_cast<rasm_rhino_uuid>(current.Id()), .authored = look_of(original), .current = look_of(current)};
-                 });
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
+    std::vector<rasm_rhino_linked_layer> rows;
+    rows.reserve(static_cast<std::size_t>(table.LayerCount()));
+    rows.append_range(std::views::indices(table.LayerCount())
+                      | std::views::transform([&table](int index) -> const CRhinoLayer& { return table[index]; })
+                      | std::views::filter([](const CRhinoLayer& layer) static { return !layer.IsDeleted(); })
+                      | std::views::transform([&settings](const ON_Layer& current) {
+                            return borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
+                                return rasm_rhino_linked_layer{.id = std::bit_cast<rasm_rhino_uuid>(current.Id()), .authored = look_of(original), .current = look_of(current)};
+                            });
+                        })
+                      | std::views::join);
+    return rows;
 }
 
 auto definition_index(const CRhinoInstanceDefinitionTable& table, rasm_rhino_uuid id) -> std::expected<int, Refusal> {
@@ -66,11 +73,13 @@ extern "C" rasm_rhino_status rasm_rhino_document_linked_layers_read(uint32_t doc
     size_t count,
     void* context,
     void (*receive)(void*, const rasm_rhino_linked_layer* _Nullable, size_t)) noexcept {
-    return boundary([=] {
-        return build_from(std::bind_back(linked_layers, definition), document_of(document), elements_of(nested, count)).transform([=](const auto& rows) {
-            receive(context, rows.data(), rows.size());
-        });
-    });
+    return boundary(
+        [=](auto& deliver) {
+            return build_from(std::bind_back(linked_layers, definition), document_of(document), elements_of(nested, count)).transform([&](const auto& rows) {
+                deliver(context, rows.data(), rows.size());
+            });
+        },
+        borrowed(receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_document_block_keep(uint32_t document, rasm_rhino_uuid definition, const void* _Nullable name) noexcept {

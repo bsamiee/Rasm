@@ -9,7 +9,7 @@ Rhino unset sentinel read as absence or validity, test validity.
 |  [01]   | Name     | `UnsetSentinel`                  |
 |  [02]   | Category | `Rhino.RhinoCommon`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `UnsetSentinelAnalyzer`          |
+|  [04]   | Analyzer | `UnsetSentinelRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

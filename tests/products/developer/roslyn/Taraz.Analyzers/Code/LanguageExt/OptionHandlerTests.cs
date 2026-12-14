@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAnalyzer> {
+public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerRule> {
 
     // --- [TRZ1008]
 

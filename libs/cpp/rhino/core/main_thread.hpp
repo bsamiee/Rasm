@@ -4,6 +4,7 @@
 #include <dispatch/dispatch.h>
 #include <os/lock.h>
 
+#include <algorithm>
 #include <atomic>
 #include <concepts>
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -58,27 +60,38 @@ public:
 
     // --- [LIFETIME]
 
-    Protected_region() noexcept;
+    Protected_region() noexcept { ++depth; }
 
     Protected_region(Protected_region&&) = delete("Protected_region protects its declaring frame");
     auto operator=(Protected_region&&) -> Protected_region& = delete("Protected_region protects its declaring frame");
 
-    ~Protected_region() noexcept;
+    ~Protected_region() noexcept {
+        --depth;
+        std::ranges::for_each(ready(), signal);
+    }
 
     // --- [DISPATCH]
 
     static auto prepare() -> std::expected<void, Refusal>;
-    static auto active() noexcept -> bool;
+
+    static auto active() noexcept -> bool { return depth != 0U; }
+
     static auto end(std::shared_ptr<Retire_node> object) noexcept -> void;
 
 private:
     struct Retirements;
 
-    static thread_local std::uint32_t depth;
+    static constinit thread_local std::uint32_t depth;
+    static constinit std::atomic<std::size_t> waiting;
+    static constinit std::atomic<CFRunLoopSourceRef _Nullable> source;
     static Retirements pending;
-    static std::atomic<CFRunLoopSourceRef _Nullable> source;
 
-    static auto signal_pending() noexcept -> void;
+    static auto ready() noexcept -> std::optional<CFRunLoopSourceRef> {
+        auto* const installed = !active() && waiting.load(std::memory_order_seq_cst) != 0U ? source.load(std::memory_order_seq_cst) : nullptr;
+        return installed == nullptr ? std::nullopt : std::optional{installed};
+    }
+
+    [[gnu::cold]] static auto signal(CFRunLoopSourceRef _Nonnull installed) noexcept -> void;
     static auto drain() noexcept -> void;
 };
 

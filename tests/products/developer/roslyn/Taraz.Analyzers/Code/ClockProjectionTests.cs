@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ClockProjectionTests : CSharpAnalyzerVerifier<ClockProjectionAnalyzer> {
+public sealed class ClockProjectionTests : CSharpAnalyzerVerifier<ClockProjectionRule> {
     [Fact]
     public Task ReportsDirectInstantAndZoneProjections() => VerifyAnalyzerAsync(
         """

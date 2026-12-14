@@ -56,6 +56,12 @@ typedef struct Jpeg_parameters {
     uint32_t height;
 } Jpeg_parameters;
 
+static_assert(sizeof(Dither_parameters) == 24U && alignof(Dither_parameters) == 8U);
+static_assert(sizeof(Uniform_parameters) == 32U && alignof(Uniform_parameters) == 8U);
+static_assert(sizeof(Posterized_parameters) == 24U && alignof(Posterized_parameters) == 8U);
+static_assert(sizeof(Palette_parameters) == 32U && alignof(Palette_parameters) == 8U);
+static_assert(sizeof(Jpeg_parameters) == 24U && alignof(Jpeg_parameters) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -84,36 +90,59 @@ inline auto blue_draws(const rasm_metal_table_texture codes, const uint2 positio
 inline auto triangular(const float3 draw, const float3 code, const float max_code) -> float3 {
     const float3 centered = 2.0F * draw - 1.0F;
     const float3 rectangular = draw - 0.5F;
-    return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::sqrt(1.0F - metal::abs(centered)), centered) - rectangular);
+    return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(1.0F - metal::abs(centered)), centered) - rectangular);
+}
+
+// --- [FOLDS]
+
+template <typename Body>
+[[gnu::always_inline]] inline void each(const uint first, const uint limit, const uint step, const Body body) {
+    const auto run = [&](const auto& self, const uint index) __attribute__((always_inline)) -> void {
+        body(index);
+        return limit - index > step ? self(self, index + step) : void();
+    };
+    return first < limit ? run(run, first) : void();
+}
+
+template <uint Capacity>
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const rasm_metal_table_texture table, const uint index, const uint lanes) {
+    each(index, metal::min(table_size(table), Capacity), lanes, [&](const uint at) { held[at] = table_entry(table, at); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return [table, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : table_entry(table, at); };
 }
 
 // --- [PALETTES]
 
-[[gnu::always_inline]] inline auto palette_spread(const rasm_metal_table_texture entries) -> float {
-    const uint colors = table_size(entries);
-    const float side = metal::powr(float(colors), 1.0F / 3.0F);
+inline auto palette_spread(const uint colors) -> float {
+    const float side = metal::exp2(metal::log2(float(colors)) / 3.0F);
     const uint root = uint(metal::round(side));
     return metal::floor(255.0F / metal::max(1.0F, (root * root * root == colors ? float(root) : side) - 1.0F)) / 255.0F;
 }
 
-inline auto nearest_entry(const rasm_metal_table_texture entries, const float3 color) -> float3 {
-    const uint2 extent = uint2(entries.get_width(), entries.get_height());
-    const auto measured = [&](const uint2 at) {
-        const float3 entry = entries.read(at).rgb;
-        return float4(entry, metal::fmin(metal::distance_squared(color, entry), INFINITY));
+template <typename Distance>
+[[gnu::always_inline]] inline auto nearest_entry(const uint entries, const float absent, const Distance distance) -> float {
+    const auto nearer = [&](const auto& self, const float2 held, const uint entry) __attribute__((always_inline)) -> float2 {
+        const auto next = [&] {
+            const float2 candidate = float2(float(entry), distance(entry));
+            return metal::select(held, candidate, bool2(candidate.y < held.y));
+        };
+        return entry < entries ? self(self, next(), entry + 1U) : held;
     };
-    const auto closer = [](const float4 nearest, const float4 entry) { return metal::select(nearest, entry, bool4(entry.w < nearest.w)); };
-    const auto nearer = [&](const auto& self, const float4 nearest, const uint2 previous) -> float4 {
-        const uint2 at = metal::select(previous + uint2(1U, 0U), uint2(0U, previous.y + 1U), bool2(previous.x + 1U >= extent.x));
-        return at.y < extent.y ? self(self, closer(nearest, measured(at)), at) : nearest;
-    };
-    return nearer(nearer, measured(uint2(0U)), uint2(0U)).rgb;
+    return nearer(nearer, float2(absent, INFINITY), 0U).x;
 }
 
-template <typename Quantize>
-inline void diffused(metal::texture2d<float, metal::access::read_write> output,
+template <typename Entry>
+[[gnu::always_inline]] inline auto nearest_color(const Entry entry, const uint entries, const float3 color) -> float3 {
+    return entry(uint(nearest_entry(entries, 0.0F, [&](const uint at) { return metal::distance_squared(color, entry(at).rgb); }))).rgb;
+}
+
+// --- [DIFFUSION]
+
+template <typename Weight, typename Quantize>
+[[gnu::always_inline]] inline void diffused(metal::texture2d<float, metal::access::read_write> output,
     const metal::texture2d<float, metal::access::read> input,
     const Dither_parameters dither,
+    const Weight weight,
     const float strength,
     const Quantize quantize,
     const rasm_metal_step_window window,
@@ -121,59 +150,40 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
     const uint2 size) {
     const uint2 extent = uint2(output.get_width(), output.get_height());
     const uint2 reach = uint2(dither.weights.get_width(), dither.weights.get_height());
-    const uint lanes = size.x * size.y;
-    const uint lane = local.y * size.x + local.x;
-    const auto stride_do = [](const uint first, const uint limit, const uint step, const auto& body) {
-        const auto run = [&](const auto& self, const uint index) -> void {
-            if (index < limit) {
-                body(index);
-                [[clang::musttail]] return self(self, index + step);
-            }
-        };
-        run(run, first);
-    };
-    if (window.start == 0U) {
-        stride_do(local.y, extent.y, size.y, [&](const uint row) {
-            stride_do(local.x, extent.x, size.x, [&](const uint column) {
-                const uint2 at(column, row);
-                output.write(unpremultiply_translucent(input.read(at)), at);
-            });
-        });
+    const auto settled = [&] {
         output.fence();
         metal::threadgroup_barrier(metal::mem_flags::mem_texture);
-    }
-    stride_do(window.start, window.end, 1U, [&](const uint step) {
-        const uint first = (step < extent.x ? 0U : (step - extent.x) / reach.x + 1U);
-        const uint end = metal::min(extent.y, step / reach.x + 1U);
-        stride_do(first + lane, end, lanes, [&](const uint row) {
+    };
+    const auto loaded = [&] {
+        each(local.y, extent.y, size.y, [&](const uint row) {
+            each(local.x, extent.x, size.x, [&](const uint column) { output.write(unpremultiply_translucent(input.read(uint2(column, row))), uint2(column, row)); });
+        });
+        settled();
+    };
+    const auto placed = [&](const uint2 at, const float4 value) {
+        const float3 entry = quantize(value.rgb);
+        const float3 error = (value.rgb - entry) * strength;
+        const uint2 origin = at - uint2(uint(dither.offset), 0U);
+        output.write(premultiply_translucent(float4(entry, value.a)), at);
+        const auto diffuse = [&](const auto& self, const uint2 tap) -> void {
+            const uint2 target = origin + tap;
+            const float share = weight(tap.y * reach.x + tap.x).x;
+            const float4 held = share != 0.0F && metal::all(target < extent) ? output.read(target) : float4(0.0F);
+            held.a > 0.0F ? output.write(float4(metal::saturate(held.rgb + error * share), held.a), target) : void();
+            const uint2 next = metal::select(tap + uint2(1U, 0U), uint2(0U, tap.y + 1U), bool2(tap.x + 1U >= reach.x));
+            return next.y < reach.y ? self(self, next) : void();
+        };
+        diffuse(diffuse, uint2(0U));
+    };
+    window.start == 0U ? loaded() : void();
+    each(window.start, window.end, 1U, [&](const uint step) {
+        const uint first = step < extent.x ? 0U : (step - extent.x) / reach.x + 1U;
+        each(first + local.y * size.x + local.x, metal::min(extent.y, step / reach.x + 1U), size.x * size.y, [&](const uint row) {
             const uint2 at(step - reach.x * row, row);
             const float4 value = output.read(at);
-            if (value.a != 0.0F) {
-                const float3 entry = quantize(value.rgb);
-                const float3 error = (value.rgb - entry) * strength;
-                output.write(premultiply_translucent(float4(entry, value.a)), at);
-                const int2 origin = int2(at) - int2(dither.offset, 0);
-                const int2 low = metal::max(-origin, 0);
-                const int2 high = metal::min(int2(extent) - origin, int2(reach));
-                const auto diffuse = [&](const auto& self, const int2 tap) -> void {
-                    if (tap.y < high.y) {
-                        const float weight = dither.weights.read(uint2(tap)).x;
-                        const uint2 target = uint2(origin + tap);
-                        const float4 held = weight != 0.0F ? output.read(target) : float4(0.0F);
-                        if (held.a > 0.0F) {
-                            output.write(float4(metal::saturate(held.rgb + error * weight), held.a), target);
-                        }
-                        const int2 next = metal::select(tap + int2(1, 0), int2(low.x, tap.y + 1), bool2(tap.x + 1 >= high.x));
-                        [[clang::musttail]] return self(self, next);
-                    }
-                };
-                if (low.x < high.x) {
-                    diffuse(diffuse, low);
-                }
-            }
+            value.a != 0.0F ? placed(at, value) : void();
         });
-        output.fence();
-        metal::threadgroup_barrier(metal::mem_flags::mem_texture);
+        settled();
     });
 }
 #endif

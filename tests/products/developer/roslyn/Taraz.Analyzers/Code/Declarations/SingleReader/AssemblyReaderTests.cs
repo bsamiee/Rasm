@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderAnalyzer> {
+public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderRule> {
 
     // --- [GRAPH]
 

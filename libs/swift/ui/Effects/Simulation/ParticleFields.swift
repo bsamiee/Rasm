@@ -37,7 +37,7 @@ public struct TrailAgents: Equatable, Sendable {
         let deposits: any MTLBuffer
         let trail: any MTLTexture
         let next: any MTLTexture
-        let initialized: any MTLBuffer
+        let seeds: any MTLBuffer
     }
 
     // --- [ENCODING]
@@ -58,7 +58,8 @@ public struct TrailAgents: Equatable, Sendable {
                 agents: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Trails.Agents"),
                 deposits: try session.makeBuffer(length: width * height * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Trails.Deposits"),
                 trail: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
-                next: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"), initialized: try session.initializationMarker(label: "Trails.Initialized"))
+                next: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"),
+                seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
         }
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let extent = SIMD2(Float(width), Float(height))
@@ -68,15 +69,14 @@ public struct TrailAgents: Equatable, Sendable {
         let stepKey = SIMD2(seed, frame)
         let relaxation = SIMD2(exp(-decay * deltaTime), 1 - exp(-diffusion * deltaTime))
         let passes = [
-            EffectLibrary.pass("trail_agents_seed", buffers: [.buffer(cache.agents), .buffer(cache.initialized), .value(extent), .value(seed)], grid: points),
-            EffectLibrary.pass("field_zero", textures: [cache.trail], buffers: [.buffer(cache.initialized)]),
-            EffectLibrary.pass("cell_sort_clear", buffers: [.buffer(cache.deposits)], grid: .threads(MTLSize(width: width * height, height: 1, depth: 1))),
+            EffectLibrary.seed("trail_agents_seed", buffers: [.buffer(cache.agents), .value(extent), .value(seed)], arguments: cache.seeds),
+            EffectLibrary.seed("field_zero", textures: [cache.trail], arguments: cache.seeds, record: 1),
+            Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass(
                 "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
-            EffectLibrary.pass("trail_agents_diffuse", textures: [cache.next, cache.trail], buffers: [.buffer(cache.deposits), .value(relaxation)]),
-            EffectLibrary.pass("trail_agents_ink", textures: [destination, cache.next], buffers: [.value(ink)])
+            EffectLibrary.pass("trail_agents_diffuse", textures: [destination, cache.next, cache.trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
         ]
-        try EffectLibrary.encode(passes, into: &graph, marking: cache.initialized, preserving: [(cache.next, cache.trail)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.next, cache.trail)])
     }
 }
 
@@ -112,7 +112,7 @@ public struct LiquidParticles: Equatable, Sendable {
         let particles: any MTLBuffer
         let masses: any MTLBuffer
         let grid: any MTLTexture
-        let initialized: any MTLBuffer
+        let seeds: any MTLBuffer
     }
 
     // --- [ENCODING]
@@ -136,7 +136,7 @@ public struct LiquidParticles: Equatable, Sendable {
             State(
                 particles: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Liquid.Particles"),
                 masses: try session.makeBuffer(length: gridEntries * MemoryLayout<Int32>.stride, options: .storageModePrivate, label: "Liquid.Masses"),
-                grid: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"), initialized: try session.initializationMarker(label: "Liquid.Initialized")
+                grid: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"), seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds")
             )
         }
         let size = SIMD2(UInt32(width), UInt32(height))
@@ -145,14 +145,14 @@ public struct LiquidParticles: Equatable, Sendable {
         let solver = SIMD4(dt, pressure, min(max(0, viscosity), 1), min(max(0, restitution), 1))
         let optical = SIMD4(Float(cellSize), restDensity, refraction, max(0, highlight))
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        let seedPoints = EffectLibrary.pass("liquid_particles_seed", buffers: [.buffer(cache.particles), .buffer(cache.initialized), .value(spawnPixels), .value(seed)], grid: points)
+        let seedPoints = EffectLibrary.seed("liquid_particles_seed", buffers: [.buffer(cache.particles), .value(spawnPixels), .value(seed)], arguments: cache.seeds)
         let accumulate = [
-            EffectLibrary.pass("cell_sort_clear", buffers: [.buffer(cache.masses)], grid: .threads(MTLSize(width: gridEntries, height: 1, depth: 1))),
+            Pass.fill(cache.masses, range: 0..<cache.masses.length, value: 0),
             EffectLibrary.pass("liquid_grid_scatter", buffers: [.buffer(cache.particles), .buffer(cache.masses), .value(size), .value(scale)], grid: points),
             EffectLibrary.pass("liquid_grid_density", textures: [cache.grid], buffers: [.buffer(cache.masses), .value(scale), .value(restDensity)])
         ]
         let step = EffectLibrary.pass("liquid_particles", textures: [cache.grid, container], buffers: [.buffer(cache.particles), .value(scale), .value(solver), .value(gravity)], grid: points)
         let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(tint), .value(optical)])
-        try EffectLibrary.encode([seedPoints] + accumulate + [step] + accumulate + [step] + accumulate + [draw], into: &graph, marking: cache.initialized)
+        try EffectLibrary.encode([seedPoints] + accumulate + [step] + accumulate + [step] + accumulate + [draw], into: &graph, retiring: cache.seeds)
     }
 }

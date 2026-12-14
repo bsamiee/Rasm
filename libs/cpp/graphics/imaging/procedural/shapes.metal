@@ -1,8 +1,12 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

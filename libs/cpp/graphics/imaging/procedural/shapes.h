@@ -39,3 +39,7 @@ typedef struct Shape_layer {
     float roughness;
     uint32_t inverted;
 } Shape_layer;
+
+static_assert(sizeof(Bolt_path) == 44U && alignof(Bolt_path) == 4U);
+static_assert(sizeof(Bolt_field) == 24U && alignof(Bolt_field) == 4U);
+static_assert(sizeof(Shape_layer) == 120U && alignof(Shape_layer) == 4U);

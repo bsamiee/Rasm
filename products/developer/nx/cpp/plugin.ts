@@ -1,7 +1,7 @@
 import { basename, dirname, join, posix } from 'node:path';
 import { env, platform } from 'node:process';
-import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
+import { DependencyType, escapeGlob, hashArray, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { findProjectForPath, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
@@ -16,6 +16,8 @@ const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --versio
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['outputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)), hostPackages: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.optionalKey) })) {}
+
+const ListedPresets = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,11 +40,6 @@ const plugin = Plugin({
     technology: 'cpp',
     versionActions: true,
     dependencies: true,
-    hooks: {
-        preTasksExecution: (_, { id }) => {
-            env['NX_CPP_RUN_ID'] = id;
-        },
-    },
     nodes: (_missed, context) =>
         Effect.fnUntraced(function* (file) {
             const { workspaceRoot, options } = context;
@@ -57,10 +54,30 @@ const plugin = Plugin({
                     const source = new CMakeTree({ workspaceRoot, tree });
                     const configureTarget = context.targetName('configure');
                     const host = [...HOST, context.platformInput];
-                    const { stdout } = yield* run(['cmake', '--list-presets=all'], { cwd: join(workspaceRoot, tree) });
-                    const shown = new Map(Array.chunksOf(stdout.split(/^Available (?<kind>\w+) presets:$/mu).slice(1), 2).map(([kind, names = '']) => [kind, new Set(names.matchAll(/(?<=^ {2}").+?(?="(?: +- .*)?$)/gmu).map(([name]) => name))] as const));
                     const presets = yield* source.presets;
                     const presetFiles = Record.keys(presets.read);
+                    const presetListCache = NxWorkspace.cache({ workspaceRoot, name: 'cpp-presets', schema: ListedPresets });
+                    const listed = yield* presetListCache.read(
+                        { tree },
+                        hashArray([hashObject(presets.read), platform, ...presets.environment.map((name) => `${name}=${env[name] ?? ''}`)]),
+                        run(['cmake', '--list-presets=all'], { cwd: join(workspaceRoot, tree) }).pipe(
+                            Effect.map(({ stdout }) =>
+                                Record.fromEntries(
+                                    Array.chunksOf(stdout.split(/^Available (?<kind>\w+) presets:$/mu).slice(1), 2).map(
+                                        ([kind, names = '']) =>
+                                            [
+                                                kind,
+                                                names
+                                                    .matchAll(/(?<=^ {2}").+?(?="(?: +- .*)?$)/gmu)
+                                                    .map(([name]) => name)
+                                                    .toArray(),
+                                            ] as const,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    );
+                    const shown = new Map(Record.toEntries(listed).map(([kind, names]) => [kind, new Set(names)] as const));
                     yield* source.prune(presets.declared);
                     const configures = [...(shown.get('configure') ?? [])];
                     const plainPlan = (configure: string) => ({ name: configure, configure, build: presets.step('build', configure, shown), test: presets.step('test', configure, shown), package: presets.step('package', configure, shown) });
@@ -232,7 +249,7 @@ const plugin = Plugin({
                         }),
                     );
                     const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
-                    const cmake = { executor: context.executor('cmake'), parallelism: false };
+                    const cmake = { executor: context.executor('cmake') };
                     const buildTarget = context.targetName('build');
                     const installTarget = context.targetName('install');
                     const equivalentStep = Schema.toEquivalence(CMakeTree.PresetStep);
@@ -276,7 +293,7 @@ const plugin = Plugin({
                             ...host,
                             ...(platform === 'darwin' && selected.some(({ inputs }) => inputs.some((input) => input.endsWith('.metal'))) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }] : []),
                         ];
-                        const tidy = (selected: readonly (typeof rows)[number][], row: { readonly verb: string; readonly tool?: string }, target: Pick<TargetConfiguration, 'cache' | 'metadata'>) =>
+                        const tidy = (selected: readonly (typeof rows)[number][], row: { readonly verb: string; readonly tool?: string }, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>) =>
                             emit(selected, (held) => [
                                 {
                                     ...row,
@@ -335,7 +352,7 @@ const plugin = Plugin({
                                 ];
                             }),
                             ...tidy(linted, { verb: 'check', ...(configuring && { tool: 'clang-tidy' }) }, { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }),
-                            ...tidy(fixing, { verb: 'fix' }, { metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),
+                            ...tidy(fixing, { verb: 'fix' }, { parallelism: false, metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),
                             ...emit(tested, (held) => [
                                 {
                                     verb: testHost === undefined ? 'test' : 'test-host',
@@ -367,6 +384,7 @@ const plugin = Plugin({
                                             ...cmake,
                                             executor: context.executor('bench'),
                                             cache: false,
+                                            parallelism: false,
                                             ...base,
                                             configurations: { ...base.configurations, update: { updateBaseline: true }, smoke: { smoke: true } },
                                             inputs: taskInputs(held),

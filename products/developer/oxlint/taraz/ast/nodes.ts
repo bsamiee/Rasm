@@ -18,8 +18,7 @@ const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'Property
 const equality = new Set(['===', '!==', '==', '!=']);
 const isConstant = (node: ESTree.Node): boolean => (node.type === 'Literal' && !('regex' in node)) || (node.type === 'TemplateLiteral' && node.expressions.length === 0);
 
-const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] =>
-    (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Object.getOwnPropertyDescriptor(node, key)?.value).filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
+const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] => (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Reflect.get(node, key)).filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,7 +43,9 @@ const Nodes = {
         const member = node.type === 'SwitchStatement' ? node.discriminant : Nodes.compared(node);
         return member?.type === 'MemberExpression' && Nodes.key(member) === '_tag' ? member.object : undefined;
     },
-    isUndefined: (node: ESTree.Node | null | undefined): boolean => node?.type === 'Identifier' && node.name === 'undefined',
+    isConst: (type: ESTree.TSType): boolean => type.type === 'TSTypeReference' && type.typeName.type === 'Identifier' && type.typeName.name === 'const',
+    mutable: (type: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined => (type?.type === 'TSTypeOperator' && type.operator === 'readonly' ? type.typeAnnotation : type),
+    annotation: (node: ESTree.Node | null | undefined): ESTree.TSType | undefined => (node !== null && node !== undefined && 'typeAnnotation' in node && node.typeAnnotation?.type === 'TSTypeAnnotation' ? node.typeAnnotation.typeAnnotation : undefined),
     isSuspended: (sourceCode: SourceCode, node: ESTree.Node): boolean => (!isScoped(node) && Nodes.has(sourceCode, node, { matches: isBound, enters: (child) => !isScoped(child) })) || (!Nodes.isCallable(node) && Nodes.has(sourceCode, node, { matches: isPaused, enters: (child) => !Nodes.isCallable(child) })),
     equal: (sourceCode: SourceCode, left: ESTree.Node, right: ESTree.Node): boolean => {
         const ours = sourceCode.getTokens(left);

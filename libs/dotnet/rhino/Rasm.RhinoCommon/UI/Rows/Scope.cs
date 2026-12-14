@@ -77,15 +77,16 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Listeners<T> {
-    private readonly Atom<HashSet<Func<T, IO<Unit>>>> _registered = Atom(HashSet<Func<T, IO<Unit>>>());
+    private readonly Atom<HashMap<object, Func<T, IO<Unit>>>> _registered = Atom(HashMap<object, Func<T, IO<Unit>>>());
 
     public IO<Unit> Listen(Func<T, IO<Unit>> heard)
-        => from added in _registered.SwapIO(held => held.TryAdd(heard))
-           from removal in Products.Released(() => _registered.Swap(held => held.Remove(heard)))
+        => from key in IO.lift(static () => new object())
+           from added in _registered.SwapIO(held => held.Add(key, heard))
+           from removal in Products.Released(() => _registered.Swap(held => held.Remove(key)))
            select unit;
 
     public IO<Unit> Raise(T value)
-        => _registered.ValueIO.Bind(held => Products.Each(toSeq(held).Map(heard => heard(value)))).Map(unit);
+        => _registered.ValueIO.Bind(held => held.IsEmpty ? IO.pure(unit) : Products.Each(held.Values.ToSeq().Map(heard => heard(value))).Map(unit));
 }
 
 public sealed record RowScope {
@@ -122,7 +123,7 @@ public sealed record RowScope {
 
     internal IO<bool> Visibility => Visible.ValueIO;
 
-    internal IO<Unit> Shown(bool visible) => writeIO(Visible, visible).Bind(Visibilities.Raise);
+    internal IO<Unit> Shown(bool visible) => Visibility.Bind(prior => unless(prior == visible, writeIO(Visible, visible).Bind(Visibilities.Raise)).As());
 
     internal IO<Unit> OnVisibility(Func<bool, IO<Unit>> heard) => Visibilities.Listen(heard) >> Visibility.Bind(heard);
 
@@ -184,15 +185,15 @@ public sealed record RowScope {
         => from locks in Locked
            from mode in Mode
            from diff in mode.SwitchPartially(
-               (Scope: this, Group: bound, Incoming: incoming, Locks: locks, Written: Written(bound, incoming, locks)),
-               @default: static (state, _) => state.Written,
+               (Scope: this, Group: bound, Incoming: incoming, Locks: locks),
+               @default: static (state, _) => state.Scope.Written(state.Group, state.Incoming, state.Locks),
                deferred: static (state, deferred) => state.Scope.Drafted(state.Group, state.Incoming, state.Locks, deferred.Edits),
                targets: static (state, targets) => Products.Captured<ObjectPropertiesPageEventArgs, ValueDiff>(targets.Page.ModifyPage, _ =>
                    from document in state.Scope.DocumentIO
-                   from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Written)
+                   from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Scope.Written(state.Group, state.Incoming, state.Locks))
                    select committed.Value),
                contents: static (state, contents) =>
-                   from recorded in SectionModels.UndoRecord(contents.Section, contents.Section.Caption.Local, state.Written)
+                   from recorded in SectionModels.UndoRecord(contents.Section, contents.Section.Caption.Local, state.Scope.Written(state.Group, state.Incoming, state.Locks))
                    from selected in Products.Accepted(() => contents.Section.SetSelection(contents.Section.GetSelection()))
                    select recorded)
            from changed in Changed(toSeq(diff.Changes.Keys))
@@ -201,7 +202,7 @@ public sealed record RowScope {
     public IO<ValueSet> Shown(BindingGroup bound)
         => from captured in bound.Capture
            from edits in Edits
-           select Owned(bound, edits).Over(captured, []);
+           select edits.Entries.IsEmpty ? captured : Owned(bound, edits).Over(captured, []);
 
     private IO<ValueDiff> Written(BindingGroup bound, ValueSet incoming, HashSet<EntryKey> locks)
         => History.Match(Some: history => (history with { Group = bound }).Commit(incoming, locks), None: () => bound.Apply(incoming, locks));
@@ -219,10 +220,10 @@ public sealed record RowScope {
     private IO<ValueSet> Edits
         => Mode.Map(static mode => mode.SwitchPartially(@default: static _ => ValueSet.Of([]), deferred: static deferred => deferred.Edits));
 
-    private static ValueSet Owned(BindingGroup bound, ValueSet values)
-        => toHashSet(bound.Keys().Map(static key => key.Owner)) switch {
-            var owners => new ValueSet(values.Entries.Filter((key, _) => owners.Contains(key.Owner))),
-        };
+    private static ValueSet Owned(BindingGroup bound, ValueSet values) {
+        HashSet<string> owners = toHashSet(bound.Keys().Map(static key => key.Owner));
+        return new(values.Entries.Filter((key, _) => owners.Contains(key.Owner)));
+    }
 
     // --- [PAGES]
 

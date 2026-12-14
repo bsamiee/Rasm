@@ -9,7 +9,6 @@ use clippy_utils::ty::{has_debug_impl, is_copy};
 use clippy_utils::visitors::for_each_expr_without_closures;
 use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, sym};
 use itertools::{Either, Itertools as _};
-use rustc_attr_ir::RustcVersion;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashMap;
 use rustc_hir::def::Res;
@@ -20,7 +19,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 
 use crate::macros::has_temporary_drop;
-use crate::{Gate, emit, expanded_externally, in_test, path};
+use crate::{Gate, Shared, emit, expanded_externally, in_test, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -36,15 +35,15 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         Self {
-            format_args,
+            format_args: shared.format_args.clone(),
             assertions: [(sym::assert_macro, "core::assert_matches"), (sym::debug_assert_macro, "core::debug_assert_matches")]
                 .into_iter()
                 .filter_map(|(original, replacement)| {
                     let original = tcx.get_diagnostic_item(original)?;
                     let replacement = path(tcx, PathNS::Macro, replacement)?;
-                    let gate = Gate::item(tcx, msrv, Some(replacement));
+                    let gate = Gate::item(tcx, shared.msrv, Some(replacement));
                     gate.open().then_some((original, (replacement, gate)))
                 })
                 .collect(),

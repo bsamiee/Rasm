@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class FuncEquivalentDelegateTests : CSharpAnalyzerVerifier<FuncEquivalentDelegateAnalyzer> {
+public sealed class FuncEquivalentDelegateTests : CSharpAnalyzerVerifier<FuncEquivalentDelegateRule> {
     [Fact]
     public Task ReportsSpanDelegateOnCurrentFrameworkAndPreservesSignatureContracts() => VerifyAnalyzerAsync(
         """

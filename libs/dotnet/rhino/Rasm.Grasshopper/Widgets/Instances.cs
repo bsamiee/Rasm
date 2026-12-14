@@ -51,22 +51,22 @@ internal sealed record Knob(KnobAt At, string Caption, MeasureComponent Measure,
     public Option<UiNumber> Number(double value)
         => Measure switch {
             { Format: ValueFormat.Item } => None,
-            { Displayed: var (range, shown, _) } => Some(new UiNumber(
+            { Displayed: var range } => Some(new UiNumber(
                     range.Decimals.Map(static decimals => int.Clamp(decimals, UiNumber.MinDecimals, UiNumber.MaxDecimals)).IfNone(static () => UiNumber.Standard().Decimals),
-                    decimal.CreateSaturating(shown(value)),
+                    decimal.CreateSaturating(Measure.Shown(value)),
                     decimal.CreateSaturating(range.Low),
                     decimal.CreateSaturating(range.High)))
                 .Filter(static number => number.HasLowerLimit && number.HasUpperLimit),
         };
 
-    public double Held(decimal shown) => Measure.Displayed.Held((double)shown);
+    public double Held(decimal shown) => Measure.Held((double)shown);
 
     public string Text(UiNumber number, decimal value) => Captioned(number.FormatValue(value));
 
     public string Text(double value)
-        => Number(value).Match(Some: number => Text(number, number.Value), None: () => Captioned(Measure.Displayed.Shown(value).ToString(CultureInfo.InvariantCulture)));
+        => Number(value).Match(Some: number => Text(number, number.Value), None: () => Captioned(Measure.Shown(value).ToString(CultureInfo.InvariantCulture)));
 
-    private string Captioned(string shown) => string.Join(' ', Seq(Caption, shown) + Measure.Displayed.Range.Suffix.ToSeq());
+    private string Captioned(string shown) => string.Join(' ', Seq(Caption, shown) + Measure.Displayed.Suffix.ToSeq());
 
     public static IO<Seq<Knob>> All(Seq<IWidgetDisplay> widgets)
         => widgets.TraverseM(static widget => widget.Knobs).As().Map(static knobs => knobs.Bind(static found => found));
@@ -200,12 +200,12 @@ internal sealed class WidgetInstances<TState>(
                         && owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
                         && (display.DrawWires || display.DrawMeshes)
                         && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible),
-                    Locked = driven.IsEmpty ? stated.Locked : stated.Locked + Declarations(row.State, tolerances)
+                    Locked = driven.IsEmpty ? stated.Locked : stated.Locked.TryAddRange(Declarations(row.State, tolerances)
                         .Map(static (property, position) => (Property: property, Position: position))
                         .Filter(bound => bound.Property
                             .Set(bound.Property.State, bound.Property.Measure.Components.Map((component, at) => bound.Property.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
                             .Match(Succ: next => driven.Exists(port => !port.Same(bound.Property.State, next)), Fail: static _ => false))
-                        .Map(static bound => bound.Position),
+                        .Map(static bound => bound.Position)),
                     StyleSheet = Tinted((row.Tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
                         .Combine(stated.StyleSheet)
                         .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty),
@@ -227,7 +227,7 @@ internal sealed class WidgetInstances<TState>(
         => from row in IO.lift(() => cell.Value)
            select Declarations(row.State, tolerances)
                .Map(static (property, position) => (Property: property, Position: position))
-               .Filter(bound => row.Presence.Enabled && !row.Presence.Locked.Exists(locked => locked == bound.Position))
+               .Filter(bound => row.Presence.Enabled && !row.Presence.Locked.Contains(bound.Position))
                .Bind(bound => bound.Property.Measure.Components.Map((component, at) => new Knob(
                    new KnobAt(display, row.At, bound.Position, at),
                    bound.Property.Captioned(at),

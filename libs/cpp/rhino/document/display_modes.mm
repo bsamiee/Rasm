@@ -4,7 +4,7 @@
 #include <compare>
 #include <concepts>
 #include <expected>
-#include <map>
+#include <flat_map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -30,8 +30,20 @@ constexpr auto* section_root = L"DisplayMode";
 struct Profile_key {
     std::wstring section;
     std::wstring name;
+};
 
-    auto operator<=>(const Profile_key&) const = default;
+struct Profile_name {
+    std::wstring_view section;
+    std::wstring_view name;
+};
+
+struct Profile_order {
+    using is_transparent = void;
+
+    static auto operator()(const auto& left, const auto& right) noexcept -> bool {
+        const auto order = std::wstring_view{left.section} <=> std::wstring_view{right.section};
+        return order == 0 ? std::wstring_view{left.name} < std::wstring_view{right.name} : order < 0;
+    }
 };
 
 struct Profile_row {
@@ -43,7 +55,7 @@ class Mode_profile final : public CRhinoProfileContext {
 public:
     explicit Mode_profile(const ON_UUID& id, std::vector<Profile_row> source = {})
         : CRhinoProfileContext{cl_global_current_user}, root_{root_of(id)} {
-        std::ranges::for_each(source, [this](Profile_row& row) { rows_.insert_or_assign(std::move(row.key), std::move(row.value)); });
+        std::ranges::for_each(source, [this](Profile_row& row) { rows_.insert_or_assign(rows_.end(), std::move(row.key), std::move(row.value)); });
     }
 
     using CRhinoProfileContext::LoadProfileString;
@@ -54,34 +66,32 @@ public:
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const char* value) const -> bool override { return SaveProfileString(section, key, ON_wString{value}.Array()); }
 
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value) const -> bool override {
-        return relative(section)
-            .transform([&](std::wstring suffix) {
-                rows_.insert_or_assign({.section = std::move(suffix), .name = key}, ON_wString{value});
-                return true;
-            })
-            .value_or(false);
+        const auto name = name_of(section, key);
+        std::ranges::for_each(name, [&](const Profile_name& held) {
+            rows_.insert_or_assign(rows_.lower_bound(held), Profile_key{.section = std::wstring{held.section}, .name = std::wstring{held.name}}, ON_wString{value});
+        });
+        return name.has_value();
     }
 
     auto LoadProfileString(const wchar_t* section, const wchar_t* key, ON_wString& value) const -> bool override {
-        return relative(section)
-            .transform([&](std::wstring suffix) {
-                const auto held = rows_.find({.section = std::move(suffix), .name = key});
-                return held == rows_.end() ? false : [&] {
-                    value = held->second;
-                    return true;
-                }();
-            })
-            .value_or(false);
+        const auto held = name_of(section, key).and_then([this](const Profile_name& name) {
+            const auto found = rows_.find(name);
+            return borrowed(found == rows_.end() ? nullptr : &found->second);
+        });
+        std::ranges::for_each(held, [&value](const ON_wString& text) { value = text; });
+        return held.has_value();
     }
 
     auto read(std::invocable<std::span<const rasm_rhino_mode_row>> auto receive) const -> void {
-        const auto text = rows_ | std::views::transform([](const auto& pair) static {
+        Text_pool pool;
+        const auto slices = rows_ | std::views::transform([&pool](const auto& pair) {
             const auto& [key, value] = pair;
-            return std::array{utf16_of(ON_wString{key.section.c_str()}), utf16_of(ON_wString{key.name.c_str()}), utf16_of(value)};
+            return std::array{pool.add(key.section), pool.add(key.name), pool.add(value)};
         }) | std::ranges::to<std::vector>();
-        const auto rows = text
-                          | std::views::transform([](const auto& row) static { return rasm_rhino_mode_row{.section = text_of(row[0]), .key = text_of(row[1]), .value = text_of(row[2])}; })
-                          | std::ranges::to<std::vector>();
+        const auto rows = slices | std::views::transform([&pool](const auto& row) {
+            const auto& [section, name, value] = row;
+            return rasm_rhino_mode_row{.section = pool.text_of(section), .key = pool.text_of(name), .value = pool.text_of(value)};
+        }) | std::ranges::to<std::vector>();
         receive(rows);
     }
 
@@ -91,14 +101,15 @@ private:
         return std::wstring{section_root} + L'\\' + ON_UuidToString(id, uuid);
     }
 
-    auto relative(std::wstring_view section) const -> std::optional<std::wstring> {
-        return section == root_                                               ? std::optional{std::wstring{}}
-               : section.starts_with(root_) && section[root_.size()] == L'\\' ? std::optional{std::wstring{section.substr(root_.size() + 1U)}}
-                                                                              : std::nullopt;
+    auto name_of(const wchar_t* section, const wchar_t* key) const -> std::optional<Profile_name> {
+        const std::wstring_view path{section == nullptr ? L"" : section};
+        const bool rooted = key != nullptr && path.starts_with(root_);
+        const auto suffix = path.substr(rooted ? root_.size() : 0U);
+        return rooted && (suffix.empty() || suffix.front() == L'\\') ? std::optional{Profile_name{.section = suffix.substr(suffix.empty() ? 0U : 1U), .name = key}} : std::nullopt;
     }
 
     std::wstring root_;
-    mutable std::map<Profile_key, ON_wString> rows_;
+    mutable std::flat_map<Profile_key, ON_wString, Profile_order> rows_;
 };
 
 auto row_of(const rasm_rhino_mode_row& row) -> std::expected<Profile_row, Refusal> {
@@ -115,17 +126,19 @@ auto row_of(const rasm_rhino_mode_row& row) -> std::expected<Profile_row, Refusa
 
 extern "C" rasm_rhino_status rasm_rhino_document_display_mode_rows_read(
     const void* description, uint8_t factory, void* context, void (*receive)(void*, const rasm_rhino_mode_row* _Nullable, size_t)) noexcept {
-    const auto send = [context, receive](std::span<const rasm_rhino_mode_row> rows) { receive(context, rows.data(), rows.size()); };
     return boundary(
-        [factory, &send](const DisplayAttrsMgrListDesc& source) {
+        [=](auto& deliver, const DisplayAttrsMgrListDesc& source) {
             DisplayAttrsMgrListDesc mode{source};
             return require(factory == 0U || mode.GetBuiltInDefaults(mode), Refusal::missing)
                 .and_then([&] { return present(mode.m_pAttrs, Refusal::missing); })
                 .and_then([&](const CDisplayPipelineAttributes& attrs) {
                     Mode_profile profile{attrs.Id()};
-                    return require(mode.SaveProfile(section_root, profile), Refusal::declined).transform([&] { profile.read(send); });
+                    return require(mode.SaveProfile(section_root, profile), Refusal::declined).transform([&] {
+                        profile.read([&](std::span<const rasm_rhino_mode_row> rows) { deliver(context, rows.data(), rows.size()); });
+                    });
                 });
         },
+        borrowed(receive),
         borrowed(static_cast<const DisplayAttrsMgrListDesc*>(description)));
 }
 

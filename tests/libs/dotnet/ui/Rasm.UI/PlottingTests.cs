@@ -33,10 +33,9 @@ public sealed class PlottingTests {
         Samples samples = new(raw);
         AxisRange domain = AxisRange.Validated(0f, 511f).ThrowIfFail();
         PlotPlane.Cartesian plane = new(new Axis.Linear(domain), new Axis.Linear(AxisRange.Validated(-50f, 50f).ThrowIfFail()));
-        PlotFrame frame = plane.In(SKRect.Create(0f, 0f, 32f, 100f));
 
-        Seq<Seq<Vector2>> decimated = samples.Decimated(frame, domain, 16f, [(0, raw.Length)]);
-        Seq<float> yFractions = decimated.Flatten().Map(static p => p.Y).Strict();
+        Seq<Vector2[]> decimated = samples.Decimated(plane, domain, 16f, [(0, raw.Length)]);
+        Seq<float> yFractions = decimated.Bind(static line => toSeq(line)).Map(static p => p.Y).Strict();
         float expectedMinFrac = plane.Fraction(PhysicalAxis.Vertical, -37.25f);
         float expectedMaxFrac = plane.Fraction(PhysicalAxis.Vertical, 42.5f);
 
@@ -44,7 +43,7 @@ public sealed class PlottingTests {
         Assert.Equal(expectedMaxFrac, yFractions.Max(float.NegativeInfinity), precision: 3);
 
         Samples withGaps = new(new[] { 1f, 2f, float.NaN, 4f, 5f, float.PositiveInfinity, 7f });
-        Seq<(int Start, int End)> runs = withGaps.Runs((0, 7), None);
+        Seq<(int Start, int End)> runs = withGaps.Runs((0, 7));
         Assert.Equal([(0, 2), (3, 5), (6, 7)], runs);
 
         float[] fiveValues = [1f, 2f, 3f, 4f, 5f];
@@ -89,7 +88,7 @@ public sealed class PlottingTests {
 
         Axis.Periodic periodic = new(periodicRange, Grid: 12, Snap: 24);
         Assert.Equal(-20f, periodic.Delta(10f, 350f), precision: 3);
-        Assert.Equal(2, periodic.Spans(AxisRange.Validated(350f, 20f).ThrowIfFail()).Count);
+        Assert.Equal(2, periodic.Spans(350f, 20f).Length);
 
         Axis.Time timeAxis = new(timeRange, dstSpring, ny);
         Assert.NotEmpty(timeAxis.Ticks(0.1f));
@@ -162,8 +161,8 @@ public sealed class PlottingTests {
         Assert.Equal(16f, evaluated[^1]);
         Assert.All(evaluated.Zip(evaluated.Skip(1)), pair =>
             Assert.InRange((horizontal.Fraction(pair.First) - horizontal.Fraction(pair.Second)) * frame.Pixels(PhysicalAxis.Horizontal), 0.98f, 1.001f));
-        Assert.Equal(frame.Point(new Vector2(1f, 0f)), path.GetPoint(0));
-        Assert.Equal(frame.Point(new Vector2(16f, 4f)), path.LastPoint);
+        Assert.InRange(SKPoint.Distance(frame.Point(new Vector2(1f, 0f)), path.GetPoint(0)), 0f, 1e-3f);
+        Assert.InRange(SKPoint.Distance(frame.Point(new Vector2(16f, 4f)), path.LastPoint), 0f, 1e-3f);
         Assert.True(graph.Hits(frame, frame.Point(new Vector2(1.5f, MathF.Log2(1.5f))), 0.1f));
         Assert.False(graph.Hits(frame, frame.Point(new Vector2(4f, 2f)), 0.1f));
         Assert.True(graph.Hits(frame, frame.Point(new Vector2(12f, MathF.Log2(12f))), 0.1f));

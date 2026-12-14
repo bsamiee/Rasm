@@ -1,9 +1,13 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/procedural/textures.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -14,8 +18,8 @@
     const uint field = seeded(parameters.seed);
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
     const auto vortex = [&]() -> float4 {
-        const float radius = metal::length(point);
-        const float angular = period_product(metal::atan2(point.y, point.x), float(parameters.arms) / math_tau);
+        const float radius = metal::fast::length(point);
+        const float angular = period_product(metal::precise::atan2(point.y, point.x), float(parameters.arms) / math_tau);
         const float twist = period_product(parameters.twist, 1.0F - radius / parameters.radius);
         const float turn = 2.0F * (angular + twist + parameters.turns);
         return float4(metal::min(radius, parameters.radius) * float3(metal::cospi(turn), metal::sinpi(turn), parameters.tunnel), 0.0F);
@@ -25,7 +29,7 @@
         return at + float4(2.0F * parameters.warp * (drawn - 0.5F), 0.0F, 0.0F);
     };
     const auto rim = [&]() -> float {
-        const float edge = metal::max(1.0F - metal::length(point * float2(parameters.envelope_reciprocal)), 0.0F);
+        const float edge = metal::max(1.0F - metal::fast::length(point * float2(parameters.envelope_reciprocal)), 0.0F);
         return 1.0F - edge * edge;
     };
     const float4 shaped = parameters.has_vortex_shape != 0U ? vortex() : float4(point, 0.0F, 0.0F);

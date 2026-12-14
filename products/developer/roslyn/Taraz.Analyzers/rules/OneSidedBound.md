@@ -9,7 +9,7 @@ Validation bounds allow an infinite value.
 |  [01]   | Name     | `OneSidedBound`                  |
 |  [02]   | Category | `Code.Thinktecture`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `OneSidedBoundAnalyzer`          |
+|  [04]   | Analyzer | `OneSidedBoundRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

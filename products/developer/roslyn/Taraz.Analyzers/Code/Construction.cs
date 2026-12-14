@@ -13,9 +13,8 @@ namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TypeNameTextAnalyzer() : RuleAnalyzer(Descriptors.s_typeNameText) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? type = types.GetOrCreateTypeByMetadataName("System.Type");
         ControlFlow flow = ControlFlow.For(compilation);
@@ -24,7 +23,7 @@ public sealed class TypeNameTextAnalyzer() : RuleAnalyzer(Descriptors.s_typeName
         ImmutableArray<IMethodSymbol> failures = package.Methods("ToFin", "ToValidation", "ToEither", "Fail", "fail", "guard", "guardnot");
         ImmutableArray<ISymbol> names = [
             .. Bases(type).OfType<INamedTypeSymbol>().SelectMany(static owner => owner.GetMembers()).Where(static member => member is IPropertySymbol { Name: nameof(Type.Name) or nameof(Type.FullName) or nameof(Type.AssemblyQualifiedName) }),
-            .. Members(type, nameof(object.ToString)).Where(static method => method.Parameters.IsEmpty),
+            .. Members(type, nameof(ToString)).Where(static method => method.Parameters.IsEmpty),
         ];
         ImmutableArray<IMethodSymbol> transforms = Members(compilation.GetSpecialType(SpecialType.System_String), nameof(string.ToUpperInvariant), nameof(string.ToLowerInvariant), nameof(string.Trim), nameof(string.TrimEnd), nameof(string.TrimStart));
         bool Rendered(ITypeSymbol made) => rendered.Any(root => Derives(made, root))
@@ -81,9 +80,8 @@ public sealed class TypeNameTextAnalyzer() : RuleAnalyzer(Descriptors.s_typeName
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.s_sentinel, Descriptors.s_sentinelRecord) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descriptors.s_sentinelRecord) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ControlFlow flow = ControlFlow.For(compilation);
         ConcurrentDictionary<INamedTypeSymbol, bool> data = new(SymbolEqualityComparer.Default);
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
@@ -256,9 +254,8 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.s_sentinel, De
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_borrowedMemoryEscape) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class BorrowedMemoryEscapeRule() : RuleSource(Descriptors.s_borrowedMemoryEscape) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? contract = types.GetOrCreateTypeByMetadataName("System.Buffers.IMemoryOwner`1");
         INamedTypeSymbol? stream = types.GetOrCreateTypeByMetadataName("Microsoft.IO.RecyclableMemoryStream");
@@ -322,9 +319,8 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_advancedBufferView) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class AdvancedBufferViewRule() : RuleSource(Descriptors.s_advancedBufferView) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? writer = types.Resolved(typeof(IBufferWriter<>));
         INamedTypeSymbol? span = types.Resolved(typeof(Span<>));
@@ -416,9 +412,8 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class GraphPartitionAnalyzer() : RuleAnalyzer(Descriptors.s_graphPartition) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class GraphPartitionRule() : RuleSource(Descriptors.s_graphPartition) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? graph = types.GetOrCreateTypeByMetadataName("QuikGraph.UndirectedGraph`2");
         INamedTypeSymbol? edge = types.GetOrCreateTypeByMetadataName("QuikGraph.SUndirectedEdge`1");
@@ -459,9 +454,8 @@ public sealed class GraphPartitionAnalyzer() : RuleAnalyzer(Descriptors.s_graphP
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class KdTreeCosineAnalyzer() : RuleAnalyzer(Descriptors.s_kdTreeCosine) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class KdTreeCosineRule() : RuleSource(Descriptors.s_kdTreeCosine) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? factory = types.GetOrCreateTypeByMetadataName("SuperClusterKDTree.KDTree");
         INamedTypeSymbol? tree = types.GetOrCreateTypeByMetadataName("SuperClusterKDTree.KDTree`3");
@@ -500,9 +494,8 @@ public sealed class KdTreeCosineAnalyzer() : RuleAnalyzer(Descriptors.s_kdTreeCo
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class NullForgivingAnalyzer() : RuleAnalyzer(Descriptors.s_nullForgiving) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class NullForgivingRule() : RuleSource(Descriptors.s_nullForgiving) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         static bool Hosted(ISymbol? member, Func<IMethodSymbol, bool> nonNullable)
             => member is IMethodSymbol method && Fulfills(method, contract => contract is IMethodSymbol signature
                 && (!Same(signature, method) || method.IsOverride || !method.ExplicitInterfaceImplementations.IsEmpty)

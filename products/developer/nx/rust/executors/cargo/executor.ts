@@ -56,6 +56,7 @@ const runCargo = executor.batch(
             .annotate({ description: 'Folder of each selected package by name, relative to the Nx workspace root' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification' }),
+        featureDigest: Schema.optionalKey(Schema.String).annotate({ description: 'SHA digest of the workspace-unified dependency features affecting this crate' }),
         moduleFilesEnvPrefixes: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files' }),
         warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])).annotate({ description: 'Cargo build.warnings policy in effect, where deny fails each crate a lint warning names' }),
         outputs: executor.outputs,
@@ -87,12 +88,13 @@ const runCargo = executor.batch(
                         );
                         const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
                         const startTime = clock.currentTimeMillisUnsafe();
+                        const injectModuleFiles = command.args[0] === 'dylint' && moduleFilesEnvPrefixes !== undefined;
                         const handle = yield* ChildProcess.make(
                             'cargo',
                             [...command.args, ...Record.collect(folders, (name, folder) => `--package=${command.args[0] === 'insta' ? name : `${pathToFileURL(folder).href}#${name}`}`), ...Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') }), ...__unparsed__],
                             {
                                 cwd: resolve(root, cwd),
-                                env: { ...(moduleFilesEnvPrefixes !== undefined && Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const))), ...command.env },
+                                env: { ...(injectModuleFiles && Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const))), ...command.env },
                                 extendEnv: true,
                                 detached: false,
                                 stdin: 'inherit',

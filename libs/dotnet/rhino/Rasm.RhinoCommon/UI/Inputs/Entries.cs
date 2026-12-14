@@ -51,21 +51,21 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
                    static (held, handler) => held.TextChanged -= handler),
                static field => field.HasFocus,
                Some(Entries.Committing(entry.Field)),
-               first.Value, edit => latest.Bind(row => row.Edited(edit)))
+               edit => latest.Bind(row => row.Edited(edit)))
            let shown = latest.Bind(row => show(row.Value))
            let commit = fun((string path) => latest.Bind(row => row.Edited(new Edit<string>.Changed(Applies: true, path))))
-           from escaped in Subscriptions.Inline<KeyEventArgs>(h => entry.Field.KeyDown += h, h => entry.Field.KeyDown -= h).Attach(args =>
-               when(args.KeyData is Keys.Escape, IO.lift(() => { args.Handled = true; }) >> latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown).As())
+           from escaped in Entries.Cancelling(entry.Field).Attach(_ => latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown)
            from picked in first.Browse.Traverse(browse =>
                from button in CommandControl.Button(
                    new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
                        new Invoke.Effect(held =>
                            from current in IO.lift(() => entry.Field.Text)
-                           from path in browse.Asked(label, current, first.Types, held.Document).Map(static chosen => Some(chosen)) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
+                           from row in latest
+                           from path in browse.Asked(label, current, row.Types, held.Document).Map(static chosen => Some(chosen)) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
                            from committed in path.Traverse(commit).As()
                            select unit)),
                    IconSlot.Small, scope)
-               from dropped in DataTransfer.Drops(entry.Field, first.Types, commit)
+               from dropped in DataTransfer.Drops(entry.Field, latest.Map(static row => row.Types), commit)
                select button.Control).As()
            select new RowCells(entry.Shown, shown) { Pick = picked };
 }
@@ -78,9 +78,15 @@ internal static class Entries {
     internal static HostEvent<Unit> Committing(TextControl field)
         => Subscriptions.Merged(
             Subscriptions.Inline<EventArgs>(h => field.LostFocus += h, h => field.LostFocus -= h).Signal,
-            Subscriptions.Inline<KeyEventArgs>(h => field.KeyDown += h, h => field.KeyDown -= h).Choose(args =>
-                Conversions.Present(args.KeyData == (field is TextArea { AcceptsReturn: true } ? Application.Instance.CommonModifier | Keys.Enter : Keys.Enter), args).Map(static held => {
-                    held.Handled = true;
-                    return unit;
-                })));
+            Pressed(field, field is TextArea { AcceptsReturn: true } ? Application.Instance.CommonModifier | Keys.Enter : Keys.Enter));
+
+    internal static HostEvent<Unit> Cancelling(TextControl field) => Pressed(field, Keys.Escape);
+
+    private static HostEvent<Unit> Pressed(TextControl field, Keys keys)
+        => Subscriptions.Inline<EventHandler<KeyEventArgs>, KeyEventArgs>(
+                h => field.KeyDown += h, h => field.KeyDown -= h, raise => (sender, args) => (args.KeyData == keys ? raise : null)?.Invoke(sender, args))
+            .Choose(static args => {
+                args.Handled = true;
+                return Some(unit);
+            });
 }

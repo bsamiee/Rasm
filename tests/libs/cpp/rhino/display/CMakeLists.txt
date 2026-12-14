@@ -14,14 +14,16 @@ target_link_libraries(
     PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
 target_compile_definitions(rasm-rhino-display-model PUBLIC "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
+target_precompile_headers(rasm-rhino-display-model REUSE_FROM rasm-rhino-core)
 
 add_executable(rasm-rhino-display-tests list_validation_test.mm evaluations_formats_test.mm frames_hit_testing_test.mm)
 target_compile_definitions(rasm-rhino-display-tests PRIVATE RASM_LIST_VALIDATION_SEED_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/list_validation_fuzzer_seed_corpus")
 target_link_libraries(rasm-rhino-display-tests PRIVATE rasm-rhino-display-model rasm-rhino-objects rasm-test-catch2-main rhino_sdk_cpp::OpenImageIO)
 set_target_properties(rasm-rhino-display-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
+target_precompile_headers(rasm-rhino-display-tests REUSE_FROM rasm-rhino-core)
 rasm_test(rasm-rhino-display-tests TIMEOUT 30)
 
-if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
+if("fuzzer-no-link" IN_LIST TOOLCHAIN_SANITIZERS)
     add_executable(rasm-rhino-display-fuzzer)
     target_link_libraries(rasm-rhino-display-fuzzer PRIVATE rasm-rhino-display-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
     set_target_properties(rasm-rhino-display-fuzzer PROPERTIES LINKER_LANGUAGE OBJCXX)

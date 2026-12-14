@@ -60,11 +60,14 @@ public abstract partial record ColorRamp {
 
     // --- [STOPS]
 
-    private ColorRamp(Seq<Stop> stops) => Stops = toSeq(stops.OrderBy(static stop => stop.At));
+    private ColorRamp(Seq<Stop> stops) => Stops = toSeq(stops.OrderBy(static stop => stop.At)).Strict();
 
-    public Seq<Stop> Stops { get; private protected init; }
+    public Seq<Stop> Stops {
+        get;
+        private protected init => (field, Segments) = (value, value.Zip(value.Tail).Strict());
+    }
 
-    private protected Seq<(Stop Low, Stop High)> Segments => Stops.Zip(Stops.Tail);
+    private protected Seq<(Stop Low, Stop High)> Segments { get; private init; }
 
     private protected Option<ColorValue> Last => Stops.Last.Map(static stop => stop.Color);
 
@@ -93,20 +96,24 @@ public abstract partial record ColorRamp {
         => Subdivided(Stops.Map(static stop => stop.At), at => At(at).Bind(resolve), blend);
 
     private static Option<Seq<(Fraction At, SKColorF Color)>> Subdivided(Seq<Fraction> knots, Func<Fraction, Option<SKColorF>> color, ColourSpace blend)
-        => from resolved in knots.Traverse(at => color(at).Map(held => (At: at, Color: held))).As()
+        => from resolved in knots.Traverse(at => color(at).Map(held => new Sample(at, held, held.ToUnicolour()))).As()
            from segments in resolved.Zip(resolved.Tail).Traverse(pair => Split(color, blend, pair.First, pair.Second).Map(inner => inner.Add(pair.Second))).As()
-           select resolved.Take(1) + segments.Bind(static inner => inner);
+           select (resolved.Take(1) + segments.Flatten()).Map(static sample => (sample.At, sample.Color));
 
-    private static Option<Seq<(Fraction At, SKColorF Color)>> Split(Func<Fraction, Option<SKColorF>> color, ColourSpace blend, (Fraction At, SKColorF Color) low, (Fraction At, SKColorF Color) high)
+    private static Option<Seq<Sample>> Split(Func<Fraction, Option<SKColorF>> color, ColourSpace blend, Sample low, Sample high)
         => low.At.Midpoint(high.At) switch {
-            var at when at == low.At || at == high.At => Some(Seq<(Fraction At, SKColorF Color)>()),
-            var at => color(at).Bind(middle =>
-                low.Color.ToUnicolour().Mix(high.Color.ToUnicolour(), blend, premultiplyAlpha: false).Difference(middle.ToUnicolour(), DeltaE.Ok) <= JustNoticeable
-                    ? Some(Seq<(Fraction At, SKColorF Color)>())
-                    : from left in Split(color, blend, low, (at, middle))
-                      from right in Split(color, blend, (at, middle), high)
-                      select left.Add((at, middle)) + right),
+            var at when at == low.At || at == high.At => Some(Seq<Sample>()),
+            var at => from held in color(at)
+                      let middle = new Sample(at, held, held.ToUnicolour())
+                      from inner in low.Perceived.Mix(high.Perceived, blend, premultiplyAlpha: false).Difference(middle.Perceived, DeltaE.Ok) <= JustNoticeable
+                          ? Some(Seq<Sample>())
+                          : from left in Split(color, blend, low, middle)
+                            from right in Split(color, blend, middle, high)
+                            select left.Add(middle) + right
+                      select inner,
         };
+
+    private readonly record struct Sample(Fraction At, SKColorF Color, Unicolour Perceived);
 
     // --- [CASES]
 
@@ -133,13 +140,12 @@ public abstract partial record ColorRamp {
                 resolved.Zip(resolved.Tail.Map(static held => held.From).Add(Fraction.MaxValue), static (held, until) => Seq((held.From, held.Color), (until, held.Color))).Bind(static pair => pair));
     }
 
-    public sealed record Mapped(Colourmap Map) : ColorRamp(Sampled(Map)) {
+    public sealed record Mapped(Colourmap Map) : ColorRamp(s_sampled(Map)) {
+        private static readonly Func<Colourmap, Seq<Stop>> s_sampled = memoUnsafe<Colourmap, Seq<Stop>>(Sampled);
+
         public Colourmap Map {
             get;
-            init {
-                field = value;
-                Stops = Sampled(value);
-            }
+            init => (field, Stops) = (value, s_sampled(value));
         } = Map;
 
         public Option<Unicolour> Under { get; init; }
@@ -150,8 +156,8 @@ public abstract partial record ColorRamp {
         internal override Option<ColorValue> Valued(double value) => new ColorValue.Fixed(Map.MapWithClipping(value, Under.ValueUnsafe(), Over.ValueUnsafe()));
 
         private static Seq<Stop> Sampled(Colourmap map)
-            => Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at).ToSKColorF()), ColourSpace.Rgb).ToSeq().Bind(static stops => stops)
-                .Map(static stop => new Stop(new ColorValue.Fixed(stop.Color.ToUnicolour()), stop.At));
+            => Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at).ToSKColorF()), ColourSpace.Rgb).ToSeq().Flatten()
+                .Map(static stop => new Stop(new ColorValue.Fixed(stop.Color.ToUnicolour()), stop.At)).Strict();
     }
 }
 
@@ -161,17 +167,17 @@ internal static class Colors {
     extension(SKColorF color) {
         internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
 
-        internal double Contrast(SKColorF ground)
-            => ground.WithAlpha(1f).ToUnicolour() switch {
-                var opaque => color.ToUnicolour().Blend(opaque, BlendMode.Normal).Contrast(opaque),
-            };
+        internal double Contrast(SKColorF ground) {
+            Unicolour opaque = ground.WithAlpha(1f).ToUnicolour();
+            return color.ToUnicolour().Blend(opaque, BlendMode.Normal).Contrast(opaque);
+        }
     }
 
     extension(Unicolour colour) {
-        internal SKColorF ToSKColorF()
-            => colour.ConvertToConfiguration(Configuration.Default) switch {
-                var standard => new((float)standard.Rgb.R, (float)standard.Rgb.G, (float)standard.Rgb.B, (float)standard.Alpha.A),
-            };
+        internal SKColorF ToSKColorF() {
+            Rgb standard = (colour.Configuration == Configuration.Default ? colour : colour.ConvertToConfiguration(Configuration.Default)).Rgb;
+            return new((float)standard.R, (float)standard.G, (float)standard.B, (float)colour.Alpha.A);
+        }
 
         internal SKColorF Mapped(Configuration gamut) => colour.ConvertToConfiguration(gamut).MapToRgbGamut(GamutMap.OklchChromaReduction).ToSKColorF();
     }

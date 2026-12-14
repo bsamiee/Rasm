@@ -33,7 +33,7 @@ const decodeManifest = Schema.decodeSync(
 const locate = (root: string, workspace = searchForWorkspaceRoot(root)) => {
     const manifest = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
     const artifacts = join(workspace, '.artifacts/vitest', manifest.name);
-    return { ...manifest, root, workspace, artifacts, attachmentsDir: join(artifacts, 'attachments'), cacheDir: join(workspace, '.cache/vite', manifest.name) };
+    return { ...manifest, root, workspace, artifacts, attachmentsDir: join(artifacts, 'attachments'), cacheDir: join(workspace, '.cache/vite', manifest.name), vitestCacheDir: join(workspace, '.cache/vitest', manifest.name) };
 };
 
 const base = (suite: ReturnType<typeof locate>, test: TestUserConfig, members: readonly ReturnType<typeof locate>[] = []): ViteUserConfig => {
@@ -71,11 +71,11 @@ const base = (suite: ReturnType<typeof locate>, test: TestUserConfig, members: r
             chaiConfig: { includeStack: true, truncateThreshold: 0 },
             attachmentsDir: suite.attachmentsDir,
             outputFile: { json: join(suite.artifacts, 'output.json') },
-            fsModuleCachePath: join(suite.workspace, '.cache/vitest'),
+            fsModuleCachePath: suite.vitestCacheDir,
             silent: 'passed-only',
             env: { CI: 'false' },
             injectCjsGlobals: false,
-            experimental: { traceTimeline: true },
+            ...((env['VITEST_TRACE_TIMELINE'] === 'true' || env['VITEST_TRACE_TIMELINE'] === '1') && { experimental: { traceTimeline: true } }),
             ...test,
         },
     };
@@ -106,7 +106,7 @@ const vitestConfig = {
             .map((file) => locate(join(folder, dirname(file)), workspace))
             .filter(({ root, devDependencies = {}, peerDependencies = {} }) => 'vitest' in devDependencies && !('vitest' in peerDependencies) && globSync('vitest.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0);
         const projects = portable
-            ? members.map(({ root, name, dependencies = {}, devDependencies = {}, nx }): TestProjectInlineConfiguration => {
+            ? members.map(({ root, name, vitestCacheDir, dependencies = {}, devDependencies = {}, nx }): TestProjectInlineConfiguration => {
                   const declares = (dependency: string) => dependency in dependencies || dependency in devDependencies;
                   const nxDriven = ISOLATED.some(declares);
                   const setup = join(root, 'global-setup.ts');
@@ -115,6 +115,7 @@ const vitestConfig = {
                       test: {
                           name,
                           dir: root,
+                          fsModuleCachePath: vitestCacheDir,
                           ...(!nxDriven && !hasSetup && nx?.metadata?.vitestIsolate !== true && { pool: 'threads', isolate: false }),
                           ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/vitest', NX_CACHE_DIRECTORY: '.cache/nx/vitest/cache' } }),
                           ...(hasSetup && { globalSetup: [setup] }),
@@ -122,12 +123,13 @@ const vitestConfig = {
                       },
                   };
               })
-            : members.flatMap(({ root, name, artifacts, cacheDir }) => {
+            : members.flatMap(({ root, name, artifacts, cacheDir, vitestCacheDir }) => {
                   const node = {
                       root,
                       cacheDir,
                       test: {
                           name: `${name} node`,
+                          fsModuleCachePath: vitestCacheDir,
                           include: [],
                           experimental: { viteModuleRunner: false },
                           execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'],
@@ -144,6 +146,7 @@ const vitestConfig = {
                                 cacheDir,
                                 test: {
                                     name: `${name} browser`,
+                                    fsModuleCachePath: vitestCacheDir,
                                     include: [],
                                     provide: { benchSmoke: env['BENCH_SMOKE'] === '1' },
                                     benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/bench/browser-provider')) },
@@ -158,7 +161,13 @@ const vitestConfig = {
         const suite = locate(root);
         const declared = parts(suite);
         const owned = Record.values(declared).flatMap(({ test }) => test?.include ?? []);
-        return base(suite, { projects: Record.collect(declared, (label, project) => mergeConfig(project, { test: { name: `${suite.name} ${label}`, ...(project.test?.include === undefined && { exclude: owned }) } })) });
+        const isolated = suite.nx?.metadata?.vitestIsolate === true || ISOLATED.some((dependency) => dependency in (suite.dependencies ?? {}) || dependency in (suite.devDependencies ?? {}));
+        return base(suite, {
+            projects: Record.collect(declared, (label, project) => {
+                const threadable = !isolated && project.test?.browser === undefined && project.test?.globalSetup === undefined && (project.plugins?.length ?? 0) === 0;
+                return mergeConfig({ test: { ...(threadable && { pool: 'threads', isolate: false }) } }, mergeConfig(project, { test: { name: `${suite.name} ${label}`, ...(project.test?.include === undefined && { exclude: owned }) } }));
+            }),
+        });
     },
     withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig => vitestConfig.partition(root, () => ({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } }, ...parts })),
     withBrowser: (root: string, vite: Omit<TestProjectInlineConfiguration, 'test'>): ViteUserConfig =>

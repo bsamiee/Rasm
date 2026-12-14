@@ -33,9 +33,7 @@ using rasm::test::metal::assert_pixels;
 using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
 using rasm::test::metal::Compute_harness;
-using rasm::test::metal::Gpu_feature;
 using rasm::test::metal::rgba32f_pass;
-using rasm::test::metal::supporting;
 using rasm::test::metal::upload_buffer;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,7 +41,6 @@ using rasm::test::metal::upload_buffer;
 constexpr std::array<float, 4> backdrop{0.0F, 0.0F, 0.25F, 0.25F};
 constexpr std::array<float, 4> red_over_blue{0.5F, 0.0F, 0.125F, 0.625F};
 constexpr double half_tolerance = 0.0005;
-constexpr std::array compaction_features{Gpu_feature::simd_permute, Gpu_feature::simd_reduction};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,7 +61,8 @@ inline constexpr auto pack_chain = [](std::span<const simd_float2> points, simd_
 };
 
 inline constexpr auto tile_count_of = [](rasm_vector_tile_uniforms uniforms) static {
-    return std::size_t(((uniforms.viewport_width - 1U) / uniforms.tile_size) + 1U) * std::size_t(((uniforms.viewport_height - 1U) / uniforms.tile_size) + 1U);
+    const simd_uint2 grid = rasm_vector_tile_grid(uniforms);
+    return std::size_t{grid.x} * std::size_t{grid.y};
 };
 
 inline constexpr auto compact = [](const Compute_harness& harness,
@@ -74,9 +72,11 @@ inline constexpr auto compact = [](const Compute_harness& harness,
                                     std::span<const std::uint32_t> initial,
                                     std::span<const rasm_vector_clip_span> clip_spans = {},
                                     std::span<const rasm_vector_clip> clips = {}) {
-    checked(supporting(harness.device(), compaction_features));
-    const std::size_t tiles = tile_count_of(uniforms);
-    const std::vector<rasm_vector_tile_bin> bins(tiles);
+    const simd_uint2 grid = rasm_vector_tile_grid(uniforms);
+    const std::vector<rasm_vector_tile_bin> bins(tile_count_of(uniforms));
+    const auto ranges = primitives
+                        | std::views::transform([uniforms](const rasm_vector_primitive& primitive) { return rasm_vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
+                        | std::ranges::to<std::vector>();
     const std::vector<rasm_vector_clip_span> unclipped(primitives.size());
     const std::array empty_clips{rasm_vector_clip{}};
     const std::array bindings{
@@ -88,10 +88,13 @@ inline constexpr auto compact = [](const Compute_harness& harness,
         Buffer_binding{.index = 5, .buffer = upload_buffer(harness, clip_spans.empty() ? std::span<const rasm_vector_clip_span>(unclipped) : clip_spans)},
         Buffer_binding{.index = 6, .buffer = upload_buffer(harness, clips.empty() ? std::span<const rasm_vector_clip>(empty_clips) : clips)},
     };
-    const MTLSize group = MTLSizeMake(32, 1, 1);
-    REQUIRE_THAT(harness.dispatch("vector_tile_count", MTLSizeMake(tiles * group.width, 1, 1), bindings, group), expected_value());
-    REQUIRE_THAT(harness.dispatch("vector_tile_prefix", group, bindings, group), expected_value());
-    REQUIRE_THAT(harness.dispatch("vector_tile_scatter", MTLSizeMake(tiles * group.width, 1, 1), bindings, group), expected_value());
+    const std::array binning{
+        bindings[0],
+        Buffer_binding{.index = 1, .buffer = upload_buffer(harness, ranges)},
+        Buffer_binding{.index = 2, .buffer = bindings[3].buffer},
+        Buffer_binding{.index = 3, .buffer = bindings[4].buffer},
+    };
+    REQUIRE_THAT(harness.dispatch("vector_tile_bins", MTLSizeMake(grid.x, grid.y, 1), binning), expected_value());
     return bindings;
 };
 
@@ -104,7 +107,7 @@ inline constexpr auto rasterize_chain = [](const Compute_harness& harness, const
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Tile count, prefix and scatter preserve painter order and exact compact extents across SIMD blocks", "[gpu][vector]") {
+TEST_CASE("Tile bins preserve painter order and exact compact extents across threadgroups", "[gpu][vector]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         constexpr std::uint32_t tile_size = 8;

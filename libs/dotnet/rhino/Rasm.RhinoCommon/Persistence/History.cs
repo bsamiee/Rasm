@@ -44,7 +44,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 
     public Option<ValueSet> Toward(long serial)
         => Done.Find(entry => entry.Serial == serial)
-            .Map(_ => Done.TakeWhile(entry => entry.Serial >= serial).Fold(ValueDiff.Unchanged, static (later, entry) => entry.Diff.Then(later)).Inverse().After());
+            .Map(_ => Done.TakeWhile(entry => entry.Serial >= serial).Fold(ValueDiff.Unchanged, static (later, entry) => entry.Diff.Then(later)).Before());
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -140,7 +140,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
     public IO<ValueDiff> Revert(EntryKey key)
         => Taken(
             history => history.Done.Find(entry => entry.Diff.Changes.ContainsKey(key)),
-            entry => Commit(entry.Diff.Inverse().After().Scoped(Some(IterableNE.singleton(key))), []));
+            entry => Commit(entry.Diff.Before().Scoped(Some(IterableNE.singleton(key))), []));
 
     private IO<ValueDiff> Taken(Func<ValueHistory, Option<HistoryEntry>> entry, Func<HistoryEntry, IO<ValueDiff>> step)
         => History.Bind(history => entry(history).Match(Some: step, None: static () => IO.pure(ValueDiff.Unchanged)));

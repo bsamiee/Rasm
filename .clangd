@@ -51,8 +51,6 @@ Diagnostics:
     Includes:
         AnalyzeAngledIncludes: true
         IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
-    ClangTidy:
-        FastCheckFilter: None
 ---
 If:
     PathExclude: ['libs/swift/.*/(include/.*\.h|[^/]+\.(c|m|mm))', libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*, tests/benchmarks/cpp/.*, libs/typescript/macos/darwin/sdk\.cpp]

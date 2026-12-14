@@ -1,3 +1,4 @@
+internal import Algorithms
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -73,22 +74,27 @@ public struct OceanSurface: Equatable, Sendable {
     }
 
     public func makeWorkspace(on device: any MTLDevice) throws(RenderingError) -> Workspace {
-        let even = try texture(layers: 9, on: device, label: "Ocean wave maps")
-        let odd = try texture(layers: 9, on: device, label: "Ocean Fourier scratch")
+        let even = try texture(layers: 6, on: device, label: "Ocean wave maps")
+        let odd = try texture(layers: 6, on: device, label: "Ocean Fourier scratch")
         return Workspace(even: even, odd: odd)
     }
 
     public func evolve(_ spectrum: Spectrum, in workspace: Workspace, at time: Double, into graph: inout PassGraph) throws(RenderingError) {
-        try RenderingError.require(spectrum.sea == sea && workspace.even.width == sea.resolution && workspace.even.arrayLength >= 9 && workspace.odd.arrayLength >= 9, .parameters)
-        let grid = Pass.Grid.threads(MTLSize(width: sea.resolution, height: sea.resolution, depth: 9))
+        try RenderingError.require(spectrum.sea == sea && workspace.even.width == sea.resolution && workspace.even.arrayLength >= 6 && workspace.odd.arrayLength >= 6, .parameters)
         let evolvePass = EffectLibrary.pass(
             "evolve_ocean_spectrum", textures: [workspace.even, spectrum.coefficients], buffers: [.array([SIMD4(sea.sizes, 0), SIMD4(max(sea.depth, 0.01), Float(time), max(choppiness, 0), 0)])],
-            grid: grid)
-        let count = sea.resolution.trailingZeroBitCount
-        let transforms = (0..<(2 * count)).map { pass in
-            let (input, output) = pass.isMultiple(of: 2) ? (workspace.even, workspace.odd) : (workspace.odd, workspace.even)
-            let (axis, stage) = pass.quotientAndRemainder(dividingBy: count)
-            return EffectLibrary.pass("inverse_ocean_transform", textures: [output, input], buffers: [.array([SIMD4(Float(axis), Float(stage), 0, 0)])], grid: grid)
+            grid: .threads(MTLSize(width: sea.resolution, height: sea.resolution, depth: 3)))
+        let stages = Array(
+            sequence(first: (radix: 1, span: 1)) { [resolution = sea.resolution] stage in
+                let span = stage.radix * stage.span
+                return span < resolution ? (radix: min(16, resolution / span), span: span) : nil
+            }.dropFirst())
+        let transforms = product(UInt32(0)...1, stages).enumerated().map { index, transform in
+            let (axis, stage) = transform
+            let (input, output) = index.isMultiple(of: 2) ? (workspace.even, workspace.odd) : (workspace.odd, workspace.even)
+            return EffectLibrary.pass(
+                "inverse_ocean_transform_\(stage.radix)", textures: [output, input], buffers: [.value(SIMD2(axis, UInt32(stage.span)))],
+                grid: .threads(MTLSize(width: sea.resolution / stage.radix, height: sea.resolution, depth: 6)))
         }
         try EffectLibrary.encode([evolvePass] + transforms, into: &graph)
     }

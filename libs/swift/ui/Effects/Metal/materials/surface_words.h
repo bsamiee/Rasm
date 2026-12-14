@@ -14,10 +14,7 @@ constexpr constant float material_sqrt_three = 1.7320508075688772F;
 struct Surface_words {
     const device float* values;
 
-    auto operator[](const uint index) const -> float4 {
-        const uint at = 4U * index;
-        return float4(values[at], values[at + 1U], values[at + 2U], values[at + 3U]);
-    }
+    auto operator[](const uint index) const -> float4 { return float4(reinterpret_cast<const device packed_float4*>(values)[index]); }
 };
 
 struct Surface_location {
@@ -46,11 +43,6 @@ static inline auto surface_frame(const Surface_location location) -> Surface_fra
 static inline auto surface_seed(const float2 words) -> uint { return uint(words.x) | (uint(words.y) << 16U); }
 
 static inline auto height_normal(const float2 slope, const float2 span) -> float3 { return safe_normalize(float3(-slope / metal::max(span, float2(1e-6F)), 1.0F)); }
-
-template <typename Height>
-static inline auto material_slope(const Surface_location location, const float height, const Height sample) -> float2 {
-    return float2(sample(location.point + location.dx), sample(location.point + location.dy)) - height;
-}
 
 static inline auto sky_coordinate(const float3 heading, const float3 sun) -> float2 {
     const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;

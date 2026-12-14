@@ -3,20 +3,59 @@
 #include "graphics/shading/optics.h"
 #include "materials/finish_lighting.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float ocean_gravity = 9.80665F;
+constexpr constant uint sixteenth_turns = 8U;
+constexpr constant float2 sixteenth_roots[sixteenth_turns] = {float2(1.0F, 0.0F),
+    float2(0.92387953F, 0.38268343F),
+    float2(M_SQRT1_2_F, M_SQRT1_2_F),
+    float2(0.38268343F, 0.92387953F),
+    float2(0.0F, 1.0F),
+    float2(-0.38268343F, 0.92387953F),
+    float2(-M_SQRT1_2_F, M_SQRT1_2_F),
+    float2(-0.92387953F, 0.38268343F)};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto complex_product(const float2 a, const float2 b) -> float2 { return a.x * b + a.y * float2(-b.y, b.x); }
+static inline auto turned(const float2 phase, const float4 waves) -> float4 { return phase.x * waves + phase.y * float4(-waves.y, waves.x, -waves.w, waves.z); }
+
+template <typename Value, uint... At>
+static inline auto collected(const Value value, metal::integer_sequence<uint, At...>) -> metal::array<float4, sizeof...(At)> {
+    return {{value(At)...}};
+}
+
+template <typename Store, uint... At>
+static inline auto each(const Store store, metal::integer_sequence<uint, At...>) -> void {
+    (store(At), ...);
+}
+
+template <typename Wave>
+static inline auto synthesized(const Wave wave, metal::integral_constant<uint, 1U>) -> metal::array<float4, 1U> {
+    return {{wave(0U)}};
+}
+
+template <typename Wave, uint Count>
+static inline auto synthesized(const Wave wave, metal::integral_constant<uint, Count>) -> metal::array<float4, Count> {
+    constexpr uint middle = Count / 2U;
+    const auto even = synthesized([&](const uint at) { return wave(2U * at); }, metal::integral_constant<uint, middle>{});
+    const auto odd = synthesized([&](const uint at) { return wave(2U * at + 1U); }, metal::integral_constant<uint, middle>{});
+    const auto joined = [&](const uint at) {
+        const uint pair = at % middle;
+        const float4 phased = turned(sixteenth_roots[pair * (sixteenth_turns / middle)], odd[pair]);
+        return at < middle ? even[pair] + phased : even[pair] - phased;
+    };
+    return collected(joined, metal::make_integer_sequence<uint, Count>{});
+}
 
 static inline auto ocean_wave(const uint2 index, const uint resolution, const float size) -> float2 {
     const int2 frequency = int2(index) - metal::select(int2(0), int2(int(resolution)), index >= resolution / 2U);
     return float2(frequency) * (2.0F * M_PI_F / size);
 }
 
-static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::tanh(wave * depth)); }
+static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::fast::tanh(wave * depth)); }
 
 static inline auto ocean_band(const uint cascade, const float wave, const float4 sizes) -> float {
     const float high_limit = 2.0F * M_PI_F * sizes.w / sizes[cascade];
@@ -39,27 +78,9 @@ static inline auto ocean_spectral_density(const float2 wave, const float wavelen
     const float windward = metal::saturate(metal::dot(wave / wavelength, safe_normalize(weather.xy)));
     const float direction = 0.05F + 0.95F * windward * windward * windward;
     const float kh = wavelength * weather.w;
-    const float tanh_kh = metal::tanh(kh);
+    const float tanh_kh = metal::fast::tanh(kh);
     const float domega = ocean_gravity * (tanh_kh + kh * (1.0F - tanh_kh * tanh_kh)) / (2.0F * omega);
     return spectrum * direction * domega * tanh_kh / wavelength;
-}
-
-static inline auto synthesized_surface(const metal::texture2d_array<float, metal::access::sample> waves, const float2 point, const float footprint, const float4 domain) -> metal::float2x4 {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
-    const float cell = 1.0F / float(waves.get_width());
-    const auto contribution = [&](const uint cascade) {
-        const float size = domain[cascade];
-        const float2 uv = point / size;
-        const uint layer = cascade * 3U;
-        const float cutoff = footprint / (size * cell);
-        const float close = 1.0F - metal::smoothstep(0.65F, 3.6F, cutoff);
-        const float4 fine = waves.sample(smooth, uv, layer);
-        const float4 slopes = waves.sample(smooth, uv, layer + 1U);
-        const float4 curvature = waves.sample(smooth, uv, layer + 2U);
-        const float surface_variance = (1.0F - close) * (0.07F + slopes.w * slopes.w + curvature.x * curvature.x);
-        return metal::float2x4(float4(fine.x, fine.w, slopes.x, curvature.w) * close, float4(slopes.w * close, curvature.x * close, surface_variance, 0.0F));
-    };
-    return contribution(0U) + contribution(1U) + contribution(2U);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -87,47 +108,43 @@ static inline auto synthesized_surface(const metal::texture2d_array<float, metal
     const device float* const values [[buffer(0)]],
     const uint3 pixel [[thread_position_in_grid]]) {
     const Surface_words words{values};
-    const float4 sizes = words[0];
     const float4 motion = words[1];
     const uint width = initial.get_width();
-    const uint reverse = 32U - uint(metal::ctz(width));
-    const uint2 index = metal::reverse_bits(pixel.xy) >> reverse;
-    const uint cascade = pixel.z / 3U;
-    const uint kind = pixel.z % 3U;
-    const float2 wave = ocean_wave(index, width, sizes[cascade]);
+    const float2 wave = ocean_wave(pixel.xy, width, words[0][pixel.z]);
     const float k = metal::fast::length(wave);
-    const float2 a = initial.read(index, cascade).xy;
-    const float2 b = initial.read((width - index) % width, cascade).xy * float2(1.0F, -1.0F);
+    const float4 pair(initial.read(pixel.xy, pixel.z).xy, initial.read((width - pixel.xy) % width, pixel.z).xy * float2(1.0F, -1.0F));
     const float2 phase = bearing(ocean_dispersion(k, motion.x) * motion.y);
-    const float2 h = complex_product(a, phase) + complex_product(b, phase * float2(1.0F, -1.0F));
+    const float2 h = turned(phase, pair).xy + turned(phase * float2(1.0F, -1.0F), pair).zw;
     const float2 h_i = float2(-h.y, h.x);
-    const float2 directional = wave / metal::max(k, 1e-6F);
-    const float2 chop = directional * motion.z;
-    const float4 first = float4(h, chop.x * h_i);
-    const float4 second = float4(chop.y * h_i, wave.x * h_i);
-    const float4 third = float4(wave.y * h_i, -motion.z * k * h);
-    output.write(kind == 0U ? first : kind == 1U ? second : third, pixel.xy, pixel.z);
+    const float2 chop = wave * (motion.z / metal::max(k, 1e-6F));
+    output.write(float4(h * (1.0F - chop.x), chop.y * h_i - wave.x * h), pixel.xy, 2U * pixel.z);
+    output.write(float4(h_i * (wave.y - motion.z * k), 0.0F, 0.0F), pixel.xy, 2U * pixel.z + 1U);
 }
 
-[[kernel]] void inverse_ocean_transform(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+template <uint Radix>
+[[kernel]] void inverse_transform(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::read> input [[texture(1)]],
-    const device float* const values [[buffer(0)]],
-    const uint3 pixel [[thread_position_in_grid]]) {
-    const Surface_words words{values};
-    const float4 stage = words[0];
-    const uint axis = uint(stage.x);
-    const uint count = 2U << uint(stage.y);
-    const uint half_count = count >> 1U;
-    const uint along = pixel[axis];
-    const uint local = along & (count - 1U);
-    const uint2 step = axis == 0U ? uint2(1U, 0U) : uint2(0U, 1U);
-    const uint2 start = pixel.xy - step * (local & half_count);
-    const float4 a = input.read(start, pixel.z);
-    const float4 b = input.read(start + step * half_count, pixel.z);
-    const float2 phase = bearing(2.0F * M_PI_F * float(local) / float(count));
-    const float4 transformed = a + float4(complex_product(phase, b.xy), complex_product(phase, b.zw));
-    output.write(transformed, pixel.xy, pixel.z);
+    constant uint2& axis_span [[buffer(0)]],
+    const uint3 butterfly [[thread_position_in_grid]]) {
+    const uint axis = axis_span.x;
+    const uint span = axis_span.y;
+    const uint reach = input.get_width() / Radix;
+    const uint within = butterfly.x % span;
+    const uint first = (butterfly.x - within) * Radix + within;
+    const float turn = 2.0F * float(within) / float(span * Radix);
+    const auto at = [&](const uint along) { return axis == 0U ? uint2(along, butterfly.y) : uint2(butterfly.y, along); };
+    const auto wave = [&](const uint tap) {
+        const float angle = turn * float(tap);
+        return turned(float2(metal::fast::cospi(angle), metal::fast::sinpi(angle)), input.read(at(butterfly.x + tap * reach), butterfly.z));
+    };
+    const auto waves = synthesized(wave, metal::integral_constant<uint, Radix>{});
+    each([&](const uint tap) { output.write(waves[tap], at(first + tap * span), butterfly.z); }, metal::make_integer_sequence<uint, Radix>{});
 }
+
+template [[host_name("inverse_ocean_transform_2")]] [[kernel]] decltype(inverse_transform<2U>) inverse_transform<2U>;
+template [[host_name("inverse_ocean_transform_4")]] [[kernel]] decltype(inverse_transform<4U>) inverse_transform<4U>;
+template [[host_name("inverse_ocean_transform_8")]] [[kernel]] decltype(inverse_transform<8U>) inverse_transform<8U>;
+template [[host_name("inverse_ocean_transform_16")]] [[kernel]] decltype(inverse_transform<16U>) inverse_transform<16U>;
 
 template <bool Sky>
 [[kernel]] void shade_ocean(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -136,6 +153,7 @@ template <bool Sky>
     const device float* const values [[buffer(0)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     const Surface_words words{values};
     const float4 domain = words[0];
     const float4 observer = words[1];
@@ -153,17 +171,24 @@ template <bool Sky>
         const float3 ahead = view_ray(uv + float2(1.0F / size.x, 0.0F), aspect, words[3]);
         const float3 down = view_ray(uv + float2(0.0F, 1.0F / size.y), aspect, words[3]);
         const float footprint = metal::max(metal::fast::length(ahead.xz * distance(ahead) - ray.xz * reach), metal::fast::length(down.xz * distance(down) - ray.xz * reach));
-        const auto waves = synthesized_surface(wave, point, footprint, domain);
-        const auto displaced = synthesized_surface(wave, point - waves[0].yz, footprint, domain);
-        const float3 normal = safe_normalize(float3(-displaced[1].x, 1.0F, -displaced[1].y));
+        const float3 close = 1.0F - metal::smoothstep(0.65F, 3.6F, footprint * float(wave.get_width()) / domain.xyz);
+        const auto chop = [&](const uint cascade) { return wave.sample(tiled, point / domain[cascade], 2U * cascade).yz * close[cascade]; };
+        const float2 origin = point - chop(0U) - chop(1U) - chop(2U);
+        const auto relief = [&](const uint cascade) {
+            const float2 tile = origin / domain[cascade];
+            const float4 slope_fold(wave.sample(tiled, tile, 2U * cascade).w, wave.sample(tiled, tile, 2U * cascade + 1U).xy, 0.0F);
+            return slope_fold * close[cascade] + float4(0.0F, 0.0F, 0.0F, (1.0F - close[cascade]) * (0.07F + metal::length_squared(slope_fold.xy)));
+        };
+        const float4 displaced = relief(0U) + relief(1U) + relief(2U);
+        const float3 normal = safe_normalize(float3(-displaced.x, 1.0F, -displaced.y));
         const float3 reflection = metal::reflect(ray, normal);
         const float fresnel = fresnel_schlick(metal::saturate(-metal::dot(ray, normal)), 0.02037F);
-        const float roughness = metal::saturate(domain.w + metal::fast::sqrt(displaced[1].z));
+        const float roughness = metal::saturate(domain.w + metal::fast::sqrt(displaced.w));
         const float3 reflected = metal::mix(environment(reflection), environment(safe_normalize(reflection + float3(0.0F, roughness, 0.0F))), roughness);
         const float3 half_vector = safe_normalize(sun - ray);
         const float azimuth = metal::saturate(metal::dot(normal, half_vector));
         const float sunlight = metal::fast::powr(azimuth, 2.0F / metal::max(0.0004F, roughness * roughness)) * light.w;
-        const float foam = observer.w * metal::smoothstep(0.26F, 0.92F, -displaced[0].w);
+        const float foam = observer.w * metal::smoothstep(0.26F, 0.92F, -displaced.z);
         const float3 liquid = metal::mix(words[4].rgb * (0.5F + 0.5F * normal.y), reflected, fresnel) + sunlight * fresnel;
         return metal::mix(liquid, words[5].rgb * (0.5F + 0.5F * metal::saturate(metal::dot(normal, sun))), foam);
     };

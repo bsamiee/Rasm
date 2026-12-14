@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EmptyStringDeleteTests : CSharpAnalyzerVerifier<EmptyStringDeleteAnalyzer> {
+public sealed class EmptyStringDeleteTests : CSharpAnalyzerVerifier<EmptyStringDeleteRule> {
     [Fact]
     public Task RejectsAStoredEmptyValueAcrossALocalBinding() => VerifyAnalyzerAsync(
         """

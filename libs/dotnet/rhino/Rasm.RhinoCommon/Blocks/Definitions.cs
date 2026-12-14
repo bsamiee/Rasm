@@ -28,9 +28,9 @@ public static class Definitions {
 
     private static readonly Ref<bool> s_watching = Ref(value: false);
 
-    private static readonly Ref<HashMap<PreviewKey, Owned<Bitmap>>> s_previews = Ref(HashMap<PreviewKey, Owned<Bitmap>>());
+    private static readonly Ref<HashMap<PreviewKey, Owned<(Size Pixels, Bitmap Image)>>> s_previews = Ref(HashMap<PreviewKey, Owned<(Size Pixels, Bitmap Image)>>());
 
-    private sealed record PreviewKey(uint Document, int Definition, Guid Mode, DefinedViewportProjection Projection, IsometricCamera Camera, bool Decorations, Size Pixels);
+    private sealed record PreviewKey(uint Document, int Definition, Guid Mode, DefinedViewportProjection Projection, IsometricCamera Camera, bool Decorations);
 
     // --- [FACTS]
 
@@ -63,15 +63,15 @@ public static class Definitions {
 
         public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels)
             => (from id in IO.lift(() => definition.Id)
-                from local in use(IO.lift(Conversions.Required(doc.InstanceDefinitions.FindId(id), subject: id)))
-                let key = new PreviewKey(doc.RuntimeSerialNumber, local.Index, displayMode, projection, camera, decorations, pixels)
+                from local in use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.FindId(id), subject: id)))
                 from watched in Watched
-                let cached = s_previews.Value.Find(key)
-                from held in cached.Match(
+                let key = new PreviewKey(doc.RuntimeSerialNumber, local.Index, displayMode, projection, camera, decorations)
+                from held in s_previews.Value.Find(key).Filter(owned => owned.Value.Pixels == pixels).Match(
                     Some: static owned => IO.pure(owned.Value),
-                    None: () => Products.Replace(s_previews, key, use(Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))).Scoped())
-                from copy in Products.Of(() => held.Clone() as Bitmap)
-                select copy).Bracket();
+                    None: () => Products.Replace(s_previews, key,
+                        use(Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true))).Map(image => (Pixels: pixels, Image: image))).Scoped())
+                from copy in Products.Of(() => held.Image.Clone() as Bitmap)
+                select copy).Bracket().OnUiThread();
     }
 
     private static IO<Unit> Watched

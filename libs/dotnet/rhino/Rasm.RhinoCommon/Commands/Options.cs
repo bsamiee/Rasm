@@ -47,22 +47,17 @@ public static class OptionType {
 
     public static OptionType<double> Number(Option<double> minimum, Option<double> maximum)
         => Held<double, OptionDouble>(
-            initial => (minimum.Case, maximum.Case) switch {
-                (double low, double high) => new OptionDouble(initial, low, high),
-                (double low, _) => new OptionDouble(initial, setLowerLimit: true, low),
-                (_, double high) => new OptionDouble(initial, setLowerLimit: false, high),
-                _ => new OptionDouble(initial),
-            },
+            initial => new OptionDouble(initial, Conversions.Unset(minimum), Conversions.Unset(maximum)),
             static (getter, name, holder) => getter.AddOptionDouble(name, ref holder),
             static holder => holder.CurrentValue);
 
     public static OptionType<int> Integer(Option<int> minimum, Option<int> maximum)
         => Held<int, OptionInteger>(
-            initial => (minimum.Case, maximum.Case) switch {
-                (int low, int high) => new OptionInteger(initial, low, high),
-                (int low, _) => new OptionInteger(initial, setLowerLimit: true, low),
-                (_, int high) => new OptionInteger(initial, setLowerLimit: false, high),
-                _ => new OptionInteger(initial),
+            initial => (minimum.ToNullable(), maximum.ToNullable()) switch {
+                ( { } low, { } high) => new OptionInteger(initial, low, high),
+                ( { } low, null) => new OptionInteger(initial, setLowerLimit: true, low),
+                (null, { } high) => new OptionInteger(initial, setLowerLimit: false, high),
+                (null, null) => new OptionInteger(initial),
             },
             static (getter, name, holder) => getter.AddOptionInteger(name, ref holder),
             static holder => holder.CurrentValue);

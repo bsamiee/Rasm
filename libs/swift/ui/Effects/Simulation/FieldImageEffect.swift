@@ -43,16 +43,13 @@ public enum FieldImageEffect: ComputeEffect {
         let cascades = try ranks.map { level throws(RenderingError) in
             let side = 2 << level
             let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
-            let local = try allocator.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level).Local")
-            let merged = level == ranks.first ? local : try allocator.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level).Merged")
-            return (local: local, merged: merged, level: UInt32(level))
+            return (level: UInt32(level), atlas: try allocator.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
         }
-        let passes = cascades.enumerated().flatMap { index, cascade in
-            let trace = EffectLibrary.pass("field_radiance_trace", textures: [cascade.local, scene], buffers: [.value(cascade.level), .value(interval)])
-            let merge = EffectLibrary.pass("field_radiance_merge", textures: [cascade.merged, cascade.local, cascades[max(0, index - 1)].merged], buffers: [.value(cascade.level)])
-            return index == 0 ? [trace] : [trace, merge]
+        let passes = zip(cascades, [nil] + cascades.map(Optional.some)).map { cascade, upper in
+            EffectLibrary.pass(
+                "field_radiance_trace", textures: [cascade.atlas, scene] + [upper?.atlas].compactMap(\.self), buffers: [.value(cascade.level), .value(interval)],
+                constants: [0: .bool(upper != nil)])
         }
-        let base = cascades[coverageLevels - 1].merged
-        try EffectLibrary.encode(passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, base])], into: &graph)
+        try EffectLibrary.encode(passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])], into: &graph)
     }
 }

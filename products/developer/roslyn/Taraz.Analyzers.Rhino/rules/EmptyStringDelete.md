@@ -9,7 +9,7 @@ Empty string written to a string table, call `Delete`.
 |  [01]   | Name     | `EmptyStringDelete`              |
 |  [02]   | Category | `Rhino.RhinoCommon`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `EmptyStringDeleteAnalyzer`      |
+|  [04]   | Analyzer | `EmptyStringDeleteRule`          |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

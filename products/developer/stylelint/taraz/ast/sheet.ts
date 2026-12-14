@@ -1,21 +1,20 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
-import { isFunctionNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
-import { isTokenString } from '@csstools/css-tokenizer';
-import { type CustomFunction, parseFromTokens, parseFunctionParameters } from '@csstools/custom-function-parser';
-import { type CustomMedia, type MediaFeature, parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
-import { Array, Data, Filter, HashSet, Match, Option } from 'effect';
+import { type FunctionNode, isFunctionNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
+import { isTokenIdent, isTokenString } from '@csstools/css-tokenizer';
+import { parseFromTokens, parseFunctionParameters } from '@csstools/custom-function-parser';
+import { parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
+import { Array, Data, Function, HashSet, Match, Option } from 'effect';
 import type { AnyNode, AtRule, ChildNode, Container, Declaration, Root, Rule } from 'postcss';
+import type { PostcssResult } from 'stylelint';
 import { Selector } from '#/ast/selector';
 import { Value } from '#/ast/value';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONTAINER_PROP = /^container(?:-type)?$/iu;
-const MEDIA_PRELUDE = /^(?:custom-media|import|media)$/iu;
-const MEDIA_FUNCTION = /media\(/iu;
 const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/iu;
 const SUBSTITUTIONS = new Set(['var', 'env', 'attr', 'if']);
 const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'revert-layer']);
+const IMPORT_CONDITIONS = new Set(['layer', 'supports']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,265 +22,235 @@ class Registry extends Data.Class<{
     readonly customProperties: ReadonlySet<string>;
     readonly typedProperties: ReadonlySet<string>;
     readonly customMedia: ReadonlySet<string>;
-    readonly layers: { readonly declared: HashSet.HashSet<readonly string[]>; readonly scopes: HashSet.HashSet<readonly string[]> };
+    readonly layers: HashSet.HashSet<readonly string[]>;
+    readonly layerScopes: HashSet.HashSet<readonly string[]>;
     readonly scrollStateContainer: boolean;
 }> {
-    // --- [CONSTRUCTION]
-
-    static of(declarations: readonly Declaration[], atRules: readonly AtRule[]): Registry {
-        const registrations = atRules.filter(Sheet.at('property')).flatMap((property) => Option.toArray(Sheet.registration(property)));
-        const order = atRules
-            .filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined && Sheet.ancestors(atRule).every((ancestor) => ancestor.type === 'root' || (Sheet.at('layer')(ancestor) && ancestor.params.length > 0)))
-            .flatMap((atRule) => Sheet.layerNames(atRule).map((name) => Sheet.layerSteps(atRule, name)));
+    static of(sheet: Sheet): Registry {
+        const registrations = sheet.at('property').flatMap((property) => Array.fromOption(Sheet.registration(property)));
+        const order = sheet.layerStatements.flatMap((atRule) => Sheet.layerNames(Value.of(atRule)).map((name) => Sheet.layerSteps(atRule, name)));
         return new Registry({
-            customProperties: new Set([
-                ...declarations.values().flatMap((decl) =>
-                    Option.match(Sheet.customProperty(decl), {
-                        onNone: Array.empty,
-                        onSome: (name) => (Option.isNone(Sheet.enclosingFunction(decl)) ? [name] : []),
-                    }),
-                ),
-                ...registrations.values().flatMap(({ names }) => names),
-            ]),
-            typedProperties: new Set(
-                registrations
-                    .values()
-                    .filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*')
-                    .flatMap(({ names }) => names),
-            ),
-            customMedia: new Set(
-                Array.filterMap(
-                    atRules,
-                    Filter.fromPredicateOption((atRule) =>
-                        Option.liftPredicate(atRule, Sheet.at('custom-media')).pipe(
-                            Option.flatMap(Sheet.customMedia),
-                            Option.map((media) => media.getName()),
-                        ),
-                    ),
-                ),
-            ),
-            layers: { declared: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(1).map(({ segments }) => segments))), scopes: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))) },
-            scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.of(decl).idents.has('scroll-state')),
+            customProperties: new Set([...sheet.customProperties.filter((decl) => Option.isNone(Sheet.enclosingFunction(decl))).map(Sheet.property), ...registrations.flatMap(({ names }) => names)]),
+            typedProperties: new Set(registrations.filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*').flatMap(({ names }) => names)),
+            customMedia: new Set(sheet.at('custom-media').flatMap((atRule) => Array.fromOption(Sheet.customMedia(Value.of(atRule))).map((media) => media.getName()))),
+            layers: HashSet.fromIterable(order.flatMap((steps) => steps.slice(1).map(({ segments }) => segments))),
+            layerScopes: HashSet.fromIterable(order.flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))),
+            scrollStateContainer: sheet.declared('container', 'container-type').some((decl) => Value.of(decl).idents.has('scroll-state')),
         });
     }
 
     static merge(registries: readonly Registry[]): Registry {
-        const each = <A>(read: (entry: Registry) => Iterable<A>) => registries.values().flatMap(read);
         return new Registry({
-            customProperties: new Set(each((entry) => entry.customProperties)),
-            typedProperties: new Set(each((entry) => entry.typedProperties)),
-            customMedia: new Set(each((entry) => entry.customMedia)),
-            layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
+            customProperties: new Set(registries.flatMap((entry) => [...entry.customProperties])),
+            typedProperties: new Set(registries.flatMap((entry) => [...entry.typedProperties])),
+            customMedia: new Set(registries.flatMap((entry) => [...entry.customMedia])),
+            layers: HashSet.fromIterable(registries.flatMap((entry) => [...entry.layers])),
+            layerScopes: HashSet.fromIterable(registries.flatMap((entry) => [...entry.layerScopes])),
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
         });
     }
 
-    // --- [QUERIES]
-
     unorderedLayer(steps: ReturnType<typeof Sheet.layerSteps>): Option.Option<string> {
-        return Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => HashSet.has(this.layers.scopes, scope.segments) && !HashSet.has(this.layers.declared, layer.segments)).pipe(Option.map(([, layer]) => layer.label));
+        return Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => HashSet.has(this.layerScopes, scope.segments) && !HashSet.has(this.layers, layer.segments)).pipe(Option.map(([, layer]) => layer.label));
     }
 }
 
-class Sheet extends Data.Class<{
-    readonly declarations: readonly Declaration[];
-    readonly rules: readonly Rule[];
-    readonly atRules: readonly AtRule[];
-    readonly containers: readonly Container[];
-    readonly registry: Registry;
-    readonly shadow: boolean;
-}> {
+class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number }> {
     // --- [INDEX]
 
     static readonly #held = new WeakMap<Root, Sheet>();
-    static readonly #references = new WeakMap<readonly Root[], Registry>();
-    static readonly #resolved = new WeakMap<Root, WeakMap<readonly Root[], Registry>>();
-    static readonly #media = new WeakMap<Value, readonly MediaFeature[]>();
-    static readonly #customMedia = new WeakMap<Value, Option.Option<CustomMedia>>();
-    static readonly #selectors = new WeakMap<Sheet, ReadonlyMap<string, readonly Rule[]>>();
-    static readonly #layers = new WeakMap<AnyNode, Option.Option<LayerName>>();
-    static readonly #signatures = new WeakMap<Value, Option.Option<CustomFunction>>();
+    static readonly #calls = Function.memoize(({ nodes }: Sheet) =>
+        Map.groupBy(
+            nodes.flatMap((node) => (node.type === 'decl' && node.value.includes('(')) || (node.type === 'atrule' && node.params.includes('(')) ? Value.calls(Value.of(node).nodes).map((call) => ({ value: Value.of(node), call })) : []),
+            ({ call }) => Value.callee(call),
+        ),
+    );
+    static readonly #selectors = Function.memoize(({ rules }: Sheet) => Map.groupBy(rules, (rule) => Selector.of(rule).canonical));
+    static readonly #registry = Function.memoize(Registry.of);
+    static readonly #references = Function.memoize((roots: readonly Root[]) => Registry.merge(roots.map((root) => Sheet.index(root).registry)));
 
-    static index(root: Root): Sheet {
-        return Sheet.#held.getOrInsertComputed(root, (sheet) => {
-            const nodes = Sheet.#tree(sheet);
-            const declarations = nodes.filter((node) => node.type === 'decl');
-            const rules = nodes.filter((node) => node.type === 'rule');
-            const atRules = nodes.filter((node) => node.type === 'atrule');
-            return new Sheet({
-                declarations,
-                rules,
-                atRules,
-                containers: [sheet, ...nodes.filter((node) => node.type === 'rule' || node.type === 'atrule')],
-                registry: Registry.of(declarations, atRules),
-                shadow: rules.some(Selector.isShadow),
-            });
-        });
+    readonly rules = this.nodes.filter((node) => node.type === 'rule');
+    readonly containers = [this.root, ...this.nodes.filter((node) => node.type === 'rule' || node.type === 'atrule')];
+    readonly #declarations = Map.groupBy(
+        this.nodes.filter((node) => node.type === 'decl'),
+        Sheet.property,
+    );
+    readonly #atRules = Map.groupBy(
+        this.nodes.filter((node) => node.type === 'atrule'),
+        ({ name }) => name.toLowerCase(),
+    );
+    readonly shadow = this.rules.some(Selector.isShadow);
+
+    static index(root: Root, { fixersData, rangesOfComputedEditInfos }: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'> = { fixersData: {}, rangesOfComputedEditInfos: [] }): Sheet {
+        const revision = Object.values(fixersData).reduce((total, count) => total + count, rangesOfComputedEditInfos.length);
+        const held = Sheet.#held.get(root);
+        const sheet = held?.revision === revision ? held : new Sheet({ root, nodes: descendants(root), revision });
+        Sheet.#held.set(root, sheet);
+        return sheet;
     }
 
-    static resolve(root: Root, referenceRoots: readonly Root[]): Registry {
-        return Sheet.#resolved.getOrInsertComputed(root, () => new WeakMap()).getOrInsertComputed(referenceRoots, (roots) => Registry.merge([Sheet.#references.getOrInsertComputed(roots, (entries) => Registry.merge(entries.map((entry) => Sheet.index(entry).registry))), Sheet.index(root).registry]));
+    get registry(): Registry {
+        return Sheet.#registry(this);
     }
 
-    mediaFeatures(): readonly { readonly node: AtRule | Declaration; readonly feature: MediaFeature }[] {
-        return [...this.atRules.filter(({ name }) => MEDIA_PRELUDE.test(name)), ...this.declarations.filter(({ value }) => MEDIA_FUNCTION.test(value) || value.includes('\\'))].flatMap((node) =>
-            Sheet.#media.getOrInsertComputed(Value.of(node), ({ nodes }) => (node.type === 'decl' ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {})) : Sheet.#mediaPrelude(node, nodes))).map((feature) => ({ node, feature })),
-        );
+    resolve(references: readonly Root[]): Registry {
+        return Registry.merge([Sheet.#references(references), this.registry]);
     }
 
-    static #mediaPrelude(node: AtRule, nodes: Value['nodes']): readonly MediaFeature[] {
-        return Match.value(node.name.toLowerCase()).pipe(
-            Match.when('custom-media', () => Option.toArray(Sheet.customMedia(node)).flatMap(Value.media)),
-            Match.when('import', () => Value.media(Array.dropWhile(Value.significant(nodes).slice(1), (part) => Value.isCall('supports')(part) || Value.isCall('layer')(part) || Option.contains(Value.ident(part), 'layer')))),
-            Match.orElse(() => Value.media(nodes)),
-        );
+    declared(...properties: readonly string[]): readonly Declaration[] {
+        return properties.flatMap((property) => this.#declarations.get(property) ?? []);
     }
 
-    static customMedia(atRule: AtRule): Option.Option<CustomMedia> {
-        return Sheet.#customMedia.getOrInsertComputed(Value.of(atRule), ({ nodes }) => parsed(parseCustomMediaFromTokens(nodes.flatMap((node) => node.tokens()))));
+    get customProperties(): readonly Declaration[] {
+        return [...this.#declarations].flatMap(([property, declarations]) => (property.startsWith('--') ? declarations : []));
     }
 
-    bySelector(): ReadonlyMap<string, readonly Rule[]> {
-        return Sheet.#selectors.getOrInsertComputed(this, ({ rules }) => Map.groupBy(rules, (rule) => Selector.of(rule).canonical));
+    at(...names: readonly string[]): readonly AtRule[] {
+        return names.flatMap((name) => this.#atRules.get(name) ?? []);
     }
 
-    static #tree(container: Container): readonly ChildNode[] {
-        return (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...Sheet.#tree(child)] : [child]));
+    get keyframes(): readonly AtRule[] {
+        return [...this.#atRules].flatMap(([name, atRules]) => (KEYFRAMES.test(name) ? atRules : []));
+    }
+
+    calls(...names: readonly string[]): readonly { readonly value: Value; readonly call: FunctionNode }[] {
+        return names.flatMap((name) => Sheet.#calls(this).get(name) ?? []);
+    }
+
+    selecting(canonical: string): readonly Rule[] {
+        return Sheet.#selectors(this).get(canonical) ?? [];
+    }
+
+    // --- [MEDIA]
+
+    static readonly customMedia = Function.memoize(({ nodes }: Value) => parsed(parseCustomMediaFromTokens(nodes.flatMap((node) => node.tokens()))));
+
+    static readonly #features = Function.memoize((value: Value) =>
+        Match.value(Sheet.isAt('custom-media')(value.node)).pipe(
+            Match.when(true, () => Array.fromOption(Sheet.customMedia(value)).flatMap(Value.media)),
+            Match.orElse(() => Value.media(Sheet.isAt('import')(value.node) ? Array.dropWhile(Value.significant(value.nodes).slice(1), (part) => IMPORT_CONDITIONS.has(Value.callee(part) ?? '') || Option.contains(Value.ident(part), 'layer')) : value.nodes)),
+        ),
+    );
+
+    get mediaFeatures() {
+        return [
+            ...this.at('media', 'custom-media', 'import').flatMap((atRule) => Sheet.#features(Value.of(atRule)).map((feature) => ({ value: Value.of(atRule), feature }))),
+            ...this.calls('media').flatMap(({ value, call }) => (value.node.type === 'decl' ? Value.media(call).map((feature) => ({ value, feature })) : [])),
+        ];
     }
 
     // --- [ANCESTRY]
 
+    static isAt(name: string) {
+        return (node: AnyNode): node is AtRule => node.type === 'atrule' && node.name.toLowerCase() === name;
+    }
+
+    static isKeyframes(node: AnyNode): boolean {
+        return node.type === 'atrule' && KEYFRAMES.test(node.name);
+    }
+
     static ancestors(node: AtRule | Declaration | Rule): readonly (AtRule | Root | Rule)[] {
         return Array.unfold(node.parent, (current) => Option.map(Option.fromNullishOr(current), (held) => [held, held.type === 'root' ? undefined : held.parent] as const));
+    }
+
+    static guards(node: AtRule | Declaration | Rule): readonly AtRule[] {
+        return Sheet.ancestors(node).filter((ancestor) => ancestor.type === 'atrule');
+    }
+
+    related(rule: Rule): { readonly element: readonly Rule[]; readonly enclosing: readonly Rule[] } {
+        const chain = [rule, ...Sheet.ancestors(rule).filter((node) => node.type === 'rule')];
+        const outside = chain.findIndex((entry) => !Selector.of(entry).refines) + 1;
+        const peers = (rules: readonly Rule[]): readonly Rule[] => rules.flatMap((entry) => this.selecting(Selector.of(entry).canonical));
+        const element = new Set(peers(outside === 0 ? chain : chain.slice(0, outside)));
+        return { element: [...element], enclosing: [...new Set(outside === 0 ? [] : peers(chain.slice(outside))).difference(element)] };
+    }
+
+    // --- [DECLARATIONS]
+
+    static property({ prop }: Declaration): string {
+        const [token] = prop.includes('\\') ? Value.parse(prop) : [];
+        const name = isTokenNode(token) && isTokenIdent(token.value) ? token.value[4].value : prop;
+        return name.startsWith('--') ? name : name.toLowerCase();
+    }
+
+    static isCustom(decl: Declaration): boolean {
+        return Sheet.property(decl).startsWith('--');
     }
 
     static declarations(container: Container): readonly Declaration[] {
         return (container.nodes ?? []).filter((child) => child.type === 'decl');
     }
 
+    static winner(declarations: readonly Declaration[], ...properties: readonly string[]): Declaration | undefined {
+        const matching = properties.length === 0 ? declarations : declarations.filter((decl) => properties.includes(Sheet.property(decl)) || Sheet.property(decl) === 'all');
+        return matching.findLast(({ important }) => important) ?? matching.at(-1);
+    }
+
     static transitions(declarations: readonly Declaration[]) {
-        const effective = (longhand: string): Declaration | undefined => {
-            const matching = declarations.filter(({ prop }) => {
-                const property = prop.toLowerCase();
-                return property === longhand || property === 'transition' || property === 'all';
-            });
-            return matching.findLast(({ important }) => important) ?? matching.at(-1);
-        };
-        return Array.fromNullishOr(effective('transition-property')).flatMap((node) => {
-            const modes = Array.fromNullishOr(effective('transition-behavior')).flatMap((behavior) => Value.split(Value.of(behavior).nodes, 'comma'));
-            return Value.split(Value.of(node).nodes, 'comma').map((tokens, index) => ({
-                node,
-                tokens,
-                mayAllowDiscrete: modes.length > 0 && modes[index % modes.length]?.some((token) => Option.exists(Value.ident(token), (name) => POSSIBLY_DISCRETE.has(name)) || (isFunctionNode(token) && (SUBSTITUTIONS.has(token.getName().toLowerCase()) || token.getName().startsWith('--')))) === true,
-            }));
+        return Array.fromNullishOr(Sheet.winner(declarations, 'transition', 'transition-property')).flatMap((node) => {
+            const modes = Array.fromNullishOr(Sheet.winner(declarations, 'transition', 'transition-behavior')).flatMap((behavior) => Value.split(Value.of(behavior).nodes, 'comma'));
+            const mayAllow = (tokens: Value['nodes'] = []): boolean => tokens.some((token) => Option.exists(Value.ident(token), (name) => POSSIBLY_DISCRETE.has(name)) || (isFunctionNode(token) && (SUBSTITUTIONS.has(token.getName().toLowerCase()) || token.getName().startsWith('--'))));
+            return Value.split(Value.of(node).nodes, 'comma').flatMap((tokens, index) => (modes.length > 0 && mayAllow(modes[index % modes.length]) ? [] : [{ value: Value.of(node), tokens }]));
         });
-    }
-
-    static at(name: string) {
-        return (node: AnyNode): node is AtRule => node.type === 'atrule' && node.name.toLowerCase() === name;
-    }
-
-    static isKeyframes(node: AnyNode): node is AtRule {
-        return node.type === 'atrule' && KEYFRAMES.test(node.name);
-    }
-
-    static related(rule: Rule): { readonly element: readonly Rule[]; readonly enclosing: readonly Rule[] } {
-        const chain = [rule, ...Sheet.ancestors(rule).filter((node) => node.type === 'rule')];
-        const [same, outer] = Array.span(Array.zip(chain, [true, ...chain.map((entry) => Selector.of(entry).refines)]), ([, reached]) => reached);
-        const peers = (rules: readonly (readonly [Rule, boolean])[]): readonly Rule[] => [...new Set(rules.flatMap(([entry]) => Sheet.index(entry.root()).bySelector().get(Selector.of(entry).canonical) ?? [entry]))];
-        const element = peers(same);
-        const own = new Set(element);
-        return { element, enclosing: peers(outer).filter((entry) => !own.has(entry)) };
     }
 
     // --- [LAYERS]
 
-    static layerNames(atRule: AtRule): readonly LayerName[] {
-        return parse(atRule.params);
+    static readonly layerNames = Function.memoize(({ source }: Value): readonly LayerName[] => parse(source));
+
+    get layerStatements(): readonly AtRule[] {
+        return this.at('layer').filter((atRule) => atRule.nodes === undefined && Sheet.ancestors(atRule).every((ancestor) => ancestor.type === 'root' || (Sheet.isAt('layer')(ancestor) && ancestor.params.length > 0)));
     }
 
-    static layerOf(node: AtRule | Declaration | Rule): Option.Option<LayerName> {
-        return Sheet.#layers.getOrInsertComputed(node, () =>
-            Option.flatMap(
-                Option.liftPredicate(node.parent, (held) => held !== undefined && held.type !== 'root'),
-                (parent) => (Sheet.at('layer')(parent) ? Option.map(Array.head(Sheet.layerNames(parent)), (own) => Option.match(Sheet.layerOf(parent), { onNone: () => own, onSome: (prefix) => prefix.concat(own) })) : Sheet.layerOf(parent)),
-            ),
-        );
+    static layerOf(node: AtRule | Declaration | Rule): LayerName | undefined {
+        return Sheet.ancestors(node)
+            .flatMap((ancestor) => (Sheet.isAt('layer')(ancestor) ? Sheet.layerNames(Value.of(ancestor)).slice(0, 1) : []))
+            .reduce<LayerName | undefined>((inner, outer) => (inner === undefined ? outer : outer.concat(inner)), undefined);
     }
 
     static layerSteps(atRule: AtRule, name: LayerName) {
-        const parent = Option.getOrUndefined(Sheet.layerOf(atRule));
-        return Array.map(
-            Array.prepend(
-                name.segments().map((_, index) => {
-                    const tail = name.slice(0, index + 1);
-                    return parent?.concat(tail) ?? tail;
-                }),
-                parent,
-            ),
-            (layer) => ({ segments: layer?.segments() ?? [], label: layer?.name() ?? '' }),
-        );
+        const parent = Sheet.layerOf(atRule);
+        return Array.map(Array.prepend(name.segments().map((_, index) => parent?.concat(name.slice(0, index + 1)) ?? name.slice(0, index + 1)), parent), (layer) => ({ segments: layer?.segments() ?? [], label: layer?.name() ?? '' }));
     }
 
-    static isWithinLayer(node: AtRule | Declaration | Rule, layers: ReadonlySet<string>): boolean {
-        return Sheet.layerOf(node).pipe(
-            Option.flatMap((layer) => Array.head(layer.segments())),
-            Option.exists((first) => layers.has(first.toLowerCase())),
-        );
+    static isWithinLayer(node: Declaration | Rule, layers: ReadonlySet<string>): boolean {
+        return layers.has(Sheet.layerOf(node)?.segments()[0]?.toLowerCase() ?? '');
     }
 
-    // --- [SCOPES]
+    // --- [REGISTRATIONS]
+
+    static readonly signature = Function.memoize(({ nodes }: Value) => parsed(parseFromTokens(nodes.flatMap((node) => node.tokens()))));
 
     static enclosingFunction(node: AtRule | Declaration): Option.Option<AtRule> {
-        return Array.findFirst(Sheet.ancestors(node), Sheet.at('function'));
+        return Array.findFirst(Sheet.guards(node), Sheet.isAt('function'));
     }
 
-    static signature(atRule: AtRule): Option.Option<CustomFunction> {
-        return Sheet.#signatures.getOrInsertComputed(Value.of(atRule), ({ nodes }) => parsed(parseFromTokens(nodes.flatMap((node) => node.tokens()))));
-    }
-
-    static customProperty(decl: Declaration): Option.Option<string> {
-        return decl.prop.includes('\\') ? Array.findFirst(Value.parse(decl.prop), Value.dashed).pipe(Option.map(({ name }) => name)) : Option.liftPredicate(decl.prop, (name) => name.startsWith('--'));
-    }
-
-    static registration(property: AtRule) {
-        return Match.value(property.nodes).pipe(
-            Match.when(undefined, () => {
-                const prelude = Value.of(property);
-                return parsed(parseFunctionParameters([...prelude.nodes])).pipe(
-                    Option.filter((parameters) => parameters.length === 1),
-                    Option.flatMap(Array.head),
-                    Option.map((parameter) => ({
-                        names: [parameter.getName()],
-                        syntax: { text: parameter.getParameterType(), node: undefined },
-                        initialValue: Option.liftPredicate(parameter, ({ colon }) => colon !== null).pipe(Option.map(({ defaultValue }) => new Value({ node: property, source: prelude.source, nodes: parseListOfComponentValues(defaultValue) }))),
-                    })),
-                );
-            }),
-            Match.orElse(() => {
-                const descriptors = Sheet.declarations(property);
-                const syntax = Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(
-                    Option.flatMap((node) => Array.findFirst(Value.of(node).nodes, (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some({ text: item.value[4].value.trim(), node }) : Option.none()))),
-                    Option.getOrUndefined,
-                );
-                return Option.some({ names: Sheet.propertyNames(property), syntax, initialValue: Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value').pipe(Option.map(Value.of)) });
-            }),
-        );
-    }
-
-    static propertyNames(atRule: AtRule): readonly string[] {
-        return Array.filterMap(
-            Value.of(atRule).nodes,
-            Filter.fromPredicateOption((item) => Option.map(Value.dashed(item), ({ name }) => name)),
-        );
-    }
-
-    static propertyName(atRule: AtRule): Option.Option<string> {
-        return Array.head(Sheet.propertyNames(atRule));
+    static registration(property: AtRule): Option.Option<{ readonly names: readonly string[]; readonly syntax: { readonly text: string; readonly value: Value | undefined } | undefined; readonly initialValue: Pick<Value, 'nodes'> & { readonly value: Value } | undefined }> {
+        const prelude = Value.of(property);
+        const descriptor = (name: string): Value | undefined => Array.fromNullishOr(Sheet.declarations(property).findLast((decl) => Sheet.property(decl) === name)).map(Value.of)[0];
+        const [syntax, initialValue] = [descriptor('syntax'), descriptor('initial-value')];
+        const text = syntax?.nodes.find((item) => isTokenNode(item) && isTokenString(item.value));
+        return property.nodes === undefined
+            ? parsed(parseFunctionParameters([...prelude.nodes])).pipe(
+                  Option.filter(({ length }) => length === 1),
+                  Option.flatMap(Array.head),
+                  Option.map((parameter) => ({
+                      names: [parameter.getName()],
+                      syntax: { text: parameter.getParameterType(), value: undefined },
+                      initialValue: parameter.colon === null ? undefined : { value: prelude, nodes: parseListOfComponentValues(parameter.defaultValue) },
+                  })),
+              )
+            : Option.some({
+                  names: prelude.nodes.flatMap((item) => Array.fromOption(Value.dashed(item)).map(({ name }) => name)),
+                  syntax: isTokenNode(text) && isTokenString(text.value) ? { text: text.value[4].value.trim(), value: syntax } : undefined,
+                  initialValue: initialValue === undefined ? undefined : { value: initialValue, nodes: initialValue.nodes },
+              });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const descendants = (container: Container): readonly ChildNode[] => (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...descendants(child)] : [child]));
 
 const parsed = <A>(value: A | false): Option.Option<A> => Option.liftPredicate(value, (held): held is A => held !== false);
 

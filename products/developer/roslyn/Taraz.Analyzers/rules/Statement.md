@@ -9,7 +9,7 @@ Imperative statement, write the expression form.
 |  [01]   | Name     | `Statement`                      |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `StatementAnalyzer`              |
+|  [04]   | Analyzer | `StatementRule`                  |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

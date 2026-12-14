@@ -25,32 +25,20 @@ public sealed record DraftingConvention {
     public Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> Divisions { get; }
 
     private const string IsoZoneLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static readonly UnitsNet.Length s_isoPitch = UnitsNet.Length.FromMillimeters(50);
+    private static readonly UnitsNet.Length s_asmePitch = UnitsNet.Length.FromInches(5.5m);
+    private static readonly UnitsNet.Length s_ncsPitch = UnitsNet.Length.FromInches(1.5m);
 
     public static readonly DraftingConvention Iso = new(UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), rowsFromTop: true, columnsFromRight: false,
         LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, IsoZoneLetters,
-        static (side, _, _) =>
-            from pitch in Seq(UnitsNet.Length.FromMillimeters(50))
-            from half in Seq((int)QuantityValue.Round(side / pitch / 2, MidpointRounding.ToEven))
-            where half > 0
-            from k in toSeq(Range(1 - half, (2 * half) - 1))
-            select (side / 2) + (pitch * k),
+        static (side, _, _) => (int)QuantityValue.Round(side / s_isoPitch / 2, MidpointRounding.ToEven) switch { var half => Stepped(side / 2, s_isoPitch, 1 - half, half - 1) },
         topRightZonesUpTo: UnitsNet.Length.FromMillimeters(210), centering: (Reach: UnitsNet.Length.FromMillimeters(10), TitleBlock: UnitsNet.Length.FromMillimeters(180)));
     public static readonly DraftingConvention Asme = new(UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), rowsFromTop: false, columnsFromRight: true,
         LetteringStandard.AsmeY142, Terminator.ClosedArrow, RevisionAlphabet.Asme, IsoZoneLetters,
-        static (side, _, _) =>
-            from count in Seq(2 * (int)QuantityValue.Round(side / UnitsNet.Length.FromInches(5.5m) / 2, MidpointRounding.ToPositiveInfinity))
-            where count > 1
-            from k in toSeq(Range(1, count - 1))
-            select side * k / count);
+        static (side, _, _) => (2 * (int)QuantityValue.Round(side / s_asmePitch / 2, MidpointRounding.ToPositiveInfinity)) switch { var count => Stepped(UnitsNet.Length.Zero, side / count, 1, count - 1) });
     public static readonly DraftingConvention Ncs = new(UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), rowsFromTop: false, columnsFromRight: false,
         LetteringStandard.AsmeY142, Terminator.Oblique, RevisionAlphabet.Asme, IsoZoneLetters,
-        static (_, first, last) =>
-            from pitch in Seq(UnitsNet.Length.FromInches(1.5m))
-            where last > first
-            from count in Seq((int)QuantityValue.Round((last - first) / pitch, MidpointRounding.ToPositiveInfinity))
-            where count > 1
-            from k in toSeq(Range(1, count - 1))
-            select first + (pitch * k));
+        static (_, first, last) => Stepped(first, s_ncsPitch, 1, (int)QuantityValue.Round((last - first) / s_ncsPitch, MidpointRounding.ToPositiveInfinity) - 1));
 
     public static Fin<DraftingConvention> Validated(UnitsNet.Length binding, UnitsNet.Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
         string zoneLetters, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> divisions, Option<UnitsNet.Length> topRightZonesUpTo = default, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> centering = default)
@@ -58,6 +46,9 @@ public sealed record DraftingConvention {
                 DraftingReason.Measure, (binding, border, topRightZonesUpTo, centering)),
          Fault.Unless(zoneLetters.Length > 0 && toHashSet(zoneLetters).Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
             .Apply((_, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
+
+    private static Seq<UnitsNet.Length> Stepped(UnitsNet.Length origin, UnitsNet.Length pitch, int first, int last)
+        => toSeq(Enumerable.Range(first, int.Max(0, last - first + 1))).Map(step => origin + (pitch * step)).Strict();
 
     internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && length >= UnitsNet.Length.Zero;
 }
@@ -136,18 +127,31 @@ public abstract partial record FrameMark {
 }
 
 public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, DraftingConvention Convention) {
+
+    // --- [GEOMETRY]
+
+    private Sheet(Sheet original) => (Size, Orientation, Convention) = (original.Size, original.Orientation, original.Convention);
+
     public (UnitsNet.Length Width, UnitsNet.Length Height) Extent => Orientation.Extent(Size);
-    public PaperRectangle Field
-        => Extent switch {
+
+    public PaperRectangle Field => Drawn.Field;
+    public ZoneGrid Zones => Drawn.Zones;
+
+    private Drawing Drawn
+        => field ??= Extent switch {
             var (width, height) => (Left: UnitMath.Min(Convention.Binding, width), Bottom: UnitMath.Min(Convention.Border, height)) switch {
-                var (left, bottom) => new(left, bottom, UnitMath.Max(left, width - Convention.Border), UnitMath.Max(bottom, height - Convention.Border)),
+                var (left, bottom) => new(
+                    new(left, bottom, UnitMath.Max(left, width - Convention.Border), UnitMath.Max(bottom, height - Convention.Border)),
+                    drawing => new(
+                        Convention.Divisions(width, drawing.Left, drawing.Right), Convention.Divisions(height, drawing.Bottom, drawing.Top), Convention,
+                        Convention.TopRightZonesUpTo.ForAll(limit => Size.Sides.Short > limit))),
             },
         };
-    public ZoneGrid Zones
-        => (Extent, Field) switch {
-            var ((width, height), drawing) => new(Convention.Divisions(width, drawing.Left, drawing.Right), Convention.Divisions(height, drawing.Bottom, drawing.Top), Convention,
-                Convention.TopRightZonesUpTo.ForAll(limit => Size.Sides.Short > limit)),
-        };
+
+    public bool Equals([NotNullWhen(true)] Sheet? other) => other is not null && (Size, Orientation, Convention).Equals((other.Size, other.Orientation, other.Convention));
+    public override int GetHashCode() => (Size, Orientation, Convention).GetHashCode();
+
+    // --- [FRAME]
 
     public Seq<FrameMark> Frame {
         get {
@@ -162,14 +166,6 @@ public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, Draftin
         }
     }
 
-    public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
-        => Some(Field).Filter(drawing => x >= drawing.Left && x <= drawing.Right && y >= drawing.Bottom && y <= drawing.Top)
-            .Map(_ => Zones switch { var zones => zones.Row(zones.Rows.Filter(division => division <= y).Count) + zones.Column(zones.Columns.Filter(division => division <= x).Count) });
-
-    public static Option<Sheet> Match(Seq<SheetSize> sizes, UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
-        => (from size in sizes from orientation in toSeq(SheetOrientation.Items) select new Sheet(size, orientation, size.Convention))
-            .Find(sheet => sheet.Extent.Width.Equals(width, tolerance) && sheet.Extent.Height.Equals(height, tolerance));
-
     private static Seq<FrameMark> Edges(
         Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length edge, UnitsNet.Length letter, Func<int, string> label, Func<UnitsNet.Length, UnitsNet.Length, (UnitsNet.Length X, UnitsNet.Length Y)> at,
         Seq<(UnitsNet.Length Inner, UnitsNet.Length Outer, bool Zoned, Option<UnitsNet.Length> Reach)> bands)
@@ -182,4 +178,44 @@ public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, Draftin
         + (from band in bands
            from inward in band.Reach.ToSeq()
            select (FrameMark)new FrameMark.Stroke(LineWeight.ExtraWide, [at(edge / 2, band.Outer), at(edge / 2, band.Inner < band.Outer ? band.Inner - inward : band.Inner + inward)]));
+
+    // --- [LOOKUP]
+
+    public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
+        => from row in Drawn.Rows.Zone(y.Meters)
+           from column in Drawn.Columns.Zone(x.Meters)
+           select Zones.Row(row) + Zones.Column(column);
+
+    public static Option<Sheet> Match(Seq<SheetSize> sizes, UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
+        => (from size in sizes
+            from orientation in toSeq(SheetOrientation.Items)
+            let extent = orientation.Extent(size)
+            where extent.Width.Equals(width, tolerance) && extent.Height.Equals(height, tolerance)
+            select new Sheet(size, orientation, size.Convention)).Head;
+
+    private sealed class Drawing {
+        internal Drawing(PaperRectangle field, Func<PaperRectangle, ZoneGrid> zones) {
+            (Field, Zones) = (field, zones(field));
+            (Columns, Rows) = (new(field.Left, field.Right, Zones.Columns), new(field.Bottom, field.Top, Zones.Rows));
+        }
+
+        internal PaperRectangle Field { get; }
+        internal ZoneGrid Zones { get; }
+        internal Axis Columns { get; }
+        internal Axis Rows { get; }
+    }
+
+    private sealed class Axis(UnitsNet.Length near, UnitsNet.Length far, Seq<UnitsNet.Length> divisions) {
+        private readonly (QuantityValue Near, QuantityValue Far) _span = (near.Meters, far.Meters);
+        private readonly ImmutableArray<QuantityValue> _divisions = [.. divisions.Map(static division => division.Meters).AsEnumerable().Order()];
+
+        internal Option<int> Zone(QuantityValue at) => at >= _span.Near && at <= _span.Far ? Some(Passed(_divisions.AsSpan(), at)) : None;
+
+        private static int Passed(ReadOnlySpan<QuantityValue> divisions, QuantityValue at)
+            => (divisions.Length / 2) switch {
+                _ when divisions.IsEmpty => 0,
+                var middle when divisions[middle] <= at => middle + 1 + Passed(divisions[(middle + 1)..], at),
+                var middle => Passed(divisions[..middle], at),
+            };
+    }
 }

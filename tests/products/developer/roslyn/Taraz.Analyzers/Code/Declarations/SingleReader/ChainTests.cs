@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, SingleReaderCodeFix> {
+public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderRule, SingleReaderCodeFix> {
 
     // --- [CYCLES]
 
@@ -88,7 +88,7 @@ public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, Sin
 
     [Fact]
     public Task InlinesSingleReaderMethodsAcrossEveryDocumentAndProject() {
-        CSharpCodeFixTest<SingleReaderAnalyzer, SingleReaderCodeFix> test = new();
+        CSharpCodeFixTest<SingleReaderRule, SingleReaderCodeFix> test = new();
         Seq<(ProjectState Before, ProjectState After)> projects = [
             (test.TestState, test.FixedState),
             (test.TestState.AdditionalProjects["Other"], test.FixedState.AdditionalProjects["Other"]),

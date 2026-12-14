@@ -1,4 +1,5 @@
 #include "graphics/imaging/analysis/statistics.h"
+#include "graphics/imaging/finish/dither.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
@@ -71,17 +72,10 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     threadgroup uint4 partials[32];
     const uint4 place = pcg(uint4(position, source.get_width(), source.get_height()));
     const uint4 partial = metal::simd_sum(pcg(as_type<uint4>(source.read(position)) ^ place));
-    const bool first = metal::simd_is_first();
-    if (first) {
-        partials[group] = partial;
-    }
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    if (group == 0U) {
-        const uint4 sum = metal::simd_sum(lane < groups ? partials[lane] : uint4(0U));
-        if (first) {
-            [&](const auto... word) { (metal::atomic_fetch_add_explicit(&digest[word], sum[word], metal::memory_order_relaxed), ...); }(0U, 1U, 2U, 3U);
-        }
-    }
+    shared(partials[group], lane, [&] { return partial; });
+    const uint4 sum = metal::simd_sum(lane < groups ? partials[lane] : uint4(0U));
+    const auto added = [&](const uint word) { return group + lane == 0U ? metal::atomic_fetch_add_explicit(&digest[word], sum[word], metal::memory_order_relaxed) : 0U; };
+    [&](const auto... word) { (added(word), ...); }(0U, 1U, 2U, 3U);
 }
 
 [[kernel]] void metering_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -108,16 +102,18 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     metal::texture2d<float, metal::access::read> colors [[texture(1)]],
     metal::texture2d<float, metal::access::read> means [[texture(2)]],
     constant rasm_metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 within [[thread_position_in_grid]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
+    threadgroup float4 clusters[256];
+    const auto mean = cached_table(clusters, means, index, size.x * size.y);
     const uint2 position = grid_position(within, origin);
     const float4 color = colors.read(position);
-    const auto closer = [&](const float2 nearest, const uint entry) {
-        const float4 mean = means.read(uint2(entry, 0));
-        const float2 candidate = float2(float(entry), metal::distance_squared(color.rgb, mean.rgb));
-        return metal::select(nearest, candidate, bool2(mean.a > 0.0F && candidate.y < nearest.y));
+    const auto distance = [&](const uint entry) {
+        const float4 center = mean(entry);
+        return metal::select(INFINITY, metal::distance_squared(color.rgb, center.rgb), center.a > 0.0F);
     };
-    const auto closest = [&](const auto& self, const float2 nearest, const uint entry) -> float2 { return entry < means.get_width() ? self(self, closer(nearest, entry), entry + 1U) : nearest; };
-    const float label = closest(closest, float2(-1.0F, INFINITY), metal::select(means.get_width(), 0U, color.a > 0.0F)).x;
+    const float label = nearest_entry(color.a > 0.0F ? means.get_width() : 0U, -1.0F, distance);
     const float2 place = (float2(position) + 0.5F) / float2(output.get_width(), output.get_height());
     output.write(float4(label, float3(place, 1.0F) * float(label >= 0.0F)), position);
 }
@@ -166,47 +162,29 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     const uint2 within [[thread_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
+    threadgroup metal::atomic_uint local_bins[4U * 256U];
     const float4 color = source.read(grid_position(within, origin));
     const float4 levels = float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance)));
     const float4 stops = metal::min(levels, 1.0F) + metal::log2(metal::max(levels, 1.0F));
-    const bool4 counted = bool4(color.a > 0.0F) && !metal::isnan(levels);
-    const uint4 slots = uint4(metal::select(float4(0.0F), metal::clamp(stops * float(parameters.bins_per_stop), 0.0F, float(parameters.bins - 1U)), counted));
     const uint stride = parameters.bins;
-    const uint4 indices = uint4(0U, 1U, 2U, 3U) * stride + slots;
-    const auto accumulate = [&](const auto histogram) {
-        const auto tally = [&](const uint plane) {
-            if (counted[plane]) {
-                metal::atomic_fetch_add_explicit(&histogram[indices[plane]], 1U, metal::memory_order_relaxed);
-            }
-        };
-        [&](const auto... plane) { (tally(plane), ...); }(0U, 1U, 2U, 3U);
+    const uint lanes = size.x * size.y;
+    const bool4 counted = bool4(color.a > 0.0F && stride > 0U) && !metal::isnan(levels);
+    const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * float(parameters.bins_per_stop), 0.0F, float(stride - 1U)), counted));
+    const auto accumulated = [&](const auto histogram) {
+        const auto tallied = [&](const uint plane) { return counted[plane] ? metal::atomic_fetch_add_explicit(&histogram[slots[plane]], 1U, metal::memory_order_relaxed) : 0U; };
+        [&](const auto... plane) { (tallied(plane), ...); }(0U, 1U, 2U, 3U);
     };
-    if (stride > 0U && stride <= 256U) {
-        threadgroup metal::atomic_uint local_bins[4U * 256U];
-        const uint count = 4U * stride;
-        const uint lanes = size.x * size.y;
-        const auto sweep = [&](const auto& body) {
-            const auto run = [&](const auto& self, const uint bin) -> void {
-                if (bin < count) {
-                    body(bin);
-                    [[clang::musttail]] return self(self, bin + lanes);
-                }
-            };
-            run(run, index);
-        };
-        sweep([&](const uint bin) { metal::atomic_store_explicit(&local_bins[bin], 0U, metal::memory_order_relaxed); });
+    const auto gathered = [&] {
+        each(index, 4U * stride, lanes, [&](const uint bin) { metal::atomic_store_explicit(&local_bins[bin], 0U, metal::memory_order_relaxed); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        accumulate(local_bins);
+        accumulated(&local_bins[0]);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        sweep([&](const uint bin) {
+        each(index, 4U * stride, lanes, [&](const uint bin) {
             const uint tally = metal::atomic_load_explicit(&local_bins[bin], metal::memory_order_relaxed);
-            if (tally != 0U) {
-                metal::atomic_fetch_add_explicit(&bins[bin], tally, metal::memory_order_relaxed);
-            }
+            return tally != 0U ? metal::atomic_fetch_add_explicit(&bins[bin], tally, metal::memory_order_relaxed) : 0U;
         });
-    } else if (stride > 256U) {
-        accumulate(bins);
-    }
+    };
+    stride <= 256U ? gathered() : accumulated(bins);
 }
 
 [[kernel]] void histogram_counts(metal::texture2d<float, metal::access::write> output [[texture(0)]],

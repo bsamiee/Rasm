@@ -41,10 +41,10 @@ private:
     data::handles::Pool<std::shared_ptr<Subscription>, rasm_rhino_handle, Refusal> subscriptions_;
 
     struct Source final : Protected_region::Retire_node {
-        Source(std::shared_ptr<Watcher> started, std::uint64_t covered);
+        Source(std::unique_ptr<Watcher> started, std::uint64_t covered) noexcept;
         ~Source();
 
-        std::shared_ptr<Watcher> watcher;
+        std::unique_ptr<Watcher> watcher;
         std::uint64_t kinds;
     };
 

@@ -9,7 +9,7 @@ Throwing factory on caller data, return `Fin` through `Validate`.
 |  [01]   | Name     | `ThrowingFactory`                |
 |  [02]   | Category | `Code.Thinktecture`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ThrowingFactoryAnalyzer`        |
+|  [04]   | Analyzer | `ThrowingFactoryRule`            |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

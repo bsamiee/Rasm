@@ -4,6 +4,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
@@ -11,11 +13,14 @@ namespace {
 inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> float4 {
     const float trace = tensor.x + tensor.z;
     const float2 difference = float2(tensor.z - tensor.x, -2.0F * tensor.y);
-    const float spread = metal::length(difference);
-    const float2 doubled = difference / spread;
-    const float2 tangent = metal::select(float2(1.0F + doubled.x, doubled.y), float2(metal::abs(doubled.y), metal::copysign(1.0F - doubled.x, doubled.y)), bool2(doubled.x < 0.0F));
-    const float stretch = 1.0F + eccentricity * metal::select(0.0F, spread / trace, trace > 0.0F);
-    return float4(metal::select(metal::normalize(tangent), float2(1.0F, 0.0F), bool2(spread == 0.0F)), radius * stretch, radius / stretch);
+    const float spread = metal::fast::length(difference);
+    const float stretch = 1.0F + eccentricity * (trace > 0.0F ? spread / trace : 0.0F);
+    const auto tangent = [&] {
+        const float2 doubled = difference / spread;
+        const float2 bisector = doubled.x < 0.0F ? float2(metal::abs(doubled.y), metal::copysign(1.0F - doubled.x, doubled.y)) : float2(1.0F + doubled.x, doubled.y);
+        return bisector * metal::fast::rsqrt(metal::length_squared(bisector));
+    };
+    return float4(spread > 0.0F ? tangent() : float2(1.0F, 0.0F), radius * stretch, radius / stretch);
 }
 
 inline auto sector_weights(const float radius) {
@@ -51,8 +56,8 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
             const float4 mean = sums[channel] * share;
             return metal::max(squares[channel] * share - mean * mean, 0.0F);
         };
-        const float4 deviation = metal::sqrt(variance(0) + variance(1) + variance(2));
-        return share / (1.0F + metal::powr(metal::max(deviation, FLT_MIN), float4(sharpness)));
+        const float4 deviation = metal::fast::sqrt(variance(0) + variance(1) + variance(2));
+        return share / (1.0F + metal::fast::powr(metal::max(deviation, FLT_MIN), float4(sharpness)));
     };
     const float4 near = weighted(state[0], state[2]);
     const float4 far = weighted(state[1], state[3]);
@@ -80,13 +85,6 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
     output.write(metal::select(metal::select(metal::select(mean[0], mean[1], bool4(nearer.x)), mean[2], bool4(nearer.y)), mean[3], bool4(nearer.z)), position);
 }
 
-[[kernel]] void structure_tensor(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> horizontal [[texture(1)]],
-    metal::texture2d<float, metal::access::read> vertical [[texture(2)]],
-    const uint2 position [[thread_position_in_grid]]) {
-    output.write(structure_tensor_of(horizontal.read(position).rgb, vertical.read(position).rgb), position);
-}
-
 [[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> structure [[texture(2)]],
@@ -99,17 +97,23 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
     const auto filtered = [&] {
         const float4 center = float4(pixel.rgb, 1.0F);
         const metal::float2x2 axes = metal::float2x2(frame.xy / frame.z, float2(-frame.y, frame.x) / frame.w);
-        const int2 reach = int2(metal::ceil(float2(metal::length(frame.zw * frame.xy), metal::length(frame.zw * frame.yx))));
-        const int2 last = int2(uint2(source.get_width(), source.get_height())) - 1;
-        const auto weights = sector_weights(parameters.radius);
-        const auto tap = [&](const int2 offset) -> float4 { return float4(source.read(uint2(metal::clamp(int2(position) + offset, int2(0), last))).rgb, 1.0F); };
-        const auto fold = [&](const auto& self, const metal::array<metal::float4x4, 4> state, const int2 at) -> float4 {
-            const float2 disk = float2(at) * axes;
-            const int2 next = metal::select(at + int2(1, 0), int2(-reach.x, at.y + 1), bool2(at.x >= reach.x));
-            return at.y <= reach.y ? self(self, metal::length_squared(disk) <= 1.0F ? gathered(state, weights(disk), metal::float2x4(tap(at), tap(-at))) : state, next)
-                                   : reduce_sectors(state, parameters.sharpness);
+        const metal::float2x2 form = axes * metal::transpose(axes);
+        const float area = 1.0F / (frame.z * frame.z * frame.w * frame.w);
+        const int bottom = int(metal::fast::length(frame.zw * frame.yx) + 1e-3F);
+        const auto row = [&](const int down) -> int3 {
+            const float middle = -form[0].y * float(down);
+            const float reach = metal::fast::sqrt(metal::max(form[0].x - area * float(down * down), 0.0F));
+            const float2 ends = (middle + float2(-reach, reach)) / form[0].x + float2(-1e-3F, 1e-3F);
+            return int3(int(metal::ceil(ends.x)), down, int(metal::floor(ends.y)));
         };
-        const float4 total = fold(fold, gathered({}, weights(float2(0.0F)) * 0.5F, metal::float2x4(center, center)), int2(1, 0));
+        const auto weights = sector_weights(parameters.radius);
+        const auto tap = [&](const int2 offset) -> float4 { return float4(clamped(source, int2(position) + offset).rgb, 1.0F); };
+        const auto fold = [&](const auto& self, const metal::array<metal::float4x4, 4> state, const int3 at) -> float4 {
+            return at.y <= bottom
+                       ? self(self, at.x <= at.z ? gathered(state, weights(float2(at.xy) * axes), metal::float2x4(tap(at.xy), tap(-at.xy))) : state, at.x < at.z ? at + int3(1, 0, 0) : row(at.y + 1))
+                       : reduce_sectors(state, parameters.sharpness);
+        };
+        const float4 total = fold(fold, gathered({}, weights(float2(0.0F)) * 0.5F, metal::float2x4(center, center)), int3(1, 0, row(0).z));
         return float4(total.rgb / total.w, pixel.a);
     };
     output.write(metal::max(frame.z, frame.w) >= 1.0F ? filtered() : pixel, position);

@@ -51,7 +51,7 @@ public static class Sections {
         => (from stations in IO.lift(frames.Stations(tolerances))
             from cache in use(static () => new PlaneIntersectionCache())
             from token in cancelToken
-            from sections in Products.Each(stations.Map((station, index) => Sectioned(tolerances, source, station.Frame, index, joinCurves, cache, token)))
+            from sections in Products.Each(stations.Map((station, index) => Sectioned(tolerances, source, station.Frame, index, joinCurves, cache, token))).BracketFail()
             select sections).Bracket();
 
     private static IO<Section> Sectioned(Tolerances tolerances, SectionSubject source, Plane plane, int index, bool joinCurves, PlaneIntersectionCache cache, CancellationToken token)
@@ -63,7 +63,7 @@ public static class Sections {
                     from cut in IO.lift(() => (
                         Accepted: Intersection.GeometryPlane(geometry, plane, tolerances.Absolute, joinCurves, pointCloudAsPoints, includeHiddenObjects, document, source.Xform, cache, token, out Curve[] curves, out Point3d[] points),
                         Curves: curves, Points: points))
-                    from kept in Products.Many(() => cut.Curves, required: false)
+                    from kept in Products.Acquired(Products.Many(() => cut.Curves, required: false))
                     from accepted in IO.lift(Fault.Unless(cut.Accepted, RhinoReason.Declined, plane, index))
                     select new Section(plane, kept, Conversions.Rows(cut.Points)),
             };
@@ -77,15 +77,15 @@ public static class Sections {
             from normals in IO.lift(lifted.RebuildNormals)
             from cache in use(static () => new MeshIntersectionCache())
             from sections in Products.Each(levels.Map((level, index) => Level(tolerances, field.Mesh, lifted, cache, level, index)))
-            select sections).Bracket();
+            select levels.Zip(sections, static (level, curves) => (Level: level, Curves: curves)).Strict()).Bracket();
 
-    private static IO<(double Level, Seq<Curve> Curves)> Level(Tolerances tolerances, Mesh source, Mesh lifted, MeshIntersectionCache cache, double level, int index)
-        => from loops in IO.lift(() => Products.Each(
+    private static IO<Seq<Curve>> Level(Tolerances tolerances, Mesh source, Mesh lifted, MeshIntersectionCache cache, double level, int index)
+        => (from loops in IO.lift(() => Products.Each(
             Conversions.Rows(Intersection.MeshPlane(lifted, cache, [new Plane(new Point3d(0d, 0d, level), Vector3d.ZAxis)], tolerances.MeshIntersection)),
             (loop, _) => Mapped(tolerances, source, lifted, loop, index)))
-           from pieces in Products.Many(() => loops.Map(static loop => loop.ToPolylineCurve()), required: false)
-           from curves in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)
-           select (level, curves);
+            from pieces in Products.Acquired(Products.Many(() => loops.Map(static loop => loop.ToPolylineCurve()), required: false))
+            from curves in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)
+            select curves).Bracket();
 
     private static Fin<Polyline> Mapped(Tolerances tolerances, Mesh source, Mesh lifted, Polyline loop, int index)
         => Products.Each(toSeq(loop), (point, _) =>

@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Names;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameAnalyzer> {
+public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRule> {
     [Fact]
     public Task ReportsQualifiedNamesWithoutClashAndIgnoresClashingImportsNamespaceHeadersAndUsingDirectives() => VerifyAnalyzerAsync(
         """
@@ -119,7 +119,7 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameAna
 
     [Fact]
     public Task ReportsGlobalQualifierWhenTheHidingTypeBelongsToAReference() {
-        CSharpAnalyzerTest<QualifiedNameAnalyzer> test = new() {
+        CSharpAnalyzerTest<QualifiedNameRule> test = new() {
             TestCode = """
                 namespace Vendor;
                 internal static class Clock {
@@ -138,7 +138,7 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameAna
 
     [Fact]
     public Task ReportsExternAliasOnceAlongsideAnEscapedGlobalAlias() {
-        CSharpAnalyzerTest<QualifiedNameAnalyzer> test = new() {
+        CSharpAnalyzerTest<QualifiedNameRule> test = new() {
             TestCode = """
                 extern alias {|#0:Grid|};
                 using {|#1:@global|} = Grid::Vendor;
@@ -162,7 +162,7 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameAna
 
     [Fact]
     public Task KeepsGeneratedAliasAndGlobalUsings() {
-        CSharpAnalyzerTest<QualifiedNameAnalyzer> test = new() {
+        CSharpAnalyzerTest<QualifiedNameRule> test = new() {
             TestCode = """
                 internal static class Diagnostics {
                     internal static Info Info(string path) => SDK.Describe(path);

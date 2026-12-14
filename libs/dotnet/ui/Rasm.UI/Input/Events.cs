@@ -6,13 +6,13 @@ namespace Rasm.UI.Input;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser);
+public readonly record struct Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser);
 
-public sealed record PointerSample(SKPoint At) {
+public readonly record struct PointerSample(SKPoint At) {
     public Option<Stylus> Stylus { get; init; }
 }
 
-public sealed record KeyModifiers(bool Primary, bool Alternate, bool Shift) {
+public readonly record struct KeyModifiers(bool Primary, bool Alternate, bool Shift) {
     public static KeyModifiers Unmodified { get; } = new(Primary: false, Alternate: false, Shift: false);
 }
 
@@ -108,7 +108,9 @@ public abstract partial record Target {
 public abstract partial record InputEvent {
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Unmodified;
 
-    public sealed record Pointer(Edit<PointerSample> Stroke, int Clicks) : InputEvent;
+    public sealed record Pointer(Edit<PointerSample> Stroke, int Clicks) : InputEvent {
+        internal Option<InputEvent> Streamed(bool pressed) => Stroke.Value.Map(InputEvent (sample) => pressed ? this : new Hover(Some(sample.At)) { Modifiers = Modifiers });
+    }
 
     public sealed record Hover(Option<SKPoint> At) : InputEvent;
 
@@ -124,13 +126,12 @@ public abstract partial record InputEvent {
 
     public static Option<InputEvent> Pointed(Edit<PointerSample> stroke, bool primary, bool secondary, int clicks, KeyModifiers modifiers)
         => stroke.Phase.Switch(
-            (Pointer: new Pointer(stroke, clicks), Primary: primary, Secondary: secondary),
-            begin: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Secondary ? new Perform(Act.ShowMenu, new Target.At(sample.At)) : held.Pointer),
-            preview: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Primary ? held.Pointer : new Hover(Some(sample.At))),
-            step: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Primary ? held.Pointer : new Hover(Some(sample.At))),
+            (Pointer: new Pointer(stroke, clicks) { Modifiers = modifiers }, Primary: primary, Secondary: secondary),
+            begin: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Secondary ? new Perform(Act.ShowMenu, new Target.At(sample.At)) { Modifiers = held.Pointer.Modifiers } : held.Pointer),
+            preview: static held => held.Pointer.Streamed(held.Primary),
+            step: static held => held.Pointer.Streamed(held.Primary),
             commit: static held => held.Pointer.Stroke.Value.Filter(_ => held.Primary).Map(InputEvent (_) => held.Pointer),
-            cancel: static held => Some<InputEvent>(held.Pointer))
-        .Map(input => input with { Modifiers = modifiers });
+            cancel: static held => Some<InputEvent>(held.Pointer));
 
     public static Option<InputEvent> Keyed(Option<Mount> mount, Shortcut stroke)
         => (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => new Perform(Act.Press, new Target.Element(element.Id)))

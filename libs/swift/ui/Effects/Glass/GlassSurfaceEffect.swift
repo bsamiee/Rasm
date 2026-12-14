@@ -93,18 +93,12 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         case .clearGlass(_, _, _, _, _, _, _, _, _, _, _, _, _, let material):
             let uniforms = makeClearGlassUniforms(size: size, context: context, budget: budget, colorSpace: context.destination)
             let backdrop = try frostBackdrop(source: source, radius: uniforms.frost, into: &graph)
-            let constants: FunctionConstants = [
-                0: .uint32(material.rawValue), 1: .bool(uniforms.bend != 0 || uniforms.dispersion != 0), 2: .bool(uniforms.dispersion != 0), 3: .bool(uniforms.frost > 0),
-                4: .bool(uniforms.tintColor.w > 0), 5: .bool(uniforms.rimColor.w > 0 && uniforms.rimWidth > 0), 6: .bool(uniforms.specularStrength > 0)
-            ]
+            let constants: FunctionConstants = [0: .uint32(material.rawValue), 1: .bool(uniforms.dispersion != 0), 2: .bool(uniforms.frost > 0)]
             let pass = EffectLibrary.pass("clear_glass_effect", textures: [destination, backdrop], buffers: [.value(uniforms)], constants: constants)
             try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearGlassSurface")
         case .liquidLens(_, _, _, _, _, _, _, _, _, _, _, _, let material):
             let uniforms = makeLiquidLensUniforms(size: size, context: context, budget: budget, colorSpace: context.destination, samplesPerPoint: Float(1 / context.pixelLength))
-            let constants: FunctionConstants = [
-                0: .uint32(material.rawValue), 1: .bool(uniforms.thickness > 0), 2: .bool(uniforms.dispersion > 0), 4: .bool(uniforms.tintColor.w > 0),
-                5: .bool(uniforms.rimColor.w > 0 && uniforms.fresnelStrength > 0), 6: .bool(uniforms.fresnelStrength > 0)
-            ]
+            let constants: FunctionConstants = [0: .uint32(material.rawValue), 1: .bool(uniforms.dispersion != 0)]
             let pass = EffectLibrary.pass("liquid_lens_effect", textures: [destination, source], buffers: [.value(uniforms)], constants: constants)
             try EffectLibrary.encode([pass], into: &graph, label: "Effects.PhysicalLiquidLens")
         case .enclosureBevel, .reliefSurface: throw .init(.unmet(.effectCase))

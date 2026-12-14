@@ -5,6 +5,11 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto leading_shares(const float3 weight) -> float3 {
+    const float3 kept = metal::select(float3(0.0F), weight, weight > 1e-3F * metal::max3(weight.x, weight.y, weight.z));
+    return kept / metal::dot(kept, float3(1.0F));
+}
+
 static inline auto projection_for(const float3 normal, const uint axis) -> metal::float3x3 {
     const float3 across = axis == 0U ? float3(0.0F, 1.0F, 0.0F) : axis == 1U ? float3(0.0F, 0.0F, 1.0F) : float3(1.0F, 0.0F, 0.0F);
     const float3 up = axis == 0U ? float3(0.0F, 0.0F, 1.0F) : axis == 1U ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 1.0F, 0.0F);
@@ -20,8 +25,8 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
     const float2 phase = metal::fract(triangle);
     const bool upper = phase.x + phase.y > 1.0F;
     const float3 weights = upper ? float3(phase.x + phase.y - 1.0F, 1.0F - phase.y, 1.0F - phase.x) : float3(1.0F - phase.x - phase.y, phase.x, phase.y);
-    const float3 shaped = weights * weights;
-    const auto tiled = [&](const uint corner, const float2 cell) {
+    const float3 shaped = leading_shares(weights * weights);
+    const auto tiled = [&](const uint corner, const float2 cell) -> float4 {
         const float4 random = unit_draws(lattice_split(float4(cell, 0.0F, 0.0F)).cell, seed);
         const float angle = controls.z + controls.w * (2.0F * M_PI_F) * random.x;
         const auto turn = rotation(angle);
@@ -31,7 +36,8 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
         const float3 bumped = float3(metal::transpose(turn) * decoded.xy, decoded.z);
         return (Normal ? float4(bumped, sampled.a) : sampled) * shaped[corner];
     };
-    return (tiled(0U, base + float2(upper)) + tiled(1U, base + float2(1.0F, 0.0F)) + tiled(2U, base + float2(0.0F, 1.0F))) / metal::dot(shaped, float3(1.0F));
+    const auto mixed = [&](const uint corner, const float2 cell) -> float4 { return shaped[corner] > 0.0F ? tiled(corner, base + cell) : float4(0.0F); };
+    return mixed(0U, float2(upper)) + mixed(1U, float2(1.0F, 0.0F)) + mixed(2U, float2(0.0F, 1.0F));
 }
 
 template <bool Normal>
@@ -60,8 +66,8 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
         };
         const float3 dx = neighbor(uint2(1, 0)) / control.x;
         const float3 dy = neighbor(uint2(0, 1)) / control.x;
-        const float3 weight = metal::fast::powr(metal::max(metal::abs(world_normal), 1e-5F), float3(control.y));
-        const auto project = [&](const uint axis) {
+        const float3 weight = leading_shares(metal::fast::powr(metal::max(metal::abs(world_normal), 1e-5F), float3(control.y)));
+        const auto project = [&](const uint axis) -> float4 {
             const auto frame = projection_for(world_normal, axis);
             const auto local = metal::transpose(frame);
             const Surface_location at{local * position.xyz / control.x, local * dx, local * dy};
@@ -70,7 +76,8 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
             const float3 perturbation = frame * float3(result.xy, result.z - 1.0F);
             return (Normal ? float4(perturbation, result.a) : result) * weight[axis];
         };
-        const float4 surface = (project(0U) + project(1U) + project(2U)) / metal::dot(weight, float3(1.0F));
+        const auto blended = [&](const auto... axis) { return (... + (weight[axis] > 0.0F ? project(axis) : float4(0.0F))); };
+        const float4 surface = blended(0U, 1U, 2U);
         return Normal ? float4(safe_normalize(world_normal + surface.rgb), position.w * surface.a) : premultiply(float4(surface.rgb, position.w * surface.a));
     };
     return position.w > 0.0F ? shade() : float4(0.0F);

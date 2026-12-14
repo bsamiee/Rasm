@@ -3,16 +3,14 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closedCatchAll) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchAll) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Generated generated = Generated.For(compilation);
         bool HasSwitch(INamedTypeSymbol owner)
             => generated.Closed(owner) is not null && Members(owner, "Switch").Any(method => !method.IsStatic && generated.Emitted(method));
@@ -68,8 +66,8 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
         return [
             new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Switch], (operation, _) =>
                 Dispatch(operation) is ( { } subject, var arms) && Union(subject) is ( { } owner, var names)
-                && arms.Any(arm => !CatchAllArmAnalyzer.CatchesAll(arm.Test, arm.Guard) && new[] { arm.Test, arm.Guard }.OfType<IOperation>().Any(part => part.DescendantsAndSelf().Any(names)))
-                    ? arms.Where(static arm => CatchAllArmAnalyzer.CatchesAll(arm.Test, arm.Guard))
+                && arms.Any(arm => !CatchAllArmRule.CatchesAll(arm.Test, arm.Guard) && new[] { arm.Test, arm.Guard }.OfType<IOperation>().Any(part => part.DescendantsAndSelf().Any(names)))
+                    ? arms.Where(static arm => CatchAllArmRule.CatchesAll(arm.Test, arm.Guard))
                         .Select(arm => Diagnostic.Create(Descriptors.s_closedCatchAll, arm.Arm.Syntax.GetLocation(), "Catch-all arm", owner.Name, "Switch"))
                     : []),
             new Rule.Operations<IOperation>([OperationKind.Conditional, OperationKind.Coalesce], (operation, _) =>
@@ -105,9 +103,8 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ThrowingFactoryAnalyzer() : RuleAnalyzer(Descriptors.s_throwingFactory) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFactory) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => (Declared(compilation, "M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)").FirstOrDefault(),
             Declared(compilation, "M:Thinktecture.ISmartEnum`3.Get(`0)").FirstOrDefault(),
             Declared(compilation, "P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName").FirstOrDefault()) is ( { Name: var validator }, { Name: var lookup }, { Name: var factories })
@@ -156,9 +153,8 @@ public sealed class ThrowingFactoryAnalyzer() : RuleAnalyzer(Descriptors.s_throw
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSidedBound) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<ISymbol> finiteness = Declared(compilation,
             "M:System.Numerics.INumberBase`1.IsFinite(`0)", "M:System.Numerics.INumberBase`1.IsNormal(`0)", "M:System.Numerics.INumberBase`1.IsInfinity(`0)",
             "M:System.Numerics.INumberBase`1.IsPositiveInfinity(`0)", "M:System.Numerics.INumberBase`1.IsNegativeInfinity(`0)");
@@ -285,9 +281,8 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Generated generated = Generated.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         LanguageExtTypes languageExt = LanguageExtTypes.For(compilation);
@@ -387,9 +382,8 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SpanKeyLookupAnalyzer() : RuleAnalyzer(Descriptors.s_spanKeyLookup) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Generated generated = Generated.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? readOnlySpan = types.Resolved(typeof(ReadOnlySpan<>));

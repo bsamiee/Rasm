@@ -122,10 +122,9 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 
 [[stitchable]] half4 w3c_composite_blend(const float2 position, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const float4 primary = unpremultiply(float4(arg_primary));
-    const float4 source = float4(primary.rgb, metal::saturate(primary.a));
-    const float coverage = uniforms.mode == blending_mode_code_dissolve ? float(cell_draws(position, uniforms.seed).x < source.a) : source.a;
-    return blend_premultiplied(color, premultiply(half4(float4(source.rgb, coverage))), uniforms.mode);
+    const auto mode = Blending_mode_code(uniforms.mode);
+    const auto dissolved = [&] { return cell_draws(position, uniforms.seed).x < float(arg_primary.a) ? half4(unpremultiply(arg_primary).rgb, 1.0H) : half4(0.0H); };
+    return blend_premultiplied(color, mode == blending_mode_code_dissolve ? dissolved() : arg_primary, mode);
 }
 
 [[stitchable]] half4 false_color_thermal(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
@@ -153,13 +152,11 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 
 [[stitchable]] half4 threshold_edge_matte(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const float4 primary = unpremultiply(float4(arg_primary));
-    const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [threshold, softness] = uniforms.params0.xy;
     const bool contour = uniforms.mode != 0U;
     const float luma = float(rec709_luma(color.rgb));
     const float edge = 2.0F * metal::length(float2(metal::dfdx(luma), metal::dfdy(luma)));
     const half coverage = half(metal::smoothstep(threshold - softness, threshold + softness, contour ? edge : float(rec709_luma(unpremultiply(color).rgb))));
-    const half4 foreground = premultiply(half4(metal::saturate(primary)));
-    return contour ? foreground * coverage : metal::mix(premultiply(half4(metal::saturate(secondary))), foreground, coverage) * color.a;
+    const half4 foreground = clamp_premultiplied(arg_primary);
+    return contour ? foreground * coverage : metal::mix(clamp_premultiplied(arg_secondary), foreground, coverage) * color.a;
 }

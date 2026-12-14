@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class OptionalFailureFieldTests : CSharpAnalyzerVerifier<OptionalFailureFieldAnalyzer> {
+public sealed class OptionalFailureFieldTests : CSharpAnalyzerVerifier<OptionalFailureFieldRule> {
     [Fact]
     public Task ReportsStoredOutcomeFlagsAndAcceptsIndependentSettings() => VerifyAnalyzerAsync(
         """

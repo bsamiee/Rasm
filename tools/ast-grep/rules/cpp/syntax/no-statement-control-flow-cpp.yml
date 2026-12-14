@@ -1,23 +1,36 @@
 language: cpp
 severity: error
+utils:
+    availability-test:
+        kind: if_statement
+        has: { field: condition, regex: '@available\(|(?-u:\b)__builtin_available\(' }
+    worklist:
+        kind: while_statement, do_statement, for_statement
+        has:
+            stopBy: end
+            kind: identifier
+            pattern: $STEP
+            any:
+                - inside: { kind: call_expression, field: function }
+                - { nthChild: 1, inside: { kind: argument_list, inside: { kind: call_expression, has: { field: function, regex: '^std::invoke$' } } } }
+            inside:
+                stopBy: &function { kind: 'function_definition, lambda_expression' }
+                all: [*function]
+                has: { field: declarator, has: { stopBy: end, kind: parameter_declaration, has: { field: declarator, any: [{ pattern: $STEP }, { has: { stopBy: end, kind: identifier, pattern: $STEP } }] } } }
+    recovered-keyword:
+        any:
+            - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|switch|for|while|do)$' }
+            - { any: [{ pattern: if }, { pattern: switch }, { pattern: for }, { pattern: while }, { pattern: do }], inside: { kind: ERROR } }
 rule:
+    pattern: $$STATEMENT
     any:
-        - pattern: if ($C) { return $A; } else { return $B; }
-        - pattern: if ($C) { return $A; }
-          precedes: { kind: return_statement, has: { regex: '.+' } }
-        - pattern: if ($C) { $DEST = $A; } else { $DEST = $B; }
-        - kind: for_range_loop
-          not: { has: { stopBy: end, kind: 'return_statement, break_statement, co_return_statement' } }
-        - kind: for_statement, while_statement
-          has:
-              field: condition
-              any:
-                  - pattern: $INDEX < $RANGE.size()
-                  - pattern: $INDEX != $RANGE.end()
-                  - pattern: $INDEX < std::size($RANGE)
+        - kind: if_statement, switch_statement, for_statement, for_range_loop, while_statement, do_statement
+          not: { any: [{ matches: availability-test }, { matches: worklist }] }
+        - matches: recovered-keyword
         - kind: conditional_expression
-          has: { regex: '^(?:void\(\)|\(void\)0)$' }
-        - pattern: 'std::ranges::for_each($LEND($C ? &$VALUE : nullptr), $EFFECT)'
-        - pattern: 'std::ranges::for_each($LEND($C ? nullptr : &$VALUE), $EFFECT)'
-message: 'Select a value in one expression, continue a typed outcome or traverse with a ranges algorithm'
-note: 'Keep conditional side effects at their host boundary. A void ternary or a manufactured one-element range hides the same branch.'
+          has: { regex: '^(?:void(?:\(\)|\{\})|\(void\)[\t ]*0|static_cast<void>\(0\))$' }
+        - pattern: 'std::ranges::for_each($_LEND($_C ? $_A : $_B), $_EFFECT)'
+          has: { stopBy: { kind: lambda_expression }, kind: 'null' }
+transform:
+    HEAD: { replace: { source: $STATEMENT, replace: '(?s)[\t-\r ]*\{?[\t-\r ]*\n.*$', by: '' } }
+message: '`$HEAD` branches or loops as a statement, select a value with `?:`, `std::visit` over `Overloaded`, an enumerator-indexed `std::array`, or Metal `select`, continue an `std::optional` or `std::expected` with `and_then` and `transform`, and traverse with a `std::ranges` or `std::views` member or a Metal lane fold, an `@available` test and the loop of one generic algorithm over a step its callers pass staying as they are'

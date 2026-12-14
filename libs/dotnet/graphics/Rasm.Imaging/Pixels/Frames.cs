@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Helpers;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
@@ -58,14 +59,20 @@ public abstract partial class PixelLayout {
 
     public abstract int Bytes { get; }
 
-    internal abstract void Read(nint address, int stride, Span2D<Vector4> target);
+    internal abstract void Read(nint address, int stride, Memory2D<Vector4> target);
 
     private sealed class Layout<TPixel>(string key) : PixelLayout(key) where TPixel : unmanaged, IPixel<TPixel> {
+        private const int PixelsPerThread = 1 << 16;
+
         public override int Bytes => Unsafe.SizeOf<TPixel>();
 
-        internal override unsafe void Read(nint address, int stride, Span2D<Vector4> target) {
-            for (int y = 0; y < target.Height; y++)
-                PixelOperations<TPixel>.Instance.ToVector4(SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + ((nint)y * stride)), target.Width), target.GetRowSpan(y));
+        internal override void Read(nint address, int stride, Memory2D<Vector4> target)
+            => ParallelHelper.For(0, target.Height, new Expansion(address, stride, target), 1 + (PixelsPerThread / target.Width));
+
+        private readonly unsafe struct Expansion(nint address, int stride, Memory2D<Vector4> target) : IAction {
+            public void Invoke(int i)
+                => PixelOperations<TPixel>.Instance.ToVector4(
+                    SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + ((nint)i * stride)), target.Width), target.Span.GetRowSpan(i));
         }
     }
 }
@@ -73,8 +80,10 @@ public abstract partial class PixelLayout {
 public sealed class PixelFrame {
     private readonly Vector4[] _pixels;
 
-    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height))
+    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
+
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
 
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, _pixels) = (origin, size, extent, pixels);
 
@@ -88,6 +97,21 @@ public sealed class PixelFrame {
     public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels)
         => texels.ToArray() switch { var row => PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, row)) };
 
-    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout)
-        => new(origin, size, extent, block => layout.Read(address, stride, MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width)));
+    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout) {
+        PixelFrame frame = new(origin, size, extent);
+        layout.Read(address, stride, new(frame._pixels, size.Height, size.Width));
+        return frame;
+    }
+
+    internal static IO<PixelFrame> Filled(PixelExtent extent, Func<Memory2D<Vector4>, IO<Unit>> fill)
+        => from frame in IO.lift(() => new PixelFrame(default, extent, extent))
+           from filled in fill(new(frame._pixels, extent.Height, extent.Width))
+           select frame;
+
+    internal void Scanline<TResult, TKernel>(int y, Span<TResult> line, TKernel kernel) where TResult : unmanaged where TKernel : struct, IKernel<Vector4, TResult> {
+        Rectangle visible = Rectangle.Intersect(Window, new Rectangle(0, y, Extent.Width, 1));
+        line[..visible.Left].Clear();
+        line[visible.Right..].Clear();
+        (visible.IsEmpty ? [] : View.Span.GetRowSpan(y - Origin.Y).Slice(visible.Left - Origin.X, visible.Width)).Into(line[visible.Left..visible.Right], kernel);
+    }
 }

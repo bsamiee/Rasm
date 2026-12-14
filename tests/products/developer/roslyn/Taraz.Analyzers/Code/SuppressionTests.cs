@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SuppressionTests : CSharpAnalyzerVerifier<SuppressionAnalyzer> {
+public sealed class SuppressionTests : CSharpAnalyzerVerifier<SuppressionRule> {
     [Fact]
     public Task TracksActiveDisablesAndRestoresAcrossItsOwnSuppression() => VerifyAsync(
         new() {

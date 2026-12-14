@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<LocationBeforeTwoPointAnalyzer> {
+public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<LocationBeforeTwoPointRule> {
     [Fact]
     public Task FollowsViewportIdentityAndDetectsPathsLeavingTheLocationOverwritten()
         => VerifyAnalyzerAsync("""

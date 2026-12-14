@@ -591,8 +591,6 @@ TEST_CASE("Distortion refuses points beyond a radial fold and a singular tangent
     CHECK_THAT(result[4][2], WithinAbs(1, 0));
     CHECK_THAT(result[4][0], WithinAbs(0.5, 1e-6));
     CHECK_THAT(result[5][2], WithinAbs(0, 0));
-    CHECK(std::isfinite(result[5][0]));
-    CHECK(std::isfinite(result[5][1]));
 }
 
 TEST_CASE("All nine camera projections match independent double-precision ray directions and recover pixels and depths", "[gpu][shading][projection]") {

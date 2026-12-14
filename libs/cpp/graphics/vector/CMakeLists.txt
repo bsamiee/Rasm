@@ -9,7 +9,7 @@ target_sources(
     rasm-vector-shaders
     INTERFACE
         FILE_SET HEADERS BASE_DIRS ../.. FILES vector.h
-        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES fill.metal winding.metal
+        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES fill.metal tiling.metal
         FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES bezier.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap VectorLayout.apinotes
 )

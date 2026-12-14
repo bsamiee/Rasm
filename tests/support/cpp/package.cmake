@@ -2,10 +2,10 @@ include_guard(GLOBAL)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-function(rasm_test_package target)
+function(test_package target)
     cmake_parse_arguments(PARSE_ARGV 1 consumer "" "" "BUILD_OPTIONS")
     if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES)
-        message(FATAL_ERROR "Use rasm_test_package(target [BUILD_OPTIONS options...])")
+        message(FATAL_ERROR "Use test_package(target [BUILD_OPTIONS options...])")
     endif()
 
     get_target_property(headers ${target} HEADER_SET)
@@ -54,8 +54,8 @@ function(rasm_test_package target)
         NAME ${name}
         COMMAND
             "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/consumer" "${build}" --build-generator "${CMAKE_GENERATOR}" --build-options
-            "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}" "-DRASM_SANITIZERS=${RASM_SANITIZERS}" "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
-            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}" "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+            "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}" "-DTOOLCHAIN_SANITIZERS=${TOOLCHAIN_SANITIZERS}"
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}" "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
             "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" "-DCMAKE_PREFIX_PATH=${prefix}" "-Dexpected_headers=${expected_headers}" "-Dexpected_exports=${binary}/${target}.exports"
             ${consumer_BUILD_OPTIONS} --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure --no-tests=error
     )

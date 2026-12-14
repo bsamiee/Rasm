@@ -11,10 +11,10 @@ namespace Taraz.Analyzers.Tests.Verifiers;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<TAnalyzer, TCodeFix, DefaultVerifier>
-    where TAnalyzer : DiagnosticAnalyzer, new()
+public sealed class CSharpCodeFixTest<TRule, TCodeFix> : CSharpCodeFixTest<EmptyDiagnosticAnalyzer, TCodeFix, DefaultVerifier>
+    where TRule : AnalyzerReference, new()
     where TCodeFix : CodeFixProvider, new() {
-    private static readonly bool s_compilationEnd = new TAnalyzer().SupportedDiagnostics
+    private static readonly bool s_compilationEnd = new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics)
         .Any(static rule => rule.CustomTags.Contains(WellKnownDiagnosticTags.CompilationEnd, StringComparer.Ordinal));
 
     public CSharpCodeFixTest() {
@@ -51,25 +51,33 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     protected override ParseOptions CreateParseOptions()
         => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
 
+    protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. new TRule().GetAnalyzersForAllLanguages()];
+
     protected override IEnumerable<Type> GetSourceGenerators() => Thinktecture ? AdditionalMetadataReferences.Generators : [];
 }
 
-public abstract class CSharpCodeFixVerifier<TAnalyzer, TCodeFix> : CodeFixVerifier<TAnalyzer, TCodeFix, CSharpCodeFixTest<TAnalyzer, TCodeFix>, DefaultVerifier>
-    where TAnalyzer : DiagnosticAnalyzer, new()
+public abstract class CSharpCodeFixVerifier<TRule, TCodeFix>
+    where TRule : AnalyzerReference, new()
     where TCodeFix : CodeFixProvider, new() {
-    protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
+    protected static DiagnosticResult Diagnostic()
+        => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single());
+
+    protected static DiagnosticResult Diagnostic(string id)
+        => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
+
+    protected static Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
         => VerifyAsync(new() { TestCode = source }, expected);
 
-    protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
+    protected static Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
         => VerifyAsync(new() { TestCode = source, Thinktecture = true }, expected);
 
-    protected new Task VerifyCodeFixAsync(string source, string fixedSource)
+    protected static Task VerifyCodeFixAsync(string source, string fixedSource)
         => VerifyCodeFixAsync(source, [], fixedSource);
 
-    protected new Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource)
+    protected static Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource)
         => VerifyAsync(new() { TestCode = source, FixedCode = fixedSource }, expected);
 
-    protected static Task VerifyAsync(CSharpCodeFixTest<TAnalyzer, TCodeFix> test, params DiagnosticResult[] expected) {
+    protected static Task VerifyAsync(CSharpCodeFixTest<TRule, TCodeFix> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }

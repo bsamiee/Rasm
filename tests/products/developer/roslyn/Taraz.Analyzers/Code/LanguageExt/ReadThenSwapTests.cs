@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapAnalyzer> {
+public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapRule> {
     [Fact]
     public Task RequiresAReachingReadOfTheSameAtom() => VerifyAnalyzerAsync(
         """

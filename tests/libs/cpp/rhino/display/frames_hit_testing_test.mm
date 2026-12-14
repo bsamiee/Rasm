@@ -424,7 +424,12 @@ TEST_CASE("Failure saving a frame unwinds only resources already acquired", "[un
     const auto initial_depth = state.depth;
     state.saves_back = saves_back;
     state.saves_depth = saves_depth;
-    const auto result = push(pipeline, std::nullopt, std::nullopt, rasm::rhino::viewport::Depth_buffer::clear_and_restore, true, false);
+    const auto result = push(pipeline,
+        {
+            .depth = rasm::rhino::viewport::Depth_buffer::clear_and_restore,
+            .back_buffer = rasm::rhino::viewport::Back_buffer::save_and_restore,
+            .color_writing = rasm::rhino::viewport::Color_writing::disabled,
+        });
     CHECK_THAT(result, expected_refusal(rasm::rhino::Refusal::unsupported));
     CHECK(driver.balanced());
     CHECK(state.depth == initial_depth);

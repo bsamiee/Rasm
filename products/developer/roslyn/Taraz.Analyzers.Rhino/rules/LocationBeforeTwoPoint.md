@@ -9,7 +9,7 @@ Camera located before a two-point projection, locate it after.
 |  [01]   | Name     | `LocationBeforeTwoPoint`         |
 |  [02]   | Category | `Rhino.RhinoCommon`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `LocationBeforeTwoPointAnalyzer` |
+|  [04]   | Analyzer | `LocationBeforeTwoPointRule`     |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

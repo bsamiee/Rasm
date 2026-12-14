@@ -27,19 +27,17 @@ public static class FilePublication {
         }));
 
     public static IO<Unit> Publish(string staged, OutputPath path, bool overwrite)
-        => Faulted(path, RhinoReason.Unwritable, cancelToken.Bind(token => IO.lift(() => {
-            token.ThrowIfCancellationRequested();
-            if (overwrite || OperatingSystem.IsWindows())
-                File.Move(staged, path, overwrite);
-            else {
-                UnixMarshal.ThrowExceptionForLastErrorIf(Syscall.link(staged, path));
-                File.Delete(staged);
-            }
-
-            return unit;
-        })).MapFail(error => !overwrite && error.Exception.Case is UnixIOException { ErrorCode: Errno.EEXIST } or IOException { HResult: unchecked((int)0x80070050) or unchecked((int)0x800700B7) }
-            ? Fault.Of(RhinoReason.Taken, path, inner: error)
-            : error));
+        => Faulted(path, RhinoReason.Unwritable,
+            (from token in cancelToken
+             from live in IO.lift(token.ThrowIfCancellationRequested)
+             from placed in overwrite || OperatingSystem.IsWindows()
+                 ? IO.lift(() => File.Move(staged, path, overwrite))
+                 : IO.lift(() => UnixMarshal.ThrowExceptionForLastErrorIf(Syscall.link(staged, path))) >> IO.lift(() => File.Delete(staged))
+             select placed)
+            .MapFail(error => !overwrite && error.Exception.Exists(static held =>
+                    held is UnixIOException { ErrorCode: Errno.EEXIST } or IOException { HResult: unchecked((int)0x80070050) or unchecked((int)0x800700B7) })
+                ? Fault.Of(RhinoReason.Taken, path, inner: error)
+                : error));
 
     internal static IO<T> Faulted<T>(string path, RhinoReason reason, IO<T> access)
         => access.MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>() ? Fault.Of(reason, path, inner: error) : error);
@@ -47,10 +45,10 @@ public static class FilePublication {
     // --- [JSON]
 
     public static IO<Option<TValue>> Read<TRecord, TValue>(string path, JsonTypeInfo<TRecord> info, Func<TRecord, Fin<TValue>> decode) where TRecord : class
-        => IO.lift(() => {
-            using FileStream stream = File.OpenRead(path);
-            return Conversions.Required(JsonSerializer.Deserialize(stream, info)).Map(Some);
-        })
+        => use(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
+            .Bind(stream => IO.liftVAsync(environment => JsonSerializer.DeserializeAsync(stream, info, environment.Token)))
+            .Bracket()
+            .Bind(static record => IO.lift(Conversions.Required(record).Map(Some)))
             .Catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Option<TRecord>.None))
             .Bind(found => found.Traverse(record => IO.lift(() => decode(record))).As())
             .Catch(static error => error.IsExpected || error.HasException<JsonException>(),

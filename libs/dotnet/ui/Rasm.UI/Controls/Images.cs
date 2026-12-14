@@ -27,9 +27,9 @@ public sealed partial class ImageRegion {
         return aspect.Match(
                 Some: wide => (float.IsFinite(wide) && wide > 0f, anchor) switch {
                     (false, _) => Option<SKRect>.None,
-                    (true, { X: not 0.5f, Y: 0f }) => Some(moved with { Top = moved.Bottom - (moved.Width / wide) }),
-                    (true, { X: not 0.5f }) => Some(moved with { Bottom = moved.Top + (moved.Width / wide) }),
-                    (true, { Y: not 0.5f }) => Some(moved with { Right = moved.Left + (moved.Height * wide) }),
+                    (true, { X: not 0.5f, Y: 0f }) => Some(moved with { Top = moved.Bottom - (MathF.Abs(moved.Width) / wide) }),
+                    (true, { X: not 0.5f }) => Some(moved with { Bottom = moved.Top + (MathF.Abs(moved.Width) / wide) }),
+                    (true, { Y: not 0.5f }) => Some(moved with { Right = moved.Left + (MathF.Abs(moved.Height) * wide) }),
                     _ => Some(moved),
                 },
                 None: () => Some(moved))
@@ -69,14 +69,14 @@ public abstract partial record ImageTool {
     }
 
     public sealed record Compare(Content<ImageSource> Before, Fraction At, Func<Edit<Fraction>, IO<Unit>> Edited) : ImageTool {
-        internal override View Drawn(PlotPlane view, Vector2 extent)
-            => ((float)At * extent.X) switch {
-                var split => new Handles<Fraction>(At, Points.Fixed([Lens<Fraction, Vector2>.New(
-                        at => new Vector2((float)at * extent.X, extent.Y / 2f),
-                        to => held => Fraction.Validated(to.X / extent.X).ToOption().IfNone(held))]), Edited)
-                    .Drawn(view, Before.Current.Bind(source => ImagePlot.Clipped(new SKRect(0f, 0f, split, extent.Y), extent, new View.Image(source) { Rendering = ImageRendering.Pixelated })).ToSeq()
-                        .Add(new View.Mark(new Figure.Path([new Vector2(split, 0f), new Vector2(split, extent.Y)])) { Role = StyleRole.Needle })),
-            };
+        internal override View Drawn(PlotPlane view, Vector2 extent) {
+            float split = (float)At * extent.X;
+            return new Handles<Fraction>(At, Points.Fixed([Lens<Fraction, Vector2>.New(
+                    at => new Vector2((float)at * extent.X, extent.Y / 2f),
+                    to => held => Fraction.Validated(to.X / extent.X).ToOption().IfNone(held))]), Edited)
+                .Drawn(view, Before.Current.Bind(source => ImagePlot.Clipped(new SKRect(0f, 0f, split, extent.Y), extent, new View.Image(source) { Rendering = ImageRendering.Pixelated })).ToSeq()
+                    .Add(new View.Mark(new Figure.Path([new Vector2(split, 0f), new Vector2(split, extent.Y)])) { Role = StyleRole.Needle }));
+        }
     }
 }
 
@@ -162,20 +162,20 @@ public sealed record TileCache<TItem> where TItem : notnull {
         HashSet<Key> keys = toHashSet(shown.Map(static entry => entry.Key));
         Seq<Tile<TItem>> wanted = shown.Filter(entry => !Tiles.Find(entry.Key).Exists(tile => tile.Pixels == pixels && tile.Revision == Revision && tile.Item.Equals(entry.Item)))
             .Map(entry => new Tile<TItem>(entry.Key, entry.Item, pixels) { Content = Shown(entry.Key).Requested(None), Revision = Revision }).Strict();
-        TileCache<TItem> next = this with { Tiles = wanted.Fold(Tiles.Filter((key, _) => keys.Contains(key)), static (held, tile) => held.AddOrUpdate(tile.Key, tile)) };
-        return (next, wanted, Released(next));
+        Seq<Tile<TItem>> hidden = toSeq(Tiles.Values).Filter(tile => !keys.Contains(tile.Key)).Strict();
+        TileCache<TItem> next = this with { Tiles = wanted.Fold(Tiles.RemoveRange(hidden.Map(static tile => tile.Key)), static (held, tile) => held.AddOrUpdate(tile.Key, tile)) };
+        return (next, wanted, next.Released(hidden));
     }
 
-    public (TileCache<TItem> Cache, Seq<SKImage> Released) Arrived(Tile<TItem> asked, Fin<SKImage> arrival)
-        => Tiles.Find(asked.Key) == Some(asked)
-            ? (this with { Tiles = Tiles.AddOrUpdate(asked.Key, asked with { Content = Content<SKImage>.Arrived(arrival) }) }) switch { var next => (next, Released(next)) }
-            : (this, arrival.ToOption().ToSeq());
+    public (TileCache<TItem> Cache, Seq<SKImage> Released) Arrived(Tile<TItem> asked, Fin<SKImage> arrival) {
+        TileCache<TItem> next = this with { Tiles = Tiles.AddOrUpdate(asked.Key, asked with { Content = Content<SKImage>.Arrived(arrival) }) };
+        return Tiles.Find(asked.Key) == Some(asked) ? (next, next.Released([asked])) : (this, arrival.ToOption().ToSeq());
+    }
 
-    private Seq<SKImage> Images => toSeq(Tiles.Values).Bind(static tile => tile.Content.Current.ToSeq());
-
-    private Seq<SKImage> Released(TileCache<TItem> next) {
-        HashSet<SKImage> kept = toHashSet(next.Images);
-        return Images.Filter(image => !kept.Contains(image));
+    private Seq<SKImage> Released(Seq<Tile<TItem>> displaced) {
+        Seq<SKImage> freed = displaced.Choose(static tile => tile.Content.Current).Strict();
+        HashSet<SKImage> kept = freed.IsEmpty ? [] : toHashSet(Tiles.Values.Select(static tile => tile.Content.Current).Somes());
+        return freed.Filter(image => !kept.Contains(image)).Strict();
     }
 }
 
@@ -188,24 +188,27 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
     public Option<Func<Seq<string>, Option<Key>, Placement, IO<Unit>>> Dropped { get; init; }
 
     public View.Scroll Drawn(CultureInfo culture) {
-        Seq<(Key Key, TItem Item, int Number)> entries = Items.Map((item, index) => (Key: Keyed(item), Item: item, Number: index + 1)).Strict();
-        HashMap<Key, (Key Key, TItem Item, int Number)> keyed = toHashMap(entries.Map(static entry => (entry.Key, entry)));
-        return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key)).Drawn(
-            keyed,
-            entry => Label(entry.Item) switch {
-                var label => new View.Overlay(new ImageTile(Tiles.Shown(entry.Key)).Drawn,
-                    (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
-                    + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
-                    Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + entry.Number, KeyModifiers.Unmodified)) : None },
-                },
-            }, PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {
+        Seq<(Key Key, (TItem Item, int Number) Entry)> entries = Items.Map((item, index) => (Key: Keyed(item), Entry: (Item: item, Number: index + 1))).Strict();
+        Lazy<HashMap<Key, (TItem Item, int Number)>> keyed = new(() => toHashMap(entries));
+        Tracks tracks = new([new Sizing.Fixed(TileSide)]) { AutoFill = true };
+        return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key).Strict()).Drawn(entries.Map(static entry => (entry.Key, entry)), Faced, PhysicalAxis.Vertical, tracks, Realized) with {
             Extent = TileSide / (float)Aspect,
-            Lift = File.Map(file => Lift.Of(keys => new Transfer.Files(keys.Choose(key => keyed.Find(key)).Choose(entry => file(entry.Item))))),
+            Lift = File.Map(file => Lift.Of(keys => new Transfer.Files(keys.Choose(key => keyed.Value.Find(key)).Choose(entry => file(entry.Item))))),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Files>((files, target, placement) => dropped(files.Paths, target, placement))),
         }).Grown) {
             Width = Sizing.Grow.Unit,
             Height = Sizing.Grow.Unit,
         };
+
+        View Faced((Key Key, (TItem Item, int Number) Entry) held) {
+            (Key key, (TItem item, int number)) = held;
+            string label = Label(item);
+            return new View.Overlay(new ImageTile(Tiles.Shown(key)).Drawn,
+                (Numbered ? Seq<View>(new View.Text([number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
+                + Overlay(item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
+                Accessible = new Accessible { Label = label, Shortcut = Numbered && number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + number, KeyModifiers.Unmodified)) : None },
+            };
+        }
     }
 
     public (TileCache<TItem> Cache, Seq<Tile<TItem>> Wanted, Seq<SKImage> Released) Requested(float scale)

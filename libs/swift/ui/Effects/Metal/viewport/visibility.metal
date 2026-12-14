@@ -22,7 +22,7 @@ static inline auto sectors(const float2 endpoints) -> uint {
     return max(angles.x, angles.y) > 0.0F && min(angles.x, angles.y) < 1.0F ? (~0U << uint(lower)) & (~0U >> uint(31 - upper)) : 0U;
 }
 
-[[gnu::noinline]] static auto occluded_slice(const texture2d<float, access::read> positions,
+static inline auto occluded_slice(const texture2d<float, access::read> positions,
     const Camera view,
     const float2 pixel,
     const float3 center,
@@ -53,7 +53,7 @@ static inline auto sectors(const float2 endpoints) -> uint {
                 const float z = dot(delta, facing);
                 const auto visibility = [&]() __attribute__((always_inline)) {
                     const float thickness = style.y * (1.0F + fast::sqrt(distance_squared) / style.x);
-                    return dot(delta, normal) > thickness * 0.05F ? sectors(precise::atan2(float2(x), float2(z, z - thickness))) : 0U;
+                    return dot(delta, normal) > thickness * 0.05F ? sectors(fast::atan2(float2(x), float2(z, z - thickness))) : 0U;
                 };
                 return hit.w > 0.0F && distance_squared < radius_squared ? visibility() : 0U;
             };
@@ -80,10 +80,12 @@ static inline auto depth_crease(const texture2d<float, access::read> positions, 
 static inline auto trace_reflection(const texture2d<float, access::read> pyramid, const Camera view, const Ray ray, const float4 trace) -> float4 {
     const uint2 size = texture_extent(pyramid);
     const uint max_mip = min(pyramid.get_num_mip_levels() - 1U, 5U);
+    const float4 clip_start = view.projection * float4(ray.origin, 1.0F);
+    const float4 clip_travel = view.projection * float4(ray.direction, 0.0F);
+    const float2 depths(view_depth(view, ray.origin), dot(ray.direction, view.forward));
     const float min_step = trace.x / trace.z;
     const auto march = [&](const auto& self, const float2 range, const uint mip, const uint remaining) -> float4 {
-        const float3 world = ray.origin + ray.direction * range.y;
-        const float4 projected = project(view, size, world);
+        const float4 projected = on_screen(clip_start + clip_travel * range.y, size);
         const bool active = remaining > 0U && range.y < trace.x && projected.w > 0.0F && projected.z >= 0.0F && projected.z <= 1.0F && inside(projected.xy, size);
         const auto nearest_depth = [&]() {
             const uint2 cell = uint2(projected.xy) >> mip;
@@ -91,7 +93,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
             return pyramid.read(min(cell, level_extent - 1U), mip).r;
         };
         const float nearest = active ? nearest_depth() : INFINITY;
-        const float separation = view_depth(view, world) - nearest;
+        const float separation = depths.x + depths.y * range.y - nearest;
         const bool behind = isfinite(nearest) && separation >= 0.0F;
         const bool hit = behind && mip == 0U && separation < trace.y;
         const float step_size = min_step * float(1U << mip);
@@ -152,9 +154,11 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
         return float2(clamped(occlusion, point).r, 1.0F) * weight;
     };
     const auto sum = [&](const auto... index) { return (... + tap(index)); };
-    const float2 result = sum(0, 1, 2, 3, 4, 5, 6, 7, 8);
-    const float filtered = center.w > 0.0F ? result.x / max(result.y, FLT_MIN) : 0.0F;
-    output.write(float4(filtered), p);
+    const auto filtered = [&]() {
+        const float2 result = sum(0, 1, 2, 3, 4, 5, 6, 7, 8);
+        return result.x / max(result.y, FLT_MIN);
+    };
+    output.write(float4(center.w > 0.0F ? filtered() : 0.0F), p);
 }
 
 [[kernel]] void viewport_cavity_shade(const texture2d<float, access::write> output [[texture(0)]],
@@ -223,15 +227,18 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
     const uint2 size = texture_extent(positions);
     const auto visibility = [&]() {
         const uint steps = uint(style.w);
+        const float3 start = center.xyz + normal * settings[10].w;
+        const float4 clip_start = view.projection * float4(start, 1.0F);
+        const float4 clip_travel = view.projection * float4(light * style.x, 0.0F);
+        const float2 depths(view_depth(view, start), dot(light, view.forward) * style.x);
         const float dither = random_pixel(p, as_type<uint>(settings[12].x)).x;
         const auto march = [&](const auto& self, const uint index, const float held) -> float {
             const auto tap = [&]() {
                 const float fraction = (float(index) + dither) / float(steps);
-                const float3 world = center.xyz + normal * settings[10].w + light * (fraction * style.x);
-                const float4 projected = project(view, size, world);
+                const float4 projected = on_screen(clip_start + clip_travel * fraction, size);
                 const auto visible = [&]() {
                     const float4 neighbor = positions.read(uint2(projected.xy));
-                    const float delta = view_depth(view, world) - positive_depth(view, neighbor);
+                    const float delta = depths.x + depths.y * fraction - positive_depth(view, neighbor);
                     const float within = smoothstep(0.0F, 0.15F * style.y, delta) * (1.0F - smoothstep(0.6F * style.y, style.y, delta));
                     return max(held, within * (1.0F - smoothstep(style.z, 1.0F, fraction)));
                 };
@@ -255,12 +262,13 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
     const float part_depth = positive_depth(view, part);
     const float relative = (part_depth - depth) / max(depth, 1e-5F);
     const float4 style = settings[10];
-    const float2 point = sample_position(p) / style.y;
-    const float2 cell = point - round(point);
-    const float dotted = saturate(0.5F + (style.z - fast::length(cell)) * style.y);
-    const auto edge = [&](const int2 axis) { return clamped(selected, int2(p) + axis * int(style.w)).w; };
-    const float silhouette = 1.0F - min(min(edge(int2(1, 0)), edge(int2(-1, 0))), min(edge(int2(0, 1)), edge(int2(0, -1))));
-    const float coverage = isfinite(depth) && isfinite(part_depth) && relative > style.x ? part.w * max(dotted, silhouette) : 0.0F;
+    const auto marked = [&]() {
+        const float2 point = sample_position(p) / style.y;
+        const float dotted = saturate(0.5F + (style.z - fast::length(point - round(point))) * style.y);
+        const auto edge = [&](const int2 axis) { return clamped(selected, int2(p) + axis * int(style.w)).w; };
+        return part.w * max(dotted, 1.0F - min(min(edge(int2(1, 0)), edge(int2(-1, 0))), min(edge(int2(0, 1)), edge(int2(0, -1)))));
+    };
+    const float coverage = isfinite(depth) && isfinite(part_depth) && relative > style.x ? marked() : 0.0F;
     output.write(with_coverage(settings[11], coverage), p);
 }
 
@@ -325,8 +333,9 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
     const uint2 first = p * source_size / target_size;
     const uint2 last = (p + 1U) * source_size / target_size - 1U;
     const auto tap = [&](const int x, const int y) { return previous.read(min(first + uint2(uint(x), uint(y)), last)).r; };
-    const float nearest = min(min3(tap(0, 0), tap(1, 0), tap(2, 0)), min(min3(tap(0, 1), tap(1, 1), tap(2, 1)), min3(tap(0, 2), tap(1, 2), tap(2, 2))));
-    output.write(float4(nearest), p);
+    const float quad = min(min(tap(0, 0), tap(1, 0)), min(tap(0, 1), tap(1, 1)));
+    const auto rim = [&]() { return min(min3(tap(2, 0), tap(2, 1), tap(2, 2)), min(tap(0, 2), tap(1, 2))); };
+    output.write(float4(all(source_size == 2U * target_size) ? quad : min(quad, rim())), p);
 }
 
 [[kernel]] void viewport_ground_reflection(const texture2d<float, access::write> output [[texture(0)]],

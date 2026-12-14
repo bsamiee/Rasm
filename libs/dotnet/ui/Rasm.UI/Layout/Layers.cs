@@ -15,7 +15,7 @@ internal sealed record PlacedLayer(LayoutNode Layout, View.Layer Layer) {
 
     internal bool Holds(Seq<Key> path) => path.StartsWith(Layout.Path);
 
-    internal static Option<PlacedLayer> Of(LayoutNode layout) => layout.View is View.Layer layer ? Some(new PlacedLayer(layout, layer)) : None;
+    internal static Option<PlacedLayer> Of(LayoutNode layout) => layout.View.SwitchPartially(layout, @default: static (_, _) => Option<PlacedLayer>.None, layer: static (held, layer) => Some(new PlacedLayer(held, layer)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,7 +39,9 @@ internal static class LayerStack {
 
     // --- [STACKS]
 
-    internal static Seq<LayoutNode> Declared(LayoutNode root) => root.Preorder.Bind(static layout => layout.Layers);
+    internal static Seq<LayoutNode> Declared(LayoutNode root) => root.Layered
+        ? toSeq(SuperEnumerable.TraverseDepthFirst(root, static held => held.Children.Filter(static child => child.Layered))).Bind(static layout => layout.Layers).Strict()
+        : [];
 
     internal static (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) Stacked(
         LayoutPass pass, Seq<LayoutNode> declared, HashMap<Seq<Key>, Option<SKPoint>> opened, SKRect window, (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) stack)
@@ -51,15 +53,15 @@ internal static class LayerStack {
                  Some: path => from target in held.Index.Find(path) from place in held.Places.Find(path) select place.Transform.MapRect(Place.Absolute(target.Frame, place.Origin)),
                  None: () => Some(window))
              let laid = Laid(pass, layer, placed.Layer, anchor, window)
-             select Stacked(pass, Declared(laid), opened, window, (held.Laid.Add(laid), held.Index.AddOrUpdateRange(laid.Indexed.AsIterable()),
+             select Stacked(pass, Declared(laid), opened, window, (held.Laid.Add(laid), held.Index.AddOrUpdateRange(laid.Preorder.Map(static node => (node.Path, node))),
                  Place.Placing(laid, Place.Root(laid, window), pass.Offsets, held.Places)))).IfNone(held));
 
     private static LayoutNode Laid(LayoutPass pass, LayoutNode layer, View.Layer node, SKRect anchor, SKRect window) {
         SKSize size = Layouts.Preferred(pass, layer, window.Size);
         SKRect content = SKRect.Create(new SKPoint(Start(PhysicalAxis.Horizontal, anchor, size, window, node), Start(PhysicalAxis.Vertical, anchor, size, window, node)), size);
         SKRect frame = node.Modal ? window : content;
-        Seq<LayoutNode> children = layer.Members.Map(member => Layouts.Framed(pass, member, IsScrim(member) ? SKRect.Create(frame.Size) : SKRect.Create(content.Location - frame.Location, content.Size)));
-        return Layouts.WithCorners(layer with { Frame = frame, Members = children, Children = children }, None);
+        Seq<LayoutNode> children = layer.Members.Map(member => Layouts.Framed(pass, member, IsScrim(member) ? SKRect.Create(frame.Size) : SKRect.Create(content.Location - frame.Location, content.Size))).Strict();
+        return (layer with { Frame = frame, Members = children, Children = children }).Within(None);
     }
 
     // --- [QUERIES]

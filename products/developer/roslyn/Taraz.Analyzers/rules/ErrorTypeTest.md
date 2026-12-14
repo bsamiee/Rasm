@@ -9,7 +9,7 @@ Type test on `Error`, call `IsType` or `Filter`.
 |  [01]   | Name     | `ErrorTypeTest`                  |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ErrorTypeTestAnalyzer`          |
+|  [04]   | Analyzer | `ErrorTypeTestRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

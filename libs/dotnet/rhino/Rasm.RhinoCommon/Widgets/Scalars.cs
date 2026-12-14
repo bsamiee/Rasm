@@ -18,7 +18,7 @@ public sealed record Property<T>(Measure<T> Of, uint First, string Caption) : Pr
     public Scalar Is(T item) {
         double[] values = new double[Of.Components.Count];
         Of.Write(item, values);
-        return values.Select((value, component) => this[component].Is(value)).Aggregate(static (all, next) => all * next);
+        return Of.Components.Map((_, component) => this[component].Is(values[component])).Fold((Scalar)1d, static (all, next) => all * next);
     }
 }
 
@@ -63,7 +63,15 @@ public abstract partial record Scalar {
 
     // --- [CONVERSIONS]
 
-    public static implicit operator Scalar(double value) => new Constant(value);
+    private static readonly Scalar s_zero = new Constant(0d);
+    private static readonly Scalar s_one = new Constant(1d);
+
+    public static implicit operator Scalar(double value)
+        => value switch {
+            0d => s_zero,
+            1d => s_one,
+            _ => new Constant(value),
+        };
 
     public static implicit operator Scalar(Property<double> value) => value[0];
 
@@ -73,17 +81,32 @@ public abstract partial record Scalar {
 
     // --- [OPERATORS]
 
-    public static Scalar operator +(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.add, left, right);
+    private static Scalar Folded(rasm_rhino_operation_kind operation, Scalar left, Scalar right)
+        => (operation, left, right) switch {
+            (rasm_rhino_operation_kind.add, Constant(var first), Constant(var second)) => first + second,
+            (rasm_rhino_operation_kind.subtract, Constant(var first), Constant(var second)) => first - second,
+            (rasm_rhino_operation_kind.multiply, Constant(var first), Constant(var second)) => first * second,
+            (rasm_rhino_operation_kind.divide, Constant(var first), Constant(var second)) => first / second,
+            (rasm_rhino_operation_kind.minimum, Constant(var first), Constant(var second)) => double.MinNumber(first, second),
+            (rasm_rhino_operation_kind.maximum, Constant(var first), Constant(var second)) => double.MaxNumber(first, second),
+            (rasm_rhino_operation_kind.add, Constant(0d), _) or (rasm_rhino_operation_kind.multiply, Constant(1d), _) => right,
+            (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, Constant(0d)) => left,
+            (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, Constant(1d)) => left,
+            (rasm_rhino_operation_kind.multiply, Constant(0d), _) or (rasm_rhino_operation_kind.multiply, _, Constant(0d)) => s_zero,
+            _ => new Applied(operation, left, right),
+        };
 
-    public static Scalar operator -(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.subtract, left, right);
+    public static Scalar operator +(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.add, left, right);
 
-    public static Scalar operator -(Scalar value) => new Applied(rasm_rhino_operation_kind.subtract, 0d, value);
+    public static Scalar operator -(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.subtract, left, right);
 
-    public static Scalar operator *(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.multiply, left, right);
+    public static Scalar operator -(Scalar value) => 0d - value;
 
-    public static Scalar operator /(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.divide, left, right);
+    public static Scalar operator *(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.multiply, left, right);
 
-    public static Scalar operator <(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.less, left, right);
+    public static Scalar operator /(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.divide, left, right);
+
+    public static Scalar operator <(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.less, left, right);
 
     public static Scalar operator >(Scalar left, Scalar right) => right < left;
 
@@ -91,45 +114,51 @@ public abstract partial record Scalar {
 
     public static Scalar operator >=(Scalar left, Scalar right) => right <= left;
 
-    public Scalar Power(Scalar exponent) => new Applied(rasm_rhino_operation_kind.power, this, exponent);
+    public Scalar Power(Scalar exponent) => Folded(rasm_rhino_operation_kind.power, this, exponent);
 
-    public Scalar Logarithm(Scalar @base) => new Applied(rasm_rhino_operation_kind.logarithm, this, @base);
+    public Scalar Logarithm(Scalar @base) => Folded(rasm_rhino_operation_kind.logarithm, this, @base);
 
-    public Scalar Min(Scalar other) => new Applied(rasm_rhino_operation_kind.minimum, this, other);
+    public Scalar Min(Scalar other) => Folded(rasm_rhino_operation_kind.minimum, this, other);
 
-    public Scalar Max(Scalar other) => new Applied(rasm_rhino_operation_kind.maximum, this, other);
+    public Scalar Max(Scalar other) => Folded(rasm_rhino_operation_kind.maximum, this, other);
 
-    public Scalar Is(Scalar other) => new Applied(rasm_rhino_operation_kind.equal, this, other);
+    public Scalar Is(Scalar other) => Folded(rasm_rhino_operation_kind.equal, this, other);
 
     public Scalar Choose(Scalar then, Scalar otherwise) => (this * then) + ((1d - this) * otherwise);
 
-    public Scalar Cosine(Scalar angle) => new Applied(rasm_rhino_operation_kind.cosine, this, angle);
+    public Scalar Cosine(Scalar angle) => Folded(rasm_rhino_operation_kind.cosine, this, angle);
 
-    public Scalar Sine(Scalar angle) => new Applied(rasm_rhino_operation_kind.sine, this, angle);
+    public Scalar Sine(Scalar angle) => Folded(rasm_rhino_operation_kind.sine, this, angle);
 
-    public Scalar Arctangent(Scalar x) => new Applied(rasm_rhino_operation_kind.arctangent, this, x);
+    public Scalar Arctangent(Scalar x) => Folded(rasm_rhino_operation_kind.arctangent, this, x);
 }
 
 public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
+    public static Place Origin { get; } = Point3d.Origin;
+
     public static implicit operator Place(Point3d at) => new(at.X, at.Y, at.Z);
 
     public static implicit operator Place(Property<Point3d> at) => new(at[0], at[1], at[2]);
 
     public static Place operator +(Place place, Vector3d by) => new(place.X + by.X, place.Y + by.Y, place.Z + by.Z);
 
-    public static Place On(Plane plane, Scalar x, Scalar y) => ((Place)plane.Origin).Offset(plane, x, y);
+    public static Place On(Plane plane, Scalar x, Scalar y) => On(plane, x, y, 0d);
 
-    public static Place On(Plane plane, Scalar x, Scalar y, Scalar z)
-        => On(plane, x, y) switch {
-            var at => new(at.X + (plane.ZAxis.X * z), at.Y + (plane.ZAxis.Y * z), at.Z + (plane.ZAxis.Z * z)),
-        };
+    public static Place On(Plane plane, Scalar x, Scalar y, Scalar z) => ((Place)plane.Origin).Offset(plane, x, y, z);
 
-    public static Place Polar(Plane plane, Scalar radius, Scalar angle) => On(plane, radius.Cosine(angle), radius.Sine(angle));
+    public static Place Polar(Plane plane, Scalar radius, Scalar angle) => ((Place)plane.Origin).Around(plane, radius, angle);
 
     public static Place Of(Part part) => new(new Scalar.Placed(part, 0), new Scalar.Placed(part, 1), new Scalar.Placed(part, 2));
 
-    public Place Offset(Plane axes, Scalar x, Scalar y)
-        => new(X + (axes.XAxis.X * x) + (axes.YAxis.X * y), Y + (axes.XAxis.Y * x) + (axes.YAxis.Y * y), Z + (axes.XAxis.Z * x) + (axes.YAxis.Z * y));
+    public Place Offset(Plane axes, Scalar x, Scalar y) => Offset(axes, x, y, 0d);
+
+    public Place Offset(Plane axes, Scalar x, Scalar y, Scalar z)
+        => new(
+            X + (axes.XAxis.X * x) + (axes.YAxis.X * y) + (axes.ZAxis.X * z),
+            Y + (axes.XAxis.Y * x) + (axes.YAxis.Y * y) + (axes.ZAxis.Y * z),
+            Z + (axes.XAxis.Z * x) + (axes.YAxis.Z * y) + (axes.ZAxis.Z * z));
+
+    public Place Around(Plane axes, Scalar radius, Scalar angle) => Offset(axes, radius.Cosine(angle), radius.Sine(angle));
 
     public Place Toward(Place to, Scalar at) => new(X + ((to.X - X) * at), Y + ((to.Y - Y) * at), Z + ((to.Z - Z) * at));
 

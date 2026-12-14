@@ -39,7 +39,7 @@ public sealed partial class LineGroup {
 
     internal LineWidth Wide { get; }
     public (Angle Angle, UnitsNet.Length Spacing) Hatching => (Angle.FromDegrees(45), Width(LineRole.Hatching.Weight).Width * 10);
-    public LineWidth Width(LineWeight weight) => LineWidth.Items[LineWidth.Items.Count(width => width.Width < Wide.Width) + weight.Steps];
+    public LineWidth Width(LineWeight weight) => LineWidth.Items[LineWidth.Items.TakeWhile(width => width != Wide).Count() + weight.Steps];
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]

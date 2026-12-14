@@ -51,12 +51,9 @@ using namespace finishing;
 [[stitchable]] half4 finishing_line_engraving_relief(
     const float2 position, const half4 color, const float4 bounds, const float4 settings, const half4 ink, const half4 paper, const float is_normal, const texture2d<half> relief) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
-    const float2 uv = swiftui_normalized_uv(position, bounds);
-    const auto height = [&](const float2 p) { return float(relief.sample(linear, p).r); };
+    const auto relieved = [&](const float2 at) { return float2(relief.sample(linear, swiftui_normalized_uv(at, bounds)).rg); };
     const float footprint = swiftui_pixel_width(position);
-    const float2 dx(footprint / max(bounds.z, 1.0F), 0.0F);
-    const float2 dy(0.0F, footprint / max(bounds.w, 1.0F));
-    const float2 shape = is_normal > 0.0F ? float2(relief.sample(linear, uv).rg) * 2.0F - 1.0F : float2(height(uv + dx) - height(uv - dx), height(uv + dy) - height(uv - dy)) * 0.5F;
+    const float2 shape = is_normal > 0.0F ? relieved(position) * 2.0F - 1.0F : 0.5F * central_difference([&](const float2 at) { return relieved(at).r; }, position, footprint);
     const Engraving style = engraving(settings, float4(ink), float4(paper));
     return half4(engraved(float4(color), position - bounds.xy, shape, footprint, style));
 }

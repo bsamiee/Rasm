@@ -172,7 +172,7 @@ const plugin = Plugin({
                                         entry: program.entry,
                                         stacks: `the ${program.projectName} Pulumi stacks`,
                                         flags: [],
-                                        inputs: [input(program.root), ...program.config.inputs],
+                                        inputs: NxWorkspace.joinInputs([NxWorkspace.fileset(program.file), NxWorkspace.fileset(program.project), ...program.closure.loaded.map((at) => NxWorkspace.fileset(at)), ...program.config.inputs]),
                                         before: [codegen, ...(program.closure.needsSelfBuild ? [build] : []), ...(program.closure.needsDepBuild ? [`^${build}`] : [])],
                                         after: (verb) => [`^${targetName(verb)}`],
                                         ordered: [],
@@ -200,17 +200,24 @@ const plugin = Plugin({
                                         entry: program.entry,
                                         stacks: `the ${readProjectName(root)} hosting stack of ${program.projectName}`,
                                         flags: [`--config=${hosts}`],
-                                        inputs: NxWorkspace.joinInputs([input(root), ...config.inputs, { input: programInput, projects }, { input: programInput, projects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]),
+                                        inputs: NxWorkspace.joinInputs([
+                                            NxWorkspace.fileset(file),
+                                            NxWorkspace.fileset(configFile),
+                                            ...closure.loaded.map((at) => NxWorkspace.fileset(at)),
+                                            ...config.inputs,
+                                            NxWorkspace.fileset(program.file),
+                                            NxWorkspace.fileset(program.project),
+                                            ...program.closure.loaded.map((at) => NxWorkspace.fileset(at)),
+                                            { input: programInput, projects, dependencies: true },
+                                            ...program.config.inputs.filter((item) => item !== `^${programInput}`),
+                                        ]),
                                         before: [{ projects, target: codegen }],
                                         after: (verb) => [build, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects, target: targetName(verb) }] : [])],
                                         ordered: [{ dependentTasksOutputFiles: '**/*' }],
                                     }),
                                 },
                             },
-                            sources: [
-                                ...Array.dedupe([file, configFile, ...closure.loaded, ...config.tsconfigs, program.file, program.project, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs]).map(escapeGlob),
-                                posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}'),
-                            ],
+                            sources: Array.dedupe([file, configFile, ...closure.loaded, ...config.tsconfigs, program.file, program.project, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs]).map(escapeGlob),
                             installed: Array.dedupe([...installed, ...program.installed]),
                         },
                     ];
@@ -220,7 +227,7 @@ const plugin = Plugin({
         const configNames = Array.dedupe(hosting.map(Struct.get('hosts')));
         return (file: string) => {
             const root = posix.dirname(file);
-            return definitions[file] ?? (isProject(root) ? { sources: Array.dedupe([file, posix.join(root, 'project.json'), ...configNames.map((name) => posix.join(root, name)), ...programFiles].map(escapeGlob)), listings: ['**/package.json', `**/${PulumiProject.file}`] } : context.unregistered(root));
+            return definitions[file] ?? (isProject(root) ? { sources: Array.dedupe([file, posix.join(root, 'project.json'), ...configNames.map((name) => posix.join(root, name)), ...programFiles].map(escapeGlob)), listings: [`**/${PulumiProject.file}`] } : context.unregistered(root));
         };
     }),
 });

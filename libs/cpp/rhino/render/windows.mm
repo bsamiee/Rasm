@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
-#include <type_traits>
 #include <utility>
 
 #include "rhino/core/boundary.hpp"
@@ -87,16 +88,21 @@ auto layout(const rasm_rhino_pixel_buffer& buffer, ON_2iSize extent, unsigned in
         });
 }
 
-template <typename Byte>
-auto transfer_pixels(auto& channel, const rasm_rhino_pixel_buffer& buffer, std::span<Byte> pixels) -> std::expected<void, Refusal> {
-    return layout(buffer, {channel.Width(), channel.Height()}, channel.PixelSize()).and_then([&](int stride) {
-        const auto [left, top, width, height] = buffer.region;
-        const auto order = pixel_order(channel.Id());
-        if constexpr (std::is_const_v<Byte>) {
-            return require(channel.SetValueRect(left, top, width, height, stride, order, pixels.data()), Refusal::declined);
-        } else {
-            return require(channel.GetValueRect(left, top, width, height, stride, order, pixels.data()), Refusal::declined);
-        }
+auto exchange(IRhRdkRenderWindow::IChannelEx& channel, const rasm_rhino_pixel_region& region, int stride, std::same_as<std::span<const std::uint8_t>> auto pixels) -> bool {
+    return channel.SetValueRect(region.x, region.y, region.width, region.height, stride, pixel_order(channel.Id()), pixels.data());
+}
+
+auto exchange(const IRhRdkRenderWindow::IChannelEx& channel, const rasm_rhino_pixel_region& region, int stride, std::span<std::uint8_t> pixels) -> bool {
+    return channel.GetValueRect(region.x, region.y, region.width, region.height, stride, pixel_order(channel.Id()), pixels.data());
+}
+
+auto transfer_pixels(auto& channel, const rasm_rhino_pixel_buffer& buffer, auto pixels) -> std::expected<void, Refusal> {
+    return layout(buffer, {channel.Width(), channel.Height()}, channel.PixelSize()).and_then([&](int stride) { return require(exchange(channel, buffer.region, stride, pixels), Refusal::declined); });
+}
+
+auto transfer_pixels(const IRhRdkRenderWindow::IChannel& channel, const rasm_rhino_pixel_buffer& buffer, std::span<std::uint8_t> pixels) -> std::expected<void, Refusal> {
+    return present(dynamic_cast<const IRhRdkRenderWindow::IChannelEx*>(&channel), Refusal::mismatched).and_then([&](const IRhRdkRenderWindow::IChannelEx& held) {
+        return transfer_pixels(held, buffer, pixels);
     });
 }
 
@@ -124,17 +130,16 @@ auto copy_overlay(const CRhinoDib& dib, std::span<std::uint8_t> pixels, std::siz
         std::span<std::uint8_t> bytes;
         std::size_t stride;
         std::size_t components;
-        long height;
-    } rows{.bytes = pixels, .stride = stride, .components = components, .height = dib.Height()};
+        std::size_t last;
+    } rows{.bytes = pixels, .stride = stride, .components = components, .last = static_cast<std::size_t>(dib.Height()) - 1U};
 
-    dib.ProcessPixels_SingleThreaded(
+    // Each pixel writes its own bytes, so the host spreads rows across its threads.
+    dib.ProcessPixels(
         [](const CRhinoDib::Pixel& pixel, void* context) static {
             const auto& output = *static_cast<const Rows*>(context);
-            const auto row = static_cast<std::size_t>(output.height - 1L - pixel.y);
-            const auto column = static_cast<std::size_t>(pixel.x);
             const std::array rgba{pixel.r, pixel.g, pixel.b, pixel.alpha};
-            const auto destination = output.bytes.subspan(row * output.stride + column * output.components, output.components);
-            const auto _ = std::ranges::copy(std::span{rgba}.first(output.components), destination.begin());
+            const auto offset = ((output.last - static_cast<std::size_t>(pixel.y)) * output.stride) + (static_cast<std::size_t>(pixel.x) * output.components);
+            const auto _ = std::ranges::copy(std::span{rgba}.first(output.components), output.bytes.subspan(offset, output.components).begin());
         },
         &rows);
 }
@@ -156,7 +161,7 @@ auto overlay(const CRhinoDoc& doc,
                 CRhinoDib dib;
                 const auto flags = std::to_underlying(mask);
                 const auto read = coverage ? &CRhinoRenderOverlays::GetOverlayAsAlpha : &CRhinoRenderOverlays::GetOverlay;
-                return require(overlays.CreateOverlays(view, attributes, width, height, flags, false) && (overlays.*read)(dib, flags), Refusal::declined)
+                return require(overlays.CreateOverlays(view, attributes, width, height, flags, true) && (overlays.*read)(dib, flags), Refusal::declined)
                     .and_then([&] { return require(dib.Width() == width && dib.Height() == height, Refusal::mismatched); })
                     .transform([&] { copy_overlay(dib, pixels, static_cast<std::size_t>(stride), components); });
             });
@@ -242,8 +247,7 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_channel_write(void* window
 }
 
 extern "C" rasm_rhino_status rasm_rhino_render_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
-    const auto* const opened = static_cast<const IRhRdkRenderWindow::IChannel*>(channel);
-    return transfer_channel(borrowed(dynamic_cast<const IRhRdkRenderWindow::IChannelEx*>(opened)), borrowed(buffer), std::bind_front(elements_of<std::uint8_t>, pixels));
+    return transfer_channel(borrowed(static_cast<const IRhRdkRenderWindow::IChannel*>(channel)), borrowed(buffer), std::bind_front(elements_of<std::uint8_t>, pixels));
 }
 
 // --- [EFFECTS] -------------------------------------------------------------------------

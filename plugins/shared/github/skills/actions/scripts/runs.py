@@ -94,7 +94,7 @@ _TABLES = frozendict({
           retried: w.failed AND w.same_name = 1 AND EXISTS (FROM work l WHERE l.run_id = w.run_id AND l.name = w.name AND l.same_name = 1 AND l.run_attempt > w.run_attempt AND l.conclusion = 'success'),
           spread: w.failed AND EXISTS (FROM failures f JOIN spread USING (signature) WHERE f.job = w.id)""",
     "spans": """FROM runs r JOIN jobs j ON j.run_id = r.id AND j.ran AND j.run_attempt = j.opening
-        SELECT r.id, r.workflow, r.line, r.created_at, r.updated_at, r.conclusion, pending: CASE WHEN any_value(j.opening) = 1 THEN epoch(min(j.created_at) - r.created_at) END,
+        SELECT r.id, r.workflow, r.line, r.created_at, r.updated_at, r.conclusion, pending: epoch(min(j.created_at - r.created_at) FILTER (j.opening = 1)),
           wall: epoch(max(j.completed_at) - min(j.created_at)), clean: bool_and(j.conclusion = 'success'), red: bool_or(j.failed), ended: max(j.completed_at), last: arg_max(j.name, j.completed_at)
         GROUP BY ALL""",
 })
@@ -108,7 +108,7 @@ _SECTIONS = frozendict({
           UNION ALL
           FROM (VALUES ('runs', (FROM runs ANTI JOIN work w ON w.run_id = runs.id SELECT count()), 'nojobs'), ('jobs', (FROM held SELECT missing), 'nolog'),
             ('files', (FROM held SELECT orphans), 'nojob'), ('cost', (FROM spend SELECT unpriced), 'unpriced')) v(gap, n, cause) SELECT * WHERE n > 0),
-        span AS (FROM runs SELECT window: strftime(min(created_at), '%Y-%m-%dT%H:%MZ') || '..' || strftime(max(created_at), '%Y-%m-%dT%H:%MZ'),
+        span AS (FROM runs SELECT "window": strftime(min(created_at), '%Y-%m-%dT%H:%MZ') || '..' || strftime(max(created_at), '%Y-%m-%dT%H:%MZ'),
           first_attempt: count() FILTER (run_attempt = 1 AND conclusion = 'success') || '/' || count() FILTER (conclusion = 'success' OR list_contains(getvariable('failed'), conclusion)))
         FROM span, spend s SELECT span.*, s.cost, s.minutes, s.billed, conclusion: (FROM tally t SELECT list(t ORDER BY n DESC)), gap: (FROM gaps g SELECT list(g))""",
     "workflows": """WITH RECURSIVE decided AS (FROM spans SELECT *, green: conclusion = 'success', before: lag(conclusion = 'success') OVER (PARTITION BY workflow, line ORDER BY created_at) WHERE red OR conclusion = 'success'),
@@ -134,7 +134,7 @@ _SECTIONS = frozendict({
         tails AS (FROM jobs SELECT workflow, name, p90: quantile_cont(seconds, 0.9) WHERE ran AND conclusion = 'success' GROUP BY ALL),
         steps AS (FROM timed JOIN tails USING (workflow, name) SELECT workflow, name, step: list({number: number, name: step, duration: duration} ORDER BY number) WHERE duration[2] >= 0.1 * p90 GROUP BY ALL),
         versions AS (FROM jobs SELECT workflow, name, image, version, n: count(), duration: quantile_cont(seconds, [0.5, 0.9]) FILTER (conclusion = 'success') WHERE ran AND version IS NOT NULL
-          GROUP BY ALL QUALIFY count() OVER (PARTITION BY workflow, name) >= 2),
+          GROUP BY workflow, name, image, version QUALIFY count() OVER (PARTITION BY workflow, name) >= 2),
         images AS (FROM versions SELECT workflow, name, image: list({image: image, version: version, n: n, duration: duration} ORDER BY version) GROUP BY ALL)
         FROM jobs LEFT JOIN steps USING (workflow, name) LEFT JOIN images i USING (workflow, name)
         SELECT name, workflow: CASE WHEN count() OVER () > count() OVER (PARTITION BY workflow) THEN workflow END, runner: string_agg(DISTINCT array_to_string(labels, ','), ';') FILTER (ran),
@@ -402,7 +402,7 @@ class _GitHub:
             await anyio.lowlevel.checkpoint_if_cancelled()
             return response is not None
 
-        seed = repeat[httpx2.Response | None](None)
+        seed: Iterator[httpx2.Response | None] = repeat(None)
         pages = anyio.itertools.accumulate(seed, page)
         return (response async for response in anyio.itertools.takewhile(available, anyio.itertools.islice(pages, 1, None)) if response is not None)
 
@@ -464,8 +464,8 @@ def _failure(step: int, lines: Sequence[str], /) -> _Failure:
     candidates = chain(
         (line for line in errors if not _EXITED.fullmatch(line)),
         (line for line in head if _FAILING.match(line)),
-        (line for line in reversed(head) if line.strip() and not line.startswith("##[")),
         errors,
+        (line for line in reversed(head) if line.strip() and not line.startswith("##[")),
     )
     signature = _OPENED.sub(r"\1", " ".join(_VARYING.sub("#", next(candidates, "")).split()))[:120]
     return _Failure(step, signature, tuple(head[-60:]), len(head))
@@ -488,8 +488,8 @@ def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int],
             nested = depth + content.startswith("##[start-action") - content.startswith("##[end-action")
             name = content.removeprefix("##[group]")
             opens = nested == 0 and (content.startswith("##[group]Run ") or content == "Post job cleanup.")
-            following = (bound for bound in bounds if bound.number > opened[-1].number)
-            return (*opened, *(nsmallest(1, following, key=lambda bound: (not bound.holds(stamp), bound.name != name and bound.holds(stamp))) if opens else ())), nested
+            following = (bound for bound in bounds if bound.number > opened[-1].number and bound.holds(stamp))
+            return (*opened, *(nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background "))) if opens else ())), nested
 
 
 def _scanned(bounds: tuple[_Bound, ...], lines: Sequence[str], relevant: Callable[[str], bool], /) -> Iterator[tuple[int, str]]:
@@ -541,7 +541,7 @@ def _trace(archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], members:
 
 
 def _log_name(name: str, /) -> str:
-    return name.replace("/", "").replace(":", "").encode("utf-16-le")[: 90 * 2].decode("utf-16-le", "replace").strip()
+    return re.sub(r'[\\/:*?"<>|]', "_", name).encode("utf-16-le")[: 90 * 2].decode("utf-16-le", "replace").strip()
 
 
 def _logs(raw: bytes, attempt: int, jobs: Iterable[_Job], /) -> _Logs:
@@ -722,7 +722,6 @@ async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int,
     directory = (store if gh.host == "github.com" else store / gh.host) / info.full_name
     hits, misses = await anyio.to_thread.run_sync(_partition_cached, directory, runs, logs)
     fetched = await anyio.amap(lambda item: _tried(_fetch_record(gh, item[0], item[1], wanted=item[2], raw=item[3])), misses)
-    await anyio.to_thread.run_sync(_pruned, directory)
     refused = Counter((noun, outcome.status) for noun, outcome in chain(zip(repeat("runs"), fetched), (("caches", caches), ("usage", usage), ("limit", limit))) if isinstance(outcome, _ApiError))
     gap = [{"gap": noun, "n": n, "cause": "refused", "status": status} for (noun, status), n in refused.items()]
     head = {"repo": info.full_name, "workflow": workflow, **filters, "n": len(runs), "total": f"{total}{'+' * (total >= _LISTED)}" if total > len(runs) else "", "gap": gap}
@@ -735,14 +734,15 @@ async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int,
         settings = (("failed", sorted(_FAILED)), ("private", info.private), ("ref", f"refs/heads/{info.default_branch}"))
         deque((database.execute(f"SET VARIABLE {name} = $1", [value]) for name, value in settings), maxlen=0)
         database.execute(
-            "CREATE TABLE records AS FROM read_json($files, columns = $columns)",
-            {"files": files, "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}},
+            "CREATE TABLE records AS FROM read_json($files, columns = $columns) SELECT * REPLACE (if(list_contains($wanted, run.id), archives, NULL) AS archives)",
+            {"files": files, "wanted": [run.id for run in runs[:logs]], "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}},
         )
         deque((database.sql(query).create(name) for name, query in _TABLES.items()), maxlen=0)
         database.execute(f"CREATE TABLE caches AS SELECT unnest($1::{_column(msgspec.inspect.type_info(tuple[_Cache, ...]))}, max_depth := 2)", [msgspec.to_builtins(entries)])
         shapes = _shapes(key for (key,) in database.sql("FROM caches SELECT key UNION FROM events SELECT key").fetchall())
         database.execute("CREATE TABLE shapes AS SELECT unnest($1::VARCHAR[]) AS key, unnest($2::VARCHAR[]) AS shape", [list(shapes), list(shapes.values())])
         (_, [window]), *sections, (label, stores) = ((name, database.sql(query).to_dicts()) for name, query in _SECTIONS.items())
+    await anyio.to_thread.run_sync(_pruned, directory)
     size = "" if isinstance(usage, _ApiError) or usage.active_caches_size_in_bytes is None else f"{usage.active_caches_size_in_bytes / 2**30:.1f}GiB"
     cap = "" if isinstance(limit, _ApiError) or limit.max_cache_size_gb is None else f"{limit.max_cache_size_gb}GB"
     return chain(_lines("runs", head), _lines("window:", window), *starmap(_section, sections), _section(label, stores, entries=len(entries), size=size, limit=cap))

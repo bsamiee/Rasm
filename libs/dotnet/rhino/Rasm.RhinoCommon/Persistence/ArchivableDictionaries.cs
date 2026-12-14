@@ -57,11 +57,12 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
             newer: static (_, newer) => Some(newer.Raw));
 
     public Fin<StoredRecord<T>> FromDictionary(ArchivableDictionary stored)
-        => stored.Version == Version ? Decode(stored).Map(Hold)
-            : stored.Version > Version ? new StoredRecord<T>.Newer(stored)
-            : Upgrade.Filter(_ => stored.Version == Version - 1).Match(
-                Some: upgrade => upgrade.Read(stored).Map(Hold),
-                None: static () => new StoredRecord<T>.Absent());
+        => (stored.Version - Version) switch {
+            0 => Decode(stored).Map(Hold),
+            > 0 => new StoredRecord<T>.Newer(stored),
+            -1 => Upgrade.Match(Some: upgrade => upgrade.Read(stored).Map(Hold), None: static () => new StoredRecord<T>.Absent()),
+            _ => new StoredRecord<T>.Absent(),
+        };
 
     public Error Refusal(ArchivableDictionary stored)
         => Fault.Of(RhinoReason.Unreadable, (Name, Stored: stored.Version, Current: Version));
@@ -116,10 +117,10 @@ internal sealed class HashMapJson<TKey, TValue> : JsonConverter<HashMap<TKey, TV
     public override bool HandleNull => false;
 
     public override HashMap<TKey, TValue> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => toHashMap(toSeq(JsonSerializer.Deserialize<Dictionary<TKey, TValue>>(ref reader, options)).Map(static entry => (entry.Key, entry.Value)));
+        => HashMap<TKey, TValue>().AddOrUpdateRange(JsonSerializer.Deserialize<Dictionary<TKey, TValue>>(ref reader, options) ?? []);
 
     public override void Write(Utf8JsonWriter writer, HashMap<TKey, TValue> value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value.AsIterable().ToDictionary(static entry => entry.Key, static entry => entry.Value), options);
+        => JsonSerializer.Serialize<IReadOnlyDictionary<TKey, TValue>>(writer, value, options);
 }
 
 internal sealed class UnicolourJson : JsonConverter<Unicolour> {
@@ -142,7 +143,7 @@ public static class ArchivableDictionaries {
         => source.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key).Map(Some) : Option<T>.None;
 
     public static Fin<T> Required<T>(ArchivableDictionary source, string key) where T : notnull
-        => Find<T>(source, key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, key)));
+        => source.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key) : Fault.Of(RhinoReason.Missing, key);
 
     public static Fin<Unit> Set<T>(ArchivableDictionary target, string key, T value) where T : notnull
         => Setter<T>.Set.Match(
@@ -184,11 +185,10 @@ public static class ArchivableDictionaries {
            select unit;
 
     private static Fin<(StoredRecord<T> Record, bool Older)> Stored<T>(ArchivableDictionary source, DictionaryCodec<T> codec)
-        => from found in (Find<ArchivableDictionary>(source, codec.Name),
-                       Earlier(codec).Traverse(name => Find<ArchivableDictionary>(source, name)).As().Map(static earlier => earlier.Flatten()))
-            .Apply(static (current, earlier) => (Current: current, Earlier: earlier)).As()
-           from record in (found.Current | found.Earlier).Match(Some: codec.FromDictionary, None: static () => new StoredRecord<T>.Absent())
-           select (record, found.Current.Match(Some: held => held.Version < codec.Version, None: () => found.Earlier.IsSome));
+        => from current in Find<ArchivableDictionary>(source, codec.Name)
+           from held in current.IsSome ? current : Earlier(codec).Traverse(name => Find<ArchivableDictionary>(source, name)).As().Map(static earlier => earlier.Flatten())
+           from record in held.Match(Some: codec.FromDictionary, None: static () => new StoredRecord<T>.Absent())
+           select (record, held.Exists(stored => current.IsNone || stored.Version < codec.Version));
 
     private static Option<string> Earlier<T>(DictionaryCodec<T> codec)
         => codec.Upgrade.Bind(static upgrade => upgrade.Earlier);
@@ -224,17 +224,16 @@ public static class ArchivableDictionaries {
 
     public static DictionaryCodec<T> Json<T>(string name, int version, Option<RecordUpgrade<T>> upgrade = default)
         => new(name, version,
-            static value =>
-                from bytes in Try.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Options)).Run()
-                let target = new ArchivableDictionary()
-                from written in Set<IEnumerable<byte>>(target, JsonKey, bytes)
-                select target,
-            stored =>
-                Required<byte[]>(stored, JsonKey).Bind(bytes => Decoded(name, () => JsonSerializer.Deserialize<T>(bytes, Options))),
+            static value => Try.lift(() => {
+                ArchivableDictionary target = new();
+                target.Set(JsonKey, JsonSerializer.SerializeToUtf8Bytes(value, Options));
+                return target;
+            }).Run(),
+            stored => Required<byte[]>(stored, JsonKey).Bind(bytes => Decoded(name, () => JsonSerializer.Deserialize<T>(bytes, Options))),
             upgrade);
 
     public static Fin<T> Decoded<T>(string name, Func<T?> read)
         => Try.lift(read).Run()
             .MapFail(error => error.HasException<JsonException>() || error.HasException<NotSupportedException>() ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error)
-            .Bind(value => Optional(value).ToFin(Fault.Of(RhinoReason.Missing, name)));
+            .Bind(value => value is { } held ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name));
 }

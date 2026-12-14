@@ -3,16 +3,14 @@ using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class QuantityProjectionAnalyzer() : RuleAnalyzer(Descriptors.s_quantityProjection) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class QuantityProjectionRule() : RuleSource(Descriptors.s_quantityProjection) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
         INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));

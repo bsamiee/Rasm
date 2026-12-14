@@ -15,7 +15,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{Ty, TyCtxt, TyKind, TypeVisitableExt as _};
 use rustc_span::Symbol;
 
-use crate::{emit, expanded_externally, is_text, paths, result_parts};
+use crate::{Shared, emit, expanded_externally, is_text, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ lint!(Pass;
 );
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             deserialize: paths(tcx, PathNS::Value, &["serde::de::Deserialize::deserialize", "serde_core::de::Deserialize::deserialize"]),
             value: paths(tcx, PathNS::Type, &["serde_json::value::Value"]),

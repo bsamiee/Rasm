@@ -21,7 +21,7 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
                from followed in track.Traverse(show => show(edit.Held)).As()
                select unit)
            from track in use(static () => new Slider { MinValue = 0, MaxValue = Ticks, SnapToTick = false })
-           from moved in Values.Bound(track, Ticked(track, first.Range), static _ => true, Some(Released(track)), first.Value, edit =>
+           from moved in Values.Bound(track, Ticked(track, field.Control), static _ => true, Some(Released(track)), edit =>
                from shown in field.Show(edit.Held)
                from sent in latest.Bind(current => current.Edited(edit))
                select unit)
@@ -29,16 +29,23 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
            from line in RowTable.Lined([new TableCell(track, scaleWidth: true), new TableCell(field.Control)])
            select new RowCells(line,
                from current in latest
+               from ranged in field.Control.Ranged(current.Range)
                from shown in field.Show(current.Value)
                from placed in moved(current.Value)
                select unit);
 
-    private static BindableBinding<Slider, Option<double>> Ticked(Slider track, NumberRange range)
+    private static BindableBinding<Slider, Option<double>> Ticked(Slider track, ScaledField field)
         => new(track,
-            held => Some(range.Scale.Value(range, (double)held.Value / Ticks) switch { var raw => range.Step.IsSome ? range.Snapped(raw) : range.Clamped(raw) }),
-            (held, value) => value.Iter(number => held.Value = (int)double.Round(range.Scale.Fraction(range, range.Clamped(number)) * Ticks, MidpointRounding.AwayFromZero)),
+            held => Some(Valued(field.Range, held.Value)),
+            (held, value) => value.Iter(number => held.Value = Tick(field.Range, number)),
             static (held, handler) => held.ValueChanged += handler,
             static (held, handler) => held.ValueChanged -= handler);
+
+    private static double Valued(NumberRange range, int tick)
+        => range.Scale.Value(range, (double)tick / Ticks) switch { var raw => range.Step.IsSome ? range.Snapped(raw) : range.Clamped(raw) };
+
+    private static int Tick(NumberRange range, double number)
+        => (int)double.Round(range.Scale.Fraction(range, range.Clamped(number)) * Ticks, MidpointRounding.AwayFromZero);
 
     private static HostEvent<Unit> Released(Slider track)
         => Subscriptions.Merged(

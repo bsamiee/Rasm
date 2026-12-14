@@ -31,6 +31,8 @@ namespace rasm::rhino::ui {
 
 namespace {
 
+constexpr unsigned int escape = 0x1BU;
+
 constexpr auto chord_modifiers = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
 
 auto binding_key(unsigned int key) -> unsigned int {
@@ -44,22 +46,22 @@ auto binding_key(unsigned int key) -> unsigned int {
 auto single_character(NSString* _Nullable text) -> std::optional<unsigned int> { return text.length == 1U ? std::optional<unsigned int>{[text characterAtIndex:0]} : std::nullopt; }
 
 auto is_named_key(unsigned int key) -> bool {
-    return key == 0x1BU || key == NSTabCharacter || key == NSCarriageReturnCharacter || key == NSDeleteCharacter || (key >= NSUpArrowFunctionKey && key <= NSModeSwitchFunctionKey);
+    return key == escape || key == NSTabCharacter || key == NSCarriageReturnCharacter || key == NSDeleteCharacter || (key >= NSUpArrowFunctionKey && key <= NSModeSwitchFunctionKey);
 }
 
 auto key_of(unsigned int key, unsigned int flags) -> std::expected<Key, Refusal> {
-    constexpr auto commands = Correspondence{
-        Row{.encoded = 0x1BU, .decoded = Key::cancel},
-        Row{.encoded = static_cast<unsigned int>(NSCarriageReturnCharacter), .decoded = Key::press},
-        Row{.encoded = static_cast<unsigned int>(' '), .decoded = Key::press},
-        Row{.encoded = static_cast<unsigned int>(NSUpArrowFunctionKey), .decoded = Key::increase},
-        Row{.encoded = static_cast<unsigned int>(NSRightArrowFunctionKey), .decoded = Key::increase},
-        Row{.encoded = static_cast<unsigned int>(NSDownArrowFunctionKey), .decoded = Key::decrease},
-        Row{.encoded = static_cast<unsigned int>(NSLeftArrowFunctionKey), .decoded = Key::decrease},
+    constexpr auto adjustments = Correspondence{
+        Row{.encoded = static_cast<unsigned int>(NSUpArrowFunctionKey), .decoded = 1.0},
+        Row{.encoded = static_cast<unsigned int>(NSRightArrowFunctionKey), .decoded = 1.0},
+        Row{.encoded = static_cast<unsigned int>(NSDownArrowFunctionKey), .decoded = -1.0},
+        Row{.encoded = static_cast<unsigned int>(NSLeftArrowFunctionKey), .decoded = -1.0},
     };
+    const auto adjust = [&] { return adjustments.decode(key).transform([flags](double steps) { return Key{Adjust{.steps = steps * input::gear_of(flags)}}; }); };
     return (flags & NSEventModifierFlagCommand) != 0U ? std::unexpected{Refusal::declined}
-           : key == NSTabCharacter                    ? std::expected<Key, Refusal>{(flags & NSEventModifierFlagShift) != 0U ? Key::backward : Key::forward}
-                                                      : commands.decode(key);
+           : key == NSTabCharacter                    ? std::expected<Key, Refusal>{Traverse{(flags & NSEventModifierFlagShift) != 0U ? Direction::backward : Direction::forward}}
+           : key == escape                            ? std::expected<Key, Refusal>{Cancel{}}
+           : key == NSCarriageReturnCharacter || key == ' ' ? std::expected<Key, Refusal>{Activate{}}
+                                                      : adjust();
 }
 
 }
@@ -115,7 +117,7 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     const auto edit = routed ? key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); }) : std::nullopt;
     std::ranges::for_each(edit, [&](std::uint32_t bound) {
         overlay.consumed_key = event;
-        overlay.last_at = std::max(overlay.last_at, scene::Clock::at_uptime(overlay.boot_epoch, event.timestamp));
+        overlay.last_at = std::max(overlay.last_at, scene::Clock::after(overlay.boot_epoch, event.timestamp));
         raise(overlay, *mouse, overlay.focus->part.list, bound, {}, overlay.last_at);
     });
     return edit.has_value();
@@ -123,18 +125,15 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
 
 }
 
-auto Overlay::watch_shortcuts(bool focused) -> void {
-    if (focused && shortcut_monitor == nil) {
-        const auto owner = weak_from_this();
-        shortcut_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                                 handler:^NSEvent* _Nullable(NSEvent* event) {
-                                                                     const auto overlay = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : owner.lock();
-                                                                     return overlay && contain(false, [&] { return shortcut(*overlay, event); }) ? nil : event;
-                                                                 }];
-    }
-    if (const id active = focused ? nil : std::exchange(shortcut_monitor, nil); active != nil) {
-        [NSEvent removeMonitor:active];
-    }
+Shortcuts::Shortcuts(std::weak_ptr<Overlay> overlay)
+    : monitor_{[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                     handler:^NSEvent* _Nullable(NSEvent* event) {
+                                                         const auto shown = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : overlay.lock();
+                                                         return shown && contain(false, [&] { return shortcut(*shown, event); }) ? nil : event;
+                                                     }]} {}
+
+Shortcuts::~Shortcuts() {
+    std::ranges::for_each(monitor_ == nil ? std::nullopt : std::optional{monitor_}, [](id opened) { [NSEvent removeMonitor:opened]; });
 }
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {
@@ -146,52 +145,40 @@ auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {
                                                                         : Scroll_phase::changed;
 }
 
-auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<Key_action> {
-    const auto& rows = list.rows->parts;
-    return borrowed(eligible(list, target, part) ? &rows[part] : nullptr).and_then([&](const rasm_rhino_part& row) -> std::optional<Key_action> {
-        const bool choosing = row.input.kind == rasm_rhino_input_kind_choose;
-        const bool increases = keyed == Key::increase;
-        const auto cycle = [&] {
-            return next_of(choices_of(list, target, row.input.component), part, increases).transform([&list](std::uint32_t chosen) -> Key_action {
+auto key_action_of(const scene::List& list, const Target&, std::uint32_t part, Activate) -> std::optional<Key_action> {
+    const rasm_rhino_input& input = list.rows->parts[part].input;
+    return input.kind == rasm_rhino_input_kind_press    ? std::optional<Key_action>{Key_raise{input.edit}}
+           : input.kind == rasm_rhino_input_kind_choose ? std::optional<Key_action>{Key_commit{.part = part, .component = input.component, .value = input.choice}}
+                                                        : std::nullopt;
+}
+
+auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Adjust keyed) -> std::optional<Key_action> {
+    const rasm_rhino_part& row = list.rows->parts[part];
+    const auto cycle = [&] {
+        return next_of(choices_of(list, target, row.input.component), part, keyed.steps > 0.0 ? Direction::forward : Direction::backward)
+            .transform([&list](std::uint32_t chosen) -> Key_action {
                 const rasm_rhino_input& input = list.rows->parts[chosen].input;
                 return Key_commit{.part = chosen, .component = input.component, .value = input.choice};
-            });
-        };
-        const auto step = [&] {
-            return row.step.count == 0U ? std::nullopt
-                                        : std::optional<Key_action>{Key_commit{
-                                              .part = part,
-                                              .component = row.step.first,
-                                              .value = input::step_value(list, row.step.first, list.values[row.step.first].current, (increases ? 1.0 : -1.0) * input::gear_of(modifiers)),
-                                          }};
-        };
-        switch (keyed) {
-        case Key::cancel:
-        case Key::forward:
-        case Key::backward:
-            return std::nullopt;
-        case Key::press:
-            return row.input.kind == rasm_rhino_input_kind_press ? std::optional<Key_action>{Raising{.text = {}, .edit = row.input.edit}}
-                   : choosing                                    ? std::optional<Key_action>{Key_commit{.part = part, .component = row.input.component, .value = row.input.choice}}
-                                                                 : std::nullopt;
-        case Key::increase:
-        case Key::decrease:
-            return choosing ? cycle().or_else([] { return std::optional<Key_action>{std::monostate{}}; }) : step();
-        }
-        unreachable_enumerator();
-    });
+            })
+            .value_or(std::monostate{});
+    };
+    const auto step = [&] -> Key_action {
+        const std::uint32_t component = row.step.first;
+        return Key_commit{.part = part, .component = component, .value = input::step_value(list, component, list.values[component].current, keyed.steps)};
+    };
+    return row.input.kind == rasm_rhino_input_kind_choose ? std::optional{cycle()} : row.step.count != 0U ? std::optional{step()} : std::nullopt;
 }
 
 auto announce(const ON_wString& text) -> void {
     NSWindow* const window = NSApp.mainWindow;
     NSString* const spoken = window == nil ? nil : (__bridge_transfer NSString*)text.ToAppleCFString();
-    if (spoken != nil) {
+    std::ranges::for_each(spoken == nil ? std::nullopt : std::optional{spoken}, [window](NSString* announced) {
         NSAccessibilityPostNotificationWithUserInfo(
             window,
             NSAccessibilityAnnouncementRequestedNotification,
-            @{NSAccessibilityAnnouncementKey : spoken,
+            @{NSAccessibilityAnnouncementKey : announced,
                 NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh)});
-    }
+    });
 }
 
 }

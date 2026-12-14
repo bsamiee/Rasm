@@ -10,7 +10,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{Span, sym};
 
-use crate::{Access, access, emit, expanded_externally, impl_owner, path, paths, resolve, signature};
+use crate::{Access, Shared, access, emit, expanded_externally, impl_owner, path, paths, resolve, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ pub(crate) struct Pass {
 lint!(Pass; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         let tracking = paths(tcx, PathNS::Value, &["tokio_util::task::TaskTracker::track_future"]);
         Self {
             handles: resolve(tcx, PathNS::Type, &[("tokio::task::JoinHandle", "task"), ("std::thread::JoinHandle", "thread")]),

@@ -37,7 +37,7 @@ internal static class Containers {
     public static IO<T> Frame<T>(Func<T> create) where T : Container => use(IO.lift(create), Emptied);
 
     private static IO<Unit> Emptied(Container frame)
-        => Products.Each(Seq(IO.lift(frame is StackLayout stack ? stack.Items.Clear : frame.RemoveAll), IO.lift(frame.Dispose))).Map(unit);
+        => IO.lift(frame is StackLayout stack ? stack.Items.Clear : frame.RemoveAll).Finally(IO.lift(frame.Dispose));
 
     // --- [REALIZATION]
 

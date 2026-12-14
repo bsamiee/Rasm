@@ -34,7 +34,6 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <Content Include="$(RepositoryRoot)pyproject.toml;$(RepositoryRoot)uv.lock" />
         <None Update="image_probe.py" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 

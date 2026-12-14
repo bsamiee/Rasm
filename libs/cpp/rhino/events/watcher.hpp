@@ -7,7 +7,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -53,10 +52,11 @@ struct Event {
     std::int32_t index{};
     bool flag{};
 
-    template <typename Value, std::ranges::input_range First, std::ranges::input_range Second>
+    template <typename Value, std::ranges::forward_range First, std::ranges::forward_range Second>
     auto with_groups(std::vector<Value> Event::* member, First&& first, Second&& second) && -> Event {
         auto& rows = this->*member;
-        rows = std::ranges::to<std::vector<Value>>(std::forward<First>(first));
+        rows.reserve(static_cast<std::size_t>(std::ranges::distance(first) + std::ranges::distance(second)));
+        rows.append_range(std::forward<First>(first));
         split = rows.size();
         rows.append_range(std::forward<Second>(second));
         return std::move(*this);
@@ -110,15 +110,13 @@ public:
 
     auto receives(rasm_rhino_event_kind kind) const noexcept -> bool { return active() && (kinds_ & bit_for(kind)) != 0U; }
 
-    auto inline_delivery() const noexcept -> bool { return inline_; }
-
-    auto ask(const rasm_rhino_event& event) const -> std::expected<void, Refusal>;
-
-    auto notify(const rasm_rhino_event& event) const -> void;
-
 private:
     friend class State;
     friend class Watcher;
+
+    auto ask(const rasm_rhino_event& event) const -> std::expected<void, Refusal> {
+        return registration_->ask(event).and_then([this] { return require(active(), Refusal::missing); });
+    }
 
     auto active() const noexcept -> bool { return open_->load(std::memory_order_acquire) && active_.load(std::memory_order_acquire); }
 
@@ -147,8 +145,6 @@ public:
 
     auto subscribe(const std::shared_ptr<Subscription>& subscription) -> void;
 
-    auto has_subscriptions() const -> bool;
-
 protected:
     auto shows_application() const -> bool { return watch_.headless_application() || !RhinoApp().IsHeadless(); }
 
@@ -160,11 +156,13 @@ protected:
 
     template <std::invocable Make>
     auto deliver(rasm_rhino_event_kind kind, Make make, Delivery mode = Delivery::posted) const -> void {
-        contain([&] {
-            const Protected_region region;
-            const auto listeners = interested_snapshot(kind);
-            auto payload = listeners ? std::optional<Event>{std::invoke(make)} : std::nullopt;
-            std::ranges::for_each(payload, [&](Event& event) { deliver_to(listeners, kind, std::move(event), mode); });
+        std::ranges::for_each(covers(kind) ? std::optional{kind} : std::nullopt, [&](rasm_rhino_event_kind raised) {
+            contain([&] {
+                const Protected_region region;
+                const auto listeners = receiving(raised);
+                auto payload = listeners ? std::optional<Event>{std::invoke(make)} : std::nullopt;
+                std::ranges::for_each(payload, [&](Event& event) { deliver_to(listeners, raised, std::move(event), mode); });
+            });
         });
     }
 
@@ -174,8 +172,8 @@ private:
     friend class State;
 
     struct Listeners {
+        std::vector<std::shared_ptr<Subscription>> rows;
         std::uint64_t kinds;
-        std::vector<std::weak_ptr<Subscription>> rows;
     };
 
     enum class Audience : std::uint8_t {
@@ -187,20 +185,27 @@ private:
     struct Notice;
     class Posted_events;
 
-    auto snapshot_with(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners>;
+    auto covers(rasm_rhino_event_kind kind) const noexcept -> bool { return (kinds_.load(std::memory_order_relaxed) & bit_for(kind)) != 0U; }
 
-    auto publish(std::shared_ptr<const Listeners> listeners) -> void;
+    auto listeners() const noexcept -> std::shared_ptr<const Listeners> {
+        return gate_.run([this] noexcept { return listeners_; });
+    }
 
-    auto interested_snapshot(rasm_rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
+    auto receiving(rasm_rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
 
-    static auto receives(const std::shared_ptr<Subscription>& subscription, rasm_rhino_event_kind kind, Audience audience) noexcept -> bool;
+    auto listeners_with(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners>;
+
+    auto publish(std::shared_ptr<const Listeners> listeners) noexcept -> void;
+
+    auto drop_released() noexcept -> void;
 
     static auto recipients(const Listeners& listeners [[clang::lifetimebound]], rasm_rhino_event_kind kind, Audience audience);
 
     static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void;
 
     Watch watch_;
-    mutable std::mutex listeners_mutex_;
+    std::atomic<std::uint64_t> kinds_{0U};
+    Unfair_lock gate_;
     std::shared_ptr<const Listeners> listeners_{};
 };
 
@@ -223,7 +228,7 @@ public:
 
 struct Watcher_factory {
     std::uint64_t kinds;
-    auto (*make)(const Watch& watch) -> std::shared_ptr<Watcher>;
+    auto (*make)(const Watch& watch) -> std::unique_ptr<Watcher>;
 };
 
 auto classic_factory(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory>;

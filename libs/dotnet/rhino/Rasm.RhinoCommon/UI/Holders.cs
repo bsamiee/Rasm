@@ -34,10 +34,10 @@ internal sealed class HostedSection : IDisposable {
     private readonly Option<Guid> _data;
     private readonly Func<bool> _excluded;
     private readonly HostedView _hosted;
-    private bool _visible;
+    private readonly Atom<bool> _visible;
 
     internal HostedSection(EtoCollapsibleSection section, Seq<Command<Invoke>> actions, Option<Guid> data, Func<bool> excluded, bool visible, IO<ViewBody> realize) {
-        (_section, _actions, _data, _excluded, _visible) = (section, actions, data, excluded, visible);
+        (_section, _actions, _data, _excluded, _visible) = (section, actions, data, excluded, Atom(visible));
         _hosted = new HostedView(section, () => realize.Map(static body => (Body: body, Frame: body.Content)));
         Session.Run(ViewOps.Loaded(section, Listening).Scoped(_hosted.Scope));
     }
@@ -56,26 +56,21 @@ internal sealed class HostedSection : IDisposable {
 
     internal Unit Reread() => _hosted.Reread();
 
-    internal void Visible(bool shown) {
-        _visible = shown;
-        _hosted.Run(body => body.Shown(shown));
-    }
+    internal void Visible(bool shown) => _hosted.Run(body => body.Shown(_visible.Swap(_ => shown)));
 
     private IO<ViewBody> Realized
         => IO.lift(() => _hosted.Current).Bind(current => current.Match(
             Some: static body => IO.pure(body),
-            None: () => _hosted.Realizing.Bind(made => made.Body.Shown(_visible).Map(_ => made.Body))));
+            None: () => _hosted.Realizing.Bind(made => made.Body.Shown(_visible.Value).Map(_ => made.Body))));
 
     private IO<Unit> Listening
-        => IO.lift(() => Optional(_section.Parent as Expander)).Bind(expander =>
-            IO.lift(() => expander.ForAll(static held => held.Expanded) && !_excluded()).Bind(shows => shows ? Realized.Map(unit) : _hosted.Cleared) switch {
-                var evaluated =>
-                    from expansions in expander.Traverse(held => Subscriptions.On<EventArgs>(h => held.ExpandedChanged += h, h => held.ExpandedChanged -= h).Attach(_ => evaluated)).As()
-                    from changes in _data.Traverse(type => SectionModels.DataChanged(_section).Attach(changed => when(changed == type, evaluated).As())).As()
-                    from shows in Subscriptions.On<EventArgs>(h => _section.Shown += h, h => _section.Shown -= h).Attach(_ => evaluated)
-                    from current in evaluated
-                    select unit,
-            });
+        => from expander in IO.lift(() => Optional(_section.Parent as Expander))
+           let evaluated = IO.lift(() => expander.ForAll(static held => held.Expanded) && !_excluded()).Bind(shows => shows ? Realized.Map(unit) : _hosted.Cleared)
+           from expansions in expander.Traverse(held => Subscriptions.On<EventArgs>(h => held.ExpandedChanged += h, h => held.ExpandedChanged -= h).Attach(_ => evaluated)).As()
+           from changes in _data.Traverse(type => SectionModels.DataChanged(_section).Attach(changed => when(changed == type, evaluated).As())).As()
+           from shows in Subscriptions.On<EventArgs>(h => _section.Shown += h, h => _section.Shown -= h).Attach(_ => evaluated)
+           from current in evaluated
+           select unit;
 
     // --- [RELEASE]
 
@@ -111,7 +106,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     private readonly HostedSection _hosted;
 
     internal DefinedSection(View.Section row, Guid id, bool expanded, Func<EtoCollapsibleSection, IO<ViewBody>> realize) {
-        (_row, _id, InitiallyExpanded) = (row, id, expanded);
+        (_row, _id, InitiallyExpanded, SettingsTag) = (row, id, expanded, id.ToString("D", CultureInfo.InvariantCulture));
         _hosted = new HostedSection(this, row.Actions, None, static () => false, visible: false, realize(this));
     }
 
@@ -119,7 +114,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
 
     Guid ICollapsibleSection.Id => _id;
 
-    public override string SettingsTag => _id.ToString("D", CultureInfo.InvariantCulture);
+    public override string SettingsTag { get; }
 
     public override bool InitiallyExpanded { get; }
 
@@ -149,8 +144,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (disposing)
-            _hosted.Dispose();
+        Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());
         base.Dispose(disposing);
     }
 }
@@ -186,15 +180,16 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
     // --- [CALLBACKS]
 
     internal static IO<Unit> HolderVisible(Control content, bool visible)
+        => IO.lift(() => Nearest(content).Iter(section => section.HolderVisible(visible)));
+
+    private static Seq<EtoCollapsibleSection2> Nearest(Control content)
         => content switch {
-            SectionHolder stack => Products.Each(toSeq(stack.Sections).Choose(static section => Optional(section as EtoCollapsibleSection2))
-                .Map(section => IO.lift(() => section.HolderVisible(visible)))).Map(unit),
-            Container container and not TabControl => Products.Each(toSeq(container.Controls).Map(child => HolderVisible(child, visible))).Map(unit),
-            _ => IO.pure(unit),
+            SectionHolder stack => toSeq(stack.Sections.OfType<EtoCollapsibleSection2>()).Strict(),
+            Container container and not TabControl => toSeq(container.Controls).Bind(Nearest).Strict(),
+            _ => [],
         };
 
-    internal static IO<Unit> Fitted(Control content)
-        => IO.lift(() => Optional(content.Parent as DefinedSection).Bind(static section => section.Holder).Iter(static holder => holder.Fit()));
+    internal static Unit Fitted(Control content) => Optional(content.Parent as DefinedSection).Bind(static section => section.Holder).Iter(static holder => holder.Fit());
 
     // --- [LAYOUT]
 
@@ -206,8 +201,7 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     protected override void OnPreLoad(EventArgs e) {
         base.OnPreLoad(e);
-        if (UseScrollbars && toSeq(Parents).Exists(static parent => parent is Scrollable))
-            UseScrollbars = false;
+        Session.Run(when(UseScrollbars && Parents.OfType<Scrollable>().Any(), IO.lift(() => { UseScrollbars = false; })).As());
     }
 }
 
@@ -234,18 +228,18 @@ public static class SectionCommands {
            let pastes = Clipboard.Instance.ContainsText
            from zone in IO.lift(() => BclDateTimeZone.FromTimeZoneInfo(history.Clock.LocalTimeZone))
            let stamp = LocalDateTimePattern.Create("g", LocalText.Culture)
+           let restore = new CommandAppearance("section-restore", "Restore")
+           let restores = held.Done.Map(entry => Ran(
+               string.Create(CultureInfo.InvariantCulture, $"{restore.Name}-{entry.Serial}"),
+               LocalText.Of("{0} at {1}", Described(entry), stamp.Format(entry.At.InZone(zone).LocalDateTime)).Local,
+               Heard(history.Restore(entry.Serial), scope)))
            select Seq(
                held.Done.Head.Map(entry => Ran("section-undo", LocalText.Of("Undo {0}", Described(entry)).Local, Heard(history.Undo, scope))).ToSeq()
                    + held.Undone.Head.Map(entry => Ran("section-redo", LocalText.Of("Redo {0}", Described(entry)).Local, Heard(history.Redo, scope))).ToSeq(),
-               Seq(Ran("section-copy", "Copy values", DataTransfer.Copy(history.Group, None, scope)))
-                   + Seq(Ran("section-paste", "Paste values", DataTransfer.Paste(history.Group, None, scope))).Filter(_ => pastes),
-               Seq(Ran("section-clear", "Clear history", history.Clear)).Filter(_ => !(held.Done.IsEmpty && held.Undone.IsEmpty))
-                   + Seq<Command<Invoke>>(new CommandAppearance("section-restore", "Restore") switch {
-                       var restore => new Command<Invoke>.Menu(restore, [held.Done.Map(entry => Ran(
-                        string.Create(CultureInfo.InvariantCulture, $"{restore.Name}-{entry.Serial}"),
-                        LocalText.Of("{0} at {1}", Described(entry), stamp.Format(entry.At.InZone(zone).LocalDateTime)).Local,
-                        Heard(history.Restore(entry.Serial), scope)))]),
-                   }).Filter(_ => !held.Done.IsEmpty));
+               Ran("section-copy", "Copy values", DataTransfer.Copy(history.Group, None, scope))
+                   .Cons(Conversions.Present(pastes, Ran("section-paste", "Paste values", DataTransfer.Paste(history.Group, None, scope))).ToSeq()),
+               Conversions.Present(!(held.Done.IsEmpty && held.Undone.IsEmpty), Ran("section-clear", "Clear history", history.Clear)).ToSeq()
+                   + Conversions.Present<Command<Invoke>>(!held.Done.IsEmpty, new Command<Invoke>.Menu(restore, [restores])).ToSeq());
 
     private static Command<Invoke> Ran<T>(string name, string caption, IO<T> run)
         => new Command<Invoke>.Run(new CommandAppearance(name, caption), new Invoke.Effect(_ => run.Map(unit)));

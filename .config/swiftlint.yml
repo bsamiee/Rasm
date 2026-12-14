@@ -29,9 +29,9 @@ only_rules:
     - discouraged_none_name
     - duplicate_conditions
     - duplicate_enum_cases
+    - duplicate_imports
     - duplicated_key_in_dictionary_literal
     - dynamic_inline
-    - empty_collection_literal
     - empty_count
     - empty_enum_arguments
     - empty_string
@@ -49,6 +49,7 @@ only_rules:
     - identical_operands
     - implicit_optional_initialization
     - implicitly_unwrapped_optional
+    - incompatible_concurrency_annotation
     - invalid_swiftlint_command
     - invisible_character
     - is_disjoint
@@ -95,7 +96,6 @@ only_rules:
     - redundant_set_access_control
     - redundant_string_enum_value
     - redundant_type_annotation
-    - return_value_from_void_function
     - self_binding
     - self_in_property_initialization
     - shorthand_argument
@@ -120,13 +120,9 @@ only_rules:
     - unused_optional_binding
     - unused_parameter
     - unused_setter_value
+    - void_function_in_ternary
     - weak_delegate
     - yoda_condition
-
-analyzer_rules:
-    - typesafe_array_init
-    - unused_declaration
-    - unused_import
 
 # --- [RULE_CONFIGURATION] ---------------------------------------------------------------
 

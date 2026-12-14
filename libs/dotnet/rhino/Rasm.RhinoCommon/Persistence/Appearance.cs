@@ -154,7 +154,7 @@ public static class Appearance {
 
     public static Preference<CommandPromptLocation> PromptLocation { get; } =
         Preference.Of(
-            NamedCallbacks.Execute(GetPresentationStyle, static args => Conversions.Present(args.TryGetInt(ModeEntry, out int mode), mode).Bind(static mode => Optional(CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? held : null))),
+            NamedCallbacks.Execute(GetPresentationStyle, static args => args.TryGetInt(ModeEntry, out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
             static location => CommandMode($"_Location=_{location.Name}"),
             Some(SettingsNode.Application.Saved));
 
@@ -310,18 +310,13 @@ public static class Appearance {
 
     // --- [DENSITY]
 
-    public static Seq<IO<IO<Unit>>> IconSizes(int stripHeight, int glyph, int row)
-        => IO.lift(() => Fault.Unless(int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph))) switch {
-            var even => (even >> Products.Scoped(static () => ItemPadding(owner: null).Height)).Map(inset => stripHeight - (2 * inset)) switch {
-                var tab => Seq(
-                    even >> ButtonPadding.Swap((row - glyph) / 2),
-                    even >> ToolBarImageSize.Swap(glyph),
-                    tab.Bind(TabIconSize.Swap),
-                    tab.Bind(PanelButtonSize.Swap),
-                    tab.Bind(OSnapIconSize.Swap),
-                    tab.Bind(SelectionFilterIconSize.Swap)),
-            },
-        };
+    public static IO<IO<Unit>> IconSizes(int stripHeight, int glyph, int row)
+        => from even in IO.lift(() => Fault.Unless(int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph)))
+           from inset in Products.Scoped(static () => ItemPadding(owner: null).Height)
+           let tab = stripHeight - (2 * inset)
+           from restore in Preference.Swap(
+               ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(tab), OSnapIconSize.Swap(tab), SelectionFilterIconSize.Swap(tab))
+           select restore;
 
     public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack)
         => from settings in IO.lift(AppearanceSettings.GetCurrentState)

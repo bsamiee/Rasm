@@ -25,13 +25,14 @@ internal sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSec
     public DefinedEffectSection(PostEffect effect, TState initial, Func<Preference<TState>, View.Section> build) {
         (PostEffectId, _stage) = (effect.Id, effect.PostEffectType);
         _row = build(Preference.Of(
-            IO.lift(() => Optional(GetParameter(EffectList.StateKey, defaultValue: null) as string)).Bind(text => IO.lift(text.Match(Some: EffectList.Decoded<TState>, None: () => initial))),
+            IO.lift(() => Optional(GetParameter(EffectList.StateKey, defaultValue: null) as string)).Bind(text => IO.lift(() => text.Match(Some: EffectList.Decoded<TState>, None: () => initial))),
             state => Products.Accepted(() => SetParameter(EffectList.StateKey, EffectList.Encoded(state)))));
         _id = _row.Identity.GUID;
         _hosted = new HostedSection(this, _row.Actions, Some(ProviderIds.RdkRenderingPostEffects), () => Excluded, visible: true,
-            from document in IO.lift(() => Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false))
-                .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(EffectList.RhinoDocumentId(rendering))))
-                .ToFin(Fault.Of(RhinoReason.Missing, (_row.Caption, typeof(RhinoDoc)))))
+            from document in IO.lift(() => Conversions.Required(
+                Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false))
+                    .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(EffectList.RhinoDocumentId(rendering)))),
+                subject: (_row.Caption, typeof(RhinoDoc))))
             from scope in RowScope.Open(Some(document), new CommitMode.Immediate())
             from body in ViewBody.Realize(_row, _row.Actions, scope)
             select body);
@@ -48,7 +49,7 @@ internal sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSec
     public override bool Hidden => Excluded || _hosted.Hidden;
 
     private bool Excluded
-        => !toSeq(GetPostEffects(_stage)).Exists(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
+        => !GetPostEffects(_stage).Any(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 
     // --- [HEADER]
 
@@ -71,8 +72,7 @@ internal sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSec
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (disposing)
-            _hosted.Dispose();
+        Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());
         base.Dispose(disposing);
     }
 }

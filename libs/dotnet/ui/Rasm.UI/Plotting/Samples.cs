@@ -1,7 +1,6 @@
-using System.Collections.Generic;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance.Helpers;
 using MathNet.Numerics.Statistics;
 using Rasm.UI.Motion;
 using RBush;
@@ -12,17 +11,26 @@ namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Samples> {
+public sealed class Samples : IInterpolated<Samples> {
     private const int Shift = 6;
-    private const int Block = 1 << Shift;
+    private const int SegmentsPerThread = 256;
 
-    private readonly Lazy<Seq<(ReadOnlyMemory<float> Low, ReadOnlyMemory<float> High)>> _pyramid =
-        new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)));
+    private readonly Lazy<(int[] Starts, int[] Ends)> _runs;
+    private readonly Lazy<Seq<(float[] Low, float[] High)>> _levels;
+    private readonly Lazy<Option<AxisRange>> _extent;
 
-    private readonly Lazy<Option<AxisRange>> _extent =
-        new(() => values.IsEmpty ? None : AxisRange.Validated(TensorPrimitives.MinNumber(values.Span), TensorPrimitives.MaxNumber(values.Span)).ToOption());
+    public Samples(ReadOnlyMemory<float> values) {
+        Values = values;
+        _runs = new(() => Split(values));
+        _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsening.Of(values, values), static level => Coarsening.Of(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
+        _extent = new(() => Runs((0, values.Length)).Fold((Low: float.PositiveInfinity, High: float.NegativeInfinity), (held, run) => Joined(held, Spread(run.Start, run.End))) switch {
+            var (low, high) => AxisRange.Validated(low, high).ToOption(),
+        });
+    }
 
-    public ReadOnlyMemory<float> Values => values;
+    // --- [VALUES]
+
+    public ReadOnlyMemory<float> Values { get; }
 
     public Option<AxisRange> Extent => _extent.Value;
 
@@ -33,85 +41,174 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
             return new Samples(blended);
         });
 
-    internal IEnumerable<float> Finite => MemoryMarshal.ToEnumerable(values).Where(float.IsFinite);
+    internal double[] Finite {
+        get {
+            double[] widened = new double[Values.Length];
+            TensorPrimitives.ConvertTruncating(Values.Span, widened);
+            return System.Array.FindAll(widened, double.IsFinite);
+        }
+    }
 
     internal Option<float> At(int index) => (uint)index < (uint)Values.Length ? Some(Values.Span[index]) : None;
+
+    // --- [DOMAIN]
 
     internal float Slot(AxisRange domain) => Values.Length > 1 ? domain.Span / (Values.Length - 1) : domain.Span;
 
     internal float Across(AxisRange domain, int index) => domain.From + (index * Slot(domain));
 
-    private float Position(AxisRange domain, float across) => (across - domain.From) / Slot(domain);
-
     private Option<Datum> DatumAt(AxisRange domain, int index) => At(index).Filter(float.IsFinite).Map(value => new Datum(index, new Vector2(Across(domain, index), value)));
 
     internal Seq<Datum> Data(AxisRange domain) => toSeq(Range(0, Values.Length)).Choose(index => DatumAt(domain, index));
 
-    internal Option<Datum> Nearest(AxisRange domain, float across) => DatumAt(domain, int.Clamp((int)MathF.Round(Position(domain, across), MidpointRounding.ToEven), 0, int.Max(0, Values.Length - 1)));
+    internal Option<Datum> Nearest(AxisRange domain, float across)
+        => DatumAt(domain, int.Clamp(int.CreateSaturating(MathF.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
-    internal (int Start, int End) Visible(PlotFrame frame, AxisRange domain) {
-        (float first, float last) = (Position(domain, frame.Plane.Value(PhysicalAxis.Horizontal, 0f)), Position(domain, frame.Plane.Value(PhysicalAxis.Horizontal, 1f)));
-        int start = int.Clamp((int)MathF.Floor(float.Min(first, last)) - 1, 0, Values.Length);
-        return (start, int.Clamp((int)MathF.Ceiling(float.Max(first, last)) + 2, start, Values.Length));
+    internal (int Start, int End) Visible(PlotPlane plane, AxisRange domain, (float Low, float High) window) {
+        (float first, float last) = (Position(domain, plane.Value(PhysicalAxis.Horizontal, window.Low)), Position(domain, plane.Value(PhysicalAxis.Horizontal, window.High)));
+        int start = int.Clamp(int.CreateSaturating(MathF.Floor(float.Min(first, last)) - 1f), 0, Values.Length);
+        return (start, int.Clamp(int.CreateSaturating(MathF.Ceiling(float.Max(first, last)) + 2f), start, Values.Length));
     }
 
-    internal Seq<(int Start, int End)> Runs((int Start, int End) window, Option<Samples> paired)
-        => paired.IsNone && TensorPrimitives.IsFiniteAll(Values.Span[window.Start..window.End])
-            ? [window]
-            : toSeq(Enumerable.Range(window.Start, window.End - window.Start).GroupAdjacent(index => float.IsFinite(Values.Span[index]) && paired.ForAll(other => other.At(index).Exists(float.IsFinite)))
-                .Where(static run => run.Key).Select(static run => (run.First(), run.Last() + 1)));
+    internal int Shown(PlotPlane plane, AxisRange domain)
+        => int.Clamp(int.CreateSaturating(MathF.Abs(Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)) - Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)))), 0, Values.Length);
 
-    internal Seq<Seq<Vector2>> Decimated(PlotFrame frame, AxisRange domain, float columns, Seq<(int Start, int End)> runs) {
-        PlotPlane plane = frame.Plane;
-        float Column(int index) => MathF.Floor(plane.Fraction(PhysicalAxis.Horizontal, Across(domain, index)) * columns);
-        return runs.Map(run => {
-            (float start, float end) = (float.Clamp(Column(run.Start), -1f, columns), float.Clamp(Column(run.End - 1), -1f, columns));
-            Seq<Vector2> kept = toSeq(toSeq(Range((int)float.Min(start, end) + 1, (int)MathF.Abs(end - start)))
-                    .Map(column => int.Clamp((int)MathF.Ceiling(Position(domain, plane.Value(PhysicalAxis.Horizontal, column / columns))), run.Start, run.End))
-                    .Add(run.Start).Add(run.End).Distinct().Order()
-                    .Window(2, cut => Kept(domain, cut[0], cut[1]))
-                    .SelectMany(static segment => segment));
-            float[] xs = [.. kept.Map(static at => at.X)];
-            float[] ys = [.. kept.Map(static at => at.Y)];
-            plane.Fractions(PhysicalAxis.Horizontal, xs);
-            plane.Fractions(PhysicalAxis.Vertical, ys);
-            return toSeq(xs.Zip(ys, static (x, y) => new Vector2(x, y)));
-        }).Filter(static line => !line.IsEmpty);
+    internal Option<Datum> Settled(AxisRange domain, int target, int sign) {
+        (int[] starts, int[] ends) = _runs.Value;
+        Option<int> after = Bound(ends, target + 1) switch { var run when run < ends.Length => int.Max(starts[run], target), _ => None };
+        Option<int> before = (Bound(starts, target + 1) - 1) switch { >= 0 and var run => int.Min(ends[run] - 1, target), _ => None };
+        return (sign > 0 ? after | before : before | after).Bind(index => DatumAt(domain, index));
     }
 
-    private Seq<Vector2> Kept(AxisRange domain, int start, int end) {
-        Vector2 Sample(int index) => new(Across(domain, index), Values.Span[index]);
-        return (end - start) switch {
-            <= 0 => [],
-            <= 4 => toSeq(Range(start, end - start)).Map(Sample),
-            <= Block => toSeq(Seq(start, start + TensorPrimitives.IndexOfMin(Values.Span[start..end]), start + TensorPrimitives.IndexOfMax(Values.Span[start..end]), end - 1).Distinct().Order()).Map(Sample),
-            _ => Spread(start, end, _pyramid.Value.Count - 1) switch {
-                var spread => Sample(start).Cons((Values.Span[start] <= Values.Span[end - 1] ? Seq(spread.Low, spread.High) : Seq(spread.High, spread.Low)).Map(value => new Vector2(Across(domain, start + ((end - start) / 2)), value))).Add(Sample(end - 1)),
-            },
+    private float Position(AxisRange domain, float across) => (across - domain.From) / Slot(domain);
+
+    // --- [RUNS]
+
+    internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
+        (int[] starts, int[] ends) = _runs.Value;
+        int first = Bound(ends, window.Start + 1);
+        return toSeq(Enumerable.Range(first, int.Max(0, Bound(starts, window.End) - first)).Select(index => (Start: int.Max(starts[index], window.Start), End: int.Min(ends[index], window.End))))
+            .Filter(static run => run.Start < run.End);
+    }
+
+    private static int Bound(int[] ascending, int value) => System.Array.BinarySearch(ascending, value) switch { < 0 and var missed => ~missed, var found => found };
+
+    private static (int[] Starts, int[] Ends) Split(ReadOnlyMemory<float> values)
+        => (values.IsEmpty, !values.IsEmpty && TensorPrimitives.IsFiniteAll(values.Span)) switch {
+            (true, _) => ([], []),
+            (_, true) => ([0], [values.Length]),
+            _ => Split(Finites(values.Span)),
         };
+
+    private static (int[] Starts, int[] Ends) Split(bool[] finite) {
+        int Next(int from, bool held) => System.Array.IndexOf(finite, held, from) switch { < 0 => finite.Length, var at => at };
+        (int Start, int End) Run(int from) => Next(from, held: true) switch { var start => (start, Next(start, held: false)) };
+        (int Start, int End)[] runs = [.. SuperEnumerable.Generate(Run(0), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)];
+        return (System.Array.ConvertAll(runs, static run => run.Start), System.Array.ConvertAll(runs, static run => run.End));
     }
+
+    private static bool[] Finites(ReadOnlySpan<float> values) {
+        bool[] finite = new bool[values.Length];
+        TensorPrimitives.IsFinite(values, finite);
+        return finite;
+    }
+
+    // --- [DECIMATION]
+
+    internal Seq<Vector2[]> Decimated(PlotPlane plane, AxisRange domain, float columns, Seq<(int Start, int End)> runs)
+        => runs.Map(run => {
+            int Column(int index) => int.CreateSaturating(float.Clamp(MathF.Floor(plane.Fraction(PhysicalAxis.Horizontal, Across(domain, index)) * columns), -1f, columns));
+            (int first, int last) = (Column(run.Start), Column(run.End - 1));
+            return run.End - run.Start <= 4L * (int.Abs(last - first) + 1)
+                ? Whole(plane, domain, run)
+                : Folded(plane, domain, Cuts(plane, domain, columns, run, (first, last)));
+        }).Strict();
+
+    private Vector2[] Whole(PlotPlane plane, AxisRange domain, (int Start, int End) run) {
+        float[] across = new float[run.End - run.Start];
+        TensorPrimitives.ConvertTruncating<int, float>(Enumerable.Range(run.Start, across.Length).ToArray(), across);
+        TensorPrimitives.Multiply(across, Slot(domain), across);
+        TensorPrimitives.Add(across, domain.From, across);
+        return plane.Fractions(across, Values[run.Start..run.End].ToArray());
+    }
+
+    private int[] Cuts(PlotPlane plane, AxisRange domain, float columns, (int Start, int End) run, (int First, int Last) columned) {
+        int direction = int.Sign(columned.Last - columned.First);
+        float[] edges = [.. Enumerable.Range(0, int.Abs(columned.Last - columned.First)).Select(step => (columned.First + int.Max(direction, 0) + (direction * step)) / columns)];
+        int[] cuts = new int[edges.Length];
+        plane.Values(PhysicalAxis.Horizontal, edges);
+        TensorPrimitives.Subtract(edges, domain.From, edges);
+        TensorPrimitives.Divide(edges, Slot(domain), edges);
+        TensorPrimitives.Ceiling(edges, edges);
+        TensorPrimitives.ConvertSaturating<float, int>(edges, cuts);
+        TensorPrimitives.Clamp(cuts, run.Start, run.End, cuts);
+        return [run.Start, .. cuts, run.End];
+    }
+
+    private Vector2[] Folded(PlotPlane plane, AxisRange domain, int[] cuts) {
+        Folding folding = new(this, domain, cuts);
+        ParallelHelper.For(0, cuts.Length - 1, folding, SegmentsPerThread);
+        return plane.Fractions(folding.Across, folding.Up);
+    }
+
+    private (float Low, float High) Spread(int start, int end) => Spread(start, end, _levels.Value.Count - 1);
 
     private (float Low, float High) Spread(int start, int end, int level) {
-        int size = 1 << (Shift * (level + 1));
-        (int first, int last) = ((int)(((long)start + size - 1) / size), end / size);
-        return (level, first < last) switch {
-            ( < 0, _) => (TensorPrimitives.MinNumber(Values.Span[start..end]), TensorPrimitives.MaxNumber(Values.Span[start..end])),
-            (_, false) => Spread(start, end, level - 1),
-            _ => ((start < first * size ? Seq(Spread(start, first * size, level - 1)) : []) + (last * size < end ? Seq(Spread(last * size, end, level - 1)) : []))
-                .Fold((Low: TensorPrimitives.MinNumber(_pyramid.Value[level].Low.Span[first..last]), High: TensorPrimitives.MaxNumber(_pyramid.Value[level].High.Span[first..last])),
-                    static (one, other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High))),
+        long size = 1L << (Shift * (level + 1));
+        (int first, int last) = ((int)((start + size - 1L) / size), (int)(end / size));
+        return (start < end, level, first < last) switch {
+            (false, _, _) => (float.PositiveInfinity, float.NegativeInfinity),
+            (_, < 0, _) => (TensorPrimitives.MinNumber(Values.Span[start..end]), TensorPrimitives.MaxNumber(Values.Span[start..end])),
+            (_, _, false) => Spread(start, end, level - 1),
+            _ => Joined(Joined(Spread(start, (int)(first * size), level - 1), Spread((int)(last * size), end, level - 1)),
+                (TensorPrimitives.MinNumber(_levels.Value[level].Low.AsSpan(first..last)), TensorPrimitives.MaxNumber(_levels.Value[level].High.AsSpan(first..last)))),
         };
     }
 
-    private static (ReadOnlyMemory<float> Low, ReadOnlyMemory<float> High) Coarsened(ReadOnlyMemory<float> low, ReadOnlyMemory<float> high) {
-        int count = (int)(((long)low.Length + Block - 1) / Block);
-        return (Enumerable.Range(0, count).Select(block => TensorPrimitives.MinNumber(Chunk(low.Span, block))).ToArray(), Enumerable.Range(0, count).Select(block => TensorPrimitives.MaxNumber(Chunk(high.Span, block))).ToArray());
+    private static (float Low, float High) Joined((float Low, float High) one, (float Low, float High) other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High));
 
-        static ReadOnlySpan<float> Chunk(ReadOnlySpan<float> span, int block) => span.Slice(block * Block, int.Min(Block, span.Length - (block * Block)));
+    private readonly struct Folding(Samples samples, AxisRange domain, int[] cuts) : IAction {
+        private const int Corners = 4;
+
+        internal float[] Across { get; } = new float[Corners * (cuts.Length - 1)];
+        internal float[] Up { get; } = new float[Corners * (cuts.Length - 1)];
+
+        public void Invoke(int i) {
+            int first = int.Min(cuts[i], cuts[^1] - 1);
+            int last = int.Max(first, cuts[i + 1] - 1);
+            (float low, float high) = samples.Spread(first, last + 1);
+            (float opening, float closing) = (samples.Values.Span[first], samples.Values.Span[last]);
+            float middle = samples.Across(domain, first + ((last - first) / 2));
+            ReadOnlySpan<float> across = [samples.Across(domain, first), middle, middle, samples.Across(domain, last)];
+            ReadOnlySpan<float> up = [opening, opening <= closing ? low : high, opening <= closing ? high : low, closing];
+            across.CopyTo(Across.AsSpan(Corners * i));
+            up.CopyTo(Up.AsSpan(Corners * i));
+        }
+    }
+
+    private readonly struct Coarsening(ReadOnlyMemory<float> low, ReadOnlyMemory<float> high) : IAction {
+        private const int BlocksPerThread = 1 << 10;
+
+        private float[] Low { get; } = new float[Blocks(low)];
+        private float[] High { get; } = new float[Blocks(low)];
+
+        public void Invoke(int i) {
+            System.Range block = (i << Shift)..(int)long.Min(low.Length, (i + 1L) << Shift);
+            Low[i] = TensorPrimitives.MinNumber(low.Span[block]);
+            High[i] = TensorPrimitives.MaxNumber(high.Span[block]);
+        }
+
+        internal static (float[] Low, float[] High) Of(ReadOnlyMemory<float> low, ReadOnlyMemory<float> high) {
+            Coarsening coarsening = new(low, high);
+            ParallelHelper.For(0, coarsening.Low.Length, coarsening, BlocksPerThread);
+            return (coarsening.Low, coarsening.High);
+        }
+
+        private static int Blocks(ReadOnlyMemory<float> values) => (int)((values.Length + (1L << Shift) - 1L) >> Shift);
     }
 }
 
-public sealed record Datum(int Index, Vector2 Value);
+public readonly record struct Datum(int Index, Vector2 Value);
 
 public sealed record Nearest(Seq<Key> Plot, HashMap<Key, Datum> Data);
 
@@ -128,31 +225,39 @@ public sealed partial class Summary : IInterpolated<Summary> {
             .Map(_ => new Summary(minimum, firstQuartile, median, thirdQuartile, maximum));
 
     public static Fin<Summary> Of(Samples samples)
-        => samples.Finite.AsIterableNE().ToFin(Fault.Of(UIReason.Missing, nameof(samples))).Map(static values => values.FiveNumberSummary() switch {
-            var five => new Summary(five[0], five[1], five[2], five[3], five[4]),
-        });
+        => samples.Finite switch {
+            var finite => Fault.Unless(finite.Length > 0, UIReason.Missing, nameof(samples)).Map(_ => ArrayStatistics.FiveNumberSummaryInplace(finite) switch {
+                var five => new Summary((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]),
+            }),
+        };
 
     public Option<Summary> Toward(Summary to, float progress)
         => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
 }
 
-internal sealed class Indexed(int index, Envelope envelope) : ISpatialData {
-    private readonly Envelope _envelope = envelope;
+internal sealed class Indexed(int index, Vector2 at) : ISpatialData {
+    private static readonly Seq<float> s_reaches = toSeq(SuperEnumerable.Generate(1f, static reach => 4f * reach).TakeWhile(static reach => reach < 1e12f)).Strict();
 
-    internal int Index { get; } = index;
+    private readonly Envelope _envelope = new(at.X, at.Y, at.X, at.Y);
+
+    private int Index { get; } = index;
 
     public ref readonly Envelope Envelope => ref _envelope;
 
-    internal static Option<int> Nearest(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance)
-        => frame.Plane.Separable ? Grown(tree, frame, local, along, distance, 1f) : Closest(toSeq(tree.Search()).Map(static held => held.Index), distance);
+    internal static RBush<Indexed> Tree(Seq<Vector2> at) {
+        RBush<Indexed> tree = new();
+        tree.BulkLoad(at.Map(static (held, index) => new Indexed(index, held)).Filter(static held => float.IsFinite((float)held._envelope.MinX) && float.IsFinite((float)held._envelope.MinY)));
+        return tree;
+    }
 
-    internal static Option<T> Closest<T>(Seq<T> items, Func<T, float> distance, float reach = float.PositiveInfinity)
-        => toSeq(items.Map(item => (Item: item, Distance: distance(item))).Filter(held => float.IsFinite(held.Distance) && held.Distance <= reach).MinItemsBy(static held => held.Distance)).Head.Map(static held => held.Item);
-
-    private static Option<int> Grown(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance, float reach)
-        => Boxed(frame, local, along, reach).Bind(box => Closest(toSeq(tree.Search(in box)).Map(static held => held.Index), distance).Match(
-            Some: index => distance(index) <= reach ? Some(index) : Grown(tree, frame, local, along, distance, distance(index)),
-            None: () => box.Contains(tree.Envelope) ? None : Grown(tree, frame, local, along, distance, 2f * reach)));
+    internal static Option<int> Nearest(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance) {
+        Option<(int Index, float Distance)> Within(float reach)
+            => Boxed(frame, local, along, reach).Bind(box => toSeq(tree.Search(in box)).Map(held => (held.Index, Distance: distance(held.Index))).Filter(static held => float.IsFinite(held.Distance))
+                .Fold(Option<(int Index, float Distance)>.None, static (best, held) => best.Filter(kept => kept.Distance <= held.Distance) | Some(held)));
+        return (from found in s_reaches.AsEnumerable().Select(Within).FirstOrDefault(static held => held.IsSome)
+                from nearest in Within(found.Distance)
+                select nearest.Index);
+    }
 
     private static Option<Envelope> Boxed(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach) {
         Vector2 offset = along.Match(Some: axis => axis.With(Vector2.Zero, reach), None: () => new Vector2(reach));

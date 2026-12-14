@@ -1,7 +1,7 @@
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import process from 'node:process';
-import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { getNamedInputs, mergeTargetConfigurations, quoteShellArg } from '@nx/devkit/internal';
+import { DependencyType, escapeGlob, hashArray, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { getNamedInputs, hashObject, mergeTargetConfigurations, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin, type TargetRow } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -95,7 +95,18 @@ const plugin = Plugin({
                                     manifest_path: WorkspacePath,
                                     readme: Schema.NullOr(Schema.String),
                                     publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-                                    dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath), source: Schema.NullOr(Schema.String), req: Schema.String, kind: Schema.NullOr(Schema.String) })),
+                                    dependencies: Schema.Array(
+                                        Schema.Struct({
+                                            name: Schema.String,
+                                            path: Schema.optionalKey(WorkspacePath),
+                                            source: Schema.NullOr(Schema.String),
+                                            req: Schema.String,
+                                            kind: Schema.NullOr(Schema.String),
+                                            features: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+                                            uses_default_features: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+                                        }),
+                                    ),
+                                    features: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
                                     targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
                                     metadata: Schema.NullOr(
                                         Schema.Struct({
@@ -190,8 +201,28 @@ const plugin = Plugin({
                         'path' in row ? Effect.map(NxWorkspace.decodeFile(LibraryManifest, posix.join(cwd, row.path, MANIFEST), { root: workspaceRoot, parse: Toml.parse }), ({ package: { name } }) => name) : Effect.succeed(posix.basename(row.pattern)),
                     );
                     const moduleFilesEnvPrefixes = lintLibraries.map((name) => `${name.replaceAll('-', '_').toUpperCase()}_MODULE_FILES_`);
-                    const shared = { cwd, ...(Array.isReadonlyArrayNonEmpty(moduleFilesEnvPrefixes) && { moduleFilesEnvPrefixes }), ...(denied && { warnings: 'deny' as const }) };
+                    const shared = { cwd, ...(denied && { warnings: 'deny' as const }) };
+                    const dylintShared = { ...shared, ...(Array.isReadonlyArrayNonEmpty(moduleFilesEnvPrefixes) && { moduleFilesEnvPrefixes }) };
                     const lint = (selection: readonly string[], fix: readonly string[] = []) => Array.make({ args: Array.make('clippy', ...fix, ...selection) }, ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', ...fix), passthroughArgs: selection }] : []));
+                    const workspaceFeatureDigest =
+                        unification === 'workspace'
+                            ? hashObject(
+                                  Record.toEntries(
+                                      Array.groupBy(
+                                          crates.flatMap((crate) => crate.dependencies),
+                                          Struct.get('name'),
+                                      ),
+                                  )
+                                      .toSorted(([left], [right]) => Order.String(left, right))
+                                      .map(([depName, rows]) => [
+                                          depName,
+                                          {
+                                              defaultFeatures: rows.some(Struct.get('uses_default_features')),
+                                              features: Array.dedupe(rows.flatMap(Struct.get('features'))).toSorted(),
+                                          },
+                                      ]),
+                              )
+                            : undefined;
                     const roots = crates.map(Struct.get('root'));
                     const candidates = [
                         ...Array.cartesianWith(NxWorkspace.ancestors(manifest), [...CONFIGS.settings, ...CONFIGS.toolchain], posix.join),
@@ -262,7 +293,7 @@ const plugin = Plugin({
                     const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...libraries, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
                     const buildCache = artifacts.length > 0 ? { cache: true } : {};
                     const namedInputs = [
-                        ...Array.dedupe([lock, manifest, ...(unification === 'workspace' ? crates.map(Struct.get('manifest_path')) : []), ...configs]).map((at) => NxWorkspace.fileset(at)),
+                        ...Array.dedupe([lock, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)),
                         { runtime: 'rustc -vV' },
                         ...Array.dedupe([
                             ENVIRONMENT_VARS.toolchain,
@@ -329,9 +360,11 @@ const plugin = Plugin({
                                         '--all-features',
                                     ];
                                     const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
-                                    const selected = { ...shared, packages: { [name]: root }, ...(unification === 'selected' && { batchGroup: name }) };
                                     const reached = new Set(graph.reach([crate.root]));
                                     const linked = crates.filter((other) => other !== crate && reached.has(other.root));
+                                    const featureDigest = workspaceFeatureDigest === undefined ? undefined : hashArray([hashObject(crate.features), workspaceFeatureDigest]);
+                                    const selected = { ...shared, packages: { [name]: root }, ...(featureDigest !== undefined && { featureDigest }), ...(unification === 'selected' && { batchGroup: name }) };
+                                    const dylintSelected = { ...dylintShared, packages: { [name]: root }, ...(featureDigest !== undefined && { featureDigest }), ...(unification === 'selected' && { batchGroup: name }) };
                                     const bundle = Record.fromIterableWith([...linked, crate], (held) => [held.name, held.root]);
                                     const products = Array.cartesian(crate.uplifted, templates)
                                         .filter(([{ crate_types }, { type }]) => crate_types.includes(type))
@@ -461,7 +494,7 @@ const plugin = Plugin({
                                             target: cargoTarget(
                                                 'clippy',
                                                 {
-                                                    ...selected,
+                                                    ...dylintSelected,
                                                     commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', '--all-features', ...COMPILER_FLAGS) }] : [])],
                                                 },
                                                 {
@@ -474,7 +507,7 @@ const plugin = Plugin({
                                                 },
                                             ),
                                         },
-                                        { name: targetName('fix'), target: cargoTarget('clippy --fix', { ...selected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs }) },
+                                        { name: targetName('fix'), target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs }) },
                                         ...(installable ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: ['install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile] }] }) }] : []),
                                         ...(packed.length > 0 ? [{ name: targetName('pack'), release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }) }] : []),
                                         ...(root === cwd ? workspaceTargets(true) : []),
@@ -530,12 +563,8 @@ const plugin = Plugin({
                                 }),
                             },
                             edges: crates.flatMap(({ root, metadata: own }) => (own?.nx?.implicitDependencies ?? []).filter(isForeignProject).map((target) => ({ source: root, target, type: DependencyType.implicit }) satisfies RawProjectGraphDependency)),
-                            sources: Array.dedupe([
-                                ...[manifest, posix.join(cwd, 'project.json'), posix.join(cwd, 'package.json'), ...crates.map(Struct.get('manifest_path'))].map(escapeGlob),
-                                ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, MANIFEST)),
-                                ...candidates,
-                                ...Array.cartesianWith(roots, LAYOUT_PATTERNS, (root, pattern) => posix.join(escapeGlob(root), pattern)),
-                            ]),
+                            sources: Array.dedupe([...[manifest, posix.join(cwd, 'project.json'), posix.join(cwd, 'package.json'), ...crates.map(Struct.get('manifest_path'))].map(escapeGlob), ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, MANIFEST)), ...candidates]),
+                            listings: Array.dedupe(Array.cartesianWith(workspace?.members ?? roots.map(escapeGlob), LAYOUT_PATTERNS, (member, pattern) => posix.join(escapeGlob(cwd), member, pattern))),
                             environment: CONFIG_ENV_VARS,
                         },
                     };

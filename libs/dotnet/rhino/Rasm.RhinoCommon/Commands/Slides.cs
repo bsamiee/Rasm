@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.Document.Units;
@@ -60,12 +61,10 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
              (_, made) => WhileOpen(made, (slider, result) => NativeMethods.rasm_rhino_modeling_edge_slider_track(slider, point, slide.Lowered, result)))
             from typed in IO.lift(() => {
                 GeometryBase? geometry = Interop.CreateFromNativePointer((nint)tracked.geometry);
-                return Conversions.Cast<TGeometry>(geometry, point).Match(
-                    Succ: Fin.Succ,
-                    Fail: error => {
-                        geometry?.Dispose();
-                        return error;
-                    });
+                return Conversions.Cast<TGeometry>(geometry, point).BindFail(Fin<TGeometry> (error) => {
+                    geometry?.Dispose();
+                    return error;
+                });
             })
             select new EdgeTrack<TGeometry>(tracked.point, EdgeSlide.Of(tracked.slide), typed)).Uninterruptible();
 
@@ -73,15 +72,14 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
         => Native.Made<TGeometry>(slide, (_, made) => WhileOpen(made, (slider, result) => NativeMethods.rasm_rhino_modeling_edge_slider_slide(slider, slide.Lowered, (void**)result)));
 
     private rasm_rhino_status WhileOpen<T>(T* result, SliderEntry<T> entry) where T : unmanaged {
-        bool retained = false;
+        SafeHandleMarshaller<EdgeSlider>.ManagedToUnmanagedIn held = new();
         try {
-            DangerousAddRef(ref retained);
-            return entry((rasm_rhino_edge_slider*)handle, result);
-        } catch (ObjectDisposedException) when (!retained) {
+            held.FromManaged(this);
+            return entry((rasm_rhino_edge_slider*)held.ToUnmanaged(), result);
+        } catch (ObjectDisposedException) when (IsClosed) {
             return rasm_rhino_status.missing;
         } finally {
-            if (retained)
-                DangerousRelease();
+            held.Free();
         }
     }
 
@@ -106,17 +104,23 @@ public static partial class Getters {
             from scope in IO.env
             from preview in IO.lift(static () => Ref(Option<Owned<EdgeTrack<TGeometry>>>.None))
             from color in RhinoTheme.InViewport(WidgetStyleSheet.Feedback)
-            from value in Sliding(doc, request, slider, preview, (color, draw), scope, slid)
+            from bounds in IO.lift(() => Conversions.Present(request.Geometry.GetBoundingBox(accurate: true)))
+            let guide = new PointGuide {
+                Constraint = Some<DragConstraint>(new DragConstraint.OnGeometry(request.Geometry)),
+                Permits = new DragPermits { OffObject = true },
+                DrawBounds = bounds,
+            }
+            from value in Sliding(doc, request, slider, preview, (color, draw), guide, scope, slid)
             select value).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<T> Sliding<TGeometry, T>(
         RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, EdgeSlider slider, Ref<Option<Owned<EdgeTrack<TGeometry>>>> preview,
-        (Color Color, Action<DisplayPipeline, TGeometry, Color> Wires) draw, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
+        (Color Color, Action<DisplayPipeline, TGeometry, Color> Wires) draw, PointGuide guide, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
         where TGeometry : GeometryBase {
         EdgeSlide slide = request.Slide;
         IO<T> Committed(EdgeSlide value) => slider.Slide<TGeometry>(value).Bind(geometry => slid(geometry, value));
-        IO<T> Repeated(EdgeSlide value) => Sliding(doc, request with { Slide = value }, slider, preview, draw, scope, slid);
+        IO<T> Repeated(EdgeSlide value) => Sliding(doc, request with { Slide = value }, slider, preview, draw, guide, scope, slid);
         return Products.Clear(preview) >> Point(
             doc,
             new PointRequest<T>(request.Prompt) {
@@ -129,11 +133,7 @@ public static partial class Getters {
                     OptionSpec.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), slide.Absolute, absolute => Repeated(slide with { Absolute = absolute })),
                     OptionSpec.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), slide.Smoothness, smoothness => Repeated(slide with { Smoothness = smoothness }))),
                 Configure = request.Configure,
-                Guide = new PointGuide {
-                    Constraint = Some<DragConstraint>(new DragConstraint.OnGeometry(request.Geometry)),
-                    Permits = new DragPermits { OffObject = true },
-                    DrawBounds = Conversions.Present(request.Geometry.GetBoundingBox(accurate: true)),
-                },
+                Guide = guide,
                 Handlers = [
                     PointHandler.MouseMove(args => Conversions.Present(args.Point).Match(
                         Some: point => Products.Replace(preview,

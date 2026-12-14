@@ -40,10 +40,10 @@ public abstract record Field {
 
     internal virtual Option<string> Readout(CultureInfo culture) => None;
 
-    private protected static Option<IO<Unit>> Sequenced<TField>(Seq<TField> fields) where TField : Field
-        => fields.Choose(static field => field.Reset) switch {
-            var resets => resets.IsEmpty ? None : Some(resets.Iter(static reset => reset).As()),
-        };
+    private protected static Option<IO<Unit>> Sequenced<TField>(Seq<TField> fields) where TField : Field {
+        Seq<IO<Unit>> resets = fields.Choose(static field => field.Reset).Strict();
+        return resets.IsEmpty ? None : Some(resets.Iter(static reset => reset).As());
+    }
 
     // --- [CASES]
 
@@ -69,7 +69,10 @@ public abstract record Field {
                 Some: static text => new View.Text([text]) { Role = StyleRole.Field, MaxLines = 1, Width = Sizing.Grow.Unit },
                 None: () => Editor(culture).WithState(StyleState.Disabled));
 
-        private protected View Marked(View node) => Edit.Marked(Rest, Value) switch { var marks => node with { States = node.States.Union(Value.IsNone ? marks.TryAdd(StyleState.Mixed) : marks) } };
+        private protected View Marked(View node) {
+            HashSet<StyleState> marks = Edit.Marked(Rest, Value);
+            return node with { States = node.States.Union(Value.IsNone ? marks.TryAdd(StyleState.Mixed) : marks) };
+        }
 
         private protected View Faced(Func<T, View> face) => Value.Match(Some: value => Marked(face(value)), None: () => Marked(Mixed));
     }
@@ -105,34 +108,40 @@ public abstract record Field {
 
         internal override Option<IO<Unit>> Reset => ReadOnly ? None : Sequenced(Components);
 
-        public override View Drawn(CultureInfo culture)
-            => new View.Flex(PhysicalAxis.Horizontal,
-                Components.Map((component, index) => (component with {
-                    ReadOnly = component.ReadOnly || ReadOnly,
-                    Edited = Linked.Exists(static linked => linked.Value == Some(value: true)) ? edit => Scaled(index, edit) : component.Edited,
-                }) switch {
-                    var held => (View)new View.Flex(PhysicalAxis.Horizontal, [held.Caption([held.Label]), held.Drawn(culture)]) {
-                        Key = held.Key,
-                        Width = Sizing.Grow.Unit,
-                        Accessible = new Accessible { Label = held.Label, Help = held.Help },
-                    },
-                })
-                + Linked.Map(linked => (linked with { ReadOnly = linked.ReadOnly || ReadOnly }) switch {
-                    var held => (held.Content.IsEmpty ? held with { Kind = ToggleKind.Button, Content = [new View.Box { Role = StyleRole.Lock }] } : held).Drawn(culture),
-                }).ToSeq()) {
+        public override View Drawn(CultureInfo culture) {
+            bool scales = Linked.Exists(static linked => linked.Value == Some(value: true));
+            return new View.Flex(PhysicalAxis.Horizontal, Components.Map(Entry) + Linked.Map(Link).ToSeq()) {
                 Width = Sizing.Grow.Unit,
             };
 
-        internal override Option<string> Readout(CultureInfo culture)
-            => Components.Choose(component => component.Readout(culture)) switch { var said => said.IsEmpty ? None : Some(string.Join(' ', said)) };
+            View Entry(Number component, int index) {
+                Number held = component with { ReadOnly = component.ReadOnly || ReadOnly, Edited = scales ? edit => Scaled(index, edit) : component.Edited };
+                return new View.Flex(PhysicalAxis.Horizontal, [held.Caption([held.Label]), held.Drawn(culture)]) {
+                    Key = held.Key,
+                    Width = Sizing.Grow.Unit,
+                    Accessible = new Accessible { Label = held.Label, Help = held.Help },
+                };
+            }
+
+            View Link(Boolean linked) {
+                Boolean held = linked with { ReadOnly = linked.ReadOnly || ReadOnly };
+                return (held.Content.IsEmpty ? held with { Kind = ToggleKind.Button, Content = [new View.Box { Role = StyleRole.Lock }] } : held).Drawn(culture);
+            }
+        }
+
+        internal override Option<string> Readout(CultureInfo culture) {
+            Seq<string> said = Components.Choose(component => component.Readout(culture)).Strict();
+            return said.IsEmpty ? None : Some(string.Join(' ', said));
+        }
 
         private IO<Unit> Scaled(int index, Edit<float> edit)
             => Components.Map((component, at) => component.ReadOnly ? Option<IO<Unit>>.None : at == index
                     ? Some(component.Edited(edit))
                     : edit.Value.Match(
-                        Some: to => from start in Components[index].Value.Filter(static start => start is not 0f)
+                        Some: to => from start in Components[index].Value
                                     from held in component.Value
-                                    select component.Edited(Edit.Of(edit.Phase, (float)((double)held * to / start))),
+                                    from scaled in Some((float)((double)held * to / start)).Filter(float.IsFinite)
+                                    select component.Edited(Edit.Of(edit.Phase, float.Clamp(scaled, component.Domain.Low, component.Domain.High))),
                         None: () => Some(component.Edited(edit))))
                 .Somes()
                 .Iter(static effect => effect).As();
@@ -173,14 +182,14 @@ public abstract record Field {
     public sealed record Color(string Label, Option<Unicolour> Value, Func<Edit<Unicolour>, IO<Unit>> Edited) : Bound<Unicolour>(Label, Value, Edited) {
         public bool Alpha { get; init; } = true;
 
-        private protected override View Editor(CultureInfo culture)
-            => Faced(static colour => Swatch.Patch(colour)) switch {
-                var face => (Value | Rest).Match(
-                    Some: shown => Picker.Dropdown(face, new View.Flex(PhysicalAxis.Vertical, [new ColorPicker(shown, Edited) { Alpha = Alpha, Rest = Rest }.Drawn(culture)]) { Role = StyleRole.Popover }) with {
-                        Width = Sizing.Grow.Unit,
-                    },
-                    None: () => face),
-            };
+        private protected override View Editor(CultureInfo culture) {
+            View face = Faced(static colour => Swatch.Patch(colour));
+            return (Value | Rest).Match(
+                Some: shown => Picker.Dropdown(face, new View.Flex(PhysicalAxis.Vertical, [new ColorPicker(shown, Edited) { Alpha = Alpha, Rest = Rest }.Drawn(culture)]) { Role = StyleRole.Popover }) with {
+                    Width = Sizing.Grow.Unit,
+                },
+                None: () => face);
+        }
 
         private protected override Option<string> Spoken(Unicolour value, CultureInfo culture) => Swatch.Hex(value);
 
@@ -204,17 +213,17 @@ public abstract record Field {
 
         private protected override View Shown(T value, CultureInfo culture) => Face(value);
 
-        private View Face(T value)
-            => Named(value) switch {
-                var name => Marked(new View.Flex(PhysicalAxis.Horizontal, [
+        private View Face(T value) {
+            string name = Named(value);
+            return Marked(new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text([name]) { MaxLines = 1, Truncation = Fraction.Half, Width = Sizing.Grow.Unit },
                 new View.Box { Role = StyleRole.Overflow },
             ]) {
-                    Role = StyleRole.Field,
-                    Width = Sizing.Grow.Unit,
-                    Accessible = new Accessible { Value = new AccessValue.Text(name) },
-                }),
-            };
+                Role = StyleRole.Field,
+                Width = Sizing.Grow.Unit,
+                Accessible = new Accessible { Value = new AccessValue.Text(name) },
+            });
+        }
     }
 
     public sealed record Button(string Label, Func<SKRect, IO<Unit>> Run) : Field(Label) {
@@ -259,9 +268,9 @@ public sealed record Inspector(Seq<Field> Fields) {
 
     public View Drawn(CultureInfo culture) {
         Search query = Search.Of(Filter);
-        Seq<Field> kept = Kept(Fields, query, culture);
-        Seq<Field> pinned = Row.Flatten(kept.Filter(static field => field.Visible), static field => (field is Field.Group group ? group.Fields : []).Filter(static held => held.Visible), static field => field.Key, static _ => true, static _ => true)
-            .Map(static row => row.Item).Filter(field => Pinned.Contains(field.Key));
+        Seq<Field> kept = (query.Terms.IsEmpty ? Fields : Kept(Fields, query, culture)).Strict();
+        Seq<Field> pinned = Pinned.IsEmpty ? [] : Row.Flatten(kept.Filter(static field => field.Visible), static field => (field is Field.Group group ? group.Fields : []).Filter(static held => held.Visible), static field => field.Key, static _ => true, static _ => true)
+            .Map(static row => row.Item).Filter(field => Pinned.Contains(field.Key)).Strict();
         View body = new View.Flex(PhysicalAxis.Vertical,
             (pinned.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Vertical, [
                 new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Pin, States = [StyleState.Selected] }]) { Role = StyleRole.Header, Width = Sizing.Grow.Unit },

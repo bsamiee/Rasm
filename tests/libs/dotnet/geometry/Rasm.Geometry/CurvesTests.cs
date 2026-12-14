@@ -13,13 +13,13 @@ public sealed class CurvesTests {
 
     [Fact]
     public void ParameterSpanRejectsInvalidOrderNonFiniteAndOverflowingBounds()
-        => Assert.All(Seq<(double Start, double End, GeometryRule Expected)>(
-            (2d, 2d, GeometryRule.Order),
-            (3d, 1d, GeometryRule.Order),
-            (double.NaN, 1d, GeometryRule.Range),
-            (0d, double.PositiveInfinity, GeometryRule.Range),
-            (double.NegativeInfinity, 1d, GeometryRule.Range),
-            (-1e308, 1e308, GeometryRule.Range)),
+        => Assert.All(Seq<(double Start, double End, GeometryReason Expected)>(
+            (2d, 2d, GeometryReason.Order),
+            (3d, 1d, GeometryReason.Order),
+            (double.NaN, 1d, GeometryReason.Range),
+            (0d, double.PositiveInfinity, GeometryReason.Range),
+            (double.NegativeInfinity, 1d, GeometryReason.Range),
+            (-1e308, 1e308, GeometryReason.Range)),
             static row => Expect.FailedReason(ParameterSpan.Validated(row.Start, row.End), row.Expected));
 
     // --- [TROCHOID]
@@ -49,17 +49,17 @@ public sealed class CurvesTests {
         TransformsTests.Close(new(4d, 0d, 0d), hypocycloid.At(0d), 1e-12, "astroid cusp at t=0");
         TransformsTests.Close(new(0d, 4d, 0d), hypocycloid.At(double.Pi / 2d), 1e-12, "astroid cusp at t=pi/2");
 
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(3, 3, RollSide.Inside), 1d, 1d), GeometryRule.Degenerate);
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(6, 3, RollSide.Inside), 1d, 1d), GeometryRule.Degenerate);
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(0), 1d, 1d), GeometryRule.Count);
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(1), 0d, 1d), GeometryRule.Range);
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(1), 1d, -0.1d), GeometryRule.Range);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(3, 3, RollSide.Inside), 1d, 1d), GeometryReason.Degenerate);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(6, 3, RollSide.Inside), 1d, 1d), GeometryReason.Degenerate);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(0), 1d, 1d), GeometryReason.Count);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(1), 0d, 1d), GeometryReason.Range);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(1), 1d, -0.1d), GeometryReason.Range);
     }
 
     [Fact]
     public void TrochoidRejectsIntMaxValueArchesAndFixedWithoutThrowingOverflowException() {
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(int.MaxValue), 1d, 1d), GeometryRule.Count);
-        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(int.MaxValue, 1, RollSide.Outside), 1d, 1d), GeometryRule.Count);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Line(int.MaxValue), 1d, 1d), GeometryReason.Count);
+        Expect.FailedReason(AnalyticCurve.Trochoid.Validated(new Roll.Circle(int.MaxValue, 1, RollSide.Outside), 1d, 1d), GeometryReason.Count);
     }
 
     // --- [HARMONIC]
@@ -79,20 +79,20 @@ public sealed class CurvesTests {
 
     [Fact]
     public void HarmonicRejectsNegativeFrequencyStationaryOnlyAndNonFiniteVectors() {
-        Expect.FailedReason(AnalyticCurve.Harmonic.Validated([new(-1, new(1d, 0d, 0d), new(0d, 0d, 0d))]), GeometryRule.Range);
-        Expect.FailedReason(AnalyticCurve.Harmonic.Validated([new(0, new(1d, 0d, 0d), new(0d, 0d, 0d))]), GeometryRule.Degenerate);
-        Expect.FailedReason(AnalyticCurve.Harmonic.Validated([]), GeometryRule.Degenerate);
+        Expect.FailedReason(AnalyticCurve.Harmonic.Validated([new(-1, new(1d, 0d, 0d), new(0d, 0d, 0d))]), GeometryReason.Range);
+        Expect.FailedReason(AnalyticCurve.Harmonic.Validated([new(0, new(1d, 0d, 0d), new(0d, 0d, 0d))]), GeometryReason.Degenerate);
+        Expect.FailedReason(AnalyticCurve.Harmonic.Validated([]), GeometryReason.Degenerate);
 
         Seq<HarmonicTerm> withNanVector = [
             new(2, new(1d, 0d, 0d), new(0d, 1d, 0d)),
             new(1, new(double.NaN, 0d, 0d), new(0d, 0d, 0d)),
         ];
-        Expect.FailedReason(AnalyticCurve.Harmonic.Validated(withNanVector), GeometryRule.Range);
+        Expect.FailedReason(AnalyticCurve.Harmonic.Validated(withNanVector), GeometryReason.Range);
 
         Seq<HarmonicTerm> withInfVector = [
             new(1, new(double.PositiveInfinity, 0d, 0d), new(0d, 0d, 0d)),
         ];
-        Expect.FailedReason(AnalyticCurve.Harmonic.Validated(withInfVector), GeometryRule.Range);
+        Expect.FailedReason(AnalyticCurve.Harmonic.Validated(withInfVector), GeometryReason.Range);
     }
 
     // --- [SUPERFORMULA]
@@ -117,16 +117,16 @@ public sealed class CurvesTests {
 
     [Fact]
     public void SuperformulaRejectsInvalidCountsZeroAndNonFiniteExponentsOrRadii()
-        => Assert.All(Seq<(int Num, int Den, double N1, double N2, double N3, double A, double B, GeometryRule Expected)>(
-            (0, 1, 1d, 1d, 1d, 1d, 1d, GeometryRule.Count),
-            (1, 0, 1d, 1d, 1d, 1d, 1d, GeometryRule.Count),
-            (4, 1, 0d, 1d, 1d, 1d, 1d, GeometryRule.Range),
-            (4, 1, double.NaN, 1d, 1d, 1d, 1d, GeometryRule.Range),
-            (4, 1, 1d, double.PositiveInfinity, 1d, 1d, 1d, GeometryRule.Range),
-            (4, 1, 1d, 1d, double.PositiveInfinity, 1d, 1d, GeometryRule.Range),
-            (4, 1, 1d, 1d, 1d, double.PositiveInfinity, 1d, GeometryRule.Range),
-            (4, 1, 1d, 1d, 1d, 1d, double.PositiveInfinity, GeometryRule.Range),
-            (4, 1, 1d, -1d, 1d, 1d, 1d, GeometryRule.Range)),
+        => Assert.All(Seq<(int Num, int Den, double N1, double N2, double N3, double A, double B, GeometryReason Expected)>(
+            (0, 1, 1d, 1d, 1d, 1d, 1d, GeometryReason.Count),
+            (1, 0, 1d, 1d, 1d, 1d, 1d, GeometryReason.Count),
+            (4, 1, 0d, 1d, 1d, 1d, 1d, GeometryReason.Range),
+            (4, 1, double.NaN, 1d, 1d, 1d, 1d, GeometryReason.Range),
+            (4, 1, 1d, double.PositiveInfinity, 1d, 1d, 1d, GeometryReason.Range),
+            (4, 1, 1d, 1d, double.PositiveInfinity, 1d, 1d, GeometryReason.Range),
+            (4, 1, 1d, 1d, 1d, double.PositiveInfinity, 1d, GeometryReason.Range),
+            (4, 1, 1d, 1d, 1d, 1d, double.PositiveInfinity, GeometryReason.Range),
+            (4, 1, 1d, -1d, 1d, 1d, 1d, GeometryReason.Range)),
             static row => Expect.FailedReason(AnalyticCurve.Superformula.Validated(row.Num, row.Den, row.N1, row.N2, row.N3, row.A, row.B), row.Expected));
 
     // --- [INTRINSIC]

@@ -37,15 +37,13 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     }
 
     internal bool Scrolls(Vector2 delta) => Overflow.Max > 0f && MathF.Abs(Axis.Of(delta)) >= MathF.Abs(Axis.Cross.Of(delta));
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [OFFSETS]
 
-internal static partial class Layouts {
-    internal static Option<Scroller> Scroller(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
-        => from node in Optional(owner.View as View.Scroll)
+    internal static Option<Scroller> Of(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
+        => from node in owner.View.Scrolling
            from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
-           select new Scroller(owner.Path, Stored(owner, node), node.Axis, Offset(offsets, owner, node, overflow), overflow,
+           select new Scroller(owner.Path, KeyOf(owner, node), node.Axis, Offset(offsets, owner, node, overflow), overflow,
                ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style.Metrics[Metric.Spacing]) {
                Stops = node.Snap.Map(snap => toSeq((from pane in Panes(owner)
                                                     from child in pane.Children
@@ -53,32 +51,32 @@ internal static partial class Layouts {
                KeepsEnd = node.KeepsEnd,
            };
 
-    internal static bool IsHandle(LayoutNode layout) => layout.Path.Last.Exists(static last => last is Key.Handle);
+    internal static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !child.IsHandle);
 
-    private static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !IsHandle(child));
-
-    internal static Seq<Key> Stored(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
+    internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
     private static float Offset(HashMap<Seq<Key>, float> offsets, LayoutNode scroll, View.Scroll node, Overflow overflow)
-        => overflow.Clamped(offsets.Find(Stored(scroll, node)).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f));
+        => overflow.Clamped(offsets.Find(KeyOf(scroll, node)).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f));
 
     private static float Rescaled(float value, float span, float onto) => span > 0f ? value * onto / span : 0f;
 
-    private static LayoutNode Scrolled(AvailableSpace available, View.Scroll scroll) {
-        Seq<LayoutNode> panes = available.Layout.Members.Filter(static member => !IsHandle(member)).Map(content => scroll.Axis == available.Along
-            ? Placed(available.Pass, content, available.Along, available.Start, float.Max(Basis(content, available.Along, float.PositiveInfinity), available.Space))
-            : Filled(available, content));
+    // --- [ARRANGEMENT]
+
+    internal static LayoutNode Arranged(AvailableSpace available, View.Scroll scroll) {
+        (Seq<LayoutNode> handles, Seq<LayoutNode> contents) = available.Layout.Members.Partition(static member => member.IsHandle);
+        Seq<LayoutNode> panes = contents.Map(content => scroll.Axis == available.Along
+            ? Layouts.Placed(available.Pass, content, available.Along, available.Start, float.Max(Layouts.Basis(content, available.Along, float.PositiveInfinity), available.Space))
+            : Layouts.Filled(available, content)).Strict();
         Overflow overflow = new(panes.Map(pane => scroll.Axis.Of(pane.Frame.Size)).Max(0f), scroll.Axis.Of(available.Layout.ContentBox.Size));
-        Seq<LayoutNode> thumbs = available.Layout.Members.Filter(IsHandle).Map(thumb => Thumb(available, scroll, thumb, overflow));
-        bool shown = available.Along.Map(horizontal: scroll.Axis.Map(horizontal: overflow.Max > 0f, vertical: true), vertical: overflow.Max > 0f);
-        return available.Layout with { Members = panes + thumbs, Children = shown ? panes + thumbs : panes };
+        Seq<LayoutNode> all = panes + handles.Map(thumb => Thumb(available, scroll, thumb, overflow)).Strict();
+        return available.Layout with { Members = all, Children = overflow.Max > 0f || (available.Along == PhysicalAxis.Horizontal && scroll.Axis == PhysicalAxis.Vertical) ? all : panes };
     }
 
     private static LayoutNode Thumb(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {
-        float least = Basis(thumb, available.Along, float.PositiveInfinity);
+        float least = Layouts.Basis(thumb, available.Along, float.PositiveInfinity);
         float length = overflow.Max > 0f ? float.Min(overflow.Viewport, float.Max(least, overflow.Viewport * overflow.Viewport / overflow.Content)) : 0f;
         (float start, float extent) = scroll.Axis == available.Along ? (available.Start + Rescaled(Offset(available.Pass.Offsets, available.Layout, scroll, overflow), overflow.Max, overflow.Viewport - length), length)
             : (available.Start + available.Space - least, least);
-        return Placed(available.Pass, thumb, available.Along, start, extent);
+        return Layouts.Placed(available.Pass, thumb, available.Along, start, extent);
     }
 }

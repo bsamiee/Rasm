@@ -30,7 +30,9 @@ class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
         ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'targetExt', 'artifacts'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
+        enforceCodeStyle: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
         ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+        imports: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         projectType: Schema.Literals(['application', 'library']),
         testHost: Schema.NullOr(Schema.String),
         benchHost: Schema.NullOr(Schema.String),
@@ -250,7 +252,8 @@ const plugin = Plugin({
                                 const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
                                 const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
                                 const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
-                                const known = new Set([...report.evaluated, ...node.locks]);
+                                const ownImports = Array.dedupe(closure.flatMap((each) => (each.imports.length > 0 ? each.imports : each.inputs)));
+                                const known = new Set([...ownImports, ...node.locks]);
                                 const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                                 const archive = Match.value(node).pipe(
@@ -307,6 +310,47 @@ const plugin = Plugin({
                                     })),
                                     Match.orElse(() => undefined),
                                 );
+                                const checkTargets = Match.value({ enforceCodeStyle: node.enforceCodeStyle, hasChecks: node.checks.length > 0 }).pipe(
+                                    Match.when({ enforceCodeStyle: true, hasChecks: false }, () => []),
+                                    Match.when({ enforceCodeStyle: true, hasChecks: true }, () => [
+                                        {
+                                            verb: 'check',
+                                            merge: true,
+                                            target: {
+                                                ...compile('default', ({ configuration }) => {
+                                                    const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
+                                                    return {
+                                                        command: ['build', '--configuration', configuration, '--no-dependencies', `-p:BatchTargets=${node.checks.join('%3B')}`],
+                                                        solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
+                                                    };
+                                                }),
+                                                dependsOn: [buildName],
+                                                inputs: readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : []), context.platformInput, ...replay),
+                                                metadata: { description: `Runs ${node.checks.join(', ')} on ${node.name}` },
+                                            },
+                                        },
+                                    ]),
+                                    Match.orElse(() => [
+                                        {
+                                            verb: 'check',
+                                            merge: true,
+                                            target: {
+                                                executor: context.nxExecutor('run'),
+                                                cache: true,
+                                                options: {
+                                                    commands: [
+                                                        ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', node.file, ...selection]),
+                                                        ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`]),
+                                                    ],
+                                                    ...UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } })),
+                                                },
+                                                dependsOn: [buildName],
+                                                inputs: readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : []), context.platformInput, ...replay),
+                                                metadata: { description: `Reports the IDE code style diagnostics of ${node.name} via dotnet format style${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
+                                            },
+                                        },
+                                    ]),
+                                );
                                 return {
                                     projects: {
                                         [node.root]: {
@@ -347,30 +391,22 @@ const plugin = Plugin({
                                                         metadata: { description: `Runs dotnet ${build} on ${node.name}` },
                                                     },
                                                 },
-                                                ...Record.collect(
-                                                    {
-                                                        check: { formats: [['style', '--verify-no-changes']], targets: node.checks, settings: { cache: true }, description: `Reports the IDE code style diagnostics of ${node.name}${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
-                                                        fix: { formats: [['style'], ['analyzers'], ['whitespace', '--no-restore']], targets: [], settings: { parallelism: false }, description: `Applies style and analyzer fixes to ${node.name}, then formats whitespace` },
-                                                    },
-                                                    (verb, { formats, targets, settings, description }) => ({
-                                                        verb,
-                                                        merge: true,
-                                                        target: {
-                                                            executor: context.nxExecutor('run'),
-                                                            options: {
-                                                                commands: [
-                                                                    ...formats.flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])),
-                                                                    ...targets.map((stated): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-target:${stated}`]),
-                                                                ],
-                                                                ...UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } })),
-                                                            },
-                                                            ...settings,
-                                                            dependsOn: [buildName],
-                                                            inputs: readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : [])),
-                                                            metadata: { description },
+                                                ...checkTargets,
+                                                {
+                                                    verb: 'fix',
+                                                    merge: true,
+                                                    target: {
+                                                        executor: context.nxExecutor('run'),
+                                                        options: {
+                                                            commands: [['style'], ['analyzers'], ['whitespace', '--no-restore']].flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])),
+                                                            ...UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } })),
                                                         },
-                                                    }),
-                                                ),
+                                                        parallelism: false,
+                                                        dependsOn: [buildName],
+                                                        inputs: readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : [])),
+                                                        metadata: { description: `Applies style and analyzer fixes to ${node.name}, then formats whitespace` },
+                                                    },
+                                                },
                                                 ...(node.test
                                                     ? [
                                                           {
@@ -449,7 +485,7 @@ const plugin = Plugin({
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                         ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
-                                    ...stamped(node.root, [node.file, ...report.evaluated, ...node.locks, ...closure.map(Struct.get('file'))]),
+                                    ...stamped(node.root, [node.file, ...ownImports, ...node.locks, ...closure.map(Struct.get('file'))]),
                                     ...(listings.length > 0 && { listings }),
                                     installed: Array.dedupe([...stamps.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]),
                                 };

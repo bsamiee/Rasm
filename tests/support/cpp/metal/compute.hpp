@@ -8,11 +8,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -39,6 +41,12 @@ enum class Gpu_feature : std::uint8_t {
     simd_matrix,
 };
 
+enum class Commit_mode : std::uint8_t {
+    unmeasured,
+    pass_timestamps,
+    stage_timestamps_precise,
+};
+
 template <typename... Arms>
 struct Overloaded : Arms... {
     using Arms::operator()...;
@@ -57,12 +65,60 @@ struct Texture_binding {
     id<MTLTexture> _Nullable texture;
 };
 
+struct Threadgroup_memory {
+    NSUInteger index{};
+    NSUInteger length{};
+};
+
+struct Function_constant {
+    NSUInteger index{};
+    std::variant<bool, std::uint32_t, std::int32_t, float> value{};
+};
+
+struct Stitched_graph {
+    std::string function_name{};
+    std::vector<std::string> steps{};
+    std::string next_step{"next_step"};
+};
+
 struct Dispatch {
     std::string entry;
     MTLSize grid;
     std::vector<Buffer_binding> buffers{};
     std::vector<Texture_binding> textures{};
     std::optional<MTLSize> threadgroup{};
+    std::vector<Threadgroup_memory> threadgroup_memory{};
+    std::vector<id<MTLAllocation>> indirect_resources{};
+    std::vector<Function_constant> constants{};
+    std::optional<Stitched_graph> stitched{};
+    std::optional<MTLSize> threadgroups{};
+    std::string pass_label{};
+};
+
+struct Render_attachment {
+    id<MTLTexture> _Nonnull texture;
+    MTLClearColor clear{0.0, 0.0, 0.0, 0.0};
+    MTLLoadAction load{MTLLoadActionClear};
+    MTLStoreAction store{MTLStoreActionStore};
+};
+
+struct Render_draw {
+    std::string vertex_entry;
+    std::string fragment_entry;
+    std::vector<Buffer_binding> vertex_buffers{};
+    std::vector<Buffer_binding> fragment_buffers{};
+    std::vector<Texture_binding> fragment_textures{};
+    std::vector<MTLColorWriteMask> write_masks{};
+    MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
+    NSUInteger vertex_count{3U};
+    NSUInteger instance_count{1U};
+    NSUInteger base_instance{0U};
+};
+
+struct Render_pass {
+    std::string label{};
+    std::vector<Render_attachment> colors{};
+    std::vector<Render_draw> draws{};
 };
 
 struct Kernel {
@@ -71,6 +127,34 @@ struct Kernel {
     MTLSize group;
     std::vector<Buffer_binding> buffers;
     std::vector<Texture_binding> textures;
+    std::vector<Threadgroup_memory> threadgroup_memory{};
+    std::vector<id<MTLAllocation>> indirect_resources{};
+    std::optional<MTLSize> threadgroups{};
+    std::string entry{};
+    std::string pass_label{};
+    std::optional<Stitched_graph> stitched{};
+    std::vector<Function_constant> constants{};
+};
+
+struct Compiled_draw {
+    id<MTLRenderPipelineState> _Nonnull pipeline;
+    std::vector<Buffer_binding> vertex_buffers;
+    std::vector<Buffer_binding> fragment_buffers;
+    std::vector<Texture_binding> fragment_textures;
+    std::vector<MTLPixelFormat> color_formats;
+    std::vector<MTLColorWriteMask> write_masks;
+    std::string vertex_entry;
+    std::string fragment_entry;
+    MTLPrimitiveType primitive;
+    NSUInteger vertex_count;
+    NSUInteger instance_count;
+    NSUInteger base_instance;
+};
+
+struct Compiled_render {
+    std::string label;
+    std::vector<Render_attachment> colors;
+    std::vector<Compiled_draw> draws;
 };
 
 struct Fill {
@@ -88,6 +172,48 @@ struct Gpu_interval {
     double end;
 
     constexpr auto seconds() const noexcept -> double { return end - start; }
+};
+
+struct Pass_timing {
+    std::string label;
+    double ns;
+};
+
+struct Commit_timing {
+    Gpu_interval gpu;
+    double encode_ns;
+    double cpu_wait_ns;
+    std::vector<Pass_timing> passes{};
+    std::vector<Pass_timing> stages{};
+};
+
+struct Counter_capabilities {
+    bool has_timestamp;
+    bool has_stage_utilization;
+    bool has_statistic;
+    bool at_stage_boundary;
+    bool at_draw_boundary;
+    bool at_dispatch_boundary;
+    bool at_tile_dispatch_boundary;
+    bool at_blit_boundary;
+};
+
+struct Sample_buffer_reading {
+    double gpu_ns;
+    std::optional<std::uint64_t> total_cycles{};
+    std::optional<std::uint64_t> vertex_cycles{};
+    std::optional<std::uint64_t> fragment_cycles{};
+    std::optional<std::uint64_t> render_target_cycles{};
+    std::optional<std::uint64_t> compute_invocations{};
+    std::optional<std::uint64_t> vertex_invocations{};
+    std::optional<std::uint64_t> fragment_invocations{};
+    std::optional<std::uint64_t> fragments_passed{};
+};
+
+struct Residency_metrics {
+    double residency_ns;
+    NSUInteger residency_bytes;
+    NSUInteger allocation_count;
 };
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -126,17 +252,62 @@ auto collected(Outcomes outcomes) -> std::expected<std::vector<typename Outcome:
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+class Residency_scope {
+public:
+    Residency_scope() noexcept = default;
+
+    Residency_scope(id<MTL4CommandQueue> _Nonnull queue, id<MTLResidencySet> _Nonnull set, Residency_metrics metrics) noexcept
+        : queue_{queue}, set_{set}, metrics_{metrics} {}
+
+    Residency_scope(const Residency_scope&) = delete;
+    auto operator=(const Residency_scope&) -> Residency_scope& = delete;
+
+    Residency_scope(Residency_scope&& other) noexcept
+        : queue_{std::exchange(other.queue_, nil)}, set_{std::exchange(other.set_, nil)}, metrics_{other.metrics_} {}
+
+    auto operator=(Residency_scope&& other) noexcept -> Residency_scope& {
+        const id<MTL4CommandQueue> _Nullable next_queue = std::exchange(other.queue_, nil);
+        const id<MTLResidencySet> _Nullable next_set = std::exchange(other.set_, nil);
+        const Residency_metrics next_metrics = other.metrics_;
+        release();
+        queue_ = next_queue;
+        set_ = next_set;
+        metrics_ = next_metrics;
+        return *this;
+    }
+
+    ~Residency_scope() { release(); }
+
+    auto metrics() const noexcept -> Residency_metrics { return metrics_; }
+
+private:
+    auto release() noexcept -> void {
+        std::ranges::for_each(queue_ != nil && set_ != nil ? std::optional{set_} : std::nullopt, [this](id<MTLResidencySet> _Nonnull active) noexcept {
+            [queue_ removeResidencySet:active];
+            [active endResidency];
+        });
+        queue_ = nil;
+        set_ = nil;
+    }
+
+    id<MTL4CommandQueue> _Nullable queue_{nil};
+    id<MTLResidencySet> _Nullable set_{nil};
+    Residency_metrics metrics_{};
+};
+
 class Gpu_commit {
 public:
     struct Report;
 
-    explicit Gpu_commit(std::shared_ptr<Report> report) noexcept
-        : report_{std::move(report)} {}
+    explicit Gpu_commit(std::shared_ptr<Report> report, double encode_ns = 0.0) noexcept
+        : report_{std::move(report)}, encode_ns_{encode_ns} {}
 
     auto wait() const -> std::expected<Gpu_interval, Compute_error>;
+    auto wait_timed(const std::function<std::chrono::steady_clock::time_point()>& clock) const -> std::expected<Commit_timing, Compute_error>;
 
 private:
     std::shared_ptr<Report> report_;
+    double encode_ns_{};
 };
 
 class Compute_harness {
@@ -146,6 +317,9 @@ public:
     static auto open(const std::filesystem::path& library_path) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;
+    auto library() const noexcept -> id<MTLLibrary> _Nonnull;
+    auto queue() const noexcept -> id<MTL4CommandQueue> _Nonnull;
+    auto library_path() const noexcept -> const std::filesystem::path&;
 
     // --- [RESOURCES]
 
@@ -153,14 +327,28 @@ public:
     auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
     auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, NSUInteger bytes_per_row = 0) const
         -> std::expected<id<MTLTexture>, Compute_error>;
+    auto texture_array(MTLSize extent, NSUInteger slices, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}) const -> std::expected<id<MTLTexture>, Compute_error>;
+    auto memoryless_texture(MTLSize extent, MTLPixelFormat format) const -> std::expected<id<MTLTexture>, Compute_error>;
+    auto heap(NSUInteger size, MTLStorageMode storage = MTLStorageModeShared) const -> std::expected<id<MTLHeap>, Compute_error>;
+    auto heap_buffer(id<MTLHeap> _Nonnull backing, NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
+    auto heap_texture(id<MTLHeap> _Nonnull backing, MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage) const -> std::expected<id<MTLTexture>, Compute_error>;
+    auto residency_scope(std::span<const id<MTLAllocation>> allocations, const std::function<std::chrono::steady_clock::time_point()>& clock) const -> std::expected<Residency_scope, Compute_error>;
 
     // --- [SUBMISSION]
 
     auto compile(std::span<const std::variant<Dispatch, Fill, Copy>> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy>>, Compute_error>;
+    auto compile_graph(std::span<const std::variant<Dispatch, Fill, Copy, Render_pass>> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>, Compute_error>;
     auto commit(std::span<const std::variant<Kernel, Fill, Copy>> commands) const -> std::expected<Gpu_commit, Compute_error>;
+    auto commit_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands,
+        Commit_mode mode = Commit_mode::unmeasured,
+        const std::optional<std::function<std::chrono::steady_clock::time_point()>>& clock = std::nullopt) const -> std::expected<Gpu_commit, Compute_error>;
     auto run(std::span<const std::variant<Dispatch, Fill, Copy>> steps) const -> std::expected<Gpu_interval, Compute_error>;
+    auto run_graph(std::span<const std::variant<Dispatch, Fill, Copy, Render_pass>> steps,
+        Commit_mode mode = Commit_mode::unmeasured,
+        const std::optional<std::function<std::chrono::steady_clock::time_point()>>& clock = std::nullopt) const -> std::expected<Commit_timing, Compute_error>;
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
         -> std::expected<void, Compute_error>;
+    auto sample_counter_pass(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Sample_buffer_reading, Compute_error>;
 
     // --- [READBACK]
 
@@ -200,8 +388,8 @@ private:
         NSUInteger row_bytes;
         NSUInteger required_bytes;
         NSUInteger block_bytes;
-        MTLDataType component;
         NSUInteger channels;
+        MTLDataType component;
     };
 
     template <typename T>
@@ -245,5 +433,7 @@ auto select_device() -> std::expected<id<MTLDevice>, Compute_error>;
 auto supporting(id<MTLDevice> _Nonnull device, std::span<const Gpu_feature> features) -> std::expected<void, Compute_error>;
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
+
+auto query_counter_capabilities(id<MTLDevice> _Nonnull device) -> Counter_capabilities;
 
 }

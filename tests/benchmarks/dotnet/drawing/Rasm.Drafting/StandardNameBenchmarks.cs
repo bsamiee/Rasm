@@ -56,5 +56,5 @@ public class StandardNameBenchmarks {
 
     private ulong Digest(IEnumerable<StandardName> names)
         => DraftingFixtures.Digest(Label, names.Select(static name => string.Join('|',
-            name.Standard.Fields.Choose(field => name.Fields.Find(field).Map(value => $"{field.Key}={value}")))));
+            name.Fields.Map(static entry => $"{entry.Field.Key}={entry.Value}"))));
 }

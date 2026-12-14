@@ -9,7 +9,7 @@ Redundant `As` or downcast operator, delete the narrowing.
 |  [01]   | Name     | `RedundantNarrowing`             |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `RedundantNarrowingAnalyzer`     |
+|  [04]   | Analyzer | `RedundantNarrowingRule`         |
 |  [05]   | Code fix | `LanguageExtCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

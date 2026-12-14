@@ -12,7 +12,7 @@ use rustc_middle::ty::{AdtDef, TyCtxt};
 use rustc_span::Span;
 
 use super::has_temporary_drop;
-use crate::{Renderings, associated_trait, emit, expanded_externally, impl_owner, suggest};
+use crate::{Renderings, Shared, associated_trait, emit, expanded_externally, impl_owner, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) const fn new(_: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: Renderings) -> Self { Self { format_args, renderings, pending: LocalDefIdMap::default() } }
+    pub(crate) fn new(_: TyCtxt<'_>, shared: &Shared) -> Self { Self { format_args: shared.format_args.clone(), renderings: shared.renderings.clone(), pending: LocalDefIdMap::default() } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

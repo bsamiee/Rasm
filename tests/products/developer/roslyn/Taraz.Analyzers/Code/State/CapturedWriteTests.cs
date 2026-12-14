@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.State;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteAnalyzer> {
+public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRule> {
 
     // --- [READS]
 

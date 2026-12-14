@@ -30,12 +30,15 @@ public static class Framing {
         => [new(Some(screenPort), Viewport: true), new(None, Viewport: false), .. toSeq(settings.GetCustomRenderSizes()).Map(static size => new RenderSize(Some(size), Viewport: false))];
 
     public static IO<Unit> Choose(RenderSettingsSource.Section section, RenderSize size)
-        => from sized in RenderSettingsSource.Edit(section, scope => IO.lift(() => {
-            scope.Settings.UseViewportSize = size.Viewport;
-            size.Size.Iter(pixels => scope.Settings.ImageSize = pixels);
-        }))
-           from preset in SectionModels.Write(section.Host, Provider.RhinoSettings, data => IO.lift(() => data.CustomImageSizeIsPreset = size.Preset))
-           select unit;
+        => SectionModels.Write(section.Host, Provider.RhinoSettings, data =>
+            (from settings in use(Products.Of(data.GetRenderSettings))
+             from written in IO.lift(() => {
+                 settings.UseViewportSize = size.Viewport;
+                 size.Size.Iter(pixels => settings.ImageSize = pixels);
+                 data.SetRenderSettings(settings);
+                 data.CustomImageSizeIsPreset = size.Preset;
+             })
+             select written).Bracket());
 
     // --- [GUIDES]
 

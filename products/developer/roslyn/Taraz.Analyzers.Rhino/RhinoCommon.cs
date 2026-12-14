@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -115,9 +114,8 @@ internal static class RhinoResults {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ActiveDocumentAnalyzer() : RuleAnalyzer(Descriptors.s_activeDocument) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocument) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<IAssemblySymbol> hosts = [.. new[] { host.RhinoDoc?.ContainingAssembly, host.Component?.ContainingAssembly }.OfType<IAssemblySymbol>()];
         ImmutableArray<ISymbol> serialNumbers = Declared(compilation, "P:Rhino.RhinoDoc.RuntimeSerialNumber");
@@ -158,9 +156,8 @@ public sealed class ActiveDocumentAnalyzer() : RuleAnalyzer(Descriptors.s_active
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.s_scriptRunner, Descriptors.s_scriptInEventWatcher) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, Descriptors.s_scriptInEventWatcher) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<IMethodSymbol> scripts = Members(host.RhinoApp, "RunScript");
         ImmutableArray<ISymbol> watchers = Declared(compilation, "E:Rhino.RhinoDoc.DeleteRhinoObject");
@@ -201,9 +198,8 @@ public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.s_scriptRu
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DisplayModeOverrideAnalyzer() : RuleAnalyzer(Descriptors.s_displayModeOverride) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+public sealed class DisplayModeOverrideRule() : RuleSource(Descriptors.s_displayModeOverride) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => Members(HostTypes.For(compilation).ObjectAttributes, "SetDisplayModeOverride") is { IsEmpty: false } overrides
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (invocation, _) =>
                 Among(invocation.TargetMethod, overrides) && !RhinoResults.Discarded(invocation)
@@ -212,9 +208,8 @@ public sealed class DisplayModeOverrideAnalyzer() : RuleAnalyzer(Descriptors.s_d
             : [];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.s_macGuard) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? supported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.SupportedOSPlatformAttribute");
@@ -265,9 +260,8 @@ public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.s_macGuard) {
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DiscardedUndoSerialAnalyzer() : RuleAnalyzer(Descriptors.s_discardedUndoSerial) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+public sealed class DiscardedUndoSerialRule() : RuleSource(Descriptors.s_discardedUndoSerial) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
             is { IsEmpty: false } begins
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
@@ -277,9 +271,8 @@ public sealed class DiscardedUndoSerialAnalyzer() : RuleAnalyzer(Descriptors.s_d
             : [];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EmptyStringDeleteAnalyzer() : RuleAnalyzer(Descriptors.s_emptyStringDelete) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStringDelete) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<ISymbol> empty = Declared(compilation, "F:System.String.Empty");
         ControlFlow flow = ControlFlow.For(compilation);
         return HostTypes.For(compilation).StringTables.SelectMany(static table => Members(table, "SetString"))
@@ -299,9 +292,8 @@ public sealed class EmptyStringDeleteAnalyzer() : RuleAnalyzer(Descriptors.s_emp
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LoadProtectionBesideOutAnalyzer() : RuleAnalyzer(Descriptors.s_loadProtectionBesideOut) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class LoadProtectionBesideOutRule() : RuleSource(Descriptors.s_loadProtectionBesideOut) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         static ISymbol? Held(IOperation value)
             => Stripped(value) switch {
                 IDeclarationExpressionOperation { Expression: ILocalReferenceOperation { Local: var local } } => local,
@@ -334,9 +326,8 @@ public sealed class LoadProtectionBesideOutAnalyzer() : RuleAnalyzer(Descriptors
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LoadedPlugInIdAnalyzer() : RuleAnalyzer(Descriptors.s_loadedPlugInId) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class LoadedPlugInIdRule() : RuleSource(Descriptors.s_loadedPlugInId) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<ISymbol> loads = Declared(compilation, "M:Rhino.PlugIns.PlugIn.LoadPlugIn(System.String,System.Guid@)");
         ImmutableArray<ISymbol> successes = Declared(compilation, "F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded");
         ImmutableArray<ISymbol> empty = Declared(compilation, "F:System.Guid.Empty");
@@ -387,9 +378,8 @@ public sealed class LoadedPlugInIdAnalyzer() : RuleAnalyzer(Descriptors.s_loaded
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RenderChangeAnalyzer() : RuleAnalyzer(Descriptors.s_renderChange) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class RenderChangeRule() : RuleSource(Descriptors.s_renderChange) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         LanguageExtTypes effects = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> lifts = Members(effects.IOModule, "lift");
@@ -427,9 +417,8 @@ public sealed class RenderChangeAnalyzer() : RuleAnalyzer(Descriptors.s_renderCh
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.s_locationBeforeTwoPoint) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class LocationBeforeTwoPointRule() : RuleSource(Descriptors.s_locationBeforeTwoPoint) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<INamedTypeSymbol> viewports = HostTypes.For(compilation).Viewports;
         ImmutableArray<IMethodSymbol> locations = [.. viewports.SelectMany(static viewport => Members(viewport, "SetCameraLocation", "SetCameraLocations"))];
         ControlFlow flow = ControlFlow.For(compilation);
@@ -461,9 +450,8 @@ public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SingleFailureCodeAnalyzer() : RuleAnalyzer(Descriptors.s_singleFailureCode) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SingleFailureCodeRule() : RuleSource(Descriptors.s_singleFailureCode) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<IMethodSymbol> coded = Members(HostTypes.For(compilation).Mesh, "CollapseFacesByEdgeLength");
         ControlFlow flow = ControlFlow.For(compilation);
         static IOperation? Code(IOperation value) => Stripped(value) is { ConstantValue: { HasValue: true, Value: -1 or -2 } } code ? code : null;
@@ -490,9 +478,8 @@ public sealed class SingleFailureCodeAnalyzer() : RuleAnalyzer(Descriptors.s_sin
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.s_unclearedObjectEffect) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class UnclearedObjectEffectRule() : RuleSource(Descriptors.s_unclearedObjectEffect) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<ISymbol> attributes = Declared(compilation, "P:Rhino.Display.DisplayPipeline.DisplayPipelineAttributes");
         ControlFlow flow = ControlFlow.For(compilation);
@@ -546,9 +533,8 @@ public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.s
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.s_foreignInstanceIndex) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ForeignInstanceIndexRule() : RuleSource(Descriptors.s_foreignInstanceIndex) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<ISymbol> indices = Declared(compilation, "P:Rhino.DocObjects.InstanceDefinition.Index");
         ImmutableArray<ISymbol> serials = Declared(compilation, "P:Rhino.RhinoDoc.RuntimeSerialNumber");
@@ -604,9 +590,8 @@ public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.s_
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.s_unsetSentinel) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<ISymbol> scalarMissing = Declared(compilation, "F:Rhino.RhinoMath.UnsetValue", "F:Rhino.RhinoMath.UnsetSingle");
         ImmutableArray<ISymbol> geometryMissing = [

@@ -4,16 +4,14 @@ using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DerivativeElementAnalyzer() : RuleAnalyzer(Descriptors.s_derivativeElement) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativeElement) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? jet = types.GetOrCreateTypeByMetadataName("HyperJet.DDScalar");
         INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));

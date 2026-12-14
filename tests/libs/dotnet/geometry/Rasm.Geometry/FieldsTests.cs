@@ -13,8 +13,8 @@ public sealed class FieldsTests {
 
     [Fact]
     public void BoundsValidatesOrderAndFinitenessAndComputesLatticeOperations() {
-        Expect.FailedReason(Bounds.Validated(new(2d, 0d, 0d), new(1d, 1d, 1d)), GeometryRule.Order);
-        Expect.FailedReason(Bounds.Validated(new(double.NaN, 0d, 0d), new(1d, 1d, 1d)), GeometryRule.Range);
+        Expect.FailedReason(Bounds.Validated(new(2d, 0d, 0d), new(1d, 1d, 1d)), GeometryReason.Order);
+        Expect.FailedReason(Bounds.Validated(new(double.NaN, 0d, 0d), new(1d, 1d, 1d)), GeometryReason.Range);
 
         Bounds a = Bounds.Validated(new(0d, 0d, 0d), new(2d, 2d, 2d)).ThrowIfFail();
         Bounds b = Bounds.Validated(new(1d, -1d, 0.5d), new(3d, 1d, 4d)).ThrowIfFail();
@@ -32,7 +32,7 @@ public sealed class FieldsTests {
         Bounds inflated = a.Inflated(0.5d).ThrowIfFail();
         TransformsTests.Close(new(-0.5d, -0.5d, -0.5d), inflated.Min, 1e-12, "inflated min");
         TransformsTests.Close(new(2.5d, 2.5d, 2.5d), inflated.Max, 1e-12, "inflated max");
-        Expect.FailedReason(a.Inflated(-1.5d), GeometryRule.Order);
+        Expect.FailedReason(a.Inflated(-1.5d), GeometryReason.Order);
     }
 
     [Fact]
@@ -56,9 +56,9 @@ public sealed class FieldsTests {
 
     [Fact]
     public void HalfSpaceNormalizesExtremeNormalsWithoutOverflowOrUnderflow() {
-        Expect.FailedReason(ScalarField.HalfSpace.Validated(new(double.NaN, 0d, 0d), new(1d, 0d, 0d)), GeometryRule.Range);
-        Expect.FailedReason(ScalarField.HalfSpace.Validated(new(0d, 0d, 0d), new(0d, 0d, 0d)), GeometryRule.Degenerate);
-        Expect.FailedReason(ScalarField.HalfSpace.Validated(new(0d, 0d, 0d), new(double.NaN, 1d, 0d)), GeometryRule.Degenerate);
+        Expect.FailedReason(ScalarField.HalfSpace.Validated(new(double.NaN, 0d, 0d), new(1d, 0d, 0d)), GeometryReason.Range);
+        Expect.FailedReason(ScalarField.HalfSpace.Validated(new(0d, 0d, 0d), new(0d, 0d, 0d)), GeometryReason.Degenerate);
+        Expect.FailedReason(ScalarField.HalfSpace.Validated(new(0d, 0d, 0d), new(double.NaN, 1d, 0d)), GeometryReason.Degenerate);
 
         ScalarField.HalfSpace huge = ScalarField.HalfSpace.Validated(new(1d, 0d, 0d), new(1e200, 0d, 0d)).ThrowIfFail();
         ScalarField.HalfSpace tiny = ScalarField.HalfSpace.Validated(new(0d, 2d, 0d), new(0d, 1e-200, 0d)).ThrowIfFail();
@@ -72,8 +72,8 @@ public sealed class FieldsTests {
 
     [Fact]
     public void BallAndBoxComputeExactSignedDistancesInsideOnBoundaryAndOutside() {
-        Expect.FailedReason(ScalarField.Ball.Validated(new(double.NaN, 0d, 0d), 1d), GeometryRule.Range);
-        Expect.FailedReason(ScalarField.Ball.Validated(new(0d, 0d, 0d), 0d), GeometryRule.Range);
+        Expect.FailedReason(ScalarField.Ball.Validated(new(double.NaN, 0d, 0d), 1d), GeometryReason.Range);
+        Expect.FailedReason(ScalarField.Ball.Validated(new(0d, 0d, 0d), 0d), GeometryReason.Range);
 
         ScalarField.Ball ball = ScalarField.Ball.Validated(new(1d, 2d, 3d), 5d).ThrowIfFail();
         Assert.Equal(-5d, ball.Distance(new(1d, 2d, 3d)), 1e-12);
@@ -107,7 +107,7 @@ public sealed class FieldsTests {
 
     [Fact]
     public void UniformHasConstantDistanceAndRejectsNonFinite() {
-        Expect.FailedReason(ScalarField.Uniform.Validated(double.NaN), GeometryRule.Range);
+        Expect.FailedReason(ScalarField.Uniform.Validated(double.NaN), GeometryReason.Range);
         ScalarField.Uniform uniform = ScalarField.Uniform.Validated(2.5d).ThrowIfFail();
         Assert.Equal(2.5d, uniform.Distance(new(10d, -5d, 3d)), 1e-12);
     }
@@ -157,8 +157,8 @@ public sealed class FieldsTests {
         Assert.Equal(a.Bounds, diff.Bounds);
         Assert.Equal(2d, diff.Distance(new(2d, 0d, 0d)), 1e-12);
 
-        Expect.FailedReason(ScalarField.Blend.Validated(a, b, 0d), GeometryRule.Range);
-        Expect.FailedReason(ScalarField.Blend.Validated(a, b, double.NaN), GeometryRule.Range);
+        Expect.FailedReason(ScalarField.Blend.Validated(a, b, 0d), GeometryReason.Range);
+        Expect.FailedReason(ScalarField.Blend.Validated(a, b, double.NaN), GeometryReason.Range);
         ScalarField.Blend blend = ScalarField.Blend.Validated(a, b, 2d).ThrowIfFail();
         Assert.Equal(-1.5d, blend.Distance(new(1d, 0d, 0d)), 1e-12);
         Assert.Equal(Some(Bounds.Validated(new(-2.5d, -2.5d, -2.5d), new(4.5d, 2.5d, 2.5d)).ThrowIfFail()), blend.Bounds);
@@ -175,7 +175,7 @@ public sealed class FieldsTests {
         Assert.Equal(Some(Bounds.Validated(new(-2.2d, -2.2d, -2.2d), new(2.2d, 2.2d, 2.2d)).ThrowIfFail()), shell.Bounds);
 
         AffineMap anisotropic = AffineMap.Validated(new(2d, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
-        Expect.FailedReason(ScalarField.Moved.Of(a, anisotropic, 1e-6), GeometryRule.Distortion);
+        Expect.FailedReason(ScalarField.Moved.Of(a, anisotropic, 1e-6), GeometryReason.Distortion);
 
         AffineMap reflectedScaled = AffineMap.Validated(new(-2d, 0d, 0d), new(0d, 2d, 0d), new(0d, 0d, 2d), new(10d, 0d, 0d)).ThrowIfFail();
         ScalarField.Moved moved = ScalarField.Moved.Of(a, reflectedScaled, 1e-6).ThrowIfFail();

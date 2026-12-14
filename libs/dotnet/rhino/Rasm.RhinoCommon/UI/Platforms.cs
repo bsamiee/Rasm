@@ -10,6 +10,8 @@ internal interface IHostPlatform {
 
     public HostEvent<Unit> Changed { get; }
 
+    public HostEvent<Unit> ColorsPicked { get; }
+
     public IO<AccessibilityDisplay> Accessibility { get; }
 
     public IO<Unit> Digits(Control control);

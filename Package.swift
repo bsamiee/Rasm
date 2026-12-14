@@ -17,6 +17,10 @@ let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("all"
 let suiteDependencies = ["TestSupport", "TestingSupport", "CustomDump", "IssueReportingTestSupport"]
 let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
+    // --- [LOCAL]
+
+    (.package(path: "libs/swift/macos/DarwinExports"), ["DarwinExports"]), (.package(path: "libs/swift/macos/VisionRecognition"), ["VisionRecognition"]),
+
     // --- [LANGUAGE]
 
     (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]), (.package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"), ["AsyncAlgorithms"]),
@@ -184,7 +188,6 @@ let exported: [(target: Target, suite: [String]?)] = [
         library("Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Encoding", "Interface", "Pointer", "Rendering", "Algorithms", "OrderedCollections"], swift: resourceSwiftSettings),
         ["Pointer"]
     ), (library("Privacy", "libs/swift/macos/Privacy", ["Concurrency", "Encoding", "Host", "MacOSSPI", "Processes", "AsyncAlgorithms", "CasePaths"]), nil),
-    (library("VisionRecognition", "libs/swift/macos/VisionRecognition", ["Encoding", "CasePaths", "OrderedCollections"]), nil),
 
     // --- [APPLICATIONS]
 
@@ -199,10 +202,9 @@ let exported: [(target: Target, suite: [String]?)] = [
     ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"]), nil),
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"]), nil)
 ]
-let darwinExports: (target: Target, suite: [String]?) = (
-    target: library("DarwinExports", "libs/swift/macos/DarwinExports", ["Concurrency", "DarwinExportsABI", "Encoding", "VisionRecognition", "CasePaths"], linker: linkerSettings),
-    suite: ["DarwinExportsABI", "VisionRecognition"]
-)
+let darwinExportsSuite: Target = .testTarget(
+    name: "DarwinExportsTests", dependencies: (["DarwinExports", "DarwinExportsABI", "VisionRecognition"] + suiteDependencies).map(dependency), path: "tests/libs/swift/macos/DarwinExports",
+    swiftSettings: swiftSettings, linkerSettings: linkerSettings)
 let plugins: [Target] = [.plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")]
 let unexported: [(target: Target, suite: [String]?)] = [
 
@@ -250,8 +252,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
-    products: exported.map { module in .library(name: module.target.name, targets: [module.target.name]) } + [
-        .library(name: darwinExports.target.name, type: .dynamic, targets: [darwinExports.target.name])
-    ] + plugins.map { plugin in .plugin(name: plugin.name, targets: [plugin.name]) }, dependencies: catalog.map(\.dependency),
-    targets: exported.map(\.target) + [darwinExports.target] + plugins + unexported.map(\.target)
-        + (exported + [darwinExports] + unexported).compactMap { module in module.suite.map { dependencies in suite(of: module.target, dependencies) } }, cLanguageStandard: cLanguageStandard)
+    products: exported.map { module in .library(name: module.target.name, targets: [module.target.name]) } + plugins.map { plugin in .plugin(name: plugin.name, targets: [plugin.name]) },
+    dependencies: catalog.map(\.dependency),
+    targets: exported.map(\.target) + plugins + unexported.map(\.target) + [darwinExportsSuite]
+        + (exported + unexported).compactMap { module in module.suite.map { dependencies in suite(of: module.target, dependencies) } }, cLanguageStandard: cLanguageStandard)

@@ -30,49 +30,30 @@ public sealed record ArchiveRead(File3dm Model, Option<string> Log);
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class RelationKind {
+    public static readonly RelationKind OnLayer = new(ModelComponentType.Layer);
+    public static readonly RelationKind UsesMaterial = new(ModelComponentType.Material);
+    public static readonly RelationKind UsesLinetype = new(ModelComponentType.LinePattern);
+    public static readonly RelationKind UsesHatchPattern = new(ModelComponentType.HatchPattern);
+    public static readonly RelationKind UsesDimensionStyle = new(ModelComponentType.DimStyle);
+    public static readonly RelationKind InGroup = new(ModelComponentType.Group);
+    public static readonly RelationKind InstanceOf = new(ModelComponentType.InstanceDefinition);
+    public static readonly RelationKind MemberOf = new(ModelComponentType.InstanceDefinition);
+    public static readonly RelationKind ChildOf = new(ModelComponentType.Layer);
+    public static readonly RelationKind LayerMaterial = new(ModelComponentType.Material);
+    public static readonly RelationKind LayerLinetype = new(ModelComponentType.LinePattern);
 
-    // --- [KINDS]
-
-    public static readonly RelationKind OnLayer = From<File3dmObject>(ModelComponentType.Layer, static item => At(item.Attributes.LayerIndex));
-    public static readonly RelationKind UsesMaterial = From<File3dmObject>(ModelComponentType.Material, static item =>
-        item.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject ? At(item.Attributes.MaterialIndex) : []);
-    public static readonly RelationKind UsesLinetype = From<File3dmObject>(ModelComponentType.LinePattern, static item =>
-        item.Attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? At(item.Attributes.LinetypeIndex) : []);
-    public static readonly RelationKind UsesHatchPattern = From<File3dmObject>(ModelComponentType.HatchPattern, static item => item.Geometry is Hatch hatch ? At(hatch.PatternIndex) : []);
-    public static readonly RelationKind UsesDimensionStyle = From<File3dmObject>(ModelComponentType.DimStyle, static item => item.Geometry is AnnotationBase annotation ? At(annotation.DimensionStyleId) : []);
-    public static readonly RelationKind InGroup = From<File3dmObject>(ModelComponentType.Group, static item => Conversions.Rows(item.Attributes.GetGroupList()).Map(Left<int, Guid>));
-    public static readonly RelationKind InstanceOf = From<File3dmObject>(ModelComponentType.InstanceDefinition, static item => item.Geometry is InstanceReferenceGeometry placed ? At(placed.ParentIdefId) : []);
-    public static readonly RelationKind MemberOf = new(ModelComponentType.InstanceDefinition, typeof(InstanceDefinitionGeometry), static component =>
-        component is InstanceDefinitionGeometry definition
-            ? Conversions.Rows(definition.GetObjectIds()).Map(member => (member, Right<int, Guid>(definition.Id)))
-            : []);
-    public static readonly RelationKind ChildOf = From<Layer>(ModelComponentType.Layer, static layer => At(layer.ParentLayerId));
-    public static readonly RelationKind LayerMaterial = From<Layer>(ModelComponentType.Material, static layer => At(layer.RenderMaterialIndex));
-    public static readonly RelationKind LayerLinetype = From<Layer>(ModelComponentType.LinePattern, static layer => At(layer.LinetypeIndex));
-
-    internal ModelComponentType Target { get; }
-    internal Type Source { get; }
-    internal Func<ModelComponent, Seq<(Guid Source, Either<int, Guid> Reference)>> Read { get; }
-
-    // --- [REFERENCES]
-
-    private static RelationKind From<T>(ModelComponentType target, Func<T, Seq<Either<int, Guid>>> references) where T : ModelComponent
-        => new(target, typeof(T), component => component is T row ? references(row).Map(reference => (row.Id, reference)) : []);
-
-    private static Seq<Either<int, Guid>> At(int index) => Conversions.Present(index).Map(Left<int, Guid>).ToSeq();
-
-    private static Seq<Either<int, Guid>> At(Guid id) => Conversions.Present(id).Map(Right<int, Guid>).ToSeq();
+    public ModelComponentType Target { get; }
 }
 
 public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdentity Target, RelationKind Kind) : IEdge<ComponentIdentity>;
 
 public sealed record DanglingLink(Guid Source, RelationKind Kind, Either<int, Guid> Reference);
 
-public sealed record ArchiveGraph(ArrayBidirectionalGraph<ComponentIdentity, ComponentRelation> Components, Seq<DanglingLink> Dangling, HashMap<Guid, string> Sources) {
+public sealed record ArchiveGraph(IBidirectionalGraph<ComponentIdentity, ComponentRelation> Components, Seq<DanglingLink> Dangling, HashMap<Guid, string> Sources) {
+    private static readonly FrozenSet<ModelComponentType> s_targets = RelationKind.Items.Select(static kind => kind.Target).ToFrozenSet();
+
     public Seq<ComponentIdentity> Unreferenced
-        => toHashSet(toSeq(RelationKind.Items).Map(static kind => kind.Target)) switch {
-            var targets => toSeq(Components.Vertices).Filter(vertex => Components.IsInEdgesEmpty(vertex) && targets.Contains(vertex.Type)).Strict(),
-        };
+        => toSeq(Components.Vertices.Where(vertex => s_targets.Contains(vertex.Type) && Components.IsInEdgesEmpty(vertex))).Strict();
 
     public HashMap<RelationKind, int> Coverage
         => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
@@ -86,9 +67,11 @@ public sealed record ArchiveDiff(
     HashSet<ComponentRelation> Linked,
     HashSet<ComponentRelation> Unlinked) {
     public static ArchiveDiff Of(ArchiveGraph before, ArchiveGraph after)
-        => (toHashSet(before.Components.Vertices), toHashSet(after.Components.Vertices), toHashSet(before.Components.Edges), toHashSet(after.Components.Edges)) switch {
-            var (was, now, wasLinked, nowLinked) => new(now.Except(was), was.Except(now), nowLinked.Except(wasLinked), wasLinked.Except(nowLinked)),
-        };
+        => new(
+            toHashSet(after.Components.Vertices.Where(vertex => !before.Components.ContainsVertex(vertex))),
+            toHashSet(before.Components.Vertices.Where(vertex => !after.Components.ContainsVertex(vertex))),
+            toHashSet(after.Components.Edges.Where(edge => !before.Components.ContainsEdge(edge))),
+            toHashSet(before.Components.Edges.Where(edge => !after.Components.ContainsEdge(edge))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,27 +86,30 @@ public static class Archives {
     // --- [READS]
 
     public static IO<ArchiveGraph> Graph(File3dm archive)
-        => from rows in IO.lift(() => Seq<System.Collections.Generic.IEnumerable<ModelComponent>>(
-               archive.AllLayers, archive.AllMaterials, archive.AllLinetypes, archive.AllHatchPatterns, archive.AllDimStyles, archive.AllGroups, archive.AllInstanceDefinitions, archive.Objects)
-               .Bind(static table => Conversions.Rows(table)).Strict())
-           let vertices = rows.Filter(static component => !component.IsSystemComponent)
-               .Map(static component => (Identity: new ComponentIdentity(component.Id, component.ComponentType), component.Index)).Strict()
-           let byType = rows.ToLookup(static component => component.GetType())
-           let byId = toHashMap(vertices.Map(static vertex => (vertex.Identity.Id, vertex.Identity)))
-           let byIndex = toHashMap(vertices.Map(static vertex => ((vertex.Identity.Type, vertex.Index), vertex.Identity)))
-           let resolved = (from kind in toSeq(RelationKind.Items)
-                           from reference in toSeq(byType[kind.Source]).Bind(kind.Read)
-                           let edge = from source in byId.Find(reference.Source)
-                                      from target in reference.Reference.Match(Left: index => byIndex.Find((kind.Target, index)),
-                                          Right: id => byId.Find(id).Filter(target => target.Type == kind.Target))
-                                      select new ComponentRelation(source, target, kind)
-                           select edge.ToEither(() => new DanglingLink(reference.Source, kind, reference.Reference))).PartitionSequence()
-           let outEdges = resolved.Rights.ToLookup(static edge => edge.Source)
+        => from layers in IO.lift(() => Conversions.Rows(archive.AllLayers))
+           from definitions in IO.lift(() => Conversions.Rows(archive.AllInstanceDefinitions))
+           from indexed in IO.lift(() => Seq<System.Collections.Generic.IEnumerable<ModelComponent>>(
+                   layers, archive.AllMaterials, archive.AllLinetypes, archive.AllHatchPatterns, archive.AllDimStyles, archive.AllGroups, definitions)
+               .SelectMany(static table => table).Where(static component => !component.IsSystemComponent)
+               .Select(static component => (Identity: ComponentIdentity.Of(component), component.Index)).ToArray())
+           from placed in IO.lift(() => (from item in archive.Objects
+                                         let identity = ComponentIdentity.Of(item)
+                                         select (Identity: identity, References: Reference.Of(identity.Id, item.Attributes, item.Geometry))).ToArray())
+           from owned in IO.lift(() => layers.SelectMany(static layer => Reference.Of(layer)).Concat(definitions.SelectMany(static definition => Reference.Of(definition))).ToArray())
+           let byId = indexed.Select(static row => row.Identity).Concat(placed.Select(static row => row.Identity)).ToDictionary(static identity => identity.Id)
+           let byIndex = indexed.ToFrozenDictionary(static row => (row.Identity.Type, row.Index), static row => row.Identity)
+           let links = placed.SelectMany(static row => row.References).Concat(owned).Where(static reference => reference.Stated)
+               .Select(reference => (Reference: reference, Edge: reference.Resolved(byId, byIndex))).ToArray()
+           from graph in IO.lift(() => {
+               BidirectionalGraph<ComponentIdentity, ComponentRelation> held = new(allowParallelEdges: true, byId.Count);
+               held.AddVertexRange(byId.Values);
+               held.AddEdgeRange(toSeq(links).Choose(static link => link.Edge));
+               return held;
+           })
            select new ArchiveGraph(
-               vertices.Map(static vertex => vertex.Identity).ToBidirectionalGraph(vertex => outEdges[vertex], allowParallelEdges: true).ToArrayBidirectionalGraph(),
-               resolved.Lefts,
-               toHashMap(byType[typeof(InstanceDefinitionGeometry)].OfType<InstanceDefinitionGeometry>()
-                   .Where(static definition => definition.IsLinkedType).Select(static definition => (definition.Id, definition.SourceArchive))));
+               graph,
+               toSeq(links.Where(static link => link.Edge.IsNone).Select(static link => link.Reference.Dangling)).Strict(),
+               toHashMap(definitions.Filter(static definition => definition.IsLinkedType).Map(static definition => (definition.Id, definition.SourceArchive))));
 
     public static IO<Transform> Scaling(File3dm archive, RhinoDoc doc)
         => IO.lift(() => Conversions.Required(Conversions.Present(LengthUnit.Scale(archive.Settings.ModelUnits, doc.ModelUnits)).Filter(static scale => scale > 0d))
@@ -151,4 +137,44 @@ public static class Archives {
     public static IO<StepOutcome> Persist(File3dm archive, OutputPath path, File3dmWriteOptions options)
         => StepOutcome.Write(path, target => IO.lift(() =>
             archive.WriteWithLog(target, options, out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Unwritable, target, inner: Error.New(log))));
+
+    // --- [REFERENCES]
+
+    private readonly record struct Reference(RelationKind Kind, Guid Source, int Index, Guid Id) {
+        private Reference(RelationKind kind, Guid source, int index) : this(kind, source, index, Guid.Empty) { }
+
+        private Reference(RelationKind kind, Guid source, Guid id) : this(kind, source, -1, id) { }
+
+        public bool Stated => Index >= 0 || Id != Guid.Empty;
+
+        public DanglingLink Dangling => new(Source, Kind, Index >= 0 ? Left<int, Guid>(Index) : Right<int, Guid>(Id));
+
+        public static Reference[] Of(Guid source, ObjectAttributes attributes, GeometryBase? geometry) => [
+            new(RelationKind.OnLayer, source, attributes.LayerIndex),
+            new(RelationKind.UsesMaterial, source, attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject ? attributes.MaterialIndex : -1),
+            new(RelationKind.UsesLinetype, source, attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? attributes.LinetypeIndex : -1),
+            geometry switch {
+                Hatch hatch => new(RelationKind.UsesHatchPattern, source, hatch.PatternIndex),
+                AnnotationBase annotation => new(RelationKind.UsesDimensionStyle, source, annotation.DimensionStyleId),
+                InstanceReferenceGeometry placed => new(RelationKind.InstanceOf, source, placed.ParentIdefId),
+                _ => new(RelationKind.InstanceOf, source, Guid.Empty),
+            },
+            .. (attributes.GetGroupList() ?? []).Select(group => new Reference(RelationKind.InGroup, source, group)),
+        ];
+
+        public static Reference[] Of(Layer layer) => [
+            new(RelationKind.ChildOf, layer.Id, layer.ParentLayerId),
+            new(RelationKind.LayerMaterial, layer.Id, layer.RenderMaterialIndex),
+            new(RelationKind.LayerLinetype, layer.Id, layer.LinetypeIndex),
+        ];
+
+        public static Reference[] Of(InstanceDefinitionGeometry definition)
+            => [.. (definition.GetObjectIds() ?? []).Select(member => new Reference(RelationKind.MemberOf, member, definition.Id))];
+
+        public Option<ComponentRelation> Resolved(System.Collections.Generic.Dictionary<Guid, ComponentIdentity> byId, FrozenDictionary<(ModelComponentType Type, int Index), ComponentIdentity> byIndex)
+            => byId.TryGetValue(Source, out ComponentIdentity? source)
+                && (Index >= 0 ? byIndex.TryGetValue((Kind.Target, Index), out ComponentIdentity? target) : byId.TryGetValue(Id, out target) && target.Type == Kind.Target)
+                ? new ComponentRelation(source, target, Kind)
+                : None;
+    }
 }

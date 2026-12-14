@@ -9,7 +9,7 @@ Undo record serial discarded, pass it to `EndUndoRecord`.
 |  [01]   | Name     | `DiscardedUndoSerial`            |
 |  [02]   | Category | `Rhino.RhinoCommon`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `DiscardedUndoSerialAnalyzer`    |
+|  [04]   | Analyzer | `DiscardedUndoSerialRule`        |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

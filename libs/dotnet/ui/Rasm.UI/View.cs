@@ -62,11 +62,24 @@ public abstract partial record View {
 
     internal static View Divider(PhysicalAxis container) => new Box { Role = StyleRole.Divider, Accessible = new Accessible { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
-    internal bool Paints => this is Mark or Image or Text or Glyph or Slot;
+    internal bool Paints => MapPartially(@default: false, mark: true, image: true, text: true, glyph: true, slot: true);
 
-    internal bool AcceptsBackground => this is not (Mark or Image);
+    internal bool AcceptsBackground => MapPartially(@default: true, mark: false, image: false);
 
-    internal bool Inherits => this is Text or Glyph;
+    internal bool Inherits => MapPartially(@default: false, text: true, glyph: true);
+
+    internal bool Floats => MapPartially(@default: false, layer: true);
+
+    internal bool Animated => SwitchPartially(@default: static _ => false, glyph: static glyph => glyph.Art.Animated, image: static image => image.Source.Switch(still: static _ => false, encoded: static encoded => encoded.FrameCount > 1));
+
+    internal bool Hovers => SwitchPartially(@default: static _ => false, plot: static plot => plot.Hovered.IsSome);
+
+    internal Option<Text> Written
+        => SwitchPartially(@default: static _ => None, mark: static mark => mark.Figure.SwitchPartially(@default: static _ => Option<Text>.None, label: static label => Some(new Text(label.Spans))), text: static text => Some(text));
+
+    internal Option<Scroll> Scrolling => SwitchPartially(@default: static _ => None, scroll: static scroll => Some(scroll));
+
+    internal Option<Lazy> Windowed => SwitchPartially(@default: static _ => None, lazy: static lazy => Some(lazy));
 
     internal Option<Option<Text>> NativeSlot
         => SwitchPartially(
@@ -91,7 +104,7 @@ public abstract partial record View {
 
     internal Option<Pin> Pinned => SwitchPartially(@default: static node => node.Inner.Bind(static inner => inner.Pinned), pin: static pin => Some(pin));
 
-    internal bool Clips(View child) => this is Scroll || (this is Plot && child.Pinned.IsNone);
+    internal bool Clips(View child) => SwitchPartially(child, @default: static (_, _) => false, scroll: static (_, _) => true, plot: static (child, _) => child.Pinned.IsNone);
 
     public sealed record Box : View;
 

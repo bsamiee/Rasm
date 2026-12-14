@@ -78,9 +78,6 @@
         "targets": {
             "codegen": {
                 "executor": "nx:run-commands",
-                "dependsOn": [
-                    "^codegen"
-                ],
                 "options": {
                     "cwd": "{projectRoot}",
                     "commands": [
@@ -92,12 +89,7 @@
                 "inputs": [
                     "{projectRoot}/codegen/hyphenation.ts",
                     "{projectRoot}/codegen/unicode.ts",
-                    {
-                        "input": "default",
-                        "projects": [
-                            "@rasm/process"
-                        ]
-                    },
+                    "{workspaceRoot}/libs/typescript/system/process/{package.json,errors.ts,child/{run,spawn}.ts,posix/signal.ts}",
                     {
                         "runtime": "node --version"
                     },

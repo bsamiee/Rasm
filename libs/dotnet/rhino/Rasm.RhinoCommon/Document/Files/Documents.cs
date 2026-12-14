@@ -99,10 +99,8 @@ public static class Documents {
                  workingCopy: static copy => OperatingSystem.IsMacOS()
                      ? WorkingCopy(copy.Path)
                      : IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, copy)),
-                 headless: static headless => headless.Template.Map(static template => (string)template) switch {
-                     var template => Owned(IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template))))
-                         .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unreadable, Conversions.Unset(template), inner: error) : error)),
-                 },
+                 headless: static headless => Owned(IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(headless.Template.Map(static template => (string)template)))))
+                     .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unreadable, headless.Template, inner: error) : error)),
                  archive: static archive => Owned(IO.lift(() => Conversions.Required(RhinoDoc.OpenHeadless(archive.Path, archive.Options.ValueUnsafe())))))
             .OnUiThread().Bind(body).Bracket();
 

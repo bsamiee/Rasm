@@ -23,3 +23,5 @@ typedef struct Noise_layer {
     uint32_t has_extinction;
     float extinction;
 } Noise_layer;
+
+static_assert(sizeof(Noise_layer) == 212U && alignof(Noise_layer) == 4U);

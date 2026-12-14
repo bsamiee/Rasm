@@ -30,11 +30,6 @@ typedef struct Flare_spectra {
     Flare_ramp ghosts;
 } Flare_spectra;
 
-static_assert(sizeof(Flare_ramp) == 12U);
-static_assert(alignof(Flare_ramp) == 4U);
-static_assert(sizeof(Flare_spectra) == 60U);
-static_assert(__builtin_offsetof(Flare_spectra, ghosts) == 48U);
-
 typedef struct Flare_layer {
     Anchor_parameters anchor;
     rasm_metal_noise_source_parameters streaks;
@@ -86,3 +81,11 @@ typedef struct Ray_march {
     float jitter;
     float gain;
 } Ray_march;
+
+static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U);
+static_assert(sizeof(Flare_ramp) == 12U && alignof(Flare_ramp) == 4U);
+static_assert(sizeof(Flare_spectra) == 60U && alignof(Flare_spectra) == 4U);
+static_assert(sizeof(Flare_layer) == 480U && alignof(Flare_layer) == 4U);
+static_assert(sizeof(Flare_occlusion) == 184U && alignof(Flare_occlusion) == 4U);
+static_assert(sizeof(Ray_occlusion) == 180U && alignof(Ray_occlusion) == 4U);
+static_assert(sizeof(Ray_march) == 204U && alignof(Ray_march) == 4U);

@@ -702,8 +702,6 @@ typedef struct rasm_rhino_display_list {
     uint32_t alternate;
 } rasm_rhino_display_list;
 
-#pragma clang diagnostic pop
-
 typedef struct rasm_rhino_display_event {
     const double* _Nullable values;
     const uint16_t* _Nullable text;
@@ -719,6 +717,8 @@ typedef struct rasm_rhino_display_event {
     const uint32_t* _Nullable parts;
     size_t part_count;
 } rasm_rhino_display_event;
+
+#pragma clang diagnostic pop
 
 typedef struct rasm_rhino_display_callbacks {
     rasm_rhino_status (*on)(void* context, const rasm_rhino_display_event* event);

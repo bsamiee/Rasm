@@ -36,6 +36,8 @@ struct Material_field {
     Surface_words words;
     uint seed;
 
+    auto kind() const -> Finish_kind { return Finish_kind(uint(control.x)); }
+
     auto payload(const uint index) const -> float4 { return words[12U + uint(words[10].y) * 2U + index]; }
 
     auto drawn(const float2 cell, const uint stream) const -> float4 { return unit_draws(lattice_split(float4(cell, 0.0F, 0.0F)).cell, branch(seed, stream)); }
@@ -279,8 +281,7 @@ static inline auto material_field(const Surface_words words) -> Material_field {
     return {control, words[1], words[2], words[3], words[4], words[5], words[6], words[7], words, surface_seed(control.yz)};
 }
 
-static inline auto sample_material(const Material_field field, const Surface_location at) -> Surface_material {
-    const auto kind = static_cast<Finish_kind>(uint(field.control.x));
+static inline auto sample_material(const Finish_kind kind, const Material_field field, const Surface_location at) -> Surface_material {
     return kind == Finish_kind::paper      ? paper_stock(field, at)
            : kind == Finish_kind::timber   ? timber_grain(field, at)
            : kind == Finish_kind::stone    ? veined_stone(field, at)

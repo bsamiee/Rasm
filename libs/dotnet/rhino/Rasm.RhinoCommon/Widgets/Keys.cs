@@ -23,8 +23,8 @@ public readonly record struct WidgetKey {
 
     public WidgetKey(NSFunctionKey key, ModifierKey modifiers = ModifierKey.None) : this(checked((char)key), modifiers) { }
 
-    public static Option<WidgetKey> From(KeyboardKey key, ModifierKey modifiers = ModifierKey.None) {
-        Option<char> character = key switch {
+    public static Option<WidgetKey> From(KeyboardKey key, ModifierKey modifiers = ModifierKey.None)
+        => ((Option<char>)(key switch {
             (>= KeyboardKey.A and <= KeyboardKey.Z) or (>= KeyboardKey.Num0 and <= KeyboardKey.Num9) => (char)key,
             >= KeyboardKey.F1 and <= KeyboardKey.F12 => (char)(NSFunctionKey.F1 + (key - KeyboardKey.F1)),
             KeyboardKey.Tab => '\t',
@@ -44,9 +44,7 @@ public readonly record struct WidgetKey {
             KeyboardKey.RightBracket => ']',
             KeyboardKey.Quote => '\'',
             _ => None,
-        };
-        return character.Map(value => new WidgetKey(value, modifiers));
-    }
+        })).Map(character => new WidgetKey(character, modifiers));
 
     internal bool IsSupported
         => (Modifiers & ~SupportedModifiers) is ModifierKey.None

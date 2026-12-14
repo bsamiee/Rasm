@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CoalescedStreamTests : CSharpAnalyzerVerifier<CoalescedStreamAnalyzer> {
+public sealed class CoalescedStreamTests : CSharpAnalyzerVerifier<CoalescedStreamRule> {
     [Fact]
     public Task ReportsCopyAndHashOfTheEntirePooledPayload() => VerifyAnalyzerAsync(
         """

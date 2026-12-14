@@ -107,13 +107,10 @@ static inline auto sampled(
         constexpr float cubic_a = -0.75F;
         const auto span = metal::abs(distance);
         const auto zero = decltype(span)(0.0F);
-        return sampling == rasm_metal_sampling_code_lanczos
-                   ? metal::select(
-                         metal::select(zero, support * metal::sinpi(span) * metal::sinpi(span / support) / (M_PI_F * M_PI_F * span * span), span < support), decltype(span)(1.0F), span == 0.0F)
-               : sampling == rasm_metal_sampling_code_cubic ? metal::select(metal::select(zero, ((cubic_a * span - 5.0F * cubic_a) * span + 8.0F * cubic_a) * span - 4.0F * cubic_a, span < 2.0F),
-                                                                  ((cubic_a + 2.0F) * span - (cubic_a + 3.0F)) * span * span + 1.0F,
-                                                                  span < 1.0F)
-                                                            : metal::max(1.0F - span, zero);
+        const auto lanczos = metal::select(zero, support * metal::sinpi(span) * metal::sinpi(span / support) / (M_PI_F * M_PI_F * span * span), span < support);
+        const auto near = ((cubic_a + 2.0F) * span - (cubic_a + 3.0F)) * span * span + 1.0F;
+        const auto far = metal::select(zero, ((cubic_a * span - 5.0F * cubic_a) * span + 8.0F * cubic_a) * span - 4.0F * cubic_a, span < 2.0F);
+        return sampling == rasm_metal_sampling_code_lanczos ? metal::select(lanczos, decltype(span)(1.0F), span == 0.0F) : metal::select(far, near, span < 1.0F);
     };
     const auto totals = [&](const auto& self, const float2 total, const int step) -> float2 { return step <= reach ? self(self, total + weight(share - float(step)), step + 1) : total; };
     const auto strip = [&](const float4 sum, const int first) __attribute__((always_inline)) {
@@ -134,7 +131,10 @@ static inline auto sampled(
         const float2 total = totals(totals, float2(0.0F), 1 - reach);
         return swept(swept, float4(0.0F), 1 - reach) / (total.x * total.y);
     };
-    return !metal::all(metal::isfinite(point)) ? float4(0.0F) : sampling == rasm_metal_sampling_code_nearest ? texel(texture, int2(metal::floor(at)), across, down) : filtered();
+    return !metal::all(metal::isfinite(point))            ? float4(0.0F)
+           : sampling == rasm_metal_sampling_code_nearest ? texel(texture, int2(metal::floor(at)), across, down)
+           : sampling == rasm_metal_sampling_code_linear  ? bilinear(texture, at, across, down)
+                                                          : filtered();
 }
 
 template <typename Texture>

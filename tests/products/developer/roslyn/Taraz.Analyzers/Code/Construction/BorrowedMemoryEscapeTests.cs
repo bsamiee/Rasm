@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedMemoryEscapeAnalyzer> {
+public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedMemoryEscapeRule> {
 
     [Fact]
     public Task ReportsViewsReturnedFromUsingScopesAndThroughAliases() => VerifyAnalyzerAsync(

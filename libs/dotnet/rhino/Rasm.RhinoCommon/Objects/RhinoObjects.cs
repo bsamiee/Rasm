@@ -23,16 +23,13 @@ public sealed partial class ObjectSelection {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record TransformedObjects(Transform Transform, bool ObjectsWillBeCopied, Seq<Guid> ObjectIds, Seq<Guid> GripOwnerIds, int GripCount, Option<uint> Document) {
-    public static TransformedObjects Of(RhinoTransformObjectsEventArgs args)
-        => (Conversions.Rows(args.Objects), Conversions.Rows(args.GripOwners)) switch {
-            var (objects, owners) => new(
-                args.Transform,
-                args.ObjectsWillBeCopied,
-                objects.Map(static item => item.Id).Strict(),
-                owners.Map(static item => item.Id).Strict(),
-                args.GripCount,
-                (objects + owners).Head.Bind(static item => Conversions.Serial(item.Document))),
-        };
+    public static TransformedObjects Of(RhinoTransformObjectsEventArgs args) {
+        Seq<RhinoObject> objects = Conversions.Rows(args.Objects);
+        Seq<RhinoObject> owners = Conversions.Rows(args.GripOwners);
+        return new(
+            args.Transform, args.ObjectsWillBeCopied, objects.Map(static item => item.Id).Strict(), owners.Map(static item => item.Id).Strict(), args.GripCount,
+            (objects.Head || owners.Head).Bind(static item => Conversions.Serial(item.Document)));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,7 +91,9 @@ public static class RhinoObjects {
             => from cut in Products.Of(() => thickness.Match(
                 Some: value => (o.CreateSlices(plane, name, value, tolerances.Absolute, out ObjectAttributes[] rows), rows),
                 None: () => (o.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
-               select toSeq(cut.Value).Zip(toSeq(cut.Out)).Map(static pair => (Geometry: pair.First, Attributes: pair.Second)).Strict();
+               from geometry in Products.Acquired(IO.pure(toSeq(cut.Value)))
+               from attributes in Products.Acquired(IO.pure(toSeq(cut.Out)))
+               select geometry.Zip(attributes, static (shape, style) => (Geometry: shape, Attributes: style)).Strict();
     }
 
     // --- [INTERFERENCES]
@@ -104,15 +103,15 @@ public static class RhinoObjects {
 
     // --- [REPLACEMENT]
 
-    public static Stage<T> Replacement<T>(Func<T, IO<Unit>> commit) where T : GeometryBase
-        => Stage.Geometry<T>() switch {
-            var geometry => geometry with {
-                Commit = (live, staged) =>
-                    from valid in geometry.Commit(live, staged)
-                    from committed in commit(valid).OnUiThread()
-                    select valid,
-            },
+    public static Stage<T> Replacement<T>(Func<T, IO<Unit>> commit) where T : GeometryBase {
+        Stage<T> geometry = Stage.Geometry<T>();
+        return geometry with {
+            Commit = (live, staged) =>
+                from valid in geometry.Commit(live, staged)
+                from committed in commit(valid).OnUiThread()
+                select valid,
         };
+    }
 
     public static IO<TResult> ReplaceGeometry<T, TResult>(RhinoDoc doc, Guid id, Func<T, IO<(T Geometry, TResult Result)>> edit) where T : GeometryBase
         => (from live in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Bind(static found => Conversions.Cast<T>(found.Geometry)))

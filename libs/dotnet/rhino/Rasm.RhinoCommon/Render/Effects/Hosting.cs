@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.Versioning;
@@ -22,8 +21,8 @@ public sealed record EffectFrame(
     bool Rendering,
     IMTLTexture Read,
     IMTLTexture Write,
-    FrozenDictionary<Guid, IMTLTexture> Guides,
-    FrozenDictionary<Guid, Memory2D<byte>> CustomGuides,
+    HashMap<Guid, IMTLTexture> Guides,
+    HashMap<Guid, Memory2D<byte>> CustomGuides,
     IProgress<int> Progress);
 
 [method: SupportedOSPlatform("macos")]
@@ -67,7 +66,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     // --- [EXECUTION]
 
-    private static readonly ConcurrentDictionary<Guid, Unit> s_refusals = new();
+    private static readonly LanguageExt.Ref<Option<Guid>> s_refused = Ref(Option<Guid>.None);
 
     public sealed override Guid[] RequiredChannels {
         get {
@@ -78,30 +77,33 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline)
         => base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
-        && ((pipeline.GPUAllowed && OperatingSystem.IsMacOSVersionAtLeast(27))
-            || (s_refusals.TryAdd(pipeline.RenderingId, unit)
-                && Session.Run(IO.fail<bool>(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed, pipeline.RenderingId))), failed: false)));
+        && ((pipeline.GPUAllowed && OperatingSystem.IsMacOSVersionAtLeast(27)) || Refused(pipeline.GPUAllowed, pipeline.RenderingId));
+
+    private static bool Refused(bool gpuAllowed, Guid rendering)
+        => Session.Run(
+            () => s_refused.Exchange(_ => Some(rendering)).Bind(prior => IO.lift(() =>
+                Fault.Unless(prior == Some(rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))).RunSafe(),
+            failed: false);
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
         => Session.Run(EncodeFrame(pipeline, rect, _held.Value).Map(static _ => true), failed: false);
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> EncodeFrame(PostEffectPipeline pipeline, Rectangle rect, TState state)
-        => (from rgba in IO.lift(static () => RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
-            from read in use(Products.Of(() => pipeline.GetChannelForRead(rgba)))
-            from write in use(Products.Of(() => pipeline.GetChannelForWrite(rgba)))
+        => (from read in use(Products.Of(() => pipeline.GetChannelForRead(Channels.Rgba)))
+            from write in use(Products.Of(() => pipeline.GetChannelForWrite(Channels.Rgba)))
             from source in use(IO.lift(() => Channels.Texture(read)))
             from target in use(IO.lift(() => Channels.Texture(write)))
-            from writable in IO.lift(Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
-            from guides in TSelf.Definition.Channels(state).Map(static channel => channel.Id).Filter(channel => channel != rgba).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
+            from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
+            from guides in TSelf.Definition.Channels(state).Map(static channel => channel.Id).Filter(static channel => channel != Channels.Rgba).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
             from opaque in toSeq(TSelf.Definition.CustomChannels(state).DistinctBy(static channel => channel.Id)).TraverseM(channel => ReadGuide(pipeline, channel, rect)).As()
             from progress in use(() => new PipelineProgress(pipeline))
             from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
                 rect, new Rectangle(default, pipeline.Dimensions()), pipeline.IsRendering, source, target,
-                guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture),
-                opaque.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Pixels),
+                toHashMap(guides.Somes()),
+                toHashMap(opaque.Somes()),
                 progress)))
-            from completed in IO.lift(Complete(buffer))
+            from completed in IO.lift(() => Complete(buffer))
             from committed in IO.lift(write.Commit)
             select unit).Bracket();
 
@@ -113,10 +115,9 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     [SupportedOSPlatform("macos")]
     private static IO<Option<(Guid Channel, Memory2D<byte> Pixels)>> ReadGuide(PostEffectPipeline pipeline, RenderChannel.Custom channel, Rectangle rect)
-        => IO.lift(() => {
-            using PostEffectChannel? opened = pipeline.GetChannelForRead(channel.Id);
-            return Optional(opened).Traverse(held => Channels.Read(held, channel, rect)).As().Map(pixels => pixels.Map(data => (channel.Id, data)));
-        });
+        => from opened in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel.Id)))
+           from pixels in IO.lift(() => opened.Traverse(held => Channels.Read(held, channel, rect)).As())
+           select pixels.Map(data => (channel.Id, data));
 
     [SupportedOSPlatform("macos")]
     private static Fin<Unit> Complete(IMTLCommandBuffer buffer) {

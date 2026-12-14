@@ -5,7 +5,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using Microsoft.Win32.SafeHandles;
 using NLog.Config;
 using NLog.Extensions.Logging;
@@ -103,8 +102,8 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
 
     // --- [STATE]
 
-    private static readonly FrozenDictionary<NLog.LogLevel, (int Number, string Text)> s_severities =
-        NLog.LogLevel.AllLoggingLevels.ToFrozenDictionary(static level => level, static level => ((level.Ordinal * 4) + 1, level.Name.ToUpperInvariant()));
+    private static readonly ImmutableArray<string> s_severityNumbers =
+        [.. NLog.LogLevel.AllLoggingLevels.Order().Select(static level => ((level.Ordinal * 4) + 1).ToString(CultureInfo.InvariantCulture))];
 
     private readonly NLogLoggerProvider _provider = new(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true }, new NLog.LogFactory { AutoShutdown = false });
     private readonly Atom<(HashSet<SettingRejection> Seen, Seq<SettingRejection> Fresh)> _reported = Atom((HashSet<SettingRejection>(), Seq<SettingRejection>()));
@@ -148,22 +147,28 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
 
     // --- [RECORDS]
 
-    private static (int Number, string Text) Severity(NLog.LogLevel level)
-        => s_severities.TryGetValue(level, out (int Number, string Text) mapped) ? mapped : (0, "UNSPECIFIED");
+    private static JsonAttribute Span(string name, Func<Activity, string> read)
+        => new(name, Layout<string?>.FromMethod(_ => Activity.Current is { TraceId: var trace } activity && trace != default ? read(activity) : null));
 
-    private static Activity? ActiveSpan()
-        => Activity.Current is { TraceId: var traceId } activity && traceId != default ? activity : null;
+    private static Layout Resource(string name, Option<string> version)
+        => Layout.FromLiteral(new JsonLayout {
+            Attributes = {
+                new JsonAttribute("service.name", Layout.FromLiteral(name)),
+                new JsonAttribute("service.version", version.Map(Layout.FromLiteral).IfNone(Layout.Empty)),
+                new JsonAttribute("process.pid", "${processid}", encode: false),
+            },
+        }.Render(NLog.LogEventInfo.CreateNullEvent()));
 
     private static JsonLayout Record(string name, Option<string> version) => new() {
         Attributes = {
             new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
-            new JsonAttribute("severity_text", Layout<string>.FromMethod(static entry => Severity(entry.Level).Text)),
-            new JsonAttribute("severity_number", Layout<int>.FromMethod(static entry => Severity(entry.Level).Number), encode: false),
+            new JsonAttribute("severity_text", "${level:uppercase=true}"),
+            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => s_severityNumbers[entry.Level.Ordinal]), encode: false),
             new JsonAttribute("body", "${message:raw=true}"),
             new JsonAttribute("scope", "${logger}"),
-            new JsonAttribute("trace_id", Layout<string?>.FromMethod(static _ => ActiveSpan()?.TraceId.ToHexString())),
-            new JsonAttribute("span_id", Layout<string?>.FromMethod(static _ => ActiveSpan()?.SpanId.ToHexString())),
-            new JsonAttribute("trace_flags", Layout<string?>.FromMethod(static _ => ActiveSpan() is { } activity ? ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture) : null)),
+            Span("trace_id", static activity => activity.TraceId.ToHexString()),
+            Span("span_id", static activity => activity.SpanId.ToHexString()),
+            Span("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
             new JsonAttribute("attributes", new JsonLayout {
                 RenderEmptyObject = false,
                 IncludeEventProperties = true,
@@ -177,13 +182,7 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
                     new JsonAttribute("exception.stacktrace", "${when:when=level>=LogLevel.Error:inner=${exception:format=ToString}}"),
                 },
             }),
-            new JsonAttribute("resource", new JsonLayout {
-                Attributes = {
-                    new JsonAttribute("service.name", Layout.FromLiteral(name)),
-                    new JsonAttribute("service.version", version.Map(Layout.FromLiteral).IfNone(Layout.Empty)),
-                    new JsonAttribute("process.pid", "${processid}", encode: false),
-                },
-            }),
+            new JsonAttribute("resource", Resource(name, version), encode: false),
         },
     };
 
@@ -232,52 +231,19 @@ internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
     }
 }
 
-internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilterOptions>, IDisposable {
-    private readonly Lock _gate = new();
-    private readonly Option<IDisposable> _subscription;
-    private Option<CancellationTokenSource> _source = new CancellationTokenSource();
-
-    internal LogFilterReloader(IOptionsMonitor<LogSettings> settings) => _subscription = Optional(settings.OnChange(_ => Reload()));
-
-    public string? Name => Options.DefaultName;
-
-    public IChangeToken GetChangeToken() {
-        lock (_gate)
-            return new CancellationChangeToken(_source.Map(static held => held.Token).IfNone(CancellationToken.None));
-    }
-
-    public void Dispose() {
-        _subscription.Iter(static held => held.Dispose());
-        Option<CancellationTokenSource> released;
-        lock (_gate)
-            (released, _source) = (_source, None);
-        released.Iter(static held => held.Dispose());
-    }
-
-    private void Reload() {
-        Option<CancellationTokenSource> previous;
-        lock (_gate)
-            (previous, _source) = (_source, _source.Map(static _ => new CancellationTokenSource()));
-        previous.Iter(static held => {
-            held.Cancel();
-            held.Dispose();
-        });
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class JsonLinesLoggerExtensions {
     extension(ILoggingBuilder builder) {
         public ILoggingBuilder AddJsonLines(IConfiguration settings, string name, Option<string> version, Seq<string> roots, Option<LogLevel> mirror = default) {
-            builder.Services.AddOptions<LoggerFilterOptions>().Configure<IOptionsMonitor<LogSettings>>(static (options, monitor) => {
+            builder.Services.AddOptions<LoggerFilterOptions>().Configure(options => {
                 options.MinLevel = LogLevel.Warning;
-                monitor.CurrentValue.Rules.Iter(options.Rules.Add);
+                LogSettings.Read(settings, name, roots).Rules.Iter(options.Rules.Add);
             });
             builder.Services
                 .AddSingleton<IOptionsFactory<LogSettings>>(_ => new LogSettingsFactory(settings, name, roots))
                 .AddSingleton<IOptionsChangeTokenSource<LogSettings>>(new ConfigurationChangeTokenSource<LogSettings>(settings))
-                .AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(static services => new LogFilterReloader(services.GetRequiredService<IOptionsMonitor<LogSettings>>()))
+                .AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(new ConfigurationChangeTokenSource<LoggerFilterOptions>(settings))
                 .TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, JsonLinesLoggerProvider>(services => new JsonLinesLoggerProvider(
                     services.GetRequiredService<IOptionsMonitor<LogSettings>>(), toSeq(services.GetServices<SettingRejection>()), name, version, mirror)));
             return builder;

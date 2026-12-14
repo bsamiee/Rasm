@@ -66,32 +66,29 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     // --- [PLACEMENT]
 
-    public Seq<(string Slot, LightSpec Spec)> Placed(RigTarget.Fixed target, Plane basis, double metersPerUnit)
-        => (Transform.Rotation(Rotation.Radians.ToDouble(), basis.YAxis, basis.Origin)
+    public Seq<(string Slot, LightSpec Spec)> Placed(RigTarget.Fixed target, Plane basis, double metersPerUnit) {
+        Transform placing = Transform.Rotation(Rotation.Radians.ToDouble(), basis.YAxis, basis.Origin)
             * Transform.Rotation(-Elevation.Radians.ToDouble(), basis.XAxis, basis.Origin)
-            * Transform.PlaneToPlane(Plane.WorldXY, basis)) switch {
-                var placing => Lights.Map(light => (light.Slot, Spec: Positioned(light, target, placing, metersPerUnit))).Strict(),
-            };
+            * Transform.PlaneToPlane(Plane.WorldXY, basis);
+        return Lights.Map(light => (light.Slot, Spec: Positioned(light, target, placing, metersPerUnit))).Strict();
+    }
 
-    private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit)
-        => (Reach: light.Distance * target.Radius,
-         Facing: placing
-             * Transform.Rotation(light.Azimuth.Radians.ToDouble(), Vector3d.YAxis, Point3d.Origin)
-             * Transform.Rotation(-light.Elevation.Radians.ToDouble(), Vector3d.XAxis, Point3d.Origin)) switch {
-                 var (reach, facing) => (
-                     Side: 2d * reach * Math.Tan(light.Size.Radians.ToDouble() / 2d),
-                     At: facing * new Point3d(0d, 0d, reach),
-                     Gain: light.Falloff * new Vector3d(1d, reach * metersPerUnit, reach * metersPerUnit * reach * metersPerUnit)) switch {
-                         var (side, at, gain) => light.Emitter.Switch<(Point3d At, Vector3d Aim, double Side, Angle Size, double Gain, Vector3d Across, Vector3d Rise), (LightShape Shape, double Gain)>(
-                        (at, target.Focus - at, side, light.Size, gain, side * (facing * Vector3d.XAxis), side * (facing * Vector3d.YAxis)),
-                        pointLight: static (state, _) => (new LightShape.PointLight(state.At, state.Side / 2d, CameraRelative: false), state.Gain),
-                        spotLight: static (state, spot) => (new LightShape.SpotLight(state.At, state.Aim, spot.Angle, spot.HotSpot, state.Side / 2d, CameraRelative: false), state.Gain),
-                        directionalLight: static (state, _) => (new LightShape.DirectionalLight(state.At, state.Aim, state.Size, CameraRelative: false), 1d),
-                        rectangularLight: static (state, _) => (new LightShape.RectangularLight(state.At - (state.Across / 2d) - (state.Rise / 2d), state.Across, state.Rise, state.Aim), state.Gain)) switch {
-                            var (shape, scaled) => new LightSpec(Some(light.Name), Enabled: true, shape, light.Color, Level * double.Exp2(light.Stops) * scaled, light.Power, light.ShadowIntensity, light.Falloff),
-                        },
-                     },
-             };
+    private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit) {
+        double reach = light.Distance * target.Radius;
+        double meters = reach * metersPerUnit;
+        double side = 2d * reach * Math.Tan(light.Size.Radians.ToDouble() / 2d);
+        Transform facing = placing
+            * Transform.Rotation(light.Azimuth.Radians.ToDouble(), Vector3d.YAxis, Point3d.Origin)
+            * Transform.Rotation(-light.Elevation.Radians.ToDouble(), Vector3d.XAxis, Point3d.Origin);
+        Point3d at = facing * new Point3d(0d, 0d, reach);
+        (LightShape shape, double gain) = light.Emitter.Switch<(Point3d At, Vector3d Aim, double Side, Angle Size, double Gain, Vector3d Across, Vector3d Rise), (LightShape, double)>(
+            (at, target.Focus - at, side, light.Size, light.Falloff * new Vector3d(1d, meters, meters * meters), side * (facing * Vector3d.XAxis), side * (facing * Vector3d.YAxis)),
+            pointLight: static (state, _) => (new LightShape.PointLight(state.At, state.Side / 2d, CameraRelative: false), state.Gain),
+            spotLight: static (state, spot) => (new LightShape.SpotLight(state.At, state.Aim, spot.Angle, spot.HotSpot, state.Side / 2d, CameraRelative: false), state.Gain),
+            directionalLight: static (state, _) => (new LightShape.DirectionalLight(state.At, state.Aim, state.Size, CameraRelative: false), 1d),
+            rectangularLight: static (state, _) => (new LightShape.RectangularLight(state.At - (state.Across / 2d) - (state.Rise / 2d), state.Across, state.Rise, state.Aim), state.Gain));
+        return new(Some(light.Name), Enabled: true, shape, light.Color, Level * double.Exp2(light.Stops) * gain, light.Power, light.ShadowIntensity, light.Falloff);
+    }
 
     // --- [RECONCILIATION]
 

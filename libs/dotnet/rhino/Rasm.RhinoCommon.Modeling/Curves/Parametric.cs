@@ -21,27 +21,37 @@ public abstract partial record ParametricCurve {
     }
 
     public sealed record Involute : ParametricCurve {
-        private Involute(Curve baseCurve, double start)
-            : base(t => baseCurve.PointAt(t) - (baseCurve.TangentAt(t) * (t >= start ? baseCurve.GetLength(new Interval(start, t)) : -baseCurve.GetLength(new Interval(t, start)))), Joined(baseCurve.Domain, [start])) => (Base, Start) = (baseCurve, start);
+        private Involute(Curve baseCurve, double start) : base(Unwound(baseCurve, start), Joined(baseCurve.Domain, [start])) => (Base, Start) = (baseCurve, start);
         public Curve Base { get; }
         public double Start { get; }
 
         public static Fin<Involute> Validated(Tolerances tolerances, Curve baseCurve, double start)
             => (Conversions.Within(baseCurve.Domain, start),
-             CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G1_continuous) switch { var kinks => Fault.Unless(kinks.IsEmpty, RhinoReason.Invalid, kinks.Count) })
+             Smooth(CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G1_continuous)))
                 .Apply((at, _) => new Involute(baseCurve, at)).As();
+
+        private static Func<double, Point3d> Unwound(Curve baseCurve, double start) {
+            ArcLengths arcs = new(baseCurve);
+            double wound = arcs.At(start);
+            return t => {
+                (Point3d point, Vector3d tangent) = CurveEvaluation.Ray(baseCurve, t);
+                return point - (tangent * (arcs.At(t) - wound));
+            };
+        }
     }
 
     public sealed record Evolute : ParametricCurve {
-        private Evolute(Curve baseCurve, Seq<double> joins) : base(t => baseCurve.CurvatureAt(t) switch { var curvature => baseCurve.PointAt(t) + (curvature / curvature.SquareLength) }, joins) => Base = baseCurve;
+        private Evolute(Curve baseCurve, Seq<double> joins) : base(t => Center(baseCurve.PointAt(t), baseCurve.CurvatureAt(t)), joins) => Base = baseCurve;
         public Curve Base { get; }
 
         public static Fin<Evolute> Validated(Tolerances tolerances, Curve baseCurve)
-            => (new Spacing.Inflections().Along(tolerances, baseCurve).Bind(static inflections => Fault.Unless(inflections.IsEmpty, RhinoReason.Invalid, inflections.Count)),
-             new Spacing.CurvatureMaxima().Along(tolerances, baseCurve),
-             new Spacing.Discontinuities(Continuity.G2_continuous).Along(tolerances, baseCurve))
-                .Apply((_, maxima, breaks) => new Evolute(baseCurve, Joined(baseCurve.Domain, (maxima + breaks).Map(static row => row.Parameter)))).As();
+            => (new Spacing.Inflections().Found(tolerances, baseCurve).Bind(Smooth), new Spacing.CurvatureMaxima().Found(tolerances, baseCurve))
+                .Apply((_, maxima) => new Evolute(baseCurve, Joined(baseCurve.Domain, maxima + CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G2_continuous)))).As();
+
+        private static Point3d Center(Point3d point, Vector3d curvature) => curvature.SquareLength > 0d ? point + (curvature / curvature.SquareLength) : Point3d.Unset;
     }
+
+    private static Fin<Unit> Smooth(Seq<double> breaks) => Fault.Unless(breaks.IsEmpty, RhinoReason.Invalid, breaks.Count);
 
     private static Seq<double> Joined(Interval domain, Seq<double> interior) => Seq(domain.T0) + toSeq(interior.Filter(t => t > domain.T0 && t < domain.T1).Distinct().Order()) + Seq(domain.T1);
 }
@@ -63,16 +73,17 @@ public static class CurveLowerings {
 
     extension(HermiteSpline spline) {
         public IO<NurbsCurve> ToNurbs(Plane frame)
-            => Products.Each(spline.Spans.Map(span =>
-                Nurbs(() => new BezierCurve([span.Start.ToPoint3d(frame), span.StartControl.ToPoint3d(frame), span.EndControl.ToPoint3d(frame), span.End.ToPoint3d(frame)]))))
-                .Bind(Appended);
+            => (from curve in Products.Acquired(Products.Of(() => NurbsCurve.Create(periodic: false, degree: 3,
+                    spline.Spans.Bind(static span => Seq(span.Start, span.StartControl, span.EndControl)).Add(spline.Spans[^1].End).Map(control => control.ToPoint3d(frame)))))
+                from knotted in IO.lift(() => toSeq(Enumerable.Range(0, curve.Knots.Count)).Iter(knot => curve.Knots[knot] = knot / 3))
+                select curve).BracketFail();
     }
 
     extension(Ellipse ellipse) {
         public IO<NurbsCurve> ToNurbs(Interval angles)
-            => from circle in Products.Of(() => NurbsCurve.CreateFromArc(new Arc(new Circle(ellipse.Plane, 1d), angles)))
-               from scaled in Products.Accepted(() => circle.Transform(Transform.Scale(ellipse.Plane, ellipse.Radius1, ellipse.Radius2, 1d)))
-               select circle;
+            => (from circle in Products.Acquired(Products.Of(() => NurbsCurve.CreateFromArc(new Arc(new Circle(ellipse.Plane, 1d), angles))))
+                from scaled in Products.Accepted(() => circle.Transform(Transform.Scale(ellipse.Plane, ellipse.Radius1, ellipse.Radius2, 1d)))
+                select circle).BracketFail();
     }
 
     // --- [CONVERSIONS]
@@ -84,12 +95,8 @@ public static class CurveLowerings {
     // --- [TRACING]
 
     internal static IO<NurbsCurve> Traced(Func<double, Point3d> point, Seq<double> joins, Tolerances tolerances)
-        => Products.Each(joins.Zip(joins.Tail, static (start, end) => new Line(start, 0d, 0d, end, 0d, 0d)).Map(span =>
-            from line in Products.Of(() => NurbsCurve.CreateFromLine(span))
-            from morphed in Morphs.Morph(tolerances, Seq(line), new MorphKind.Point(at => point(at.X)), preserveStructure: false, quickPreview: false)
-            select morphed[0]))
-            .Bind(Appended);
-
-    private static IO<NurbsCurve> Appended(Seq<NurbsCurve> pieces)
-        => Edits.Apply(Stage.Geometry<NurbsCurve>(), pieces[0], pieces.Tail.Map(static next => Step.Of<NurbsCurve>(whole => whole.Append(next))));
+        => (from lines in Products.Acquired(Products.Many(() => joins.Zip(joins.Tail, static (start, end) => NurbsCurve.CreateFromLine(new Line(start, 0d, 0d, end, 0d, 0d)))))
+            from pieces in Products.Acquired(Morphs.Morph(tolerances, lines, new MorphKind.Point(at => point(at.X)), preserveStructure: false, quickPreview: false))
+            from whole in Edits.Apply(Stage.Geometry<NurbsCurve>(), pieces[0], [Step.Of<NurbsCurve>(held => pieces.Tail.ForAll(held.Append))])
+            select whole).Bracket();
 }

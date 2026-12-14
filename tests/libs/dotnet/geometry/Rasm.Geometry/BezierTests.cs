@@ -14,9 +14,9 @@ public sealed class BezierTests {
 
     [Fact]
     public void ThroughRejectsFewerThanTwoStationsAndMatchesCubicEndpointsAndTangents() {
-        Expect.FailedReason(HermiteSpline.Through([]), GeometryRule.Count);
-        Expect.FailedReason(HermiteSpline.Through([new(new(0d, 0d, 0d), new(1d, 0d, 0d), new(1d, 0d, 0d))]), GeometryRule.Count);
-        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d)], 0d, 0d, 0d, closed: false), GeometryRule.Count);
+        Expect.FailedReason(HermiteSpline.Through([]), GeometryReason.Count);
+        Expect.FailedReason(HermiteSpline.Through([new(new(0d, 0d, 0d), new(1d, 0d, 0d), new(1d, 0d, 0d))]), GeometryReason.Count);
+        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d)], 0d, 0d, 0d, closed: false), GeometryReason.Count);
 
         HermiteStation first = new(new(0d, 0d, 0d), new(0d, 0d, 0d), new(3d, 6d, 0d));
         HermiteStation second = new(new(4d, 2d, -1d), new(6d, -3d, 9d), new(0d, 0d, 0d));
@@ -63,7 +63,7 @@ public sealed class BezierTests {
     [InlineData(0d, double.PositiveInfinity, 0d)]
     [InlineData(0d, 0d, double.NegativeInfinity)]
     public void TcbRejectsNonFiniteParameters(double tension, double continuity, double bias)
-        => Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d), new(1d, 0d, 0d)], tension, continuity, bias, closed: false), GeometryRule.Range);
+        => Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d), new(1d, 0d, 0d)], tension, continuity, bias, closed: false), GeometryReason.Range);
 
     // --- [CONICS]
 
@@ -75,7 +75,7 @@ public sealed class BezierTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value)
-        => Expect.FailedReason(ConicRho.Validated(value), GeometryRule.Range);
+        => Expect.FailedReason(ConicRho.Validated(value), GeometryReason.Range);
 
     [Theory]
     [InlineData(double.Epsilon, double.Epsilon)]
@@ -111,7 +111,7 @@ public sealed class BezierTests {
     [InlineData(double.NaN, 1d)]
     [InlineData(1d, double.PositiveInfinity)]
     public void HyperbolaRejectsInvalidSemiAxes(double a, double b)
-        => Expect.FailedReason(RationalQuadratic.Hyperbola(a, b, ParameterSpan.Validated(-1d, 1d).ThrowIfFail()), GeometryRule.Range);
+        => Expect.FailedReason(RationalQuadratic.Hyperbola(a, b, ParameterSpan.Validated(-1d, 1d).ThrowIfFail()), GeometryReason.Range);
 
     [Theory]
     [InlineData(-800d, 800d)]
@@ -119,7 +119,7 @@ public sealed class BezierTests {
     [InlineData(710d, 711d)]
     public void HyperbolaRejectsSpansThatOverflowCoshOrBranchCoordinates(double start, double end) {
         ParameterSpan span = ParameterSpan.Validated(start, end).ThrowIfFail();
-        Expect.FailedReason(RationalQuadratic.Hyperbola(2d, 3d, span), GeometryRule.Range);
+        Expect.FailedReason(RationalQuadratic.Hyperbola(2d, 3d, span), GeometryReason.Range);
     }
 
     // --- [PATCHES_AND_VOLUMES]
@@ -130,8 +130,8 @@ public sealed class BezierTests {
         Matrix<double> twoByTwo = Matrix<double>.Build.Dense(2, 2, 1d);
         Matrix<double> twoByThree = Matrix<double>.Build.Dense(2, 3, 1d);
 
-        Expect.FailedReason(HomogeneousGrid.Validated(singleRow, singleRow, singleRow, singleRow), GeometryRule.Shape);
-        Expect.FailedReason(HomogeneousGrid.Validated(twoByTwo, twoByThree, twoByTwo, twoByTwo), GeometryRule.Shape);
+        Expect.FailedReason(HomogeneousGrid.Validated(singleRow, singleRow, singleRow, singleRow), GeometryReason.Shape);
+        Expect.FailedReason(HomogeneousGrid.Validated(twoByTwo, twoByThree, twoByTwo, twoByTwo), GeometryReason.Shape);
 
         Matrix<double> x = Matrix<double>.Build.DenseOfRowArrays([1d, 2d], [3d, 4d]);
         HomogeneousGrid grid = HomogeneousGrid.Validated(x, twoByTwo, twoByTwo, twoByTwo).ThrowIfFail();
@@ -173,9 +173,9 @@ public sealed class BezierTests {
         Seq<double> alongW = [0d, 1d, 0d, 5d];
         Seq<Vector3D<double>> controls = from z in alongW from y in alongV from x in alongU select new Vector3D<double>(x, y, z);
         (int u, int v, int w) = (alongU.Count - 1, alongV.Count - 1, alongW.Count - 1);
-        Expect.FailedReason(BezierVolume.Validated(0, v, w, controls), GeometryRule.Range);
-        Expect.FailedReason(BezierVolume.Validated(u, v, w, controls.Init), GeometryRule.Count);
-        Expect.FailedReason(BezierVolume.Validated(int.MaxValue, int.MaxValue, int.MaxValue, controls), GeometryRule.Count);
+        Expect.FailedReason(BezierVolume.Validated(0, v, w, controls), GeometryReason.Range);
+        Expect.FailedReason(BezierVolume.Validated(u, v, w, controls.Init), GeometryReason.Count);
+        Expect.FailedReason(BezierVolume.Validated(int.MaxValue, int.MaxValue, int.MaxValue, controls), GeometryReason.Count);
 
         BezierVolume volume = BezierVolume.Validated(u, v, w, controls).ThrowIfFail();
         TransformsTests.Close(new(0d, 0d, 0d), volume.At(new(0d, 0d, 0d)), 1e-12, "origin corner");

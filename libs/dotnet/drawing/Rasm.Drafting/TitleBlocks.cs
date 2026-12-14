@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
-using System.Numerics;
 using NodaTime;
 using NodaTime.Text;
 
@@ -15,7 +14,7 @@ public sealed partial class RevisionAlphabet {
 
     public string Symbols { get; }
     public int MaxLetters { get; }
-    public int Count => Symbols.Length * (int.CreateChecked(BigInteger.Pow(Symbols.Length, MaxLetters)) - 1) / (Symbols.Length - 1);
+    public int Count => Range(0, MaxLetters).Fold(0, (count, _) => (count + 1) * Symbols.Length);
 
     [IgnoreMember]
     internal SearchValues<char> Letters => field ??= SearchValues.Create(Symbols);
@@ -32,13 +31,15 @@ public sealed partial class RevisionIndex {
     public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
         => text.ToUpperInvariant() switch {
             var letters when letters.Length < 1 || letters.Length > alphabet.MaxLetters || letters.AsSpan().ContainsAnyExcept(alphabet.Letters) => Fault.Of(DraftingReason.RevisionLetters, letters),
-            var letters => new RevisionIndex(alphabet, toSeq(letters).Fold(0, (ordinal, letter) => (ordinal * alphabet.Symbols.Length) + alphabet.Symbols.IndexOf(letter, StringComparison.Ordinal) + 1)),
+            var letters => new RevisionIndex(alphabet, letters.Aggregate(0, (ordinal, letter) => (ordinal * alphabet.Symbols.Length) + alphabet.Symbols.IndexOf(letter, StringComparison.Ordinal) + 1)),
         };
 
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 
-    public override string ToString()
-        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : Some((Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length], (rest - 1) / Alphabet.Symbols.Length))).Reverse());
+    public override string ToString() => Letters(Ordinal);
+
+    private string Letters(int rest)
+        => rest is 0 ? "" : $"{Letters((rest - 1) / Alphabet.Symbols.Length)}{Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length]}";
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -116,10 +117,13 @@ public sealed record TitleBlock {
     public HashMap<TitleField, TitleValue> Values { get; }
 
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries)
-        => (Fault.Unless(toHashSet(fields).Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
-         fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
-                 Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
-                 None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
-         toSeq(entries.Keys.Except(fields)).Map(static field => field.Name) switch { var unknown => Fault.Unless(unknown.IsEmpty, DraftingReason.TitleUnknown, unknown) })
-            .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As();
+        => fields.ToHashSet() switch {
+            var known => (
+                Fault.Unless(known.Count == fields.Count, DraftingReason.Repeated, fields, static repeated => repeated.Map(static field => field.Name)),
+                fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
+                    Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
+                    None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
+                Fault.Unless(entries.Keys.ForAll(known.Contains), DraftingReason.TitleUnknown, (Known: known, entries.Keys), static held => toSeq(held.Keys.Except(held.Known)).Map(static field => field.Name)))
+                .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As(),
+        };
 }

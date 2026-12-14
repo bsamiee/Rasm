@@ -124,6 +124,7 @@ public record GetterRequest<TGetter, T>(string Prompt) where TGetter : GetBaseCl
     public Accepts<T> Accept { get; init; } = new();
     public Seq<OptionSpec<T>> Options { get; init; }
     public Seq<Func<TGetter, IO<Unit>>> Configure { get; init; }
+    internal virtual bool Observes => false;
 }
 
 public sealed record PointRequest<T>(string Prompt) : GetterRequest<GetPoint, T>(Prompt) {
@@ -136,6 +137,7 @@ public sealed record PointRequest<T>(string Prompt) : GetterRequest<GetPoint, T>
     public Seq<Point3d> SnapPoints { get; init; }
     public Seq<Point3d> ConstructionPoints { get; init; }
     public Seq<PointHandler> Handlers { get; init; }
+    internal override bool Observes => !Handlers.IsEmpty;
     internal PointHandlerFlags Flags => Handlers.Fold(OnMouseUp ? PointHandlerFlags.OnMouseUp : PointHandlerFlags.None, static (flags, handler) => flags | handler.Flags);
 }
 
@@ -215,7 +217,7 @@ internal sealed class PromptWake {
 
     public IO<T> Answer<T>(GetBaseClass getter, Accepts<T> accept)
         => Products.Of(getter.CustomMessage).Bind(message =>
-            ReferenceEquals(message, this) && accept.Changed.Case is ChangedEntry<T> changed ? changed.Then : Respond(message, accept.Message));
+            (ReferenceEquals(message, this) ? accept.Changed : None).Match(Some: static changed => changed.Then, None: () => Respond(message, accept.Message)));
 
     private static IO<T> Respond<T>(object message, Option<Func<object, IO<T>>> respond)
         => message switch {
@@ -231,7 +233,7 @@ public static partial class Getters {
     // --- [ROUTES]
 
     private static IO<T> Run<TBase, TGetter, T>(
-        Func<TGetter> create, GetterRequest<TBase, T> request, RhinoDoc doc, Func<TGetter, PromptWake, IO<GetResult>> get, Func<TGetter, Seq<Route<T>>> own, bool observes = false)
+        Func<TGetter> create, GetterRequest<TBase, T> request, RhinoDoc doc, Func<TGetter, PromptWake, IO<GetResult>> get, Func<TGetter, Seq<Route<T>>> own)
         where TBase : GetBaseClass
         where TGetter : TBase
         => (from getter in use(IO.lift(create), held => IO.lift(() => {
@@ -240,7 +242,7 @@ public static partial class Getters {
         }))
             from wake in IO.lift(static () => new PromptWake())
             from prompted in IO.lift(() => getter.SetCommandPrompt(LocalText.Of(request.Prompt).Local))
-            let accepted = Accepted(getter, request, doc, wake, observes)
+            let accepted = Accepted(getter, request, doc, wake)
             from enabled in accepted.TraverseM(static route => route.Enable).As()
             from configured in request.Configure.TraverseM(configure => configure(getter)).As()
             from result in CommandOptions.Using(getter, request.Options, chosen =>
@@ -264,7 +266,7 @@ public static partial class Getters {
     private static bool Refuses(Error error)
         => error.IsExpected && !error.IsCancellation && !Results.Ends(error);
 
-    private static Seq<Route<T>> Accepted<TBase, T>(GetBaseClass getter, GetterRequest<TBase, T> request, RhinoDoc doc, PromptWake wake, bool observes) where TBase : GetBaseClass
+    private static Seq<Route<T>> Accepted<TBase, T>(GetBaseClass getter, GetterRequest<TBase, T> request, RhinoDoc doc, PromptWake wake) where TBase : GetBaseClass
         => Seq(
             request.Accept.Nothing.Map(nothing => new Route<T>(GetResult.Nothing, nothing.Then) {
                 Enable = IO.lift(() => {
@@ -285,8 +287,9 @@ public static partial class Getters {
             request.Accept.Timeout.Map(timeout => new Route<T>(GetResult.Timeout, timeout.Then) {
                 Enable = IO.lift(Conversions.Whole(timeout.Wait, NodaTime.Duration.FromMilliseconds(1))).Bind(milliseconds => IO.lift(() => getter.SetWaitDuration(milliseconds))),
             }),
-            Conversions.Present(observes || request.Accept.Changed.IsSome || request.Accept.Message.IsSome,
-                new Route<T>(GetResult.CustomMessage, wake.Answer(getter, request.Accept)) { Enable = IO.lift(() => getter.AcceptCustomMessage(enable: true)) }))
+            request.Observes || request.Accept.Changed.IsSome || request.Accept.Message.IsSome
+                ? Some(new Route<T>(GetResult.CustomMessage, wake.Answer(getter, request.Accept)) { Enable = IO.lift(() => getter.AcceptCustomMessage(enable: true)) })
+                : None)
             .Somes();
 
     private static IO<T> Numbered<T>(GetBaseClass getter, NumberEntry<T> number, RhinoDoc doc)
@@ -318,7 +321,7 @@ public static partial class Getters {
                 getter.AddTransformObjects(objects);
                 return getter.GetXform();
             },
-            getter => new Route<T>(GetResult.Point, World(getter, doc, pick => picked(new TransformPick(pick, Conversions.Present(getter.HaveTransform, getter.Transform))))));
+            getter => new Route<T>(GetResult.Point, World(getter, doc, pick => picked(new TransformPick(pick, getter.HaveTransform ? Some(getter.Transform) : None)))));
 
     private static IO<T> Pointed<TGetter, T>(Func<TGetter> create, RhinoDoc doc, PointRequest<T> request, Func<TGetter, GetResult> get, Func<TGetter, Route<T>> answered)
         where TGetter : GetPoint
@@ -345,8 +348,7 @@ public static partial class Getters {
                     return get(getter);
                 })
                 select result,
-            getter => Seq(answered(getter)),
-            observes: !request.Handlers.IsEmpty);
+            getter => Seq(answered(getter)));
 
     private static IO<T> World<T>(GetPoint getter, RhinoDoc doc, Func<WorldPick, IO<T>> picked)
         => from reference in Products.Acquired(Products.Maybe(() => getter.PointOnObject()))

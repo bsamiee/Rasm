@@ -28,7 +28,9 @@ public abstract partial record SelectionAnswer {
 
 [RegularUnion]
 public abstract partial record CommandInput {
-    internal virtual Unit Configure(Command command) => unit;
+    private protected virtual Option<Action<SelCommand>> Selector => None;
+
+    internal Unit Configure(Command command) => Optional(command as SelCommand).Iter(selector => Selector.Iter(write => write(selector)));
 
     public sealed record Run(Func<RhinoDoc, RunMode, Command, IO<Unit>> Body) : CommandInput, ICommandInput<Run> {
         static Command ICommandInput<Run>.Plain(CommandDefinition<Run> definition) => new PlainRunCommand(definition);
@@ -39,7 +41,7 @@ public abstract partial record CommandInput {
 
         static Command ICommandInput<Selection>.Plain(CommandDefinition<Selection> definition) => new PlainSelectionCommand(definition);
 
-        internal override Unit Configure(Command command) => command is SelCommand selector ? Settings.Iter(write => write(selector)) : unit;
+        private protected override Option<Action<SelCommand>> Selector => Settings;
     }
 
     public sealed record Subobjects(Func<RhinoObject, SelectionAnswer> Filter) : CommandInput, ICommandInput<Subobjects> {
@@ -47,7 +49,7 @@ public abstract partial record CommandInput {
 
         static Command ICommandInput<Subobjects>.Plain(CommandDefinition<Subobjects> definition) => new PlainSubobjectsCommand(definition);
 
-        internal override Unit Configure(Command command) => command is SelCommand selector ? Settings.Iter(write => write(selector)) : unit;
+        private protected override Option<Action<SelCommand>> Selector => Settings;
     }
 
     public sealed record Transformation(string Prompt, ObjectType Filter, Func<RhinoDoc, RunMode, TransformObjectList, IO<(Transform Xform, bool Copy)>> Body)
@@ -71,8 +73,7 @@ public sealed record CommandDefinition<TInput>(string EnglishName, TInput Input)
     internal override Command Realized() => Shell.Match(Some: static create => create(), None: () => TInput.Plain(this));
 
     internal override Unit Configure(Command command) {
-        if (History.Exists(static history => history.ReplayOnAttributeChange))
-            command.HistoryReplayOnObjectAttributeChange = true;
+        command.HistoryReplayOnObjectAttributeChange |= History.Exists(static history => history.ReplayOnAttributeChange);
         return Input.Configure(command);
     }
 }

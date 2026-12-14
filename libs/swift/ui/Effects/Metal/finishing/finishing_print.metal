@@ -11,6 +11,15 @@ constexpr sampler artwork_pixel(coord::pixel, address::clamp_to_edge, filter::li
 constexpr sampler artwork_nearest(coord::pixel, address::clamp_to_edge);
 constexpr sampler artwork_uv(coord::normalized, address::repeat, filter::linear);
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Wash_halves {
+    float2x4 left;
+    float2x4 right;
+
+    friend auto operator+(const Wash_halves x, const Wash_halves y) -> Wash_halves { return {x.left + y.left, x.right + y.right}; }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STRUCTURE_TENSOR]
@@ -31,29 +40,34 @@ static inline auto ink_tone(const float4 colors, const float4 paper, const float
 template <typename Region>
 [[gnu::always_inline]] static inline auto wash_flattened(const texture2d<float, access::sample> source, const float2 p, const float spacing, const Region matches) -> float4 {
     const float4 center = source.sample(artwork_pixel, p);
-    const auto statistics = [&](const float2 direction) {
-        const auto tap = [&](const auto index) {
-            const float2 at = p + direction * float2(float(index % 3U), float(index / 3U)) * spacing;
-            const float4 color = source.sample(artwork_pixel, at);
-            const float weight = matches(at) ? color.a : 0.0F;
-            const float luma = rec709_luma(unpremultiply(color).rgb);
-            return metal::float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
-        };
-        const auto sum = [&](const auto... index) { return (... + tap(index)); };
-        const auto measured = sum(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U);
-        const float weight = measured[0].w;
-        const float mean = measured[1].x / max(weight, FLT_MIN);
-        const float variance = max(0.0F, measured[1].y / max(weight, FLT_MIN) - mean * mean);
-        return metal::float2x4(float4(measured[0].rgb / max(weight, FLT_MIN), variance), float4(weight));
+    const auto tap = [&](const int column, const int row) {
+        const float2 at = p + float2(float(column), float(row)) * spacing;
+        const float4 color = source.sample(artwork_pixel, at);
+        const float weight = matches(at) ? color.a : 0.0F;
+        const float luma = rec709_luma(unpremultiply(color).rgb);
+        return float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
     };
-    const auto choose = [](const metal::float2x4 x, const metal::float2x4 y) {
+    const auto halves = [&](const int row) -> Wash_halves {
+        const float2x4 middle = tap(0, row);
+        return {tap(-2, row) + tap(-1, row) + middle, middle + tap(1, row) + tap(2, row)};
+    };
+    const auto measured = [](const float2x4 sums) {
+        const float weight = sums[0].w;
+        const float mean = sums[1].x / max(weight, FLT_MIN);
+        const float variance = max(0.0F, sums[1].y / max(weight, FLT_MIN) - mean * mean);
+        return float2x4(float4(sums[0].rgb / max(weight, FLT_MIN), variance), float4(weight));
+    };
+    const auto choose = [](const float2x4 x, const float2x4 y) {
         const float left = x[0].a + 0.002F / max(x[1].x, FLT_MIN);
         const float right = y[0].a + 0.002F / max(y[1].x, FLT_MIN);
         return left <= right ? x : y;
     };
-    const auto a = choose(statistics(float2(-1.0F, -1.0F)), statistics(float2(1.0F, -1.0F)));
-    const auto b = choose(statistics(float2(-1.0F, 1.0F)), statistics(float2(1.0F, 1.0F)));
-    return float4(choose(a, b)[0].rgb * center.a, center.a);
+    const Wash_halves level = halves(0);
+    const Wash_halves above = halves(-2) + halves(-1) + level;
+    const Wash_halves below = level + halves(1) + halves(2);
+    const float2x4 first = choose(measured(above.left), measured(above.right));
+    const float2x4 second = choose(measured(below.left), measured(below.right));
+    return float4(choose(first, second)[0].rgb * center.a, center.a);
 }
 
 template <typename Region_edge>
@@ -71,7 +85,7 @@ template <typename Region_edge>
     const float edge = max(smoothstep(0.015F, 0.15F, difference), region_edge(phase));
     const float height = paper.sample(artwork_uv, at * controls.z / extent).r;
     const float density = max(0.0F, 1.0F + settings.x * edge + settings.z * (height - 0.5F) + settings.w * tide.y * edge);
-    const float3 absorbed = exp(-(-log(clamp(paint.rgb, 1e-5F, 1.0F))) * density);
+    const float3 absorbed = powr(clamp(paint.rgb, 1e-5F, 1.0F), float3(density));
     return float4((absorbed + max(0.0F, paint.rgb - 1.0F)) * paint.a, paint.a);
 }
 
@@ -91,15 +105,19 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
 }
 
 [[kernel]] void finishing_ink_tensor_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> tensor [[texture(1)]],
+    texture2d<float, access::sample> tensor [[texture(1)]],
     const constant float4& settings [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const int2 direction = settings.y > 0.0F ? int2(0, 1) : int2(1, 0);
-    const auto smooth = [&](const auto... i) {
-        const auto draw = [&](const int lane) { return tensor.read(artwork_nearest, int2(id), direction * lane) * gaussian_weight(float(lane * lane), settings.x); };
-        return (... + draw(i));
+    const float2 direction = settings.y > 0.0F ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F);
+    const float2 at = viewport::sample_position(id);
+    const auto pair = [&](const float near) {
+        const float2 lanes = float2(near, near + 1.0F);
+        const float2 weights = gaussian_weight(lanes * lanes, settings.x);
+        const float weight = weights.x + weights.y;
+        const float2 reach = direction * (near + weights.y / max(weight, FLT_MIN));
+        return (tensor.sample(artwork_pixel, at + reach) + tensor.sample(artwork_pixel, at - reach)) * weight;
     };
-    const float4 result = smooth(-4, -3, -2, -1, 0, 1, 2, 3, 4);
+    const float4 result = tensor.read(id) + pair(1.0F) + pair(3.0F);
     output.write(float4(result.xyz / result.w, 1.0F), id);
 }
 
@@ -174,7 +192,8 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
             const float cap = 1.0F - smoothstep(0.6F * length, length, abs(local.x) * 2.0F);
             return 1.0F - mark * cap * tone;
         };
-        return index < uint(words[0].z) ? self(self, uncovered * stroke(), index + 1U) : uncovered;
+        const auto inked = [&] { return shade > words[4U + index * 2U].z ? uncovered * stroke() : uncovered; };
+        return index < uint(words[0].z) ? self(self, inked(), index + 1U) : uncovered;
     };
     output.write(ink_tone(words[1], words[2], 1.0F - layered(layered, 1.0F, 0U), input.a), id);
 }
@@ -233,10 +252,11 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
     const uint count = uint(options.x);
     const auto density = [&](const uint i) { return plate_density(settings[2U + 2U * i].rgb, settings[0].rgb) * float(i < count); };
     const float4x3 plates(density(0U), density(1U), density(2U), density(3U));
-    const float3x4 transposed = transpose(plates);
+    const float4 projected = target * plates;
+    const float4x4 gram = transpose(plates) * plates + float4x4(0.002F);
     const float step_size = 1.0F / max(0.01F, length_squared(plates[0]) + length_squared(plates[1]) + length_squared(plates[2]) + length_squared(plates[3]));
     const auto solve = [&](const auto& self, const float4 value, const uint i) -> float4 {
-        const float4 next = saturate(value + step_size * (transposed * (target - plates * value) - 0.002F * value));
+        const float4 next = saturate(value + step_size * (projected - gram * value));
         return i < 17U ? self(self, next, i + 1U) : next;
     };
     const float4 coverage = solve(solve, float4(0.0F), 0U);

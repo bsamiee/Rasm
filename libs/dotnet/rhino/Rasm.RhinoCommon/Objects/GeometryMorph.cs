@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.Document;
@@ -71,31 +72,37 @@ internal sealed unsafe class NativeGeometryMorph : SpaceMorph, IDisposable {
         Point3d result = default;
         rasm_rhino_status status = NativeMethods.rasm_rhino_points_morph((void*)morph.Address, &point, 1, &result);
         GC.KeepAlive(_sources);
-        return status.ToFin(point, result).ThrowIfFail();
+        return status is rasm_rhino_status.done ? result : status.ToFin(point, result).ThrowIfFail();
     }
 }
 
-internal sealed class PointSpaceMorph(Func<Point3d, rasm_rhino_morph_settings?, Point3d> map) : SpaceMorph {
-    private readonly Atom<Fin<Unit>> _outcome = Atom(Fin.Succ(unit));
+internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map, Seq<SpaceMorph> parts = default) : SpaceMorph {
 
-    internal PointSpaceMorph(Func<Point3d, Point3d> map) : this((point, _) => map(point)) { }
+    // --- [POINTS]
 
-    public override Point3d MorphPoint(Point3d point)
-        => Try.lift(() => _outcome.Value.IsFail ? point : map(point, null)).Run().IfFail(error => {
-            _outcome.Swap(held => held.Bind(Fin<Unit> (_) => error));
+    private readonly Func<Point3d, Point3d> _map = map;
+    private readonly Seq<SpaceMorph> _parts = parts;
+    private volatile Error? _failure;
+
+    public override Point3d MorphPoint(Point3d point) {
+        try {
+            return _failure is null ? _map(point) : point;
+        } catch (Exception thrown) {
+            _failure ??= Error.New(thrown);
             return point;
-        });
-
-    internal static Point3d MappedPoint(SpaceMorph morph, Point3d point, rasm_rhino_morph_settings? settings = null) {
-        lock (morph)
-            return morph switch {
-                PointSpaceMorph managed => managed.Map(point, settings),
-                _ when settings is { } configured => WithSettings(morph, configured, () => morph.MorphPoint(point)),
-                _ => morph.MorphPoint(point),
-            };
+        }
     }
 
-    private Point3d Map(Point3d point, rasm_rhino_morph_settings? settings) => map(point, settings);
+    internal static PointSpaceMorph Sequence(Seq<SpaceMorph> parts) {
+        Seq<Func<Point3d, Point3d>> maps = parts.Map(Mapping).Strict();
+        return new(point => maps.Fold(point, static (at, map) => map(at)), parts);
+    }
+
+    internal static Seq<Point3d> Mapped(SpaceMorph morph, Seq<Point3d> points) => Held(morph, settings: null, () => points.Map(Mapping(morph)).Strict());
+
+    private static Func<Point3d, Point3d> Mapping(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._map : morph.MorphPoint;
+
+    // --- [SETTINGS]
 
     internal static rasm_rhino_morph_settings Settings(SpaceMorph morph) {
         lock (morph)
@@ -103,30 +110,36 @@ internal sealed class PointSpaceMorph(Func<Point3d, rasm_rhino_morph_settings?, 
     }
 
     internal static Fin<T> WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<PointSpaceMorph, Fin<T>> apply)
-        => WithSettings(morph, settings, () => {
-            return apply(new PointSpaceMorph(point => morph is PointSpaceMorph managed ? managed.Map(point, settings) : morph.MorphPoint(point)) {
-                Tolerance = settings.tolerance,
-                PreserveStructure = settings.preserve_structure,
-                QuickPreview = settings.quick_preview,
-            });
-        });
+        => Held(morph, settings, () => apply(new PointSpaceMorph(Mapping(morph)) {
+            Tolerance = settings.tolerance,
+            PreserveStructure = settings.preserve_structure,
+            QuickPreview = settings.quick_preview,
+        }));
 
-    private static T WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<T> apply) {
-        lock (morph) {
-            (double, bool, bool) previous = (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview);
-            try {
-                (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
-                return apply();
-            } finally {
-                (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = previous;
+    private static T Held<T>(SpaceMorph morph, rasm_rhino_morph_settings? settings, Func<T> work)
+        => toSeq(Shared(morph).Distinct().OrderBy(RuntimeHelpers.GetHashCode)).Fold(work, (next, part) => () => {
+            lock (part) {
+                rasm_rhino_morph_settings prior = Settings(part);
+                try {
+                    Set(part, settings ?? prior);
+                    return next();
+                } finally {
+                    Set(part, prior);
+                }
             }
-        }
-    }
+        })();
+
+    private static Seq<SpaceMorph> Shared(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._parts.Bind(Shared) : [morph];
+
+    private static void Set(SpaceMorph morph, rasm_rhino_morph_settings settings)
+        => (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
+
+    // --- [APPLICATION]
 
     internal Fin<Unit> Apply(Func<bool> apply, object subject, Option<int> index = default) {
-        _outcome.Swap(static _ => unit);
+        _failure = null;
         bool accepted = apply();
-        return _outcome.Value.Bind(_ => Fault.Unless(accepted, RhinoReason.Declined, subject, index));
+        return _failure is { } failure ? failure : Fault.Unless(accepted, RhinoReason.Declined, subject, index);
     }
 }
 

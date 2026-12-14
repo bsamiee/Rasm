@@ -9,7 +9,7 @@ Cached Eto instance disposed, read it without a release.
 |  [01]   | Name     | `CachedInstance`                 |
 |  [02]   | Category | `Rhino.Eto`                      |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `CachedInstanceAnalyzer`         |
+|  [04]   | Analyzer | `CachedInstanceRule`             |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

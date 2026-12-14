@@ -76,15 +76,16 @@ public static class HostDialogs {
             .Map(values => rows.Zip(toSeq(values), static (row, value) => (row.Name, Value: value)).Strict());
 
     public static IO<T> ShowContextMenu<T>(Seq<Seq<(ChoiceItem<T> Item, bool Enabled, bool Checked)>> groups, System.Drawing.Point screen) where T : notnull
-        => Ask(() => groups
-            .Map(static group => group.Map(static choice => (
-                Text: choice.Item.ToString(),
-                Mode: (choice.Enabled, choice.Checked) switch { (true, false) => 0, (false, false) => 1, (true, true) => 2, (false, true) => 3 },
-                Value: Some(choice.Item.Value))))
-            .Intersperse(Seq((Text: Conversions.Unset(Option<string>.None), Mode: 0, Value: Option<T>.None)))
-            .Flatten() switch {
-                var rows => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), screen, rows.Map(static row => row.Mode))).Bind(index => rows[index].Value),
-            });
+        => from rows in IO.lift(() => groups
+               .Map(static group => group.Map(static choice => (
+                   Text: choice.Item.ToString(),
+                   Mode: (choice.Checked ? 2 : 0) + (choice.Enabled ? 0 : 1),
+                   Value: Some(choice.Item.Value))))
+               .Intersperse(Seq((Text: Conversions.Unset(Option<string>.None), Mode: 0, Value: Option<T>.None)))
+               .Flatten()
+               .Strict())
+           from picked in Ask(() => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), screen, rows.Map(static row => row.Mode))).Bind(index => rows[index].Value))
+           select picked;
 
     // --- [VALUES]
 

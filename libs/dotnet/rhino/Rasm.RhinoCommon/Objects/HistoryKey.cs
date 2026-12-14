@@ -60,7 +60,7 @@ public static class HistoryKey {
 
     [SupportedOSPlatform("macos")]
     public static unsafe HistoryKey<Seq<Transform>> Transforms(int id)
-        => new((_, record, values) => IO.lift(() => WriteTransforms(record, id, [.. values])).OnUiThread(),
+        => new((_, record, values) => IO.lift(() => WriteTransforms(record, id, values)).OnUiThread(),
             data => Read<Transform>(data, id, rasm_rhino_history_value.transforms, &ReceiveTransforms));
 
     [SupportedOSPlatform("macos")]
@@ -127,9 +127,9 @@ public static class HistoryKey {
     }
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Fin<Unit> WriteTransforms(HistoryRecord record, int id, Transform[] values) {
-        fixed (Transform* held = values)
-            return Write(record, id, rasm_rhino_history_value.transforms, held, values.Length);
+    private static unsafe Fin<Unit> WriteTransforms(HistoryRecord record, int id, Seq<Transform> values) {
+        fixed (Transform* held = values.AsSpan())
+            return Write(record, id, rasm_rhino_history_value.transforms, held, values.Count);
     }
 
     [SupportedOSPlatform("macos")]
@@ -174,7 +174,7 @@ public static class HistoryKey {
         => DocumentRows.Receive(context, () => Values<rasm_rhino_document_text>(input).Map(DocumentRows.Text).Strict());
 
     private static unsafe Seq<T> Values<T>(rasm_rhino_history_input* input) where T : unmanaged
-        => toSeq(new ReadOnlySpan<T>(input->elements, checked((int)input->count)).ToArray());
+        => LanguageExt.Seq.createRange(new ReadOnlySpan<T>(input->elements, checked((int)input->count)));
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pConstRhinoHistoryRecord")]
     private static extern ref nint HistoryData(ReplayHistoryData data);

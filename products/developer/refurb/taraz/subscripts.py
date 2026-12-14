@@ -1,13 +1,15 @@
 """Runtime subscripts of classes that gained `__class_getitem__` in Python 3.14, which raise `TypeError` below it."""
 
+from collections.abc import Iterable
 import ctypes
+from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, RefExpr, TypeAlias
+from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, NameExpr, RefExpr, TypeAlias
 from mypy.types import get_proper_type, Instance
-from refurb.error import Error
-from refurb.settings import Settings
 
-from .findings import Finding, fullname
+from .edits import Edit
+from .rules import File, Rule
+from .symbols import fullname
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -16,7 +18,7 @@ _UNSUBSCRIPTABLE = frozenset((*map(fullname, (classmethod, memoryview, slice, st
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorUnsubscriptableBuiltin(Finding):
+class ErrorUnsubscriptableBuiltin(Rule):
     """Runtime subscript of a class with no `__class_getitem__` before Python 3.14, which raises `TypeError` when evaluated.
 
     Bad:
@@ -35,25 +37,37 @@ class ErrorUnsubscriptableBuiltin(Finding):
     code = 109
     categories = ("typing",)
 
+    @override
+    @classmethod
+    def found(cls, file: File, /) -> Iterable[Self]:
+        """Reports each assigned value or base class subscripting such a class or an alias of one, under the name typeshed declares it by at the checked version."""
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+        def named(reference: RefExpr) -> str:
+            match reference.node:
+                case TypeAlias(target=target) if isinstance(proper := get_proper_type(target), Instance):
+                    return proper.type.fullname
+                case _:
+                    return reference.fullname
 
+        def declared(statement: AssignmentStmt) -> tuple[Edit, ...]:
+            match statement.lvalues:
+                case [NameExpr(name=name)]:
+                    return (Edit.of(statement, f"type {name} = {file.text(statement.rvalue)}"),)
+                case _:
+                    return ()
 
-def check(node: AssignmentStmt | ClassDef, errors: list[Error], settings: Settings) -> None:
-    """Reports each assigned value or base class subscripting a class lacking `__class_getitem__`, or an alias of one, when refurb runs Python 3.13 or earlier.
-
-    Names are the ones typeshed declares at that version, where the running interpreter can alias them (`types.UnionType` to `typing.Union` from Python 3.14).
-    """
-    errors.extend(
-        ErrorUnsubscriptableBuiltin.from_node(evaluated, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted")
-        for evaluated in (() if settings.get_python_version() >= (3, 14) else (node.rvalue,) if isinstance(node, AssignmentStmt) else node.base_type_exprs)
-        if isinstance(evaluated, IndexExpr)
-        and isinstance(evaluated.base, RefExpr)
-        and (name := target.type.fullname if isinstance(evaluated.base.node, TypeAlias) and isinstance(target := get_proper_type(evaluated.base.node.target), Instance) else evaluated.base.fullname)
-        in _UNSUBSCRIPTABLE
-    )
+        sites = (
+            ()
+            if file.version >= (3, 14)
+            else (*((statement.rvalue, declared(statement)) for statement in file.nodes(AssignmentStmt)), *((base, ()) for definition in file.nodes(ClassDef) for base in definition.base_type_exprs))
+        )
+        return (
+            cls.at(value, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted", edits)
+            for value, edits in sites
+            if isinstance(value, IndexExpr) and isinstance(value.base, RefExpr) and (name := named(value.base)) in _UNSUBSCRIPTABLE
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorUnsubscriptableBuiltin", "check")
+__all__ = ("ErrorUnsubscriptableBuiltin",)

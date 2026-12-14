@@ -37,3 +37,6 @@ typedef struct Mask_parameters {
     packed_float2 levels;
     packed_float3 luminance;
 } Mask_parameters;
+
+static_assert(sizeof(Composited_parameters) == 16U && alignof(Composited_parameters) == 4U);
+static_assert(sizeof(Mask_parameters) == 40U && alignof(Mask_parameters) == 8U);

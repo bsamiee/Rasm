@@ -15,7 +15,7 @@ use rustc_middle::ty::{Ty, TyCtxt};
 
 use super::text_view;
 use crate::macros::cargo_test_target;
-use crate::{emit, expanded_externally, fn_item_value, item_path, paths, resolve, signature};
+use crate::{Shared, emit, expanded_externally, fn_item_value, item_path, paths, resolve, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ pub(crate) struct Pass {
 lint!(Pass; UNTYPED_JSON_ACCESS: "JSON documents accessed by variant or fixed key as an untyped `serde_json::Value` or `Map` outside test targets");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         let documents = if cargo_test_target(tcx) { FxHashMap::default() } else { resolve(tcx, PathNS::Type, &[("serde_json::Value", Document::Value), ("serde_json::Map", Document::Map)]) };
         let built = paths(tcx, PathNS::Value, &["serde_json::Map::insert", "serde_json::Map::entry"]);
         let methods = documents

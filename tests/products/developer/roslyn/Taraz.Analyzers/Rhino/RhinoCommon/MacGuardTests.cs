@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardAnalyzer> {
+public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardRule> {
     private const string RestoreFact = "asserts and aborts Rhino when a docked target's aspect differs from its named view's";
     private const string FloatingFact = "destroys a floated view in place of docking it";
     private const string ArgsFact = "returns only Rhino's .NET startup assembly";

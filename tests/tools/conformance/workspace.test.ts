@@ -161,6 +161,25 @@ describe('workspace', () => {
         expect(violations).toStrictEqual([{ file: 'ignored/leaked.txt', message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' }]);
     });
 
+    it('rejects machine-specific sw_vers and /nix/store/ runtime inputs in nx.json', async () => {
+        const expected = [
+            { file: 'nx.json', message: 'namedInputs.xcode.0 uses machine-specific runtime input "sw_vers -buildVersion", drop sw_vers or /nix/store/ references' },
+            { file: 'nx.json', message: 'targetDefaults.build.inputs.0 uses machine-specific runtime input "/nix/store/abc-tool/bin/tool --version", drop sw_vers or /nix/store/ references' },
+        ];
+
+        const violations = await checked({
+            files: {
+                'nx.json': {
+                    namedInputs: { xcode: [{ runtime: 'sw_vers -buildVersion' }, { runtime: 'xcodebuild -version' }] },
+                    targetDefaults: { build: { inputs: [{ runtime: '/nix/store/abc-tool/bin/tool --version' }] } },
+                },
+            },
+            projects: {},
+        });
+
+        expect(violations).toStrictEqual(expected);
+    });
+
     it('rejects invalid ruleOptions against the schema of each rule', async () => {
         const invalidSpecs = [
             { rule: './tools/conformance/workspace/rule.ts', options: { strict: true } },

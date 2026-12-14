@@ -59,7 +59,6 @@ public static class Search {
             Indices: GeometryBase.GetOverlaps(objects, plane, tolerances.Absolute, wholeCurves, locked, lockedExclusive, out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
             Entire: entire, Removed: removed, Replacements: replacements))
            from indices in IO.lift(Conversions.Required(answered.Indices, subject: nameof(GeometryBase.GetOverlaps)))
-           from rows in Products.Each(toSeq(indices).Map((index, at) => Products.Maybe(() => answered.Replacements[at])
-               .Map(replacement => (Object: index, Entire: answered.Entire[at], Removed: toSeq(answered.Removed[at]), Replacement: replacement))).Strict())
-           select rows;
+           from replacements in Products.Each(toSeq(indices).Map((_, at) => Products.Maybe(() => answered.Replacements[at])))
+           select replacements.Map((replacement, at) => (Object: indices[at], Entire: answered.Entire[at], Removed: toSeq(answered.Removed[at]), Replacement: replacement)).Strict();
 }

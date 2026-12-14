@@ -8,7 +8,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 
-use crate::{emit, expanded_externally, paths, result_parts};
+use crate::{Shared, emit, expanded_externally, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ pub(crate) struct Pass {
 lint!(Pass; SHORT_CIRCUITED_JOIN: "completed native future batches collected into a `Result` that keeps only the first error");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             buffers: paths(tcx, PathNS::Value, &["futures::stream::StreamExt::buffered", "futures::stream::StreamExt::buffer_unordered"]),
             collects: paths(tcx, PathNS::Value, &["futures::stream::StreamExt::collect", "tokio_stream::StreamExt::collect"]),

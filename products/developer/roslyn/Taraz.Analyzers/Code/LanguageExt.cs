@@ -6,7 +6,6 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -14,11 +13,10 @@ namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ResultLiftAnalyzer() : RuleAnalyzer(Descriptors.s_resultLift) {
+public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
     private readonly record struct Lift(IOperation Operation, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope);
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
@@ -135,9 +133,8 @@ public sealed class ResultLiftAnalyzer() : RuleAnalyzer(Descriptors.s_resultLift
         })];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ErrorTypeTestAnalyzer() : RuleAnalyzer(Descriptors.s_errorTypeTest) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<ISymbol> leaves = [
             .. package.Error?.GetMembers("Head").OfType<IPropertySymbol>() ?? [],
@@ -197,9 +194,8 @@ public sealed class ErrorTypeTestAnalyzer() : RuleAnalyzer(Descriptors.s_errorTy
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ValidationRoundTripAnalyzer() : RuleAnalyzer(Descriptors.s_validationRoundTrip) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validationRoundTrip) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> applies = Members(package.ApplicativeExtensions, "Apply");
         ImmutableArray<IMethodSymbol> traversals = package.Methods("Traverse", "TraverseM");
@@ -233,9 +229,8 @@ public sealed class ValidationRoundTripAnalyzer() : RuleAnalyzer(Descriptors.s_v
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SeqSpreadAnalyzer() : RuleAnalyzer(Descriptors.s_seqSpread) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         static bool Stepped(IOperation operation, ISymbol held)
             => Ancestor<IOperation>(operation, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation) switch {
                 IAnonymousFunctionOperation { Symbol: { Parameters: var parameters } folder } => Same(parameters[0], held) && SymbolEqualityComparer.Default.Equals(parameters[0].Type, folder.ReturnType),
@@ -251,9 +246,8 @@ public sealed class SeqSpreadAnalyzer() : RuleAnalyzer(Descriptors.s_seqSpread) 
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RedundantNarrowingAnalyzer() : RuleAnalyzer(Descriptors.s_redundantNarrowing) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundantNarrowing) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => LanguageExtTypes.For(compilation) is { Kind: { } kind } package
             ? [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, _) =>
                 package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
@@ -263,9 +257,8 @@ public sealed class RedundantNarrowingAnalyzer() : RuleAnalyzer(Descriptors.s_re
             : [];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class OptionHandlerAnalyzer() : RuleAnalyzer(Descriptors.s_optionHandlerPassed, Descriptors.s_optionHandlerNullable) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandlerPassed, Descriptors.s_optionHandlerNullable) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> identities = Members(package.Prelude, "identity");
         IPropertySymbol? Exposing(string name) => package.Option?.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
@@ -356,9 +349,8 @@ public sealed class OptionHandlerAnalyzer() : RuleAnalyzer(Descriptors.s_optionH
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LiftedContinuationAnalyzer() : RuleAnalyzer(Descriptors.s_liftedContinuation) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedContinuation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         (ImmutableArray<IMethodSymbol> lifts, ImmutableArray<IMethodSymbol> binds, ImmutableArray<IMethodSymbol> maps) = (Members(package.IOModule, "lift"), Members(package.IO, "Bind"), Members(package.IO, "Map"));
         ImmutableArray<IMethodSymbol> pures = [.. Members(package.IOModule, "pure"), .. Members(package.Prelude, "Pure")];
@@ -422,9 +414,8 @@ public sealed class LiftedContinuationAnalyzer() : RuleAnalyzer(Descriptors.s_li
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class MapFlattenAnalyzer() : RuleAnalyzer(Descriptors.s_mapFlatten) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         (ImmutableArray<IMethodSymbol> maps, ImmutableArray<IMethodSymbol> flattens) = (package.Methods("Map"), package.Methods("Flatten"));
         return maps.IsEmpty || flattens.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (flatten, _) =>
@@ -436,9 +427,8 @@ public sealed class MapFlattenAnalyzer() : RuleAnalyzer(Descriptors.s_mapFlatten
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CatchPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_catchPredicate) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredicate) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IParameterSymbol> predicates = [.. Members(package.IO, "Catch").SelectMany(static method => method.Parameters)
@@ -476,9 +466,8 @@ public sealed class CatchPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_catchP
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SkippedFinalizerAnalyzer() : RuleAnalyzer(Descriptors.s_skippedFinalizer) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SkippedFinalizerRule() : RuleSource(Descriptors.s_skippedFinalizer) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> finalizers = Members(package.IO, "Finally");
         ImmutableArray<IMethodSymbol> failed = Members(package.IOModule, "fail");
@@ -511,9 +500,8 @@ public sealed class SkippedFinalizerAnalyzer() : RuleAnalyzer(Descriptors.s_skip
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AtomUnderLockAnalyzer() : RuleAnalyzer(Descriptors.s_atomUnderLock) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Mutations mutations = Mutations.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? gate = types.GetOrCreateTypeByMetadataName("System.Threading.Lock");
@@ -556,9 +544,8 @@ public sealed class AtomUnderLockAnalyzer() : RuleAnalyzer(Descriptors.s_atomUnd
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ErrorMessageMatchAnalyzer() : RuleAnalyzer(Descriptors.s_errorMessageMatch) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMessageMatch) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), LanguageExtTypes.For(compilation).Error }.OfType<INamedTypeSymbol>()];
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
@@ -606,11 +593,10 @@ public sealed class ErrorMessageMatchAnalyzer() : RuleAnalyzer(Descriptors.s_err
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ErrorMessageTemplateAnalyzer() : RuleAnalyzer(Descriptors.s_errorMessageTemplate) {
+public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorMessageTemplate) {
     private static readonly Regex s_placeholder = new(@"\{[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\p{Cf}]*\}", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => LanguageExtTypes.For(compilation).Error is { } error
             ? [new Rule.Operations<IArgumentOperation>([OperationKind.Argument], (argument, _) =>
                 argument is { Value: ILiteralOperation { ConstantValue: { HasValue: true, Value: string message } } literal, Parameter.Type.SpecialType: SpecialType.System_String, Parent: { } owner }
@@ -620,9 +606,8 @@ public sealed class ErrorMessageTemplateAnalyzer() : RuleAnalyzer(Descriptors.s_
             : [];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class FinInEffectAnalyzer() : RuleAnalyzer(Descriptors.s_finInEffect) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<INamedTypeSymbol> results = [.. new[] { package.Fin, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
         bool Result(ITypeSymbol type) => type is INamedTypeSymbol named && (Among(named, results) || (Same(named, package.Either) && Same(named.TypeArguments[0], package.Error)));
@@ -647,9 +632,8 @@ public sealed class FinInEffectAnalyzer() : RuleAnalyzer(Descriptors.s_finInEffe
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class OptionalFailureFieldAnalyzer() : RuleAnalyzer(Descriptors.s_optionalFailureField) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_optionalFailureField) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), package.Error }.OfType<INamedTypeSymbol>()];
@@ -717,9 +701,8 @@ public sealed class OptionalFailureFieldAnalyzer() : RuleAnalyzer(Descriptors.s_
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class PreludeShadowAnalyzer() : RuleAnalyzer(Descriptors.s_preludeShadow) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class PreludeShadowRule() : RuleSource(Descriptors.s_preludeShadow) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         INamedTypeSymbol? prelude = LanguageExtTypes.For(compilation).Prelude;
         ImmutableHashSet<string> values = [
             with(StringComparer.Ordinal),
@@ -758,9 +741,8 @@ public sealed class PreludeShadowAnalyzer() : RuleAnalyzer(Descriptors.s_prelude
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThenSwap) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         Mutations mutations = Mutations.For(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
@@ -825,9 +807,8 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ThrownFailureInLiftAnalyzer() : RuleAnalyzer(Descriptors.s_thrownFailureInLift) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownFailureInLift) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         INamedTypeSymbol? fallible = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("LanguageExt.Traits.Fallible`2");
         bool Fallible(INamedTypeSymbol carrier)
@@ -856,9 +837,8 @@ public sealed class ThrownFailureInLiftAnalyzer() : RuleAnalyzer(Descriptors.s_t
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TriedDisposeAnalyzer() : RuleAnalyzer(Descriptors.s_triedDispose) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<IMethodSymbol> lifts = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.Try"), "lift");
         ImmutableArray<IMethodSymbol> runs = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.TryExtensions"), "Run");

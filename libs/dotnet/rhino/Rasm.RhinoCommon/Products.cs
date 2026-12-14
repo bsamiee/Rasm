@@ -57,16 +57,20 @@ public static class Products {
         => IO.lift(() => sources.Exists(static geometry => geometry.IsDocumentControlled)).Bind(held => held ? work.OnUiThread() : work);
 
     private static Fin<Seq<T>> Listed<T>(IEnumerable<T?>? products, (string Member, int Line) caller, bool required) where T : class
-        => Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty)
-            .ToFin(Fault.Of(RhinoReason.Missing, caller))
-            .Bind(rows => Each(rows, (row, index) => Checked(row, caller, index)));
+        => Conversions.Required(Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty), subject: caller)
+            .Bind(rows => Each(rows, (row, index) => Checked(row, caller, index)).MapFail(refusal => Discarded(rows, refusal)));
 
     private static Fin<T> Checked<T>(T? product, (string Member, int Line) caller, Option<int> index) where T : class
         => product switch {
             null => Fault.Of(RhinoReason.Missing, caller, index),
-            CommonObject geometry when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, caller, index, Error.New(log)),
+            CommonObject geometry when !geometry.IsValidWithLog(out string log) => Discarded(Seq(geometry), Fault.Of(RhinoReason.Invalid, caller, index, Error.New(log))),
             var held => held,
         };
+
+    private static Error Discarded<T>(Seq<T> products, Error refusal) {
+        toSeq(products.OfType<IDisposable>()).Filter(static product => product is not CommonObject { IsDocumentControlled: true }).Iter(static product => product.Dispose());
+        return refusal;
+    }
 
     // --- [SCOPES]
 
@@ -83,7 +87,7 @@ public static class Products {
     public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from answer in atomIO(Option<Fin<T>>.None)
            from hosted in host(value => answer.Swap(_ => Some(value)))
-           from value in IO.lift(answer.Value.ToFin(Fault.Of(RhinoReason.Missing, (member, line))).Bind(static result => result))
+           from value in IO.lift(Conversions.Required(answer.Value, member: member, line: line).Bind(static result => result))
            select value;
 
     public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
@@ -92,12 +96,25 @@ public static class Products {
     // --- [TRAVERSALS]
 
     public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element)
-        => items.Map(element).Strict().Traverse(static answer => answer).As();
+        => items.Map(element).Strict().Partition() switch {
+            ({ IsEmpty: true }, var held) => held,
+            var (fails, _) => Error.Many(fails),
+        };
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)
         => IO.lift(() => effects.FoldM((Fails: Seq<Error>(), Succs: Seq<T>()), static (state, effect) =>
                 effect.Match(value => (state.Fails, state.Succs.Add(value)), error => (state.Fails.Add(error), state.Succs))).As())
             .Bind(static fold => fold.Bind(static state => state.Fails.IsEmpty ? IO.pure(state.Succs) : IO.fail<Seq<T>>(Error.Many(state.Fails))));
+
+    [OverloadResolutionPriority(1)]
+    public static IO<Seq<T>> Each<T>(in Seq<IO<T>> effects) where T : IDisposable => Handed(effects, static effect => Acquired(effect));
+
+    public static IO<Seq<Seq<T>>> Each<T>(Seq<IO<Seq<T>>> effects) where T : IDisposable => Handed(effects, static effect => Acquired(effect));
+
+    public static IO<Seq<Option<T>>> Each<T>(Seq<IO<Option<T>>> effects) where T : IDisposable => Handed(effects, static effect => Acquired(effect));
+
+    private static IO<Seq<T>> Handed<T>(Seq<IO<T>> effects, Func<IO<T>, IO<T>> acquired)
+        => IO.env.Bind(environment => Each(effects.Map(effect => acquired(effect.Scoped(environment)))).BracketFail());
 
     // --- [RELEASES]
 

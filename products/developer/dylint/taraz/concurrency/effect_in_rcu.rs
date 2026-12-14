@@ -13,7 +13,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::sym;
 
-use crate::{emit, expanded_externally, paths};
+use crate::{Shared, emit, expanded_externally, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ pub(crate) struct Pass {
 lint!(Pass; EFFECT_IN_RCU: "channel sends and notifications from retryable ArcSwap updates");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         let updates = paths(tcx, PathNS::Value, &["arc_swap::ArcSwapAny::rcu"]);
         let methods = |listed: &[&str]| if updates.is_empty() { FxHashSet::default() } else { paths(tcx, PathNS::Value, listed) };
         let effects = methods(&[

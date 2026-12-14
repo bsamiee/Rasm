@@ -23,9 +23,9 @@ internal static class Dispatch {
                     Some: sample => held.Pointed(Some(sample.At), pointer.Modifiers).Then(pointed => pointer.Stroke.Phase.Switch(
                         (Mount: pointed, Pointer: pointer, Sample: sample),
                         begin: static held => held.Mount.Uncaptured().Then(next => next.Pressed(held.Sample, held.Pointer)),
-                        preview: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: false),
-                        step: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: false),
-                        commit: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: true),
+                        preview: static held => held.Mount.Moved(held.Sample, held.Pointer),
+                        step: static held => held.Mount.Moved(held.Sample, held.Pointer),
+                        commit: static held => held.Mount.Moved(held.Sample, held.Pointer),
                         cancel: static held => held.Mount.Cancel())),
                     None: () => held.Cancel()),
                 hover: static (held, hover) => held.Pointed(hover.At, hover.Modifiers),
@@ -83,17 +83,17 @@ internal static class Dispatch {
             => owner.Part.Began(press, new HitTarget(mount.Scene, owner, over)).Map(reply => mount.Refocused(mount.Focusing(mount.Element(owner.Path, over), traversed: false))
                 .Then(next => next.Replied(reply, track => next.Routing with { Capture = track.Map(held => (PointerCapture)new PointerCapture.Part(owner.Path, over, press, held)) }))).IfNone(mount.Unhandled);
 
-        private Mount Moved(PointerSample sample, KeyModifiers modifiers, bool ended)
+        private Mount Moved(PointerSample sample, InputEvent.Pointer pointer)
             => mount.Routing.Capture.Match(
                 Some: capture => capture.Switch(
-                    (Mount: ended ? mount with { Routing = mount.Routing with { Capture = None } } : mount, Sample: sample, Modifiers: modifiers, Ended: ended),
-                    part: static (held, part) => held.Mount.Dragged(part, held.Sample, held.Modifiers, held.Ended),
+                    (Mount: pointer.Stroke.Phase == EditPhase.Commit ? mount with { Routing = mount.Routing with { Capture = None } } : mount, Sample: sample, Pointer: pointer),
+                    part: static (held, part) => held.Mount.Dragged(part, held.Sample, held.Pointer),
                     handle: static (held, handle) => held.Mount.ThumbDragged(handle, held.Sample.At)),
                 None: () => mount.Unhandled);
 
-        private Mount Dragged(PointerCapture.Part part, PointerSample sample, KeyModifiers modifiers, bool ended) {
-            Gesture.Press press = part.Press.Updated(sample, mount.Scene.Index.Find(part.Owner).Map(static layout => layout.Style.Metrics[Metric.Slop]).IfNone(0f)) with { Modifiers = modifiers, Ended = ended };
-            return ended
+        private Mount Dragged(PointerCapture.Part part, PointerSample sample, InputEvent.Pointer pointer) {
+            Gesture.Press press = part.Press.Updated(sample, mount.Scene.Index.Find(part.Owner).Map(static layout => layout.Style.Metrics[Metric.Slop]).IfNone(0f)) with { Modifiers = pointer.Modifiers, Ended = pointer.Stroke.Phase == EditPhase.Commit };
+            return press.Ended
                 ? mount.WithEffects(part.Track.Released(press) + part.Track.Lifted.Bind(lifting => mount.Received(sample.At, lifting.Keys, Some(part.Owner))).ToSeq()).Handled
                     .Then(next => press.Dragged.IsSome ? next.Unhandled : next.Picked(part.Owner))
                 : press == part.Press ? mount.Unhandled.Handled : mount.Tracked(part with { Press = press }, part.Track.Moved(press)).Then(next => next.Exited(press));
@@ -110,7 +110,7 @@ internal static class Dispatch {
             => mount.Replied(reply, track => mount.Routing with { Capture = track.Map(held => (PointerCapture)(part with { Track = held })) });
 
         private Mount ThumbDragged(PointerCapture.Handle handle, SKPoint at)
-            => mount.Scene.Scroller(handle.Owner).Map(scroller => mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => handle.Start + (scroller.ThumbRatio * scroller.Axis.Of(at - handle.From))))).IfNone(mount.Unhandled).Handled;
+            => mount.Scene.ScrollerAt(handle.Owner).Map(scroller => mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => handle.Start + (scroller.ThumbRatio * scroller.Axis.Of(at - handle.From))))).IfNone(mount.Unhandled).Handled;
 
         private Mount Uncaptured()
             => mount.Routing.Capture.Match(
@@ -154,11 +154,14 @@ internal static class Dispatch {
 
         private Mount Streamed(SKPoint at, Edit<Gesture> edit)
             => edit.Value.Filter(_ => edit.Phase != EditPhase.Cancel).Match(
-                Some: value => mount.Sampled(value, increment =>
-                    edit.Phase == EditPhase.Step ? mount.Prioritized(mount.Scene.Hit(at), increment, (next, owner, over) => next.Performed(owner, over, increment), static (next, scroll, scrollers) => next.Slid(scrollers, scroll, latches: false))
-                    : edit.Phase == EditPhase.Begin ? mount.Unlatched().Then(next => next.Latching(next.Scene.Hit(at), increment))
-                    : edit.Phase.Applies ? mount.Continued(increment, static (live, next) => new Reply(live.Track.Released(next), None), static _ => None)
-                    : mount.Continued(increment, static (live, next) => live.Track.Moved(next), static scroll => Some(scroll))),
+                Some: value => mount.Sampled(value, increment => edit.Phase.Switch(
+                    (Mount: mount, At: at, Increment: increment),
+                    begin: static held => held.Mount.Unlatched().Then(next => next.Latching(next.Scene.Hit(held.At), held.Increment)),
+                    preview: static held => held.Mount.Continued(held.Increment, static (live, next) => live.Track.Moved(next), static scroll => Some(scroll)),
+                    step: static held => held.Mount.Prioritized(held.Mount.Scene.Hit(held.At), held.Increment, (next, owner, over) => next.Performed(owner, over, held.Increment),
+                        static (next, scroll, scrollers) => next.Slid(scrollers, scroll).Map(static slid => slid.Moved).IfNone(next.Unhandled.Handled)),
+                    commit: static held => held.Mount.Continued(held.Increment, static (live, next) => new Reply(live.Track.Released(next), None), static _ => None),
+                    cancel: static held => held.Mount.Unlatched())),
                 None: () => mount.Routing.Capture.IsSome ? mount.Unhandled : mount.Unlatched());
 
         private Mount Sampled(Gesture increment, Func<Gesture, Mount> streamed)
@@ -176,11 +179,11 @@ internal static class Dispatch {
                             Some: owner => held.Mount.Opened(owner, held.Hits.Find(hit => hit.StartsWith(owner.Path)).IfNone(owner.Path), held.Increment),
                             None: () => held.Mount.Unhandled),
                         scroll: static (held, scroll) => (from slid in Optional(held.Increment as Gesture.Scroll)
-                                                          from scroller in held.Mount.Scene.Scroller(scroll.Owner)
+                                                          from scroller in held.Mount.Scene.ScrollerAt(scroll.Owner)
                                                           where scroller.Scrolls(slid.Delta)
-                                                          select held.Mount.Slid([scroller], slid, latches: true)).IfNone(held.Mount.Unhandled)),
+                                                          select held.Mount.Latched([scroller], slid)).IfNone(held.Mount.Unhandled)),
                     None: () => mount.Unhandled)
-                .Otherwise(next => next.Prioritized(hits, increment, (held, owner, over) => held.Opened(owner, over, increment), static (held, scroll, scrollers) => held.Slid(scrollers, scroll, latches: true)))
+                .Otherwise(next => next.Prioritized(hits, increment, (held, owner, over) => held.Opened(owner, over, increment), static (held, scroll, scrollers) => held.Latched(scrollers, scroll)))
                 switch {
                     var routed when routed.Output.Effects.IsNone => routed with { Routing = routed.Routing with { Latch = None } },
                     var routed => routed,
@@ -205,10 +208,11 @@ internal static class Dispatch {
 
         private Mount Slid(Scroller scroller, Vector2 delta) => mount.Changed(mount.Scene.Adjust(scroller.Owner, value => value - scroller.Axis.Of(delta)));
 
-        private Mount Slid(Seq<Scroller> scrollers, Gesture.Scroll scroll, bool latches)
-            => scrollers.Map(scroller => (scroller.Owner, Moved: mount.Slid(scroller, scroll.Delta))).Find(static held => held.Moved.Output.Effects.IsSome).Match(
-                Some: held => latches ? held.Moved with { Routing = held.Moved.Routing with { Latch = new Latch.Scroll(held.Owner, Some(scroll)) } } : held.Moved,
-                None: () => latches ? mount.Unhandled : mount.Unhandled.Handled);
+        private Option<(Seq<Key> Owner, Mount Moved)> Slid(Seq<Scroller> scrollers, Gesture.Scroll scroll)
+            => scrollers.Map(scroller => (scroller.Owner, Moved: mount.Slid(scroller, scroll.Delta))).Find(static held => held.Moved.Output.Effects.IsSome);
+
+        private Mount Latched(Seq<Scroller> scrollers, Gesture.Scroll scroll)
+            => mount.Slid(scrollers, scroll).Map(held => held.Moved with { Routing = held.Moved.Routing with { Latch = new Latch.Scroll(held.Owner, Some(scroll)) } }).IfNone(mount.Unhandled);
 
         private Mount Continued(Gesture increment, Func<(Gesture Gesture, Track Track), Gesture, Reply> step, Func<Gesture.Scroll, Option<Gesture.Scroll>> kept)
             => mount.Routing.Latch.Match(
@@ -220,7 +224,7 @@ internal static class Dispatch {
                         .IfNone(held.Mount.Unhandled),
                     scroll: static (held, scroll) => (from live in scroll.Active
                                                       from slid in Optional(held.Increment as Gesture.Scroll)
-                                                      from scroller in held.Mount.Scene.Scroller(scroll.Owner)
+                                                      from scroller in held.Mount.Scene.ScrollerAt(scroll.Owner)
                                                       select held.Mount.Slid(scroller, slid.Delta) with { Routing = held.Mount.Routing with { Latch = scroll with { Active = held.Kept(slid with { Delta = live.Delta + slid.Delta }) } } })
                         .IfNone(held.Mount.Unhandled)),
                 None: () => mount.Unhandled);
@@ -244,7 +248,7 @@ internal static class Dispatch {
                 .IfNone(() => mount.Chained(mount.Scene.Owners(target).Take(1).Map(owner => (Owner: owner, Hit: target)), Some(target), gesture.Act, None, (next, owner, over) => next.Performed(owner, over, gesture)));
 
         private Option<Mount> Offset(Seq<Key> target, Func<Scroller, Option<float>> moved)
-            => from scroller in mount.Scene.Scroller(target)
+            => from scroller in mount.Scene.ScrollerAt(target)
                from value in moved(scroller)
                select mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => value));
 
@@ -306,13 +310,7 @@ internal static class Dispatch {
                let read = layout.Preorder.Choose(held =>
                    from series in held.View.Key
                    from figure in held.View.Traced
-                   let data = figure.Data
-                   let last = data.Count - 1
-                   let current = was.Find(series)
-                   let at = int.Clamp(toward.Granularity.Distance(1f, int.Max(1, data.Filter(point => plot.Plane.Contains(PhysicalAxis.Horizontal, None, point.Value.X)).Count)).Match(
-                       Some: stride => current.Map(point => point.Index + (toward.Sign * (int)stride)).IfNone(toward.Sign > 0 ? 0 : last),
-                       None: () => toward.Sign > 0 ? last : 0), 0, int.Max(0, last))
-                   from datum in data.Find(point => point.Index == at)
+                   from datum in figure.Stepped(was.Find(series), toward.Granularity.Distance(1f, int.Max(1, figure.Shown(plot.Plane))).Map(static stride => (int)stride), toward.Sign)
                    from spoken in AutomationElement.Joined(held.View.Accessible.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, mount.Host.Culture)))
                    select (Series: series, Datum: datum, Spoken: spoken))
                where !read.IsEmpty

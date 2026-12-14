@@ -10,6 +10,9 @@ import { parse } from 'sh-syntax/sync';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.library.name}:release-publish`, '@nx/js:release-publish']);
+const CLEANER = `${NxWorkspace.library.name}:clean`;
+const NOOP_EXECUTOR = 'nx:noop';
+const ZERO_INPUT_EXECUTORS = new Set([CLEANER, NOOP_EXECUTOR]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,7 +59,7 @@ const TARGET_SOURCES = [
 const rule = createConformanceRule({
     name: 'targets',
     category: 'consistency',
-    description: 'Validates project schemas, executor options, defaultConfiguration keys, dependsOn targets, uncached release publishing, and single-command declared targets.',
+    description: 'Validates project schemas, executor options, defaultConfiguration keys, dependsOn targets, explicit empty inputs on clean/noop targets, caching on deterministic check targets, uncached release publishing, and single-command declared targets.',
     implementation: ({ tree, projectGraph }) => {
         const executorContext: ExecutorContext = {
             root: tree.root,
@@ -102,6 +105,12 @@ const rule = createConformanceRule({
             ...targets
                 .filter(({ target, configuration }) => configuration.cache === true && (target === 'nx-release-publish' || (configuration.executor !== undefined && RELEASE_PUBLISH_EXECUTORS.has(configuration.executor))))
                 .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
+            ...targets
+                .filter(({ configuration }) => configuration.executor !== undefined && ZERO_INPUT_EXECUTORS.has(configuration.executor) && (configuration.inputs === undefined || configuration.inputs.length > 0))
+                .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} uses ${configuration.executor} without inputs: [], set inputs: [] so Nx does not hash all external dependencies` })),
+            ...targets
+                .filter(({ target, configuration }) => (target === 'check' || target.startsWith('check--')) && configuration.executor !== NOOP_EXECUTOR && (configuration.executor !== undefined || configuration.command !== undefined) && configuration.cache !== true)
+                .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} omits cache: true, enable caching on deterministic check targets` })),
             ...declaredTargets.flatMap(({ name, file, prefix, targetName, configuration }) =>
                 Option.toArray(decodeTargetCommands(configuration)).flatMap((target) => {
                     const commands = Predicate.isString(target)

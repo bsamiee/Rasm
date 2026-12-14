@@ -9,7 +9,8 @@
     <!-- [PACKAGES] ────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
-        <GlobalPackageReference Include="Microsoft.Net.Compilers.Toolset"                 Version="5.15.0-1.26577.1" />                    <!-- Roslyn compiler the C# extension ships, in place of the SDK's, so builds and the editor report alike -->
+        <GlobalPackageReference Include="Microsoft.Net.Compilers.Toolset"                 Version="5.15.0-1.26577.1" ExcludeAssets="build;buildTransitive" Condition="$([MSBuild]::VersionGreaterThanOrEquals($(NETCoreSdkVersion.Split('-')[0]), '12.0.0'))" /> <!-- SDK 12 ships a newer Roslyn than this pin; excluding build assets keeps the locked graph intact while compiling with the SDK's Roslyn and compiler cache -->
+        <GlobalPackageReference Include="Microsoft.Net.Compilers.Toolset"                 Version="5.15.0-1.26577.1" Condition="$([MSBuild]::VersionLessThan($(NETCoreSdkVersion.Split('-')[0]), '12.0.0'))" /> <!-- Roslyn compiler the C# extension ships, in place of older SDKs', so builds and the editor report alike -->
     </ItemGroup>
 
     <ItemGroup Label="Analyzers">

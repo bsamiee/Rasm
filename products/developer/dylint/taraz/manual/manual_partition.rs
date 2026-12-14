@@ -6,8 +6,7 @@ use itertools::Itertools as _;
 use rustc_hir::{Block, BodyId, Expr, ExprKind, LetStmt, Pat, PatKind, Stmt, StmtKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 
-use super::{collects_vec, repeatable};
-use crate::{emit, expanded_externally, parameters_match};
+use crate::{collects_vec, emit, expanded_externally, parameters_match, repeatable};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

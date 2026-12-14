@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class QuantityProjectionTests : CSharpAnalyzerVerifier<QuantityProjectionAnalyzer> {
+public sealed class QuantityProjectionTests : CSharpAnalyzerVerifier<QuantityProjectionRule> {
     [Fact]
     public Task ReportsAnImmediatelyDiscardedQuantity() => VerifyAnalyzerAsync(
         """

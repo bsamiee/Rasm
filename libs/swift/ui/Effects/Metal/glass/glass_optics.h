@@ -2,68 +2,67 @@
 
 #include <metal_stdlib>
 
+#include "graphics/effects/effects.h"
 #include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
 
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constant uint glass_material [[function_constant(0)]];
-constant bool glass_refraction_enabled [[function_constant(1)]];
-constant bool glass_dispersion_enabled [[function_constant(2)]];
-constant bool glass_frost_enabled [[function_constant(3)]];
-constant bool glass_tint_enabled [[function_constant(4)]];
-constant bool glass_rim_enabled [[function_constant(5)]];
-constant bool glass_specular_enabled [[function_constant(6)]];
-
-constexpr metal::sampler glass_sampler(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Refracted_glass {
-    float2 source;
-    half4 color;
+struct Glass_site {
+    float4 frame;
+    half4 base;
+    half4 tint;
+    half4 rim;
+    float2 position;
+    float pixel_width;
+    Optical_material material;
+    bool dispersed;
+
+    auto local() const -> float2 { return position - frame.xy; }
+
+    auto half_size() const -> float2 { return frame.zw; }
+
+    auto edged(const half4 glass, const float edge) const -> half4 { return blend_normal_premul(blend_normal_premul(glass, tint), rim * half(edge)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glass_optical_material() -> Optical_material {
-    const uint requested = is_function_constant_defined(glass_material) ? glass_material : uint(Optical_material::bk7);
-    return static_cast<Optical_material>(requested < sizeof(optical_sellmeier) / sizeof(optical_sellmeier[0]) ? requested : uint(Optical_material::bk7));
+template <typename Sample, typename Scatter>
+[[gnu::always_inline]] static inline auto clear_glass(const Glass_site site, const shader_clear_glass_uniforms uniforms, const Sample sample, const Scatter scatter) -> half4 {
+    const float2 half_size = site.half_size();
+    const float distance = sdf_shape_distance(site.local(), half_size, uniforms.corner_radii, (uniforms.flags & shader_clear_glass_flags_continuous) != 0U);
+    const float feather = metal::max(uniforms.feather, site.pixel_width);
+    const float coverage = sdf_aa_fill(distance, feather);
+    const auto glazed = [&]() -> half4 {
+        const float rim = metal::smoothstep(-metal::max(0.5F * metal::min(half_size.x, half_size.y), feather), 0.0F, distance);
+        const float3 normal = safe_normalize(float3(-site.local() / metal::max(half_size, 1.0F), 1.0F));
+        const float dispersion = site.dispersed ? uniforms.dispersion * rim : 0.0F;
+        const float depth = metal::max(half_size.x, half_size.y) * uniforms.bend * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
+        const Optical_refraction optics{packed_float3(normal), depth, optical_reference_ior(site.material, uniforms.refractive_index), dispersion, site.material};
+        const float2 source = optical_refraction_position(site.position, optics, optics.base_ior);
+        const half4 refracted = depth != 0.0F && dispersion != 0.0F ? half4(spectral_refraction(sample, site.position, optics)) : sample(source);
+        const half4 glass = site.edged(scatter(refracted, source), sdf_aa_stroke(distance, uniforms.rim_width, site.pixel_width));
+        const half4 lit = optical_highlight(glass, site.rim.rgb, dielectric_fresnel(normal.z, optics.base_ior) * rim * uniforms.specular_strength);
+        return optical_dither(lit, site.position);
+    };
+    return coverage > 0.0F ? metal::mix(site.base, glazed(), half(coverage)) : site.base;
 }
 
-static inline auto glass_dispersion(const float dispersion) -> float { return (!is_function_constant_defined(glass_dispersion_enabled) || glass_dispersion_enabled) ? dispersion : 0.0F; }
-
-template <typename Sampler>
-static inline auto glass_refraction(const Sampler sample, const float2 position, const Optical_refraction optics) -> Refracted_glass {
-    const bool enabled = !is_function_constant_defined(glass_refraction_enabled) || glass_refraction_enabled;
-    const bool bent = enabled && optics.depth != 0.0F && metal::any(float3(optics.normal).xy != 0.0F);
-    const float2 source = bent ? optical_refraction_position(position, optics, optics.base_ior) : position;
-    return {source, bent && optics.dispersion != 0.0F ? half4(spectral_refraction(sample, position, optics)) : sample(source)};
-}
-
-static inline auto glass_composite(const half4 refracted, const half4 tint, const half4 rim) -> half4 {
-    const bool tinted = is_function_constant_defined(glass_tint_enabled) ? glass_tint_enabled : tint.a > 0.0H;
-    const bool edged = is_function_constant_defined(glass_rim_enabled) ? glass_rim_enabled : rim.a > 0.0H;
-    const half4 glass = tinted ? blend_normal_premul(refracted, tint) : refracted;
-    return edged ? blend_normal_premul(glass, rim) : glass;
-}
-
-static inline auto glass_frost(const metal::texture2d<half> backdrop, const float2 position, const float radius) -> half4 {
-    constexpr metal::sampler pyramid(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-    const float lod = metal::min(metal::log2(metal::max(radius, 1.0F)), float(backdrop.get_num_mip_levels() - 1U));
-    const float scale = metal::exp2(lod);
-    const float2 inv_extent = scale / float2(backdrop.get_width(), backdrop.get_height());
-    const auto sample = [&](const float2 at) { return backdrop.sample(pyramid, at * inv_extent, metal::level(lod)); };
-    return half4(optical_frost(sample, position / scale, radius / scale));
-}
-
-static inline auto glass_light(const half4 glass, const half3 light, const float strength) -> half4 {
-    const bool enabled = is_function_constant_defined(glass_specular_enabled) ? glass_specular_enabled : strength > 0.0F;
-    return enabled ? optical_highlight(glass, light, strength) : glass;
-}
-
+template <typename Sample>
+[[gnu::always_inline]] static inline auto liquid_lens(const Glass_site site, const shader_liquid_lens_uniforms uniforms, const Sample sample) -> half4 {
+    const Rounded_lens lens{site.half_size(), uniforms.corner_radius, uniforms.thickness, (uniforms.flags & shader_clear_glass_flags_continuous) != 0U};
+    const float distance = lens.distance(site.local());
+    const float coverage = sdf_aa_fill(distance, site.pixel_width);
+    const auto glazed = [&]() -> half4 {
+        const Optical_surface surface = convex_lens_surface(lens, site.local(), float2(distance, site.pixel_width));
+        const float index = optical_reference_ior(site.material, uniforms.refractive_index);
+        const half4 refracted = planar_lens_refraction(sample, site.position, site.base, surface, {site.material, index, site.dispersed ? uniforms.dispersion : 0.0F});
+        const float fresnel = dielectric_fresnel(surface.normal.z, index) * uniforms.fresnel_strength;
+        const float glow = optical_diagonal_band(site.local(), lens.half_size, float3(uniforms.band_angle, uniforms.band_width, uniforms.corner_radius));
+        const half4 glass = site.edged(refracted, metal::saturate(sdf_aa_stroke(distance, 1.5F * site.pixel_width, site.pixel_width) * fresnel));
+        return optical_highlight(glass, site.rim.rgb, glow * fresnel * 0.5F);
+    };
+    return coverage > 0.0F ? metal::mix(site.base, glazed(), half(coverage)) : site.base;
 }

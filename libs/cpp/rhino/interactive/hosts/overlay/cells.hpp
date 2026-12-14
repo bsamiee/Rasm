@@ -21,12 +21,14 @@ struct Child {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Typed_entry : CRhinoUserInterfaceTextBox, Protected_region::Retire_node {
-    Typed_entry() = default;
+    explicit Typed_entry(Part part) noexcept
+        : target{part} {}
+
     Typed_entry(Typed_entry&&) = delete("typed entry is a UI object Rhino holds at its address");
     auto operator=(Typed_entry&&) -> Typed_entry& = delete("typed entry is a UI object Rhino holds at its address");
     ~Typed_entry() override;
 
-    Part target{};
+    Part target;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

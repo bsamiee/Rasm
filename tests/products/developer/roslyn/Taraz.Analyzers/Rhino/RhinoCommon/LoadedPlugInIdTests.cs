@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class LoadedPlugInIdTests : CSharpAnalyzerVerifier<LoadedPlugInIdAnalyzer> {
+public sealed class LoadedPlugInIdTests : CSharpAnalyzerVerifier<LoadedPlugInIdRule> {
     [Fact]
     public Task RejectsReturningAnUncheckedIdFromAPathLoadSuccess() => VerifyAnalyzerAsync(
         """

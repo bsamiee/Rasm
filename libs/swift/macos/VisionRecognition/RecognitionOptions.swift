@@ -1,4 +1,3 @@
-internal import Encoding
 public import Foundation
 public import ImageIO
 public import Vision
@@ -157,5 +156,23 @@ public struct TextRecognitionParameters: Decodable, Equatable, Sendable {
             case let value? where (0...1).contains(value): value
             case _?: throw .dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
             }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DecodingError {
+    fileprivate static func converting<Value: ~Copyable>(at path: [any CodingKey], _ body: () throws(any Error) -> Value) throws(Self) -> Value {
+        do { return try body() } catch { throw error as? Self ?? .dataCorrupted(.init(codingPath: path, debugDescription: "", underlyingError: error)) }
+    }
+}
+
+extension KeyedDecodingContainer {
+    fileprivate func decodeField<T: Decodable>(forKey key: Key, as _: T.Type = T.self) throws(DecodingError) -> T {
+        try DecodingError.converting(at: codingPath + [key]) { try decode(T.self, forKey: key) }
+    }
+
+    fileprivate func decodeField<T: Decodable>(forKey key: Key, as _: T?.Type = T?.self) throws(DecodingError) -> T? {
+        try DecodingError.converting(at: codingPath + [key]) { try decodeIfPresent(T.self, forKey: key) }
     }
 }

@@ -27,12 +27,14 @@ static inline auto lifted(const float3 point, const float3 normal, const float b
     return point + normal * max(bias, 8.0F * FLT_EPSILON * magnitude);
 }
 
-static inline auto cone_sample(const float3 axis, const float cosine, const float azimuth) -> float3 {
+static inline auto basis(const float3 axis) -> float3x3 {
     const float3 tangent = across(axis);
-    const float3 bitangent = cross(axis, tangent);
+    return float3x3(tangent, cross(axis, tangent), axis);
+}
+
+static inline auto cone_sample(const float3x3 frame, const float cosine, const float azimuth) -> float3 {
     const float radial = fast::sqrt(max(0.0F, (1.0F - cosine) * (1.0F + cosine)));
-    const float2 direction = float2(fast::cospi(2.0F * azimuth), fast::sinpi(2.0F * azimuth));
-    return axis * cosine + radial * (direction.x * tangent + direction.y * bitangent);
+    return frame * float3(radial * fast::cospi(2.0F * azimuth), radial * fast::sinpi(2.0F * azimuth), cosine);
 }
 
 static inline auto incident_light(const instance_acceleration_structure scene, const float3 position, const float3 normal, const float3 direction, const float4 tracing) -> float2 {
@@ -56,7 +58,7 @@ static inline auto progressive_sample(const uint index, const float2 scramble) -
         const float4 sun = settings[0];
         const float4 tracing = settings[1];
         const float2 random = progressive_sample(as_type<uint>(tracing.w), random_pixel(p, 0U));
-        const float3 direction = cone_sample(sun.xyz, mix(sun.w, 1.0F, random.x), random.y);
+        const float3 direction = cone_sample(basis(sun.xyz), mix(sun.w, 1.0F, random.x), random.y);
         const float3 normal = unit(normals.read(p).xyz);
         return dot(direction, settings[2].xyz) > 0.0F ? 1.0F - incident_light(scene, world.xyz, normal, direction, tracing).x : 1.0F;
     };
@@ -101,13 +103,15 @@ static inline auto progressive_sample(const uint index, const float2 scramble) -
         const uint count = uint(settings[2].x);
         const uint sequence = as_type<uint>(tracing.w);
         const float2 scramble = random_pixel(p, 109U);
+        const float3x3 frame = basis(normal);
+        const float3 origin = lifted(world.xyz, normal, tracing.x);
         const auto sum = [&](const auto& self, const uint index, const float2 held) -> float2 {
             const auto sample = [&]() {
                 const float2 point = progressive_sample(sequence + index, scramble);
-                const float3 direction = cone_sample(normal, fast::sqrt(point.x), point.y);
+                const float3 direction = cone_sample(frame, fast::sqrt(point.x), point.y);
                 const float altitude = dot(sky.xyz, direction);
                 const float weight = energy_weighted ? (1.0F + sky.w * (2.0F * max(altitude, 0.0F) - 1.0F)) : 1.0F;
-                const float visible = altitude > 0.0F ? visibility(scene, lifted(world.xyz, normal, tracing.x), direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;
+                const float visible = altitude > 0.0F ? visibility(scene, origin, direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;
                 return float2(weight * visible, weight);
             };
             return index < count ? self(self, index + 1U, held + sample()) : held;

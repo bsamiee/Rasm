@@ -76,9 +76,9 @@ public static class SolidTopology {
     private static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitManaged(Brep brep)
         => Products.OnGeometry([brep], IO.lift(() => Adjacency.Dual.OfBrep(brep).ConnectedComponents()).Bind(components => components.Count < 2
             ? IO.pure(Seq<Grouped<Brep, ComponentIndex>>())
-            : Products.Each(components.Map(faces =>
-                Products.Acquired(Products.Of(() => brep.DuplicateSubBrep(faces))).Map(piece => new Grouped<Brep, ComponentIndex>(piece,
-                    faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())))))).BracketFail();
+            : Products.Each(components.Map(faces => Products.Of(() => brep.DuplicateSubBrep(faces))))
+                .Map(pieces => pieces.Zip(components, static (piece, faces) => new Grouped<Brep, ComponentIndex>(piece,
+                    faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict())));
 
     public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut)
         => cut.Switch(

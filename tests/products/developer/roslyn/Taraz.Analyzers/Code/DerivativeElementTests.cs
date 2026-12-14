@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DerivativeElementTests : CSharpAnalyzerVerifier<DerivativeElementAnalyzer> {
+public sealed class DerivativeElementTests : CSharpAnalyzerVerifier<DerivativeElementRule> {
 
     [Fact]
     public Task ReportsBoundedCoefficientsFromFirstAndSecondOrderValues() => VerifyAnalyzerAsync(

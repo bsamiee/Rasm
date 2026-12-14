@@ -72,16 +72,13 @@
                     {
                         "input": "default",
                         "projects": [
-                            "Concurrency",
                             "DarwinExports",
-                            "Encoding",
-                            "EncodingMacros",
                             "VisionRecognition"
                         ]
                     },
                     "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",
-                    "{workspaceRoot}/Package.swift",
-                    "{workspaceRoot}/Package.resolved",
+                    "{workspaceRoot}/libs/swift/macos/DarwinExports/Package.swift",
+                    "{workspaceRoot}/libs/swift/macos/VisionRecognition/Package.swift",
                     {
                         "runtime": "node --version"
                     },

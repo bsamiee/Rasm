@@ -57,7 +57,7 @@ internal static class Marks {
         SKPicture Dots() {
             Seq<SKPaint> paints = Edged(pass, layout, context, points, key.Frame, key.Pen);
             return pass.Cache.Dots.GetOrAdd((key, paints), () => {
-                SKPoint[] at = [.. points.At.Map(key.Frame.Point)];
+                SKPoint[] at = key.Frame.Placed(points.At);
                 using SKPictureRecorder recorder = new();
                 SKCanvas recording = recorder.BeginRecording(Reach(at, key.Pen.Stroke));
                 paints.Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint));
@@ -189,7 +189,7 @@ internal static class Marks {
         float[] fractions = Fractions(field);
         Seq<int> shown = toSeq(Range(0, fractions.Length)).Filter(index => float.IsFinite(fractions[index])).Strict();
         return toSeq(shown.Chunk(CellsPerMesh)).Map(cells => SKVertices.CreateCopy(SKVertexMode.Triangles,
-            [.. frame.Projected(toSeq(cells.SelectMany(cell => Vertices(field, cell))))],
+            frame.Projected([.. cells.SelectMany(cell => Vertices(field, cell))]),
             [.. cells.SelectMany(cell => Enumerable.Repeat(new SKPoint((fractions[cell] * (Steps - 1)) + 0.5f, 0.5f), 4))],
             colors: null,
             [.. from cell in Enumerable.Range(0, cells.Length) from corner in s_quad select (ushort)((cell * 4) + corner)])).Strict();

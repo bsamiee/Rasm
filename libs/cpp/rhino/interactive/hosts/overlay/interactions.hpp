@@ -39,13 +39,9 @@ enum class Stage : std::uint8_t {
     held,
 };
 
-enum class Key : std::uint8_t {
-    cancel,
-    press,
-    forward,
+enum class Direction : std::uint8_t {
     backward,
-    increase,
-    decrease,
+    forward,
 };
 
 enum class Key_delivery : std::uint8_t {
@@ -76,6 +72,13 @@ struct Part {
     friend auto operator==(const Part&, const Part&) -> bool = default;
 };
 
+template <typename Element>
+struct Held_row {
+    std::shared_ptr<scene::List> list;
+    std::shared_ptr<const scene::Rows> rows;
+    std::reference_wrapper<const Element> row;
+};
+
 struct Focus {
     Part part;
     CRhinoUserInterfaceObject::FocusReason reason;
@@ -90,26 +93,29 @@ struct Pointer_position {
 // --- [GESTURES]
 
 struct Dragging {
+    rasm_rhino_handle list;
+    std::uint64_t defined;
     std::uint32_t part;
 };
 
 struct Committing {
+    rasm_rhino_handle list;
     input::Hold held;
 };
 
-struct Raising {
-    ON_wString text;
-    std::uint32_t edit;
-};
-
-struct Action : std::variant<Dragging, Committing, Raising> {
-    using variant::variant;
-};
-
-struct Waiting {
+struct Raised {
     rasm_rhino_handle list;
-    std::uint64_t defined{};
-    Action action;
+    std::uint64_t defined;
+    std::uint32_t edit;
+    ON_wString text{};
+};
+
+struct Raising {
+    std::vector<Raised> edits;
+};
+
+struct Waiting : std::variant<Dragging, Committing, Raising> {
+    using variant::variant;
 };
 
 struct Pressing {
@@ -117,9 +123,7 @@ struct Pressing {
     std::uint64_t defined{};
 };
 
-struct Running {
-    rasm_rhino_handle list;
-};
+struct Running {};
 
 struct Solving {
     std::unique_ptr<input::Resolver> solver;
@@ -139,13 +143,41 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solvin
     using variant::variant;
 };
 
+struct Scroll {
+    double distance;
+    bool precise;
+    Scroll_phase phase;
+};
+
+// --- [KEYS]
+
+struct Cancel {};
+
+struct Traverse {
+    Direction direction;
+};
+
+struct Activate {};
+
+struct Adjust {
+    double steps;
+};
+
+struct Key : std::variant<Cancel, Traverse, Activate, Adjust> {
+    using variant::variant;
+};
+
 struct Key_commit {
     std::uint32_t part;
     std::uint32_t component;
     double value;
 };
 
-struct Key_action : std::variant<std::monostate, Key_commit, Raising> {
+struct Key_raise {
+    std::uint32_t edit;
+};
+
+struct Key_action : std::variant<std::monostate, Key_commit, Key_raise> {
     using variant::variant;
 };
 
@@ -162,6 +194,13 @@ struct Key_stroke {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LISTS]
+
+template <typename Element>
+auto row_of(std::shared_ptr<scene::List> list, std::vector<Element> scene::Rows::* pool, std::uint32_t index) -> std::optional<Held_row<Element>> {
+    const std::shared_ptr<const scene::Rows> rows = list == nullptr ? nullptr : list->rows;
+    return rows != nullptr && index < std::invoke(pool, *rows).size() ? std::optional{Held_row<Element>{.list = std::move(list), .rows = rows, .row = std::cref(std::invoke(pool, *rows)[index])}}
+                                                                      : std::nullopt;
+}
 
 auto owns(const scene::Rows& rows, const Target& target, std::uint32_t part) -> bool;
 
@@ -185,11 +224,11 @@ inline auto choices_of(const scene::List& list, const Target& target, std::uint3
 
 template <std::ranges::bidirectional_range Stops, typename Stop = std::ranges::range_value_t<Stops>>
     requires std::ranges::common_range<Stops>
-auto next_of(Stops stops, std::type_identity_t<std::optional<Stop>> current, bool forward) -> std::optional<Stop> {
+auto next_of(Stops stops, std::type_identity_t<std::optional<Stop>> current, Direction direction) -> std::optional<Stop> {
     const auto first = std::ranges::begin(stops);
     const auto last = std::ranges::end(stops);
     const auto at = current ? std::ranges::find(stops, *current) : last;
-    const auto next = forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at));
+    const auto next = direction == Direction::forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at));
     return next == last ? std::nullopt : std::optional{*next};
 }
 
@@ -211,7 +250,9 @@ auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int fl
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase;
 
-auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<Key_action>;
+auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Activate keyed) -> std::optional<Key_action>;
+
+auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Adjust keyed) -> std::optional<Key_action>;
 
 auto announce(const ON_wString& text) -> void;
 
@@ -236,22 +277,15 @@ auto enter_value(const std::shared_ptr<Overlay>& overlay, CRhinoDoc& document, P
 
 auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, std::optional<ON_4iRect> port) -> std::optional<Part>;
 
-auto hover_in(const Overlay& overlay, CRhinoUserInterfaceObject& self, std::optional<Part>& hovered, std::span<const Target> targets, std::optional<Part> hit, scene::Clock::time_point now) -> void;
+auto hover_in(const Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, std::optional<Part> hit, scene::Clock::time_point now) -> void;
 
-auto take_focus(
-    Overlay& overlay, const CRhinoUserInterfaceObject& self, Focusable& focusable, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
+auto take_focus(Overlay& overlay, Focusable& self, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_down(Overlay& overlay,
-    CRhinoUserInterfaceObject& self,
-    Focusable& focusable,
-    CRhinoDoc& document,
-    const CRhinoViewport& viewport,
-    const CRhinoMouseEventArgs& mouse,
-    std::optional<Part> hit,
-    scene::Clock::time_point now) -> void;
+auto handle_mouse_down(
+    Overlay& overlay, Focusable& self, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> void;
 
 auto handle_mouse_move(Overlay& overlay,
-    CRhinoUserInterfaceObject& self,
+    Focusable& self,
     std::optional<Part>& hovered,
     std::span<const Target> targets,
     const CRhinoMouseEventArgs& mouse,
@@ -262,19 +296,11 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::s
 
 auto handle_double_click(const std::shared_ptr<Overlay>& overlay, CRhinoDoc& document, Part hit, scene::Clock::time_point now) -> bool;
 
-auto step_scroll(
-    Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, std::optional<ON_4iRect> port, double delta, bool precise, Scroll_phase phase, scene::Clock::time_point now)
-    -> void;
+auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, std::optional<ON_4iRect> port, const Scroll& scroll, scene::Clock::time_point now) -> void;
 
 auto handle_run_command(Overlay& overlay, scene::State& state, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result>;
 
-auto handle_key(Overlay& overlay,
-    CRhinoUserInterfaceObject& self,
-    Focusable& focusable,
-    CRhinoDoc& document,
-    std::span<const Target> targets,
-    const CRhinoMouseEventArgs& mouse,
-    const Key_stroke& stroke,
-    scene::Clock::time_point now) -> bool;
+auto handle_key(
+    Overlay& overlay, Focusable& self, CRhinoDoc& document, std::span<const Target> targets, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now) -> bool;
 
 }

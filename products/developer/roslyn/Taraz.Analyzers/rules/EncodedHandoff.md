@@ -9,7 +9,7 @@ Raster handed over through an encoded image, copy the pixels.
 |  [01]   | Name     | `EncodedHandoff`                 |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `EncodedHandoffAnalyzer`         |
+|  [04]   | Analyzer | `EncodedHandoffRule`             |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

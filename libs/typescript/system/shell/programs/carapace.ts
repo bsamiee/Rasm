@@ -44,10 +44,16 @@ class Carapace extends Schema.Opaque<Carapace>()(
         programs: Schema.Record(Schema.String, Usage),
     }),
 ) {
-    static readonly #run = (...args: readonly string[]) => Effect.map(run(['carapace', ...args]), Struct.get('stdout'));
+    static readonly #run = (...args: readonly string[]) => Effect.map(run(['carapace', ...args], { env: { CARAPACE_BRIDGES: '' } }), Struct.get('stdout'));
+
+    static readonly #hostError = (program: string) => ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']));
+
+    static readonly decode = flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption);
+
+    static readonly export = (program: string) => Carapace.#run(program, 'export').pipe(Effect.mapError(Carapace.#hostError(program)));
 
     static readonly release = Effect.gen(function* () {
-        const [version, completers] = yield* Effect.all([Carapace.#run('--version'), Effect.flatMap(Carapace.#run('--list'), decodeListing)]);
+        const [version, completers] = yield* Effect.all([Carapace.#run('--version'), Effect.flatMap(Carapace.#run('--list'), decodeListing)], { concurrency: 'unbounded' });
         return {
             version: version.trim(),
             groups: pipe(Record.values(completers).flatMap(Array.map(Struct.get('group'))), Array.dedupe, Array.sort(Order.String)),
@@ -59,8 +65,7 @@ class Carapace extends Schema.Opaque<Carapace>()(
         Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', '--version', '--list']))),
     );
 
-    static readonly describe = (program: string) =>
-        Carapace.#run(program, 'export').pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))));
+    static readonly describe = (program: string) => Carapace.export(program).pipe(Effect.flatMap((raw) => Carapace.decode(raw).pipe(Effect.mapError(Carapace.#hostError(program)))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -9,7 +9,7 @@ Effect or resource built where a retry or race discards it, build it once.
 |  [01]   | Name     | `RetriedEffect`                  |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `RetriedEffectAnalyzer`          |
+|  [04]   | Analyzer | `RetriedEffectRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

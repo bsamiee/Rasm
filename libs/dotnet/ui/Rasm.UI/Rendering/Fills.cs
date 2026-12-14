@@ -121,7 +121,7 @@ internal static class Fills {
     }
 
     private static SKShader Edged(SKRuntimeEffect effect, FillContext held, SKMatrix local) {
-        using SKRuntimeEffectUniforms uniforms = new(effect) { ["size"] = held.Frame.Size, ["corners"] = held.Layout.Corners.Clockwise.ToArray(), ["smoothing"] = held.Layout.Smoothing };
+        using SKRuntimeEffectUniforms uniforms = new(effect) { ["size"] = held.Frame.Size, ["corners"] = held.Layout.Corners.Radii, ["smoothing"] = held.Layout.Smoothing };
         using SKRuntimeEffectChildren children = new(effect);
         return effect.ToShader(uniforms, children, local);
     }

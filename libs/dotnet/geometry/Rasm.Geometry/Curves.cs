@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics;
+using MathNet.Numerics.Integration;
 
 namespace Rasm.Geometry;
 
@@ -12,8 +13,8 @@ public sealed partial class ParameterSpan {
     public double Length => End - Start;
 
     public static Fin<ParameterSpan> Validated(double start, double end)
-        => (Fault.Unless(double.IsFinite(start) && double.IsFinite(end) && double.IsFinite(end - start), GeometryRule.Range, (start, end)),
-         Fault.Unless(start < end, GeometryRule.Order, (start, end)))
+        => (Fault.Unless(double.IsFinite(start) && double.IsFinite(end) && double.IsFinite(end - start), GeometryReason.Range, (start, end)),
+         Fault.Unless(start < end, GeometryReason.Order, (start, end)))
             .Apply((_, _) => new ParameterSpan(start, end)).As();
 }
 
@@ -28,10 +29,20 @@ public sealed partial class RollSide {
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Roll {
     public sealed record Line(int Arches) : Roll;
-    public sealed record Circle(int Fixed, int Rolling, RollSide Side) : Roll;
+    public sealed record Circle(int Fixed, int Rolling, RollSide Side) : Roll {
+        internal double Speed => (Fixed + ((double)Side.Sign * Rolling)) / Rolling;
+    }
 }
 
-public sealed record HarmonicTerm(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine);
+public readonly record struct HarmonicTerm(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine) {
+    internal bool IsFinite => Cosine.IsFinite && Sine.IsFinite;
+    internal bool IsMoving => Frequency > 0 && IsFinite && (Cosine.IsNonZero || Sine.IsNonZero);
+
+    internal Vector3D<double> At(double t) {
+        (double sin, double cos) = double.SinCos(Frequency * t);
+        return (cos * Cosine) + (sin * Sine);
+    }
+}
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record AnalyticCurve {
@@ -48,21 +59,19 @@ public abstract partial record AnalyticCurve {
         public override Vector3D<double> At(double t)
             => Planar(Roll.Switch(
                 (Radius: RollingRadius, Arm, Turn: t),
-                line: static (pen, _) => new Complex((pen.Radius * pen.Turn) - (pen.Arm * double.Sin(pen.Turn)), pen.Radius - (pen.Arm * double.Cos(pen.Turn))),
-                circle: static (pen, circle) => ((circle.Fixed + ((double)circle.Side.Sign * circle.Rolling)) / circle.Rolling) switch {
-                    var speed => (pen.Radius * speed * Complex.FromPolarCoordinates(1d, pen.Turn)) - (circle.Side.Sign * Complex.FromPolarCoordinates(pen.Arm, circle.Side.Sign * speed * pen.Turn)),
-                }));
+                line: static (pen, _) => new Complex(pen.Radius * pen.Turn, pen.Radius) - (pen.Arm * new Complex(double.Sin(pen.Turn), double.Cos(pen.Turn))),
+                circle: static (pen, circle) => Complex.FromPolarCoordinates(pen.Radius * circle.Speed, pen.Turn) - Complex.FromPolarCoordinates(circle.Side.Sign * pen.Arm, circle.Side.Sign * circle.Speed * pen.Turn)));
 
         public static Fin<Trochoid> Validated(Roll roll, double rollingRadius, double arm)
-            => (Fault.Unless(double.IsFinite(rollingRadius) && rollingRadius > 0d && double.IsFinite(arm) && arm >= 0d, GeometryRule.Range, (rollingRadius, arm)), roll.Switch(
-                line: static line => Fault.Unless(line.Arches is >= 1 and < int.MaxValue, GeometryRule.Count, line.Arches).Map(_ => toSeq(Generate.LinearSpaced(line.Arches + 1, 0d, double.Tau * line.Arches))),
+            => (Fault.Unless(double.IsFinite(rollingRadius) && rollingRadius > 0d && double.IsFinite(arm) && arm >= 0d, GeometryReason.Range, (rollingRadius, arm)), roll.Switch(
+                line: static line => Fault.Unless(line.Arches is >= 1 and < int.MaxValue, GeometryReason.Count, line.Arches).Map(_ => toSeq(Generate.LinearSpaced(line.Arches + 1, 0d, double.Tau * line.Arches))),
                 circle: static circle =>
-                    from valid in (Fault.Unless(circle.Fixed >= 1 && circle.Rolling >= 1, GeometryRule.Count, (circle.Fixed, circle.Rolling)),
-                         Fault.Unless(circle.Side == RollSide.Outside || (circle.Fixed != circle.Rolling && circle.Fixed != 2L * circle.Rolling), GeometryRule.Degenerate, (circle.Side, circle.Fixed, circle.Rolling)))
+                    from valid in (Fault.Unless(circle.Fixed >= 1 && circle.Rolling >= 1, GeometryReason.Count, (circle.Fixed, circle.Rolling)),
+                         Fault.Unless(circle.Side == RollSide.Outside || (circle.Fixed != circle.Rolling && circle.Fixed != 2L * circle.Rolling), GeometryReason.Degenerate, (circle.Side, circle.Fixed, circle.Rolling)))
                             .Apply(static (_, _) => unit).As()
                     let gcd = Euclid.GreatestCommonDivisor(circle.Fixed, circle.Rolling)
                     let petals = circle.Fixed / gcd
-                    from count in Fault.Unless(petals < int.MaxValue, GeometryRule.Count, (circle.Fixed, circle.Rolling))
+                    from count in Fault.Unless(petals < int.MaxValue, GeometryReason.Count, (circle.Fixed, circle.Rolling))
                     select toSeq(Generate.LinearSpaced((int)petals + 1, 0d, double.Tau * circle.Rolling / gcd))))
                 .Apply((_, joins) => new Trochoid(roll, rollingRadius, arm, joins)).As();
     }
@@ -71,15 +80,12 @@ public abstract partial record AnalyticCurve {
         private Harmonic(Seq<HarmonicTerm> terms, Seq<double> joins) : base(joins) => Terms = terms;
         public Seq<HarmonicTerm> Terms { get; }
         public override Vector3D<double> At(double t)
-            => Terms.Fold(new Vector3D<double>(0d, 0d, 0d), (sum, term) => double.SinCos(term.Frequency * t) switch { var (sin, cos) => sum + (cos * term.Cosine) + (sin * term.Sine) });
+            => Terms.Fold((Sum: default(Vector3D<double>), Turn: t), static (state, term) => state with { Sum = state.Sum + term.At(state.Turn) }).Sum;
 
         public static Fin<Harmonic> Validated(Seq<HarmonicTerm> terms)
-            => terms.Filter(static term => term.Frequency > 0 && term.Cosine.IsFinite && term.Sine.IsFinite && (term.Cosine.IsNonZero || term.Sine.IsNonZero)).Map(static term => (long)term.Frequency) switch {
-                var moving => (
-                        terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0 && term.Cosine.IsFinite && term.Sine.IsFinite, GeometryRule.Range, term, index)).Traverse(static held => held).As(),
-                        Fault.Unless(!moving.IsEmpty, GeometryRule.Degenerate, moving))
-                    .Apply((_, _) => new Harmonic(terms, Seq(0d, double.Tau / Euclid.GreatestCommonDivisor(moving.ToArray())))).As(),
-            };
+            => (terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0 && term.IsFinite, GeometryReason.Range, term, index)).Traverse(identity).As(),
+                Fault.Unless(terms.Exists(static term => term.IsMoving), GeometryReason.Degenerate, terms))
+                .Apply((_, _) => new Harmonic(terms.Strict(), Seq(0d, double.Tau / Euclid.GreatestCommonDivisor(terms.Filter(static term => term.IsMoving).Map(static term => (long)term.Frequency).ToArray())))).As();
     }
 
     public sealed record Superformula : AnalyticCurve {
@@ -88,15 +94,15 @@ public abstract partial record AnalyticCurve {
         public (int Numerator, int Denominator) Symmetry { get; }
         public (double N1, double N2, double N3) Exponents { get; }
         public (double A, double B) Radii { get; }
-        public override Vector3D<double> At(double t)
-            => double.SinCos(Symmetry.Numerator * t / (4d * Symmetry.Denominator)) switch {
-                var (sin, cos) => Planar(Complex.FromPolarCoordinates(
-                    double.Pow(double.Pow(double.Abs(cos / Radii.A), Exponents.N2) + double.Pow(double.Abs(sin / Radii.B), Exponents.N3), -1d / Exponents.N1), t)),
-            };
+        public override Vector3D<double> At(double t) {
+            (double sin, double cos) = double.SinCos(Symmetry.Numerator * t / (4d * Symmetry.Denominator));
+            double reach = double.Pow(double.Abs(cos / Radii.A), Exponents.N2) + double.Pow(double.Abs(sin / Radii.B), Exponents.N3);
+            return Planar(Complex.FromPolarCoordinates(double.Pow(reach, -1d / Exponents.N1), t));
+        }
 
         public static Fin<Superformula> Validated(int symmetryNumerator, int symmetryDenominator, double n1, double n2, double n3, double a, double b)
-            => (Fault.Unless(symmetryNumerator >= 1 && symmetryDenominator >= 1, GeometryRule.Count, (symmetryNumerator, symmetryDenominator)),
-             Fault.Unless(double.IsFinite(n1) && n1 is not 0d && double.IsFinite(n2) && n2 > 0d && double.IsFinite(n3) && n3 > 0d && double.IsFinite(a) && a > 0d && double.IsFinite(b) && b > 0d, GeometryRule.Range, (n1, n2, n3, a, b)))
+            => (Fault.Unless(symmetryNumerator >= 1 && symmetryDenominator >= 1, GeometryReason.Count, (symmetryNumerator, symmetryDenominator)),
+             Fault.Unless(double.IsFinite(n1) && n1 is not 0d && double.IsFinite(n2) && n2 > 0d && double.IsFinite(n3) && n3 > 0d && double.IsFinite(a) && a > 0d && double.IsFinite(b) && b > 0d, GeometryReason.Range, (n1, n2, n3, a, b)))
                 .Apply((_, _) => {
                     double step = double.Tau * symmetryDenominator / symmetryNumerator;
                     long count = 2L * symmetryNumerator / Euclid.GreatestCommonDivisor(symmetryNumerator, 2L * symmetryDenominator);
@@ -107,16 +113,39 @@ public abstract partial record AnalyticCurve {
     }
 
     public sealed record Intrinsic : AnalyticCurve {
+        private const int MostTurns = 1 << 16;
+        private static readonly Seq<(double At, double Weight)> Nodes = Sampled(new GaussLegendreRule(-1d, 1d, 10));
         private readonly Polynomial _curvature;
+        private readonly Polynomial _turning;
+        private readonly Seq<Complex> _anchors;
+        private readonly double _step;
+        private readonly int _origin;
         public Intrinsic(Polynomial curvature, ParameterSpan length) : base(Seq(length.Start, length.End)) {
-            _curvature = Copied(curvature);
-            Length = length;
-            Turning = _curvature.Integrate();
+            (_curvature, Length) = (Copied(curvature), length);
+            _turning = _curvature.Integrate();
+            (double before, double after) = (double.Max(-length.Start, 0d), double.Max(length.End, 0d));
+            double bend = Polynomial.Evaluate(double.Max(before, after), [.. _curvature.Coefficients.Select(double.Abs)]);
+            _step = (before + after) / double.Clamp(double.Ceiling(bend * (before + after) / double.Tau), 1d, MostTurns);
+            _origin = (int)double.Ceiling(before / _step);
+            _anchors = (toSeq(Anchored(_turning, -_step, _origin).Tail.Reverse()) + Anchored(_turning, _step, (int)double.Ceiling(after / _step))).Strict();
         }
         public Polynomial Curvature => Copied(_curvature);
         public ParameterSpan Length { get; }
-        private Polynomial Turning { get; }
-        public override Vector3D<double> At(double t) => Planar(ContourIntegrate.GaussKronrod(u => Complex.FromPolarCoordinates(1d, Turning.Evaluate(u)), 0d, t));
+        public override Vector3D<double> At(double t) {
+            int anchor = (int)double.Clamp(double.Round(t / _step), -_origin, _anchors.Count - 1 - _origin);
+            return Planar(_anchors[_origin + anchor] + Swept(_turning, _step * anchor, t));
+        }
+
+        private static Seq<Complex> Anchored(Polynomial turning, double step, int count)
+            => toSeq(Enumerable.Range(0, count)).Map(panel => Swept(turning, step * panel, step * (panel + 1))).Scan(Complex.Zero, static (sum, chord) => sum + chord).Strict();
+
+        private static Complex Swept(Polynomial turning, double start, double end) {
+            double half = (end - start) / 2d;
+            return half * Nodes.Fold((Sum: Complex.Zero, Turning: turning, Middle: start + half, Half: half), static (state, node) =>
+                state with { Sum = state.Sum + Complex.FromPolarCoordinates(node.Weight, state.Turning.Evaluate(state.Middle + (state.Half * node.At))) }).Sum;
+        }
+
+        private static Seq<(double At, double Weight)> Sampled(GaussLegendreRule rule) => toSeq(rule.Abscissas.Zip(rule.Weights).ToArray());
 
         private static Polynomial Copied(Polynomial source) => new(source.Coefficients.AsEnumerable()) { VariableName = source.VariableName };
     }

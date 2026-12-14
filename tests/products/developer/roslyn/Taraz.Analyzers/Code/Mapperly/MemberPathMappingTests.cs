@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMappingAnalyzer> {
+public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMappingRule> {
     [Fact]
     public Task ReportsOnlyTheProjectionUsedForAGeneratedMember() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],

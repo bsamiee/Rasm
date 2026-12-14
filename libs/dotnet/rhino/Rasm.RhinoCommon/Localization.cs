@@ -13,6 +13,6 @@ public static class LocalText {
 
     public static LocalizeStringPair Of([StringSyntax(StringSyntaxAttribute.CompositeFormat)] string english, params ReadOnlySpan<object?> arguments) {
         LocalizeStringPair pair = Localization.LocalizeCommandOptionName(english, Session.Assembly, 0);
-        return arguments.IsEmpty ? pair : new(string.Format(Culture, pair.English, arguments), string.Format(Culture, pair.Local, arguments));
+        return arguments.IsEmpty ? pair : new(string.Format(CultureInfo.InvariantCulture, pair.English, arguments), string.Format(Culture, pair.Local, arguments));
     }
 }

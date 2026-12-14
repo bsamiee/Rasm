@@ -6,4 +6,4 @@ project(rasm-denoising-package-tests LANGUAGES NONE)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-rasm_test_package(rasm-denoising)
+test_package(rasm-denoising)

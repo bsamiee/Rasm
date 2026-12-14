@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.RhinoCommon.UI.Numeric;
 using Rhino;
 using Rhino.DocObjects;
@@ -31,32 +32,31 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
 
     public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
 
-    public (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Displayed
+    private (double Factor, Option<string> Suffix) Unit
         => Format.Switch(
-            Range,
-            length: static (range, _) => Scaled(range, 1d, None),
-            angle: static (range, held) => held.Display switch {
-                DimensionStyle.AngleDisplayFormat.Radians => Scaled(range, 1d, None),
-                DimensionStyle.AngleDisplayFormat.Grads => Scaled(range, RhinoMath.ToDegrees(1d) * 10d / 9d, "g"),
-                DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => Scaled(range, RhinoMath.ToDegrees(1d), "°"),
+            length: static _ => (1d, None),
+            angle: static held => held.Display switch {
+                DimensionStyle.AngleDisplayFormat.Radians => (1d, None),
+                DimensionStyle.AngleDisplayFormat.Grads => (RhinoMath.ToDegrees(1d) * 10d / 9d, "g"),
+                DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => (RhinoMath.ToDegrees(1d), "°"),
             },
-            number: static (range, held) => Scaled(range, held.Factor, held.Suffix),
-            split: static (range, _) => Scaled(range, 1d, None),
-            item: static (range, _) => Scaled(range, 1d, None));
+            number: static held => (held.Factor, held.Suffix),
+            split: static _ => (1d, None),
+            item: static _ => (1d, None));
 
-    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, Option<string> suffix)
-        => (range with {
-            Low = Times(range.Low, factor),
-            High = Times(range.High, factor),
-            Step = range.Step.Map(step => Times(step, factor)),
-            Origin = range.Origin.Map(origin => Times(origin, factor)),
-            Rest = range.Rest.Map(rest => Times(rest, factor)),
-            Suffix = suffix | range.Suffix,
-        },
-            value => Times(value, factor),
-            value => value / factor);
+    public NumberRange Displayed
+        => Range with {
+            Low = Shown(Range.Low),
+            High = Shown(Range.High),
+            Step = Range.Step.Map(Shown),
+            Origin = Range.Origin.Map(Shown),
+            Rest = Range.Rest.Map(Shown),
+            Suffix = Unit.Suffix | Range.Suffix,
+        };
 
-    private static double Times(double value, double factor) => double.Clamp(value * factor, double.MinValue, double.MaxValue);
+    public double Shown(double value) => double.Clamp(value * Unit.Factor, double.MinValue, double.MaxValue);
+
+    public double Held(double shown) => shown / Unit.Factor;
 }
 
 public abstract record Measure(Seq<MeasureComponent> Components) {
@@ -82,31 +82,47 @@ public abstract record Measure(Seq<MeasureComponent> Components) {
     // --- [CHOICES]
 
     public static Measure<T> Choice<T>(Seq<T> items, Func<T, string> label) where T : notnull
-        => Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
-            .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.TakeWhile(held => !held.Equals(item)).Count);
+        => Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label).Strict()))
+            .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.AsSpan().IndexOf(item, EqualityComparer<T>.Default));
 
     public static Measure<bool> Flag(string off, string on) => Choice([false, true], held => held ? on : off);
 
     // --- [SPACES]
 
+    private static readonly MeasureComponent s_coordinate = new(s_everywhere, new ValueFormat.Length());
+
     public static Measure<Interval> Interval(NumberRange range)
-        => Length(range).Zip(Length(range)).Map(static pair => new Interval(pair.First, pair.Second), static interval => (interval.T0, interval.T1));
+        => new(Length(range).Components + Length(range).Components,
+            static values => new Interval(values[0], values[1]),
+            static (interval, values) => (values[0], values[1]) = (interval.T0, interval.T1));
 
     public static Measure<Point3d> Point { get; } =
-        Length(s_everywhere).Zip(Length(s_everywhere)).Zip(Length(s_everywhere))
-            .Map(static held => new Point3d(held.First.First, held.First.Second, held.Second), static at => ((at.X, at.Y), at.Z));
+        new([s_coordinate, s_coordinate, s_coordinate],
+            static values => new Point3d(values[0], values[1], values[2]),
+            static (at, values) => (values[0], values[1], values[2]) = (at.X, at.Y, at.Z));
 
-    public static Measure<Vector3d> Vector { get; } = Point.Map(static at => (Vector3d)at, static along => (Point3d)along);
+    public static Measure<Vector3d> Vector { get; } =
+        new(Point.Components,
+            static values => new Vector3d(values[0], values[1], values[2]),
+            static (along, values) => (values[0], values[1], values[2]) = (along.X, along.Y, along.Z));
 
     public static Measure<Plane> Frame { get; } =
-        Point.Zip(Vector).Zip(Vector).Map(static held => new Plane(held.First.First, held.First.Second, held.Second), static plane => ((plane.Origin, plane.XAxis), plane.YAxis));
+        new(Point.Components + Vector.Components + Vector.Components,
+            static values => new Plane(Point.Read(values), Vector.Read(values[3..]), Vector.Read(values[6..])),
+            static (plane, values) => {
+                Point.Write(plane.Origin, values);
+                Vector.Write(plane.XAxis, values[3..]);
+                Vector.Write(plane.YAxis, values[6..]);
+            });
 
     // --- [COLORS]
 
+    private static readonly MeasureComponent s_fraction = new(s_unit, s_percent);
+
     public static Measure<Unicolour> Color { get; } =
-        Angle(new NumberRange(0d, Math.Tau), DimensionStyle.AngleDisplayFormat.DecimalDegrees).Zip(Number(s_unit, s_percent)).Zip(Number(s_unit, s_percent)).Zip(Number(s_unit, s_percent))
-            .Map(static held => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(held.First.First.First), held.First.First.Second, held.First.Second, held.Second),
-                static color => (((double.DegreesToRadians(color.Hsb.H), color.Hsb.S), color.Hsb.B), color.Alpha.A));
+        new([new MeasureComponent(new NumberRange(0d, Math.Tau), new ValueFormat.Angle(DimensionStyle.AngleDisplayFormat.DecimalDegrees)), s_fraction, s_fraction, s_fraction],
+            static values => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3]),
+            static (color, values) => (values[0], values[1], values[2], values[3]) = (double.DegreesToRadians(color.Hsb.H), color.Hsb.S, color.Hsb.B, color.Alpha.A));
 }
 
 public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, T> Read, Action<T, Span<double>> Write) : Measure(Components) {
@@ -121,5 +137,5 @@ public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlyS
                 other.Write(pair.Second, values[Components.Count..]);
             });
 
-    public Measure<T> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change) };
+    public Measure<T> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change).Strict() };
 }

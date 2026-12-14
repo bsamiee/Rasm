@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using SkiaSharp;
-using Wacton.Unicolour.Datasets;
 
 namespace Rasm.UI.Media;
 
@@ -91,16 +90,21 @@ public sealed record GlyphSource {
 
     internal bool Animated { get; }
 
-    public bool Equals([NotNullWhen(true)] GlyphSource? other) => other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal) && Tinted == other.Tinted && Classes == other.Classes;
+    private static readonly double s_crossover = double.Sqrt((Flare + 1d) * Flare) - Flare;
 
-    public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Tinted, Classes);
+    private const double Flare = 0.05d;
+
+    public bool Equals([NotNullWhen(true)] GlyphSource? other)
+        => ReferenceEquals(this, other) || (other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal) && (Dark.IsSome, Tinted) == (other.Dark.IsSome, other.Tinted) && Classes == other.Classes);
+
+    public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Dark.IsSome, Tinted);
 
     public static Fin<GlyphSource> Embedded(Assembly assembly, string resource, Option<string> dark = default)
         => (Read(assembly, resource), dark.Traverse(name => Read(assembly, name)).As())
-            .Apply((light, shade) => new GlyphSource($"{assembly.GetName().Name}/{resource}", light) { Dark = shade })
+            .Apply((light, shade) => new GlyphSource(string.Join('/', [assembly.GetName().Name, resource, .. dark.ToSeq()]), light) { Dark = shade })
             .As();
 
-    internal bool Shaded(SKColorF under) => Dark.IsSome && under.ToUnicolour() switch { var held => held.Contrast(Css.White) > held.Contrast(Css.Black) };
+    internal bool Shaded(SKColorF under) => Dark.IsSome && under.ToUnicolour().RelativeLuminance < s_crossover;
 
     internal SKData Shown(bool shaded) => shaded ? Dark.IfNone(Light) : Light;
 

@@ -9,7 +9,7 @@ Declaration hides a `Prelude` member, rename it.
 |  [01]   | Name     | `PreludeShadow`                  |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `PreludeShadowAnalyzer`          |
+|  [04]   | Analyzer | `PreludeShadowRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

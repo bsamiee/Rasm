@@ -44,17 +44,12 @@ public static partial class ProcessEntry {
             .AddLogging(logging => Logged(logging, settings, name)));
         ILoggerFactory loggers = sdk.GetLoggerFactory();
         ILogger logger = loggers.CreateLogger(Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
-        Terminations terminations = new(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]);
-        terminations.Start();
-        try {
-            using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None));
-            return program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
-                logger.Failed(error, name);
-                return 1;
-            });
-        } finally {
-            terminations.Stop();
-        }
+        using Terminations terminations = new Terminations(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]).Started();
+        using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None));
+        return program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
+            logger.Failed(error, name);
+            return 1;
+        });
     }
 
     extension(IHostApplicationBuilder builder) {
@@ -93,25 +88,23 @@ public static partial class ProcessEntry {
 
     // --- [TERMINATION]
 
-    private sealed class Terminations(ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics) : IHostedService {
-        public void Start() {
+    private sealed class Terminations(ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics) : IHostedService, IDisposable {
+        public Terminations Started() {
             AppDomain.CurrentDomain.UnhandledException += Crashed;
             TaskScheduler.UnobservedTaskException += Faulted;
+            return this;
         }
 
-        public void Stop() {
+        public void Dispose() {
             AppDomain.CurrentDomain.UnhandledException -= Crashed;
             TaskScheduler.UnobservedTaskException -= Faulted;
             Shutdown();
         }
 
-        Task IHostedService.StartAsync(CancellationToken cancellationToken) {
-            Start();
-            return Task.CompletedTask;
-        }
+        Task IHostedService.StartAsync(CancellationToken cancellationToken) => Task.FromResult(Started());
 
         Task IHostedService.StopAsync(CancellationToken cancellationToken) {
-            Stop();
+            Dispose();
             return Task.CompletedTask;
         }
 

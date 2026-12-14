@@ -9,7 +9,7 @@
 |  [01]   | Name     | `ValidationRoundTrip`            |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ValidationRoundTripAnalyzer`    |
+|  [04]   | Analyzer | `ValidationRoundTripRule`        |
 |  [05]   | Code fix | `LanguageExtCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

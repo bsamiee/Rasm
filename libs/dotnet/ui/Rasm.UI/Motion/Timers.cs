@@ -15,9 +15,9 @@ internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duratio
     internal bool Elapsed(NodaTime.Duration now) => Deadline.Exists(deadline => deadline <= now);
 
     internal Countdown Held(bool held, NodaTime.Duration now)
-        => Since.Match(
-            Some: since => held && Left - (now - since) > NodaTime.Duration.Zero ? new Countdown(Left - (now - since), None) : this,
-            None: () => !held && Left > NodaTime.Duration.Zero ? this with { Since = Some(now) } : this);
+        => Deadline.Map(deadline => deadline - now).Match(
+            Some: left => held && left > NodaTime.Duration.Zero ? new Countdown(left, None) : this,
+            None: () => !held && Left > NodaTime.Duration.Zero ? Started(Left, now) : this);
 
     internal static Countdown Started(NodaTime.Duration left, NodaTime.Duration now) => new(left, Some(now));
 }
@@ -28,7 +28,7 @@ internal sealed record Timers {
     internal HashMap<Seq<Key>, Countdown> Expiries { get; init; }
     internal HashMap<Seq<Key>, Countdown> Hovers { get; init; }
 
-    internal Option<NodaTime.Duration> Due => (toSeq(Expiries.Values) + toSeq(Hovers.Values)).Choose(static countdown => countdown.Deadline).Min<Seq, NodaTime.Duration>();
+    internal Option<NodaTime.Duration> Due => Seq(Expiries, Hovers).Bind(static held => toSeq(held.Values)).Choose(static countdown => countdown.Deadline).Min<Seq, NodaTime.Duration>();
 
     internal Timers Rearmed(Scene scene, Option<SKPoint> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering, NodaTime.Duration now)
         => this with {

@@ -18,10 +18,10 @@ public sealed record DialogAction(CommandPresentation Presentation, IO<Unit> Run
             Width = Sizing.Grow.Unit,
         });
 
-    private View Drawn(bool gated)
-        => (gated && States.Contains(StyleState.Default) ? States.TryAdd(StyleState.Disabled) : States) switch {
-            var state => Presentation.Button(state, AccessRole.Button, StyleRole.Button, Some(new Part.Press(_ => Run)), CommandPresentation.IconAndLabel(Presentation, state)),
-        };
+    private View Drawn(bool gated) {
+        HashSet<StyleState> state = gated && States.Contains(StyleState.Default) ? States.TryAdd(StyleState.Disabled) : States;
+        return Presentation.Button(state, AccessRole.Button, StyleRole.Button, Some(new Part.Press(_ => Run)), CommandPresentation.IconAndLabel(Presentation, state));
+    }
 }
 
 public sealed record Dialog(string Title, Seq<View> Content) {
@@ -69,12 +69,12 @@ public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresent
     public View.Layer Drawn(CultureInfo culture) {
         Search query = Query.Search;
         Seq<(TItem Item, CommandPresentation Shown)> entries = Items.Map(item => (Item: item, Shown: Presented(item))).Strict();
-        Seq<(TItem Item, CommandPresentation Shown)> recent = query.Terms.IsEmpty ? Recent.Choose(toHashMap(entries.Map(static entry => (entry.Shown.Key, entry))).Find) : [];
+        Seq<(TItem Item, CommandPresentation Shown)> recent = query.Terms.IsEmpty && !Recent.IsEmpty ? Recent.Choose(toHashMap(entries.Map(static entry => (entry.Shown.Key, entry))).Find).Strict() : [];
         HashSet<Key> recents = toHashSet(recent.Map(static entry => entry.Shown.Key));
         Seq<(Option<string> Heading, Seq<(TItem Item, CommandPresentation Shown)> Items)> groups = (recent.IsEmpty ? [] : Seq((Heading: Option<string>.None, Items: recent)))
             + toSeq(entries.Filter(entry => !recents.Contains(entry.Shown.Key) && query.Matches(entry.Shown.Caption, culture)).GroupBy(entry => Group(entry.Item)))
-                .Map(static group => (Heading: group.Key, Items: toSeq(group)));
-        Seq<(TItem Item, CommandPresentation Shown)> found = groups.Bind(static group => group.Items);
+                .Map(static group => (Heading: group.Key, Items: toSeq(group).Strict()));
+        Seq<(TItem Item, CommandPresentation Shown)> found = groups.Bind(static group => group.Items).Strict();
         Option<(TItem Item, CommandPresentation Shown)> current = found.Find(entry => Active == Some(entry.Shown.Key)) || found.Head;
         Option<Key> active = current.Map(static entry => entry.Shown.Key);
         View results = found.IsEmpty

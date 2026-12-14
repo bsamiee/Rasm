@@ -9,7 +9,7 @@ Enum converted to another enum by member name, map by strategy.
 |  [01]   | Name     | `SameNameEnumMapping`            |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SameNameEnumMappingAnalyzer`    |
+|  [04]   | Analyzer | `SameNameEnumMappingRule`        |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

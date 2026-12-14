@@ -37,6 +37,8 @@ struct Backdrop {
     float footprint;
     uint seed;
 
+    auto kind() const -> Backdrop_kind { return Backdrop_kind(uint(control.x)); }
+
     auto time() const -> float { return control.w; }
 };
 
@@ -56,10 +58,8 @@ static inline auto color_field(const Backdrop backdrop) -> float4 {
     const float aspect = backdrop.extent.x / backdrop.extent.y;
     const auto finished = [](const metal::float2x4 state) { return state; };
     const auto composite = [&](const auto& self, const metal::float2x4 sum, const uint index) -> metal::float2x4 {
-        const float4 spec = backdrop.words[7U + 2U * index];
         const float4 color = backdrop.words[8U + 2U * index];
-        const float2 moving = spec.xy + spec.zw * float2(metal::fast::sin(backdrop.time() * backdrop.first.z + float(index)), metal::fast::cos(backdrop.time() * backdrop.first.z + float(index)));
-        const float distance = metal::length_squared((backdrop.uv - moving) * float2(aspect, 1.0F));
+        const float distance = metal::length_squared((backdrop.uv - backdrop.words[7U + 2U * index].xy) * float2(aspect, 1.0F));
         const float weight = metal::fast::exp(-distance * backdrop.first.y);
         const float3 polar = polar_lab(rgb_to_oklab(color.rgb), reference);
         const float4 moments = float4(polar.x, polar.y, polar.z * polar.y, color.a) * weight;
@@ -104,27 +104,20 @@ static inline auto girih_pattern(const Backdrop backdrop) -> float4 {
     const float apothem = metal::cos(0.5F * wedge_turn);
     const float line_angle = metal::clamp(backdrop.first.z, 0.08F, 0.48F * M_PI_F);
     const float band = backdrop.footprint / scale;
-    const auto segment = [&](const uint index) {
-        const float2 normal = bearing(cell.turn + (float(index) + 0.5F) * wedge_turn);
-        const float2 near = normal * apothem;
-        const float2 inward = -normal;
-        const auto meet = [&](const float side) {
-            const float2 neighbor = rotation(side * wedge_turn) * normal;
-            const float2 line = rotation(-side * line_angle) * inward;
-            const float2 other = rotation(side * line_angle) * -neighbor;
-            const float determinant = wedge(line, other);
-            const float2 displacement = (neighbor - normal) * apothem;
-            const float distance = metal::abs(determinant) > 1e-5F ? wedge(displacement, other) / determinant : 0.5F * metal::fast::length(displacement);
-            const float2 join = near + line * metal::clamp(distance, 0.0F, 1.4F * apothem);
-            return metal::fast::length(segment_offset(cell.local, near, join));
-        };
-        const float distance = metal::min(meet(-1.0F), meet(1.0F));
-        const uint phase = as_type<uint>(int(cell.index.x + cell.index.y)) + index;
-        return float2(distance, float(phase & 1U));
-    };
+    const float2 across = bearing(wedge_turn);
+    const float2 line = float2(-metal::cos(line_angle), metal::sin(line_angle));
+    const float2 other = -bearing(wedge_turn + line_angle);
+    const float2 displacement = (across - float2(1.0F, 0.0F)) * apothem;
+    const float determinant = wedge(line, other);
+    const float reach = metal::abs(determinant) > 1e-5F ? wedge(displacement, other) / determinant : 0.5F * metal::fast::length(displacement);
+    const float2 near = float2(apothem, 0.0F);
+    const float2 join = near + line * metal::clamp(reach, 0.0F, 1.4F * apothem);
+    const float2 aligned = cell.local * rotation(cell.turn + 0.5F * wedge_turn);
+    const uint parity = as_type<uint>(int(cell.index.x + cell.index.y));
     const auto distance = [&](const uint edge) {
-        const float2 line = edge < cell.sides ? segment(edge) : float2(1e3F);
-        return metal::select(float2(1e3F), line.xx, bool2(line.y == 0.0F, line.y == 1.0F));
+        const float2 local = aligned * rotation(float(edge) * wedge_turn);
+        const float reached = edge < cell.sides ? metal::fast::length(segment_offset(float2(local.x, metal::abs(local.y)), near, join)) : 1e3F;
+        return ((parity + edge) & 1U) == 0U ? float2(reached, 1e3F) : float2(1e3F, reached);
     };
     const float2 lines = metal::min(metal::min(distance(0U), distance(1U)), metal::min(metal::min(distance(2U), distance(3U)), metal::min(distance(4U), distance(5U))));
     const float first = field_stroke(lines.x, backdrop.first.w, band);
@@ -150,19 +143,26 @@ static inline auto studio_backdrop(const Backdrop backdrop) -> float4 {
 }
 
 static inline auto aurora_curtains(const Backdrop backdrop) -> float4 {
+    constexpr float hem_softness = -0.008F;
     const float2 uv = backdrop.uv;
     const auto curtain = [&](const float index) {
         const float speed = backdrop.first.x * (1.0F + index * 0.23F);
         const float time = backdrop.time() * speed;
         const float x = uv.x * backdrop.first.z;
+        const float crest = backdrop.second.x - 0.06F * index + 0.02F * metal::fast::sin(uv.x * 8.0F + time) - uv.y;
+        const auto hung = [&]() -> float4 {
         const float wave = fbm(2, float4(x + 3.3F * index, 0.21F * time, 0.0F, 0.0F), {2.0F, 0.52F, 2.13F}, branch(backdrop.seed, uint(index)));
-        const float hem = backdrop.second.x - 0.06F * index + 0.19F * wave + 0.02F * metal::fast::sin(uv.x * 8.0F + time);
-        const float height = hem - uv.y;
+        const float height = crest + 0.19F * wave;
+        const auto lit = [&]() -> float4 {
         const float fade = metal::fast::exp(-metal::max(height, 0.0F) / backdrop.first.y);
         const float fringe = 0.56F + 0.44F * gradient_noise(2, float4(x * 6.0F, 0.63F * time + index, 0.0F, 0.0F), backdrop.seed);
-        const float border = metal::smoothstep(-0.008F, 0.012F, height);
+        const float border = metal::smoothstep(hem_softness, 0.012F, height);
         const float4 band = perceptual_mix(backdrop.high, backdrop.accent, metal::saturate(height / backdrop.first.y));
         return float4(band.rgb, 1.0F) * (band.a * fade * fringe * border / (1.0F + 0.55F * index));
+        };
+        return height > hem_softness ? lit() : float4(0.0F);
+        };
+        return crest > hem_softness - 0.25F ? hung() : float4(0.0F);
     };
     const float4 bloom = (curtain(0.0F) + curtain(1.0F) + curtain(2.0F) + curtain(3.0F)) * backdrop.first.w;
     return float4(backdrop.low.rgb + bloom.rgb, metal::saturate(backdrop.low.a + bloom.a));
@@ -182,7 +182,7 @@ static inline auto silk_folds(const Backdrop backdrop) -> float4 {
     const float3 normal = safe_normalize(float3(-slope, 1.0F));
     const float4 shade = perceptual_mix(backdrop.low, backdrop.high, 0.5F + 0.4F * height);
     const Surface_lighting silk{normal, safe_normalize(float3(1.0F, 0.0F, slope.x)), shade.rgb, float3(0.0F, 0.0F, 1.0F), 0.41F, 0.0F, 0.68F, 0.0F, 0.28F, backdrop.second.x, 0.0F, 1.0F, 1.0F, 0.0F};
-    const float3 glint = lit_lobe(silk, float4(-0.32F, -0.22F, 0.91F, 0.45F));
+    const float3 glint = lit_lobe(surface_lobes(silk), float4(-0.32F, -0.22F, 0.91F, 0.45F));
     return float4(shade.rgb * 0.76F + metal::min(glint * backdrop.second.y, 0.55F), shade.a);
 }
 
@@ -232,8 +232,8 @@ static inline auto truchet_paths(const Backdrop backdrop) -> float4 {
     const float2 p = backdrop.pixel / size;
     const float2 tile = metal::floor(p);
     const float2 pos = metal::fract(p);
-    const float4 draw = unit_draws(lattice_split(float4(tile, 0.0F, 0.0F)).cell, backdrop.seed);
     const int4 grid = lattice_split(float4(tile, 0.0F, 0.0F)).cell;
+    const float4 draw = unit_draws(grid, backdrop.seed);
     const bool east = unit_draws(int4(grid.y, 0, 0, 0), branch(backdrop.seed, 1U)).x > 0.5F;
     const bool south = unit_draws(int4(grid.x, 0, 0, 0), branch(backdrop.seed, 2U)).x > 0.5F;
     const float2 a = float2(0.0F, float(east == south));
@@ -269,21 +269,26 @@ static inline auto truchet_paths(const Backdrop backdrop) -> float4 {
 }
 
 static inline auto layered_ridges(const Backdrop backdrop) -> float4 {
-    const uint count = uint(backdrop.first.x);
-    const auto terrain = [&](const auto& self, const float4 held, const uint index) -> float4 {
-        const float depth = float(count - index - 1U) / float(count);
+    const float count = metal::trunc(backdrop.first.x);
+    const float band = backdrop.footprint / backdrop.extent.y;
+    const auto terrain = [&](const auto& self, const float4 gathered, const float open, const uint behind) -> float4 {
+        const uint index = uint(count) - behind - 1U;
+        const float depth = float(behind) / count;
         const float rate = 1.0F + 2.7F * depth;
         const float p = (backdrop.uv.x + backdrop.time() * backdrop.first.w / rate) * rate * backdrop.second.x;
         const float height = ridged_folded(2, float4(p, float(index) * 1.31F, 0.0F, 0.0F), {2.0F, backdrop.first.y, 2.23F}, 1.0F, 0.82F, branch(backdrop.seed, index));
         const float ridge = 0.83F - depth * 0.39F - 0.22F * height;
-        const float band = backdrop.footprint / backdrop.extent.y;
-        const float shadow = metal::saturate((backdrop.uv.y - ridge) * backdrop.second.y);
-        const float4 rock = backdrop.high * float4(float3(1.0F - 0.48F * shadow), 1.0F);
-        const float haze = 1.0F - metal::fast::exp(-depth * backdrop.first.z);
-        const float4 next = metal::mix(held, perceptual_mix(rock, backdrop.low, haze), field_coverage(ridge - backdrop.uv.y, band));
-        return index + 1U < count ? self(self, next, index + 1U) : next;
+        const float coverage = field_coverage(ridge - backdrop.uv.y, band);
+        const auto rock = [&]() -> float4 {
+            const float shadow = metal::saturate((backdrop.uv.y - ridge) * backdrop.second.y);
+            const float haze = 1.0F - metal::fast::exp(-depth * backdrop.first.z);
+            return perceptual_mix(backdrop.high * float4(float3(1.0F - 0.48F * shadow), 1.0F), backdrop.low, haze);
+        };
+        const float4 next = coverage > 0.0F ? gathered + rock() * (open * coverage) : gathered;
+        const float rest = open * (1.0F - coverage);
+        return rest > 0.0F && behind + 1U < uint(count) ? self(self, next, rest, behind + 1U) : next + backdrop.low * rest;
     };
-    return terrain(terrain, backdrop.low, 0U);
+    return terrain(terrain, float4(0.0F), 1.0F, 0U);
 }
 
 static inline auto backdrop_at(const Surface_words words, const float2 pixel, const float2 extent, const float footprint) -> Backdrop {
@@ -292,8 +297,7 @@ static inline auto backdrop_at(const Surface_words words, const float2 pixel, co
     return {words, control, words[1], words[2], words[3], words[4], words[5], words[6], pixel / bounded, pixel, bounded, footprint, surface_seed(control.yz)};
 }
 
-static inline auto backdrop_color(const Backdrop backdrop) -> float4 {
-    const auto kind = static_cast<Backdrop_kind>(uint(backdrop.control.x));
+static inline auto backdrop_color(const Backdrop_kind kind, const Backdrop backdrop) -> float4 {
     return kind == Backdrop_kind::field     ? color_field(backdrop)
            : kind == Backdrop_kind::girih   ? girih_pattern(backdrop)
            : kind == Backdrop_kind::studio  ? studio_backdrop(backdrop)

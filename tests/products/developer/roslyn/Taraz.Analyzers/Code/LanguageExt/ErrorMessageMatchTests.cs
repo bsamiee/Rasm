@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ErrorMessageMatchTests : CSharpAnalyzerVerifier<ErrorMessageMatchAnalyzer> {
+public sealed class ErrorMessageMatchTests : CSharpAnalyzerVerifier<ErrorMessageMatchRule> {
     [Fact]
     public Task FollowsTheMessageReachingClassification() => VerifyAnalyzerAsync(
         """

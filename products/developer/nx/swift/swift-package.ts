@@ -3,9 +3,10 @@ import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Option, Schema, String, Struct } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
+import { runSanitized } from '#/run-sanitized';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,6 +40,7 @@ const Dumped = Schema.Struct({
     ),
 }).pipe(Schema.fromJsonString);
 const decodeDumped = Schema.decodeEffect(Dumped);
+const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString }).pipe(Schema.fromJsonString));
 
 class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
     Schema.Struct({
@@ -83,22 +85,45 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             onNonEmpty: (enabled) => ({ scratch: `${scratch}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }),
         });
 
+    static readonly buildCacheArgs = (enabled: boolean, casPath: string) => (enabled ? (['--enable-build-caching', '--build-cache-path', casPath, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const) : ([] as const));
+
     static readonly toolchain = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const [developer, swift, toolchains] = yield* Effect.all(
+        const [developer, swift, compilerVersion, buildCaching, toolchains, externalToolchains] = yield* Effect.all(
             [
-                Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(run(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
-                Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.map(Option.fromNullOr)),
+                Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
+                Effect.firstSuccessOf([
+                    Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(
+                        Effect.filterOrFail(String.isNonEmpty, () => new Cause.NoSuchElementError('xcrun returned empty swift path')),
+                        Effect.tap(fs.access),
+                    ),
+                    Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr)),
+                ]).pipe(Effect.option),
+                runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
+                    Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
+                    Effect.map(Struct.get('compilerVersion')),
+                    Effect.option,
+                ),
+                runSanitized(['swift', 'build', '--help']).pipe(
+                    Effect.map(({ stdout }) => stdout.includes('--enable-build-caching')),
+                    Effect.orElseSucceed(() => false),
+                ),
                 Config.option(Config.NonEmptyString('TOOLCHAINS')),
+                Config.option(Config.NonEmptyString('EXTERNAL_TOOLCHAINS_DIR')),
             ],
             { concurrency: 'unbounded' },
         );
         const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
-        return { developer, installed, stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]) };
+        return {
+            developer,
+            installed,
+            buildCaching,
+            stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
+        };
     });
 
     static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
-        const [{ developer, installed, stamp }, scratch, sources] = yield* Effect.all(
+        const [{ developer, installed, buildCaching, stamp }, scratch, sources] = yield* Effect.all(
             [
                 SwiftPackage.toolchain,
                 SwiftPackage.scratch,
@@ -122,6 +147,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
         return {
             developer,
             installed,
+            buildCaching,
             read: Effect.fnUntraced(function* (file: string) {
                 const dumped = yield* dump(file);
                 const { targets } = yield* decodeDumped(dumped);

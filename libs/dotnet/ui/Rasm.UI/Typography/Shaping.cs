@@ -26,11 +26,15 @@ public sealed class Shaping : IDisposable {
     private readonly Lock _gate = new();
     private readonly ConditionalWeakTable<SKTypeface, Face> _faces = [];
     private readonly ConditionalWeakTable<SKTypeface, Font> _fonts = [];
-    private readonly ConditionalWeakTable<SKTypeface, Tuple<Seq<SKFontVariationPositionCoordinate>, HashMap<Tag, float>, Seq<SKFontVariationAxis>>> _variations = [];
+    private readonly ConditionalWeakTable<SKTypeface, Design> _designs = [];
+    private readonly ConditionalWeakTable<SKTypeface, Func<float, SKFontMetrics>> _metrics = [];
     private readonly WeakValueDictionary<(nint Typeface, Seq<SKFontVariationPositionCoordinate> Position, int Palette, Seq<SKFontPaletteOverride> Overrides), SKTypeface> _clones = [];
     private readonly ConditionalWeakTable<SKTypeface, SKTypeface> _bases = [];
     private readonly ThreadLocal<HarfBuzzSharp.Buffer> _buffers = new(static () => new(), trackAllValues: true);
     private readonly ThreadLocal<Func<CultureInfo, BreakIterator>> _lineBreaks = new(static () => memo<CultureInfo, BreakIterator>(BreakIterator.GetLineInstance));
+    private readonly AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Option<SKTypeface>> _fallbacks =
+        AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Option<SKTypeface>>();
+    private readonly AtomHashMap<CultureInfo, Language> _languages = AtomHashMap<CultureInfo, Language>();
     private readonly Seq<SKTypeface> _embedded;
 
     public Shaping(Seq<SKTypeface> embedded = default) {
@@ -44,27 +48,43 @@ public sealed class Shaping : IDisposable {
 
     internal BreakIterator LineBreaks(CultureInfo culture) => Optional(_lineBreaks.Value).IfNone(BreakIterator.GetLineInstance)(culture);
 
+    internal Language LanguageOf(CultureInfo culture) => _languages.FindOrAdd(culture, () => new Language(culture.IetfLanguageTag));
+
     // --- [TYPEFACES]
+
+    private sealed record Design(Seq<SKFontVariationPositionCoordinate> Position, HashMap<Tag, float> Current, Seq<SKFontVariationAxis> Axes, Lazy<int> DarkPalette);
 
     internal Option<SKTypeface> Matching(string family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant)
         => Optional(_embedded
             .Filter(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase))
             .MinBy(face => (face.IsItalic != (slant is not SKFontStyleSlant.Upright), Math.Abs(face.FontWeight - (int)weight), Math.Abs(face.FontWidth - (int)width))));
 
+    internal Option<SKTypeface> Covering(TextStyle style, string tag, int point)
+        => _fallbacks.FindOrAdd((style.FontFamily, style.FontWeight, style.FontWidth, style.FontItalic, tag, point), () =>
+            Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, Slant(style), [tag], point)));
+
+    internal SKFontMetrics Metrics(SKTypeface typeface, float size)
+        => _metrics.GetOrAdd(typeface, static face => memoUnsafe<float, SKFontMetrics>(size => {
+            using SKFont font = new(face, size);
+            return font.Metrics;
+        }))(size);
+
+    private static SKFontStyleSlant Slant(TextStyle style) => style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
+
     internal SKTypeface Instance(SKTypeface based, TextStyle style) {
-        (Seq<SKFontVariationPositionCoordinate> original, HashMap<Tag, float> current, Seq<SKFontVariationAxis> parameters) = _variations.GetOrAdd(based, static face => {
+        Design design = _designs.GetOrAdd(based, static (face, shaping) => {
             Seq<SKFontVariationPositionCoordinate> position = toSeq(face.VariationDesignPosition).Strict();
-            return Tuple.Create(position, toHashMap(position.Map(static at => ((Tag)(uint)at.Axis, at.Value))), toSeq(face.VariationDesignParameters).Strict());
-        });
-        Seq<SKFontVariationPositionCoordinate> position = parameters.Map(axis => (Tag)(uint)axis.Tag switch {
-            var tag => new SKFontVariationPositionCoordinate {
+            return new Design(position, toHashMap(position.Map(static at => ((Tag)(uint)at.Axis, at.Value))), toSeq(face.VariationDesignParameters).Strict(), new Lazy<int>(() => shaping.DarkPalette(face)));
+        }, this);
+        Seq<SKFontVariationPositionCoordinate> position = design.Axes.Map(axis => {
+            Tag tag = (uint)axis.Tag;
+            return new SKFontVariationPositionCoordinate {
                 Axis = axis.Tag,
-                Value = float.Clamp((style.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis)) || current.Find(tag)).IfNone(axis.Default), axis.Min, axis.Max),
-            },
+                Value = float.Clamp((style.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis)) || design.Current.Find(tag)).IfNone(axis.Default), axis.Min, axis.Max),
+            };
         }).Strict();
-        int palette = (style.Dark ? Some(HarfBuzzFace(based)) : None)
-            .Bind(static face => Range(0, face.PaletteCount).Find(index => face.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground))).IfNone(0);
-        return position == original && palette is 0 && style.Palette.IsEmpty ? based : Cloned();
+        int palette = style.Dark ? design.DarkPalette.Value : 0;
+        return position == design.Position && palette is 0 && style.Palette.IsEmpty ? based : Cloned();
 
         SKTypeface Cloned() {
             using Lock.Scope locked = _gate.EnterScope();
@@ -80,11 +100,18 @@ public sealed class Shaping : IDisposable {
         }
     }
 
+    private int DarkPalette(SKTypeface typeface) {
+        Face face = HarfBuzzFace(typeface);
+        return Range(0, face.PaletteCount).Find(index => face.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground)).IfNone(0);
+    }
+
     private sealed class FontMapping(Shaping shaping) : FontMapper {
+        private readonly AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), SKTypeface> _mapped = AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), SKTypeface>();
+
         public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) {
             TextStyle stated = (TextStyle)style;
-            return (stated.Fallback || shaping.Matching(stated.FontFamily, (SKFontStyleWeight)stated.FontWeight, stated.FontWidth, stated.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright))
-                .IfNone(() => base.TypefaceFromStyle(style, ignoreFontVariants));
+            return stated.Fallback.IfNone(() => _mapped.FindOrAdd((stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic), () =>
+                shaping.Matching(stated.FontFamily, (SKFontStyleWeight)stated.FontWeight, stated.FontWidth, Slant(stated)).IfNone(() => base.TypefaceFromStyle(style, ignoreFontVariants))));
         }
     }
 
@@ -101,7 +128,10 @@ public sealed class Shaping : IDisposable {
     private Face HarfBuzzFace(SKTypeface typeface) {
         lock (_gate) return _faces.GetOrAdd(typeface, static face => {
             using Blob blob = face.OpenStream(out int index).ToHarfBuzzBlob();
-            return new Face(blob, index);
+            blob.MakeImmutable();
+            Face held = new(blob, index);
+            held.MakeImmutable();
+            return held;
         });
     }
 
@@ -109,16 +139,14 @@ public sealed class Shaping : IDisposable {
 
     public void Dispose() {
         lock (_gate) {
-            SKTypeface[] held = [.. _bases.Select(static entry => entry.Key)];
-            foreach (Font font in _fonts.Select(static entry => entry.Value)) font.Dispose();
-            foreach (Face face in _faces.Select(static entry => entry.Value)) face.Dispose();
-            foreach (SKTypeface typeface in held) typeface.Dispose();
+            Seq<IDisposable> held = toSeq(_fonts.Select(static entry => (IDisposable)entry.Value).Concat(_faces.Select(static entry => entry.Value)).Concat(_bases.Select(static entry => entry.Key)).Concat(_buffers.Values)).Strict();
+            held.Iter(static resource => resource.Dispose());
             _clones.Dispose();
             _bases.Clear();
             _fonts.Clear();
             _faces.Clear();
-            _variations.Clear();
-            foreach (HarfBuzzSharp.Buffer buffer in _buffers.Values) buffer.Dispose();
+            _designs.Clear();
+            _metrics.Clear();
             _buffers.Dispose();
             _lineBreaks.Dispose();
         }

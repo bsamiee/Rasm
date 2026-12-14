@@ -75,7 +75,7 @@ const plugin = Plugin({
         );
         return (file) =>
             Match.value(file).pipe(
-                Match.when('nx.json', () => ({ projects: Option.getOrElse(engine, Record.empty), sources: ['nx.json'], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
+                Match.when('nx.json', () => ({ projects: Option.getOrElse(engine, Record.empty), sources: [], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
                 Match.when(
                     (at) => !context.isProject(posix.dirname(at)),
                     (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
@@ -86,7 +86,9 @@ const plugin = Plugin({
                     const parsed = at === manifest ? context.readJson(at, PackageManifest) : Option.none();
                     const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, ['dependencies', 'devDependencies']) });
                     const direct = Array.intersection(context.options.clients, names).length > 0;
-                    const matched = direct ? [] : names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))).filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
+                    const resolved = Option.isSome(engine) && !direct ? names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))) : [];
+                    const matched = resolved.filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
+                    const unresolved = Option.isSome(engine) && !direct && resolved.length < names.length;
                     const tagged = Option.isSome(engine) && (direct || matched.length > 0);
                     const dockerfiles = dockerfilesByRoot[root] ?? [];
                     const images = Option.exists(parsed, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
@@ -109,10 +111,10 @@ const plugin = Plugin({
                                 },
                             },
                         }),
-                        sources: [at, ...(at === manifest && names.length > 0 ? [lockfile] : [])].map(escapeGlob),
+                        sources: [at, ...(at === manifest && unresolved ? [lockfile] : [])].map(escapeGlob),
                         listings: [posix.join(escapeGlob(root), '{package.json,Dockerfile,Dockerfile.*}')],
-                        environment: ['COLIMA_HOME', 'CACHE_DIR'],
-                        installed: Array.dedupe(matched.map(Struct.get('path'))),
+                        environment: at === manifest && names.length > 0 ? ['COLIMA_HOME', 'CACHE_DIR'] : [],
+                        installed: Array.dedupe(resolved.map(Struct.get('path'))),
                     };
                 }),
             );

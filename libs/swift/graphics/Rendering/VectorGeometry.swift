@@ -162,13 +162,12 @@ public struct VectorSceneData: Hashable, Sendable {
 
     public var tilesY: UInt32 { (viewportHeight - 1) / tileSize + 1 }
 
+    private var uniforms: VectorTileUniforms {
+        .init(backgroundColor: backgroundColor, viewportWidth: viewportWidth, viewportHeight: viewportHeight, tileSize: tileSize, primitiveCount: UInt32(clamping: primitives.count))
+    }
+
     func makeGeometryBuffers(device: any MTLDevice) throws(RenderingError) -> VectorGeometryBuffers {
-        let primitiveCount: UInt32 =
-            switch UInt32(exactly: primitives.count) {
-            case let count?: count
-            case nil: throw .init(.unmet(.capacity(primitives.count, limit: Int(UInt32.max))))
-            }
-        let uniforms = VectorTileUniforms(backgroundColor: backgroundColor, viewportWidth: viewportWidth, viewportHeight: viewportHeight, tileSize: tileSize, primitiveCount: primitiveCount)
+        try RenderingError.require(primitives.count <= Int(UInt32.max), .capacity(primitives.count, limit: Int(UInt32.max)))
         let abiPrimitives = primitives.map { descriptor in
             VectorPrimitive(
                 bounds: descriptor.bounds, fillColor: descriptor.fillColor, strokeColor: descriptor.strokeColor, moleculeOffset: descriptor.moleculeOffset, quadCount: descriptor.quadCount,
@@ -200,63 +199,36 @@ public struct VectorSceneData: Hashable, Sendable {
 
     func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(RenderingError) -> VectorSceneBuffers {
         let device = frameRing.device
+        let grid = MTLSize(width: Int(tilesX), height: Int(tilesY), depth: 1)
         let tileCount = UInt64(tilesX) * UInt64(tilesY)
         let tileLimit = min(UInt64(UInt32.max), UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride))
         try RenderingError.require((1...tileLimit).contains(tileCount), .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
+        let ranges = primitives.map { [uniforms] in VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) }
+        let indexCount = ranges.reduce(into: UInt128(1)) { total, range in total += UInt128(range.extent.x) * UInt128(range.extent.y) }
+        let stride = MemoryLayout<UInt32>.stride
+        let indexLimit = min(Int(UInt32.max) - 1, device.maxBufferLength / stride)
+        try RenderingError.require(indexCount <= UInt128(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
+        let rangeBuffer = try VectorGeometry.makeSharedBuffer(device: device, array: ranges, label: "VectorTileRanges")
         let tileBinBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: Int(tileCount) * MemoryLayout<VectorTileBin>.stride, label: "VectorTileBins")
-        let baseBuffers = [geometry.uniforms, geometry.primitives, geometry.molecules, tileBinBuffer]
-
-        let count = try await pipelineLibrary.computePipeline(functionName: "vector_tile_count")
-        let prefix = try await pipelineLibrary.computePipeline(functionName: "vector_tile_prefix")
-        let countWidth = min(count.threadExecutionWidth, count.maxTotalThreadsPerThreadgroup)
-        let prefixWidth = min(prefix.threadExecutionWidth, prefix.maxTotalThreadsPerThreadgroup)
-        let tileGroups = MTLSize(width: Int(tileCount), height: 1, depth: 1)
-        let ticket = try await frameRing.submit(label: "VectorTileCount") { graph throws(RenderingError) in
-            let table = try VectorGeometry.bindBuffers(baseBuffers, into: &graph)
+        let tilePrimitiveBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: Int(indexCount) * stride, label: "VectorTilePrimitives")
+        let pipeline = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins")
+        let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
+        let ticket = try await frameRing.submit(label: "VectorTileBins") { graph throws(RenderingError) in
+            let table = try VectorGeometry.bindBuffers([geometry.uniforms, rangeBuffer, tileBinBuffer, tilePrimitiveBuffer], into: &graph)
             let usages =
-                [geometry.uniforms, geometry.primitives].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [
-                    PassResourceUsage(resource: tileBinBuffer, access: .readWrite(stages: .dispatch))
-                ]
-            try graph.computePass(label: "VectorTileCount", usages: usages) { pass in
+                [geometry.uniforms, rangeBuffer].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
+                + [tileBinBuffer, tilePrimitiveBuffer].map { PassResourceUsage(resource: $0, access: .write(stages: .dispatch)) }
+            try graph.computePass(label: "VectorTileBins", usages: usages) { pass in
                 pass.setArgumentTable(table)
-                pass.setComputePipelineState(count)
-                pass.dispatchThreadgroups(tileGroups, threadsPerThreadgroup: MTLSize(width: countWidth, height: 1, depth: 1))
-                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-                pass.setComputePipelineState(prefix)
-                pass.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: prefixWidth, height: 1, depth: 1))
+                pass.setComputePipelineState(pipeline)
+                pass.dispatchThreads(grid, threadsPerThreadgroup: group)
             }
         }
         _ = try await ticket.completion()
-        let lastBin = unsafe tileBinBuffer.contents().load(fromByteOffset: (Int(tileCount) - 1) * MemoryLayout<VectorTileBin>.stride, as: VectorTileBin.self)
-        let indexCount = UInt64(lastBin.offset) + UInt64(lastBin.count)
-        let stride = MemoryLayout<UInt32>.stride
-        let indexLimit = min(UInt64(UInt32.max) - 1, UInt64(device.maxBufferLength / stride))
-        try RenderingError.require(max(1, indexCount) <= indexLimit, .capacity(Int(clamping: indexCount), limit: Int(clamping: indexLimit)))
-        let length = max(1, Int(indexCount)) * stride
-        let tilePrimitiveBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: length, label: "VectorTilePrimitives")
-        switch indexCount {
-        case 0: ()
-        default:
-            let scatter = try await pipelineLibrary.computePipeline(functionName: "vector_tile_scatter")
-            let scatterWidth = min(scatter.threadExecutionWidth, scatter.maxTotalThreadsPerThreadgroup)
-            let scatterTicket = try await frameRing.submit(label: "VectorTileScatter") { graph throws(RenderingError) in
-                let table = try VectorGeometry.bindBuffers(baseBuffers + [tilePrimitiveBuffer], into: &graph)
-                let usages =
-                    [geometry.uniforms, geometry.primitives, tileBinBuffer].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [
-                        PassResourceUsage(resource: tilePrimitiveBuffer, access: .write(stages: .dispatch))
-                    ]
-                try graph.computePass(label: "VectorTileScatter", usages: usages) { pass in
-                    pass.setArgumentTable(table)
-                    pass.setComputePipelineState(scatter)
-                    pass.dispatchThreadgroups(tileGroups, threadsPerThreadgroup: MTLSize(width: scatterWidth, height: 1, depth: 1))
-                }
-            }
-            _ = try await scatterTicket.completion()
-        }
         return VectorSceneBuffers(
             uniformBuffer: geometry.uniforms, primitiveBuffer: geometry.primitives, moleculeBuffer: geometry.molecules, tileBinBuffer: tileBinBuffer, tilePrimitiveBuffer: tilePrimitiveBuffer,
-            clipSpanBuffer: geometry.clipSpans, clipBuffer: geometry.clips, tileGridSize: MTLSize(width: Int(tilesX), height: Int(tilesY), depth: 1),
-            viewportSize: MTLSize(width: Int(viewportWidth), height: Int(viewportHeight), depth: 1), primitiveCount: primitives.count)
+            clipSpanBuffer: geometry.clipSpans, clipBuffer: geometry.clips, tileGridSize: grid, viewportSize: MTLSize(width: Int(viewportWidth), height: Int(viewportHeight), depth: 1),
+            primitiveCount: primitives.count)
     }
 }
 

@@ -29,8 +29,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto foil_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
-    const float4 primary = unpremultiply(float4(arg_primary));
+static inline auto foil_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 primary) -> half4 {
     const auto foiled = [&]() -> half4 {
         const auto [tilt_x, tilt_y, intensity] = uniforms.params0.xyw;
         const float scale = uniforms.params0.z;
@@ -61,25 +60,23 @@ static inline auto foil_finish(const float2 uv, const half4 current_color, const
                              : uniforms.mode == 6U ? flare()
                                                    : 0.0F;
         const float phase = metal::dot(local, float2(tilt_x, tilt_y)) * scale + uniforms.time + relief * depth;
-        const half3 foil = foil_interference(half(phase), half(uniforms.params1.x)) * half3(primary.rgb) * half(intensity * primary.a);
+        const half3 foil = foil_interference(half(metal::fract(phase)), half(uniforms.params1.x)) * primary.rgb * half(intensity);
         return screen_surface(current_color, foil);
     };
     return current_color.a < 1e-4H || uniforms.params0.w <= 0.0F ? current_color : foiled();
 }
 
-static inline auto glitter_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
-    const float4 primary = unpremultiply(float4(arg_primary));
+static inline auto glitter_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 primary) -> half4 {
     const float2 scaled = uv * uniforms.params0.x;
     const float3 draw = cell_draws(scaled, uniforms.seed + 17U);
     const float align = metal::saturate(1.0F - metal::distance((draw.yz - 0.5F) * 2.0F, uniforms.params0.zw));
     const float sparkle = align * align * align * align * (1.0F - metal::smoothstep(0.08F, 0.45F, metal::length(metal::fract(scaled) - 0.5F)));
     const half glint = half(metal::select(sparkle, 0.0F, draw.x < uniforms.params0.y));
-    return screen_surface(current_color, half3(primary.rgb) * (glint * half(primary.a)));
+    return screen_surface(current_color, primary.rgb * glint);
 }
 
-static inline auto coat_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary, const half4 arg_secondary) -> half4 {
+static inline auto coat_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary, const half4 secondary) -> half4 {
     const float4 primary = unpremultiply(float4(arg_primary));
-    const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto coated = [&]() -> half4 {
         const auto [roughness, metalness, brush] = uniforms.params0.xyz;
         const float grain = brush > 0.0F ? gradient_noise(2, float4(uv * float2(180.0F, 12.0F), 0.0F, 0.0F), uniforms.seed) * brush : 0.0F;
@@ -87,23 +84,22 @@ static inline auto coat_finish(const float2 uv, const half4 current_color, const
         const half shine = half(fresnel_schlick(cos_theta, 0.85F) + metal::powr(cos_theta, metal::mix(64.0F, 4.0F, roughness)));
         const half3 tint = metal::mix(half3(1.0H), half3(primary.rgb), half(metalness * primary.a));
         const half4 tinted = half4(current_color.rgb * tint, current_color.a);
-        return screen_surface(tinted, half3(secondary.rgb) * (shine * half(0.45F * secondary.a)));
+        return screen_surface(tinted, secondary.rgb * (shine * 0.45H));
     };
     return current_color.a < 1e-4H ? current_color : coated();
 }
 
-static inline auto sweep_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
-    const float4 primary = unpremultiply(float4(arg_primary));
+static inline auto sweep_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 primary) -> half4 {
     const half band = half(specular_sweep_band(uv, uniforms.params0.xy, uniforms.params0.z, uniforms.params0.w));
-    const half3 light = half3(primary.rgb) * (band * half(uniforms.params1.x * primary.a));
+    const half3 light = primary.rgb * (band * half(uniforms.params1.x));
     return screen_surface(current_color, light);
 }
 
-static inline auto glare_finish(const float2 delta, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
+static inline auto glare_finish(const float2 delta, const half4 current_color, const shader_effect_uniforms uniforms, const half4 primary) -> half4 {
     const auto [radius, intensity] = uniforms.params0.zw;
     const float2 distance = delta / metal::max(radius, FLT_MIN);
     const float gain = radius > 0.0F ? intensity * (1.0F - metal::smoothstep(0.0F, 1.0F, metal::length_squared(distance))) : 0.0F;
-    return screen_surface(current_color, arg_primary.rgb * half(gain));
+    return screen_surface(current_color, primary.rgb * half(gain));
 }
 
 static inline auto coated_color(
@@ -270,7 +266,7 @@ static inline auto masked_finish(
         const half4 samples = ring(float2(0.0F), radius);
         return half2(metal::max(metal::max(samples.x, samples.y), metal::max(samples.z, samples.w)), metal::min(metal::min(samples.x, samples.y), metal::min(samples.z, samples.w)));
     };
-    const half4 drop = enabled(shader_layer_effect_flags_drop_shadow) ? shadow_tone * coverage(-u.drop_shadow_offset, u.drop_shadow_radius) : half4(0.0H);
+    const half4 drop = enabled(shader_layer_effect_flags_drop_shadow) && inside < 1.0H ? shadow_tone * coverage(-u.drop_shadow_offset, u.drop_shadow_radius) : half4(0.0H);
     const half4 outer = enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H ? outer_tone * metal::max(edge(u.outer_glow_radius).x - inside, 0.0H) : half4(0.0H);
     const half4 backdrop = blend_normal_premul(drop, outer);
     const auto details = [&] {
@@ -300,18 +296,16 @@ static inline auto masked_finish(
 }
 
 [[stitchable]] half4 backlit_icon_tile(
-    const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
+    const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary, const half4 secondary) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const float4 primary = unpremultiply(float4(arg_primary));
-    const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 half_size = swiftui_rect_half_size(bounds);
     const float radius = metal::max(uniforms.params0.x, metal::min(half_size.x, half_size.y) * 0.42F);
     const float d = sdf_continuous_squircle(position - swiftui_rect_center(bounds), half_size * 0.92F, radius);
     const float px_w = swiftui_pixel_width(position);
     const float glow = metal::exp(-metal::max(d, 0.0F) / metal::max(uniforms.params0.y, 4.0F)) * uniforms.params0.z;
     const float rim = sdf_aa_stroke(d, 1.25F, px_w);
-    const half4 tile = premultiply(half4(secondary), half(sdf_aa_fill(d, px_w)));
-    const half4 lit = screen_emission(tile, half3(primary.rgb) * half(primary.a * (glow + rim * 0.5F)));
+    const half4 tile = secondary * half(sdf_aa_fill(d, px_w));
+    const half4 lit = screen_emission(tile, primary.rgb * half(glow + rim * 0.5F));
     return blend_normal_premul(lit, current_color);
 }
 

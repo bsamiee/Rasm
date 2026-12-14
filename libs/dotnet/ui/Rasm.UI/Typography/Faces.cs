@@ -4,7 +4,6 @@ using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 using Topten.RichTextKit;
 
 namespace Rasm.UI.Typography;
@@ -21,11 +20,14 @@ public sealed record Span(string Text) {
 
     public static Span FromString(string text) => new(text);
 
-    public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets)
-        => runs.Zip(runs.Scan(0, static (start, run) => start + run.Text.Length)).Bind(held =>
-            toSeq(held.Second.Cons(toSeq(offsets.Filter(at => at > held.Second && at < held.Second + held.First.Text.Length).Distinct().Order())).Add(held.Second + held.First.Text.Length)
-                .AsIterable().Window(2, cut => held.First with { Text = held.First.Text[(cut[0] - held.Second)..(cut[1] - held.Second)] })))
-            .Filter(static piece => piece.Text.Length > 0);
+    public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets) {
+        Seq<int> cuts = toSeq(offsets.Distinct().Order()).Strict();
+        return (from held in runs.Zip(runs.Scan(0, static (start, run) => start + run.Text.Length))
+                let edges = held.Second.Cons(cuts.Filter(at => at > held.Second && at < held.Second + held.First.Text.Length)).Add(held.Second + held.First.Text.Length)
+                from cut in edges.Zip(edges.Tail)
+                where cut.First < cut.Second
+                select held.First with { Text = held.First.Text[(cut.First - held.Second)..(cut.Second - held.Second)] }).Strict();
+    }
 }
 
 public sealed record Halo(ColorValue Color, float Width, float Blur);

@@ -674,14 +674,18 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "8966cf7c1
 debug = "line-tables-only" # Dependency frames keep file and line without variable or type info
 
 [profile.release]
-codegen-units = 1
-lto           = "thin"
-debug         = "line-tables-only" # Backtraces name file and line, read on macOS from the build folder's objects
+debug = "line-tables-only" # Backtraces name file and line, read on macOS from the build folder's objects; skips LTO and serial CGUs so `cargo dylint` compiles lint libraries in parallel
 
 [profile.release.package.taraz]
 debug = "full" # Dylint loads lint libraries from their `release` build
 
+[profile.bench]
+codegen-units = 1
+lto           = "thin"
+
 [profile.dist]
 inherits        = "release" # Separate from `release`, which `cargo dylint` builds lint libraries under with unwinding
+codegen-units   = 1
+lto             = "thin"
 panic           = "abort"   # The service manager restarts the process in place of tokio catching each task panic
 overflow-checks = true      # Overflow panics as a defect in place of wrapping to a wrong value

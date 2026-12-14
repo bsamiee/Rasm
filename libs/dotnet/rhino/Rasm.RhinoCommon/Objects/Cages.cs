@@ -195,11 +195,11 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
         int rKnots = r.Order + r.PointCount - 2;
         int sKnots = s.Order + s.PointCount - 2;
         return new(
-            toSeq(((ReadOnlySpan<Point3d>)dimensions.box_corners).ToArray()),
-            r with { Knots = toSeq(knots.AsSpan(0, rKnots).ToArray()) },
-            s with { Knots = toSeq(knots.AsSpan(rKnots, sKnots).ToArray()) },
-            t with { Knots = toSeq(knots.AsSpan(rKnots + sKnots).ToArray()) }) {
-            Points = toSeq(MemoryMarshal.Cast<double, ControlPoint>(points).ToArray()),
+            LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)dimensions.box_corners),
+            r with { Knots = LanguageExt.Seq.createRange(knots.AsSpan(0, rKnots)) },
+            s with { Knots = LanguageExt.Seq.createRange(knots.AsSpan(rKnots, sKnots)) },
+            t with { Knots = LanguageExt.Seq.createRange(knots.AsSpan(rKnots + sKnots)) }) {
+            Points = LanguageExt.Seq.createRange(MemoryMarshal.Cast<double, ControlPoint>(points)),
             Rational = dimensions.rational,
         };
     }

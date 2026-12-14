@@ -44,6 +44,14 @@ struct Channel {
     bool post_processed_resolve{};
 };
 
+struct Attachments {
+    void* render_encoder;
+    MTLPixelFormat color;
+    MTLPixelFormat technical_color;
+    MTLPixelFormat depth_stencil;
+    NSUInteger samples;
+};
+
 // --- [TABLES] --------------------------------------------------------------------------
 
 constexpr auto channels = std::to_array<Channel>({
@@ -61,56 +69,64 @@ constexpr Correspondence color_formats{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_frame {
-    using magic_enum::bitwise_operators::operator|;
-    double thickness = 0.0;
-    const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-    const bool thick = viewport != nullptr && viewport->IsThickDisplayActive(&thickness);
+auto attachments_of(CRhinoDisplayPipeline& pipeline) -> std::optional<Attachments> {
     void* const encoder = (__bridge void*)pipeline.GetMetalRenderCommandEncoder();
     const id<MTLDevice> device = pipeline.GetMetalDevice();
     const CRhinoDisplayEngine* const engine = pipeline.Engine();
     const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
     const CChannelAttributes* const active = pipeline.ChannelAttrs();
     const auto channel = active == nullptr ? channels.end() : std::ranges::find(channels, active->m_nActiveChannel, &Channel::channel);
-    const rasm_rhino_frame frame{
-        .thickness_scale = thick ? thickness : 0.0,
-        .print_info = CRhinoPrintInfo::GetActiveDrawPrintInfo(),
-        .command_queue = (__bridge void*)pipeline.GetMetalCommandQueue(),
-        .render_encoder = nullptr,
-        .color_pixel_formats = {},
-        .depth_stencil_pixel_format = 0U,
-        .raster_sample_count = 0U,
-        .flags = (thick ? rasm_rhino_frame_flags_thick_display_active : rasm_rhino_frame_flags_none)
-                 | (pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance) ? rasm_rhino_frame_flags_display_precision_error_greater : rasm_rhino_frame_flags_none)
-                 | (pipeline.RequiresCompleteDraw() ? rasm_rhino_frame_flags_requires_complete_draw : rasm_rhino_frame_flags_none),
-        .reserved = 0U,
-    };
     return encoder == nullptr || device == nil || engine == nullptr || attributes == nullptr || channel == channels.end()
-               ? frame
+               ? std::nullopt
                : color_formats.decode(engine->DynamicRangeQuality())
                      .transform([&](MTLPixelFormat color) {
                          const bool resolved = channel->post_processed_resolve && engine->LinearWorkflow().PostProcessFrameBufferOn();
                          const std::array<NSUInteger, 3> counts{static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount), 4U, 2U};
                          const auto supported =
                              resolved ? counts.end() : std::ranges::find_if(counts, [device](NSUInteger count) { return static_cast<bool>([device supportsTextureSampleCount:count]); });
-                         rasm_rhino_frame encoded = frame;
-                         encoded.render_encoder = encoder;
-                         encoded.color_pixel_formats[0] = static_cast<std::uint32_t>(color);
-                         encoded.color_pixel_formats[1] = static_cast<std::uint32_t>(channel->technical_color && attributes->m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid);
-                         encoded.depth_stencil_pixel_format = static_cast<std::uint32_t>(MTLPixelFormatDepth32Float_Stencil8);
-                         encoded.raster_sample_count = static_cast<std::uint32_t>(supported == counts.end() ? NSUInteger{1} : *supported);
-                         return encoded;
+                         return std::optional{Attachments{
+                             .render_encoder = encoder,
+                             .color = color,
+                             .technical_color = channel->technical_color && attributes->m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
+                             .depth_stencil = MTLPixelFormatDepth32Float_Stencil8,
+                             .samples = supported == counts.end() ? NSUInteger{1} : *supported,
+                         }};
                      })
-                     .value_or(frame);
+                     .value_or(std::nullopt);
+}
+
+auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_frame {
+    using magic_enum::bitwise_operators::operator|;
+    double thickness = 0.0;
+    const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+    const bool thick = viewport != nullptr && viewport->IsThickDisplayActive(&thickness);
+    const auto attachments = attachments_of(pipeline).value_or(Attachments{});
+    return {
+        .thickness_scale = thick ? thickness : 0.0,
+        .print_info = CRhinoPrintInfo::GetActiveDrawPrintInfo(),
+        .command_queue = (__bridge void*)pipeline.GetMetalCommandQueue(),
+        .render_encoder = attachments.render_encoder,
+        .color_pixel_formats = {static_cast<std::uint32_t>(attachments.color), static_cast<std::uint32_t>(attachments.technical_color)},
+        .depth_stencil_pixel_format = static_cast<std::uint32_t>(attachments.depth_stencil),
+        .raster_sample_count = static_cast<std::uint32_t>(attachments.samples),
+        .flags = (thick ? rasm_rhino_frame_flags_thick_display_active : rasm_rhino_frame_flags_none)
+                 | (pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance) ? rasm_rhino_frame_flags_display_precision_error_greater : rasm_rhino_frame_flags_none)
+                 | (pipeline.RequiresCompleteDraw() ? rasm_rhino_frame_flags_requires_complete_draw : rasm_rhino_frame_flags_none),
+        .reserved = 0U,
+    };
 }
 
 auto lights_of(const CRhinoDisplayEngine& engine) -> std::vector<ON_Light> {
-    return std::views::indices(engine.LightCount()) | std::views::transform([&engine](int index) { return borrowed(engine.GetLight(index)); }) | std::views::join | std::ranges::to<std::vector>();
+    const int count = engine.LightCount();
+    std::vector<ON_Light> lights;
+    lights.reserve(static_cast<std::size_t>(count));
+    lights.append_range(std::views::indices(count) | std::views::transform([&engine](int index) { return borrowed(engine.GetLight(index)); }) | std::views::join);
+    return lights;
 }
 
-auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> lights) -> void {
+auto replace_lights(CRhinoDisplayEngine& engine, const std::ranges::input_range auto& lights) -> void {
     engine.ClearLights();
-    std::ranges::for_each(lights, std::bind_front(&CRhinoDisplayEngine::AddLight, &engine));
+    std::ranges::for_each(lights, [&engine](const ON_Light& light) { engine.AddLight(light); });
 }
 
 auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_viewport_rectangle region, std::span<float> pixels, std::optional<float&> min_depth, std::optional<float&> max_depth)
@@ -138,49 +154,44 @@ auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_vi
 
 template <std::invocable Restore>
 auto restore_when(bool active, Restore restore_state) noexcept -> std::expected<void, Refusal> {
-    return active ? outcome_of(boundary(std::move(restore_state))) : std::expected<void, Refusal>{};
+    return active ? unpooled_catch(outcome_of, std::move(restore_state)) : std::expected<void, Refusal>{};
 }
 
 }
 
-auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
-    return decode_each(geometry, [](const ON_Geometry* element) {
-        return present(element, Refusal::invalid).and_then([](const ON_Geometry& held) { return cast<ON_Light>(held); }).transform([](const ON_Light& light) { return light; });
-    });
+auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Refusal> {
+    return decode_each(geometry, [](const ON_Geometry* element) static { return geometry_of<ON_Light>(element); });
 }
 
-auto push(CRhinoDisplayPipeline& pipeline,
-    std::optional<const ON_Viewport&> projection,
-    std::optional<std::span<const ON_Light>> lights,
-    Depth_buffer depth,
-    bool saves_back_buffer,
-    std::optional<bool> color_writing) -> std::expected<Pushed, Refusal> {
-    const bool saves_depth = depth == Depth_buffer::clear_and_restore;
-    const auto engine = present(pipeline.Engine(), Refusal::declined).and_then([&](std::reference_wrapper<CRhinoDisplayEngine> held) {
-        return require(!saves_depth || pipeline.CanSaveDepthBuffer(), Refusal::unsupported).transform([held] { return held; });
-    });
-    return engine.and_then([&](CRhinoDisplayEngine& target) -> std::expected<Pushed, Refusal> {
-        auto previous_lights = lights.transform([&](auto) { return lights_of(target); });
+auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::expected<Pushed, Refusal> {
+    const bool saves_depth = change.depth == Depth_buffer::clear_and_restore;
+    const bool saves_back_buffer = change.back_buffer == Back_buffer::save_and_restore;
+    return present(pipeline.Engine(), Refusal::declined).and_then([&](CRhinoDisplayEngine& engine) {
         Pushed pushed{};
         auto rollback = boost::scope::make_scope_exit([&pipeline, &pushed] noexcept { const auto _ = restore(pipeline, pushed); });
-        pushed.back_buffer = saves_back_buffer && pipeline.SaveBackBuffer();
-        return require(!saves_back_buffer || pushed.back_buffer, Refusal::unsupported)
+        return require(!saves_depth || pipeline.CanSaveDepthBuffer(), Refusal::unsupported)
+            .and_then([&] {
+                pushed.back_buffer = saves_back_buffer && pipeline.SaveBackBuffer();
+                return require(pushed.back_buffer == saves_back_buffer, Refusal::unsupported);
+            })
             .and_then([&] {
                 pushed.depth = saves_depth && pipeline.SaveDepthBuffer();
-                return require(!saves_depth || pushed.depth, Refusal::unsupported);
+                return require(pushed.depth == saves_depth, Refusal::unsupported);
             })
             .transform([&] {
-                std::ranges::for_each(projection, [&](const ON_Viewport& viewport) {
+                std::ranges::for_each(change.projection, [&](const ON_Viewport& viewport) {
                     pipeline.PushProjection(viewport);
                     pushed.projection = true;
                 });
-                pushed.lights = std::move(previous_lights);
-                std::ranges::for_each(lights, [&](std::span<const ON_Light> list) { replace_lights(target, list); });
-                std::ranges::for_each(color_writing, [&](bool enabled) {
-                    target.PushColorWriting(enabled);
+                std::ranges::for_each(change.lights, [&](auto lights) {
+                    pushed.lights = lights_of(engine);
+                    replace_lights(engine, lights);
+                });
+                std::ranges::for_each(change.color_writing == Color_writing::unchanged ? std::nullopt : borrowed(&engine), [&](CRhinoDisplayEngine& target) {
+                    target.PushColorWriting(change.color_writing == Color_writing::enabled);
                     pushed.color_write = true;
                 });
-                std::ranges::for_each(depth == Depth_buffer::unchanged ? std::nullopt : borrowed(&target), [](CRhinoDisplayEngine& held) static { held.ClearDepthBuffer(); });
+                std::ranges::for_each(change.depth == Depth_buffer::unchanged ? std::nullopt : borrowed(&engine), &CRhinoDisplayEngine::ClearDepthBuffer);
                 rollback.set_active(false);
                 return std::move(pushed);
             });
@@ -207,22 +218,26 @@ namespace {
 
 auto push_frame(CRhinoDisplayPipeline& target, std::optional<const ON_Viewport&> projection, std::optional<const ON_SimpleArray<ON_Geometry*>&> lights, rasm_rhino_frame_push_flags flags)
     -> std::expected<std::unique_ptr<rasm_rhino_prior_frame>, Refusal> {
-    const CDisplayPipelineAttributes* const attributes = target.m_pDisplayAttrs;
+    const auto attributes = borrowed(std::as_const(target.m_pDisplayAttrs));
     return build_from(
-        [&target, projection, attributes](rasm_rhino_frame_push_flags held, const std::optional<std::vector<ON_Light>>& listed) -> std::expected<std::unique_ptr<rasm_rhino_prior_frame>, Refusal> {
-            const bool saves = magic_enum::enum_flags_test(held, rasm_rhino_frame_push_flags_saves_attributes);
-            const bool clears = magic_enum::enum_flags_test(held, rasm_rhino_frame_push_flags_clears_depth);
-            const bool discards = magic_enum::enum_flags_test(held, rasm_rhino_frame_push_flags_clears_depth_in_place);
-            return require(!clears || !discards, Refusal::invalid).and_then([&] { return require(!saves || attributes != nullptr, Refusal::declined); }).and_then([&] {
+        [&target, projection, attributes](
+            rasm_rhino_frame_push_flags held, const std::optional<std::vector<std::reference_wrapper<const ON_Light>>>& listed) -> std::expected<std::unique_ptr<rasm_rhino_prior_frame>, Refusal> {
+            const auto set = [held](rasm_rhino_frame_push_flags flag) { return magic_enum::enum_flags_test(held, flag); };
+            const bool saves = set(rasm_rhino_frame_push_flags_saves_attributes);
+            const bool clears = set(rasm_rhino_frame_push_flags_clears_depth);
+            const bool discards = set(rasm_rhino_frame_push_flags_clears_depth_in_place);
+            return require(!clears || !discards, Refusal::invalid).and_then([&] { return require(!saves || attributes, Refusal::declined); }).and_then([&] {
                 auto owned = std::make_unique<rasm_rhino_prior_frame>(target, saves ? std::optional{*attributes} : std::nullopt, Pushed{});
                 return push(target,
-                    projection,
-                    listed.transform([](const std::vector<ON_Light>& list) { return std::span<const ON_Light>{list}; }),
-                    clears     ? Depth_buffer::clear_and_restore
-                    : discards ? Depth_buffer::clear_in_place
-                               : Depth_buffer::unchanged,
-                    magic_enum::enum_flags_test(held, rasm_rhino_frame_push_flags_saves_back_buffer),
-                    magic_enum::enum_flags_test(held, rasm_rhino_frame_push_flags_disables_color_write) ? std::optional{false} : std::nullopt)
+                    {
+                        .projection = projection,
+                        .lights = listed.transform([](const auto& list) static { return std::span{list}; }),
+                        .depth = clears     ? Depth_buffer::clear_and_restore
+                                 : discards ? Depth_buffer::clear_in_place
+                                            : Depth_buffer::unchanged,
+                        .back_buffer = set(rasm_rhino_frame_push_flags_saves_back_buffer) ? Back_buffer::save_and_restore : Back_buffer::unchanged,
+                        .color_writing = set(rasm_rhino_frame_push_flags_disables_color_write) ? Color_writing::disabled : Color_writing::unchanged,
+                    })
                     .transform([&owned](Pushed pushed) noexcept {
                         owned->pushed = std::move(pushed);
                         return std::move(owned);

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllAnalyzer> {
+public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllRule> {
     [Fact]
     public Task ReportsCatchAllWhenGeneratedSwitchCoversTheCases() => VerifyThinktectureAnalyzerAsync(
         """

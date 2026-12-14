@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class InlinedMemberTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, SingleReaderCodeFix> {
+public sealed class InlinedMemberTests : CSharpCodeFixVerifier<SingleReaderRule, SingleReaderCodeFix> {
     [Fact]
     public Task PreservesCallerInformationOverflowContextAndValueCopies() => VerifyAnalyzerAsync(
         """

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Rasm.UI.Automation;
 using Rasm.UI.Input;
@@ -69,15 +70,15 @@ public abstract record Part {
 
         public Choice(Seq<Key> items, Option<Key> value, Func<Edit<Key>, IO<Unit>> edited) : this(items, new Selection.One(value), edit => edited(edit.Choose(static held => held.Lead))) { }
 
-        private readonly HashSet<Key> _members = toHashSet(Items);
+        private readonly Membership _members = new(Items);
 
-        public Seq<Key> Items { get; init { field = value; _members = toHashSet(value); } } = Items;
+        public Seq<Key> Items { get; init { field = value; _members = new(value); } } = Items;
 
         public Option<Func<Edit<Seq<Key>>, IO<Unit>>> Reorder { get; init; }
         public Option<Func<Seq<Key>, IO<Unit>>> Removed { get; init; }
         public Func<Seq<Key>, SKRect, Option<IO<Unit>>> Menu { get; init; } = static (_, _) => None;
-        public Func<Option<Key>, Option<IO<Unit>>> Hover { get; init; } = static _ => None;
-        public Func<HashSet<Key>, Option<IO<Unit>>> Viewed { get; init; } = static _ => None;
+        public Option<Func<Option<Key>, IO<Unit>>> Hover { get; init; }
+        public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
         public Option<Selection> Rest { get; init; }
         public HashSet<Key> Highlighted { get; init; }
         public Marquee Marquee { get; init; } = Marquee.Box;
@@ -86,102 +87,113 @@ public abstract record Part {
 
         // --- [DRAWING]
 
-        public View Drawn(Func<Func<View, Key, View>, View> content)
-            => content((node, key) => Member(node, key, Some(StyleRole.ListRow))) switch {
-                var held => held with { Part = this, Accessible = held.Accessible.Combine(new Accessible { Role = Composite }) },
-            };
+        public View Drawn(Func<Func<View, Key, View>, View> content) {
+            View held = content((node, key) => Member(node, key, Some(StyleRole.ListRow)));
+            return held with { Part = this, Accessible = held.Accessible.Combine(new Accessible { Role = Composite }) };
+        }
 
         public View Drawn(Seq<View> faces, Func<Seq<View>, View> container)
             => Drawn(member => container(toSeq(Items.Zip(faces, (key, face) => member(face, key)))));
 
-        public View Drawn(Func<Key, View> item, Func<Seq<View>, View> container) => Drawn(member => container(Items.Map(key => member(item(key), key))));
+        public View Drawn(Func<Key, View> item, Func<Seq<View>, View> container) => Drawn(Items, item, container);
 
         public View Drawn(Seq<Key> shown, Func<Key, View> item, Func<Seq<View>, View> container)
-            => Drawn(member => container(shown.Map(key => member(item(key), key) switch {
-                var node => _members.Contains(key) ? node : node.WithState(StyleState.Disabled),
-            })));
+            => Drawn(member => container(shown.Map(key => member(_members.Value.Contains(key) ? item(key) : item(key).WithState(StyleState.Disabled), key))));
 
-        public View.Lazy Drawn<T>(HashMap<Key, T> items, Func<T, View> face, PhysicalAxis axis, Tracks across, HashSet<Key> realized) where T : notnull {
-            Seq<Key> shown = Items.Filter(items.ContainsKey).Strict();
-            return new(axis, across, shown) {
-                Realized = toHashMap(shown.Filter(realized.Contains).Choose(key => items.Find(key).Map(item => (key, Member(face(item), key, None))))),
-                Part = shown.Count == Items.Count ? this : this with { Items = shown },
+        public View.Lazy Drawn<T>(Seq<(Key Key, T Item)> items, Func<T, View> face, PhysicalAxis axis, Tracks across, HashSet<Key> realized) where T : notnull {
+            Seq<Key> keys = items.Map(static held => held.Key).Strict();
+            Part.Choice listed = Items == keys ? this : this with { Items = Items.Filter(new Membership(keys).Value.Contains).Strict() };
+            return new(axis, across, listed.Items) {
+                Realized = toHashMap(items.Filter(held => realized.Contains(held.Key) && (ReferenceEquals(listed, this) || _members.Value.Contains(held.Key))).Map(held => (held.Key, Member(face(held.Item), held.Key, None)))),
+                Part = listed,
                 Accessible = new Accessible { Role = Composite },
             };
         }
 
-        private View Member(View node, Key key, Option<StyleRole> row)
-            => node with {
+        private View Member(View node, Key key, Option<StyleRole> row) {
+            HashSet<StyleState> states = Value.Holds(key) ? node.States.TryAdd(StyleState.Selected) : node.States;
+            return node with {
                 Key = key,
                 Role = node.Role | row,
-                States = node.States.Union((Value.Holds(key) ? Seq(StyleState.Selected) : []) + (Highlighted.Contains(key) ? Seq(StyleState.Highlighted) : [])),
+                States = Highlighted.Contains(key) ? states.TryAdd(StyleState.Highlighted) : states,
                 Accessible = node.Accessible.Combine(new Accessible { Role = Composite.Owns.IfNone(AccessRole.Radio) }),
             };
+        }
 
         // --- [REMOVAL]
 
         public static Func<Seq<Key>, IO<Unit>> Without(Seq<Key> items, Func<Edit<Seq<Key>>, IO<Unit>> edited)
-            => removed => toHashSet(removed) switch { var gone => edited(Edit.Of(EditPhase.Commit, items.Filter(item => !gone.Contains(item)))) };
+            => removed => edited(Edit.Of(EditPhase.Commit, toSeq(items.Except(removed))));
 
         internal Option<View> Dismiss(Key key) => Removed.Map(removed => Press.Dismiss(removed([key])));
 
         // --- [GESTURES]
 
-        internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || Tiles(owner).Exists(tile => tile.Layout.Path == path);
+        internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || Under(owner, path).Exists(tile => tile.Layout.Path == path);
 
-        internal override Option<Seq<Key>> Revealed(LayoutNode layout) => Value.Lead.Bind(lead => Paths(layout, [lead]).Head);
+        internal override Option<Seq<Key>> Revealed(LayoutNode layout)
+            => layout.View is View.Lazy
+                ? Value.Lead.Filter(_members.Value.Contains).Map(layout.Path.Add)
+                : Value.Lead.Bind(lead => Tiles(layout).Find(tile => tile.Key == lead)).Map(static tile => tile.Layout.Path);
 
-        internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
-            => from press in Optional(gesture as Gesture.Press)
-               from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
-                   Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
-                       var selection => start with {
-                           Value = selection,
-                           Order = Reorder.IsSome && press.Dragged.IsSome && (aim.Owner.Layout.View.Lift.IsNone || aim.Scene.Covers(press.At))
-                               ? Ordered(Moving(selection, key), Framed(aim).Find(tile => tile.Frame.Contains(press.At)).Map(static tile => tile.Item))
-                               : Items,
-                       },
-                   }),
-                   Lifted = state => aim.Owner.Layout.View.Lift.Map(lift => Moving(state.Value, key) switch {
-                       var moving => (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
-                   }),
-               }) || (Value is Selection.Many ? Some(Enclosing(aim)) : None)
-               from reply in session.Began(press)
-               select reply;
+        internal override Option<Reply> Began(Gesture gesture, HitTarget aim) {
+            Seq<(Key Item, SKRect Frame)> tiles = Framed(aim);
+            return from press in Optional(gesture as Gesture.Press)
+                   from session in Under(aim.Owner.Layout, aim.Hit).Map(hit => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
+                       Step = (start, next) =>
+                           from moved in Optional(next as Gesture.Press)
+                           let selection = start.Value.Pressed(Items, hit.Key, moved.Modifiers, moved.Clicked)
+                           select start with {
+                               Value = selection,
+                               Order = Reorder.IsSome && moved.Dragged.IsSome && (aim.Owner.Layout.View.Lift.IsNone || aim.Scene.Covers(moved.At))
+                                   ? tiles.Find(tile => tile.Frame.Contains(moved.At)).Bind(tile => Ordered(Moving(selection, hit.Key), tile.Item)).IfNone(Items)
+                                   : Items,
+                           },
+                       Lifted = state =>
+                           from lift in aim.Owner.Layout.View.Lift
+                           let moving = Moving(state.Value, hit.Key)
+                           select (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
+                   }) || (Value is Selection.Many ? Some(Enclosing(aim, tiles)) : None)
+                   from reply in session.Began(press)
+                   select reply;
+        }
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
             => gesture is Gesture.Perform perform
                 ? perform.Act.SwitchPartially(
                     (Choice: this, Aim: aim, perform.Modifiers),
                     @default: static (held, act) => act.Toward.Bind(toward => toward.Granularity.Switch(
-                        (held.Choice, held.Aim, Toward: toward),
+                        (held.Choice, Tiles: held.Choice.Framed(held.Aim), Toward: toward),
                         step: static held => held.Choice.Value.Lead.Match(
-                            Some: lead => held.Choice.Framed(held.Aim) switch {
-                                var tiles => tiles.Find(tile => tile.Item == lead).Bind(origin => Routing.Toward(origin.Frame, tiles.Filter(tile => tile.Item != lead), held.Toward)),
-                            },
+                            Some: lead => held.Tiles.Find(tile => tile.Item == lead).Bind(origin => Routing.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Item != lead), held.Toward)),
                             None: () => held.Choice.Items.Head),
                         page: static _ => Option<Key>.None,
                         end: static held => held.Toward.Sign < 0 ? held.Choice.Items.Head : held.Choice.Items.Last)).Bind(key => held.Choice.Stepping(start => start.Navigated(held.Choice.Items, key, held.Modifiers.Shift))),
                     press: Activated,
                     confirm: Activated,
                     showMenu: static held =>
-                        from key in held.Choice.Item(held.Aim.Hit, held.Aim.Owner.Layout)
-                        from tile in held.Choice.Framed(held.Aim).Find(tile => tile.Item == key)
-                        from effect in held.Choice.Menu(held.Choice.Moving(held.Choice.Value, key), tile.Frame)
+                        from hit in held.Choice.Under(held.Aim.Owner.Layout, held.Aim.Hit)
+                        from frame in held.Aim.Scene.Frame(hit.Layout.Path)
+                        from effect in held.Choice.Menu(held.Choice.Moving(held.Choice.Value, hit.Key), frame)
                         select new Reply([effect], None),
                     reset: static held => Edit.Restoring(held.Choice.Rest, Some(held.Choice.Value)).Bind(rest => held.Choice.Stepping(_ => rest)),
                     delete: static held =>
                         from removed in held.Choice.Removed
-                        from key in held.Choice.Item(held.Aim.Hit, held.Aim.Owner.Layout) | held.Choice.Value.Lead
+                        from key in held.Choice.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static hit => hit.Key) || held.Choice.Value.Lead
                         select new Reply([removed(held.Choice.Moving(held.Choice.Value, key))], None),
                     selectAll: static held => held.Choice.Stepping(start => start.All(held.Choice.Items)))
                 : None;
 
-        internal override Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after) {
-            Option<Key> hovered = Hovered(after);
-            HashSet<Key> seen = Seen(after);
-            return (before.Bind(Hovered) == hovered ? [] : Hover(hovered).ToSeq()) + (before.Map(Seen) == Some(seen) ? [] : Viewed(seen).ToSeq());
-        }
+        internal override Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
+            => (from report in Hover
+                let hovered = Hovered(after)
+                where before.Bind(Hovered) != hovered
+                select report(hovered)).ToSeq()
+            + (from report in Viewed
+               where !before.Exists(held => ReferenceEquals(held.Scene, after.Scene))
+               let seen = Seen(after)
+               where before.Map(Seen) != Some(seen)
+               select report(seen)).ToSeq();
 
         private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Session(CursorShape cursor)
             => new((Value, Items, None),
@@ -191,68 +203,69 @@ public abstract record Part {
                 Preview = static held => held.Outline,
             };
 
-        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Enclosing(HitTarget aim)
-            => Session(CursorShape.Default) with {
-                Step = (start, gesture) => gesture is Gesture.Press press
-                    ? Some(start with {
-                        Value = start.Value.Enclosed(Items, toHashSet(Marquee.Covered(press, Framed(aim), static tile => tile.Frame).Map(static tile => tile.Item)), press.Modifiers),
-                        Outline = Marquee.Outlined(aim.Frame.IfNone(() => PlotPlane.Cartesian.Unit.In(aim.Owner.Bounds)), press),
-                    })
-                    : None,
+        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Enclosing(HitTarget aim, Seq<(Key Item, SKRect Frame)> tiles) {
+            PlotFrame frame = aim.Frame.IfNone(() => PlotPlane.Cartesian.Unit.In(aim.Owner.Bounds));
+            return Session(CursorShape.Default) with {
+                Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start with {
+                    Value = start.Value.Enclosed(Items, toHashSet(Marquee.Covered(press, tiles, static tile => tile.Frame).Map(static tile => tile.Item)), press.Modifiers),
+                    Outline = Marquee.Outlined(frame, press),
+                }),
             };
+        }
 
         private Option<Reply> Stepping(Func<Selection, Selection> next)
             => Session(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) }));
 
         private static Option<Reply> Activated((Choice Choice, HitTarget Aim, KeyModifiers Modifiers) held)
-            => held.Choice.Item(held.Aim.Hit, held.Aim.Owner.Layout).Bind(key => held.Choice.Stepping(start => start.Pressed(held.Choice.Items, key, held.Modifiers, clicked: true)));
+            => held.Choice.Under(held.Aim.Owner.Layout, held.Aim.Hit).Bind(hit => held.Choice.Stepping(start => start.Pressed(held.Choice.Items, hit.Key, held.Modifiers, clicked: true)));
 
         // --- [READS]
 
-        private Option<Key> Item(Seq<Key> over, LayoutNode layout)
-            => toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1).Choose(Tile).Head;
+        private Option<(Key Key, LayoutNode Layout)> Under(LayoutNode layout, Seq<Key> over)
+            => over.At(layout.Path.Count).Bind(segment => layout.Children.Find(held => held.Path.Last == Some(segment))).Bind(child => Tile(child) || Under(child, over));
 
-        private Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout)
-            => layout.Children.Bind(child => toSeq(SuperEnumerable.TraverseDepthFirst((Layout: child, Key: Tile(child)), held => held.Key.IsSome
-                    ? []
-                    : held.Layout.Children.Map(node => (Layout: node, Key: Tile(node))))))
-                .Choose(static held => held.Key.Map(key => (Key: key, held.Layout)));
+        private Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) => layout.Children.Bind(child => Tile(child).Map(static tile => Seq(tile)).IfNone(() => Tiles(child)));
 
-        private Seq<Seq<Key>> Paths(LayoutNode layout, Seq<Key> keys) {
-            HashMap<Key, Seq<Key>> tiles = toHashMap(Tiles(layout).Map(static tile => (tile.Key, tile.Layout.Path)));
-            return keys.Choose(key => tiles.Find(key) || Optional(layout.View as View.Lazy).Filter(lazy => lazy.Items.Exists(item => item == key)).Map(_ => layout.Path.Add(key)));
-        }
+        private Option<(Key Key, LayoutNode Layout)> Tile(LayoutNode layout) => layout.View.Key.Filter(_members.Value.Contains).Map(key => (Key: key, Layout: layout));
 
-        private Seq<(Key Item, SKRect Frame)> Framed(HitTarget aim) => Tiles(aim.Owner.Layout).Choose(tile => aim.Scene.Frame(tile.Layout.Path).Map(frame => (Item: tile.Key, Frame: frame))).Strict();
+        private Seq<Seq<Key>> Paths(LayoutNode layout, Seq<Key> keys)
+            => layout.View is View.Lazy ? keys.Map(layout.Path.Add) : keys.Choose(toHashMap(Tiles(layout).Map(static tile => (tile.Key, tile.Layout.Path))).Find);
+
+        private Seq<(Key Item, SKRect Frame)> Framed(HitTarget aim) => Tiles(aim.Owner.Layout).Choose(tile => aim.Scene.Frame(tile.Layout.Path).Map(frame => (Item: tile.Key, Frame: frame)));
 
         private Seq<Key> Moving(Selection selection, Key key) => selection.Holds(key) ? Items.Filter(selection.Holds) : [key];
 
-        private Seq<Key> Ordered(Seq<Key> moving, Option<Key> under) {
+        private Option<Seq<Key>> Ordered(Seq<Key> moving, Key target) {
             HashSet<Key> moved = toHashSet(moving);
-            return (from target in under.Filter(key => !moved.Contains(key))
-                    from place in Items.Position(target)
-                    from first in moving.Head.Bind(key => Items.Position(key))
-                    let rest = Items.Filter(key => !moved.Contains(key))
-                    from slot in rest.Position(target)
-                    let index = place > first ? slot + 1 : slot
-                    select rest.Take(index) + moving + rest.Skip(index)).IfNone(Items);
+            return from place in Items.Position(target)
+                   from first in moving.Head.Bind(key => Items.Position(key))
+                   let rest = Items.Filter(key => !moved.Contains(key)).Strict()
+                   from slot in rest.Position(target)
+                   let index = place > first ? slot + 1 : slot
+                   select rest.Take(index) + moving + rest.Skip(index);
         }
 
-        private Option<Key> Hovered(HoverState sight) => sight.Hover.Choose(path => Item(path, sight.Layout)).Head;
+        private Option<Key> Hovered(HoverState sight) => sight.Hover.Filter(path => path.StartsWith(sight.Layout.Path)).Choose(path => Under(sight.Layout, path)).Head.Map(static tile => tile.Key);
 
         private HashSet<Key> Seen(HoverState sight)
             => toHashSet(Optional(sight.Layout.View as View.Lazy).Match(
-                Some: lazy => Layouts.Visible(sight.Scene, sight.Layout, lazy),
+                Some: lazy => Lattice.Visible(sight.Scene, sight.Layout, lazy),
                 None: () => Tiles(sight.Layout).Filter(tile => sight.Scene.Bounds(tile.Layout.Path).Exists(static bounds => !bounds.IsEmpty)).Map(static tile => tile.Key)));
 
-        private Option<Key> Tile(LayoutNode layout) => layout.View.Key.Filter(_members.Contains);
+        private sealed class Membership(Seq<Key> items) : Lazy<System.Collections.Generic.IReadOnlySet<Key>>(() => new System.Collections.Generic.HashSet<Key>(items)) {
+            public override bool Equals([NotNullWhen(true)] object? obj) => obj is Membership;
+
+            public override int GetHashCode() => 0;
+        }
     }
 
     public sealed record Viewport(PlotPlane Rest, Func<Edit<PlotPlane>, IO<Unit>> Edited) : Part {
 
         // --- [STATE]
 
-        public HashSet<PhysicalAxis> Free { get; init; } = toHashSet(PhysicalAxis.Items);
+        private static readonly HashSet<PhysicalAxis> s_axes = toHashSet(PhysicalAxis.Items);
+
+        public HashSet<PhysicalAxis> Free { get; init; } = s_axes;
         public Option<PlotPlane> Bounds { get; init; }
         public bool Boxed { get; init; }
         public Limits Magnification { get; init; } = Limits.Open;
@@ -265,10 +278,7 @@ public abstract record Part {
                 (Viewport: this, Frame: frame, Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
                 @default: static (held, _) => held.Viewport.Panning(held.Frame, held.Style),
                 press: static (held, press) =>
-                    press.Clicks >= 2 ? held.Viewport.Tracking(held.Frame, (start, next) => next.SwitchPartially(
-                        (held.Viewport, held.Frame, Start: start),
-                        @default: static (_, _) => Option<PlotPlane>.None,
-                        press: static (state, _) => state.Viewport.Cycled(state.Frame, state.Start)))
+                    press.Clicks >= 2 ? held.Viewport.Cycling(held.Frame)
                     : held.Viewport.Boxed ? held.Viewport.Boxing(held.Frame)
                     : held.Viewport.Panning(held.Frame, held.Style)).Began(gesture));
 
@@ -300,10 +310,14 @@ public abstract record Part {
                 Step = (start, gesture) => step(start.Plane, gesture).Bind(plane => Bounded(frame, plane)).Map(static plane => (plane, Option<Figure.Region>.None)),
             };
 
+        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Cycling(PlotFrame frame) => Tracking(frame, (start, gesture) => gesture is Gesture.Press ? Cycled(frame, start) : None);
+
         private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Boxing(PlotFrame frame)
             => Tracking(frame, static (_, _) => None) with {
                 Cursor = CursorShape.Crosshair,
-                Step = (start, gesture) => gesture is Gesture.Press press ? Some(start with { Box = press.Enclosed(frame).Map(box => box with { First = box.First.Filter(_ => Free.Contains(PhysicalAxis.Horizontal)), Second = box.Second.Filter(_ => Free.Contains(PhysicalAxis.Vertical)) }) }) : None,
+                Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start with {
+                    Box = press.Enclosed(frame).Map(box => box with { First = box.First.Filter(_ => Free.Contains(PhysicalAxis.Horizontal)), Second = box.Second.Filter(_ => Free.Contains(PhysicalAxis.Vertical)) }),
+                }),
                 Released = view => view.Box.Bind(box => Fitted(frame, view.Plane, box)).Map(static plane => (plane, Option<Figure.Region>.None)).IfNone(view),
                 Preview = static view => view.Box.Map(static box => (Figure)box),
             };
@@ -319,11 +333,12 @@ public abstract record Part {
         // --- [MOVES]
 
         private Option<Func<PlotPlane, Option<PlotPlane>>> Wheeled(PlotFrame frame, Gesture.Scroll scroll, RoleStyle style, bool notch)
-            => (MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical) switch {
-                var along => scroll.Modifiers.Primary || (notch && along.Map(horizontal: false, vertical: Free.Contains(along)))
-                    ? Some(Notched(frame, scroll.At, style.Metrics[Metric.Notch], -along.Of(scroll.Delta) / style.Metrics[Metric.Extent]))
-                    : Free.Contains(along) ? Some<Func<PlotPlane, Option<PlotPlane>>>(start => Panned(frame, start, scroll.At, scroll.At + (SKPoint)scroll.Delta)) : None,
-            };
+            => from along in Some(MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical)
+               let zooms = scroll.Modifiers.Primary || (notch && along == PhysicalAxis.Vertical && Free.Contains(along))
+               where zooms || Free.Contains(along)
+               select zooms
+                   ? Notched(frame, scroll.At, style.Metrics[Metric.Notch], -along.Of(scroll.Delta) / style.Metrics[Metric.Extent])
+                   : start => Panned(frame, start, scroll.At, scroll.At + (SKPoint)scroll.Delta);
 
         private Option<PlotPlane> Panned(PlotFrame frame, PlotPlane start, SKPoint from, SKPoint to)
             => frame.Delta(from, to).Bind(travel => start.Shifted(-Free.Fold(Vector2.Zero, (held, along) => along.With(held, along.Of(travel)))));
@@ -356,9 +371,9 @@ public abstract record Part {
                   select plane;
 
         private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane)
-            => Bounds.Match(
-                    Some: bounds => plane.Shifted(plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound => held.Along.With(delta, float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta))),
-                    None: () => Some(plane))
+            => Bounds.Map(bounds => plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound => held.Along.With(delta, float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta)))
+                .Filter(static excess => excess != Vector2.Zero)
+                .Match(Some: plane.Shifted, None: () => Some(plane))
                 .Filter(held => (frame with { Plane = held }).Resolves);
 
         // --- [READS]
@@ -413,7 +428,7 @@ public abstract record Part {
             => from press in Optional(gesture as Gesture.Press)
                from frame in aim.Frame
                from reply in new Session<Seq<PointerSample>>([], [Receiver<Seq<PointerSample>>.Of(static points => points, edit => Some(Edited(edit)))], CursorShape.Crosshair) {
-                   Step = (_, gesture) => gesture is Gesture.Press press ? Some(press.Trail.Choose(sample => frame.At(sample.At).Map(at => sample with { At = at }))) : None,
+                   Step = (_, next) => Optional(next as Gesture.Press).Map(traced => traced.Trail.Choose(sample => frame.At(sample.At).Map(at => sample with { At = at }))),
                    Released = points => Closed && points is [var first, _, _, ..] ? points.Add(first) : points,
                }.Began(press)
                select reply;
@@ -423,14 +438,17 @@ public abstract record Part {
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
             => from press in Optional(gesture as Gesture.Press)
                from text in aim.Owner.Layout.TextNode
+               let anchor = Caret(text, aim.Owner.Bounds.Location, press.From)
+               let stops = press.Clicks is 2 ? toSeq(text.Typeset.Source.WordBoundaryIndicies) : []
                from reply in (Spanning(text) with {
-                   Step = (_, next) => Optional(next as Gesture.Press).Map(moved => (Caret(text, aim.Owner.Bounds.Location, moved.From), Caret(text, aim.Owner.Bounds.Location, moved.At), moved.Clicks) switch {
-                       (var start, var end, <= 1) => new TextRange(start, end),
-                       (var start, var end, 2) => (Low: int.Min(start, end), High: int.Max(start, end), Stops: toSeq(text.Typeset.Source.WordBoundaryIndicies)) switch {
-                           var word => new TextRange(word.Stops.Filter(stop => stop <= word.Low).Last.IfNone(0), word.Stops.Find(stop => stop > word.High).IfNone(text.Typeset.Source.Length)),
+                   Step = (_, next) =>
+                       from moved in Optional(next as Gesture.Press)
+                       let at = Caret(text, aim.Owner.Bounds.Location, moved.At)
+                       select press.Clicks switch {
+                           <= 1 => new TextRange(anchor, at),
+                           2 => new TextRange(stops.TakeWhile(stop => stop <= int.Min(anchor, at)).Last.IfNone(0), stops.Find(stop => stop > int.Max(anchor, at)).IfNone(text.Typeset.Source.Length)),
+                           _ => Whole(text),
                        },
-                       _ => Whole(text),
-                   }),
                }).Began(press)
                select reply;
 

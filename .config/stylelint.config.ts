@@ -1,14 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { dirname, join, matchesGlob } from 'node:path';
+import { dirname, isAbsolute, join, matchesGlob, relative } from 'node:path';
+import { cwd } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
-import { readJsonFile } from '@nx/devkit';
-import type { PackageJson } from '@nx/devkit/internal';
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Result } from 'effect';
+import { Array, Match, Option, Result, Schema, String } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import taraz from 'stylelint-taraz';
@@ -20,6 +19,19 @@ const VENDOR_PREFIX = /^-(?!-)/u;
 const TOP = dirname(import.meta.dirname);
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
 const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
+const SKIP_DIRS = new Set(['node_modules', '.git', '.artifacts', '.cache', '.build', '.nx', '.bdn', '.types', '.cloudflare', 'dist', 'assets', 'obj', 'bin', 'target', '__pycache__', '.venv', 'TestResults', 'sdks']);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Manifest = Schema.fromJsonString(
+    Schema.Struct({
+        name: Schema.optionalKey(Schema.String),
+        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+);
+const decodeManifest = Schema.decodeOption(Manifest);
 
 // --- [GRAMMAR] -------------------------------------------------------------------------
 
@@ -49,20 +61,47 @@ const colorFunctions = grammar('color-function')
 // --- [SHEETS] --------------------------------------------------------------------------
 
 const manifestOf = (file: string) => findPackageJSON(pathToFileURL(file)) ?? file;
-const uiPackage = readJsonFile<PackageJson>(manifestOf(DEFAULT_THEME_FILE)).name;
+const readManifest = (file: string) => Result.try(() => readFileSync(file, 'utf-8')).pipe(Result.getSuccess, Option.flatMap(decodeManifest));
+const uiPackage = readManifest(manifestOf(DEFAULT_THEME_FILE)).pipe(
+    Option.flatMap(({ name }) => Option.fromUndefinedOr(name)),
+    Option.getOrElse(() => ''),
+);
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
 const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
 
-const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' })
-    .split('\0')
-    .filter((file) => file.length > 0)
-    .map((file) => join(TOP, file))
-    .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob)) && existsSync(file));
+const discoverSheets = (dir: string): readonly string[] =>
+    readdirSync(dir, { withFileTypes: true })
+        .values()
+        .filter((entry) => !SKIP_DIRS.has(entry.name) && (entry.isDirectory() || (entry.isFile() && entry.name.endsWith('.css'))))
+        .map((entry) => ({ full: join(dir, entry.name), directory: entry.isDirectory() }))
+        .filter(({ full }) => !IGNORE_FILES.some((glob) => matchesGlob(full, glob)))
+        .flatMap(({ full, directory }) => (directory ? discoverSheets(full) : [full]))
+        .toArray();
+
+const currentDir = cwd();
+const currentRelative = relative(TOP, currentDir);
+const insideRepo = currentRelative !== '' && !currentRelative.startsWith('..') && !isAbsolute(currentRelative);
+const currentManifest = insideRepo ? findPackageJSON(pathToFileURL(join(currentDir, '_'))) : undefined;
+const currentPackage = currentManifest === undefined ? undefined : dirname(currentManifest);
+const searchRoot = currentPackage !== undefined && currentPackage !== TOP && !relative(TOP, currentPackage).startsWith('..') ? currentPackage : TOP;
+const sheets =
+    insideRepo || currentDir === TOP
+        ? Result.try(() => execFileSync('git', ['ls-files', '-z', '--', '*.css', '**/*.css'], { cwd: searchRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] })).pipe(
+              Result.getSuccess,
+              Option.map((stdout) =>
+                  stdout.split('\0').flatMap((file) => {
+                      const full = join(searchRoot, file);
+                      return String.isNonEmpty(file) && !IGNORE_FILES.some((glob) => matchesGlob(full, glob)) && existsSync(full) ? [full] : [];
+                  }),
+              ),
+              Option.getOrElse(() => discoverSheets(searchRoot)),
+          )
+        : discoverSheets(searchRoot);
 
 const overrides = [...Map.groupBy(sheets, manifestOf)].flatMap(([owner, files]) => {
     const config = join(dirname(owner), 'theme.config.ts');
-    const { name, dependencies, devDependencies, peerDependencies } = owner === files[0] ? {} : readJsonFile<Partial<PackageJson>>(owner);
-    const usesUi = name === uiPackage || [dependencies, devDependencies, peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, uiPackage));
+    const { name, dependencies, devDependencies, peerDependencies } = owner === files[0] ? {} : Option.getOrElse(readManifest(owner), () => ({}));
+    const usesUi = uiPackage !== '' && (name === uiPackage || [dependencies, devDependencies, peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, uiPackage)));
     const defaults = usesUi ? [defaultTheme] : [];
     const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : defaults;
     return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));

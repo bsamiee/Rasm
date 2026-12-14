@@ -17,7 +17,7 @@ use rustc_middle::ty::{self, AdtDef, Ty, TyCtxt};
 use rustc_span::{Span, Spanned, Symbol};
 
 use super::text_view;
-use crate::{Access, Place, access, associated_trait, constructed, emit, expanded_externally, exported, fn_item_value, impl_owner, in_test, is_text, literal_or_const, paths, place, resolve};
+use crate::{Access, Place, Shared, access, associated_trait, constructed, emit, expanded_externally, exported, fn_item_value, impl_owner, in_test, is_text, literal_or_const, paths, place, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             collections: [sym::HashMap, sym::BTreeMap, sym::HashSet, sym::BTreeSet]
                 .into_iter()

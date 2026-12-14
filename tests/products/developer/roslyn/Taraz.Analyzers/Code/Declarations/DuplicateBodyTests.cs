@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DuplicateBodyTests : CSharpAnalyzerVerifier<DuplicateBodyAnalyzer> {
+public sealed class DuplicateBodyTests : CSharpAnalyzerVerifier<DuplicateBodyRule> {
     [Fact]
     public Task MatchesRenamedBindingsAndResolvedCalls() => VerifyAnalyzerAsync(
         """
@@ -33,7 +33,7 @@ public sealed class DuplicateBodyTests : CSharpAnalyzerVerifier<DuplicateBodyAna
         Diagnostic("TRZ3037").WithLocation(1).WithLocation(0).WithArguments("Combined", "Sum"));
 
     [Fact]
-    public Task MatchesExpressionBodiesAndReturnsAcrossPartialFiles() => VerifyAsync(new CSharpAnalyzerTest<DuplicateBodyAnalyzer> {
+    public Task MatchesExpressionBodiesAndReturnsAcrossPartialFiles() => VerifyAsync(new CSharpAnalyzerTest<DuplicateBodyRule> {
         TestState = {
             Sources = {
                 ("Orders.cs", """

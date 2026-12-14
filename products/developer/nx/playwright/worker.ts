@@ -118,6 +118,11 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
                 Object.assign(process, { env: originalEnv });
             }),
     );
+    Record.keys<string, unknown>(require.cache)
+        .filter((key) => !key.split(/[/\\]/u).includes('node_modules'))
+        .forEach((key) => {
+            Reflect.deleteProperty(require.cache, key);
+        });
     const full = yield* Effect.tryPromise({
         try: () => configLoader.loadConfigFromFile(entry),
         catch: (cause) => new Cause.UnknownError(cause, 'could not be loaded as a Playwright config'),

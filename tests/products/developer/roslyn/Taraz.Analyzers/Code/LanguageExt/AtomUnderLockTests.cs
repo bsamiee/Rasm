@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockAnalyzer> {
+public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockRule> {
     [Fact]
     public Task ReportsOnlyLocksOnAnUnsharedGate() => VerifyAnalyzerAsync(
         """

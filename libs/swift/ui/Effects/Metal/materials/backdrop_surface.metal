@@ -7,7 +7,8 @@
     const Surface_words words{values};
     const float width = swiftui_pixel_width(position);
     const auto rendered = [&]() {
-        const float4 color = backdrop_color(backdrop_at(words, position - bounds.xy, bounds.zw, width));
+        const Backdrop backdrop = backdrop_at(words, position - bounds.xy, bounds.zw, width);
+        const float4 color = backdrop_color(backdrop.kind(), backdrop);
         return half4(premultiply(float4(display_encoded(color.rgb, swiftui_display_encoding(gray, red)), color.a * float(canvas.a))));
     };
     return count >= 28 ? rendered() : canvas;

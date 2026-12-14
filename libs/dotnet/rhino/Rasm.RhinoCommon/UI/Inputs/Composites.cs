@@ -20,12 +20,12 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
            from doc in scope.DocumentIO
            from fields in Seq(0, 1, 2).TraverseM(_ =>
                from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing()))
-               from measured in NumberFields.Measured(field, doc, first.Space)
                from digits in Values.Digits(field)
                select field).As()
+           from measured in NumberFields.Measured(doc, first.Space, fields)
            let axes = fields.Map(static field => Values.Numeric(field)).Strict()
            from shows in fields.Map(static (field, axis) => (Field: field, Axis: axis)).TraverseM(held =>
-               Values.Bound(held.Field, axes[held.Axis], Values.Stepping, None, first.Value.Map(point => point[held.Axis]), edit =>
+               Values.Bound(held.Field, axes[held.Axis], Values.Stepping, None, edit =>
                    from row in latest
                    from sent in axes.Traverse(static axis => axis.DataValue).As()
                        .Traverse(at => row.Edited(edit.Mapped(_ => new Point3d(at[0], at[1], at[2])))).As()
@@ -38,13 +38,12 @@ public sealed record DateSpanRow(Option<DateInterval> Value, DateInterval Limits
     public RowShape Shape { get; init; } = RowShape.Inline;
 
     static IO<RowCells> IRow<DateSpanRow>.Realize(IO<DateSpanRow> latest, LocalizeStringPair label, RowScope scope)
-        => from first in latest
-           from start in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
+        => from start in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
            from end in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
-           from showStart in Values.Bound(start, Dated(start), static _ => false, None, first.Value.Map(static span => span.Start), edit =>
-               latest.Bind(row => row.Edited(edit.Mapped(day => new DateInterval(day, LocalDate.FromDateTime(end.Value ?? row.Limits.End.ToDateTimeUnspecified()))))))
-           from showEnd in Values.Bound(end, Dated(end), static _ => false, None, first.Value.Map(static span => span.End), edit =>
-               latest.Bind(row => row.Edited(edit.Mapped(day => new DateInterval(LocalDate.FromDateTime(start.Value ?? row.Limits.Start.ToDateTimeUnspecified()), day)))))
+           from showStart in Values.Bound(start, Dated(start), static _ => false, None, edit =>
+               latest.Bind(row => row.Edited(edit.Mapped(day => new DateInterval(day, LocalDate.Max(day, Conversions.Present(end.Value).Map(static held => held.Date).IfNone(row.Limits.End)))))))
+           from showEnd in Values.Bound(end, Dated(end), static _ => false, None, edit =>
+               latest.Bind(row => row.Edited(edit.Mapped(day => new DateInterval(LocalDate.Min(day, Conversions.Present(start.Value).Map(static held => held.Date).IfNone(row.Limits.Start)), day)))))
            from line in RowTable.Lined([new TableCell(start, scaleWidth: true), new TableCell(end, scaleWidth: true)])
            select new RowCells(line,
                from row in latest

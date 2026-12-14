@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFactoryOverloadAnalyzer> {
+public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFactoryOverloadRule> {
 
     // --- [CONFLICTS]
 

@@ -3,8 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using MathNet.Numerics.RootFinding;
 using QuikGraph;
-using QuikGraph.Algorithms;
-using QuikGraph.Algorithms.TopologicalSort;
+using Rasm.RhinoCommon.Blocks;
 using Rasm.RhinoCommon.UI.Styling;
 using Rhino.ApplicationSettings;
 using Rhino.PlugIns;
@@ -31,7 +30,7 @@ public abstract partial record ThemeKey {
 
     public sealed record Entry(Zone Zone, string Id) : ThemeKey {
         public bool Within(Func<ThemeZone, ThemeBase> element)
-            => toSeq(element(Zone.Live()).Enumerate()).Exists(entry => string.Equals(entry.Id, Id, StringComparison.Ordinal));
+            => element(Zone.Live()).Enumerate().Any(entry => string.Equals(entry.Id, Id, StringComparison.Ordinal));
     }
 
     public sealed record Paint(PaintColor Member) : ThemeKey;
@@ -171,11 +170,10 @@ public sealed record RhinoTheme(string Name) {
 
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
-    private static Preference<Option<string>> Stored
-        => Preference.Setting(SettingsNode.Current, nameof(RhinoTheme), hidden: true);
+    private static readonly Memo<Preference<Option<string>>> s_stored = memo(static () => Preference.Setting(SettingsNode.Current, nameof(RhinoTheme), hidden: true));
 
     public static Preference<Option<string>> Current { get; } =
-        Preference.Of(IO.lift(static () => Stored).Bind(static stored => stored.Read), static name => IO.lift(static () => Stored).Bind(stored => stored.Write(name)));
+        Preference.Of(IO.lift(static () => s_stored.Value).Bind(static stored => stored.Read), static name => IO.lift(static () => s_stored.Value).Bind(stored => stored.Write(name)));
 
     // --- [HOST_SETTINGS]
 
@@ -244,19 +242,19 @@ public sealed record RhinoTheme(string Name) {
             entry: static (color, key) => Keyed(key).Swap(Some(color)),
             paint: static (color, key) => Moded(key, Preference.Property(() => AppearanceSettings.GetPaintColor(key.Member), held => AppearanceSettings.SetPaintColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
             widget: static (color, key) => Moded(key, Preference.Property(() => AppearanceSettings.GetWidgetColor(key.Member), held => AppearanceSettings.SetWidgetColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
-            setting: static (color, key) => Moded(key, s_settingColors.Find(member => member.Owner == key.Owner && string.Equals(member.Name, key.Member, StringComparison.Ordinal)).Match(
-                Some: member => Preference.Property(member.Read, member.Write).Swap(color),
-                None: () => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Missing, key)))),
+            setting: static (color, key) => s_settingColors.Value.TryGetValue((key.Owner, key.Member), out (Func<Color> Read, Action<Color> Write) member)
+                ? Moded(key, Preference.Property(member.Read, member.Write).Swap(color))
+                : IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Missing, key)),
             ground: static (_, key) => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Unsupported, key))));
 
-    private static readonly Seq<(Type Owner, string Name, Func<Color> Read, Action<Color> Write)> s_settingColors =
+    private static readonly Memo<FrozenDictionary<(Type Owner, string Name), (Func<Color> Read, Action<Color> Write)>> s_settingColors = memo(static () =>
         toSeq(typeof(AppearanceSettings).Assembly.GetExportedTypes())
             .Filter(static type => type is { IsAbstract: true, IsSealed: true } && string.Equals(type.Namespace, typeof(AppearanceSettings).Namespace, StringComparison.Ordinal))
             .Bind(static type => toSeq(type.GetProperties(BindingFlags.Public | BindingFlags.Static)))
             .Choose(static member => member is { GetMethod: { } getter, SetMethod: { } setter, DeclaringType: { } owner } && member.PropertyType == typeof(Color)
-                ? Some((Owner: owner, member.Name, Read: getter.CreateDelegate<Func<Color>>(), Write: setter.CreateDelegate<Action<Color>>()))
+                ? Some((Key: (owner, member.Name), Value: (getter.CreateDelegate<Func<Color>>(), setter.CreateDelegate<Action<Color>>())))
                 : None)
-            .Strict();
+            .ToFrozenDictionary(static row => row.Key, static row => row.Value));
 
     private static IO<IO<Unit>> Moded(ThemeKey key, IO<IO<Unit>> swap)
         => swap.Map(restore => Running.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
@@ -296,17 +294,14 @@ public sealed record RhinoTheme(string Name) {
                .Map(static member => (Member: member, Hooked: GetPaintColorHook(owner: null, member) is not null, Color: AppearanceSettings.GetPaintColor(member))).Strict())
            from widgets in IO.lift(() => toSeq(Enum.GetValues<WidgetColor>())
                .Map(member => (Key: (ThemeKey)new ThemeKey.Widget(member) { Dark = Some(dark) }, Color: AppearanceSettings.GetWidgetColor(member))).Strict())
-           from settings in IO.lift(() => s_settingColors
-               .Map(member => (Key: (ThemeKey)new ThemeKey.Setting(member.Owner, member.Name) { Dark = Some(dark) }, Color: member.Read())).Strict())
+           from settings in IO.lift(() => toSeq(s_settingColors.Value)
+               .Map(member => (Key: (ThemeKey)new ThemeKey.Setting(member.Key.Owner, member.Key.Name) { Dark = Some(dark) }, Color: member.Value.Read())).Strict())
            select (
                toHashMap(entries + paints.Map(paint => (Key: (ThemeKey)new ThemeKey.Paint(paint.Member) { Dark = Some(dark) }, paint.Color)) + widgets + settings),
                toHashSet(paints.Filter(static paint => paint.Hooked).Map(static paint => paint.Member)));
 
     private Fin<HashMap<ThemeKey, Color>> Resolved(HashMap<ThemeKey, Color> live, HashSet<PaintColor> hooked, bool dark) {
         HashMap<ThemeKey, ColorBinding> bound = toHashMap(toSeq(live.Keys).Choose(key => (Colors(key) || Colors(key with { Dark = None })).Map(binding => (key, binding))));
-        HashMap<ThemeKey, Seq<ThemeKey>> dependencies = bound.Map((key, binding) => binding.Sources
-            .Map(source => source with { Dark = source.Dark || key.Dark })
-            .Filter(source => source != key && bound.ContainsKey(source)));
 
         Fin<Unicolour> Value(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known)
             => known.Find(key).IfNone(() => live.Find(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key)));
@@ -316,11 +311,15 @@ public sealed record RhinoTheme(string Name) {
                 ? Fault.Of(RhinoReason.Unsupported, member)
                 : bound[key].Resolved(source => Value(source with { Dark = source.Dark || key.Dark }, known), dark, 0d);
 
-        return Try.lift(() => toSeq(dependencies.Keys)
-                .ToBidirectionalGraph(key => dependencies[key].Map(target => new Edge<ThemeKey>(key, target)), allowParallelEdges: false)
-                .SourceFirstBidirectionalTopologicalSort(TopologicalSortDirection.Backward)).Run()
-            .MapFail(error => error.HasException<NonAcyclicGraphException>() ? Fault.Of(RhinoReason.Repeated, Name, inner: error) : error)
-            .Map(order => toSeq(order).Fold(HashMap<ThemeKey, Fin<Unicolour>>(), (known, key) =>
+        return toSeq(bound.Keys)
+            .ToBidirectionalGraph(
+                key => bound[key].Sources
+                    .Map(source => source with { Dark = source.Dark || key.Dark })
+                    .Filter(source => source != key && bound.ContainsKey(source))
+                    .Map(source => new SEquatableEdge<ThemeKey>(key, source)),
+                allowParallelEdges: false)
+            .Condensed.SourceFirst
+            .Map(order => order.Rev().Fold(HashMap<ThemeKey, Fin<Unicolour>>(), (known, key) =>
                 known.Add(key, Resolve(key, known).MapFail(error => Fault.Of(RhinoReason.Invalid, key, inner: error)))))
             .Bind(static known => toSeq(known.AsIterable()).Traverse(static row => row.Value.Map(color => (row.Key, Color: ToColor(color)))).As())
             .Map(static rows => toHashMap(rows));
@@ -339,10 +338,20 @@ public sealed record RhinoTheme(string Name) {
     internal static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.ViewportBackgroundColor));
 
     internal static IO<Color> InViewport(ColorBinding binding)
-        => from palette in HostPalette
-           from ground in IO.lift(palette.Find(ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, ViewportBackground)))
-           from color in IO.lift(Resolved(binding, palette, ground, 0d))
-           select ToColor(color);
+        => IO.lift(() =>
+            from ground in Shown(ViewportBackground)
+            from color in binding.Resolved(key => key is ThemeKey.Ground ? ground : Shown(key), ColorModifier.IsDark(ground), 0d)
+            select ToColor(color));
+
+    private static Fin<Unicolour> Shown(ThemeKey key)
+        => key.Switch(
+            entry: static key => toSeq(key.Zone.Live().Enumerate()).Find(entry => string.Equals(entry.Id, key.Id, StringComparison.Ordinal))
+                .Bind(static entry => entry.Value is Eto.Drawing.Color color ? Some(Color.FromArgb(color.ToArgb())) : None),
+            paint: static key => Some(AppearanceSettings.GetPaintColor(key.Member)),
+            widget: static key => Some(AppearanceSettings.GetWidgetColor(key.Member)),
+            setting: static key => s_settingColors.Value.TryGetValue((key.Owner, key.Member), out (Func<Color> Read, Action<Color> Write) member) ? Some(member.Read()) : None,
+            ground: static _ => Option<Color>.None)
+            .Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key));
 
     internal static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 

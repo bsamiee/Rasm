@@ -1,0 +1,51 @@
+"""Declarations and types mypy resolves for references, under the fullnames it gives them."""
+
+from typing import Protocol
+
+from mypy.nodes import Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo
+from mypy.types import get_proper_type, Type, TypeType
+from refurb.checks.common import extract_typeinfo, get_mypy_type
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Declared(Protocol):
+    """Runtime class or function a rule names by its mypy fullname."""
+
+    __module__: str
+    __qualname__: str
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def fullname(declared: Declared, /) -> str:
+    """Fullname mypy gives a runtime class or function."""
+    return f"{declared.__module__}.{declared.__qualname__}"
+
+
+def typed(expression: Expression, /) -> Type | SymbolNode | None:
+    """Type of an expression with its alias expanded, or the module, class, or alias it names."""
+    return get_proper_type(found) if isinstance(found := get_mypy_type(expression), Type) else found
+
+
+def classed(expression: Expression, /) -> TypeInfo | None:
+    """Class of an expression's value, or the class it names."""
+    found = typed(expression)
+    return extract_typeinfo(found.item if isinstance(found, TypeType) else found)
+
+
+def resolved(reference: Expression, /) -> str:
+    """Fullname of the declaration a reference reaches, a member's under the class declaring it on the receiver's type, empty where neither resolves."""
+    match reference:
+        case RefExpr(fullname=name) if name:
+            return name
+        case MemberExpr(name=name, expr=receiver) if (info := classed(receiver)) is not None and (owner := info.get_containing_type_info(name)) is not None:
+            return f"{owner.fullname}.{name}"
+        case _:
+            return ""
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ("classed", "fullname", "resolved", "typed")

@@ -31,16 +31,10 @@ public sealed record Token(StyleRole Role, Channel Channel) {
     public Option<Interaction> Interaction { get; init; }
 }
 
-internal sealed record StatePalette(SKColorF Source, Seq<SKColorF> Targets, Configuration Gamut) {
+internal sealed record StatePalette(SKColorF Source, Seq<(SKColorF Color, int Step)> Layers, Configuration Gamut) {
     internal const int Divisions = 16;
 
-    internal Func<Seq<int>, SKColorF> Samples
-        => Targets.Fold(fun((Seq<int> _) => Source), (prior, target) => {
-            Func<Seq<int>, Seq<SKColorF>> ramped = memoUnsafe<Seq<int>, Seq<SKColorF>>(prefix => prior(prefix) switch {
-                var start => start.Cons(toSeq(start.ToUnicolour().Palette(target.ToUnicolour(), ColourSpace.Oklab, Divisions + 1)).Skip(1).Map(color => color.Mapped(Gamut))).Strict(),
-            });
-            return positions => ramped(positions.Init)[positions[^1]];
-        });
+    internal SKColorF Blended => Layers.Fold(Source, (under, layer) => under.ToUnicolour().Mix(layer.Color.ToUnicolour(), ColourSpace.Oklab, layer.Step / (double)Divisions).Mapped(Gamut));
 }
 
 public sealed record Seeds(Unicolour Background, Unicolour Foreground, Unicolour Accent) {
@@ -179,18 +173,17 @@ public sealed partial class Theme {
 
     // --- [DISABLED]
 
-    internal float DisabledOpacity(SKColorSpace target) {
-        Vector3 text = Offset(Chrome[Token.CanvasText], Chrome[Token.Canvas], target);
+    internal float DisabledOpacity(Func<Unicolour, ColourTriplet> channels) {
+        Vector3 ground = Channels(Token.Canvas);
+        Vector3 text = (Channels(Token.CanvasText) - ground) * Chrome[Token.CanvasText].Alpha;
         float span = Vector3.Dot(text, text);
-        return span > 0f ? float.Clamp(Vector3.Dot(text, Offset(Chrome[Token.GrayText], Chrome[Token.Canvas], target)) / span, 0f, 1f) : 1f;
+        return span > 0f ? float.Clamp(Vector3.Dot(text, (Channels(Token.GrayText) - ground) * Chrome[Token.GrayText].Alpha) / span, 0f, 1f) : 1f;
+
+        Vector3 Channels(Token token) {
+            (double first, double second, double third) = channels(Chrome[token].ToUnicolour()).Tuple;
+            return new((float)first, (float)second, (float)third);
+        }
     }
-
-    private static Vector3 Offset(SKColorF color, SKColorF background, SKColorSpace target) => (Channels(color, target) - Channels(background, target)) * color.Alpha;
-
-    private static Vector3 Channels(SKColorF color, SKColorSpace target)
-        => (target.GammaIsLinear ? color.ToUnicolour().RgbLinear.Triplet : color.ToUnicolour().Rgb.Triplet) switch {
-            var channels => new((float)channels.First, (float)channels.Second, (float)channels.Third),
-        };
 
     // --- [COLORS]
 
@@ -219,23 +212,21 @@ public sealed partial class Theme {
         .Map(color => Faded(color, value.Alpha));
 
     private Option<SKColorF> RoleColor(ColorValue.Current current, RoleStyle style, Option<Interaction> interaction)
-        => current.State.Match(
-                Some: static state => Seq(Some(state)),
-                None: () => toSeq(StyleState.Items).Rev().Filter(style.Shown.Contains).Map(static state => Some(state)) + Seq(Option<StyleState>.None))
-            .Choose(state => Chrome.Find(new Token(style.Role, current.Channel) { State = state, Interaction = interaction })).Head;
+        => current.State.Map(static state => Seq(Some(state))).IfNone(style.Precedence).Choose(state => Chrome.Find(new Token(style.Role, current.Channel) { State = state, Interaction = interaction })).Head;
 
     private static SKColorF Faded(SKColorF color, Fraction alpha) => color.WithAlpha(color.Alpha * (float)alpha);
 
     // --- [STATE_LAYERS]
 
-    internal Option<SKColorF> WithStateLayers(ColorValue value, RoleStyle style, HashMap<Interaction, float> layers,
-        Func<StatePalette, Func<Seq<int>, SKColorF>> palettes, HashMap<Interaction, ColorValue> targets = default, Option<DataSeries> series = default)
-        => Color(value, style, series).Map(source => toSeq(Interaction.Items).Choose(interaction =>
-            from weight in layers.Find(interaction)
+    internal Option<SKColorF> WithStateLayers(ColorValue value, RoleStyle style, HashMap<Interaction, float> layers, Func<StatePalette, SKColorF> blended, HashMap<Interaction, ColorValue> targets = default, Option<DataSeries> series = default)
+        => Color(value, style, series).Map(source => layers.IsEmpty ? source : toSeq(Interaction.Items).Choose(interaction =>
+            from weight in layers.Find(interaction).Filter(float.IsFinite)
+            let step = (int)MathF.Round(float.Clamp(weight, 0f, 1f) * StatePalette.Divisions, MidpointRounding.ToEven)
+            where step > 0
             from color in (value is ColorValue.Current { Interaction.IsNone: true } current ? RoleColor(current, style, interaction).Map(color => Faded(color, current.Alpha)) : None) || targets.Find(interaction).Bind(target => Color(target, style, series))
-            select (Color: color, Position: (int)MathF.Round(float.Clamp(float.IsFinite(weight) ? weight : 0f, 0f, 1f) * StatePalette.Divisions, MidpointRounding.ToEven))).Strict() switch {
+            select (Color: color, Step: step)).Strict() switch {
                 { IsEmpty: true } => source,
-                var resolved => palettes(new StatePalette(source, resolved.Map(static held => held.Color), Configuration))(resolved.Map(static held => held.Position)),
+                var resolved => blended(new StatePalette(source, resolved, Configuration)),
             });
 
     // --- [SERIES]
@@ -259,15 +250,18 @@ public sealed partial class Theme {
 
     private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held)
         => Some(held.Color).Filter(color => color.Contrast(held.Ground) >= held.Ratio).IfNone(() => {
+            Unicolour ground = held.Ground.WithAlpha(1f).ToUnicolour();
             (double lightness, double chroma, double hue) = held.Color.ToUnicolour().Oklch.Tuple;
-            double floor = held.Ground.WithAlpha(1f).ToUnicolour().Oklch.L;
+            double floor = ground.Oklch.L;
             Seq<(double From, double To)> spans = lightness >= floor ? [(lightness, 1d), (floor, 0d)] : [(lightness, 0d), (floor, 1d)];
             return spans.Find(span => Margin(span.From) < 0d && Margin(span.To) >= 0d).Bind(span => Brent.TryFindRoot(Margin, span.From, span.To, Accuracy, 100, out double shade) ? Some(At(shade)) : None)
-                .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(color => color.Contrast(held.Ground)));
+                .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(Contrasted));
 
             SKColorF At(double shade) => new Unicolour(ColourSpace.Oklch, shade, chroma, hue, held.Color.Alpha).Mapped(held.Gamut);
 
-            double Margin(double shade) => At(shade).Contrast(held.Ground) - held.Ratio - Accuracy;
+            double Contrasted(SKColorF color) => color.ToUnicolour().Blend(ground, BlendMode.Normal).Contrast(ground);
+
+            double Margin(double shade) => Contrasted(At(shade)) - held.Ratio - Accuracy;
         });
 }
 

@@ -82,13 +82,20 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
             .transition = kept.transition,
         };
     };
+    auto values = std::views::zip_transform(value_of, indices_of(rows->values), rows->values) | std::ranges::to<std::vector>();
+    auto changes = resized(live.changes);
+    const double longest = rows->longest_transition;
+    const auto valued = std::ranges::fold_left(
+        values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, value.transition.seconds)); }), Clock::time_point{}, std::ranges::max);
+    const auto settled = std::ranges::fold_left(changes | std::views::transform([longest](const Change& change) { return Clock::after(change.at, longest); }), valued, std::ranges::max);
     return {
         .rows = rows,
-        .values = std::views::zip_transform(value_of, indices_of(rows->values), rows->values) | std::ranges::to<std::vector>(),
-        .changes = resized(live.changes),
+        .values = std::move(values),
+        .changes = std::move(changes),
         .marked = resized(live.marked),
         .revision = live.revision + 1U,
         .defined = live.defined + 1U,
+        .settled = settled,
         .interaction =
             {
                 .hovered = remaining(live.interaction.hovered),
@@ -130,12 +137,21 @@ auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& 
 auto settle(List& list) -> void {
     auto settled = borrowed(list.pending.get()).and_then([&list](const Rows& rows) { return keeps(list, rows) ? std::optional{successor_of(list, list.pending)} : std::nullopt; });
     std::ranges::for_each(settled, [&list](List_snapshot& next) {
-        std::erase_if(list.images, [&strings = next.rows->strings](const auto& held) {
+        const Rows& rows = *next.rows;
+        std::erase_if(list.images, [&strings = rows.strings](const auto& held) {
             const auto text = strings.find(held.first);
             return text == strings.end() || held.second.text != text->second;
         });
-        std::erase_if(list.evaluations, [&rows = *next.rows](const Evaluation& held) {
-            return held.placements.size() != rows.parts.size() || held.results.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.stack.size() < rows.stack;
+        std::erase_if(list.evaluations, [&rows](const Evaluation& held) {
+            return held.placements.size() != rows.parts.size() || held.memos.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.stack.size() < rows.stack;
+        });
+        std::ranges::for_each(list.evaluations, [](Evaluation& held) {
+            std::ranges::fill(held.cell_inverses, ON_Xform::IdentityTransformation);
+            std::ranges::fill(held.readouts, std::nullopt);
+            held.candidates.clear();
+            held.bounds.reset();
+            held.frame.reset();
+            held.labeled_frame.reset();
         });
         static_cast<List_snapshot&>(list) = std::move(next);
         list.pending.reset();

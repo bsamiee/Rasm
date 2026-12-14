@@ -9,7 +9,7 @@ Atom read before a separate write, read inside one transition.
 |  [01]   | Name     | `ReadThenSwap`                   |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ReadThenSwapAnalyzer`           |
+|  [04]   | Analyzer | `ReadThenSwapRule`               |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

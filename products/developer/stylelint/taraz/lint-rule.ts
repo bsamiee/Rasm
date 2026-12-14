@@ -1,15 +1,17 @@
 import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Lexer } from 'css-tree';
 import { Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import type { Node, Root } from 'postcss';
 import stylelint, { type Plugin, type PostcssResult, type Problem, type RuleMessages } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
-import type { Value } from '#/ast/value';
 import { manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Decoder = Schema.Top & { readonly DecodingServices: never };
+type Arguments = NonNullable<Problem['messageArgs']>;
+type Site = Node | (Pick<Problem, 'fix'> & { readonly node: Node; readonly index?: number; readonly endIndex?: number });
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,6 +41,8 @@ const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
     }),
 );
 
+const isLexer = (value: unknown): value is Lexer => Predicate.hasProperty(value, 'matchType') && Predicate.isFunction(value.matchType);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const LintRule = {
@@ -58,17 +62,17 @@ const LintRule = {
             readonly messages: M;
             readonly primary?: P;
             readonly options: F;
-            readonly check: (scope: { readonly root: Root; readonly result: PostcssResult; readonly sheet: Sheet; readonly resolved: ReturnType<typeof Sheet.resolve>; readonly options: Schema.Struct<F>['Type']; readonly primary: P['Type'] | true }) => Iterable<
-                {
-                    readonly [K in keyof M]: {
-                        readonly node: Node;
-                        readonly message: K;
-                        readonly args: M[K] extends (...args: infer A extends NonNullable<Problem['messageArgs']>) => string ? Readonly<A> : readonly [];
-                        readonly span?: ReturnType<typeof Value.span>;
-                        readonly fix?: () => void;
-                    };
-                }[keyof M]
-            >;
+            readonly check: (scope: {
+                readonly found: <K extends keyof M>(message: K, site: Site, ...args: M[K] extends (...args: infer A extends Arguments) => string ? A : []) => { readonly message: keyof M; readonly site: Site; readonly args: Arguments };
+                readonly root: Root;
+                readonly result: PostcssResult;
+                readonly sheet: Sheet;
+                readonly references: readonly Sheet[];
+                readonly registry: Sheet['registry'];
+                readonly lexer: Lexer;
+                readonly options: Schema.Struct<F>['Type'];
+                readonly primary: P['Type'] | true;
+            }) => Iterable<{ readonly message: keyof M; readonly site: Site; readonly args: Arguments }>;
         },
     ): Extract<Plugin, { ruleName: string }> {
         const { name } = parse(fileURLToPath(url));
@@ -81,37 +85,34 @@ const LintRule = {
         return {
             ruleName,
             rule: Object.assign(
-                (primary: unknown, secondary: unknown) => {
-                    const decodedPrimary: Option.Option<P['Type'] | true> = primary === true ? ENABLED : (decodePrimary?.(primary) ?? Option.none());
-                    const decodedOptions = Option.match(Option.fromNullishOr(secondary), {
+                (actual: unknown, secondary: unknown) => {
+                    const primary: Option.Option<P['Type'] | true> = actual === true ? ENABLED : (decodePrimary?.(actual) ?? Option.none());
+                    const options = Option.match(Option.fromNullishOr(secondary), {
                         onNone: () => defaults,
                         onSome: (supplied) => (Predicate.isObject(supplied) && Record.keys(supplied).every((key) => optionNames.has(key)) ? decodeOptions(supplied) : Option.none()),
                     });
-                    return (root: Root, result: PostcssResult) =>
-                        stylelint.utils.validateOptions(result, ruleName, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: () => Option.isSome(decodedOptions), optional: true }) && Option.isSome(decodedPrimary) && Option.isSome(decodedOptions)
+                    return (root: Root, result: PostcssResult) => {
+                        const { lexer, referenceRoots } = result.stylelint;
+                        return stylelint.utils.validateOptions(result, ruleName, { actual, possible: () => Option.isSome(primary) }, { actual: secondary, possible: () => Option.isSome(options), optional: true }) && Option.isSome(primary) && Option.isSome(options) && isLexer(lexer)
                             ? Iterator.from(
                                   spec.check({
+                                      found: (message, site, ...args) => ({ message, site, args }),
                                       root,
                                       result,
-                                      sheet: Sheet.index(root),
-                                      get resolved() {
-                                          return Sheet.resolve(root, result.stylelint.referenceRoots);
+                                      sheet: Sheet.index(root, result.stylelint),
+                                      get references() {
+                                          return referenceRoots.filter(({ source }) => source?.input.file === undefined || source.input.file !== root.source?.input.file).map((reference) => Sheet.index(reference));
                                       },
-                                      options: decodedOptions.value,
-                                      primary: decodedPrimary.value,
+                                      get registry() {
+                                          return this.sheet.resolve(referenceRoots);
+                                      },
+                                      lexer,
+                                      options: options.value,
+                                      primary: primary.value,
                                   }),
-                              ).forEach(({ node, message, args, span, fix }) =>
-                                  stylelint.utils.report({
-                                      ruleName,
-                                      result,
-                                      node,
-                                      message: messages[message],
-                                      messageArgs: [...args],
-                                      ...(span !== undefined && { index: span.start, endIndex: span.end }),
-                                      ...(fix !== undefined && { fix: { apply: fix, node } }),
-                                  }),
-                              )
+                              ).forEach(({ message, site, args }) => stylelint.utils.report({ ruleName, result, message: messages[message], messageArgs: [...args], ...('node' in site ? site : { node: site }) }))
                             : undefined;
+                    };
                 },
                 { ruleName, messages, meta: { url: manifest.page(name), ...(spec.fixable === true && { fixable: true }) } },
             ),

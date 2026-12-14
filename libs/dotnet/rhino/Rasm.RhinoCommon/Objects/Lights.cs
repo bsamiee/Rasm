@@ -95,7 +95,7 @@ public sealed partial class LightPower {
             luminousIntensity: static (target, intensity) => target.PowerCandela = intensity.Candela.ToDouble());
 
     public static Option<LightPower> Of(Light light)
-        => Conversions.Present<LightPower>(light.PowerWatts > 0d, Power.FromWatts(Quantities.Exact(light.PowerWatts)));
+        => Some(light.PowerWatts).Filter(static watts => watts > 0d).Map<LightPower>(static watts => Power.FromWatts(Quantities.Exact(watts)));
 }
 
 public sealed record LightSpec(Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector);
@@ -110,13 +110,14 @@ public static class Lights {
 
     public static Unicolour Peaked(Unicolour light) => Scaled(Scaled(light).MapToRgbGamut());
 
-    private static Unicolour Scaled(Unicolour light)
-        => (light.RgbLinear, Peak: double.Abs(double.MaxMagnitude(light.RgbLinear.R, double.MaxMagnitude(light.RgbLinear.G, light.RgbLinear.B)))) switch {
-            var (rgb, peak) => new Unicolour(light.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak),
-        };
+    private static Unicolour Scaled(Unicolour light) {
+        double peak = double.Abs(double.MaxMagnitude(light.RgbLinear.R, double.MaxMagnitude(light.RgbLinear.G, light.RgbLinear.B)));
+        return peak is 0d ? light : new Unicolour(light.Configuration, ColourSpace.RgbLinear, light.RgbLinear.R / peak, light.RgbLinear.G / peak, light.RgbLinear.B / peak);
+    }
 
     internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma)
-        => (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(), 1d / light.Xyz.Y);
+        => (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(),
+            light.Xyz.Y is > 0d and var luminance ? 1d / luminance : 1d);
 
     public static IO<float> PreProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
@@ -159,20 +160,25 @@ public static class Lights {
 
     // --- [WRITES]
 
-    public static IO<Guid> Add(RhinoDoc doc, LightSpec spec, Option<ObjectAttributes> attributes)
-        => (from gamma in PreProcessGamma(doc)
-            from staged in use(static () => new Light())
-            from written in Written(spec, gamma).Run(staged)
-            from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
-            select doc.Lights[index].Id).Bracket();
+    public static IO<Guid> Add(RhinoDoc doc, LightSpec spec, Option<ObjectAttributes> attributes) => PreProcessGamma(doc).Bind(gamma => Added(doc, spec, gamma, attributes));
 
     public static IO<Unit> Modify(RhinoDoc doc, Guid id, LightSpec spec)
         => (from gamma in PreProcessGamma(doc)
             from live in Found(doc, id)
-            let original = live.LightGeometry
-            let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(id, valid)))
+            from modified in Modified(doc, live, spec, gamma)
+            select modified).OnUiThread();
+
+    private static IO<Guid> Added(RhinoDoc doc, LightSpec spec, float gamma, Option<ObjectAttributes> attributes)
+        => (from staged in use(static () => new Light())
+            from written in Written(spec, gamma).Run(staged)
+            from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
+            select doc.Lights[index].Id).Bracket();
+
+    private static IO<Unit> Modified(RhinoDoc doc, LightObject live, LightSpec spec, float gamma)
+        => (from original in IO.lift(() => live.LightGeometry)
+            let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(live.Id, valid)))
             from modified in Edits.Retained(original, Edits.Apply(stage, original, Seq(Written(spec, gamma))))
-            select unit).Bracket().OnUiThread();
+            select unit).Bracket();
 
     public static IO<LightObject> Found(RhinoDoc doc, Guid id)
         => Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);
@@ -180,17 +186,17 @@ public static class Lights {
     // --- [RECONCILIATION]
 
     public static IO<Seq<(string Slot, Guid Id, bool Created)>> Reconcile(RhinoDoc doc, KeyName group, Seq<(string Slot, LightSpec Spec)> lights)
-        => from unique in IO.lift(Conversions.Unique(lights, static light => light.Slot, StringComparer.Ordinal))
-           let key = $"{Session.PlugIn.Id:N}.{group}"
-           from held in IO.lift(() => toHashMap(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-               .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (slot, row.Id)))))
-           from placed in lights.TraverseM(light => held.Find(light.Slot).Match(
-               Some: id => Modify(doc, id, light.Spec).Map(_ => (light.Slot, Id: id, Created: false)),
-               None: () => (from attributes in use(doc.CreateDefaultAttributes)
-                            from keyed in Products.Accepted(() => attributes.SetUserString(key, light.Slot))
-                            from id in Add(doc, light.Spec, Some(attributes))
-                            select (light.Slot, Id: id, Created: true)).Bracket())).As()
-           from removed in toSeq(held.Except(lights.Map(static light => light.Slot)).Values).TraverseM(id =>
-               Found(doc, id).Bind(found => Products.Accepted(() => doc.Lights.Delete(found)))).As()
-           select placed;
+        => (from unique in IO.lift(Conversions.Unique(lights, static light => light.Slot, StringComparer.Ordinal))
+            let key = $"{Session.PlugIn.Id:N}.{group}"
+            from gamma in PreProcessGamma(doc)
+            from held in IO.lift(() => toHashMap(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
+                .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (slot, row)))))
+            from placed in lights.TraverseM(light => held.Find(light.Slot).Match(
+                Some: live => Modified(doc, live, light.Spec, gamma).Map(_ => (light.Slot, live.Id, Created: false)),
+                None: () => (from attributes in use(doc.CreateDefaultAttributes)
+                             from keyed in Products.Accepted(() => attributes.SetUserString(key, light.Slot))
+                             from id in Added(doc, light.Spec, gamma, Some(attributes))
+                             select (light.Slot, Id: id, Created: true)).Bracket())).As()
+            from removed in toSeq(held.Except(lights.Map(static light => light.Slot)).Values).TraverseM(live => Products.Accepted(() => doc.Lights.Delete(live))).As()
+            select placed).OnUiThread();
 }

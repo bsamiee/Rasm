@@ -9,7 +9,7 @@ Mapping method builds or unwraps a result, map success types.
 |  [01]   | Name     | `WrappedMappingResult`           |
 |  [02]   | Category | `Code.Mapperly`                  |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `WrappedMappingResultAnalyzer`   |
+|  [04]   | Analyzer | `WrappedMappingResultRule`       |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

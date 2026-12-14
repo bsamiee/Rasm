@@ -1,8 +1,10 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
-using MathNet.Numerics.Statistics;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Input;
@@ -17,30 +19,32 @@ namespace Rasm.UI.Plotting;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Plotted(Key Key, string Label, Figure Figure) {
+    private const double Deviations = 9d;
+
     public Option<StyleRole> Role { get; init; }
     public Option<ColorValue> Color { get; init; }
     public Option<double> Value { get; init; }
     public Option<Vector2> LabelAt { get; init; }
 
     public static Fin<Plotted> Histogram(Key key, string label, Samples samples, Seq<float> edges) {
-        Seq<(float From, float To)> bins = toSeq(edges.Window(2, static pair => (pair[0], pair[1]))).Strict();
-        return Fault.Unless(!bins.IsEmpty && bins.ForAll(static bin => bin.From < bin.To), UIReason.Order, edges)
-            .Bind(_ => Binned(samples, bins))
+        float[] cuts = [.. edges];
+        return Fault.Unless(cuts.Length > 1 && cuts.Zip(cuts.Skip(1)).All(static bin => bin.First < bin.Second), UIReason.Order, edges)
+            .Bind(_ => Binned(samples, cuts))
             .Map(figure => new Plotted(key, label, figure));
     }
 
-    public static Fin<Plotted> Density(Key key, string label, Samples samples, Factor bandwidth, AxisRange domain, int count) {
-        double[] data = [.. samples.Finite.Select(static value => (double)value)];
-        return (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(data.Length > 0, UIReason.Missing, samples.Values.Length))
-            .Apply((_, _) => new Plotted(key, label, new Figure.Curve(domain, new Samples(Generate.LinearSpacedMap(count, domain.From, domain.To, at => (float)KernelDensity.EstimateGaussian(at, (float)bandwidth, data)))) {
+    public static Fin<Plotted> Density(Key key, string label, Samples samples, Factor bandwidth, AxisRange domain, int count)
+        => (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)).Apply((_, _) => {
+            double[] sorted = samples.Finite;
+            System.Array.Sort(sorted);
+            return new Plotted(key, label, new Figure.Curve(domain, new Samples(Generate.LinearSpacedMap(count, domain.From, domain.To, at => (float)Estimated(sorted, at, (float)bandwidth)))) {
                 Fill = new Floor.Baseline(0f),
                 Interpolation = Interpolation.Monotone,
-            })).As();
-    }
+            });
+        }).As();
 
     public static Fin<Plotted> Regression(Key key, string label, Seq<Vector2> points, int order) {
-        double[] across = [.. points.Map(static point => (double)point.X)];
-        double[] up = [.. points.Map(static point => (double)point.Y)];
+        (double[] across, double[] up) = ([.. points.Map(static point => (double)point.X)], [.. points.Map(static point => (double)point.Y)]);
         return Fault.Unless(order >= 0 && order < points.Count, UIReason.Range, (order, points.Count))
             .Bind(_ => AxisRange.Validated((float)TensorPrimitives.Min(across), (float)TensorPrimitives.Max(across)))
             .Map(domain => Fit.PolynomialFunc(across, up, order) switch { var fit => new Plotted(key, label, new Figure.Graph(domain, at => (float)fit(at))) });
@@ -48,18 +52,33 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
 
     public static Plotted Arranged(Arranged arranged, string label) => new(arranged.Key, label, arranged.Figure) { Value = (double)arranged.Weight, LabelAt = arranged.At };
 
-    private static Fin<Figure> Binned(Samples samples, Seq<(float From, float To)> bins) {
-        (float first, float second) = bins[0];
-        float last = bins[^1].To;
-        Histogram histogram = new();
-        bins.Iter(bin => histogram.AddBucket(new Bucket(bin.From, bin.To)));
-        histogram.AddData(samples.Finite.Where(value => value >= first && value <= last).Select(static value => (double)value));
-        float[] counts = [.. Enumerable.Range(0, histogram.BucketCount).Select(index => (float)histogram[index].Count)];
-        float width = second - first;
-        float center = first + (width / 2f);
-        return bins.ForAll(bin => Precision.AlmostEqualRelative(bin.To - bin.From, width))
-            ? AxisRange.Validated(center, center + (width * int.Max(1, bins.Count - 1))).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
-            : new Figure.Path(new Vector2(first, 0f).Cons(bins.Map((bin, index) => Seq(new Vector2(bin.From, counts[index]), new Vector2(bin.To, counts[index]))).Bind(static steps => steps)).Add(new Vector2(last, 0f))) { Closed = true };
+    private static double Estimated(double[] sorted, double at, double bandwidth) {
+        int Rank(double value) => System.Array.BinarySearch(sorted, value) switch { < 0 and var missed => ~missed, var found => found };
+        ReadOnlySpan<double> near = sorted.AsSpan(Rank(at - (Deviations * bandwidth))..Rank(at + (Deviations * bandwidth)));
+        using SpanOwner<double> weights = SpanOwner<double>.Allocate(near.Length);
+        TensorPrimitives.Subtract(near, at, weights.Span);
+        TensorPrimitives.Divide(weights.Span, bandwidth, weights.Span);
+        TensorPrimitives.Multiply(weights.Span, weights.Span, weights.Span);
+        TensorPrimitives.Multiply(weights.Span, -0.5d, weights.Span);
+        TensorPrimitives.Exp(weights.Span, weights.Span);
+        return TensorPrimitives.Sum<double>(weights.Span) * Constants.InvSqrt2Pi / (sorted.Length * bandwidth);
+    }
+
+    private static Fin<Figure> Binned(Samples samples, float[] edges) {
+        int bins = edges.Length - 1;
+        Dictionary<int, int> held = MemoryMarshal.ToEnumerable(samples.Values)
+            .Select(value => System.Array.BinarySearch(edges, value) switch { < 0 and var missed => ~missed - 1, var found => int.Max(0, found - 1) })
+            .Where(bin => bin >= 0 && bin < bins).CountBy(identity).ToDictionary();
+        float[] counts = [.. Enumerable.Range(0, bins).Select(bin => (float)held.GetValueOrDefault(bin))];
+        float width = edges[1] - edges[0];
+        float center = edges[0] + (width / 2f);
+        return edges.Zip(edges.Skip(1)).All(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
+            ? AxisRange.Validated(center, center + (width * int.Max(1, bins - 1))).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
+            : new Figure.Path([
+                new Vector2(edges[0], 0f),
+                .. counts.SelectMany((count, bin) => (Vector2[])[new(edges[bin], count), new(edges[bin + 1], count)]),
+                new Vector2(edges[^1], 0f),
+            ]) { Closed = true };
     }
 }
 
@@ -67,10 +86,11 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
 public sealed partial class Stacking {
     public static readonly Stacking Overlap = new(static (series, _) => series);
     public static readonly Stacking Stacked = new(static (series, _) => Summed(series, identity));
-    public static readonly Stacking Grouped = new(static (series, plane) => Dodged(series, plane));
+    public static readonly Stacking Grouped = new(Dodged);
     public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static sums => {
         float[] totals = System.Array.ConvertAll(sums[^1], static total => total is 0f ? 1f : total);
-        return sums.Map(sum => Combined(sum, totals, TensorPrimitives.Divide)).Strict();
+        sums.Iter(sum => TensorPrimitives.Divide(sum, totals, sum));
+        return sums;
     }));
 
     [UseDelegateFromConstructor]
@@ -119,7 +139,7 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 
 public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edited) {
     internal View Drawn(PlotPlane plane)
-        => new Handles<PlotPlane>(Value, Points.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
+        => new Handles<PlotPlane>(Value, Points.Fixed(Value.Dimensions.Bind(held => AxisRange.Ends.Map(end => End(plane, held.Along, end)))) with {
             Placed = (brush, at, _) =>
                 from banded in brush.Dimensions.Fold(Some(brush), (held, free) =>
                     from current in held
@@ -135,15 +155,12 @@ public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edit
             },
         ]);
 
-    private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, bool start)
+    private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, Lens<AxisRange, float> end)
         => Lens<PlotPlane, Vector2>.New(
-            brush => along.With(plane.Center, brush.Dimension(along).Map(axis => start ? axis.Domain.From : axis.Domain.To).IfNone(along.Of(plane.Center))),
-            to => brush =>
-                (from axis in brush.Dimension(along)
-                 let edge = Banded(plane, along).Map(band => band.Edge(along.Of(to), 0)).IfNone(along.Of(to))
-                 from range in AxisRange.Validated(start ? edge : axis.Domain.From, start ? axis.Domain.To : edge).ToOption()
-                 from next in brush.WithDomain(along, range)
-                 select next).IfNone(brush));
+            brush => along.With(plane.Center, brush.Dimension(along).Map(axis => end.Get(axis.Domain)).IfNone(along.Of(plane.Center))),
+            to => brush => brush.Dimension(along)
+                .Bind(axis => brush.WithDomain(along, end.Set(Banded(plane, along).Map(band => band.Edge(along.Of(to), 0)).IfNone(along.Of(to)), axis.Domain)))
+                .IfNone(brush));
 
     private static Option<Axis.Band> Banded(PlotPlane plane, PhysicalAxis along) => plane.Dimension(along).Bind(static axis => Optional(axis as Axis.Band));
 }
@@ -208,10 +225,8 @@ public abstract partial record Legend {
             }
         }
 
-        private static Points<AxisRange> Filter { get; } = Points.Fixed([
-            Lens<AxisRange, Vector2>.New(static range => new Vector2(range.From, 0.5f), static to => range => AxisRange.Validated(to.X, range.To).ToOption().IfNone(range)),
-            Lens<AxisRange, Vector2>.New(static range => new Vector2(range.To, 0.5f), static to => range => AxisRange.Validated(range.From, to.X).ToOption().IfNone(range)),
-        ]);
+        private static Points<AxisRange> Filter { get; } = Points.Fixed(AxisRange.Ends.Map(static end =>
+            Lens<AxisRange, Vector2>.New(range => new Vector2(end.Get(range), 0.5f), to => range => end.Set(to.X, range))).Strict());
     }
 }
 

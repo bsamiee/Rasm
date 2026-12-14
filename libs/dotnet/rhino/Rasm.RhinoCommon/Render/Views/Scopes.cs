@@ -41,9 +41,9 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
                     row.TopLevel,
                     icon,
                     collection => Session.Run(Results.Of(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run)), Result.Failure),
-                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(Conversions.Rows(collection), context)), failed: false))))))
+                    (collection, context) => Session.Run(() => Fin.Succ(row.Enabled(collection, context)), failed: false))))))
             .Map(unit);
 
-    private bool Enabled(Seq<RenderContent> selected, RenderContentMenu.Context context)
-        => (Contexts.IsEmpty || Contexts.Contains(context)) && !selected.IsEmpty && selected.ForAll(Scope.Covers);
+    private bool Enabled(RenderContentCollection? collection, RenderContentMenu.Context context)
+        => (Contexts.IsEmpty || Contexts.Contains(context)) && Conversions.Rows(collection) is { IsEmpty: false } selected && selected.ForAll(Scope.Covers);
 }

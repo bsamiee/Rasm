@@ -27,8 +27,17 @@ public sealed partial class DrawingScale {
     public override string ToString() => Terms switch { var (paper, model) => string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}") };
 }
 
-public sealed record ScaleSeries {
-    private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation) => (Members, Notation) = (members, notation);
+public sealed class ScaleSeries {
+    private readonly Seq<(DrawingScale Member, double Logarithm)> _logarithms;
+    private readonly Lazy<FrozenDictionary<string, DrawingScale>> _notations;
+
+    private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation) {
+        (Members, Notation) = (members, notation);
+        _logarithms = members.Map(static member => (member, double.Log(((QuantityValue)member).ToDouble()))).Strict();
+        _notations = new(() => members.Choose(member => notation(member).Map(text => (Text: text, Member: member)))
+            .DistinctBy(static row => row.Text, StringComparer.OrdinalIgnoreCase)
+            .ToFrozenDictionary(static row => row.Text, static row => row.Member, StringComparer.OrdinalIgnoreCase));
+    }
 
     public Seq<DrawingScale> Members { get; }
 
@@ -46,14 +55,16 @@ public sealed record ScaleSeries {
         => Fault.Unless(!members.IsEmpty, DraftingReason.Repeated, members.Count).Map(_ => new ScaleSeries(toSeq(members.Distinct()), notation));
 
     public Option<DrawingScale> Read(string text)
-        => text.Trim() switch { var notation => Members.Find(member => Notation(member).Exists(value => string.Equals(value, notation, StringComparison.OrdinalIgnoreCase))) };
+        => _notations.Value.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text.AsSpan().Trim(), out DrawingScale? member) ? Some(member) : None;
 
     public Option<DrawingScale> Nearest(double ratio, double tolerance)
-        => Some(ratio)
-            .Filter(_ => double.IsFinite(ratio) && ratio > 0d && double.IsFinite(tolerance) && tolerance >= 0d)
-            .Map(valid => Members.Map(member => (Member: member, Error: double.Abs(double.Log(((QuantityValue)member).ToDouble() / valid)))).MinBy(static entry => entry.Error))
-            .Filter(best => best.Error <= double.LogP1(tolerance))
-            .Map(static best => best.Member);
+        => from target in Some(double.Log(ratio))
+           where double.IsFinite(target)
+           from limit in Some(double.LogP1(tolerance))
+           where double.IsFinite(limit) && limit >= 0d
+           let best = _logarithms.MinBy(entry => double.Abs(entry.Logarithm - target))
+           where double.Abs(best.Logarithm - target) <= limit
+           select best.Member;
 
     private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, UnitsNet.Length> paper, Func<DrawingScale, UnitsNet.Length> model)
         => (int)Euclid.LeastCommonMultiple([.. (members.Map(paper) + members.Map(model)).Map(static side => QuantityValue.Reduce(side.Inches) switch { var (_, denominator) => denominator })]) switch {

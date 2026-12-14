@@ -1,6 +1,7 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Array, Console, Effect, FileSystem, Option, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Match, Option, Schema, UndefinedOr } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
@@ -15,35 +16,27 @@ const testOptions = new Map<string, { readonly phase: 'build' | 'test' | 'both' 
         [
             {
                 phase: 'build',
-                flags: [
-                    '-disableAutomaticPackageResolution',
-                    '-disablePackageRepositoryCache',
-                    '-hideShellScriptEnvironment',
-                    '-onlyUsePackageVersionsFromResolvedFile',
-                    '-parallelizeTargets',
-                    '-showBuildTimingSummary',
-                    '-skipMacroValidation',
-                    '-skipPackagePluginValidation',
-                    '-skipPackageSignatureValidation',
-                    '-skipPackageUpdates',
-                ],
-                values: ['-arch', '-clonedSourcePackagesDirPath', '-configuration', '-derivedDataPath', '-enableAddressSanitizer', '-enableThreadSanitizer', '-enableUndefinedBehaviorSanitizer', '-jobs', '-packageCachePath', '-scheme', '-sdk', '-testPlan', '-workspace', '-xcconfig'],
+                flags: ['-disableAutomaticPackageResolution', '-disablePackageRepositoryCache', '-hideShellScriptEnvironment', '-parallelizeTargets', '-showBuildTimingSummary', '-skipPackageSignatureValidation', '-skipPackageUpdates'],
+                values: ['-arch', '-enableAddressSanitizer', '-enableThreadSanitizer', '-enableUndefinedBehaviorSanitizer', '-jobs', '-packageCachePath', '-sdk', '-xcconfig'],
             },
             {
                 phase: 'test',
-                flags: ['-disable-concurrent-destination-testing', '-parallelize-tests-among-destinations', '-retry-tests-on-failure', '-run-tests-until-failure'],
+                flags: ['-disable-concurrent-destination-testing', '-disable-performance-metrics', '-parallelize-tests-among-destinations', '-retry-tests-on-failure', '-run-tests-until-failure'],
                 values: [
                     '-collect-test-diagnostics',
                     '-default-test-execution-time-allowance',
+                    '-enablePerformanceTestsDiagnostics',
                     '-maximum-concurrent-test-device-destinations',
                     '-maximum-concurrent-test-simulator-destinations',
                     '-maximum-parallel-testing-workers',
                     '-maximum-test-execution-time-allowance',
+                    '-maximum-test-repetition-count',
                     '-only-test-configuration',
                     '-parallel-testing-enabled',
                     '-parallel-testing-worker-count',
                     '-skip-test-configuration',
                     '-test-iterations',
+                    '-test-repetition-mode',
                     '-test-repetition-relaunch-enabled',
                     '-test-timeouts-enabled',
                     '-testLanguage',
@@ -52,8 +45,8 @@ const testOptions = new Map<string, { readonly phase: 'build' | 'test' | 'both' 
             },
             {
                 phase: 'both',
-                flags: ['-allowProvisioningDeviceRegistration', '-allowProvisioningUpdates', '-quiet', '-verbose'],
-                values: ['-destination', '-destination-timeout', '-enableCodeCoverage', '-only-testing', '-resultBundleVersion', '-skip-testing', '-toolchain'],
+                flags: ['-allowProvisioningDeviceRegistration', '-allowProvisioningUpdates', '-onlyUsePackageVersionsFromResolvedFile', '-quiet', '-skipMacroValidation', '-skipPackagePluginValidation', '-verbose'],
+                values: ['-clonedSourcePackagesDirPath', '-configuration', '-derivedDataPath', '-destination', '-destination-timeout', '-enableCodeCoverage', '-only-testing', '-resultBundleVersion', '-scheme', '-skip-testing', '-testPlan', '-toolchain', '-workspace'],
             },
             {
                 phase: 'native',
@@ -66,6 +59,7 @@ const testOptions = new Map<string, { readonly phase: 'build' | 'test' | 'both' 
 
 const inlineTestSelector = /^-(?:only|skip)-testing(?=:)/u;
 const buildSetting = /^[A-Za-z_]\w*=/u;
+const BUILD_INVARIANT_BOTH = new Set(['-only-testing', '-skip-testing', '-quiet', '-verbose', '-destination-timeout', '-resultBundleVersion']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -74,10 +68,11 @@ const run = executor(
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists' }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index, replaced by each run' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
+        testStamp: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative stamp path pairing cached build-for-testing outputs with local DerivedData' }),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
     }).annotate({ description: 'Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
-    function* ({ runs, results = [], sdk, dryRun, __unparsed__: unparsed }, { root }) {
+    function* ({ runs, results = [], sdk, testStamp, dryRun, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const stage = yield* fs.makeTempDirectoryScoped();
         const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(root, at) }));
@@ -89,13 +84,20 @@ const run = executor(
                 : [];
         const execute = Effect.forEach(
             runs,
-            ([program, ...args], index) => {
+            Effect.fnUntraced(function* ([program, ...args], index) {
                 const bundle = bundles[index];
                 const isClangTidy = basename(program) === 'clang-tidy';
                 const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
                 const compilerFlags = sdkFlags.length > 0 && isClangTidy ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
-                const archive = join(stage, `${index}.xctestproducts`);
-                const testing = basename(program) === 'xcodebuild' && args[0] === 'test';
+                const [action] = args;
+                const isXcode = basename(program) === 'xcodebuild';
+                const testing = isXcode && (action === 'test' || action === 'test-without-building');
+                const buildingForTesting = isXcode && action === 'build-for-testing';
+                const flagValue = (argv: readonly string[], flag: string) => {
+                    const pos = argv.lastIndexOf(flag);
+                    return pos === -1 ? undefined : argv[pos + 1];
+                };
+                const configuredCount = Math.max(0, args.length - 1);
                 const words = testing ? [...args.slice(1), ...unparsed] : [];
                 const options = Array.unfold(0, (at) =>
                     Option.fromUndefinedOr(words[at]).pipe(
@@ -103,36 +105,85 @@ const run = executor(
                             const inline = inlineTestSelector.exec(word)?.[0];
                             const name = inline ?? word;
                             const option = testOptions.get(name);
-                            const takesValue = option?.takesValue === true && inline === undefined;
+                            const next = words[at + 1];
+                            const unknownFlag = option === undefined && inline === undefined && word.startsWith('-') && !buildSetting.test(word);
+                            const unknownValue = unknownFlag && next !== undefined && !next.startsWith('-') && !buildSetting.test(next);
+                            const takesValue = (option?.takesValue === true && inline === undefined) || unknownValue;
                             const taken = words.slice(at, at + (takesValue ? 2 : 1));
-                            const phase = takesValue && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
-                            return [{ name, phase, args: taken }, at + taken.length] as const;
+                            const phase = UndefinedOr.match(option, {
+                                onDefined: (known) => (known.takesValue && inline === undefined && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : known.phase),
+                                onUndefined: () =>
+                                    Match.value({ setting: buildSetting.test(word), flag: unknownFlag }).pipe(
+                                        Match.when({ setting: true }, () => 'build' as const),
+                                        Match.when({ flag: true }, () => 'test' as const),
+                                        Match.orElse(() => 'native' as const),
+                                    ),
+                            });
+                            return [{ name, phase, args: taken, fromUnparsed: at >= configuredCount }, at + taken.length] as const;
                         }),
                     ),
                 );
-                const plan = options.findLastIndex(({ name, phase }) => name === '-testPlan' && phase === 'build');
-                const selected = options.filter(({ name, phase }, at) => name !== '-testPlan' || phase !== 'build' || at === plan);
-                const archived = testing && !selected.some(({ phase }) => phase === 'native') && selected.some(({ name }) => name === '-workspace');
-                const steps = archived
-                    ? [
-                          ['build-for-testing', ...selected.flatMap((option) => (option.phase === 'test' ? [] : option.args)), '-testProductsPath', archive],
-                          ['test-without-building', '-testProductsPath', archive, ...selected.flatMap((option) => (option.phase === 'build' ? [] : option.args))],
-                      ]
-                    : [testing ? ['test', ...selected.flatMap((option) => option.args)] : [...args, ...compilerFlags, ...unparsed]];
-                const performed = Effect.forEach(
+                const plan = options.findLastIndex(({ name, phase }) => name === '-testPlan' && phase !== 'native');
+                const selected = options.filter(({ name, phase }, at) => name !== '-testPlan' || phase === 'native' || at === plan);
+                const workspaceTest = testing && !selected.some(({ phase }) => phase === 'native') && selected.some(({ name }) => name === '-workspace');
+                const unparsedOverridesBuild = selected.some(({ fromUnparsed, phase, name }) => fromUnparsed && (phase === 'build' || (phase === 'both' && !BUILD_INVARIANT_BOTH.has(name))));
+                const derivedData = testing ? selected.findLast(({ name }) => name === '-derivedDataPath')?.args[1] : flagValue(args, '-derivedDataPath');
+                const scheme = testing ? selected.findLast(({ name }) => name === '-scheme')?.args[1] : flagValue(args, '-scheme');
+                const productsDir = derivedData === undefined ? undefined : join(resolve(root, derivedData), 'Build', 'Products');
+                const localStamp = productsDir !== undefined && scheme !== undefined ? join(productsDir, `.nx-${scheme}.stamp`) : undefined;
+                const cachedStamp = testStamp === undefined ? undefined : resolve(root, testStamp);
+                const readStamp = (file: string) =>
+                    fs.readFileString(file).pipe(
+                        Effect.map((text) => text.trim()),
+                        Effect.option,
+                    );
+                const writeStamp = (file: string, token: string) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(file, `${token}\n`)));
+                const hasTestProducts =
+                    workspaceTest && action === 'test-without-building' && !dryRun && !unparsedOverridesBuild && productsDir !== undefined && scheme !== undefined
+                        ? yield* Effect.all([
+                              fs.exists(productsDir).pipe(Effect.flatMap((present) => (present ? Effect.map(fs.readDirectory(productsDir), (entries) => entries.some((entry) => entry.startsWith(`${scheme}_`) && entry.endsWith('.xctestrun'))) : Effect.succeed(false)))),
+                              cachedStamp !== undefined && localStamp !== undefined
+                                  ? Effect.all([readStamp(cachedStamp), readStamp(localStamp)]).pipe(Effect.map(([expected, actual]) => Option.isSome(expected) && expected.value.length > 0 && Option.isSome(actual) && expected.value === actual.value))
+                                  : Effect.succeed(true),
+                          ]).pipe(Effect.map(([hasXctestrun, stampMatches]) => hasXctestrun && stampMatches))
+                        : false;
+                const buildArgs = selected.flatMap((option) => (option.phase === 'test' ? [] : option.args));
+                const testArgs = selected.flatMap((option) => (option.phase === 'build' ? [] : option.args));
+                const workspaceSteps =
+                    action === 'test-without-building' && (dryRun || hasTestProducts)
+                        ? [['test-without-building', ...testArgs]]
+                        : [
+                              ['build-for-testing', ...buildArgs],
+                              ['test-without-building', ...testArgs],
+                          ];
+                const directStep = testing ? [action === 'test-without-building' ? 'test' : action, ...selected.flatMap((option) => option.args)] : [...args, ...compilerFlags, ...unparsed];
+                const steps = workspaceTest ? workspaceSteps : [directStep];
+                const syncLocalStamp =
+                    !dryRun && localStamp !== undefined && cachedStamp !== undefined
+                        ? Effect.flatMap(readStamp(cachedStamp), (existing) =>
+                              writeStamp(
+                                  localStamp,
+                                  Option.getOrElse(existing, () => SecureRandom.uuidV7Unsafe()),
+                              ),
+                          )
+                        : Effect.void;
+                yield* Effect.forEach(
                     steps,
                     (step, phase) => {
                         const command = [program, ...step, ...resultFlags] as const;
                         return dryRun
                             ? Console.log(`would run: ${CommandLine.display(command)}`)
-                            : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, ...(isClangTidy && { env: { CLANGD_FLAGS: '--query-driver' } }), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(
+                            : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(
+                                  Effect.andThen(step[0] === 'build-for-testing' && workspaceTest ? syncLocalStamp : Effect.void),
                                   Effect.asVoid,
                               );
                     },
                     { discard: true },
                 );
-                return dryRun || !archived ? performed : performed.pipe(Effect.ensuring(fs.remove(archive, { recursive: true, force: true }).pipe(Effect.orDie)));
-            },
+                yield* buildingForTesting && !dryRun && cachedStamp !== undefined && localStamp !== undefined
+                    ? Effect.sync(() => SecureRandom.uuidV7Unsafe()).pipe(Effect.flatMap((token) => Effect.all([writeStamp(cachedStamp, token), writeStamp(localStamp, token)], { concurrency: 'unbounded', discard: true })))
+                    : Effect.void;
+            }),
             { discard: true },
         );
         yield* dryRun

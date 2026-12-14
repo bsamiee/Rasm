@@ -128,7 +128,7 @@ public enum ParticleLayers: Sendable {
 
         init(count: UInt64, device: any MTLDevice, options: MTLResourceOptions) throws(RenderingError) {
             try RenderingError.require(1...(UInt64(1) << (UInt32.bitWidth - 2)) ~= count, .parameters)
-            halfSlots = 1 << (Int.bitWidth - (Int(count) - 1).leadingZeroBitCount)
+            halfSlots = max(DescendingKeySort.minimumLength, 1 << (Int.bitWidth - (Int(count) - 1).leadingZeroBitCount))
             drawOffset = 2 * halfSlots * MemoryLayout<SIMD2<UInt32>>.stride
             countsOffset = drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride
             dispatchOffset = countsOffset + MemoryLayout<SIMD2<UInt32>>.stride
@@ -288,20 +288,14 @@ public enum ParticleLayers: Sendable {
         }
     }
 
-    /// Last bitonic stage clears its direction mask, as both image blocks finish descending and no comparison crosses their boundary
     private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) -> [Pass] {
         let halfSlots = keys.halfSlots
-        let stages = halfSlots.trailingZeroBitCount
         let ordering = SIMD4(UInt32(halfSlots), order.rawValue, UInt32(imageParticleVertices), groupWidth)
         let threshold = SIMD4(layout.pixels.x, layout.pixels.y, minimumAlpha, 0)
         let evaluate = EffectLibrary.pass(
             "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .array(layout.bounds), .value(ordering), .value(threshold)],
             grid: .threads(MTLSize(width: 2 * halfSlots, height: 1, depth: 1)))
-        let passes = (0..<stages).flatMap { stage in (0...stage).reversed().map { (stage, $0) } }.map { stage, step in
-            let directionMask = stage + 1 < stages ? UInt32(2) << stage : 0
-            return EffectLibrary.pass(
-                "descending_key_sort", buffers: [.buffer(keys.buffer), .value(SIMD2(UInt32(1) << step, directionMask))], grid: .threads(MTLSize(width: halfSlots, height: 1, depth: 1)))
-        }
+        let passes = DescendingKeySort.passes(keys.buffer, runs: 2, length: halfSlots) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
         let coverageBindings: [Pass.Argument] = [
             .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset), .buffer(keys.buffer, offset: keys.dispatchOffset)
         ]

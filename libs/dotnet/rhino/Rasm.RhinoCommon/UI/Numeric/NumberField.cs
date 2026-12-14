@@ -14,15 +14,17 @@ namespace Rasm.RhinoCommon.UI.Numeric;
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class NumberScale {
     public static readonly NumberScale Linear = new(
-        static (range, value) => (value - range.Low) / (range.High - range.Low),
-        static (range, fraction) => range.Low + (fraction * (range.High - range.Low)));
+        static (range, value) => ((value / 2d) - (range.Low / 2d)) / ((range.High / 2d) - (range.Low / 2d)),
+        static (range, fraction) => double.Lerp(range.Low, range.High, fraction));
 
     public static readonly NumberScale Logarithmic = new(
         static (range, value) => Math.Log(value / range.Low) / Math.Log(range.High / range.Low),
         static (range, fraction) => range.Low * Math.Pow(range.High / range.Low, fraction));
 
+    public double Fraction(NumberRange range, double value) => range.High > range.Low ? Placed(range, value) : 0d;
+
     [UseDelegateFromConstructor]
-    public partial double Fraction(NumberRange range, double value);
+    private partial double Placed(NumberRange range, double value);
 
     [UseDelegateFromConstructor]
     public partial double Value(NumberRange range, double fraction);
@@ -36,7 +38,11 @@ public sealed record NumberRange(double Low, double High) {
     public Option<double> Rest { get; init; }
     public Option<int> Decimals { get; init; }
     public Option<string> Suffix { get; init; }
-    public NumberScale Scale { get; init; } = NumberScale.Linear;
+
+    public NumberScale Scale {
+        get;
+        init => field = Fault.Unless(value != NumberScale.Logarithmic || Low > 0d, RhinoReason.Invalid, (Low, High)).Map(_ => value).ThrowIfFail();
+    } = NumberScale.Linear;
 
     public double Clamped(double value) => double.Clamp(value, Low, High);
 
@@ -47,7 +53,7 @@ public sealed record NumberRange(double Low, double High) {
 
     public double Snapped(double value)
         => Clamped(Step.Match(
-            Some: step => Origin.IfNone(Low) switch {
+            Some: step => Origin.IfNone(double.IsFinite(High - Low) ? Low : 0d) switch {
                 var origin => origin + (Math.Round((value - origin) / step, MidpointRounding.ToEven) * step),
             },
             None: () => Scale.Value(this, Math.Round(Scale.Fraction(this, value) * Divisions, MidpointRounding.ToEven) / Divisions)));
@@ -61,19 +67,25 @@ public sealed record NumberRange(double Low, double High) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ScaledField : NumericUpDownWithUnitParsing {
-    private readonly NumberRange _range;
-
+public sealed class ScaledField : NumericUpDownWithUnitParsing {
     internal ScaledField(NumberRange range) {
-        _range = range;
+        Range = range;
         range.Applied(this);
     }
 
+    public NumberRange Range { get; private set; }
+
+    internal IO<Unit> Ranged(NumberRange range)
+        => unless(Range == range, IO.lift(() => {
+            Range = range;
+            range.Applied(this);
+        })).As();
+
     protected override double UpdateValueForStepWheelOrDrag(double current, bool up, int dragDistance = -1)
         => (Keyboard.Modifiers & (Keys.Shift | Application.Instance.CommonModifier)) switch {
-            Keys.None when _range.Step.IsSome => base.UpdateValueForStepWheelOrDrag(current, up, dragDistance),
-            var modifiers => _range.Stepped(current, (dragDistance < 0 ? 1d : dragDistance) * (up ? 1d : -1d) * (modifiers.HasFlag(Application.Instance.CommonModifier) ? 0.1d : 1d)) switch {
-                var stepped => modifiers.HasFlag(Keys.Shift) ? _range.Snapped(stepped) : stepped,
+            Keys.None when Range.Step.IsSome => base.UpdateValueForStepWheelOrDrag(current, up, dragDistance),
+            var modifiers => Range.Stepped(current, (dragDistance < 0 ? 1d : dragDistance) * (up ? 1d : -1d) * (modifiers.HasFlag(Application.Instance.CommonModifier) ? 0.1d : 1d)) switch {
+                var stepped => modifiers.HasFlag(Keys.Shift) ? Range.Snapped(stepped) : stepped,
             },
         };
 }
@@ -86,19 +98,21 @@ internal static class NumberFields {
 
     // --- [SCALARS]
 
-    public static IO<(NumericUpDownWithUnitParsing Control, Func<Option<double>, IO<Unit>> Show)> Scalar(NumberRange range, Func<Edit<double>, IO<Unit>> edited)
+    public static IO<(ScaledField Control, Func<Option<double>, IO<Unit>> Show)> Scalar(NumberRange range, Func<Edit<double>, IO<Unit>> edited)
         => from field in use(() => Values.Fielded(new ScaledField(range)))
            from digits in Values.Digits(field)
-           from show in Values.Bound(field, Values.Numeric(field), Values.Stepping, None, None, edited)
-           select (Control: (NumericUpDownWithUnitParsing)field, Show: show);
+           from show in Values.Bound(field, Values.Numeric(field), Values.Stepping, None, edited)
+           select (Control: field, Show: show);
 
     // --- [DISTANCES]
 
-    public static IO<Unit> Measured(NumericUpDownWithUnitParsing field, RhinoDoc doc, Space space)
+    public static IO<Unit> Measured(RhinoDoc doc, Space space, params Seq<NumericUpDownWithUnitParsing> fields)
         => from units in IO.lift(static () => new DocumentUnits())
            from bound in IO.lift(() => {
-               field.DataContext = units;
-               space.Switch((Field: field, Units: units), model: static held => held.Field.UseViewModelUnits(held.Units), page: static held => held.Field.UseViewPageUnits(held.Units));
+               fields.Iter(field => {
+                   field.DataContext = units;
+                   space.Switch((Field: field, Units: units), model: static held => held.Field.UseViewModelUnits(held.Units), page: static held => held.Field.UseViewPageUnits(held.Units));
+               });
                units.UnitsDistanceDisplayAndPrecisionFromDoc(doc);
            })
            from followed in Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber)

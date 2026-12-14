@@ -76,14 +76,16 @@ const rule = createConformanceRule<{
             const constraint = Option.map(entry, Struct.get('constraint'));
             const preservedTags = (node.data.tags ?? []).filter((tag) => !EPHEMERAL_TAG.test(tag));
             const ephemeralTags = [...Option.toArray(layer).map((found) => `layer:${found}`), Option.match(constraint, { onNone: () => UNCONSTRAINED_TAG, onSome: Struct.get('sourceTag') })];
+            const tags = Array.dedupe([...preservedTags, ...ephemeralTags]);
             return {
-                node: { ...node, data: { ...node.data, tags: Array.dedupe([...preservedTags, ...ephemeralTags]) } },
+                node: { ...node, data: { ...node.data, tags } },
+                tagSet: new Set(tags),
                 constraint,
                 allowApps: Option.match(entry, { onNone: Function.constTrue, onSome: Struct.get('allowApps') }),
             };
         });
-        const constraints = Record.getSomes(Record.map(classified, Struct.get('constraint')));
-        const depConstraints: DepConstraint[] = Array.dedupe([...Record.values(constraints), { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])]);
+        const uniqueLayerConstraints = Record.values(Record.fromIterableWith(Record.values(Record.getSomes(Record.map(classified, Struct.get('constraint')))), (constraint) => [constraint.sourceTag, constraint] as const));
+        const depConstraints: DepConstraint[] = Array.dedupe([...uniqueLayerConstraints, { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])]);
         const dependenciesByRole = Record.map(dependencies, (edges, source) => {
             const roots: unknown = nodes[source]?.data.metadata?.['compilerDependencies'];
             return isCompilerDependencies(roots)
@@ -114,8 +116,8 @@ const rule = createConformanceRule<{
                         ({ target }) =>
                             !allowApps ||
                             Option.exists(constraint, ({ onlyDependOnProjectsWithTags, notDependOnProjectsWithTags = [] }) => {
-                                const tags = new Set(classified[target]?.node.data.tags);
-                                return !onlyDependOnProjectsWithTags.some((tag) => tags.has(tag)) || notDependOnProjectsWithTags.some((tag) => tags.has(tag));
+                                const tags = classified[target]?.tagSet;
+                                return tags === undefined || !onlyDependOnProjectsWithTags.some((tag) => tags.has(tag)) || notDependOnProjectsWithTags.some((tag) => tags.has(tag));
                             }),
                     )
                     .flatMap(({ target }) => {

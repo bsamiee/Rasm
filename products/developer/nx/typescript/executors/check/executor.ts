@@ -89,7 +89,7 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                         );
                         const parallel = [
                             ...tarballs.map((file) => execute({ command: ['publint', 'run', file, '--strict'] })),
-                            ...Array.fromNullishOr(options.knip).map(({ config, workspaces }) => execute({ command: ['knip', ...Array.fromNullishOr(config).flatMap((at) => ['--config', at]), ...workspaces.flatMap((workspace) => ['--workspace', workspace])], cwd: '.' })),
+                            ...Array.fromNullishOr(options.knip).map(({ config, workspaces }) => execute({ command: ['knip', '--cache', '--cache-location', '.cache/knip', ...Array.fromNullishOr(config).flatMap((at) => ['--config', at]), ...workspaces.flatMap((workspace) => ['--workspace', workspace])], cwd: '.' })),
                             ...Array.fromNullishOr(options.stylelint).map((command) => execute({ ...command, cwd: command.cwd ?? '.' })),
                             ...Array.fromNullishOr(options.jscpd).map(({ config }) => execute({ command: ['jscpd', '--config', config, '.'], cwd: '.' })),
                         ];

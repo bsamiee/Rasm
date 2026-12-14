@@ -13,8 +13,8 @@ public static class Appearances {
             Seq(
                 Row.Of("Theme", RhinoTheme.Current, themes.Map(static theme => new ChoiceItem<string>(theme.Name, theme.Name))),
                 Row.Of("Dark mode", Appearance.DarkMode),
-                Row.Of("Command prompt", Appearance.PromptLocation, toSeq(CommandPromptLocation.Items).Map(static location => new ChoiceItem<CommandPromptLocation>(location, location.Name))),
-                Row.Of("Prompt style", Appearance.PromptStyle, toSeq(Enum.GetValues<CommandPromptStyle>()).Map(static style => new ChoiceItem<CommandPromptStyle>(style, style.ToString()))),
+                Row.Of("Command prompt", Appearance.PromptLocation, s_promptLocations),
+                Row.Of("Prompt style", Appearance.PromptStyle, s_promptStyles),
                 Row.Of("Autocomplete commands", Appearance.AutocompleteCommands),
                 Row.Of("Fuzzy autocomplete", Appearance.FuzzyAutocomplete),
                 Row.Of("Toolbar icon size", Whole(Appearance.ToolBarImageSize), s_iconRange),
@@ -22,6 +22,12 @@ public static class Appearances {
                 Row.Of("Panel button size", Whole(Appearance.PanelButtonSize), s_iconRange),
                 Row.Of("Sidebar", Toolbars.Sidebar))
             + extra);
+
+    private static readonly Seq<ChoiceItem<CommandPromptLocation>> s_promptLocations =
+        toSeq(CommandPromptLocation.Items).Map(static location => new ChoiceItem<CommandPromptLocation>(location, location.Name)).Strict();
+
+    private static readonly Seq<ChoiceItem<CommandPromptStyle>> s_promptStyles =
+        toSeq(Enum.GetValues<CommandPromptStyle>()).Map(static style => new ChoiceItem<CommandPromptStyle>(style, style.ToString())).Strict();
 
     private static readonly NumberRange s_iconRange = new(16d, 64d) { Step = Some(1d), Decimals = Some(0) };
 

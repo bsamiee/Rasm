@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
+public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
 
     // --- [EXPECTED]
 
@@ -19,7 +19,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
     // --- [RECORDS]
 
     [Fact]
-    public Task ReportsRecordValueThatCanBeASentinelButNotAPresentOrOverwrittenValue() => new CSharpAnalyzerTest<SentinelAnalyzer> {
+    public Task ReportsRecordValueThatCanBeASentinelButNotAPresentOrOverwrittenValue() => new CSharpAnalyzerTest<SentinelRule> {
         TestCode = """
             using System;
             using LanguageExt;
@@ -78,7 +78,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => new CSharpAnalyzerTest<SentinelAnalyzer> {
+    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => new CSharpAnalyzerTest<SentinelRule> {
         TestState = { Sources = {
             ("/Models.cs", """
             using System;

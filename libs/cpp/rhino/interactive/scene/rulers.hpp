@@ -18,6 +18,11 @@ struct Margin {
     double reach;
 };
 
+struct Grip {
+    ON_3dPoint point;
+    double radius;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto sample(const Reader& reader, const rasm_rhino_rail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
@@ -26,6 +31,6 @@ auto ruler_curve_of(const Reader& reader, const rasm_rhino_ruler& ruler) -> std:
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
-auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, const std::optional<ON_3dPoint>& handle, double radius) -> std::optional<Margin>;
+auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, const std::optional<Grip>& grip) -> std::optional<Margin>;
 
 }

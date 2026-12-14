@@ -1,5 +1,9 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/optics/sharpen.h"
 #include "graphics/shading/primitives.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -7,6 +11,5 @@
     const Sharpen_parameters parameters = parameters_of<Sharpen_parameters>(step);
     const float2 rise = parameters.rise.read(position).xy;
     const float strength = metal::max(1.0F - parameters.scale * metal::max(rise.x, rise.y), 0.0F);
-    const float3 sharpened = color.rgb - parameters.laplacian.read(position).rgb * (strength * parameters.amount / 6.0F);
-    return float4(metal::select(color.rgb, sharpened, bool3(color.a > 0.0F && parameters.amount != 0.0F && strength != 0.0F)), color.a);
+    return color.a > 0.0F && parameters.amount != 0.0F && strength != 0.0F ? float4(color.rgb - parameters.laplacian.read(position).rgb * (strength * parameters.amount / 6.0F), color.a) : color;
 }

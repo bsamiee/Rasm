@@ -33,54 +33,50 @@ public static class Step {
     // --- [COMPONENTS]
 
     extension(GeometryBase geometry) {
-        public Fin<Seq<ComponentIndex>> Within(Seq<ComponentIndex> components)
-            => Products.Each(components, (component, at) => Holds(geometry, component).Match(
-                Some: held => held
-                    ? Fin.Succ(component)
-                    : Fault.Of(RhinoReason.OutOfRange, (Component: component, Geometry: geometry.ObjectType), at),
-                None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at)));
+        public Fin<Seq<ComponentIndex>> Within(Seq<ComponentIndex> components) => Held(geometry, components, static component => component);
 
-        public Fin<Seq<int>> Within(ComponentIndexType kind, Seq<int> indices)
-            => geometry.Within(indices.Map(index => new ComponentIndex(kind, index))).Map(static held => held.Map(static component => component.Index));
+        public Fin<Seq<int>> Within(ComponentIndexType kind, Seq<int> indices) => Held(geometry, indices, index => new ComponentIndex(kind, index));
     }
 
-    private static Option<bool> Holds(GeometryBase geometry, ComponentIndex component)
-        => component.ComponentIndexType switch {
-            ComponentIndexType.BrepVertex => Counted<Brep>(geometry, component.Index, static brep => brep.Vertices.Count),
-            ComponentIndexType.BrepEdge => Counted<Brep>(geometry, component.Index, static brep => brep.Edges.Count),
-            ComponentIndexType.BrepFace => Counted<Brep>(geometry, component.Index, static brep => brep.Faces.Count),
-            ComponentIndexType.BrepTrim => Counted<Brep>(geometry, component.Index, static brep => brep.Trims.Count),
-            ComponentIndexType.BrepLoop => Counted<Brep>(geometry, component.Index, static brep => brep.Loops.Count),
-            ComponentIndexType.MeshVertex => Counted<Mesh>(geometry, component.Index, static mesh => mesh.Vertices.Count),
-            ComponentIndexType.MeshTopologyVertex => Counted<Mesh>(geometry, component.Index, static mesh => mesh.TopologyVertices.Count),
-            ComponentIndexType.MeshTopologyEdge => Counted<Mesh>(geometry, component.Index, static mesh => mesh.TopologyEdges.Count),
-            ComponentIndexType.MeshFace => Counted<Mesh>(geometry, component.Index, static mesh => mesh.Faces.Count),
-            ComponentIndexType.MeshNgon => Counted<Mesh>(geometry, component.Index, static mesh => mesh.Ngons.Count),
-            ComponentIndexType.PolycurveSegment => Counted<PolyCurve>(geometry, component.Index, static polycurve => polycurve.SegmentCount),
-            ComponentIndexType.PointCloudPoint => Counted<PointCloud>(geometry, component.Index, static cloud => cloud.Count),
-            ComponentIndexType.ExtrusionBottomProfile or ComponentIndexType.ExtrusionTopProfile or ComponentIndexType.ExtrusionWallSurface =>
-                Counted<Extrusion>(geometry, component.Index, static extrusion => extrusion.ProfileCount),
-            ComponentIndexType.ExtrusionWallEdge => Counted<Extrusion>(geometry, component.Index, static extrusion => 2 * extrusion.ProfileCount),
-            ComponentIndexType.ExtrusionCapSurface => Tested<Extrusion>(geometry, component.Index, static (extrusion, index) =>
-                index is 0 ? extrusion.IsCappedAtBottom : index is 1 && extrusion.IsCappedAtTop),
-            ComponentIndexType.ExtrusionPath => Tested<Extrusion>(geometry, component.Index, static (_, index) => index is >= -1 and <= 1),
-            ComponentIndexType.SubdVertex or ComponentIndexType.SubdEdge or ComponentIndexType.SubdFace =>
-                Tested<SubD>(geometry, component.Index, (subd, id) => id > 0 && subd.ComponentFromComponentIndex(component) is not null),
-            ComponentIndexType.HatchLoop => Counted<Hatch>(geometry, component.Index, static hatch =>
-                Seq(hatch.Get2dCurves(outer: true), hatch.Get2dCurves(outer: false)).Sum(static loops => loops.Count(static curve => {
-                    using Curve? held = curve;
-                    return held is not null;
-                }))),
-            ComponentIndexType.InvalidType or ComponentIndexType.NoType or ComponentIndexType.InstanceDefinitionPart or ComponentIndexType.GroupMember
-                or ComponentIndexType.DimLinearPoint or ComponentIndexType.DimRadialPoint or ComponentIndexType.DimAngularPoint or ComponentIndexType.DimOrdinatePoint
-                or ComponentIndexType.DimTextPoint or ComponentIndexType.DimCentermarkPoint or ComponentIndexType.DimLeaderPoint => None,
+    private static Fin<Seq<T>> Held<T>(GeometryBase geometry, Seq<T> items, Func<T, ComponentIndex> indexed) {
+        Func<ComponentIndexType, Option<Func<int, bool>>> tests = memoUnsafe((ComponentIndexType kind) => Tested(geometry, kind));
+        return Products.Each(items, (item, at) => indexed(item) switch {
+            var component => tests(component.ComponentIndexType).Match(
+                Some: holds => holds(component.Index)
+                    ? Fin.Succ(item)
+                    : Fault.Of(RhinoReason.OutOfRange, (Component: component, Geometry: geometry.ObjectType), at),
+                None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at)),
+        });
+    }
+
+    private static Option<Func<int, bool>> Tested(GeometryBase geometry, ComponentIndexType kind)
+        => (geometry, kind) switch {
+            (Brep brep, ComponentIndexType.BrepVertex) => Below(brep.Vertices.Count),
+            (Brep brep, ComponentIndexType.BrepEdge) => Below(brep.Edges.Count),
+            (Brep brep, ComponentIndexType.BrepFace) => Below(brep.Faces.Count),
+            (Brep brep, ComponentIndexType.BrepTrim) => Below(brep.Trims.Count),
+            (Brep brep, ComponentIndexType.BrepLoop) => Below(brep.Loops.Count),
+            (Mesh mesh, ComponentIndexType.MeshVertex) => Below(mesh.Vertices.Count),
+            (Mesh mesh, ComponentIndexType.MeshTopologyVertex) => Below(mesh.TopologyVertices.Count),
+            (Mesh mesh, ComponentIndexType.MeshTopologyEdge) => Below(mesh.TopologyEdges.Count),
+            (Mesh mesh, ComponentIndexType.MeshFace) => Below(mesh.Faces.Count),
+            (Mesh mesh, ComponentIndexType.MeshNgon) => Below(mesh.Ngons.Count),
+            (PolyCurve polycurve, ComponentIndexType.PolycurveSegment) => Below(polycurve.SegmentCount),
+            (PointCloud cloud, ComponentIndexType.PointCloudPoint) => Below(cloud.Count),
+            (Extrusion extrusion, ComponentIndexType.ExtrusionBottomProfile or ComponentIndexType.ExtrusionTopProfile or ComponentIndexType.ExtrusionWallSurface) => Below(extrusion.ProfileCount),
+            (Extrusion extrusion, ComponentIndexType.ExtrusionWallEdge) => Below(2 * extrusion.ProfileCount),
+            (Extrusion extrusion, ComponentIndexType.ExtrusionCapSurface) => Some<Func<int, bool>>(index => (index is 0 && extrusion.IsCappedAtBottom) || (index is 1 && extrusion.IsCappedAtTop)),
+            (Extrusion, ComponentIndexType.ExtrusionPath) => Some<Func<int, bool>>(static index => index is >= -1 and <= 1),
+            (SubD subd, ComponentIndexType.SubdVertex or ComponentIndexType.SubdEdge or ComponentIndexType.SubdFace) =>
+                Some<Func<int, bool>>(id => id > 0 && subd.ComponentFromComponentIndex(new ComponentIndex(kind, id)) is not null),
+            (Hatch hatch, ComponentIndexType.HatchLoop) => Below(Seq(hatch.Get2dCurves(outer: true), hatch.Get2dCurves(outer: false)).Sum(static loops => loops.Count(static curve => {
+                using Curve? held = curve;
+                return held is not null;
+            }))),
+            _ => None,
         };
 
-    private static Option<bool> Counted<T>(GeometryBase geometry, int index, Func<T, int> count) where T : GeometryBase
-        => Tested<T>(geometry, index, (held, at) => at >= 0 && at < count(held));
-
-    private static Option<bool> Tested<T>(GeometryBase geometry, int index, Func<T, int, bool> holds) where T : GeometryBase
-        => geometry is T held ? Some(holds(held, index)) : None;
+    private static Option<Func<int, bool>> Below(int count) => Some<Func<int, bool>>(index => index >= 0 && index < count);
 }
 
 public static class Stage {

@@ -9,7 +9,7 @@ Null-forgiving operator on a nullable result, lift the absence.
 |  [01]   | Name     | `NullForgiving`                  |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `NullForgivingAnalyzer`          |
+|  [04]   | Analyzer | `NullForgivingRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

@@ -2,6 +2,12 @@
 
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constant bool fluid_swirls [[function_constant(0)]];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto velocity_at(const metal::texture2d<float, metal::access::sample> velocity, const float2 p) -> float2 {
@@ -13,23 +19,30 @@ static inline auto backtrace(const metal::texture2d<float, metal::access::sample
     return p - dt * velocity_at(velocity, p - (0.5F * dt) * velocity_at(velocity, p));
 }
 
-static inline auto curl_at(const metal::texture2d<float, metal::access::sample> velocity, const float2 p) -> float {
-    const float2 x(1.0F, 0.0F);
-    const float2 y(0.0F, 1.0F);
-    return 0.5F * (velocity_at(velocity, p + x).y - velocity_at(velocity, p - x).y - velocity_at(velocity, p + y).x + velocity_at(velocity, p - y).x);
-}
-
-static inline auto confinement(const metal::texture2d<float, metal::access::sample> velocity, const float2 p) -> float2 {
-    const float2 curl_gradient = central_difference([&](const float2 at) { return metal::abs(curl_at(velocity, at)); }, p, 1.0F);
-    return safe_normalize(curl_gradient).yx * float2(1.0F, -1.0F) * curl_at(velocity, p);
+static inline auto confinement(const metal::texture2d<float, metal::access::read> vorticity, const uint2 at) -> float2 {
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+    const int2 p = int2(at);
+    const float4 around(
+        vorticity.read(edge, p, int2(1, 0)).r, vorticity.read(edge, p, int2(0, 1)).r, vorticity.read(edge, p, int2(-1, 0)).r, vorticity.read(edge, p, int2(0, -1)).r);
+    const float4 spin = metal::abs(around);
+    return safe_normalize(spin.xy - spin.zw).yx * float2(1.0F, -1.0F) * vorticity.read(at).r;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void field_fluid_vorticity(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> velocity [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
+    const float2 p = float2(gid) + 0.5F;
+    const float2 x(1.0F, 0.0F);
+    const float curl = velocity_at(velocity, p + x).y - velocity_at(velocity, p - x).y - velocity_at(velocity, p + x.yx).x + velocity_at(velocity, p - x.yx).x;
+    output.write(float4(0.5F * curl), gid);
+}
 
 [[kernel]] void field_fluid_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> velocity [[texture(1)]],
     metal::texture2d<float, metal::access::read> force [[texture(2)]],
     metal::texture2d<float, metal::access::read> dye [[texture(3)]],
+    metal::texture2d<float, metal::access::read> vorticity [[texture(4)]],
     constant float& delta_time [[buffer(0)]],
     constant float& damping [[buffer(1)]],
     constant float2& forces [[buffer(2)]],
@@ -39,10 +52,9 @@ static inline auto confinement(const metal::texture2d<float, metal::access::samp
     const float2 u = backtrace(velocity, p + float2(0.5F, 0.0F), dt);
     const float2 v = backtrace(velocity, p + float2(0.0F, 0.5F), dt);
     const float2 advected(velocity_at(velocity, u).x, velocity_at(velocity, v).y);
-    const float2 swirl = forces.y != 0.0F ? forces.y * confinement(velocity, p) : float2(0.0F);
-    const float2 buoyancy(0.0F, -forces.x * dye.read(gid).a);
-    const float2 acceleration = force.read(gid).xy + buoyancy + swirl;
-    const float2 next = advected * metal::exp(-metal::max(damping, 0.0F) * dt) + dt * acceleration;
+    const float2 swirl = is_function_constant_defined(fluid_swirls) && fluid_swirls ? forces.y * confinement(vorticity, gid) : float2(0.0F);
+    const float2 acceleration = force.read(gid).xy + float2(0.0F, -forces.x * dye.read(gid).a) + swirl;
+    const float2 next = advected * metal::fast::exp(-metal::max(damping, 0.0F) * dt) + dt * acceleration;
     const bool2 interior = gid + 1U < uint2(output.get_width(), output.get_height());
     output.write(float4(metal::select(float2(0.0F), next, interior), 0.0F, 1.0F), gid);
 }
@@ -56,18 +68,17 @@ static inline auto confinement(const metal::texture2d<float, metal::access::samp
     output.write(float4(right - left + bottom - top, 0.0F, 0.0F, 1.0F), gid);
 }
 
-[[kernel]] void field_fluid_pressure(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> pressure [[texture(1)]],
-    metal::texture2d<float, metal::access::read> divergence [[texture(2)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler zero(metal::coord::pixel, metal::address::clamp_to_zero);
-    const int2 p = int2(gid);
-    const float neighbors = pressure.read(zero, p, int2(-1, 0)).r + pressure.read(zero, p, int2(1, 0)).r + pressure.read(zero, p, int2(0, -1)).r + pressure.read(zero, p, int2(0, 1)).r;
-    const bool2 before = gid > 0U;
-    const bool2 after = gid + 1U < uint2(output.get_width(), output.get_height());
-    const float diagonal = float(uint(before.x) + uint(before.y) + uint(after.x) + uint(after.y));
-    const float jacobi = (neighbors - divergence.read(gid).r) / metal::max(diagonal, 1.0F);
-    output.write(float4(metal::mix(pressure.read(gid).r, jacobi, 2.0F / 3.0F), 0.0F, 0.0F, 1.0F), gid);
+[[kernel]] void field_fluid_pressure(metal::texture2d<float, metal::access::read_write> pressure [[texture(0)]],
+    metal::texture2d<float, metal::access::read> divergence [[texture(1)]],
+    constant float2& parity_relaxation [[buffer(0)]],
+    const uint2 pair [[thread_position_in_grid]]) {
+    const uint2 size(divergence.get_width(), divergence.get_height());
+    const uint2 p(2U * pair.x + ((pair.y + uint(parity_relaxation.x)) & 1U), pair.y);
+    const float own = pressure.read(p).r;
+    const auto neighbor = [&](const bool within, const uint2 at) { return within ? float2(pressure.read(at).r, 1.0F) : float2(0.0F); };
+    const float2 around = neighbor(p.x > 0U, p - uint2(1U, 0U)) + neighbor(p.y > 0U, p - uint2(0U, 1U)) + neighbor(p.x + 1U < size.x, p + uint2(1U, 0U)) + neighbor(p.y + 1U < size.y, p + uint2(0U, 1U));
+    const float solved = (around.x - divergence.read(metal::min(p, size - 1U)).r) / metal::max(around.y, 1.0F);
+    pressure.write(float4(own + parity_relaxation.y * (solved - own)), p);
 }
 
 [[kernel]] void field_fluid_project(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -76,8 +87,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::samp
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const int2 p = int2(gid);
-    const float center = pressure.read(gid).r;
-    const float2 gradient = float2(pressure.read(edge, p, int2(1, 0)).r, pressure.read(edge, p, int2(0, 1)).r) - center;
+    const float2 gradient = float2(pressure.read(edge, p, int2(1, 0)).r, pressure.read(edge, p, int2(0, 1)).r) - pressure.read(gid).r;
     const bool2 interior = gid + 1U < uint2(output.get_width(), output.get_height());
     output.write(float4(metal::select(float2(0.0F), velocity.read(gid).xy - gradient, interior), 0.0F, 1.0F), gid);
 }
@@ -92,14 +102,14 @@ static inline auto confinement(const metal::texture2d<float, metal::access::samp
 }
 
 [[kernel]] void field_fluid_dust(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> dust [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> velocity [[texture(2)]],
-    metal::texture2d<float, metal::access::read> injection [[texture(3)]],
-    metal::texture2d<float, metal::access::sample> predicted [[texture(4)]],
+    metal::texture2d<float, metal::access::write> history [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> dust [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> velocity [[texture(3)]],
+    metal::texture2d<float, metal::access::read> injection [[texture(4)]],
+    metal::texture2d<float, metal::access::sample> predicted [[texture(5)]],
     constant float& delta_time [[buffer(0)]],
     constant float& dissipation [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(relaxed)
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
     const float dt = metal::max(delta_time, 0.0F);
@@ -113,9 +123,11 @@ static inline auto confinement(const metal::texture2d<float, metal::access::samp
     const float4 upper = metal::max(metal::max(a, b), metal::max(c, d));
     const float4 backward = predicted.sample(linear, backtrace(velocity, p, -dt));
     const float4 corrected = predicted.read(gid) + 0.5F * (dust.read(gid) - backward);
-    const float4 advected = metal::clamp(corrected, lower, upper) * metal::exp(-metal::max(dissipation, 0.0F) * dt);
+    const float4 advected = metal::clamp(corrected, lower, upper) * metal::fast::exp(-metal::max(dissipation, 0.0F) * dt);
     const float4 source = injection.read(gid);
-    const float alpha = 1.0F - metal::exp(-metal::max(source.a, 0.0F) * dt);
+    const float alpha = 1.0F - metal::fast::exp(-metal::max(source.a, 0.0F) * dt);
     const float3 color = source.a > 0.0F ? source.rgb * (alpha / source.a) : float3(0.0F);
-    output.write(float4(color, alpha) + advected * (1.0F - alpha), gid);
+    const float4 next = float4(color, alpha) + advected * (1.0F - alpha);
+    history.write(next, gid);
+    output.write(next, gid);
 }

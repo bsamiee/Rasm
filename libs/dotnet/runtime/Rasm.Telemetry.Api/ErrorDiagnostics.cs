@@ -21,12 +21,11 @@ public static partial class ErrorDiagnostics {
             .IfNone(() => error.Head.Code is 0 ? error.Head.GetType().ToString() : error.Head.Code.ToString(CultureInfo.InvariantCulture));
 
     private static Seq<Error> Causes(Error error, Func<Error, bool> descends)
-        => toSeq(LanguageExt.List.unfold(Stack(error), pending => pending.Pop(
-            (rest, cause) => Some(cause switch {
-                ManyErrors many => (Option<Error>.None, many.Errors.FoldBack(rest, static (held, inner) => held.Push(inner))),
-                _ => (Some(cause), descends(cause) ? cause.Inner.Fold(rest, static (held, inner) => held.Push(inner)) : rest),
-            }),
-            static () => Option<(Option<Error>, Stck<Error>)>.None))).Somes();
+        => error switch {
+            ManyErrors many => many.Errors.Bind(cause => Causes(cause, descends)),
+            { Inner: { IsSome: true } inner } when descends(error) => error.Cons(inner.ToSeq().Bind(cause => Causes(cause, descends))),
+            _ => Seq(error),
+        };
 
     private static (Option<Exception> Thrown, string Stated) Parts(Error error)
         => Causes(error, static cause => !cause.IsExceptional).Partition(static cause => cause.IsExceptional) switch {
@@ -43,10 +42,12 @@ public static partial class ErrorDiagnostics {
 
     extension(ActivitySource source) {
         public IO<T> Span<T>(string operation, IO<T> effect, ActivityKind kind = ActivityKind.Internal, ActivityContext parent = default)
-            => IO.liftVAsync(async environment => {
-                using Activity? activity = source.StartActivity(operation, kind, parent);
-                return await effect.Catch(error => IO.lift(() => Marked(activity, error)) >> IO.fail<T>(error)).RunAsync(environment).ConfigureAwait(false);
-            });
+            => IO.lift(source.HasListeners).Bind(listened => listened
+                ? IO.liftVAsync(async environment => {
+                    using Activity? activity = source.StartActivity(operation, kind, parent);
+                    return await effect.Catch(error => IO.lift(() => Marked(activity, error)) >> IO.fail<T>(error)).RunAsync(environment).ConfigureAwait(false);
+                })
+                : effect);
     }
 
     private static Unit Marked(Activity? activity, Error error)
@@ -58,16 +59,18 @@ public static partial class ErrorDiagnostics {
 
     extension(ILogger logger) {
         public Unit Failed(Error error, [CallerMemberName] string member = "") {
-            Action<ILogger, string, Error> record = error.IsCancellation
-                ? static (log, name, _) => Canceled(log, name)
-                : static (log, name, failure) => {
+            Action<ILogger, string, Error> record = (error.IsCancellation, logger.IsEnabled(LogLevel.Error)) switch {
+                (true, _) => static (log, name, _) => Canceled(log, name),
+                (false, false) => static (_, _, failure) => Marked(Activity.Current, failure),
+                (false, true) => static (log, name, failure) => {
                     (Option<Exception> thrown, string stated) = Parts(failure);
                     Marked(Activity.Current, failure);
                     Action<ILogger, string, string, string, Exception?> emit = stated.Length is 0
                         ? static (target, operation, errorType, _, exception) => Threw(target, operation, errorType, exception)
                         : Failure;
                     emit(log, name, ErrorType(failure), stated, thrown.ValueUnsafe());
-                };
+                },
+            };
             record(logger, member, error);
             return unit;
         }

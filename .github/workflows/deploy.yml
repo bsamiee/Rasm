@@ -13,9 +13,7 @@ on:
                 type: boolean
                 default: true
 
-concurrency: cloud-deploy
-
-cache-mode: none
+cache-mode: read
 
 permissions: {}
 
@@ -31,6 +29,9 @@ jobs:
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
+        concurrency:
+            group: deploy-infra
+            queue: max
         environment:
             name: deploy
             deployment: false
@@ -41,6 +42,10 @@ jobs:
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             INFRA: '@rasm/infra'
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
+            NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
+            NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: 'true'
+            NX_DISABLE_PLUGINS: python,blender,swift,rust,cpp,dotnet,chrome,claude-code,unreal,uxp,playwright,docker
         steps:
             - name: Check out main with its history
               uses: actions/checkout@v7.0.1
@@ -48,47 +53,71 @@ jobs:
                   fetch-depth: 0
                   filter: tree:0
                   persist-credentials: false
+            - id: disk
+              name: Strip preinstalled .NET SDK on Linux runner
+              background: true
+              run: sudo rm -rf /usr/share/dotnet
+            - id: packages
+              name: Restore pnpm store
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env:
+                  RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
+                  RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
+                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
+                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+              with:
+                  path: .cache/pnpm/store
+                  key: pnpm-v5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v5-${{ runner.os }}-${{ runner.arch }}-
             - name: Derive the last revision CI passed
               uses: nrwl/nx-set-shas@v5.1.0
               with:
                   workflow-id: ci.yml
-                  # Root commit: a push past the 100 commits the action searches selects every stack
-                  fallback-sha: bde4476c4da23e9e1955b4fae4322dccd1211fd4
+                  fallback-sha: ${{ case(github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000', github.event.before, 'bde4476c4da23e9e1955b4fae4322dccd1211fd4') }}
             - name: Require a passing CI run at the selected revision
               if: ${{ github.event_name != 'push' && !inputs.preview && env.NX_BASE != github.sha }}
-              run: |-
-                  echo '::error::The selected main revision has no passing CI run'
-                  exit 1
+              run: printf '::error::The selected main revision has no passing CI run\n' && exit 1
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   dev-shell: ci-deploy
+            - wait: [disk, packages]
             - name: Install JavaScript packages
               run: dev-setup pnpm
             - id: cloud
               name: Select cloud stacks, affected ones on push and every one otherwise
               env:
                   AFFECTED: ${{ github.event_name == 'push' }}
-              run: nx show projects -t deploy --json --affected="${AFFECTED}" | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' >> "${GITHUB_OUTPUT}"
+              run: |-
+                  curl --fail --silent --max-time 10 --output /dev/null "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER}/health" || {
+                      echo '::warning title=Nx remote cache::Health check failed; falling back to local execution'
+                      printf 'NX_DISABLE_REMOTE_CACHE=true\n' >> "${GITHUB_ENV}"
+                  }
+                  nx show projects -t deploy --json --affected="${AFFECTED}" | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' > "${RUNNER_TEMP}/stacks.out"
+                  cat "${RUNNER_TEMP}/stacks.out" >> "${GITHUB_OUTPUT}"
+                  { jq -nr --arg sha "${GITHUB_SHA}" --arg affected "${AFFECTED}" '"### Cloud deploy plan", "", "- Commit: `\($sha)`", "- Affected only: `\($affected)`"'; sed 's/^/- /' "${RUNNER_TEMP}/stacks.out"; } >> "${GITHUB_STEP_SUMMARY}"
             - name: Authenticate to Google Cloud
-              if: &changed ${{ steps.cloud.outputs.projects != '' }}
+              if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-            # Infrastructure applies first, so the secrets and webhooks hosted apps bind exist before they deploy
-            - name: Apply the cloud stack
-              if: ${{ !inputs.preview && steps.cloud.outputs.infra == 'true' }}
-              run: nx deploy "${INFRA}"
-            - name: Apply the hosted app stacks
-              if: ${{ !inputs.preview && steps.cloud.outputs.apps != '' }}
+            # Infrastructure applies first on push/dispatch; Doppler repository_dispatch redeploys hosted apps alone to prevent secret-write loops
+            - name: ${{ case(inputs.preview == true, 'Preview cloud stacks', 'Apply cloud stacks') }}
+              if: ${{ steps.cloud.outputs.projects != '' }}
               env:
+                  NX_FORCE_REUSE_CACHED_GRAPH: 'true'
+                  PREVIEW: ${{ inputs.preview == true }}
+                  APPLY_INFRA: ${{ !inputs.preview && github.event_name != 'repository_dispatch' && steps.cloud.outputs.infra == 'true' }}
                   APPS: ${{ steps.cloud.outputs.apps }}
-              run: nx run-many --targets=deploy --projects="${APPS}"
-            - name: Preview the cloud stacks
-              if: *changed
-              env:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
-              run: nx run-many --targets=dry-run --projects="${PROJECTS}"
+              run: |-
+                  [[ "${PREVIEW}" != true ]] || exec nx run-many --targets=dry-run --projects="${PROJECTS}"
+                  [[ "${APPLY_INFRA}" != true ]] || nx deploy "${INFRA}"
+                  [[ -z "${APPS}" ]] || nx run-many --targets=deploy --projects="${APPS}"

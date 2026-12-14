@@ -219,31 +219,14 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         let edtUniforms = EdtUniforms(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
         let uniforms = styles.uniforms(in: context, scale: budget.sampleScale, colorSpace: context.destination)
         let session = ComputeEffectSession(device: device)
-        let horizontal = try session.makeTexture(width: width, height: height, pixelFormat: .rg32Float, label: "\(label).EDT.Horizontal")
-        let field = try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "\(label).EDT.Field")
-        let localSites = 2048
-        let siteBytes = MemoryLayout<SIMD2<UInt16>>.stride
-        let (rowOverflow, columnOverflow) = (max(0, width - localSites) * height, max(0, height - localSites) * width)
-        let overflowBytes = max(16, 2 * max(rowOverflow, columnOverflow) * siteBytes)
-        let overflow = try session.makeBuffer(length: overflowBytes, options: .storageModePrivate, label: "\(label).Overflow")
-        let rowPipeline = try EffectLibrary.computePipeline("edt_row_pass", device: device)
-        let colPipeline = try EffectLibrary.computePipeline("edt_col_pass", device: device)
-        let lineMemory: (Int) -> Int = { length in (2 * min(length, localSites) * siteBytes + 15) / 16 * 16 }
-        let rowPass = Pass(
-            pipeline: rowPipeline,
-            bindings: [
-                .buffer(0): .value(edtUniforms), .buffer(1): .buffer(overflow), .texture(0): .texture(horizontal), .texture(1): .texture(source),
-                .threadgroupMemory(0): .threadgroupMemory(lineMemory(width))
-            ], grid: .threadgroups(MTLSize(width: height, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: rowPipeline.threadExecutionWidth, height: 1, depth: 1)))
-        let colPass = Pass(
-            pipeline: colPipeline,
-            bindings: [
-                .buffer(0): .value(edtUniforms), .buffer(1): .buffer(overflow), .texture(0): .texture(field), .texture(1): .texture(horizontal),
-                .threadgroupMemory(0): .threadgroupMemory(lineMemory(height))
-            ], grid: .threadgroups(MTLSize(width: width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: colPipeline.threadExecutionWidth, height: 1, depth: 1)))
-        let compositePass = EffectLibrary.pass(
-            "layer_effects_composite", textures: [destination, source, field], buffers: [.value(uniforms)],
-            grid: .threads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)))
-        try EffectLibrary.encode([rowPass, colPass, compositePass], into: &graph, label: label)
+        let field = try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "\(label).EDT.Field")
+        let pixelPairs = width * height * MemoryLayout<SIMD2<UInt16>>.stride
+        let offsets = try session.makeBuffer(length: pixelPairs, options: .storageModePrivate, label: "\(label).EDT.Offsets")
+        let sites = try session.makeBuffer(length: 2 * pixelPairs, options: .storageModePrivate, label: "\(label).EDT.Sites")
+        let lines: (Int) -> Pass.Grid = { count in .threads(MTLSize(width: count, height: 2, depth: 1)) }
+        let rowPass = EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edtUniforms), .buffer(offsets)], grid: lines(height))
+        let columnPass = EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edtUniforms), .buffer(offsets), .buffer(sites)], grid: lines(width))
+        let compositePass = EffectLibrary.pass("layer_effects_composite", textures: [destination, source, field], buffers: [.value(uniforms)])
+        try EffectLibrary.encode([rowPass, columnPass, compositePass], into: &graph, label: label)
     }
 }

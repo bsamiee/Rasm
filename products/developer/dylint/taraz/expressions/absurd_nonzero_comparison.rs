@@ -11,7 +11,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 
-use crate::{associated_trait, emit, expanded_externally, path, suggest};
+use crate::{Shared, associated_trait, emit, expanded_externally, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ pub(crate) struct Pass {
 lint!(Pass; ABSURD_NONZERO_COMPARISON: "comparisons of a `NonZero` value with `0` or `1` that the type decides");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self { Self { get: path(tcx, PathNS::Value, "core::num::NonZero::get") } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self { Self { get: path(tcx, PathNS::Value, "core::num::NonZero::get") } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

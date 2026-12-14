@@ -67,11 +67,9 @@ public static class Conversions {
 
     public static Fin<Seq<TRow>> Unique<TRow, TKey>(Seq<TRow> rows, Func<TRow, TKey> key, IEqualityComparer<TKey>? comparer = null)
         where TKey : notnull
-        => toSeq(rows.CountBy(key, comparer))
-            .Filter(static counted => counted.Value > 1)
-            .Traverse(static counted => Fin.Fail<Unit>(Fault.Of(RhinoReason.Repeated, counted.Key)))
-            .As()
-            .Map(_ => rows);
+        => rows.Map(key).ToHashSet(comparer).Count == rows.Count
+            ? rows
+            : Error.Many(toSeq(rows.CountBy(key, comparer)).Filter(static counted => counted.Value > 1).Map<Error>(static counted => Fault.Of(RhinoReason.Repeated, counted.Key)));
 
     // --- [TIME]
 
@@ -107,7 +105,7 @@ public static class Conversions {
         => value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
 
     public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => value.ToFin(Fault.Of(RhinoReason.Missing, subject ?? (member, line), index));
+        => value.IsSome ? (T)value : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
 
     public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));

@@ -91,6 +91,16 @@ typedef struct Transfer_log_parameters {
     float exponent;
 } Transfer_log_parameters;
 
+static_assert(sizeof(Log_curve_parameters) == 76U && alignof(Log_curve_parameters) == 4U);
+static_assert(sizeof(Dynamic_range_parameters) == 8U && alignof(Dynamic_range_parameters) == 4U);
+static_assert(sizeof(Log_parameters) == 80U && alignof(Log_parameters) == 4U);
+static_assert(sizeof(Exponent_parameters) == 40U && alignof(Exponent_parameters) == 4U);
+static_assert(sizeof(Transfer_parameters) == 4U && alignof(Transfer_parameters) == 4U);
+static_assert(sizeof(Transfer_gamma_parameters) == 12U && alignof(Transfer_gamma_parameters) == 4U);
+static_assert(sizeof(Transfer_pq_parameters) == 12U && alignof(Transfer_pq_parameters) == 4U);
+static_assert(sizeof(Transfer_hlg_parameters) == 24U && alignof(Transfer_hlg_parameters) == 4U);
+static_assert(sizeof(Transfer_log_parameters) == 180U && alignof(Transfer_log_parameters) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -122,7 +132,7 @@ inline auto exponent_applied(const float3 color, const Exponent_parameters param
     const float3 power = float3(parameters.power);
     const float3 magnitude = parameters.mirror != 0U || parameters.pass_thru != 0U ? metal::abs(color) : color;
     const float3 curved =
-        parameters.mon_curve != 0U ? power_curve_with_toe(magnitude, power, float3(parameters.offset), forward) : metal::powr(metal::max(magnitude, 0.0F), forward ? power : 1.0F / power);
+        parameters.mon_curve != 0U ? power_curve_with_toe(magnitude, power, float3(parameters.offset), forward) : metal::fast::powr(metal::max(magnitude, 0.0F), forward ? power : 1.0F / power);
     return parameters.mirror != 0U ? metal::copysign(curved, color) : parameters.pass_thru != 0U ? metal::select(curved, color, color < 0.0F) : curved;
 }
 
@@ -132,13 +142,13 @@ inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_para
 }
 
 inline auto pq_encoded(const float3 light, const Dynamic_range_parameters range) -> float3 {
-    const float3 response = metal::powr(metal::max(light * (range.white / st2084_peak), 0.0F), st2084_m1);
-    return metal::powr((st2084_c1 + st2084_c2 * response) / (1.0F + st2084_c3 * response), st2084_m2);
+    const float3 response = metal::fast::powr(metal::max(light * (range.white / st2084_peak), 0.0F), st2084_m1);
+    return metal::fast::powr((st2084_c1 + st2084_c2 * response) / (1.0F + st2084_c3 * response), st2084_m2);
 }
 
 inline auto pq_decoded(const float3 code, const Dynamic_range_parameters range) -> float3 {
-    const float3 response = metal::powr(metal::max(code, 0.0F), 1.0F / st2084_m2);
-    return metal::powr(metal::max(response - st2084_c1, 0.0F) / (st2084_c2 - st2084_c3 * response), 1.0F / st2084_m1) * (st2084_peak / range.white);
+    const float3 response = metal::fast::powr(metal::max(code, 0.0F), 1.0F / st2084_m2);
+    return metal::fast::powr(metal::max(response - st2084_c1, 0.0F) / (st2084_c2 - st2084_c3 * response), 1.0F / st2084_m1) * (st2084_peak / range.white);
 }
 
 inline auto transfer_pq_applied(const float3 color, const Transfer_pq_parameters parameters) -> float3 {
@@ -147,19 +157,19 @@ inline auto transfer_pq_applied(const float3 color, const Transfer_pq_parameters
 
 inline auto hlg_oetf(const float3 light) -> float3 {
     const float3 bounded = metal::max(light, 0.0F);
-    return metal::select(hlg_a * metal::log(12.0F * bounded - hlg_b) + hlg_c, metal::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
+    return metal::select(hlg_a * metal::fast::log(12.0F * bounded - hlg_b) + hlg_c, metal::fast::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
 }
 
-inline auto hlg_inverse_oetf(const float3 code) -> float3 { return metal::select((metal::exp((code - hlg_c) / hlg_a) + hlg_b) / 12.0F, code * code / 3.0F, code <= 0.5F); }
+inline auto hlg_inverse_oetf(const float3 code) -> float3 { return metal::select((metal::fast::exp((code - hlg_c) / hlg_a) + hlg_b) / 12.0F, code * code / 3.0F, code <= 0.5F); }
 
 inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_parameters parameters) -> float3 {
     constexpr float black = 1e-4F;
     const float gamma = 1.2F + 0.42F * metal::log10(parameters.range.peak / 1000.0F);
     const float scale = parameters.range.white / parameters.range.peak;
     const float3 weights = float3(parameters.luminance);
-    const auto displayed = [&](const float3 scene) { return scene * (metal::powr(metal::max(metal::dot(scene, weights), metal::powr(black, 1.0F / gamma) / 3.0F), gamma - 1.0F) / scale); };
+    const auto displayed = [&](const float3 scene) { return scene * (metal::fast::powr(metal::max(metal::dot(scene, weights), metal::fast::powr(black, 1.0F / gamma) / 3.0F), gamma - 1.0F) / scale); };
     return parameters.transfer.inverted != 0U ? displayed(hlg_inverse_oetf(color))
-                                              : hlg_oetf(color * scale * metal::powr(metal::max(metal::dot(color, weights) * scale, black / metal::powr(3.0F, gamma)), (1.0F - gamma) / gamma));
+                                              : hlg_oetf(color * scale * metal::fast::powr(metal::max(metal::dot(color, weights) * scale, black / metal::fast::powr(3.0F, gamma)), (1.0F - gamma) / gamma));
 }
 
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {
@@ -176,10 +186,10 @@ inline auto transfer_log_applied(const float3 color, const Transfer_log_paramete
     return parameters.has_lower == 0U ? upper
            : parameters.transfer.inverted != 0U
                ? metal::select(upper,
-                     power ? metal::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift : log_curve_inverse(parameters.below, color),
+                     power ? metal::fast::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift : log_curve_inverse(parameters.below, color),
                      color < log_curve_forward(parameters.curve, float3(parameters.joint)))
                : metal::select(upper,
-                     power ? parameters.scale * metal::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent) : log_curve_forward(parameters.below, color),
+                     power ? parameters.scale * metal::fast::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent) : log_curve_forward(parameters.below, color),
                      color < parameters.joint);
 }
 #endif

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
+public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
     [Fact]
     public Task ReportsOnlyUnconditionalFallbacksWhoseValuesCanBeLifted() => VerifyAnalyzerAsync(
         """

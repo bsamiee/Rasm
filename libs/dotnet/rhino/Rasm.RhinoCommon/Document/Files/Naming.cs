@@ -82,18 +82,26 @@ public sealed record OutputConvention(char Separator, string VersionMark, int Ve
 
     public string Compose(NamePart stem, OutputName name, Option<OutputVersion> version)
         => string.Concat([
-            string.Join(Separator, [stem, .. name.Scope, .. version.ToSeq().Map(held => VersionMark + ((int)held).ToString(CultureInfo.InvariantCulture).PadLeft(VersionDigits, '0')), .. name.Parts]),
-            .. name.Number.ToSeq().Map(held => FileExtension.Mark + ((int)held).ToString(CultureInfo.InvariantCulture).PadLeft(SequenceDigits, '0')),
+            string.Join(Separator, [stem, .. name.Scope, .. version.ToSeq().Map(held => VersionMark + Padded((int)held, VersionDigits)), .. name.Parts]),
+            .. name.Number.ToSeq().Map(held => FileExtension.Mark + Padded((int)held, SequenceDigits)),
             name.Extension,
         ]);
 
-    public Option<OutputVersion> VersionOf(NamePart stem, Seq<NamePart> scope, string entry) {
+    public Option<OutputVersion> VersionOf(NamePart stem, Seq<NamePart> scope, string entry) => Latest(stem, scope, [entry]);
+
+    public Option<OutputVersion> Latest(NamePart stem, Seq<NamePart> scope, Seq<string> entries) {
         string lead = string.Join(Separator, [stem, .. scope, VersionMark]);
+        return entries.Choose(entry => Stated(lead, entry)).Max<Seq, OutputVersion>();
+    }
+
+    private Option<OutputVersion> Stated(string lead, string entry) {
         ReadOnlySpan<char> rest = entry.StartsWith(lead, StringComparison.OrdinalIgnoreCase) ? entry.AsSpan(lead.Length) : [];
         return int.TryParse(rest.IndexOfAny(Separator, FileExtension.Mark) is >= 0 and var stop ? rest[..stop] : rest, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
             ? OutputVersion.Validated(number).ToOption()
             : None;
     }
+
+    private static string Padded(int number, int digits) => number.ToString($"D{digits}", CultureInfo.InvariantCulture);
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -172,7 +180,7 @@ public static class Destinations {
            let fresh = names.Filter(static name => name.Version is OutputVersioning.Next).Map(static name => name.Scope).Distinct()
            from entries in FilePublication.Faulted(location.Folder, RhinoReason.Unreadable, IO.lift(() =>
                !fresh.IsEmpty && Directory.Exists(location.Folder) ? toSeq(Directory.EnumerateFileSystemEntries(location.Folder)).Map(static entry => Path.GetFileName(entry)).Strict() : Seq<string>()))
-           from next in IO.lift(fresh.Traverse(scope => entries.Choose(entry => convention.VersionOf(location.Stem, scope, entry)).Max<Seq, OutputVersion>()
+           from next in IO.lift(fresh.Traverse(scope => convention.Latest(location.Stem, scope, entries)
                    .Match(Some: static top => top.Next(), None: static () => OutputVersion.MinValue)
                    .Map(version => (scope, version)))
                .As()

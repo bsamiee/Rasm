@@ -9,7 +9,7 @@ Overloads take a value and its factory, keep one overload.
 |  [01]   | Name     | `ValueFactoryOverload`           |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ValueFactoryOverloadAnalyzer`   |
+|  [04]   | Analyzer | `ValueFactoryOverloadRule`       |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

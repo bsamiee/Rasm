@@ -1,3 +1,4 @@
+#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -5,6 +6,7 @@
 #include <concepts>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -15,6 +17,7 @@
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
 #include "rhino/core/status.hpp"
+#include "rhino/document/objects.hpp"
 #include "rhino/modeling/cages.h"
 
 namespace rasm::rhino::modeling {
@@ -39,17 +42,15 @@ struct Selected_object {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto control_in(unsigned int document, std::predicate<const CRhinoMorphControl&, const ON_MorphControl&> auto matches) -> std::optional<const CRhinoMorphControl&> {
-    CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
+auto control_in(unsigned int serial, std::predicate<const CRhinoMorphControl&, const ON_MorphControl&> auto matches) -> std::optional<const CRhinoMorphControl&> {
+    CRhinoObjectIterator objects{serial, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.SetObjectFilter(ON::morph_control_object);
-    const CRhinoMorphControl* located{};
-    const auto _ = std::ranges::find_if(std::views::iota(0U), [&](unsigned int index) {
-        const auto* const candidate = index == 0U ? objects.First() : objects.Next();
-        located = CRhinoMorphControl::Cast(candidate);
+    const auto found = std::ranges::find_if(document::objects_in(objects), [&](const CRhinoObject& candidate) {
+        const auto* const located = CRhinoMorphControl::Cast(&candidate);
         const auto* const control = located != nullptr ? located->Control() : nullptr;
-        return candidate == nullptr || (control != nullptr && std::invoke(matches, *located, *control));
+        return control != nullptr && std::invoke(matches, *located, *control);
     });
-    return borrowed(located);
+    return found == std::default_sentinel ? std::nullopt : borrowed(CRhinoMorphControl::Cast(&*found));
 }
 
 auto control_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
@@ -119,7 +120,7 @@ auto install_captives(CRhinoDoc& doc, const CRhinoMorphControl& original, std::u
         entry.installed = accepted ? replacement : 0U;
         return accepted;
     };
-    const bool prepared = std::ranges::fold_left(captives, true, [&](bool ready, Staged_captive& entry) { return ready && install(entry); });
+    const bool prepared = std::ranges::all_of(captives, install);
     return require(prepared && replace(id, serial, *control, false), Refusal::declined).transform([&] {
         auto* const installed = control.release();
         undo.set_active(false);
@@ -131,19 +132,18 @@ auto install_captives(CRhinoDoc& doc, const CRhinoMorphControl& original, std::u
 auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting, std::span<const ON_UUID> joining, ON_SimpleArray<ON_UUID>& out) -> std::expected<rasm_rhino_uuid, Refusal> {
     const auto document = original.DocumentRuntimeSerialNumber();
     const auto id = original.ModelObjectId();
-    const auto unique_and_distinct = [&] {
-        auto ordered = joining | std::ranges::to<std::vector>();
-        std::ranges::sort(ordered, uuid_less);
-        return std::ranges::adjacent_find(ordered) == ordered.end() && !std::ranges::contains(ordered, id);
-    };
     const auto has_owner = [&](const CRhinoMorphControl&, const ON_MorphControl& shape) {
         return std::ranges::any_of(joining, [&](const ON_UUID& candidate) { return shape.m_captive_id.FindUuid(candidate); });
     };
-    auto control = std::make_unique<CRhinoMorphControl>(original.Attributes());
+    const auto distinct = joining | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>();
+    std::unique_ptr<CRhinoMorphControl> control;
     return require(!original.IsReference() && original.IsNormal() && (original.GripsOn() == 0 || document == CRhinoDoc::ModelessUserInterfaceDocSerialNumber()), Refusal::declined)
-        .and_then([&] { return require(unique_and_distinct(), Refusal::invalid); })
+        .and_then([&] { return require(distinct.size() == joining.size() && !distinct.contains(id), Refusal::invalid); })
         .and_then([&] { return require(!control_in(document, has_owner), Refusal::declined); })
-        .and_then([&] { return require(control->SetControl(resting), Refusal::invalid); })
+        .and_then([&] {
+            control = std::make_unique<CRhinoMorphControl>(original.Attributes());
+            return require(control->SetControl(resting), Refusal::invalid);
+        })
         .and_then([&] {
             control->Attributes().m_uuid = id;
             return decode_each(joining, [&](const ON_UUID& captive_id) { return present(CRhinoObject::FromId(document, captive_id), Refusal::missing).and_then(stage_captive); });
@@ -162,18 +162,14 @@ auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting,
         });
 }
 
-auto selection_in(unsigned int document) -> std::vector<Selected_object> {
-    CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
+auto selection_in(unsigned int serial) -> std::vector<Selected_object> {
+    CRhinoObjectIterator objects{serial, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.EnableSelectedFilter(BOOL32{1}, BOOL32{1});
-    std::vector<Selected_object> selection;
-    auto* selected = objects.First();
-    std::ranges::for_each(std::views::iota(0U) | std::views::take_while([&](unsigned int) { return selected != nullptr; }), [&](unsigned int) {
-        Selected_object row{.id = selected->ModelObjectId(), .selected = selected->IsSelected(), .parts = {}};
-        selected->GetSelectedSubObjects(row.parts);
-        selection.push_back(std::move(row));
-        selected = objects.Next();
-    });
-    return selection;
+    return document::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
+        Selected_object row{.id = object.ModelObjectId(), .selected = object.IsSelected(), .parts = {}};
+        object.GetSelectedSubObjects(row.parts);
+        return row;
+    }) | std::ranges::to<std::vector>();
 }
 
 auto select_objects(std::span<const Selected_object> selection, unsigned int document, bool restore) -> void {

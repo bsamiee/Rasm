@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNarrowingAnalyzer, LanguageExtCodeFix> {
+public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNarrowingRule, LanguageExtCodeFix> {
     [Fact]
     public Task DeletesAsUnaryPlusAndRightShiftLowerOnConcreteValuesAndKeepsTraitWidenedAndUserDefinedForms() {
         const string OtherNarrowing = """

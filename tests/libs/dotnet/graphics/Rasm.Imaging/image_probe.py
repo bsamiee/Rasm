@@ -1,3 +1,13 @@
+# /// script
+# requires-python = ">=3.15"
+# dependencies = [
+#     "msgspec",
+#     "numpy",
+#     "openexr",
+#     "openimageio",
+#     "pillow",
+# ]
+# ///
 """Generic JSON-driven independent codec oracle (OpenEXR, OpenImageIO, LittleCMS)."""
 
 from argparse import ArgumentParser

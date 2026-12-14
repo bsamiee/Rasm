@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -19,7 +20,7 @@ public sealed record ConduitChannel {
 
     private ConduitChannel() { }
 
-    internal Func<ConduitDefinition, Func<RhinoViewport, bool>, IO<Option<DisplayConduit>>> Attach { get; private init; } = static (_, _) => IO.pure(Option<DisplayConduit>.None);
+    internal Func<ConduitDefinition, Func<RhinoViewport, bool>?, IO<Option<DisplayConduit>>> Attach { get; private init; } = static (_, _) => IO.pure(Option<DisplayConduit>.None);
 
     internal ShownWidget? Widget { get; private init; }
 
@@ -64,9 +65,10 @@ public sealed record ConduitChannel {
         Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, RhinoViewport?> viewport, Func<TArgs, RhinoObject?> drawn, Action<TArgs> draw)
         => new() {
             Attach = (definition, shows) => use(() => {
-                HashSet<Guid> ids = toHashSet(definition.Scope.Objects);
+                FrozenSet<Guid> ids = definition.Scope.Objects.ToFrozenSet();
+                bool scoped = definition.Scope != new ObjectScope();
                 EventHandler<TArgs> handler = (_, args) => {
-                    _ = (viewport(args) is not { } port || (shows(port) && definition.Holds(port))) && (drawn(args) is not { } obj || definition.Scope.Holds(obj, ids))
+                    _ = (shows is null || viewport(args) is not { } port || shows(port)) && (!scoped || drawn(args) is not { } obj || definition.Scope.Holds(obj, ids))
                         ? Delivered(draw, args)
                         : unit;
                 };
@@ -91,10 +93,10 @@ public sealed record ObjectScope {
     public ObjectSelection Selection { get; init; }
     public Seq<Guid> Objects { get; init; }
 
-    internal bool Holds(RhinoObject obj, HashSet<Guid> ids)
+    internal bool Holds(RhinoObject obj, FrozenSet<Guid> ids)
         => (Geometry is ObjectType.AnyObject || (obj.ObjectType & Geometry) is not ObjectType.None)
         && AcceptsSelection(obj)
-        && (ids.IsEmpty || ids.Contains(obj.Id));
+        && (ids.Count is 0 || ids.Contains(obj.Id));
 
     internal bool AcceptsSelection(RhinoObject obj)
         => Selection switch {
@@ -190,10 +192,15 @@ file sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : Di
         Size size = e.FrameBufferSize;
         int stride = size.Width * 4;
         int length = stride * size.Height;
-        if (length > _frame.Length)
-            _frame = GC.AllocateUninitializedArray<byte>(length, pinned: true);
-        if (length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(_frame, 0), stride, length))
-            read(size, _frame.AsSpan(0, length));
+        _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length, pinned: true) : _frame;
+        _ = length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(_frame, 0), stride, length) ? Delivered(size, _frame.AsSpan(0, length)) : unit;
+    }
+
+    protected override void OnEnable(bool enable) => _frame = enable ? _frame : [];
+
+    private Unit Delivered(Size size, ReadOnlySpan<byte> pixels) {
+        read(size, pixels);
+        return unit;
     }
 }
 
@@ -202,20 +209,23 @@ file sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : Di
 public static class Conduits {
     public static IO<Unit> Enable(ConduitDefinition definition, RedrawPolicy redraw)
         => from scope in IO.env
-           from shown in IO.lift(static () => Atom(HashSet<Guid>()))
-           from slots in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           from made in definition.Channels.TraverseM(channel => channel.Attach(definition, viewport => Shows(definition.Binding, shown.Value, viewport))).As()
+           from shown in IO.lift(static () => Atom(FrozenSet<Guid>.Empty))
+           from hosts in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           from styles in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           from made in definition.Channels.TraverseM(channel => channel.Attach(definition, Shows(definition, shown))).As()
            let conduits = made.Somes().Map(conduit => Filtered(conduit, definition)).Strict()
            from released in Products.Released(() => conduits.Iter(static conduit => conduit.Enabled = false))
-           let refresh = Redrawn(definition.Binding, redraw, Rebound(definition, conduits, shown, slots)).Scoped(scope)
+           let styled = definition.Looks.Traverse(looks => Products.Replace(styles, Styled(definition, looks, shown))).As().Map(unit)
+           let restyled = Redrawn(definition.Binding, redraw, styled).Scoped(scope)
+           let refresh = Redrawn(definition.Binding, redraw, Rebound(definition, conduits, shown, hosts) >> styled).Scoped(scope)
            from watched in definition.Binding.Switch(
                refresh,
                everywhere: static (_, _) => IO.pure(unit),
                bound: static (updated, bound) => ViewsChanged(bound.Document).Attach(_ => updated))
            from changed in definition.Looks.Traverse(looks =>
-               Subscriptions.Changed(looks).Attach(_ => refresh)
+               Subscriptions.Changed(looks).Attach(_ => restyled)
                >> SelectionChanged(definition.Binding).Attach(_ =>
-                   when(looks.Value.Exists(static look => look.Scope.Selection is not ObjectSelection.Any && !look.Effects.IsEmpty), refresh).As())).As()
+                   when(looks.Value.Exists(static look => look.Scope.Selection is not ObjectSelection.Any && !look.Effects.IsEmpty), restyled).As())).As()
            from installed in refresh
            select unit;
 
@@ -244,12 +254,13 @@ public static class Conduits {
             .Coalesced(static _ => unit, static _ => unit)
             .Signal;
 
-    private static bool Shows(ConduitBinding binding, HashSet<Guid> shown, RhinoViewport viewport)
-        => binding.Switch(
-            (Shown: shown, Viewport: viewport),
-            everywhere: static (_, _) => true,
-            bound: static (state, bound) => state.Viewport.ParentView?.Document?.RuntimeSerialNumber == bound.Document.RuntimeSerialNumber
-                && state.Shown.Contains(state.Viewport.Id));
+    private static Func<RhinoViewport, bool>? Shows(ConduitDefinition definition, Atom<FrozenSet<Guid>> shown)
+        => definition.Binding.Switch<(ConduitDefinition Definition, Atom<FrozenSet<Guid>> Shown), Func<RhinoViewport, bool>?>(
+            (definition, shown),
+            everywhere: static (state, _) => state.Definition.Space is ActiveSpace.None ? null : state.Definition.Holds,
+            bound: static (state, bound) => bound.Document.RuntimeSerialNumber switch {
+                var serial => viewport => state.Shown.Value.Contains(viewport.Id) && viewport.ParentView?.Document?.RuntimeSerialNumber == serial && state.Definition.Holds(viewport),
+            });
 
     private static DisplayConduit Filtered(DisplayConduit conduit, ConduitDefinition definition) {
         conduit.GeometryFilter = definition.Scope.Geometry;
@@ -260,23 +271,23 @@ public static class Conduits {
         return conduit;
     }
 
-    private static IO<Unit> Rebound(ConduitDefinition definition, Seq<DisplayConduit> conduits, Atom<HashSet<Guid>> shown, Ref<Option<Owned<Unit>>> slots)
+    private static IO<Unit> Rebound(ConduitDefinition definition, Seq<DisplayConduit> conduits, Atom<FrozenSet<Guid>> shown, Ref<Option<Owned<Unit>>> hosts)
         => definition.Binding.Switch(
-            (Definition: definition, Conduits: conduits, Shown: shown, Slots: slots),
+            (Definition: definition, Conduits: conduits, Shown: shown, Hosts: hosts),
             everywhere: static (state, _) =>
-                from hosted in Products.Replace(state.Slots, Hosted(state.Definition, 0u, [], exclusive: false))
+                from hosted in Products.Replace(state.Hosts, Hosted(state.Definition, 0u, [], exclusive: false))
                 from opened in IO.lift(() => state.Conduits.Iter(static conduit => conduit.Enabled = true))
                 select unit,
             bound: static (state, bound) => {
                 Action<DisplayConduit, RhinoViewport> bind = bound.Exclusive
                     ? static (conduit, viewport) => conduit.ExclusiveBind(viewport)
                     : static (conduit, viewport) => conduit.Bind(viewport);
-                return Products.Replace(state.Slots,
+                return Products.Replace(state.Hosts,
                     from resolved in toSeq(bound.Sets).TraverseM(set => Viewports.Resolve(bound.Document, set)).As().Map(static sets => sets.Flatten())
                     let ports = toSeq(resolved.Map(static row => (row.Viewport.Id, row.Viewport)).DistinctBy(static row => row.Id)).Strict()
                     let ids = ports.Map(static row => row.Id).Strict()
                     from native in unless(ids.IsEmpty, Hosted(state.Definition, bound.Document.RuntimeSerialNumber, ids, bound.Exclusive)).As()
-                    from marked in IO.lift(() => state.Shown.Swap(_ => toHashSet(ids)))
+                    from marked in state.Shown.SwapIO(_ => ids.ToFrozenSet())
                     from rebound in IO.lift(() => state.Conduits.Iter(conduit => {
                         conduit.Enabled = false;
                         conduit.UnbindAll();
@@ -286,65 +297,86 @@ public static class Conduits {
                     select unit);
             });
 
+    // --- [NATIVE]
+
     private static IO<Unit> Hosted(ConduitDefinition definition, uint document, Seq<Guid> ports, bool exclusive)
-        => from looks in IO.lift(() => definition.Looks.Map(static held => held.Value).IfNone([]))
-           let lists = definition.Channels.Choose(static channel => Optional(channel.Widget))
-           let configured = definition.Lighting.IsSome || !definition.Clipping.IsEmpty || definition.Depth.IsSome || !looks.IsEmpty
-           let requests = lists.IsEmpty
-               ? configured ? Seq((List: (ShownWidget?)null, Configured: true)) : Seq<(ShownWidget? List, bool Configured)>()
-               : lists.Map(static (list, index) => (List: (ShownWidget?)list, Configured: index is 0))
-           from added in requests.IsEmpty
-               ? IO.pure(unit)
+        => from requests in IO.lift(() => definition.Channels.Choose(static channel => Optional(channel.Widget)).Map(static list => (ShownWidget?)list).Strict() switch {
+            { IsEmpty: true } when definition.Lighting.IsSome || !definition.Clipping.IsEmpty || definition.Depth.IsSome => [null],
+            var lists => lists,
+        })
+           from attached in requests.IsEmpty
+               ? unitIO
                : OperatingSystem.IsMacOS()
-                   ? requests.TraverseM(row => Added(row.List, definition, row.Configured, looks, document, ports, exclusive)).As().Map(unit)
+                   ? requests.Map((list, index) => Attached(list, definition, index is 0, document, ports, exclusive)).TraverseM(static added => added).As().Map(unit)
                    : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(ConduitDefinition)))
            select unit;
 
+    private static IO<Unit> Styled(ConduitDefinition definition, Atom<Seq<ObjectLook>> looks, Atom<FrozenSet<Guid>> shown)
+        => from held in IO.lift(() => (
+               Looks: looks.Value.Strict(),
+               Ports: toSeq(shown.Value.Items).Strict(),
+               Document: definition.Binding.Switch(everywhere: static _ => Option<uint>.None, bound: static bound => Some(bound.Document.RuntimeSerialNumber))))
+           from attached in held.Looks.IsEmpty || (held.Document.IsSome && held.Ports.IsEmpty)
+               ? unitIO
+               : OperatingSystem.IsMacOS()
+                   ? Attached(held.Looks, definition.Space, held.Document.IfNone(0u), held.Ports).Map(unit)
+                   : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(ObjectLook)))
+           select unit;
+
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<rasm_rhino_handle> Added(ShownWidget? list, ConduitDefinition settings, bool configured, Seq<ObjectLook> looks, uint document, Seq<Guid> ports, bool exclusive)
+    private static unsafe IO<rasm_rhino_handle> Attached(ShownWidget? list, ConduitDefinition settings, bool configured, uint document, Seq<Guid> ports, bool exclusive)
         => Native.Acquire((document, ports), (session, attached) => {
             Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting = configured ? settings.Lighting : None;
             using SimpleArrayGeometryPointer? lights = lighting.Map(static value => new SimpleArrayGeometryPointer(value.Lights)).ValueUnsafe();
             Seq<Plane> clipping = configured ? settings.Clipping : [];
             Option<Interval> depth = configured ? settings.Depth : None;
             Interval range = depth.IfNone(default(Interval));
-            Seq<ObjectLook> selected = configured ? looks : [];
-            Guid[] ids = [.. selected.SelectMany(static look => look.Scope.Objects)];
-            rasm_rhino_look_effect[] effects = [.. selected.SelectMany(static look => look.Effects).Select(Effect)];
-            Span<rasm_rhino_object_look> rules = new rasm_rhino_object_look[selected.Count];
-            fixed (Guid* viewports = ports.AsSpan(), objects = ids)
-            fixed (Plane* cuts = clipping.AsSpan())
-            fixed (rasm_rhino_look_effect* entries = effects)
-            fixed (rasm_rhino_object_look* rows = rules) {
-                int firstObject = 0;
-                int firstEffect = 0;
-                ReadOnlySpan<ObjectLook> configuredLooks = selected.AsSpan();
-                for (int index = 0; index < configuredLooks.Length; index++) {
-                    (ObjectScope scope, Seq<LookEffect> rowEffects) = configuredLooks[index];
-                    rules[index] = new() {
-                        scope = new() { objects = objects + firstObject, count = (nuint)scope.Objects.Count, geometry = scope.Geometry, selection = (rasm_rhino_selection_scope)scope.Selection },
-                        effects = entries + firstEffect,
-                        effect_count = (nuint)rowEffects.Count,
-                    };
-                    firstObject += scope.Objects.Count;
-                    firstEffect += rowEffects.Count;
-                }
-
-                rasm_rhino_conduit conduit = new() {
-                    viewports = viewports, viewport_count = (nuint)ports.Count,
-                    looks = rows, look_count = (nuint)rules.Length,
-                    clipping = cuts, clipping_count = (nuint)clipping.Count,
-                    depth = depth.IsSome ? &range : null,
-                    lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
-                    lighting = lighting.Map(static value => value.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
-                    document = document,
-                    space = settings.Space,
-                    flags = (exclusive && list is not null ? rasm_rhino_conduit_flags.exclusive : default)
-                        | (settings.Extents ? rasm_rhino_conduit_flags.extents : default),
-                };
-                rasm_rhino_status status = Hosts.Add(session, list?.Handle ?? default, rasm_rhino_host_kind.conduit, new() { conduit = conduit }, attached);
+            fixed (Guid* viewports = ports.AsSpan())
+            fixed (Plane* cuts = clipping.AsSpan()) {
+                rasm_rhino_status status = Hosts.Add(session, list?.Handle ?? default, rasm_rhino_host_kind.conduit, new() {
+                    conduit = new() {
+                        viewports = viewports, viewport_count = (nuint)ports.Count,
+                        clipping = cuts, clipping_count = (nuint)clipping.Count,
+                        depth = depth.IsSome ? &range : null,
+                        lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
+                        lighting = lighting.Map(static value => value.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
+                        document = document,
+                        space = settings.Space,
+                        flags = (exclusive && list is not null ? rasm_rhino_conduit_flags.exclusive : default)
+                            | (settings.Extents ? rasm_rhino_conduit_flags.extents : default),
+                    },
+                }, attached);
                 GC.KeepAlive(settings);
                 return status;
+            }
+        });
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<rasm_rhino_handle> Attached(Seq<ObjectLook> looks, ActiveSpace space, uint document, Seq<Guid> ports)
+        => Native.Acquire((document, ports), (session, attached) => {
+            Guid[] objects = [.. looks.Bind(static look => look.Scope.Objects)];
+            rasm_rhino_look_effect[] effects = [.. looks.Bind(static look => look.Effects).Map(Effect)];
+            Seq<(int Object, int Effect)> starts = looks.Scan((Object: 0, Effect: 0), static (at, look) => (at.Object + look.Scope.Objects.Count, at.Effect + look.Effects.Count));
+            fixed (Guid* viewports = ports.AsSpan(), ids = objects)
+            fixed (rasm_rhino_look_effect* entries = effects) {
+                (nint firstObject, nint firstEffect) = ((nint)ids, (nint)entries);
+                rasm_rhino_object_look[] rules = [.. looks.Zip(starts, (look, at) => new rasm_rhino_object_look {
+                    scope = new() {
+                        objects = (Guid*)firstObject + at.Object, count = (nuint)look.Scope.Objects.Count,
+                        geometry = look.Scope.Geometry, selection = (rasm_rhino_selection_scope)look.Scope.Selection,
+                    },
+                    effects = (rasm_rhino_look_effect*)firstEffect + at.Effect,
+                    effect_count = (nuint)look.Effects.Count,
+                })];
+                fixed (rasm_rhino_object_look* rows = rules)
+                    return Hosts.Add(session, list: default, rasm_rhino_host_kind.conduit, new() {
+                        conduit = new() {
+                            viewports = viewports, viewport_count = (nuint)ports.Count,
+                            looks = rows, look_count = (nuint)rules.Length,
+                            document = document,
+                            space = space,
+                        },
+                    }, attached);
             }
         });
 

@@ -27,6 +27,7 @@ namespace {
 
 using rasm::rhino::Refusal;
 using rasm::rhino::scene::prepare_list_parts;
+using rasm::rhino::scene::Program;
 using rasm::rhino::scene::Rows;
 using rasm::rhino::scene::text_of;
 using rasm::rhino::scene::validate_list_rows;
@@ -123,7 +124,7 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     const auto tree = tokens.empty() ? std::optional{Parsed{.unused = 0U, .stack = 0U}} : parse(tokens);
     const bool fits = tree && tree->unused == 0U;
     const bool valid = fits ? actual.has_value() : actual == std::unexpected{Refusal::invalid};
-    const bool stack_matches = !fits || (actual && actual->stack == tree->stack && actual->programs.size() == (tokens.empty() ? 0U : 1U));
+    const bool stack_matches = !fits || (actual && actual->stack == tree->stack && std::ranges::count(actual->programs, Program::shared) == (tokens.empty() ? 0 : 1));
     return valid ? (stack_matches ? std::nullopt : std::optional<std::string_view>{"postfix maximum stack and deduplication"}) : std::optional<std::string_view>{"postfix grammar"};
 }
 

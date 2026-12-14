@@ -27,8 +27,8 @@ include(metallib.cmake)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-test-metal-compute STATIC compute.mm)
-target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
+add_library(rasm-test-metal-compute STATIC compute.mm pipeline_metrics.mm)
+target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp pipeline_metrics.hpp)
 target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders PUBLIC "${metal_framework}" "${foundation_framework}")
 
 if(TARGET rasm-bench)

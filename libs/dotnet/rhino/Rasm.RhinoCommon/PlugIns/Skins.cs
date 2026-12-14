@@ -45,10 +45,10 @@ public sealed partial class SkinBody {
     private readonly Action _dismissBootSplash;
     private readonly Func<string, RhinoDoc?> _openNewDocument;
     private readonly Type _implementation;
-    private readonly Func<SkinDefinition> _definition;
+    private readonly Memo<SkinDefinition> _definition;
 
     internal SkinBody(Skin host, Type implementation, Func<SkinDefinition> definition, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument) {
-        (_implementation, _definition, _hasBootSplash, _setBootSplashProgress, _dismissBootSplash, _openNewDocument) = (implementation, definition, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
+        (_implementation, _definition, _hasBootSplash, _setBootSplashProgress, _dismissBootSplash, _openNewDocument) = (implementation, memo(definition), hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
         Session.RunSafe(
             Session.Bind(host, implementation).Bind(static _ => Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
                 .Attach(static _ => Session.Close).Scoped()),
@@ -58,9 +58,8 @@ public sealed partial class SkinBody {
     // --- [IDENTITY]
 
     public string ApplicationName
-        => _definition().ApplicationName.IfNone(() => _implementation.Assembly switch {
-            var assembly => Optional(assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(static title => title.Title).IfNone(() => assembly.GetName().Name ?? _implementation.Name),
-        });
+        => _definition.Value.ApplicationName.IfNone(() => Optional(_implementation.Assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(static title => title.Title)
+            .IfNone(() => _implementation.Assembly.GetName().Name ?? _implementation.Name));
 
     public System.Drawing.Bitmap? MainRhinoIcon
         => Session.Run(
@@ -68,7 +67,7 @@ public sealed partial class SkinBody {
             Option<System.Drawing.Bitmap>.None).ValueUnsafe();
 
     private IO<Option<Control>> Mark
-        => _definition().Splash.Match(
+        => _definition.Value.Splash.Match(
             Some: static content => content.Map(static control => Some(control)),
             None: () =>
                 IconResource.PlugIn(_implementation.Assembly).TraverseM(static art => Icons.Frames(art, IconSlot.Splash).Bind(static icon => use(() => new ImageView { Image = icon })))
@@ -77,7 +76,7 @@ public sealed partial class SkinBody {
     // --- [LOADS]
 
     public void OnBeginLoadAtStartPlugIns(int expectedCount)
-        => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(_definition().PlugIns));
+        => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(_definition.Value.PlugIns));
 
     public void OnBeginLoadPlugIn(string description)
         => Session.Run(Advanced(current => current is SkinLoad.Loading loading ? loading with { Current = Some(description) } : current));
@@ -101,11 +100,11 @@ public sealed partial class SkinBody {
 
     // --- [HOOKS]
 
-    public void OnMainFrameWindowCreated() => Session.Run(_definition().MainFrameCreated);
+    public void OnMainFrameWindowCreated() => Session.Run(_definition.Value.MainFrameCreated);
 
-    public void OnLicenseCheckCompleted() => Session.Run(_definition().LicenseChecked);
+    public void OnLicenseCheckCompleted() => Session.Run(_definition.Value.LicenseChecked);
 
-    public void OnBuiltInCommandsRegistered() => Session.Run(_definition().CommandsRegistered);
+    public void OnBuiltInCommandsRegistered() => Session.Run(_definition.Value.CommandsRegistered);
 
     // --- [SPLASH]
 
@@ -144,7 +143,7 @@ public sealed partial class SkinBody {
     public void ShowHelp()
         => Session.Run(
             from mark in Mark
-            from detail in _definition().About.IfNone(static () =>
+            from detail in _definition.Value.About.IfNone(static () =>
                 use(static () => new Label { Text = LocalText.Of("Rhino {0}", arguments: [RhinoApp.Version]).Local, Font = EtoFonts.NormalFont, TextAlignment = TextAlignment.Center })
                     .Map(static label => (Control)label))
             from content in Layout(mark, detail)
@@ -166,7 +165,7 @@ public sealed partial class SkinBody {
                 from paths in HostDialogs.ShowOpenFileDialog(() => new() {
                     Title = LocalText.Of("New from Template").Local,
                     Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm")))),
-                    InitialDirectory = _definition().TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
+                    InitialDirectory = _definition.Value.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
                 })
                 from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(_openNewDocument(path)))).As()
                 select unit));
@@ -174,7 +173,7 @@ public sealed partial class SkinBody {
     public void ShowChooseRecent()
         => Session.Start(
             Chosen(
-                from recent in _definition().Recent
+                from recent in _definition.Value.Recent
                 from opened in recent.Map(static path => new ChoiceItem<string>(path, path)).AsIterableNE().TraverseM(Reopened).As()
                 select unit));
 
@@ -195,12 +194,7 @@ public sealed partial class SkinBody {
                 Some: static plugIn => LocalText.Of("Loading {0}", arguments: [plugIn]),
                 None: static () => LocalText.Of("Loading plug-ins")),
             ready: static _ => LocalText.Of("Preparing viewports")).Local;
-        state.Percent.Match(
-            Some: percent => {
-                bar.Indeterminate = false;
-                bar.Value = percent;
-            },
-            None: () => bar.Indeterminate = true);
+        (bar.Indeterminate, bar.Value) = state.Percent.Match(Some: static percent => (false, percent), None: () => (true, bar.Value));
     }
 
     private IO<StackLayout> Layout(Option<Control> mark, Control detail)

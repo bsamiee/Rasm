@@ -11,7 +11,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{Ident, Span};
 
-use crate::{emit, expanded_externally, resolve};
+use crate::{Shared, emit, expanded_externally, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ pub(crate) struct Pass {
 lint!(Pass; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             operations: resolve(
                 tcx,

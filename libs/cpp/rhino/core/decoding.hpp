@@ -33,9 +33,6 @@ concept One_of = (std::same_as<Value, Cases> || ...);
 
 template <typename... Cases>
 struct Overloaded : Cases..., std::ranges::range_adaptor_closure<Overloaded<Cases...>> {
-    constexpr explicit Overloaded(Cases... cases) noexcept((std::is_nothrow_move_constructible_v<Cases> && ...))
-        : Cases{std::move(cases)}... {}
-
     using Cases::operator()...;
 };
 
@@ -104,20 +101,24 @@ auto ensure_slot(std::vector<Element>& items) -> void {
     items.reserve(items.size() == capacity ? std::max(capacity + 1U, expanded) : capacity);
 }
 
+template <std::ranges::input_range Elements, std::invocable<std::ranges::range_reference_t<Elements>> Action, typename Result = std::invoke_result_t<Action&, std::ranges::range_reference_t<Elements>>>
+constexpr auto try_for_each(Elements&& elements, Action action) -> Result {
+    auto refused = std::forward<Elements>(elements) | std::views::transform([&action](auto&& element) {
+        return std::views::single(std::invoke(action, std::forward<decltype(element)>(element))) | std::views::filter(std::not_fn(&Result::has_value));
+    }) | std::views::join;
+    const auto first = refused.begin();
+    return first == refused.end() ? Result{} : *first;
+}
+
 template <std::ranges::sized_range Elements,
     std::invocable<std::ranges::range_reference_t<const Elements>> Decode,
     typename Decoded = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Elements>>>
 auto decode_each(const Elements& elements, Decode decode) -> std::expected<std::vector<typename Decoded::value_type>, typename Decoded::error_type> {
     std::vector<typename Decoded::value_type> values;
     values.reserve(static_cast<std::size_t>(std::ranges::size(elements)));
-    return std::ranges::fold_left(elements, std::expected<decltype(values), typename Decoded::error_type>{std::move(values)}, [&decode](auto held, auto&& element) {
-        return std::move(held).and_then([&decode, &element](auto collected) {
-            return std::invoke(decode, std::forward<decltype(element)>(element)).transform([&collected](Decoded::value_type value) {
-                collected.push_back(std::move(value));
-                return std::move(collected);
-            });
-        });
-    });
+    return try_for_each(elements, [&](auto&& element) {
+        return std::invoke(decode, std::forward<decltype(element)>(element)).transform([&values](Decoded::value_type value) { values.push_back(std::move(value)); });
+    }).transform([&values] { return std::move(values); });
 }
 
 // --- [AGGREGATES]

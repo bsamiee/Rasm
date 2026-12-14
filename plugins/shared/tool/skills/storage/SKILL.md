@@ -105,7 +105,7 @@ Cases:
 - Nix generations -> `nh clean all --keep 1 --optimise` and `nix profile wipe-history` per profile, as `switch` retires the system one alone
 - Nix GC roots -> `nix-store --gc --print-roots` names scratch and `result` links keeping builds alive, `--print-dead` what a GC frees
 - Package and model caches -> `pnpm store prune` and `uvx --from huggingface_hub hf cache prune --dry-run`
-- Tool caches -> `swift package clean`, `xcodebuild clean`, `dotnet nuget locals all --clear`, `pixi clean`, `vitest --clearCache`
+- Tool caches -> `swift package clean`, `xcodebuild clean`, `dotnet nuget locals all --clear`, `vitest --clearCache`
 - Tool installs -> `pulumi plugin rm`, `uv python uninstall`, `dotnet dev-certs https --clean`
 - Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Transferred originals -> deletion once the `references/transfer.md` comparison passes

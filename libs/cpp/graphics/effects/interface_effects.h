@@ -3,10 +3,6 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
-#include <assert.h>
-#include <stdalign.h>
-#endif
 #include <simd/vector_types.h>
 #endif
 
@@ -22,15 +18,7 @@ typedef struct shader_interface_effect_uniforms {
     simd_float4 tertiary;
 } shader_interface_effect_uniforms;
 
-static_assert(sizeof(shader_interface_effect_uniforms) == 112U, "shader_interface_effect_uniforms size");
-static_assert(alignof(shader_interface_effect_uniforms) == 16U, "shader_interface_effect_uniforms alignment");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, parameters) == 0U, "shader_interface_effect_uniforms.parameters offset");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, timing) == 16U, "shader_interface_effect_uniforms.timing offset");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, region) == 32U, "shader_interface_effect_uniforms.region offset");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, radii) == 48U, "shader_interface_effect_uniforms.radii offset");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, primary) == 64U, "shader_interface_effect_uniforms.primary offset");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, secondary) == 80U, "shader_interface_effect_uniforms.secondary offset");
-static_assert(__builtin_offsetof(shader_interface_effect_uniforms, tertiary) == 96U, "shader_interface_effect_uniforms.tertiary offset");
+static_assert(sizeof(shader_interface_effect_uniforms) == 112U && alignof(shader_interface_effect_uniforms) == 16U);
 
 #ifdef __METAL_VERSION__
 

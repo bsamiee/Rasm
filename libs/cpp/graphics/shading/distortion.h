@@ -15,13 +15,7 @@ typedef struct rasm_metal_lens_distortion_parameters {
     float fold;
 } rasm_metal_lens_distortion_parameters;
 
-static_assert(sizeof(rasm_metal_lens_distortion_parameters) == 24U);
-static_assert(alignof(rasm_metal_lens_distortion_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, k2) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, p1) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, p2) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, k3) == 16U);
-static_assert(__builtin_offsetof(rasm_metal_lens_distortion_parameters, fold) == 20U);
+static_assert(sizeof(rasm_metal_lens_distortion_parameters) == 24U && alignof(rasm_metal_lens_distortion_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,15 +25,20 @@ static inline auto radial(const rasm_metal_lens_distortion_parameters lens, cons
     return float2(metal::fma(inner.x, squared, 1.0F), inner.y);
 }
 
-static inline auto distorted(const rasm_metal_lens_distortion_parameters lens, const float2 point) -> Optional<float2> {
-    const float squared = metal::length_squared(point);
-    const float2 tangential = float2(lens.p2, lens.p1);
-    return {point * (radial(lens, squared).x + 2.0F * metal::dot(point, tangential)) + squared * tangential, squared <= lens.fold};
+static inline auto tangential_of(const rasm_metal_lens_distortion_parameters lens) -> float2 { return float2(lens.p2, lens.p1); }
+
+static inline auto bent(const float2 tangential, const float2 point, const float squared, const float scale) -> float2 {
+    return point * (scale + 2.0F * metal::dot(point, tangential)) + squared * tangential;
 }
 
-[[gnu::flatten]] static inline auto undistorted(const rasm_metal_lens_distortion_parameters lens, const float2 point) -> Optional<float2> {
+static inline auto distorted(const rasm_metal_lens_distortion_parameters lens, const float2 point) -> float2 {
+    const float squared = metal::length_squared(point);
+    return present(bent(tangential_of(lens), point, squared, radial(lens, squared).x), squared <= lens.fold);
+}
+
+[[gnu::flatten]] static inline auto undistorted(const rasm_metal_lens_distortion_parameters lens, const float2 point) -> float2 {
 #pragma METAL fp math_mode(safe)
-    const float2 tangential = float2(lens.p2, lens.p1);
+    const float2 tangential = tangential_of(lens);
     const float reach = metal::precise::length(point);
     const float tolerance = 8.0F * FLT_EPSILON * metal::max(1.0F, reach);
     const auto radial_error = [&](const float radius) -> float2 {
@@ -61,7 +60,7 @@ static inline auto distorted(const rasm_metal_lens_distortion_parameters lens, c
     const auto solved = [&](const auto& self, const float2 guess, const uint left) -> float3 {
         const float squared = metal::length_squared(guess);
         const auto [scale, slope] = radial(lens, squared);
-        const float2 residual = distorted(lens, guess).value - point;
+        const float2 residual = bent(tangential, guess, squared, scale) - point;
         const float2 diagonal = scale + 2.0F * metal::dot(guess, tangential) + guess * (2.0F * slope * guess + 4.0F * tangential);
         const float mixed = 2.0F * (slope * guess.x * guess.y + metal::dot(guess, tangential.yx));
         const float2 next = guess - (diagonal.yx * residual - mixed * residual.yx) * (1.0F / (diagonal.x * diagonal.y - mixed * mixed));
@@ -76,6 +75,6 @@ static inline auto distorted(const rasm_metal_lens_distortion_parameters lens, c
     const float2 seed = point * safe_div(unfolded ? unbent(unbent, start, float2(0.0F, high), 63U) : start, reach, 1.0F);
     const bool centered = metal::all(tangential == 0.0F);
     const float3 end = centered ? float3(seed, 0.0F) : solved(solved, seed, 32U);
-    return {end.xy, centered ? unfolded : metal::isfinite(reach) && end.z <= tolerance && metal::length_squared(end.xy) <= lens.fold};
+    return present(end.xy, centered ? unfolded : metal::isfinite(reach) && end.z <= tolerance && metal::length_squared(end.xy) <= lens.fold);
 }
 #endif

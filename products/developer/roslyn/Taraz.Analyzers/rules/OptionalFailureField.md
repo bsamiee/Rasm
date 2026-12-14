@@ -4,14 +4,14 @@ Stored flag repeats the failure outcome.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]                        |
-| :-----: | :------- | :----------------------------- |
-|  [01]   | Name     | `OptionalFailureField`         |
-|  [02]   | Category | `Code.LanguageExt`             |
-|  [03]   | Severity | Error                          |
-|  [04]   | Analyzer | `OptionalFailureFieldAnalyzer` |
-|  [05]   | Code fix | None                           |
-|  [06]   | Reported | Assignment                     |
+| [INDEX] | [FIELD]  | [VALUE]                    |
+| :-----: | :------- | :------------------------- |
+|  [01]   | Name     | `OptionalFailureField`     |
+|  [02]   | Category | `Code.LanguageExt`         |
+|  [03]   | Severity | Error                      |
+|  [04]   | Analyzer | `OptionalFailureFieldRule` |
+|  [05]   | Code fix | None                       |
+|  [06]   | Reported | Assignment                 |
 
 ## [02]-[REFUSES]
 

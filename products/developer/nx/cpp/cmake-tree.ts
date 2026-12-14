@@ -1,12 +1,12 @@
 import { type } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
-import { env } from 'node:process';
+import { env, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
-import { FileLock, globWithWorkspaceContext, hashObject } from '@nx/devkit/internal';
+import { FileLock, globWithWorkspaceContext, hashFile, hashObject } from '@nx/devkit/internal';
 import { CMakeLists } from '@rasm/nx/cmake-lists';
-import { NxError } from '@rasm/nx/errors';
+import type { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -31,6 +31,8 @@ const SYSTEMS: Record.ReadonlyRecord<string, typeof NxWorkspace.Platform.Type> =
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
 const GPU_PACKAGES = new Set(['Vulkan', 'CUDA', 'OpenCL', 'OpenGL']);
 const GPU_LINK = /-framework\s+(?:Metal(?:FX)?|AppKit|UIKit)\b|\.app\/Contents\/(?:Frameworks|MacOS)\b/u;
+const LAUNCHER_LANGUAGES = ['C', 'CXX', 'OBJC', 'OBJCXX'] as const;
+const TOOLCHAIN_EXECUTABLES = ['cmake', 'ninja', 'clang', 'clang++'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,8 +78,21 @@ class Presets extends Schema.Opaque<Presets>()(
     }).pipe(Schema.fromJsonString),
 ) {}
 
-const RecordFile = Schema.fromJsonString(Schema.Struct({ preset: Schema.String, folder: Schema.String, ...Struct.Record(['index', 'failed', 'runID'], Schema.optionalKey(Schema.String)), rejected: Schema.optionalKey(Schema.Boolean) }));
+const RecordFile = Schema.fromJsonString(Schema.Struct({ preset: Schema.String, folder: Schema.String, ...Struct.Record(['index', 'failed', 'stamp'], Schema.optionalKey(Schema.String)), rejected: Schema.optionalKey(Schema.Boolean) }));
 const encodeRecord = Schema.encodeEffect(RecordFile);
+
+const VcpkgIntrospection = Schema.Struct({
+    tripletRoots: Schema.Array(Schema.String),
+    triplets: Schema.Array(Schema.String),
+    ports: Schema.Array(
+        Schema.Struct({
+            name: Schema.String,
+            root: Schema.String,
+            directory: Schema.String,
+            artifacts: Schema.Array(Schema.String),
+        }),
+    ),
+});
 
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.optionalKey(Schema.Struct(Struct.Record(KINDS, Schema.Struct({ jsonFile: Schema.String })))) }) }));
 
@@ -483,8 +498,6 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             vcpkg: stated.pipe(
                                 Option.map(
                                     Effect.fnUntraced(function* ({ manifest, installed, triplet }) {
-                                        const list = <S extends Schema.Top>(schema: S, command: string, words: readonly string[]) =>
-                                            run(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(schema, `vcpkg ${command} --x-install-root=${installed}`)(stdout)));
                                         const registries = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, file)), { concurrency: 'unbounded' }));
                                         const declared = registries.flatMap((each) => [each.configuration, each['vcpkg-configuration'], each]).filter(Predicate.isNotUndefined);
                                         const overlay = Record.map(OVERLAYS, (name, key) =>
@@ -508,53 +521,94 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                                 { concurrency: 'unbounded' },
                                             ),
                                         );
-                                        const traces = yield* Effect.forEach(triplets, (file) => run(['cmake', '--trace-format=json-v1', '-P', file], { cwd: dirname(file) }).pipe(Effect.catchTag('ExitError', Effect.succeed)), { concurrency: 'unbounded' });
-                                        const listed = yield* Array.isReadonlyArrayNonEmpty(overlay['overlay-ports']) ? Effect.asSome(list(InstalledPorts, 'list', [])) : Effect.succeedNone;
-                                        const specs = Array.dedupeWith(
-                                            Option.toArray(listed)
-                                                .flatMap(Record.values)
-                                                .filter((spec) => active.includes(spec.triplet)),
-                                            (left, right) => left.package_name === right.package_name && left.triplet === right.triplet,
-                                        );
-                                        const candidates = Array.cartesian(specs, overlay['overlay-ports']).flatMap(([spec, dir]) => [dir, join(dir, spec.package_name)].map((root) => ({ name: spec.package_name, triplet: spec.triplet, root })));
-                                        const found = Array.dedupeWith(
-                                            yield* Effect.filter(
-                                                candidates,
-                                                ({ name, root }) =>
-                                                    Effect.map(
-                                                        NxWorkspace.decodeOptionalFile(Port, join(root, 'vcpkg.json')),
-                                                        Option.exists((port) => port.name === name),
+                                        const overlayPortManifests = (yield* Effect.forEach(
+                                            overlay['overlay-ports'],
+                                            (dir) =>
+                                                fs.readDirectory(dir).pipe(
+                                                    Effect.map((portEntries) => [join(dir, 'vcpkg.json'), ...portEntries.map((entry) => join(dir, entry, 'vcpkg.json'))]),
+                                                    Effect.orElseSucceed(() => [join(dir, 'vcpkg.json')]),
+                                                ),
+                                            { concurrency: 'unbounded' },
+                                        ))
+                                            .flat()
+                                            .toSorted();
+                                        const overlayTripletFiles = (yield* Effect.forEach(
+                                            overlay['overlay-triplets'],
+                                            (dir) =>
+                                                fs.readDirectory(dir).pipe(
+                                                    Effect.map((tripletEntries) => tripletEntries.flatMap((entry) => (entry.endsWith('.cmake') ? [join(dir, entry)] : []))),
+                                                    Effect.orElseSucceed(Array.empty<string>),
+                                                ),
+                                            { concurrency: 'unbounded' },
+                                        ))
+                                            .flat()
+                                            .toSorted();
+                                        const vcpkgCache = NxWorkspace.cache({ workspaceRoot, name: 'cpp-vcpkg', schema: VcpkgIntrospection });
+                                        const vcpkgStamp = hashArray([
+                                            hashFile(join(manifest, 'vcpkg.json')) ?? '',
+                                            hashFile(join(manifest, 'vcpkg-configuration.json')) ?? '',
+                                            hashFile(join(installed, 'vcpkg', 'status')) ?? '',
+                                            ...triplets.map((file) => hashFile(file) ?? ''),
+                                            ...overlay['overlay-ports'],
+                                            ...overlayPortManifests.map((file) => `${file}:${hashFile(file) ?? ''}`),
+                                            ...overlay['overlay-triplets'],
+                                            ...overlayTripletFiles.map((file) => `${file}:${hashFile(file) ?? ''}`),
+                                        ]);
+                                        return yield* vcpkgCache.read(
+                                            { manifest: source(manifest), installed: source(installed), active },
+                                            vcpkgStamp,
+                                            Effect.gen(function* () {
+                                                const list = <S extends Schema.Top>(schema: S, command: string, words: readonly string[]) =>
+                                                    run(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(schema, `vcpkg ${command} --x-install-root=${installed}`)(stdout)));
+                                                const traces = yield* Effect.forEach(triplets, (file) => run(['cmake', '--trace-format=json-v1', '-P', file], { cwd: dirname(file) }).pipe(Effect.catchTag('ExitError', Effect.succeed)), { concurrency: 'unbounded' });
+                                                const listed = yield* Array.isReadonlyArrayNonEmpty(overlay['overlay-ports']) ? Effect.asSome(list(InstalledPorts, 'list', [])) : Effect.succeedNone;
+                                                const specs = Array.dedupeWith(
+                                                    Option.toArray(listed)
+                                                        .flatMap(Record.values)
+                                                        .filter((spec) => active.includes(spec.triplet)),
+                                                    (left, right) => left.package_name === right.package_name && left.triplet === right.triplet,
+                                                );
+                                                const candidates = Array.cartesian(specs, overlay['overlay-ports']).flatMap(([spec, dir]) => [dir, join(dir, spec.package_name)].map((root) => ({ name: spec.package_name, triplet: spec.triplet, root })));
+                                                const found = Array.dedupeWith(
+                                                    yield* Effect.filter(
+                                                        candidates,
+                                                        ({ name, root }) =>
+                                                            Effect.map(
+                                                                NxWorkspace.decodeOptionalFile(Port, join(root, 'vcpkg.json')),
+                                                                Option.exists((port) => port.name === name),
+                                                            ),
+                                                        { concurrency: 'unbounded' },
                                                     ),
-                                                { concurrency: 'unbounded' },
-                                            ),
-                                            (left, right) => left.name === right.name && left.triplet === right.triplet,
+                                                    (left, right) => left.name === right.name && left.triplet === right.triplet,
+                                                );
+                                                const info = yield* Array.isReadonlyArrayNonEmpty(found) ? Effect.asSome(list(PortFiles, 'x-package-info', ['--x-installed', ...found.map((spec) => `${spec.name}:${spec.triplet}`)])) : Effect.succeedNone;
+                                                const owned = found.map((spec) => ({
+                                                    ...spec,
+                                                    owns: info.pipe(
+                                                        Option.flatMapNullishOr(({ results }) => results[`${spec.name}:${spec.triplet}`]?.owns),
+                                                        Option.getOrElse(Array.empty<string>),
+                                                    ),
+                                                }));
+                                                return {
+                                                    tripletRoots: overlay['overlay-triplets'].map(source),
+                                                    triplets: Array.dedupe([
+                                                        ...triplets,
+                                                        ...traces
+                                                            .flatMap(({ stderr }) => stderr.split('\n'))
+                                                            .flatMap((line) => Option.toArray(decodeTrace(line)))
+                                                            .map(Struct.get('file')),
+                                                    ]).map(source),
+                                                    ports: Record.values(Array.groupBy(owned, Struct.get('root'))).map((group) => ({
+                                                        name: group[0].name,
+                                                        root: source(group[0].root),
+                                                        directory: source(installed),
+                                                        artifacts: Array.dedupe(group.flatMap(Struct.get('owns')))
+                                                            .filter((entry) => !entry.endsWith('/'))
+                                                            .map((entry) => source(join(installed, entry))),
+                                                    })),
+                                                };
+                                            }),
                                         );
-                                        const info = yield* Array.isReadonlyArrayNonEmpty(found) ? Effect.asSome(list(PortFiles, 'x-package-info', ['--x-installed', ...found.map((spec) => `${spec.name}:${spec.triplet}`)])) : Effect.succeedNone;
-                                        const owned = found.map((spec) => ({
-                                            ...spec,
-                                            owns: info.pipe(
-                                                Option.flatMapNullishOr(({ results }) => results[`${spec.name}:${spec.triplet}`]?.owns),
-                                                Option.getOrElse(Array.empty<string>),
-                                            ),
-                                        }));
-                                        return {
-                                            tripletRoots: overlay['overlay-triplets'].map(source),
-                                            triplets: Array.dedupe([
-                                                ...triplets,
-                                                ...traces
-                                                    .flatMap(({ stderr }) => stderr.split('\n'))
-                                                    .flatMap((line) => Option.toArray(decodeTrace(line)))
-                                                    .map(Struct.get('file')),
-                                            ]).map(source),
-                                            ports: Record.values(Array.groupBy(owned, Struct.get('root'))).map((group) => ({
-                                                name: group[0].name,
-                                                root: source(group[0].root),
-                                                directory: source(installed),
-                                                artifacts: Array.dedupe(group.flatMap(Struct.get('owns')))
-                                                    .filter((entry) => !entry.endsWith('/'))
-                                                    .map((entry) => source(join(installed, entry))),
-                                            })),
-                                        };
                                     }),
                                 ),
                                 Effect.transposeOption,
@@ -578,8 +632,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         ).pipe(Effect.map(Struct.get('value')));
     }
 
-    exclusive<A, E, R>(operation: Effect.Effect<A, E, R>) {
-        const path = `${this.records}.lock`;
+    exclusive<A, E, R>(operation: Effect.Effect<A, E, R>, scope?: string) {
+        const path = scope === undefined ? `${this.records}.lock` : join(this.records, `${hashArray([scope])}.lock`);
         return Effect.acquireRelease(
             Effect.gen(function* () {
                 const fs = yield* FileSystem.FileSystem;
@@ -608,19 +662,85 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const configuration = yield* presets;
             const record = configuration.record(preset);
             const fs = yield* FileSystem.FileSystem;
-            const invocation = env['NX_WORKSPACE_ROOT'] === workspaceRoot ? env['NX_CPP_RUN_ID'] : undefined;
-            const runID =
-                invocation !== undefined && invocation !== '' && words.length === 0
-                    ? hashArray([invocation, record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'PATH']).map((name) => `${name}=${env[name] ?? ''}`)])
+            const pathDirs = (env['PATH'] ?? '').split(delimiter).filter(String.isNonEmpty);
+            const resolveTool = (program: string) =>
+                Effect.findFirst(
+                    pathDirs.map((dir) => join(dir, platform === 'win32' ? `${program}.exe` : program)),
+                    (candidate) => fs.exists(candidate),
+                ).pipe(
+                    Effect.flatMap(
+                        Option.match({
+                            onNone: () => Effect.succeedNone,
+                            onSome: (found) =>
+                                fs.realPath(found).pipe(
+                                    Effect.orElseSucceed(() => found),
+                                    Effect.asSome,
+                                ),
+                        }),
+                    ),
+                );
+            const [sccache, resolvedTools] = yield* Effect.all(
+                [env['NX_CPP_NO_SCCACHE'] === '1' ? Effect.succeedNone : resolveTool('sccache'), Effect.forEach(TOOLCHAIN_EXECUTABLES, (program) => Effect.map(resolveTool(program), (resolved) => `${program}=${Option.getOrElse(resolved, () => '')}`), { concurrency: 'unbounded' })],
+                { concurrency: 'unbounded' },
+            );
+            const launchers = LAUNCHER_LANGUAGES.map((lang) => {
+                const cmakeVar = `CMAKE_${lang}_COMPILER_LAUNCHER`;
+                const effective = env[cmakeVar] ?? Option.getOrElse(sccache, () => '');
+                return { lang, cmakeVar, effective };
+            });
+            const firstEnv = (...names: readonly string[]) =>
+                Array.findFirst(
+                    names.map((name) => env[name]),
+                    (value): value is string => value !== undefined && String.isNonEmpty(value),
+                );
+            const vcpkgSources = firstEnv('VCPKG_BINARY_SOURCES').pipe(
+                Option.match({
+                    onSome: () => ({}),
+                    onNone: () =>
+                        firstEnv('R2_VCPKG_URL', 'VCPKG_BINARY_CACHE_BUCKET').pipe(
+                            Option.match({
+                                onNone: () => ({}),
+                                onSome: (target) => {
+                                    const mode = env['VCPKG_BINARY_CACHE_READ_ONLY'] === 'true' ? 'read' : 'readwrite';
+                                    const auth = firstEnv('R2_VCPKG_TOKEN', 'VCPKG_BINARY_CACHE_TOKEN').pipe(
+                                        Option.map((token) => `,Authorization: Bearer ${token}`),
+                                        Option.getOrElse(() => ''),
+                                    );
+                                    const remote = Match.value(target).pipe(
+                                        Match.when(
+                                            (value) => /^https?:\/\//u.test(value),
+                                            (value) => `http,${value.includes('{sha}') ? value : `${value.replaceAll(/\/+$/gu, '')}/{triplet}/{name}/{version}/{sha}`},${mode}${auth}`,
+                                        ),
+                                        Match.when(String.startsWith('s3://'), (value) => `x-aws,${value.replaceAll(/\/+$/gu, '')}/,${mode}`),
+                                        Match.orElse((value) => `x-aws,s3://${value.replaceAll(/^\/+|\/+$/gu, '')}/vcpkg/,${mode}`),
+                                    );
+                                    return { VCPKG_BINARY_SOURCES: `clear;default,readwrite;${remote}` };
+                                },
+                            }),
+                        ),
+                }),
+            );
+            const cacheEnv: Record.ReadonlyRecord<string, string> = {
+                ...Record.fromEntries(launchers.flatMap(({ cmakeVar, effective }) => (env[cmakeVar] === undefined && String.isNonEmpty(effective) ? [[cmakeVar, effective] as const] : []))),
+                ...vcpkgSources,
+            };
+            const launcherEnv = Record.fromEntries(launchers.map(({ lang, effective }) => [`NX_CPP_${lang}_COMPILER_LAUNCHER`, effective] as const));
+            const stamp =
+                words.length === 0
+                    ? hashArray([
+                          record,
+                          hashObject(configuration.read),
+                          ...resolvedTools,
+                          ...launchers.map(({ cmakeVar, effective }) => `${cmakeVar}=${effective}`),
+                          ...Array.dedupe([...configuration.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map((name) => `${name}=${cacheEnv[name] ?? env[name] ?? ''}`),
+                      ])
                     : undefined;
-            const previous = yield* (
-                runID === undefined
-                    ? Effect.succeedNone
-                    : NxWorkspace.decodeFile(RecordFile, record).pipe(
-                          Effect.filterOrFail((entry) => entry.runID === runID),
-                          Effect.option,
-                      )
-            ).pipe(Effect.filterOrFail(Predicate.not(Option.exists(({ rejected }) => rejected === true)), () => NxError.of({ _tag: 'Refused', detail: 'configure failed earlier in this run' }, preset)));
+            const previous = yield* stamp === undefined
+                ? Effect.succeedNone
+                : NxWorkspace.decodeFile(RecordFile, record).pipe(
+                      Effect.filterOrFail((entry) => entry.stamp === stamp && entry.rejected !== true),
+                      Effect.option,
+                  );
             const prepared = yield* Effect.fromOption(previous).pipe(
                 Effect.flatMap(({ index }) => this.reply(record).pipe(Effect.filterOrFail((latest) => latest.failed === undefined && index === latest.index))),
                 Effect.tap(({ drift }) => drift((patterns) => Effect.forEach(patterns, (query) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [query])))).pipe(Effect.filterOrFail(Array.isReadonlyArrayEmpty))),
@@ -629,13 +749,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             );
             const configure = run(['cmake', '--preset', preset, '-C', fileURLToPath(import.meta.resolve('#/executors/cmake/file-api.cmake')), ...words], {
                 cwd: join(workspaceRoot, tree),
-                env: { NX_CPP_RECORD: record, NX_CPP_PRESET: preset, NX_CPP_QUERIES: KINDS.map((kind) => `${CLIENT}/${kind}`).join(';') },
+                env: { ...cacheEnv, ...launcherEnv, NX_CPP_RECORD: record, NX_CPP_PRESET: preset, NX_CPP_QUERIES: KINDS.map((kind) => `${CLIENT}/${kind}`).join(';') },
                 stdout: 'inherit',
                 stderr: 'inherit',
             }).pipe(
                 Effect.onExit((exit) =>
                     locate(record).pipe(
-                        Effect.flatMap((located) => encodeRecord({ preset, ...located, ...(runID !== undefined && { runID, rejected: Exit.isFailure(exit) }) })),
+                        Effect.flatMap((located) => encodeRecord({ preset, ...located, ...(stamp !== undefined && { stamp, rejected: Exit.isFailure(exit) }) })),
                         Effect.flatMap((encoded) => fs.writeFileString(`${record}.tmp`, encoded)),
                         Effect.andThen(fs.rename(`${record}.tmp`, record)),
                         Effect.ignore,
@@ -649,10 +769,11 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const members = Array.dedupe([...own.flatMap((target) => Array.fromNullishOr(target.paths?.build)).map((at) => resolve(folder, at)), ...projects.filter((project) => project.root === root).map(({ directory }) => resolve(workspaceRoot, directory))]);
             return {
                 installPrefix,
+                projectRoots: Array.dedupe(projects.map(Struct.get('root'))),
                 fixesDirs: Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : members.map((dir) => resolve(dir, fixesDir))))),
                 build: (held: readonly string[], arguments_: readonly string[]) =>
                     Effect.fromOption(Option.liftPredicate(Array.dedupe(own.map(Struct.get('name'))), Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)).pipe(
-                        Effect.flatMap((names) => run(['cmake', '--build', ...held, '--target', ...names, ...arguments_], { cwd: join(workspaceRoot, tree), stdout: 'inherit', stderr: 'inherit' })),
+                        Effect.flatMap((names) => run(['cmake', '--build', ...held, '--target', ...names, ...arguments_], { cwd: join(workspaceRoot, tree), env: cacheEnv, stdout: 'inherit', stderr: 'inherit' })),
                     ),
             };
         });

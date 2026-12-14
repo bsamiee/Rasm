@@ -7,8 +7,7 @@
 
 static inline auto rib_height(const float phase, const uint profile) -> float {
     const float rib = 2.0F * metal::fract(phase) - 1.0F;
-    const float arch = metal::sqrt(metal::max(0.0F, 1.0F - rib * rib));
-    return profile == 1U ? arch * arch : profile == 2U ? metal::smoothstep(0.0F, 0.19F, 1.0F - metal::abs(rib)) : 0.5F + 0.5F * metal::fast::cospi(rib);
+    return profile == 1U ? 1.0F - rib * rib : profile == 2U ? metal::smoothstep(0.0F, 0.19F, 1.0F - metal::abs(rib)) : 0.5F + 0.5F * metal::fast::cospi(rib);
 }
 
 template <typename Tap>
@@ -25,10 +24,13 @@ static inline auto fluted_glass(const Tap tap, const Surface_location at, const 
     const float3 normal = safe_normalize(float3(-across * slope * resolved, 1.0F));
     const float2 p = at.point.xy;
     const float4 center = float4(tap(p));
-    const float4 first = float4(tap(p + across * at.footprint()));
-    const float4 last = float4(tap(p - across * at.footprint()));
-    const float edge = metal::fast::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
-    const float legibility = 1.0F - control.w * metal::smoothstep(0.06F, 0.44F, edge);
+    const auto lettered = [&]() -> float {
+        const float4 first = float4(tap(p + across * at.footprint()));
+        const float4 last = float4(tap(p - across * at.footprint()));
+        const float edge = metal::fast::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
+        return metal::smoothstep(0.06F, 0.44F, edge);
+    };
+    const float legibility = control.w > 0.0F ? 1.0F - control.w * lettered() : 1.0F;
     const float2 displaced = optical_refraction_position(p, {normal, lens.z * legibility, control.z, 0.0F, Optical_material::crown}, control.z);
     const float2 smear = along * lens.w * legibility;
     const float4 blurred = (2.0F * float4(tap(displaced)) + float4(tap(displaced + smear)) + float4(tap(displaced - smear))) * 0.25F;

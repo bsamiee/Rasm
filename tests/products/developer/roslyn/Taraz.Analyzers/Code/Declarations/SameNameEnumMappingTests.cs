@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SameNameEnumMappingTests : CSharpAnalyzerVerifier<SameNameEnumMappingAnalyzer> {
+public sealed class SameNameEnumMappingTests : CSharpAnalyzerVerifier<SameNameEnumMappingRule> {
     [Fact]
     public Task ReportsCrossEnumNameMappingAndPreservesOrdinaryNamesAndReassignedText() => VerifyAnalyzerAsync(
         """

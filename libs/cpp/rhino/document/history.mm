@@ -1,6 +1,10 @@
+#include <ankerl/unordered_dense.h>
+
 #include <algorithm>
 #include <bit>
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -19,34 +23,56 @@ namespace rasm::rhino::document {
 
 namespace {
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Input_request {
+    std::reference_wrapper<const ON_HistoryRecord> record;
+    rasm_rhino_history_value kind;
+    int slot;
+    void* context;
+    void (*receive)(void*, const rasm_rhino_history_input*);
+
+    auto deliver(const void* elements, std::size_t count) const -> void {
+        const rasm_rhino_history_input input{.kind = kind, .slot = slot, .elements = elements, .count = count};
+        receive(context, &input);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Native, typename Load, typename Encode>
-auto receive_values(const ON_HistoryRecord& record, rasm_rhino_history_value kind, int slot, std::invocable<const rasm_rhino_history_input&> auto receive, Load load, Encode encode)
-    -> std::expected<void, Refusal> {
+template <typename Encoded, typename Native, int (ON_HistoryRecord::*Get)(int, ON_SimpleArray<Native>&) const>
+    requires Same_layout<Encoded, Native>
+auto read_values(const Input_request& request) -> std::expected<void, Refusal> {
     ON_SimpleArray<Native> values;
-    return require(std::invoke(load, record, slot, values) > 0, Refusal::missing).transform([&] {
-        const auto rows = values | std::views::transform(encode) | std::ranges::to<std::vector>();
-        receive(rasm_rhino_history_input{.kind = kind, .slot = slot, .elements = rows.data(), .count = rows.size()});
+    return require(std::invoke(Get, request.record.get(), request.slot, values) > 0, Refusal::missing).transform([&] { request.deliver(values.Array(), values.UnsignedCount()); });
+}
+
+auto read_colors(const Input_request& request) -> std::expected<void, Refusal> {
+    ON_SimpleArray<ON_Color> values;
+    return require(request.record.get().GetColorValues(request.slot, values) > 0, Refusal::missing).transform([&] {
+        const auto rows = values | std::views::transform(argb_of) | std::ranges::to<std::vector>();
+        request.deliver(rows.data(), rows.size());
     });
 }
 
-auto receive_strings(const ON_HistoryRecord& record, int slot, std::invocable<const rasm_rhino_history_input&> auto receive) -> std::expected<void, Refusal> {
+auto read_strings(const Input_request& request) -> std::expected<void, Refusal> {
     ON_ClassArray<ON_wString> values;
-    return require(record.GetStringValues(slot, values) > 0, Refusal::missing).transform([&] {
-        const auto storage = values | std::views::transform(utf16_of) | std::ranges::to<std::vector>();
-        const auto rows = storage | std::views::transform([](const auto& value) static { return text_of(value); }) | std::ranges::to<std::vector>();
-        receive(rasm_rhino_history_input{.kind = rasm_rhino_history_value_strings, .slot = slot, .elements = rows.data(), .count = rows.size()});
+    return require(request.record.get().GetStringValues(request.slot, values) > 0, Refusal::missing).transform([&] {
+        Text_pool pool;
+        const auto slices = values | std::views::transform([&pool](const ON_wString& value) { return pool.add(value); }) | std::ranges::to<std::vector>();
+        const auto rows = slices | std::views::transform(std::bind_front(&Text_pool::text_of, &pool)) | std::ranges::to<std::vector>();
+        request.deliver(rows.data(), rows.size());
     });
 }
 
-template <typename Encoded, typename Native, typename Save, typename Decode>
-auto write_values(CRhinoHistory& history, const rasm_rhino_history_input& input, Save save, Decode decode) -> std::expected<void, Refusal> {
-    return elements_of(static_cast<const Encoded*>(input.elements), input.count).and_then([&](std::span<const Encoded> values) {
-        const auto decoded = values | std::views::transform(decode) | std::ranges::to<std::vector<Native>>();
-        return require(std::invoke(save, history, input.slot, static_cast<int>(decoded.size()), decoded.data()), Refusal::declined);
-    });
-}
+constexpr Correspondence readers{
+    Row{.encoded = rasm_rhino_history_value_transforms, .decoded = &read_values<rasm_rhino_xform, ON_Xform, &ON_HistoryRecord::GetXformValues>},
+    Row{.encoded = rasm_rhino_history_value_bools, .decoded = &read_values<std::uint8_t, bool, &ON_HistoryRecord::GetBoolValues>},
+    Row{.encoded = rasm_rhino_history_value_points, .decoded = &read_values<rasm_rhino_point, ON_3dPoint, &ON_HistoryRecord::GetPointValues>},
+    Row{.encoded = rasm_rhino_history_value_vectors, .decoded = &read_values<rasm_rhino_vector, ON_3dVector, &ON_HistoryRecord::GetVectorValues>},
+    Row{.encoded = rasm_rhino_history_value_colors, .decoded = &read_colors},
+    Row{.encoded = rasm_rhino_history_value_strings, .decoded = &read_strings},
+};
 
 template <std::invocable<ON_SimpleArray<ON_Geometry*>&> Commit>
 auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -> std::expected<void, Refusal> {
@@ -59,11 +85,23 @@ auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -
     });
 }
 
+auto write_transforms(CRhinoHistory& history, const rasm_rhino_history_input& input) -> std::expected<void, Refusal> {
+    return elements_of(static_cast<const ON_Xform*>(input.elements), input.count).and_then([&](std::span<const ON_Xform> values) {
+        return require(history.SetXformValues(input.slot, static_cast<int>(values.size()), values.data()), Refusal::declined);
+    });
+}
+
 auto write_geometries(CRhinoHistory& history, const rasm_rhino_history_input& input) -> std::expected<void, Refusal> {
     return elements_of(static_cast<const ON_Geometry* const*>(input.elements), input.count).and_then([&](std::span<const ON_Geometry* const> sources) {
         return commit_copies(sources, [&](const ON_SimpleArray<ON_Geometry*>& values) { return require(history.SetGeometryValues(input.slot, values), Refusal::declined); });
     });
 }
+
+constexpr Correspondence writers{
+    Row{.encoded = rasm_rhino_history_value_transforms, .decoded = &write_transforms},
+    Row{.encoded = rasm_rhino_history_value_geometry, .decoded = &write_geometries},
+    Row{.encoded = rasm_rhino_history_value_geometries, .decoded = &write_geometries},
+};
 
 template <typename Object, typename Geometry>
 auto replace_result(CRhinoObjectPair& result, const Geometry& geometry, std::predicate<Object&, const Geometry&> auto set) -> std::expected<void, Refusal> {
@@ -98,28 +136,11 @@ auto replace_history_result(CRhinoObjectPair& result, const ON_Geometry& geometr
         .value_or(std::unexpected{Refusal::mismatched});
 }
 
-auto write_history_input(CRhinoHistory& history, const rasm_rhino_history_input& values) -> std::expected<void, Refusal> {
-    switch (values.kind) {
-    case rasm_rhino_history_value_transforms:
-        return write_values<rasm_rhino_xform, ON_Xform>(history, values, &CRhinoHistory::SetXformValues, [](const rasm_rhino_xform& value) static { return std::bit_cast<ON_Xform>(value); });
-    case rasm_rhino_history_value_geometry:
-    case rasm_rhino_history_value_geometries:
-        return write_geometries(history, values);
-    case rasm_rhino_history_value_bools:
-    case rasm_rhino_history_value_points:
-    case rasm_rhino_history_value_vectors:
-    case rasm_rhino_history_value_colors:
-    case rasm_rhino_history_value_strings:
-        return std::unexpected{Refusal::unsupported};
-    }
-    return std::unexpected{Refusal::invalid};
-}
-
 }
 
 // --- [LIFETIME] ------------------------------------------------------------------------
 
-class History_pause : public std::enable_shared_from_this<History_pause> {
+class History_pause {
 public:
     History_pause(std::uint32_t document, bool record_next) noexcept
         : document_{document}, record_next_{record_next} {}
@@ -129,8 +150,6 @@ public:
 
     ~History_pause() {
         contain([this] {
-            std::ranges::for_each(borrowed(previous_link_), [this](History_pause*& linked) { linked = next_; });
-            std::ranges::for_each(borrowed(next_), [this](History_pause& next) { next.previous_link_ = previous_link_; });
             const auto manager = pushed_ ? borrowed(CRhinoDoc::FromRuntimeSerialNumber(document_)).and_then([](CRhinoDoc& doc) static { return borrowed(RhinoHistoryManager(&doc)); }) : std::nullopt;
             std::ranges::for_each(manager, [this](CRhinoHistoryManager& live) {
                 live.PopRecordSetting();
@@ -140,30 +159,28 @@ public:
     }
 
     static auto acquire(CRhinoHistoryManager& manager, std::uint32_t document) -> std::expected<std::shared_ptr<History_pause>, Refusal> {
-        const auto locate = [document](this const auto& self, std::optional<History_pause&> current) -> std::optional<History_pause&> {
-            return !current || current->document_ == document ? current : self(borrowed(current->next_));
-        };
-        const auto held = locate(borrowed(active));
-        return held ? std::expected<std::shared_ptr<History_pause>, Refusal>{held->shared_from_this()} : [&] {
-            auto next = std::make_shared<History_pause>(document, manager.RecordNextCommand());
-            const auto count = manager.RecordSettingStackCount();
-            manager.PushRecordSetting();
-            next->pushed_ = manager.RecordSettingStackCount() > count;
-            return require(next->pushed_, Refusal::out_of_memory).transform([&] {
-                manager.EnableHistoryRecording(false);
-                manager.SetRecordNextCommand(false);
-                next->previous_link_ = &active;
-                next->next_ = std::exchange(active, next.get());
-                std::ranges::for_each(borrowed(next->next_), [&next](History_pause& displaced) { displaced.previous_link_ = &next->next_; });
-                return std::move(next);
-            });
-        }();
+        [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>> active;
+        auto& slot = active[document];
+        const auto held = slot.lock();
+        return held != nullptr ? std::expected<std::shared_ptr<History_pause>, Refusal>{held} : push(manager, document).transform([&slot](std::shared_ptr<History_pause> pushed) {
+            slot = pushed;
+            return pushed;
+        });
     }
 
 private:
-    static inline constinit History_pause* active{};
-    History_pause** previous_link_{};
-    History_pause* next_{};
+    static auto push(CRhinoHistoryManager& manager, std::uint32_t document) -> std::expected<std::shared_ptr<History_pause>, Refusal> {
+        auto next = std::make_shared<History_pause>(document, manager.RecordNextCommand());
+        const auto count = manager.RecordSettingStackCount();
+        manager.PushRecordSetting();
+        next->pushed_ = manager.RecordSettingStackCount() > count;
+        return require(next->pushed_, Refusal::out_of_memory).transform([&] {
+            manager.EnableHistoryRecording(false);
+            manager.SetRecordNextCommand(false);
+            return std::move(next);
+        });
+    }
+
     std::uint32_t document_;
     bool record_next_;
     bool pushed_{};
@@ -180,30 +197,10 @@ auto State::pause_history(std::uint32_t document) -> std::expected<rasm_rhino_ha
 extern "C" rasm_rhino_status rasm_rhino_document_history_inputs_read(
     const void* record, rasm_rhino_history_value kind, int32_t slot, void* context, void (*receive)(void*, const rasm_rhino_history_input*)) noexcept {
     return boundary(
-        [=](const CRhinoHistoryRecord& source) -> std::expected<void, Refusal> {
-            const ON_HistoryRecord& history = source.m_hr;
-            const auto deliver = [=](const rasm_rhino_history_input& input) { receive(context, &input); };
-            switch (kind) {
-            case rasm_rhino_history_value_transforms:
-                return receive_values<ON_Xform>(history, kind, slot, deliver, &ON_HistoryRecord::GetXformValues, [](const ON_Xform& value) static { return std::bit_cast<rasm_rhino_xform>(value); });
-            case rasm_rhino_history_value_bools:
-                return receive_values<bool>(history, kind, slot, deliver, &ON_HistoryRecord::GetBoolValues, [](bool value) static { return static_cast<std::uint8_t>(value); });
-            case rasm_rhino_history_value_points:
-                return receive_values<ON_3dPoint>(
-                    history, kind, slot, deliver, &ON_HistoryRecord::GetPointValues, [](const ON_3dPoint& value) static { return std::bit_cast<rasm_rhino_point>(value); });
-            case rasm_rhino_history_value_vectors:
-                return receive_values<ON_3dVector>(
-                    history, kind, slot, deliver, &ON_HistoryRecord::GetVectorValues, [](const ON_3dVector& value) static { return std::bit_cast<rasm_rhino_vector>(value); });
-            case rasm_rhino_history_value_colors:
-                return receive_values<ON_Color>(history, kind, slot, deliver, &ON_HistoryRecord::GetColorValues, argb_of);
-            case rasm_rhino_history_value_strings:
-                return receive_strings(history, slot, deliver);
-            case rasm_rhino_history_value_geometry:
-            case rasm_rhino_history_value_geometries:
-                return std::unexpected{Refusal::invalid};
-            }
-            return std::unexpected{Refusal::invalid};
+        [=](auto& deliver, const CRhinoHistoryRecord& source) {
+            return readers.decode(kind).and_then([&](auto read) { return read(Input_request{.record = source.m_hr, .kind = kind, .slot = slot, .context = context, .receive = &deliver}); });
         },
+        borrowed(receive),
         borrowed(static_cast<const CRhinoHistoryRecord*>(record)));
 }
 
@@ -224,8 +221,11 @@ extern "C" rasm_rhino_status rasm_rhino_document_history_geometries_read(const v
 
 extern "C" rasm_rhino_status rasm_rhino_document_history_inputs_write(void* record, const rasm_rhino_history_input* input) noexcept {
     return boundary(
-        [](CRhinoHistory& history, const rasm_rhino_history_input& values) static -> std::expected<void, Refusal> {
-            return require(std::in_range<int>(values.count), Refusal::out_of_range).and_then([&] { return write_history_input(history, values); });
+        [](CRhinoHistory& history, const rasm_rhino_history_input& values) static {
+            return require(std::in_range<int>(values.count), Refusal::out_of_range)
+                .and_then([&] { return enumerator_of(values.kind); })
+                .and_then([](rasm_rhino_history_value kind) static { return writers.decode(kind).transform_error([](Refusal) static { return Refusal::unsupported; }); })
+                .and_then([&](auto write) { return write(history, values); });
         },
         borrowed(static_cast<CRhinoHistory*>(record)),
         borrowed(input));

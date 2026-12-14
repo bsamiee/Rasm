@@ -14,7 +14,7 @@ vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)
 vcpkg_find_acquire_program(PYTHON3)
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
-    OPTIONS -DOIDN_APPS=OFF -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_METAL=ON -DOIDN_LIBRARY_NAME=rasm-oidn -DOIDN_LIBRARY_VERSIONED=OFF "-DPython_EXECUTABLE=${PYTHON3}"
+    OPTIONS -DOIDN_APPS=OFF -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_METAL=ON -DOIDN_LIBRARY_NAME=oidn-metal -DOIDN_LIBRARY_VERSIONED=OFF "-DPython_EXECUTABLE=${PYTHON3}"
 )
 
 # --- [INSTALL] --------------------------------------------------------------------------

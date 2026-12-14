@@ -63,9 +63,9 @@ public static class AttributeEdits {
         => objects.Map(target => (Target: target, Steps: steps(target))).Filter(static row => !row.Steps.IsEmpty)
             .Map((row, index) => (from live in IO.lift(() => row.Target.Attributes)
                                   from committed in Edits.Apply(Stage(doc, row.Target, quiet), live, row.Steps)
-                                  select row.Target.Id).Bracket().OnUiThread()
+                                  select row.Target.Id).Bracket()
                 .MapFail(error => Fault.Of(RhinoReason.Declined, row.Target.Id, index, error)))
-            .TraverseM(static edit => edit).As();
+            .TraverseM(static edit => edit).As().OnUiThread();
 
     // --- [STEPS]
 
@@ -78,7 +78,7 @@ public static class AttributeEdits {
             HashSet<Guid> held = toHashSet(staged.GetHideInDetailOverrides());
             HashSet<Guid> wanted = toHashSet(details);
             toSeq(held - wanted).Iter(detail => staged.RemoveHideInDetailOverride(detail));
-            toSeq(wanted - toHashSet(staged.GetHideInDetailOverrides())).Iter(detail => staged.AddHideInDetailOverride(detail));
+            toSeq(wanted - held).Iter(detail => staged.AddHideInDetailOverride(detail));
             return toHashSet(staged.GetHideInDetailOverrides()) == wanted;
         });
 
@@ -127,7 +127,7 @@ public static class AttributeEdits {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe void ReceiveDecals(void* context, rasm_rhino_decal_state* rows, nuint count)
-        => DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_decal_state>(rows, checked((int)count)).ToArray())
+        => DocumentRows.Receive(context, () => LanguageExt.Seq.createRange(new ReadOnlySpan<rasm_rhino_decal_state>(rows, checked((int)count)))
             .Map(static row => new DecalState(row.crc, row.asset, row.visible is not 0)).Strict());
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
@@ -144,10 +144,8 @@ public static class AttributeEdits {
             using MaterialRef? created = staged.MaterialRefs.Create(new MaterialRefCreateParams {
                 PlugInId = plugIn, MaterialSource = source, FrontFaceMaterialId = frontId, FrontFaceMaterialIndex = frontIndex, BackFaceMaterialId = backId, BackFaceMaterialIndex = backIndex,
             });
-            if (created is null)
-                return false;
-            staged.MaterialRefs.Add(plugIn, created);
-            return true;
+            Optional(created).Iter(held => staged.MaterialRefs.Add(plugIn, held));
+            return created is not null;
         });
 
     // --- [FACTS]
@@ -174,7 +172,12 @@ public static class AttributeEdits {
             }
         }
 
-        public Seq<MeshModifier> MeshModifiers => toSeq(MeshModifier.Items).Filter(modifier => modifier.IsAttached(attributes.File3dmMeshModifiers)).Strict();
+        public Seq<MeshModifier> MeshModifiers {
+            get {
+                File3dmMeshModifiers held = attributes.File3dmMeshModifiers;
+                return toSeq(MeshModifier.Items).Filter(modifier => modifier.IsAttached(held)).Strict();
+            }
+        }
 
         public Option<(Seq<Guid> Viewports, bool Active)> ActiveInViewports
             => Conversions.Present(attributes.GetActiveInViewportOverrides(out Guid[] ids, out bool active), (Viewports: Conversions.Rows(ids), Active: active));

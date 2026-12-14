@@ -74,7 +74,7 @@ public:
     auto add(Make make) -> std::expected<HandleType, Error> {
         return reserve().and_then([this, &make](HandleType handle) -> std::expected<HandleType, Error> {
             auto rollback = boost::scope::make_scope_exit([this, slot = handle.index] noexcept { vacate(slot); });
-            auto result = std::expected<Value, Error>{std::invoke(std::move(make), handle)}.transform([this, handle](Value made) noexcept {
+            auto result = std::expected<Value, Error>{std::invoke(std::move(make), handle)}.transform([this, handle](Value&& made) noexcept {
                 slots_[handle.index].value.emplace(std::move(made));
                 return handle;
             });
@@ -126,20 +126,15 @@ private:
     constexpr auto handle_at(std::uint32_t index) const noexcept -> HandleType { return {.index = index, .generation = slots_[index].generation, .pool = serial_}; }
 
     auto reserve() -> std::expected<HandleType, Error> {
-        const auto append = [this] {
-            slots_.emplace_back();
-            return handle_at(static_cast<std::uint32_t>(slots_.size() - 1U));
-        };
         return free_ != no_slot          ? std::expected<HandleType, Error>{handle_at(std::exchange(free_, slots_[free_].next))}
-               : slots_.size() < no_slot ? std::expected<HandleType, Error>{append()}
+               : slots_.size() < no_slot ? std::expected<HandleType, Error>{(slots_.emplace_back(), handle_at(static_cast<std::uint32_t>(slots_.size() - 1U)))}
                                          : std::expected<HandleType, Error>{std::unexpect, Error::out_of_range};
     }
 
     auto vacate(std::uint32_t index) noexcept -> void {
-        Slot& slot = slots_[index];
-        slot.generation += 1U;
-        slot.value.reset();
-        slot.next = slot.generation == no_slot ? no_slot : std::exchange(free_, index);
+        slots_[index].generation += 1U;
+        slots_[index].value.reset();
+        slots_[index].next = slots_[index].generation == no_slot ? no_slot : std::exchange(free_, index);
     }
 
     std::vector<Slot> slots_{};

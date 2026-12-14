@@ -7,6 +7,7 @@
     }
   ],
   "defaultOptions": {
+    "codeCoverage": false,
     "environmentVariableEntries": [
       {
         "key": "MTL_DEBUG_LAYER",
@@ -40,11 +41,20 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "DarwinExportsTests",
+        "name": "DarwinExportsTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "KeyboardTests",
         "name": "KeyboardTests"
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "SearchTests",
@@ -52,6 +62,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "EncodingTests",
@@ -59,6 +70,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "ColorTests",
@@ -73,6 +85,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "ConcurrencyTests",
@@ -80,6 +93,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "FilesTests",
@@ -87,6 +101,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "ProcessesTests",
@@ -94,6 +109,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "HostTests",
@@ -101,6 +117,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "JSONRPCTests",
@@ -115,6 +132,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "HostingTests",
@@ -122,6 +140,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "DesktopTests",
@@ -164,6 +183,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "CanvasTests",
@@ -171,6 +191,7 @@
       }
     },
     {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "RelayTests",
@@ -178,13 +199,7 @@
       }
     },
     {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "DarwinExportsTests",
-        "name": "DarwinExportsTests"
-      }
-    },
-    {
+      "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
         "identifier": "CDarwinTests",

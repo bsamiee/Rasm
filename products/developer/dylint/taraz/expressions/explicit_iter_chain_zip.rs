@@ -4,7 +4,6 @@ use clippy_utils::source::snippet_with_context;
 use clippy_utils::sugg::Sugg;
 use clippy_utils::ty::make_normalized_projection;
 use clippy_utils::{fn_def_id, get_parent_expr, is_lint_allowed, sym};
-use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
@@ -14,7 +13,7 @@ use rustc_middle::ty::layout::{LayoutError, LayoutOf as _};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 
 use crate::manual::uses_global_allocator;
-use crate::{Gate, associated_trait, emit, expanded_externally, path, paths, suggest};
+use crate::{Gate, Shared, associated_trait, emit, expanded_externally, path, paths, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -31,11 +30,11 @@ lint!(Pass;
 );
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         Self {
             adapters: [("core::iter::Iterator::chain", "core::iter::chain"), ("core::iter::Iterator::zip", "core::iter::zip")]
                 .into_iter()
-                .filter_map(|(method, adapter)| path(tcx, PathNS::Value, method).filter(|_| Gate::item(tcx, msrv, path(tcx, PathNS::Value, adapter)).open()))
+                .filter_map(|(method, adapter)| path(tcx, PathNS::Value, method).filter(|_| Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, adapter)).open()))
                 .collect(),
             chains: paths(tcx, PathNS::Value, &["core::iter::chain", "core::iter::Iterator::chain", "itertools::chain"]),
             collect_vec: paths(tcx, PathNS::Value, &["itertools::Itertools::collect_vec"]),

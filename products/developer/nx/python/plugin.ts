@@ -193,12 +193,10 @@ const plugin = Plugin({
                 const shared = UndefinedOr.map(workspaceProject, ({ id }) => resolution[id]?.dependency_groups) ?? [];
                 const workspaceGroups = members.flatMap(({ id }) => resolution[id]?.dependency_groups ?? []);
                 const groupClosures = new Map<string, ReadonlySet<string>>();
-                const interpreter = ['uv', '--color', 'never', 'python', 'find', '--project', root, ...(env['UV_PYTHON_PREFERENCE'] === 'only-system' ? ['--system'] : []), ...Array.fromNullishOr(env['UV_PYTHON']).filter(String.isNonEmpty)].map(quoteShellArg).join(' ');
                 const resolutionInputs = [
                     ...['.python-version', '.python-versions', 'uv.toml'].map((file) => NxWorkspace.fileset(root, file)),
                     NxWorkspace.fileset(lock),
-                    { runtime: `${interpreter} --resolve-links` },
-                    { runtime: `${interpreter} --show-version` },
+                    { runtime: 'python --version' },
                     { runtime: 'uv --color never --project . self version --short' },
                     context.platformInput,
                     ...RESOLUTION_ENVIRONMENT.map((name) => ({ env: name })),
@@ -245,7 +243,9 @@ const plugin = Plugin({
                         const python = Array.fromNullishOr(range)
                             .flatMap((specifier) => Array.fromNullishOr(minSatisfying(bounds, specifier)))
                             .flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
-                        const cache = (tool: string) => UndefinedOr.map(environmentPath, (at) => posix.relative(base, posix.join(at, `.${tool}_cache`)));
+                        const nxName = context.readProjectName(member.root, member.name);
+                        const cachePath = (tool: string) => posix.join('.cache', tool, NxWorkspace.slug(nxName));
+                        const cache = (tool: string) => posix.relative(base, cachePath(tool));
                         const configuration = (tool: string) =>
                             UndefinedOr.map(
                                 ancestors.map((at) => posix.join(at, MANIFEST)).find((file) => read(file, ['tool', tool]) !== undefined),
@@ -255,7 +255,6 @@ const plugin = Plugin({
                         const others = owner ? projects.filter((other) => other.root !== member.root) : [];
                         const otherRoots = new Set(others.map(Struct.get('root')));
                         const namedInput = context.input(member.root);
-                        const nxName = context.readProjectName(member.root, member.name);
                         const environment = (tool: string, matches: readonly string[], groupName?: string) =>
                             Result.gen(function* () {
                                 const packages = yield* Result.fromNullishOr(providers.get(tool), Function.constVoid);
@@ -299,8 +298,18 @@ const plugin = Plugin({
                                 yield* Result.liftPredicate(folders, Array.isReadonlyArrayNonEmpty, Function.constVoid);
                                 const { group, selection, importInputs, plugins } = yield* select(matches);
                                 const venv = UndefinedOr.map(environmentPath, (at) => posix.relative(root, posix.join(at, hashArray([root, ...selection, ...pythonEnvironment]), group ?? '.venv')));
-                                const entryEnv = { ...assignments, ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at }) }) };
-                                const prefix = ['uv', 'run', locked ? '--locked' : '--frozen', '--no-active', venv === undefined ? '--isolated' : '--exact', '--project', NxWorkspace.relativize(cwd, root), ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
+                                const entryEnv = { ...assignments, ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at, UV_COMPILE_BYTECODE: '1' }) }) };
+                                const uvBase = [locked ? '--locked' : '--frozen', '--no-active', '--project', NxWorkspace.relativize(cwd, root), ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)] as const;
+                                const prefix = ['uv', 'run', venv === undefined ? '--isolated' : '--exact', ...uvBase];
+                                const noSyncPrefix = ['uv', 'run', '--no-sync', ...uvBase];
+                                const sync = UndefinedOr.map(venv, (at) => ({
+                                    key: `${root}\0${at}`,
+                                    entry: {
+                                        command: ['uv', 'sync', locked ? '--locked' : '--frozen', '--no-active', '--exact', '--compile-bytecode', '--project', '.', ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)],
+                                        cwd: root,
+                                        env: { UV_PROJECT_ENVIRONMENT: at },
+                                    },
+                                }));
                                 const globs = Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 const ignored = Array.cartesianWith(folders, ignore, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 return {
@@ -308,14 +317,13 @@ const plugin = Plugin({
                                     plan: (hits: ReadonlyMap<string, readonly string[]>, excluded: readonly string[]) => {
                                         const skipped = new Set(ignored.flatMap((pattern) => hits.get(pattern) ?? []));
                                         const outside = new Set(excluded);
+                                        const args = [...command, ...list(folders.map((at) => NxWorkspace.relativize(cwd, at))), ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : [])];
                                         return globs.flatMap((pattern) => hits.get(pattern) ?? []).some((file) => !skipped.has(file) && (!scoped || outside.isDisjointFrom(new Set(NxWorkspace.ancestors(file)))))
                                             ? Option.some({
                                                   prefix,
-                                                  entry: {
-                                                      command: [...prefix, ...command, ...list(folders.map((at) => NxWorkspace.relativize(cwd, at))), ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : [])],
-                                                      cwd,
-                                                      env: entryEnv,
-                                                  },
+                                                  sync,
+                                                  entry: { command: [...prefix, ...args], cwd, env: entryEnv },
+                                                  noSyncEntry: { command: [...noSyncPrefix, ...args], cwd, env: entryEnv },
                                                   inputs: [
                                                       ...Array.cartesianWith(scoped ? [cwd] : folders, inputGlobs, (at, pattern) => NxWorkspace.fileset(at, '**', pattern)),
                                                       ...exclusions,
@@ -355,12 +363,8 @@ const plugin = Plugin({
                             inputGlobs: ['*'],
                             configs: [...Record.keys(PYTEST), 'conftest.py'],
                             variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
-                            locked: true,
                         };
-                        const pytestCache = option(
-                            '-o',
-                            UndefinedOr.map(environmentPath, (at) => `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', at, '.pytest_cache')}`),
-                        );
+                        const pytestCache = ['-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', cachePath('pytest'))}`];
                         const steps = Array.getSuccesses([
                             check(['ty', 'check', '--exclude-scripts'], {
                                 cwd: root,
@@ -371,10 +375,13 @@ const plugin = Plugin({
                                 locked: true,
                                 scoped: true,
                             }),
-                            check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
+                            check(['mypy'], {
+                                list: (folders) => [...folders, ...python, '--cache-dir', cache('mypy')],
+                                assignments: { MYPY_NUM_WORKERS: '0' },
+                            }),
                             check(['refurb'], {
-                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders],
-                                assignments: { MYPY_CACHE_DIR: cache('refurb') ?? posix.relative(base, '.cache/refurb') },
+                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, '--', '--cache-dir', cache('refurb'), '--follow-imports=silent'],
+                                assignments: { MYPY_NUM_WORKERS: '0' },
                             }),
                             check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                         ]);
@@ -410,10 +417,26 @@ const plugin = Plugin({
                                         Option.flatMap((step) => step.plan(hits, excluded)),
                                     ),
                                 );
-                                const checkSteps = [...(owner ? [{ entry: { command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }, inputs: locking }] : []), ...checked];
+                                const sharedSyncs = Record.filter(
+                                    Array.groupBy(
+                                        checked.flatMap((step) => Array.fromNullishOr(step.sync)),
+                                        Struct.get('key'),
+                                    ),
+                                    (rows) => rows.length > 1,
+                                );
+                                const synced = new Set(Record.keys(sharedSyncs));
+                                const syncCommands = Record.values(sharedSyncs).map((rows) => Array.headNonEmpty(rows).entry);
+                                const checkerCommands = checked.map((step) => (step.sync !== undefined && synced.has(step.sync.key) ? step.noSyncEntry : step.entry));
+                                const checkCommands =
+                                    synced.size > 0
+                                        ? [...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []), ...syncCommands, ...(checkerCommands.length > 0 ? [{ executor: context.nxExecutor('run'), options: { commands: checkerCommands, parallel: true } }] : [])]
+                                        : [...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []), ...checkerCommands];
+                                const checkInputs = [...(owner ? locking : []), ...checked.flatMap(Struct.get('inputs'))];
                                 const cachePatterns = [
                                     ...leaves.map((leaf) => posix.join(Glob.escape(leaf), '**', '__pycache__')),
                                     ...(owner ? [Glob.escape(posix.join(member.root, '.venv'))] : []),
+                                    ...(checked.length > 0 ? ['mypy', 'refurb'].map((tool) => Glob.escape(cachePath(tool))) : []),
+                                    ...(Record.values(planned).some(Option.isSome) ? [Glob.escape(cachePath('pytest'))] : []),
                                     ...((checked.length > 0 || Record.values(planned).some(Option.isSome)) && environmentPath !== undefined ? [Glob.escape(environmentPath)] : []),
                                 ];
                                 const clean = {
@@ -436,7 +459,7 @@ const plugin = Plugin({
                                     ...(linked.length > 0 && { implicitDependencies: linked }),
                                     ...(Struct.keys(clean).length > 0 && { clean }),
                                     targets: [
-                                        checkSteps.length === 0
+                                        checkCommands.length === 0
                                             ? undefined
                                             : {
                                                   verb: 'check',
@@ -444,8 +467,8 @@ const plugin = Plugin({
                                                   target: {
                                                       executor: context.nxExecutor('run'),
                                                       cache: true,
-                                                      options: { commands: checkSteps.map(Struct.get('entry')), parallel: true },
-                                                      inputs: Array.dedupe(checkSteps.flatMap(Struct.get('inputs'))),
+                                                      options: { commands: checkCommands, parallel: synced.size === 0 },
+                                                      inputs: Array.dedupe(checkInputs),
                                                       metadata: {
                                                           help: Array.head(checked).pipe(
                                                               Option.map(Struct.get('help')),
@@ -510,7 +533,7 @@ const plugin = Plugin({
                                                         cwd: task.entry.cwd,
                                                         uvArgs: task.prefix,
                                                         targets: leaves.map((at) => NxWorkspace.relativize(task.entry.cwd, at)),
-                                                        ...(environmentPath !== undefined && { cacheDir: posix.join(environmentPath, '.pytest_cache') }),
+                                                        cacheDir: cachePath('pytest'),
                                                         ...(timeoutPlugin && { timeoutPlugin }),
                                                         env: task.entry.env,
                                                         outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join('.artifacts/pytest-benchmark', member.name),

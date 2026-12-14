@@ -29,7 +29,7 @@
     const auto [k1, k2, p1, p2] = uniforms.params0;
     const float2 center = swiftui_rect_center(bounds);
     const float reach = metal::max(metal::length(swiftui_rect_half_size(bounds)), 1.0F);
-    return center + distorted({k1, k2, p1, p2, uniforms.params1.x, INFINITY}, (position - center) / reach).value * (reach * uniforms.params1.y);
+    return center + distorted({k1, k2, p1, p2, uniforms.params1.x, INFINITY}, (position - center) / reach) * (reach * uniforms.params1.y);
 }
 
 [[stitchable]] float2 projection_reproject(const float2 position, const float4 bounds, const device void* const ptr, const int size) {
@@ -81,8 +81,8 @@
         const float2 delta = position - bounds.xy - origin_time_crest.xy;
         const float lag = metal::length(delta) - speed * elapsed;
         const float ring = elapsed > 0.0F ? metal::exp(-metal::abs(lag) * decay) : 0.0F;
-        const float crest = origin_time_crest.w * metal::max(metal::cos(lag * frequency), 0.0F);
-        return ring * float3(safe_normalize(delta) * (amplitude * metal::sin(lag * frequency)), crest);
+        const auto [crest, slope] = bearing(lag * frequency);
+        return ring * float3(safe_normalize(delta) * (amplitude * slope), origin_time_crest.w * metal::max(crest, 0.0F));
     };
     const auto summed = [&](const auto& self, const float3 sum, const uint index) -> float3 {
         return index < metal::min(uniforms.count, uint(sizeof(uniforms.waves) / sizeof(uniforms.waves[0])))
@@ -112,29 +112,33 @@
 
 [[stitchable]] half4 pixel_sort_spans(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    constexpr int slots = 8;
-    const float low = uniforms.params0.x;
-    const float high = uniforms.params0.y;
+    const float pitch = uniforms.params0.z;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const float level = float(rec709_luma(unpremultiply(center).rgb));
+    const auto level = [](const half4 color) { return float(rec709_luma(unpremultiply(color).rgb)); };
+    const auto spanned = [&](const half4 color) { return color.a > 0.0H && level(color) >= uniforms.params0.x && level(color) <= uniforms.params0.y; };
     const auto ordered = [&](const auto... index) {
+        constexpr uint slots = sizeof...(index);
         const float2 direction = uniforms.mode == 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-        const float spacing = uniforms.params0.z / float(slots);
-        const int selected = metal::clamp(int(metal::fract(metal::dot(position - bounds.xy, direction) / uniforms.params0.z) * float(slots)), 0, slots - 1);
-        const metal::array<half4, slots> samples = {((index == selected) ? center : tap(direction * (spacing * float(index - selected))))...};
-        const metal::array<float, slots> levels = {(samples[uint(index)].a > 0.0H ? float(rec709_luma(unpremultiply(samples[uint(index)]).rgb)) : INFINITY)...};
-        const auto edge = [&](const auto& self, const int current, const int step) -> int {
-            return current >= 0 && current < slots && (levels[uint(current)] >= low && levels[uint(current)] <= high) ? self(self, current + step, step) : current - step;
-        };
-        const int first = edge(edge, selected - 1, -1);
-        const int last = edge(edge, selected + 1, 1);
-        const auto candidate = [&](const int slot) {
-            const float pivot = levels[uint(slot)];
-            const int rank = (... + int(index >= first && index <= last && (levels[uint(index)] < pivot || (levels[uint(index)] == pivot && index < slot))));
-            return slot >= first && slot <= last && rank == selected - first ? samples[uint(slot)] : half4(0.0H);
+        const uint selected = metal::min(uint(metal::fract(metal::dot(position - bounds.xy, direction) / pitch) * float(slots)), slots - 1U);
+        const metal::array<half4, slots> samples = {(index == selected ? center : tap(direction * (pitch / float(slots) * (float(index) - float(selected)))))...};
+        const uint inside = (... | (uint(spanned(samples[index])) << index));
+        const uint before = metal::clz(~(inside << (slots - selected) << (32U - slots)));
+        const uint through = selected + metal::ctz(~(inside >> selected));
+        const auto held = [&](const uint slot) { return slot >= selected - before && slot < through; };
+        const auto levels = [&](const uint first) { return float4(level(samples[first]), level(samples[first + 1U]), level(samples[first + 2U]), level(samples[first + 3U])); };
+        const uint4 low(0U, 1U, 2U, 3U);
+        const uint4 high = low + 4U;
+        const float4 near = levels(0U);
+        const float4 far = levels(4U);
+        const bool4 near_held = low >= selected - before && low < through;
+        const bool4 far_held = high >= selected - before && high < through;
+        const auto candidate = [&](const uint slot) {
+            const float pivot = slot < 4U ? near[slot] : far[slot - 4U];
+            const uint4 under = uint4(near_held && (near < pivot || (near == pivot && low < slot))) + uint4(far_held && (far < pivot || (far == pivot && high < slot)));
+            return held(slot) && under.x + under.y + under.z + under.w == before ? samples[slot] : half4(0.0H);
         };
         return (... + candidate(index));
     };
-    return center.a > 0.0H && level >= low && level <= high ? ordered(0, 1, 2, 3, 4, 5, 6, 7) : center;
+    return spanned(center) ? ordered(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U) : center;
 }

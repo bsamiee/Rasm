@@ -61,12 +61,6 @@ public abstract partial record ObjectTarget {
 
     // --- [RESOLUTION]
 
-    /// <summary>
-    /// Reads normal, locked, hidden, and block definition objects of the given types.
-    /// Rhino returns block definition objects from a separate native iterator.
-    /// </summary>
-    /// <param name="table">Object table read.</param>
-    /// <param name="types">Object types selected.</param>
     internal static Seq<RhinoObject> All(ObjectTable table, ObjectType types) {
         IEnumerable<RhinoObject> Members(bool definition) => table.GetObjectList(new ObjectEnumeratorSettings {
             ObjectTypeFilter = types, ReferenceObjects = true, IncludeLights = types.HasFlag(ObjectType.Light),

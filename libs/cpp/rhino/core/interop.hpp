@@ -3,6 +3,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -66,26 +67,20 @@ inline auto object_of(const rasm_rhino_object& object) -> std::expected<std::ref
 
 inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())}; }
 
-inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static { return ON_UuidCompare(left, right) < 0; };
+inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static noexcept {
+    return std::bit_cast<std::array<std::uint64_t, 2>>(left) < std::bit_cast<std::array<std::uint64_t, 2>>(right);
+};
 
 // --- [ELEMENTS]
 
 template <typename Element, std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
     requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
-auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> bool {
+auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> std::expected<void, Refusal> {
     const auto count = static_cast<std::size_t>(std::ranges::size(range));
-    ON_SimpleArray<Element> grown;
-    const auto target = !std::in_range<int>(count)                            ? std::nullopt
-                        : count <= static_cast<std::size_t>(array.Capacity()) ? std::optional<ON_SimpleArray<Element>&>{array}
-                        : grown.Reserve(count) != nullptr                     ? std::optional<ON_SimpleArray<Element>&>{grown}
-                                                                              : std::nullopt;
-    return target
-        .transform([&](ON_SimpleArray<Element>& held) {
-            held.SetCount(static_cast<int>(count));
-            std::ranges::transform(range, held.Array(), projection);
-            return &held == &array ? true : (array = std::move(grown), true);
-        })
-        .value_or(false);
+    return require(std::in_range<int>(count) && (count == 0U || array.Reserve(count) != nullptr), Refusal::out_of_memory).transform([&] {
+        array.SetCount(static_cast<int>(count));
+        std::ranges::transform(range, array.Array(), projection);
+    });
 }
 
 template <std::ranges::sized_range Range,
@@ -93,34 +88,33 @@ template <std::ranges::sized_range Range,
     typename Element = std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>>
 auto simple_array_of(const Range& range, Projection projection = {}) -> std::expected<ON_SimpleArray<Element>, Refusal> {
     ON_SimpleArray<Element> array;
-    return require(assign_range(array, range, projection), Refusal::out_of_memory).transform([&] { return std::move(array); });
+    return assign_range(array, range, projection).transform([&] { return std::move(array); });
 }
 
 // --- [TEXT]
 
-template <typename Unit, typename Code>
+template <std::size_t Expansion, typename Unit, typename Code>
 auto transcoded(
     int (&convert)(int, const Unit* _Null_unspecified, int, Code* _Null_unspecified, int, unsigned int* _Null_unspecified, unsigned int, ON__UINT32, const Unit* _Null_unspecified* _Null_unspecified),
     std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
-    const auto into = [&convert, units](std::span<Code> codes) {
-        const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
-        return static_cast<std::size_t>(std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, mask, replacement, nullptr), 0));
-    };
-    std::vector<Code> codes(into({}));
-    codes.resize(into(codes));
+    const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
+    std::vector<Code> codes(units.size() * Expansion);
+    codes.resize(static_cast<std::size_t>(std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, mask, replacement, nullptr), 0)));
     return codes;
 }
 
 inline auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
-    return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
+    return transcoded<2U>(ON_ConvertUTF32ToUTF16, transcoded<1U>(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
 }
 
 // --- [SCALARS]
 
-inline auto valid(double value) noexcept -> std::expected<double, Refusal> { return ON_IsValid(value) ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::invalid}; }
+inline auto valid(double value) noexcept -> std::expected<double, Refusal> {
+    return value > ON_UNSET_VALUE && value < ON_UNSET_POSITIVE_VALUE ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::invalid};
+}
 
 inline auto positive(double value) noexcept -> std::expected<double, Refusal> {
-    return valid(value).and_then([](double held) { return ON_IsValidPositiveNumber(held) ? std::expected<double, Refusal>{held} : std::unexpected{Refusal::out_of_range}; });
+    return valid(value).and_then([](double held) static { return held > 0.0 ? std::expected<double, Refusal>{held} : std::unexpected{Refusal::out_of_range}; });
 }
 
 // --- [GEOMETRY]

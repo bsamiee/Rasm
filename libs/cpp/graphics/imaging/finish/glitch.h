@@ -23,6 +23,9 @@ typedef struct Glitch_corruption {
     rasm_metal_seed_parameters seed;
 } Glitch_corruption;
 
+static_assert(sizeof(Glitch_offsets) == 44U && alignof(Glitch_offsets) == 4U);
+static_assert(sizeof(Glitch_corruption) == 32U && alignof(Glitch_corruption) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

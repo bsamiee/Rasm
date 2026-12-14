@@ -9,7 +9,7 @@ Query binds a value only to return it, call `Bind` or `SelectMany`.
 |  [01]   | Name     | `QueryBind`                      |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `QueryBindAnalyzer`              |
+|  [04]   | Analyzer | `QueryBindRule`                  |
 |  [05]   | Code fix | `ExpressionsCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

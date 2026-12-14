@@ -6,7 +6,7 @@ import { readNxMigrateConfig } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Ajv } from 'ajv';
-import { Array, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
@@ -15,6 +15,7 @@ import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config
 
 const DEFAULT_ALLOWED_TAGS = ['release', 'docker', 'npm:public', 'npm:private', 'bench:headless', 'bench:host'] as const;
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
+const MACHINE_RUNTIME = /\bsw_vers\b|\/nix\/store\//u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,6 +37,7 @@ const Metadata = Schema.Struct({
 
 const decodeMetadata = Schema.decodeUnknownResult(Metadata, { errors: 'all' });
 const decodeCollectionEntry = Schema.decodeUnknownResult(CollectionEntry);
+const decodeRuntimeInput = Schema.decodeUnknownOption(Schema.Struct({ runtime: Schema.String }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -48,12 +50,27 @@ const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struc
 const decodeJson = <A>(text: string, schema: Schema.Decoder<A, never>): Result.Result<A, string> =>
     Result.try({ try: (): unknown => parseJson(text), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(Result.flatMap((parsed) => Schema.decodeUnknownResult(schema)(parsed).pipe(Result.mapError((cause) => cause.message))));
 
+const collectRuntimes = (value: unknown, at: string): readonly (readonly [at: string, runtime: string])[] =>
+    Match.value(value).pipe(
+        Match.when(
+            (held: unknown): held is readonly unknown[] => Array.isArray(held),
+            (held) => held.flatMap((inner, index) => collectRuntimes(inner, `${at}.${index}`)),
+        ),
+        Match.when(Predicate.isReadonlyObject, (held) =>
+            Option.match(decodeRuntimeInput(held), {
+                onSome: ({ runtime }) => [[at, runtime] as const],
+                onNone: () => Record.toEntries(held).flatMap(([key, inner]) => collectRuntimes(inner, `${at}.${key}`)),
+            }),
+        ),
+        Match.orElse(Array.empty<readonly [at: string, runtime: string]>),
+    );
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } | undefined>({
     name: 'workspace',
     category: 'reliability',
-    description: 'Validates nx.json schema, Nx package group version alignment, tag allowlist and metadata hygiene, Nx plugin collections, release project selection, and git-tracked ignored files.',
+    description: 'Validates nx.json schema, portable runtime inputs, Nx package group version alignment, tag allowlist and metadata hygiene, Nx plugin collections, release project selection, and git-tracked ignored files.',
     implementation: ({ tree, projectGraph, fileMapCache, ruleOptions }) =>
         Effect.gen(function* () {
             const allowedTags = new Set(ruleOptions?.allowedTags ?? DEFAULT_ALLOWED_TAGS);
@@ -103,8 +120,12 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 }),
             );
             const collections = nodes.flatMap(({ name, data: { root } }) => COLLECTION_FIELDS.flatMap((field) => Array.fromNullishOr(manifests[name]?.[field]).map((entry) => ({ name, field, file: joinPathFragments(root, entry) }))));
+            const runtimeViolations = [...collectRuntimes(nxJson.namedInputs, 'namedInputs'), ...collectRuntimes(nxJson.targetDefaults, 'targetDefaults')].flatMap(([at, runtime]) =>
+                MACHINE_RUNTIME.test(runtime) ? [{ file: 'nx.json', message: `${at} uses machine-specific runtime input ${Formatter.formatJson(runtime)}, drop sw_vers or /nix/store/ references` }] : [],
+            );
             const violations: ConformanceViolation[] = [
                 ...schemaViolations,
+                ...runtimeViolations,
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => {
                     const manifest = manifests[name];

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class UnclearedObjectEffectTests : CSharpAnalyzerVerifier<UnclearedObjectEffectAnalyzer> {
+public sealed class UnclearedObjectEffectTests : CSharpAnalyzerVerifier<UnclearedObjectEffectRule> {
     [Fact]
     public Task RequiresARestorationAcrossExitsOnTheSameAttributes()
         => VerifyAnalyzerAsync("""

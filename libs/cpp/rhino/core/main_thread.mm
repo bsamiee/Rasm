@@ -38,7 +38,7 @@ struct Protected_region::Retirements {
                 Retire_node*& next = tail_ == nullptr ? head_ : tail_->next_;
                 next = &added;
                 tail_ = &added;
-                count_.fetch_add(1U, std::memory_order_seq_cst);
+                waiting.fetch_add(1U, std::memory_order_seq_cst);
             });
             object.reset();
         });
@@ -50,14 +50,12 @@ struct Protected_region::Retirements {
                 .transform([this](Retire_node& node) {
                     head_ = std::exchange(node.next_, nullptr);
                     tail_ = head_ == nullptr ? nullptr : tail_;
-                    count_.fetch_sub(1U, std::memory_order_seq_cst);
+                    waiting.fetch_sub(1U, std::memory_order_relaxed);
                     return std::exchange(node.held_, nullptr);
                 })
                 .value_or(nullptr);
         });
     }
-
-    auto size() const noexcept -> std::size_t { return count_.load(std::memory_order_seq_cst); }
 
     // --- [STATE]
 
@@ -65,27 +63,16 @@ private:
     Unfair_lock gate_{};
     Retire_node* _Nullable head_{nullptr};
     Retire_node* _Nullable tail_{nullptr};
-    std::atomic<std::size_t> count_{0U};
 };
 
 constinit thread_local std::uint32_t Protected_region::depth{0U};
 constinit Protected_region::Retirements Protected_region::pending{};
+constinit std::atomic<std::size_t> Protected_region::waiting{0U};
 constinit std::atomic<CFRunLoopSourceRef _Nullable> Protected_region::source{nullptr};
 
-auto Protected_region::signal_pending() noexcept -> void {
-    auto* const ready = active() ? nullptr : source.load(std::memory_order_seq_cst);
-    const auto signaled = ready != nullptr && pending.size() != 0U ? std::optional{ready} : std::nullopt;
-    std::ranges::for_each(signaled, [](CFRunLoopSourceRef installed) {
-        CFRunLoopSourceSignal(installed);
-        CFRunLoopWakeUp(CFRunLoopGetMain());
-    });
-}
-
-Protected_region::Protected_region() noexcept { ++depth; }
-
-Protected_region::~Protected_region() noexcept {
-    --depth;
-    signal_pending();
+auto Protected_region::signal(CFRunLoopSourceRef _Nonnull installed) noexcept -> void {
+    CFRunLoopSourceSignal(installed);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 auto Protected_region::prepare() -> std::expected<void, Refusal> {
@@ -94,20 +81,15 @@ auto Protected_region::prepare() -> std::expected<void, Refusal> {
             CFRunLoopSourceContext context{};
             context.perform = [](void* _Nullable) noexcept { drain(); };
             auto* const created = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
-            const auto installed = created != nullptr ? std::optional{created} : std::nullopt;
-            return installed
-                .transform([](CFRunLoopSourceRef ready) {
-                    CFRunLoopAddSource(CFRunLoopGetMain(), ready, kCFRunLoopCommonModes);
-                    source.store(ready, std::memory_order_seq_cst);
-                    return true;
-                })
-                .value_or(false);
+            std::ranges::for_each(created == nullptr ? std::nullopt : std::optional{created}, [](CFRunLoopSourceRef added) static {
+                CFRunLoopAddSource(CFRunLoopGetMain(), added, kCFRunLoopCommonModes);
+                source.store(added, std::memory_order_seq_cst);
+            });
+            return created != nullptr;
         };
-        return require(source.load(std::memory_order_seq_cst) != nullptr || install(), Refusal::out_of_memory).transform(signal_pending);
+        return require(source.load(std::memory_order_seq_cst) != nullptr || install(), Refusal::out_of_memory).transform([] static { std::ranges::for_each(ready(), signal); });
     });
 }
-
-auto Protected_region::active() noexcept -> bool { return depth != 0U; }
 
 auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
     const bool defer = active() || pthread_main_np() == 0;
@@ -119,9 +101,9 @@ auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void
 
 auto Protected_region::drain() noexcept -> void {
     @autoreleasepool {
-        const auto count = active() ? 0U : pending.size();
+        const auto count = active() ? 0U : waiting.load(std::memory_order_relaxed);
         const Protected_region region;
-        std::ranges::for_each(std::views::iota(std::size_t{0U}, count), [](std::size_t) { const auto owned = pending.pop(); });
+        std::ranges::for_each(std::views::indices(count), [](std::size_t) static { const auto _ = pending.pop(); });
     }
 }
 

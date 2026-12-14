@@ -270,4 +270,25 @@ describe('tasks', () => {
         expect(violations).toStrictEqual(expect.arrayContaining(expected));
         expect(violations).toHaveLength(expected.length);
     });
+
+    it('rejects cached tasks hashing machine-specific sw_vers or /nix/store/ runtime inputs', async () => {
+        const expected = [
+            { sourceProject: 'lib', message: 'lib:check hashes machine-specific runtime input "sw_vers -buildVersion", drop sw_vers or /nix/store/ references' },
+            { sourceProject: 'lib', message: 'lib:check hashes machine-specific runtime input "/nix/store/xyz-tool/bin/tool --version", drop sw_vers or /nix/store/ references' },
+        ];
+
+        const violations = await checked({
+            files: IGNORED,
+            projects: {
+                lib: {
+                    targets: {
+                        check: run({ cache: true, inputs: [{ runtime: 'sw_vers -buildVersion' }, { runtime: '/nix/store/xyz-tool/bin/tool --version' }, { runtime: 'node --version' }] }),
+                    },
+                },
+            },
+        });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
 });

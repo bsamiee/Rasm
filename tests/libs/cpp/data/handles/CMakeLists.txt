@@ -15,7 +15,7 @@ target_compile_definitions(rasm-handles-tests PRIVATE RASM_HANDLES_SEED_CORPUS="
 target_link_libraries(rasm-handles-tests PRIVATE rasm-handles rasm-handles-model rasm-test-catch2-main magic_enum::magic_enum)
 rasm_test(rasm-handles-tests)
 
-if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
+if("fuzzer-no-link" IN_LIST TOOLCHAIN_SANITIZERS)
     add_executable(rasm-handles-fuzzer)
     target_link_libraries(rasm-handles-fuzzer PRIVATE rasm-handles-model)
     set_target_properties(rasm-handles-fuzzer PROPERTIES LINKER_LANGUAGE CXX)

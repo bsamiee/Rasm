@@ -10,6 +10,8 @@ struct VisualShaderParameters {
 
     let values: [SIMD4<Float>]
 
+    var kindConstants: FunctionConstants { [0: .uint32(UInt32(values[0].x))] }
+
     init(_ values: [SIMD4<Float>]) { self.values = values }
 
     func shader(_ function: String, arguments: [Shader.Argument] = []) -> Shader {
@@ -18,7 +20,9 @@ struct VisualShaderParameters {
             arguments: [.boundingRect, .floatArray(values.flatMap { value in [value.x, value.y, value.z, value.w] })] + arguments)
     }
 
-    func encode(_ function: String, output: any MTLTexture, into graph: inout PassGraph, inputs: [any MTLTexture] = [], depth: Int = 1) throws(RenderingError) {
+    func encode(
+        _ function: String, output: any MTLTexture, into graph: inout PassGraph, inputs: [any MTLTexture] = [], depth: Int = 1, constants: FunctionConstants = [:], grid: Pass.Grid? = nil
+    ) throws(RenderingError) {
         try RenderingError.require(output.device === graph.commandQueue.device && inputs.allSatisfy { input in input.device === output.device }, .sameDevice)
         try RenderingError.require(output.textureType == .type2D || output.textureType == .type2DArray, .textureType(output.textureType))
         try RenderingError.require(output.usage.isEmpty || output.usage.contains(.shaderWrite), .textureUsage(output.usage))
@@ -27,7 +31,8 @@ struct VisualShaderParameters {
         case nil: ()
         }
         try RenderingError.require(depth > 0 && depth <= output.arrayLength, .parameters)
-        let pass = EffectLibrary.pass(function, textures: [output] + inputs, buffers: [.array(values)], grid: .threads(MTLSize(width: output.width, height: output.height, depth: depth)))
+        let pixels = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: depth))
+        let pass = EffectLibrary.pass(function, textures: [output] + inputs, buffers: [.array(values)], constants: constants, grid: grid ?? pixels)
         try EffectLibrary.encode([pass], into: &graph)
     }
 }

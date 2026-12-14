@@ -56,25 +56,25 @@ public sealed partial class HudControl {
         static mode => Hud(handler => mode.HudPlayButtonLeftClicked += handler, handler => mode.HudPlayButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPlayButtonRightClicked += handler, handler => mode.HudPlayButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPlayButtonDoubleClicked += handler, handler => mode.HudPlayButtonDoubleClicked -= handler)) {
-        Act = static (session, now) => session.Resumed(now),
+        Act = Some(static (RealtimeSession session, Instant now) => session.Resumed(now)),
     };
     public static readonly HudControl Pause = new(
         static mode => Hud(handler => mode.HudPauseButtonLeftClicked += handler, handler => mode.HudPauseButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPauseButtonRightClicked += handler, handler => mode.HudPauseButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPauseButtonDoubleClicked += handler, handler => mode.HudPauseButtonDoubleClicked -= handler)) {
-        Act = static (session, now) => session with { PausedAt = session.PausedAt | Some(now) },
+        Act = Some(static (RealtimeSession session, Instant now) => session with { PausedAt = session.PausedAt | Some(now) }),
     };
     public static readonly HudControl Lock = new(
         static mode => Hud(handler => mode.HudLockButtonLeftClicked += handler, handler => mode.HudLockButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudLockButtonRightClicked += handler, handler => mode.HudLockButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudLockButtonDoubleClicked += handler, handler => mode.HudLockButtonDoubleClicked -= handler)) {
-        Act = static (session, _) => session with { Locked = true },
+        Act = Some(static (RealtimeSession session, Instant _) => session with { Locked = true }),
     };
     public static readonly HudControl Unlock = new(
         static mode => Hud(handler => mode.HudUnlockButtonLeftClicked += handler, handler => mode.HudUnlockButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudUnlockButtonRightClicked += handler, handler => mode.HudUnlockButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudUnlockButtonDoubleClicked += handler, handler => mode.HudUnlockButtonDoubleClicked -= handler)) {
-        Act = static (session, _) => session with { Locked = false },
+        Act = Some(static (RealtimeSession session, Instant _) => session with { Locked = false }),
     };
     public static readonly HudControl ProductName = new(
         static mode => Hud(handler => mode.HudProductNameLeftClicked += handler, handler => mode.HudProductNameLeftClicked -= handler),
@@ -102,7 +102,7 @@ public sealed partial class HudControl {
     internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> DoubleClicked { get; }
 
     [IgnoreMember]
-    internal Func<RealtimeSession, Instant, RealtimeSession> Act { get; private init; } = static (session, _) => session;
+    internal Option<Func<RealtimeSession, Instant, RealtimeSession>> Act { get; private init; }
 
     private static HostEvent<EventArgs> Hud(Action<EventHandler> add, Action<EventHandler> remove, [CallerArgumentExpression(nameof(add))] string label = "")
         => Subscriptions.On<EventHandler, EventArgs>(add, remove, static handler => (sender, args) => handler(sender, args), label);
@@ -123,7 +123,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
     private readonly Ref<Option<Owned<RealtimeRun>>> _sessions = Ref(Option<Owned<RealtimeRun>>.None);
     private readonly Atom<Option<DisplayPipelineAttributes>> _attributes = Atom(Option<DisplayPipelineAttributes>.None);
 
-    private sealed record RealtimeRun(Ref<RealtimeSession> Session, DefinedChangeFeed Feed);
+    private sealed record RealtimeRun(Atom<RealtimeSession> Session, DefinedChangeFeed Feed);
 
     // --- [ROWS]
 
@@ -162,7 +162,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
             (from session in Running
              from resize in Resize
              select Resized(session.Target with { Size = new Size(width, height) }, resize).Map(static _ => true))
-                .IfNone(IO.lift(() => base.OnRenderSizeChanged(width, height))),
+                .IfNone(() => IO.lift(() => base.OnRenderSizeChanged(width, height))),
             failed: false);
 
     public sealed override void ShutdownRenderer() => Session.Run(Stop().Finally(Closed));
@@ -178,16 +178,21 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
              let passes = MaxPasses
              from attached in Attached
              from feed in DefinedChangeFeed.Of(doc, view, _attributes.Value, TSelf.Definition.Queue with { NotifyChanges = !target.ForCapture }, Wake)
-             select new RealtimeRun(Ref(new RealtimeSession(target, now, Pass: 0, Conversions.Present(target.ForCapture && passes > 0, passes))), feed)).Scoped()
+             select new RealtimeRun(Atom(new RealtimeSession(target, now, Pass: 0, Conversions.Present(target.ForCapture && passes > 0, passes))), feed)).Scoped()
             from world in opened.Feed.World
             from started in Start(new RealtimeStart(opened.Session.Value.Target, doc, view, viewport, opened.Feed))
             select unit)
         .Catch(error => Products.Each(Seq(IO.lift(Stop).Bind(static stop => stop), Closed)).Map(static _ => unit) >> IO.fail<Unit>(error)).As();
 
     private IO<Unit> Attached
-        => from hud in (from control in toSeq(HudControl.Items) from gesture in toSeq(HudGesture.Items) select (Control: control, Gesture: gesture))
-            .TraverseM(pair => pair.Gesture.Of(pair.Control)(this).Attach(_ =>
-                when(pair.Gesture.Acts, Changed(pair.Control.Act)).As() >> Delivered(new HudEvent.Clicked(pair.Control, pair.Gesture)))).As()
+        => from hud in (
+                from control in toSeq(HudControl.Items)
+                from gesture in toSeq(HudGesture.Items)
+                let act = control.Act.Filter(_ => gesture.Acts)
+                where act.IsSome || Hud.IsSome
+                select (Control: control, Gesture: gesture, Act: act))
+            .TraverseM(row => row.Gesture.Of(row.Control)(this).Attach(_ =>
+                row.Act.TraverseM(act => Changed(act)).As() >> Delivered(new HudEvent.Clicked(row.Control, row.Gesture)))).As()
            from passes in Subscriptions.On<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler).Attach(args => Edited(args.MaxPasses))
            from settings in Settings.TraverseM(react => Subscriptions.Inline<DisplayPipelineSettingsChangedEventArgs>(
                handler => OnDisplayPipelineSettingsChanged += handler, handler => OnDisplayPipelineSettingsChanged -= handler).Attach(args => react(args.Attributes))).As()
@@ -212,7 +217,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override bool IsCompleted() => Running.Exists(static session => session.Completed);
 
-    public sealed override int LastRenderedPass() => Running.Map(static session => session.Pass).IfNone(base.LastRenderedPass());
+    public sealed override int LastRenderedPass() => Running.Map(static session => session.Pass).IfNone(base.LastRenderedPass);
 
     public sealed override bool ShowCaptureProgress() => TSelf.Definition.CaptureProgress;
 
@@ -230,11 +235,11 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override bool HudShowCustomStatusText() => Running.Exists(static session => session.Status.IsSome);
 
-    public sealed override int HudLastRenderedPass() => Running.Map(static session => session.Pass).IfNone(base.HudLastRenderedPass());
+    public sealed override int HudLastRenderedPass() => Running.Map(static session => session.Pass).IfNone(base.HudLastRenderedPass);
 
     public sealed override bool HudShowPasses() => Running.IsSome;
 
-    public sealed override int HudMaximumPasses() => Running.Bind(static session => session.Limit).IfNone(base.HudMaximumPasses());
+    public sealed override int HudMaximumPasses() => Running.Bind(static session => session.Limit).IfNone(base.HudMaximumPasses);
 
     public sealed override bool HudShowMaxPasses() => Running.Exists(static session => session.Limit.IsSome);
 
@@ -244,7 +249,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     public sealed override bool HudRendererLocked() => Running.Exists(static session => session.Locked);
 
-    public sealed override DateTime HudStartTime() => Running.Map(static session => session.Started.ToDateTimeUtc()).IfNone(base.HudStartTime());
+    public sealed override DateTime HudStartTime() => Running.Map(static session => session.Started.ToDateTimeUtc()).IfNone(base.HudStartTime);
 
     private IO<Unit> Edited(int maxPasses)
         => from limited in Changed((session, _) => session with { Limit = Some(maxPasses) })
@@ -268,7 +273,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     private IO<Unit> Changed(Func<RealtimeSession, Instant, RealtimeSession> change)
         => from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
-           from swapped in atomicIO(() => _sessions.Value.Iter(owned => owned.Value.Session.Value = change(owned.Value.Session.Value, now)))
+           from swapped in IO.lift(() => _sessions.Value.Iter(owned => owned.Value.Session.Swap(session => change(session, now))))
            from redrawn in IO.lift(SignalRedraw)
            select unit;
 }

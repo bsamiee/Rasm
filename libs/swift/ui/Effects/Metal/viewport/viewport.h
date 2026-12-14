@@ -6,6 +6,8 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 namespace viewport {
@@ -48,10 +50,9 @@ static inline auto clip_to_ndc(const float2 pixel, const float2 size) -> float2 
 
 static inline auto ndc_to_pixel(const float2 ndc, const float2 size) -> float2 { return (ndc * float2(0.5F, -0.5F) + 0.5F) * size; }
 
-static inline auto project(const Camera view, const uint2 size, const float3 world) -> float4 {
-    const float4 clip = view.projection * float4(world, 1.0F);
-    return float4(ndc_to_pixel(clip.xy / clip.w, float2(size)), clip.z / clip.w, clip.w);
-}
+static inline auto on_screen(const float4 clip, const uint2 size) -> float4 { return float4(ndc_to_pixel(clip.xy / clip.w, float2(size)), clip.z / clip.w, clip.w); }
+
+static inline auto project(const Camera view, const uint2 size, const float3 world) -> float4 { return on_screen(view.projection * float4(world, 1.0F), size); }
 
 static inline auto unproject(const Camera view, const uint2 size, const float3 pixel) -> float3 {
     const float4 world = view.inverse * float4(clip_to_ndc(pixel.xy, float2(size)), pixel.z, 1.0F);
@@ -59,12 +60,19 @@ static inline auto unproject(const Camera view, const uint2 size, const float3 p
 }
 
 static inline auto view_ray(const Camera view, const uint2 size, const float2 pixel) -> Ray {
-    const float3 start = unproject(view, size, float3(pixel, 0.0F));
-    const float3 middle = unproject(view, size, float3(pixel, 0.5F));
-    return {start, unit(middle - start)};
+    const float2 ndc = clip_to_ndc(pixel, float2(size));
+    const float4 near = view.inverse[0] * ndc.x + view.inverse[1] * ndc.y + view.inverse[3];
+    const float4 middle = near + 0.5F * view.inverse[2];
+    const float3 start = near.xyz / near.w;
+    return {start, unit(middle.xyz / middle.w - start)};
 }
 
 static inline auto view_depth(const Camera view, const float3 p) -> float { return dot(p - view.origin, view.forward); }
+
+static inline auto scene_depth(const float4x4 projection, const float4 world) -> float {
+    const float2 clip = projection[0].zw * world.x + projection[1].zw * world.y + projection[2].zw * world.z + projection[3].zw;
+    return world.w > 0.0F && clip.y > 0.0F && isfinite(clip.x) ? clip.x / clip.y : INFINITY;
+}
 
 static inline auto positive_depth(const Camera view, const float4 p) -> float {
     const float depth = view_depth(view, p.xyz);

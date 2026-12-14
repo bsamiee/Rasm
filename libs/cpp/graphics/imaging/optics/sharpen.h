@@ -10,3 +10,5 @@ typedef struct Sharpen_parameters {
     float amount;
     float scale;
 } Sharpen_parameters;
+
+static_assert(sizeof(Sharpen_parameters) == 24U && alignof(Sharpen_parameters) == 8U);

@@ -93,12 +93,12 @@ using namespace metal;
     const float2 point = float2(points[index]);
     const auto forward = distorted(lens, point);
     const auto inverse = undistorted(lens, point);
-    const auto a = undistorted(lens, forward.value);
-    const auto b = distorted(lens, inverse.value);
-    output[4U * index] = packed_float4(forward.value, float(forward.has_value), 0.0F);
-    output[4U * index + 1U] = packed_float4(inverse.value, float(inverse.has_value), 0.0F);
-    output[4U * index + 2U] = packed_float4(a.value, float(a.has_value), 0.0F);
-    output[4U * index + 3U] = packed_float4(b.value, float(b.has_value), 0.0F);
+    const auto a = undistorted(lens, forward);
+    const auto b = distorted(lens, inverse);
+    output[4U * index] = packed_float4(forward, float(present(forward)), 0.0F);
+    output[4U * index + 1U] = packed_float4(inverse, float(present(inverse)), 0.0F);
+    output[4U * index + 2U] = packed_float4(a, float(present(a)), 0.0F);
+    output[4U * index + 3U] = packed_float4(b, float(present(b)), 0.0F);
 }
 
 [[kernel]] void projection_probe(device packed_float4* output [[buffer(0)]],
@@ -110,9 +110,9 @@ using namespace metal;
     const auto traced = ray(lens, window_of(lens), pixel);
     const auto placed = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
     const auto lit = illumination(lens, pixel);
-    output[3U * index] = packed_float4(traced.value.direction, float(traced.has_value));
-    output[3U * index + 1U] = packed_float4(placed.value.point, placed.value.depth, float(placed.has_value));
-    output[3U * index + 2U] = packed_float4(lit.value, float(lit.has_value), 0.0F, 0.0F);
+    output[3U * index] = packed_float4(traced.direction, float(present(traced.direction)));
+    output[3U * index + 1U] = packed_float4(placed.point, placed.depth, float(present(placed.point)));
+    output[3U * index + 2U] = packed_float4(lit, float(present(lit)), 0.0F, 0.0F);
 }
 
 [[kernel]] void projected_probe(device packed_float4* output [[buffer(0)]],
@@ -120,7 +120,7 @@ using namespace metal;
     const device packed_float4* views [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
     const auto result = projected(lens, window_of(lens), float4(views[index]).xyz);
-    output[index] = packed_float4(result.value.point, result.value.depth, float(result.has_value));
+    output[index] = packed_float4(result.point, result.depth, float(present(result.point)));
 }
 
 [[kernel]] void rotate_probe(
@@ -161,7 +161,7 @@ using namespace metal;
     device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], const device uint* modes [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const half4 back = half4(float4(colors[0]));
     const half4 front = half4(float4(colors[1]));
-    output[index] = packed_float4(float4(blend_premultiplied(back, front, modes[index])));
+    output[index] = packed_float4(float4(blend_premultiplied(back, front, static_cast<Blending_mode_code>(modes[index]))));
 }
 
 [[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint index [[thread_position_in_grid]]) {

@@ -10,6 +10,8 @@ DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
 // --- [OPTIMIZATION]
 
 GCC_OPTIMIZATION_LEVEL[config=Debug] = 0
+SWIFT_COMPILATION_MODE[config=Release] = wholemodule
+SWIFT_CROSS_MODULE_OPTIMIZATION[config=Release] = YES
 SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone
 
 // --- [WARNINGS]
@@ -56,7 +58,6 @@ COPY_PHASE_STRIP = NO
 
 // --- [IDENTITY]
 
-CODE_SIGN_IDENTITY = Apple Development
 CODE_SIGN_STYLE = Manual
 DEVELOPMENT_TEAM = BBXB9R367P
 

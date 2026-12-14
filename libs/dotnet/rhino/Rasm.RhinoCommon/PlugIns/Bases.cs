@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Rows;
 using Rasm.Telemetry;
 using Rhino;
 using Rhino.Commands;
@@ -66,8 +67,8 @@ public sealed class PlugInBody {
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Session.Run(
             from saved in IO.lift(() => Optional(options.RhinoDoc).Filter(_ => !options.WriteGeometryOnly && options.WriteUserData && !options.WriteSelectedObjectsOnly))
-            from filled in saved.Traverse(doc => Products.Each(_definition.Frames.Map(frame => frame.Filled(doc, options)))).As()
-            select filled.Exists(static held => held.Exists(identity)),
+            from filled in saved.Traverse(doc => _definition.Frames.Fold(IO.pure(value: false), (held, frame) => iff(held, IO.pure(value: true), frame.Filled(doc, options)).As())).As()
+            select filled.Exists(identity),
             failed: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
@@ -113,23 +114,24 @@ public sealed class PlugInBody {
            from endpoints in IO.lift(() => _definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
            from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
-           from rendering in Rendering
-           from objects in CustomObjectRegistration
+           from scanned in IO.lift(() => new ScannedAssembly(_assembly))
+           from rendering in Rendering(scanned)
+           from objects in CustomObjects(scanned)
            from loaded in _definition.Load.TraverseM(identity).As()
            select unit;
 
-    private IO<Unit> Rendering
-        => IO.lift(() => new ScannedAssembly(_assembly)).Bind(scanned => Products.Each(Seq(
+    private IO<Unit> Rendering(ScannedAssembly scanned)
+        => Products.Each(Seq(
             IO.lift(() => RenderContent.RegisterContent(scanned, _host.Id)).Map(unit),
             IO.lift(() => PostEffect.RegisterPostEffect(scanned, _host.Id)).Map(unit),
             IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, _host)),
             IO.lift(() => RealtimeDisplayMode.RegisterDisplayModes(scanned, _host.Id)).Map(unit),
-            IO.lift(() => LightManagerSupport.RegisterProviders(scanned, _host.Id))))).Map(unit);
+            IO.lift(() => LightManagerSupport.RegisterProviders(scanned, _host.Id)))).Map(unit);
 
     private static readonly Seq<Type> s_customObjectBases = [typeof(CustomCurveObject), typeof(CustomMeshObject), typeof(CustomBrepObject), typeof(CustomPointObject)];
 
-    private IO<Unit> CustomObjectRegistration
-        => Products.Each(PlugInRegistry.Types(_assembly)
+    private static IO<Unit> CustomObjects(ScannedAssembly scanned)
+        => Products.Each(toSeq(scanned.GetExportedTypes())
                 .Filter(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && s_customObjectBases.Exists(type.IsSubclassOf))
                 .Map(static type => use(IO.lift(() => Conversions.Required(Activator.CreateInstance(type) as RhinoObject, subject: type))).Bracket()))
             .Map(unit);
@@ -158,7 +160,7 @@ public sealed class RenderBody {
     // --- [RENDERING]
 
     public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
-        => Session.Run(_definition.RenderPage.Map(row => ViewRegistration.Tree(row, Some(doc))).IfNone(IO.pure(Option<OptionsDialogPage>.None)), Option<OptionsDialogPage>.None).ValueUnsafe();
+        => Session.Run(_definition.RenderPage.Map(row => RowScope.Open(Some(doc), new CommitMode.Immediate()).Bind(scope => ViewRegistration.Tree(row, scope))).IfNone(IO.pure(Option<OptionsDialogPage>.None)), Option<OptionsDialogPage>.None).ValueUnsafe();
 
     public Result Render(RhinoDoc doc, RunMode mode, bool fastPreview)
         => Session.Run(Batches.Render(doc, mode, _definition.Engine, new RenderStart.Full(fastPreview)), Result.Failure);
@@ -245,9 +247,11 @@ public sealed class RenderBody {
 }
 
 internal sealed class ScannedAssembly(Assembly assembly) : Assembly {
+    private readonly Type[] _types = [.. PlugInRegistry.Types(assembly)];
+
     public override string? FullName => assembly.FullName;
 
-    public override Type[] GetExportedTypes() => [.. PlugInRegistry.Types(assembly)];
+    public override Type[] GetExportedTypes() => _types;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

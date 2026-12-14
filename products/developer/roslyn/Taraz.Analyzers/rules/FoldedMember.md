@@ -4,14 +4,14 @@ Member with one reader in the assembly, fold it into the reader.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]                |
-| :-----: | :------- | :--------------------- |
-|  [01]   | Name     | `FoldedMember`         |
-|  [02]   | Category | `Code.CSharp`          |
-|  [03]   | Severity | Error                  |
-|  [04]   | Analyzer | `SingleReaderAnalyzer` |
-|  [05]   | Code fix | None                   |
-|  [06]   | Reported | Compilation end        |
+| [INDEX] | [FIELD]  | [VALUE]            |
+| :-----: | :------- | :----------------- |
+|  [01]   | Name     | `FoldedMember`     |
+|  [02]   | Category | `Code.CSharp`      |
+|  [03]   | Severity | Error              |
+|  [04]   | Analyzer | `SingleReaderRule` |
+|  [05]   | Code fix | None               |
+|  [06]   | Reported | Compilation end    |
 
 ## [02]-[REFUSES]
 

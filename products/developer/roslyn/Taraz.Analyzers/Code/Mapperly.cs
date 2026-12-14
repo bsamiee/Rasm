@@ -3,18 +3,16 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RedundantMemberMappingAnalyzer() : RuleAnalyzer(Descriptors.s_redundantMemberMapping) {
-    protected override GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.Analyze;
+public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redundantMemberMapping) {
+    internal override bool ReadsGeneratedCode => true;
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Mappers mappers = Mappers.For(compilation);
         INamedTypeSymbol? obsolete = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(ObsoleteAttribute));
         ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer, bool written)
@@ -86,9 +84,8 @@ public sealed class RedundantMemberMappingAnalyzer() : RuleAnalyzer(Descriptors.
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class MemberPathMappingAnalyzer() : RuleAnalyzer(Descriptors.s_memberPathMapping) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPathMapping) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Mappers mappers = Mappers.For(compilation);
         static (IOperation Instance, string Name)? Read(IOperation value)
             => Stripped(value) switch {
@@ -124,9 +121,8 @@ public sealed class MemberPathMappingAnalyzer() : RuleAnalyzer(Descriptors.s_mem
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class WrappedMappingResultAnalyzer() : RuleAnalyzer(Descriptors.s_wrappedMappingResult) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappedMappingResult) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         Mappers mappers = Mappers.For(compilation);
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<ISymbol> raisers = Declared(compilation, "M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");

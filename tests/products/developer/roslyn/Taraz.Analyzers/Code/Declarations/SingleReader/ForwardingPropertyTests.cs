@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReaderAnalyzer> {
+public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReaderRule> {
 
     // --- [VISIBILITY]
 

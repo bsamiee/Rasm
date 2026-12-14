@@ -45,3 +45,7 @@ typedef struct Glyph_tiles {
     uint32_t side;
     rasm_metal_seed_parameters seed;
 } Glyph_tiles;
+
+static_assert(sizeof(Mosaic_sites) == 80U && alignof(Mosaic_sites) == 4U);
+static_assert(sizeof(Halftone_plates) == 120U && alignof(Halftone_plates) == 4U);
+static_assert(sizeof(Glyph_tiles) == 40U && alignof(Glyph_tiles) == 4U);

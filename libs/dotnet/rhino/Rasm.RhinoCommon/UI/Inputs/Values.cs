@@ -31,6 +31,7 @@ public sealed record ValueRow<TControl, T>(Func<TControl> Make, Func<TControl, R
     where T : notnull {
     public Func<TControl, bool> Previewing { get; init; } = static _ => false;
     public Option<Func<TControl, HostEvent<Unit>>> Committing { get; init; }
+    public Option<Func<TControl, HostEvent<Unit>>> Cancelling { get; init; }
     public Func<TControl, Option<T>, RowScope, IO<Unit>> Shaped { get; init; } = static (_, _, _) => IO.pure(unit);
     public Func<TControl, IO<Unit>> Attached { get; init; } = static _ => IO.pure(unit);
     public Seq<HostEvent<Unit>> Changes { get; init; }
@@ -38,22 +39,25 @@ public sealed record ValueRow<TControl, T>(Func<TControl> Make, Func<TControl, R
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
+    internal Option<Func<Ref<Option<IO<Unit>>>, Edit<T>, IO<Unit>>> Stored { get; init; }
+
     static IO<RowCells> IRow<ValueRow<TControl, T>>.Realize(IO<ValueRow<TControl, T>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
+           from prior in IO.lift(static () => Ref(Option<IO<Unit>>.None))
+           let held = latest.Map(row => row.Stored.Match(Some: stored => row with { Edited = edit => stored(prior, edit) }, None: () => row))
            from control in use(first.Make)
            from attached in first.Attached(control)
-           from current in first.Current
-           from shaped in first.Shaped(control, current, scope)
            from binding in first.Binding(control, scope)
-           from show in Values.Bound(control, binding, first.Previewing, first.Committing.Map(committing => committing(control)), current, edit => latest.Bind(row => row.Edited(edit)))
+           from show in Values.Bound(control, binding, first.Previewing, first.Committing.Map(committing => committing(control)), edit => held.Bind(row => row.Edited(edit)))
            let shown =
                from row in latest
                from value in row.Current
-               from reshaped in row.Shaped(control, value, scope)
+               from shaped in row.Shaped(control, value, scope)
                from written in show(value)
                select unit
-           from changes in Subscriptions.Merged(first.Changes).Attach(_ => shown.OnUiThread())
-           select new RowCells(control, shown) { Menu = first.Menu(latest) };
+           from cancelled in first.Cancelling.Traverse(cancelling => cancelling(control).Attach(_ => held.Bind(static row => row.Edited(new Edit<T>.Cancel())) >> shown)).As()
+           from changes in unless(first.Changes.IsEmpty, Subscriptions.Merged(first.Changes).Attach(_ => shown.OnUiThread())).As()
+           select new RowCells(control, shown) { Menu = first.Menu(held) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,10 +67,10 @@ public static class Values {
     // --- [BINDING]
 
     internal static IO<Func<Option<T>, IO<Unit>>> Bound<TControl, T>(
-        TControl control, Eto.Forms.BindableBinding<TControl, Option<T>> binding, Func<TControl, bool> previewing, Option<HostEvent<Unit>> committing, Option<T> initial, Func<Edit<T>, IO<Unit>> edited)
+        TControl control, Eto.Forms.BindableBinding<TControl, Option<T>> binding, Func<TControl, bool> previewing, Option<HostEvent<Unit>> committing, Func<Edit<T>, IO<Unit>> edited)
         where TControl : Eto.Forms.Control
         where T : notnull
-        => from state in IO.lift(() => Ref((Shown: initial, Previewed: Option<T>.None)))
+        => from state in IO.lift(static () => Ref((Shown: Option<T>.None, Previewed: Option<T>.None)))
            let entered = fun((T value) =>
                from applies in IO.lift(() => !previewing(control))
                from held in state.Exchange(held => applies ? (Shown: Some(value), Previewed: None) : held with { Previewed = Some(value) })
@@ -82,10 +86,10 @@ public static class Values {
                select unit)).As()
            select (Func<Option<T>, IO<Unit>>)(value =>
                from before in state.Exchange(held => value.IsSome && held.Previewed == value ? held : (Shown: value, Previewed: None))
-               from updated in unless(value.IsSome && before.Previewed == value, IO.lift(() => dual.Update())).As()
+               from updated in unless(IO.lift(() => value.IsSome && (before.Previewed == value || dual.Destination.DataValue == value)), IO.lift(() => dual.Update())).As()
                select unit);
 
-    internal static Eto.Forms.BindableBinding<NumericUpDownWithUnitParsing, Option<double>> Numeric(NumericUpDownWithUnitParsing field)
+    internal static Eto.Forms.BindableBinding<TField, Option<double>> Numeric<TField>(TField field) where TField : NumericUpDownWithUnitParsing
         => Atom(Option<(double Exact, double Shown)>.None) switch {
             var written => new(field,
                 held => held.IsAlternateTextVisible ? None : Some(written.Value.Filter(number => number.Shown == held.Value).Map(static number => number.Exact).IfNone(held.Value)),
@@ -135,12 +139,14 @@ public static class Values {
                 select unit).As().Map(unit),
         };
 
+    private static readonly Comparer<string> s_logical = Comparer<string>.Create(Localization.LogicalSort);
+
     public static ValueRow<Eto.Forms.DropDown, Guid> Component<TComponent>(Option<Guid> value, Func<RhinoDoc, IEnumerable<TComponent>> table, Func<Edit<Guid>, IO<Unit>> edited)
         where TComponent : ModelComponent
         => Listed(value, scope => scope.DocumentIO.Map(doc => toSeq(toSeq(table(doc))
             .Filter(static component => !component.IsDeleted && !component.IsSystemComponent)
             .Map(static component => new ChoiceItem<Guid>(component.Id, component.Name))
-            .OrderBy(static item => item.Caption, Comparer<string>.Create(Localization.LogicalSort)))), edited) with {
+            .OrderBy(static item => item.Caption, s_logical))), edited) with {
             Changes = [HostTheme.Changed, s_tables],
         };
 
@@ -192,7 +198,7 @@ public static class Values {
         => new(static () => new Eto.Forms.ColorPicker { AllowAlpha = true },
             static (picker, _) => IO.pure(Colored(picker)),
             IO.pure(value), edited) {
-            Previewing = static _ => true,
+            Previewing = Dragged,
             Committing = Some(Closed),
             Menu = static latest => [[Named(latest.Bind(static row => row.Current), edit => latest.Bind(row => row.Edited(edit)))]],
         };
@@ -200,8 +206,12 @@ public static class Values {
     internal static Eto.Forms.BindableBinding<Eto.Forms.ColorPicker, Option<Color4f>> Colored(Eto.Forms.ColorPicker picker)
         => picker.ValueBinding.Convert(static held => Some(new Color4f(held.R, held.G, held.B, held.A)), held => held.Map(static color => color.ToEto()).IfNone(picker.Value));
 
+    internal static bool Dragged(Eto.Forms.ColorPicker picker) => Eto.Forms.Mouse.IsAnyButtonPressed(Eto.Forms.MouseButtons.Primary);
+
     internal static HostEvent<Unit> Closed(Eto.Forms.ColorPicker picker)
-        => Subscriptions.Inline<Eto.Forms.MouseEventArgs>(h => picker.MouseUp += h, h => picker.MouseUp -= h).Signal;
+        => Subscriptions.Merged(
+            Subscriptions.Inline<Eto.Forms.MouseEventArgs>(h => picker.MouseUp += h, h => picker.MouseUp -= h).Signal,
+            IHostPlatform.Current.ColorsPicked);
 
     public static ValueRow<DisplayAndPrintColorPicker, ColorPair> DisplayAndPrint(
         Option<ColorPair> value, LanguageExt.HashSet<DisplayAndPrintColorSourceMode> offered, Option<ColorPair> resolved, Func<Edit<ColorPair>, IO<Unit>> edited)
@@ -245,9 +255,10 @@ public static class Values {
 
     // --- [NUMBERS]
 
-    public static ValueRow<NumericUpDownWithUnitParsing, double> Number(Option<double> value, NumberRange range, Func<Edit<double>, IO<Unit>> edited)
+    public static ValueRow<ScaledField, double> Number(Option<double> value, NumberRange range, Func<Edit<double>, IO<Unit>> edited)
         => new(() => Fielded(new ScaledField(range)), static (field, _) => IO.pure(Numeric(field)), IO.pure(value), edited) {
             Previewing = Stepping,
+            Shaped = (field, _, _) => field.Ranged(range),
             Attached = Digits,
         };
 
@@ -255,7 +266,7 @@ public static class Values {
         => new(static () => Fielded(new NumericUpDownWithUnitParsing()),
             (field, scope) =>
                 from doc in scope.DocumentIO
-                from measured in NumberFields.Measured(field, doc, space)
+                from measured in NumberFields.Measured(doc, space, field)
                 select Numeric(field).Convert(
                     held => held.Map(number => Quantities.From(number, space.Read(doc).LengthUnit)),
                     held => held.Map(length => Quantities.As(length, space.Read(doc).LengthUnit))),
@@ -289,6 +300,7 @@ public static class Values {
             IO.pure(value), edited) {
             Previewing = static box => box.HasFocus,
             Committing = Some<Func<Eto.Forms.TextBox, HostEvent<Unit>>>(Entries.Committing),
+            Cancelling = Some<Func<Eto.Forms.TextBox, HostEvent<Unit>>>(Entries.Cancelling),
             Shaped = static (box, current, _) => IO.lift(() => { box.PlaceholderText = current.IsNone ? LocalText.Varies : ""; }),
         };
 }

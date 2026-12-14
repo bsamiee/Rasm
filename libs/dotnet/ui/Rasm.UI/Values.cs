@@ -26,9 +26,8 @@ public sealed partial class PhysicalAxis {
     internal float End(SKRect rect) => Of(new SKPoint(rect.Right, rect.Bottom));
 }
 
-[ValueObject<float>(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal)]
-public sealed partial class Fraction : IInterpolated<Fraction> {
-    public static Fraction MinValue { get; } = new(0f);
+[ValueObject<float>(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal, AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(MinValue))]
+public readonly partial struct Fraction : IInterpolated<Fraction> {
     public static Fraction Half { get; } = new(0.5f);
     public static Fraction MaxValue { get; } = new(1f);
 
@@ -50,7 +49,7 @@ public sealed partial class Factor {
     public static Fin<Factor> Validated(float value) => Fault.Unless(float.IsFinite(value) && value > 0f, UIReason.Range, value).Map(_ => new Factor(value));
 }
 
-public sealed record UnitPoint(Fraction X, Fraction Y) {
+public readonly record struct UnitPoint(Fraction X, Fraction Y) {
     public static UnitPoint Start { get; } = new(Fraction.MinValue, Fraction.MinValue);
     public static UnitPoint Center { get; } = new(Fraction.Half, Fraction.Half);
     public static UnitPoint Bottom { get; } = new(Fraction.Half, Fraction.MaxValue);
@@ -58,8 +57,8 @@ public sealed record UnitPoint(Fraction X, Fraction Y) {
     public float Of(PhysicalAxis along) => along.Of(new Vector2((float)X, (float)Y));
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
-public sealed partial class Limits {
+[ComplexValueObject(SkipFactoryMethods = true, AllowDefaultStructs = true)]
+public readonly partial struct Limits {
     public static Limits Open { get; } = new(0f, float.PositiveInfinity);
 
     public float Min { get; }
@@ -68,21 +67,6 @@ public sealed partial class Limits {
     public float Clamped(float value) => float.Clamp(value, Min, Max);
 
     public static Fin<Limits> Validated(float min, float max) => Fault.Unless(float.IsFinite(min) && min >= 0f && max >= min, UIReason.Order, (min, max)).Map(_ => new Limits(min, max));
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class UIReason : IFaultReason {
-    public static readonly UIReason Range = new("out of range");
-    public static readonly UIReason Order = new("out of order");
-    public static readonly UIReason Missing = new("not found");
-    public static readonly UIReason Derived = new("states a derived fact");
-    public static readonly UIReason Repeated = new("appears more than once");
-    public static readonly UIReason Unreadable = new("cannot be read");
-    public static readonly UIReason Refused = new("refused by the renderer");
-
-    public string Message { get; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -18,24 +18,29 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     // --- [PATHS]
 
+    private const int Hours = NodaConstants.HoursPerDay;
+
     public static IO<SunPaths> Of(SunSite site, int year, Sphere dome)
         => from valid in IO.lift(() => Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome))
-           let days = toSeq(new DateInterval(new LocalDate(year, 1, 1), new LocalDate(year, 12, 31)))
-           let hours = toSeq(Range(0, NodaConstants.HoursPerDay)).Map(static hour => LocalTime.Midnight.PlusHours(hour))
-           from grid in site.Observed(sun => days.Traverse(date => hours.Traverse(hour => SunSite.Universal(date.At(hour).WithOffset(site.Standard).ToInstant()).Map(utc => {
-               sun.SetDateTime(utc, DateTimeKind.Utc);
+           let days = CalendarSystem.Iso.GetDaysInYear(year)
+           let first = new LocalDate(year, 1, 1).AtMidnight().WithOffset(site.Standard).ToInstant()
+           from last in IO.lift(() => SunSite.Universal(first + NodaTime.Duration.FromHours((days * Hours) - 1)))
+           from start in IO.lift(() => SunSite.Universal(first))
+           from sky in site.Observed(Fin<ImmutableArray<Vector3d>> (sun) => Enumerable.Range(0, days * Hours).Select(hour => {
+               sun.SetDateTime(start.AddHours(hour), DateTimeKind.Utc);
                return -sun.Vector;
-           })).As()).As())
-           let sky = Arr.createRange(grid.Bind(static row => row))
+           }).ToImmutableArray())
            let axis = Polar(site)
-           let noon = hours.Count / 2
-           let declinations = days.Map((_, row) => (Row: row, Declination: Vector3d.Multiply(sky[(row * hours.Count) + noon], axis)))
-           let covered = Covered(Band(sky, hours.Count, declinations.MaxBy(static day => day.Declination).Row, declinations.MinBy(static day => day.Declination).Row), dome)
+           let noons = Enumerable.Range(0, days).Select(row => (Row: row, Declination: sky[(row * Hours) + (Hours / 2)] * axis)).ToImmutableArray()
+           let covered = Band(sky, noons.MaxBy(static noon => noon.Declination).Row, noons.MinBy(static noon => noon.Declination).Row)
+           let corners = toSeq(covered.Flatten().Distinct()).Strict()
+           let slots = corners.Map(static (corner, slot) => (Corner: corner, Slot: slot)).ToFrozenDictionary(static row => row.Corner, static row => row.Slot)
            select new SunPaths(
-               toMap(hours.Map((hour, column) => (hour, Arcs(toSeq(Range(0, days.Count)).Map(row => sky[(row * hours.Count) + column]))
-                   .Map(arc => arc.Map(point => Projected(dome, point)))))),
-               covered.Vertices,
-               covered.Faces);
+               toMap(toSeq(Enumerable.Range(0, Hours)).Map(hour => (
+                   LocalTime.Midnight.PlusHours(hour),
+                   Arcs(toSeq(Enumerable.Range(0, days)).Map(row => sky[(row * Hours) + hour]).Strict()).Map(arc => arc.Map(point => Projected(dome, point)).Strict()).Strict()))),
+               corners.Map(corner => Projected(dome, corner.Low == corner.High ? sky[corner.Low] : Horizon(sky[corner.Low], sky[corner.High]))).Strict(),
+               covered.Map(polygon => new MeshFace(slots[polygon[0]], slots[polygon[1]], slots[polygon[2]], slots[polygon[^1]])).Strict());
 
     // --- [SKY]
 
@@ -45,50 +50,40 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
         };
 
     private static Seq<Seq<Vector3d>> Arcs(Seq<Vector3d> loop)
-        => loop.Map(static (sky, index) => (Sky: sky, Index: index)).Find(static point => point.Sky.Z <= 0d).Match(
-            Some: below => toSeq(Range(below.Index, loop.Count))
+        => toSeq(Enumerable.Range(0, loop.Count)).Find(index => loop[index].Z <= 0d).Match(
+            Some: below => toSeq(Enumerable.Range(below, loop.Count))
                 .Map(step => (First: loop[step % loop.Count], Second: loop[(step + 1) % loop.Count]))
                 .Fold((Arcs: Seq<Seq<Vector3d>>(), Open: Seq<Vector3d>()), static (cut, edge) => (edge.First.Z > 0d, edge.Second.Z > 0d) switch {
                     (true, true) => (cut.Arcs, cut.Open.Add(edge.Second)),
+                    (true, false) => (cut.Arcs.Add(cut.Open.Add(Horizon(edge.First, edge.Second))), Seq<Vector3d>()),
+                    (false, true) => (cut.Arcs, Seq(Horizon(edge.First, edge.Second), edge.Second)),
                     (false, false) => cut,
-                    (var leaving, _) => Horizon(edge.First, edge.Second) switch {
-                        var at => leaving ? (cut.Arcs.Add(cut.Open.Add(at)), Seq<Vector3d>()) : (cut.Arcs, Seq(at, edge.Second)),
-                    },
                 }).Arcs,
-            None: () => Seq(loop.Concat(loop.Take(1))));
+            None: () => Seq(loop.Add(loop[0])));
 
     private static Vector3d Horizon(Vector3d from, Vector3d to) => from + ((to - from) * (from.Z / (from.Z - to.Z)));
 
-    private static Seq<Seq<Vector3d>> Band(Arr<Vector3d> sky, int columns, int june, int december)
-        => (from row in toSeq(Range(Math.Min(june, december), Math.Abs(december - june)))
-            from column in toSeq(Range(0, columns))
-            select Seq(
-                   (row * columns) + column,
-                   (row * columns) + ((column + 1) % columns),
-                   ((row + 1) * columns) + ((column + 1) % columns),
-                   ((row + 1) * columns) + column))
+    private static Seq<Seq<(int Low, int High)>> Band(ImmutableArray<Vector3d> sky, int june, int december)
+        => (from row in toSeq(Enumerable.Range(Math.Min(june, december), Math.Abs(december - june)))
+            from hour in toSeq(Enumerable.Range(0, Hours))
+            let next = (hour + 1) % Hours
+            select Seq((row * Hours) + hour, (row * Hours) + next, ((row + 1) * Hours) + next, ((row + 1) * Hours) + hour))
             .Bind(quad => quad.ForAll(slot => sky[slot].Z > 0d)
-                ? Seq(quad.Map(slot => sky[slot]))
+                ? Seq(quad.Map(static slot => (slot, slot)))
                 : Seq(Seq(quad[0], quad[1], quad[2]), Seq(quad[0], quad[2], quad[3]))
-                    .Map(triangle => Clipped(sky, triangle)).Filter(static polygon => !polygon.IsEmpty));
+                    .Filter(triangle => triangle.Exists(slot => sky[slot].Z > 0d))
+                    .Map(triangle => Clipped(sky, triangle)))
+            .Strict();
 
-    private static Seq<Vector3d> Clipped(Arr<Vector3d> sky, Seq<int> corners)
-        => corners.Exists(slot => sky[slot].Z > 0d)
-            ? corners.Zip(corners.Tail.Add(corners[0])).Bind(edge => Seq(
-                Some(sky[edge.First]).Filter(static point => point.Z >= 0d),
-                Some((Low: Math.Min(edge.First, edge.Second), High: Math.Max(edge.First, edge.Second)))
-                    .Filter(_ => (sky[edge.First].Z < 0d && sky[edge.Second].Z > 0d) || (sky[edge.First].Z > 0d && sky[edge.Second].Z < 0d))
-                    .Map(span => Horizon(sky[span.Low], sky[span.High]))).Somes())
-            : Seq<Vector3d>();
+    private static Seq<(int Low, int High)> Clipped(ImmutableArray<Vector3d> sky, Seq<int> corners)
+        => corners.Zip(corners.Tail.Add(corners[0])).Bind(edge => (Math.Sign(sky[edge.First].Z), Math.Sign(sky[edge.Second].Z)) switch {
+            (1, -1) => Seq((edge.First, edge.First), Crossing(edge.First, edge.Second)),
+            (-1, 1) => Seq(Crossing(edge.First, edge.Second)),
+            (0 or 1, _) => Seq((edge.First, edge.First)),
+            _ => Seq<(int, int)>(),
+        }).Strict();
 
-    private static (Seq<Point3d> Vertices, Seq<MeshFace> Faces) Covered(Seq<Seq<Vector3d>> polygons, Sphere dome)
-        => polygons.Bind(static polygon => polygon).Distinct() switch {
-            var points => toHashMap(points.Map(static (point, index) => (point, index))) switch {
-                var indices => (
-                    points.Map(point => Projected(dome, point)),
-                    polygons.Map(polygon => polygon.Map(point => indices[point])).Map(static at => new MeshFace(at[0], at[1], at[2], at[^1]))),
-            },
-        };
+    private static (int Low, int High) Crossing(int from, int to) => (Math.Min(from, to), Math.Max(from, to));
 
     private static Point3d Projected(Sphere dome, Vector3d sky) => dome.Center + (dome.Radius * sky);
 }

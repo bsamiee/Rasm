@@ -120,7 +120,7 @@ Family toolchains:
 - Hidden preset `llvm` and preset `xcode` select features through `VCPKG_MANIFEST_FEATURES`, and `xcode-tsan` restates the `xcode` list without `oidn`
 - Features no preset selects install nowhere, and a member reading one adds it to the presets of its family
 - `configuration` names the overlay roots, and root `CMakeLists.txt` reads both keys and makes every overlay file a configure input
-- Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `librasm-oidn`, through its patches
+- Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`, through its patches
 
 Members take one form, which `libs/cpp/data/handles/CMakeLists.txt` holds:
 
@@ -157,33 +157,33 @@ Root `CMakeLists.txt` adds members with `add_subdirectory` in dependency order, 
 
 Settings in force beyond tool defaults:
 
-| [INDEX] | [SETTING]                                      | [FILE]                       | [ENABLES]                                              |
-| :-----: | :--------------------------------------------- | :--------------------------- | :----------------------------------------------------- |
-|  [01]   | `CMAKE_{C,CXX}_STANDARD` newest                | `CMakePresets.json` `tree`   | Newest ISO C and C++, `unreal` taking the engine's C++ |
-|  [02]   | `CMAKE_<LANG>_{STANDARD_REQUIRED,EXTENSIONS}`  | Root `CMakeLists.txt`        | No fallback standard, no GNU dialect                   |
-|  [03]   | `CMAKE_CXX_SCAN_FOR_MODULES` off               | `CMakePresets.json` `tree`   | No module scan while no member declares a named module |
-|  [04]   | `-fexperimental-library`                       | `llvm.cmake`, `xcode.cmake`  | Experimental libc++ features                           |
-|  [05]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`           | `xcode.cmake`                | Hardening assertions that report and abort             |
-|  [06]   | `_LIBCPP_HARDENING_MODE` debug, then extensive | `clang.cmake`                | Checked libc++ in Debug, then optimized configurations |
-|  [07]   | `_MSVC_STL_HARDENING`                          | `clang.cmake`                | Checked Microsoft STL on Windows                       |
-|  [08]   | `-ftrivial-auto-var-init` pattern, then zero   | `clang.cmake`                | Initialized locals, Debug then optimized               |
-|  [09]   | `-fstack-protector-strong`                     | `clang.cmake`                | Stack canaries                                         |
-|  [10]   | `-fstrict-flex-arrays=3`                       | `clang.cmake`                | Bounded trailing arrays                                |
-|  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`   | `clang.cmake`                | No fused multiply-add, traps abort                     |
-|  [12]   | `_FORTIFY_SOURCE=3`                            | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
-|  [13]   | `-g`, `-gkey-instructions`                     | `clang.cmake`                | Release debug info, Apple clang statement stepping     |
-|  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`  | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
-|  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`    | `clang.cmake`                | Apple links drop unused code and load commands         |
-|  [16]   | `RASM_SANITIZERS`                              | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
-|  [17]   | `CMAKE_{COMPILE,LINK}_WARNING_AS_ERROR`        | Root `CMakeLists.txt`        | Every compiler and linker warning fails the build      |
-|  [18]   | `-Weverything`, `-ferror-limit=0`              | `package.cmake`              | Every clang warning, every error of a unit reported    |
-|  [19]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS`            | Root `CMakeLists.txt`        | Link items name a target or file, never a library name |
-|  [20]   | `CMAKE_VISIBILITY_INLINES_HIDDEN`              | Root `CMakeLists.txt`        | Inline functions stay out of library exports           |
-|  [21]   | `errors.{author,unusedCli,nonTargetDirective}` | `CMakePresets.json` `tree`   | Those CMake diagnostics fail a configure               |
-|  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`            | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
-|  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`       | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
-|  [24]   | Symbol-graph export lists                      | `package.cmake`              | Shared libraries export public C functions alone       |
-|  [25]   | `--experimental-custom-checks`, `CustomChecks` | Preset `tidy`, `.clang-tidy` | Queries run as `custom-*` checks                       |
+| [INDEX] | [SETTING]                                        | [FILE]                       | [ENABLES]                                              |
+| :-----: | :----------------------------------------------- | :--------------------------- | :----------------------------------------------------- |
+|  [01]   | `CMAKE_{C,CXX}_STANDARD` newest                  | `CMakePresets.json` `tree`   | Newest ISO C and C++, `unreal` taking the engine's C++ |
+|  [02]   | `CMAKE_<LANG>_{STANDARD_REQUIRED,EXTENSIONS}`    | Root `CMakeLists.txt`        | No fallback standard, no GNU dialect                   |
+|  [03]   | `CMAKE_CXX_SCAN_FOR_MODULES` off                 | `CMakePresets.json` `tree`   | No module scan while no member declares a named module |
+|  [04]   | `-fexperimental-library`                         | `llvm.cmake`, `xcode.cmake`  | Experimental libc++ features                           |
+|  [05]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`             | `xcode.cmake`                | Hardening assertions that report and abort             |
+|  [06]   | `_LIBCPP_HARDENING_MODE` debug, then extensive   | `clang.cmake`                | Checked libc++ in Debug, then optimized configurations |
+|  [07]   | `_MSVC_STL_HARDENING`                            | `clang.cmake`                | Checked Microsoft STL on Windows                       |
+|  [08]   | `-ftrivial-auto-var-init` pattern, then zero     | `clang.cmake`                | Initialized locals, Debug then optimized               |
+|  [09]   | `-fstack-protector-strong`                       | `clang.cmake`                | Stack canaries                                         |
+|  [10]   | `-fstrict-flex-arrays=3`                         | `clang.cmake`                | Bounded trailing arrays                                |
+|  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`     | `clang.cmake`                | No fused multiply-add, traps abort                     |
+|  [12]   | `_FORTIFY_SOURCE=3`                              | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
+|  [13]   | `-g`, `-gkey-instructions`                       | `clang.cmake`                | Release debug info, Apple clang statement stepping     |
+|  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`    | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
+|  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`      | `clang.cmake`                | Apple links drop unused code and load commands         |
+|  [16]   | `TOOLCHAIN_SANITIZERS`                           | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
+|  [17]   | `CMAKE_{COMPILE,LINK}_WARNING_AS_ERROR`          | Root `CMakeLists.txt`        | Every compiler and linker warning fails the build      |
+|  [18]   | `-Weverything`, `-ferror-limit=0`                | `package.cmake`              | Every clang warning, every error of a unit reported    |
+|  [19]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS`              | Root `CMakeLists.txt`        | Link items name a target or file, never a library name |
+|  [20]   | `CMAKE_VISIBILITY_INLINES_HIDDEN`                | Root `CMakeLists.txt`        | Inline functions stay out of library exports           |
+|  [21]   | `errors` (author, unusedCli, nonTarget, absDest) | `CMakePresets.json` `tree`   | Those CMake diagnostics fail a configure               |
+|  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`              | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
+|  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`         | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
+|  [24]   | Symbol-graph export lists                        | `package.cmake`              | Shared libraries export public C functions alone       |
+|  [25]   | `--experimental-custom-checks`, `CustomChecks`   | Preset `tidy`, `.clang-tidy` | Queries run as `custom-*` checks                       |
 
 Presets:
 - Hidden preset `tree` sets vcpkg's toolchain file, which chainloads the family toolchain, and writes compile databases for clangd and clang-tidy
@@ -201,7 +201,7 @@ Toolchain flags:
 - `clang.cmake` sets every flag through `_INIT` variables, which reach try-compiles, ports, and package consumers, and seed a tree's cache once
 - Sanitizer presets keep frame pointers and sibling calls, and give optimized configurations Debug hardening
 - Objective-C and Objective-C++ take the C and C++ compiler, target, and flags, and `.mm` units build as C++ units do
-- Ports take `RASM_SANITIZERS` `address` or `thread` alone, from triplets `*-asan` and `*-tsan`
+- Ports take `TOOLCHAIN_SANITIZERS` `address` or `thread` alone, from triplets `*-asan` and `*-tsan`
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
@@ -214,7 +214,7 @@ Member options from `package.cmake`:
 Triplets:
 - `llvm` is the base triplet: static ports on a dynamic CRT, built Release alone outside Windows, and every other triplet includes it
 - System name, `CMAKE_CROSSCOMPILING=OFF`, and `CMAKE_SYSTEM_PROCESSOR` keep vcpkg from building a port as a cross build
-- `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT` into each port's ABI, and `PATH` passes through unhashed
+- `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, and `CMAKE_SYSTEM_ENVIRONMENT_ID` into ABIs, and `PATH` passes unhashed
 - `VCPKG_HASH_ADDITIONAL_FILES` hashes `clang.cmake` and each triplet a derived triplet includes, and `unreal` the engine's `Build.version`
 
 Clang tooling:
@@ -286,8 +286,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - `rasm_test_metallib(<target> <output> SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target
 - `rasm-test-metal` builds on arm64 macOS under Apple clang alone, and Metal suites run in the `xcode` family
 - `compiler-rt::fuzzer` adds the compiler's fuzzer headers through `-idirafter`, and clang-tidy keeps its own resource headers first
-- Fuzz harnesses link `compiler-rt::fuzzer`, and their fuzzer and its test exist where `RASM_SANITIZERS` holds `fuzzer-no-link` (preset `asan`)
-- Package suites use `rasm_test_package` to install, relocate, and build a consumer with the tree's toolchain, then remove the fixture
+- Fuzz harnesses link `compiler-rt::fuzzer`, and their fuzzer and its test exist where `TOOLCHAIN_SANITIZERS` holds `fuzzer-no-link` (preset `asan`)
+- Package suites use `test_package` to install, relocate, and build a consumer with the tree's toolchain, then remove the fixture
 - `rhino_sdk_cpp` component `Runtime` finds the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
 - `RASM_REQUIRE_RHINO_RUNTIME=ON` fails a configure finding no Rhino app
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DisplayModeOverrideTests : CSharpAnalyzerVerifier<DisplayModeOverrideAnalyzer> {
+public sealed class DisplayModeOverrideTests : CSharpAnalyzerVerifier<DisplayModeOverrideRule> {
     [Fact]
     public Task ReadSetDisplayModeOverrideResultIsReportedWhileADiscardOrStatementIsSilent() => VerifyAnalyzerAsync(
         """

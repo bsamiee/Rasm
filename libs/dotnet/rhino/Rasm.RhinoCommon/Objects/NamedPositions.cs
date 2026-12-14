@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Document.Tables;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Objects;
@@ -19,12 +20,13 @@ public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Tra
     };
 
     public static IO<Seq<NamedPosition>> Read(RhinoDoc doc)
-        => IO.lift(() => Products.Each(Conversions.Rows(doc.NamedPositions.Ids), (id, _) => Conversions.Rows(doc.NamedPositions.Objects(id)) switch {
-            var members => Products.Each(members, (found, index) => {
+        => IO.lift(() => Products.Each(Conversions.Rows(doc.NamedPositions.Ids), (id, _) => {
+            Seq<RhinoObject> members = Conversions.Rows(doc.NamedPositions.Objects(id));
+            return Products.Each(members, (found, index) => {
                 Transform xform = Transform.Unset;
                 return Fault.Unless(doc.NamedPositions.ObjectXform(id, found, ref xform), RhinoReason.Missing, found.Id, index).Map(_ => (ObjectId: found.Id, Xform: xform));
             }).Map(objects => new NamedPosition(
-                id, doc.NamedPositions.Name(id), objects, members.Filter(static found => found.HasHistoryRecord()).Map(static found => found.Id).Strict())),
+                id, doc.NamedPositions.Name(id), objects, members.Filter(static found => found.HasHistoryRecord()).Map(static found => found.Id).Strict()));
         }));
 
     private static IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
@@ -34,8 +36,9 @@ public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Tra
 
     private static IO<NamedWrite> Held(RhinoDoc doc)
         => from members in IO.lift(() => toHashSet(Conversions.Rows(doc.NamedPositions.Ids).Bind(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id)))))
-           from held in Some(members).Filter(static set => !set.IsEmpty)
-               .Traverse(set => Products.Accepted(() => doc.NamedPositions.Save(Guid.NewGuid().ToString(), set) switch { var saved => (saved != Guid.Empty, saved) })).As()
+           from held in members.IsEmpty
+               ? IO.pure(Option<Guid>.None)
+               : IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedPositions.Save(Guid.NewGuid().ToString(), members))).Map(Some))
            select new NamedWrite(
                held.Traverse(id => Products.Accepted(() => doc.NamedPositions.Restore(id))).As().Map(static _ => unit),
                held.Traverse(id => Products.Accepted(() => doc.NamedPositions.Delete(id))).As().Map(static _ => unit));
@@ -58,7 +61,7 @@ public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Tra
 public sealed record NamedPositionState(StateName Name, ObjectTarget Objects) : NamedState(NamedPosition.Table, Name) {
     internal override IO<NamedWrite> Save(RhinoDoc doc)
         => from objects in Objects.Objects(doc)
-           from saved in IO.lift(NamedPosition.Saved(doc.NamedPositions, Name, toHashSet(objects.Map(static found => found.Id))))
+           from saved in IO.lift(() => NamedPosition.Saved(doc.NamedPositions, Name, toHashSet(objects.Map(static found => found.Id))))
            select NamedWrite.Undoable;
 }
 

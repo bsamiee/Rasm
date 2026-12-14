@@ -12,24 +12,20 @@ import { isGlobPattern } from 'nx/src/utils/globs';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Note extends Schema.Opaque<Note>()(Schema.Struct({ project: Schema.NonEmptyString, tag: Schema.NonEmptyString, prerelease: Schema.Boolean, contents: Schema.String })) {}
+const NoteSchema = Schema.Struct({ project: Schema.NonEmptyString, tag: Schema.NonEmptyString, prerelease: Schema.Boolean, contents: Schema.String });
+const DispatchSchema = Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'], Schema.NonEmptyString));
 
-class Dispatch extends Schema.Opaque<Dispatch>()(Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'], Schema.NonEmptyString))) {}
+type Note = typeof NoteSchema.Type;
+type Dispatch = typeof DispatchSchema.Type;
 
-const noteJson = Schema.fromJsonString(Note);
+const noteJson = Schema.fromJsonString(NoteSchema);
 const readNote = Schema.decodeUnknownSync(noteJson);
 const writeNote = Schema.encodeSync(noteJson);
-const readDispatch = Schema.decodeUnknownSync(Dispatch);
-const writePlan = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const readDispatch = Schema.decodeUnknownSync(DispatchSchema);
+const writePlan = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyString));
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
-const readDraft = Schema.decodeUnknownSync(
-    Schema.fromJsonString(
-        Schema.Struct({
-            data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean })) }) }),
-        }),
-    ),
-);
+const readDraft = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean })) }) }) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,18 +41,15 @@ const version = Effect.fnUntraced(function* () {
     assert.equal(yield* git('diff', '--cached', '--name-only'), '', 'The release index already contains staged changes');
     const { projectsVersionData, releaseGraph } = yield* Effect.promise(() => releaseVersion({ ...selection, ...stage }));
     const { projectChangelogs = {} } = yield* Effect.promise(() => releaseChangelog({ ...stage, releaseGraph, versionData: projectsVersionData, createRelease: false, forceChangelogGeneration: true }));
-    const changed = Record.toEntries(projectsVersionData).filter(([, { newVersion, dockerVersion }]) => Predicate.isNotNullish(newVersion ?? dockerVersion));
-    const notes = changed.map(([project, { newVersion, dockerVersion }]) => {
-        const entry = projectChangelogs[project];
-        assert.ok(entry && [newVersion, dockerVersion].includes(entry.releaseVersion.rawVersion), `Nx returned missing or mismatched release notes for ${project}`);
-        const {
-            contents,
-            releaseVersion: { gitTag, isPrerelease },
-        } = entry;
-        return Note.make({ project, tag: gitTag, prerelease: isPrerelease, contents });
-    });
+    const notes = Record.toEntries(projectsVersionData)
+        .filter(([, { newVersion, dockerVersion }]) => Predicate.isNotNullish(newVersion ?? dockerVersion))
+        .map(([project, { newVersion, dockerVersion }]): Note => {
+            const entry = projectChangelogs[project];
+            assert.ok(entry && [newVersion, dockerVersion].includes(entry.releaseVersion.rawVersion), `Nx returned missing or mismatched release notes for ${project}`);
+            return { project, tag: entry.releaseVersion.gitTag, prerelease: entry.releaseVersion.isPrerelease, contents: entry.contents };
+        });
     assert.equal(Record.keys(projectChangelogs).length, notes.length, 'Nx returned unexpected release notes');
-    assert.equal(new Set(notes.map(({ tag }) => tag)).size, notes.length, 'Nx returned duplicate release tags');
+    assert.equal(new Set(notes.map(Struct.get('tag'))).size, notes.length, 'Nx returned duplicate release tags');
     assert.equal((yield* git('diff', '--cached', '--name-only')) !== '', notes.length > 0, 'Staged version changes and Nx release notes disagree');
     return notes;
 });
@@ -66,21 +59,20 @@ const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHU
     assert.ok(parent === GITHUB_SHA && runId === GITHUB_RUN_ID && listed && extra.length === 0, 'Release commit does not match this dispatch');
     const tags = listed.split(' ');
     assert.ok(tags.every((tag) => tag.length > 0 && !tag.includes('\0')) && new Set(tags).size === tags.length, 'Invalid or duplicate tags in the release commit');
-    const entries = yield* git('for-each-ref', '--format=%(refname:strip=2)%00%(*objectname)%00%(contents:subject)', ...tags.map((tag) => `refs/tags/${tag}`));
-    const notes = entries.split('\n').map((line) => {
+    const notes = (yield* git('for-each-ref', '--format=%(refname:strip=2)%00%(*objectname)%00%(contents:subject)', ...tags.map((tag) => `refs/tags/${tag}`))).split('\n').map((line) => {
         const [tag, target, body] = line.split('\0');
         assert.ok(tag && target === commit && body, `${tag ?? 'Missing tag'} does not identify the release commit`);
         const note = readNote(body);
         assert.equal(note.tag, tag, 'Release notes identify a different tag');
         return note;
     });
-    assert.deepEqual(new Set(notes.map(({ tag }) => tag)), new Set(tags), 'Missing annotated release tags');
-    assert.equal(new Set(notes.map(({ project }) => project)).size, notes.length, 'Duplicate projects in the sealed release');
+    assert.deepEqual(new Set(notes.map(Struct.get('tag'))), new Set(tags), 'Missing annotated release tags');
+    assert.equal(new Set(notes.map(Struct.get('project'))).size, notes.length, 'Duplicate projects in the sealed release');
     return notes;
 });
 
 const seal = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
-    const tags = notes.map(({ tag }) => tag);
+    const tags = notes.map(Struct.get('tag'));
     const commitMessage = readNxJsonFromDisk().release?.git?.commitMessage;
     assert.ok(Predicate.isString(commitMessage) && commitMessage.length > 0, 'Nx release must declare a commit message');
     yield* git('commit', '-m', commitMessage, '-m', `Actions-Run: ${GITHUB_RUN_ID}\nActions-Tags: ${tags.join(' ')}`);
@@ -112,16 +104,14 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
         const technologies = metadata?.technologies ?? [];
         const attach = targets[deliveryTargets.attach];
         const publish = targets[deliveryTargets.publish];
-        const lane = Array.findFirst(Record.keys(lanes), (technology) => technologies.includes(technology)).pipe(
-            Option.map((technology) => lanes[technology]),
-            Option.getOrElse(() => 'deliver' as const),
-        );
+        const hit = Record.keys(lanes).find((technology) => technologies.includes(technology));
+        const lane = hit === undefined ? ('deliver' as const) : lanes[hit];
         assert.ok(lane !== 'unreal' || (attach !== undefined && publish === undefined), `No Unreal attachment plan for ${project}`);
         const pack = targets['pack']?.metadata?.technologies ?? [];
         const notarize = pack.some(signs);
         return { project, attach, publish, metadata, lane, notarize, retain: notarize || pack.includes('blender') };
     });
-    const { browser = [], deliver = [], unreal = [] } = Object.groupBy(rows, ({ lane }) => lane);
+    const { browser = [], deliver = [], unreal = [] } = Object.groupBy(rows, Struct.get('lane'));
     const scheduled = deliver.filter(({ attach, publish }) => attach !== undefined || publish !== undefined);
     const { retained = [], regular = [] } = Object.groupBy(scheduled, ({ retain }) => (retain ? 'retained' : 'regular'));
     const { tasks, dependencies, continuousDependencies } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), Record.values(deliveryTargets), 'release', {});
@@ -167,7 +157,7 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
     );
     const engines = Object.groupBy(
         unreal.flatMap(({ metadata, project }) => readNames(metadata?.['engines']).map((engine) => ({ engine, project }))),
-        ({ engine }) => engine,
+        Struct.get('engine'),
     );
     return {
         browser: destinations(browser),
@@ -187,13 +177,10 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
 
 const loadGraph = () => Effect.promise(() => createProjectGraphAsync());
 const deliver = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, dispatch: Dispatch, resumed: Option.Option<string>) {
-    const graph = yield* Option.match(resumed, {
-        onSome: loadGraph,
-        onNone: () => Result.try(readCachedProjectGraph).pipe(Result.match({ onSuccess: Effect.succeed, onFailure: loadGraph })),
-    });
+    const graph = yield* Option.match(resumed, { onSome: loadGraph, onNone: () => Result.match(Result.try(readCachedProjectGraph), { onSuccess: Effect.succeed, onFailure: loadGraph }) });
     const commit = yield* Option.match(resumed, { onSome: Effect.succeed, onNone: () => Effect.sync(() => route(graph, notes)).pipe(Effect.andThen(seal(notes, dispatch))) });
     const pending = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
-    const plan = yield* writePlan({ ...route(graph, pending), tags: pending.map(({ tag }) => tag) });
+    const plan = writePlan({ ...route(graph, pending), tags: pending.map(Struct.get('tag')) });
     yield* Effect.all([append(dispatch.GITHUB_OUTPUT, `commit=${commit}\nplan=${plan}\n`), append(dispatch.GITHUB_STEP_SUMMARY, [`### Release ${commit}`, '', ...notes.map(({ tag }) => `- \`${tag}\``), ''].join('\n'))], {
         concurrency: 'unbounded',
         discard: true,
@@ -204,10 +191,7 @@ const dispatch = Effect.gen(function* () {
     const inputs = readDispatch(env);
     const resumed = Option.liftPredicate(yield* git('rev-parse', 'HEAD'), (head) => head !== inputs.GITHUB_SHA);
     const notes = yield* Option.match(resumed, { onNone: () => version(), onSome: (commit) => recover(commit, inputs) });
-    yield* Array.match(notes, {
-        onEmpty: () => append(inputs.GITHUB_STEP_SUMMARY, 'Nx selected no project version changes.\n'),
-        onNonEmpty: (changed) => deliver(changed, inputs, resumed),
-    });
+    yield* Array.match(notes, { onEmpty: () => append(inputs.GITHUB_STEP_SUMMARY, 'Nx selected no project version changes.\n'), onNonEmpty: (changed) => deliver(changed, inputs, resumed) });
 });
 
 runMain((DRY_RUN === 'false' ? dispatch : Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true }))).pipe(Effect.provide(layer)));

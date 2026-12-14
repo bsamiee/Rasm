@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContinuationAnalyzer, LanguageExtCodeFix> {
+public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContinuationRule, LanguageExtCodeFix> {
     [Fact]
     public Task RewritesCallFreeBindContinuationsToMapAndKeepsContinuationsWithEffects() {
         const string Effects = """

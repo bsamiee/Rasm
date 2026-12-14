@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ThrownFailureInLiftTests : CSharpAnalyzerVerifier<ThrownFailureInLiftAnalyzer> {
+public sealed class ThrownFailureInLiftTests : CSharpAnalyzerVerifier<ThrownFailureInLiftRule> {
     [Fact]
     public Task KeepsNestedOptionsInTheFailureChannelAndReportsActualUnwrapping() => VerifyAnalyzerAsync(
         """

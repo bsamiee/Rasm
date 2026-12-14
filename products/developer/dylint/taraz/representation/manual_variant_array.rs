@@ -11,7 +11,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, TyCtxt, VariantDef};
 
 use super::fieldless_local_enum;
-use crate::{derived_impl, emit, expanded_externally, generated, paths};
+use crate::{Shared, derived_impl, emit, expanded_externally, generated, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_VARIANT_ARRAY: "borrowed slices listing every variant of a fieldless local `Copy` enum in declaration order");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self { variants: paths(tcx, PathNS::Type, &["strum::VariantArray"]).into_iter().filter(|array| tcx.extern_crate(array.krate).is_some_and(ExternCrate::is_direct)).collect() }
     }
 }

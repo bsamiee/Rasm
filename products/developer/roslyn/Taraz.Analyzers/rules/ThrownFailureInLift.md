@@ -9,7 +9,7 @@ Fallible value unwrapped where its failure can be returned, bind it.
 |  [01]   | Name     | `ThrownFailureInLift`            |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ThrownFailureInLiftAnalyzer`    |
+|  [04]   | Analyzer | `ThrownFailureInLiftRule`        |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

@@ -9,7 +9,7 @@ Throwing member with a `Try` sibling, call the `Try` form.
 |  [01]   | Name     | `TrySibling`                     |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `TrySiblingAnalyzer`             |
+|  [04]   | Analyzer | `TrySiblingRule`                 |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

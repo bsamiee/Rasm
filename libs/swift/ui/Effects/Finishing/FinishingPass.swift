@@ -229,11 +229,11 @@ public enum FinishingPass: Sendable {
         let (a, b, c, d) = previous.clipFromWorld.columns
         let shutter = Float(simd_clamp(shutterAngle.degrees / 360, 0, 1))
         let matrix = current.uniforms + [SIMD4(shutter, min(maximumRadius, Float(max(output.width, output.height))) * 2, depth.clearValue, 0), a, b, c, d]
-        let gather = SIMD4(Float(taps), depth.discontinuity, depth.sign, 0)
+        let gather = SIMD4(Float(taps), depth.discontinuity, depth.sign, Float(tile))
         try EffectLibrary.encode(
             [
                 EffectLibrary.pass(depth.isNative ? "finishing_camera_velocity_native" : "finishing_camera_velocity", textures: [velocity, depth.texture], buffers: [.array(matrix)]),
-                EffectLibrary.pass("finishing_camera_motion_max", textures: [maxima, velocity]),
+                EffectLibrary.pass("finishing_camera_motion_max", textures: [maxima, velocity], buffers: [.value(UInt32(tile))]),
                 EffectLibrary.pass("finishing_camera_motion_blur", textures: [output, source, velocity, maxima], buffers: [.value(gather)])
             ], into: &graph)
     }
@@ -324,9 +324,9 @@ public enum FinishingPass: Sendable {
             let fits = [options[0], options[1], options[0], options[2]].enumerated().map { index, settings in
                 EffectLibrary.pass("finishing_guided_box", textures: [index.isMultiple(of: 2) ? second : first, index.isMultiple(of: 2) ? first : second], buffers: [settings])
             }
-            return [EffectLibrary.pass("finishing_guided_moments", textures: [first, source, guide], buffers: [channelCount])] + fits + [
-                EffectLibrary.pass("finishing_guided_filter", textures: [output, guide, first], buffers: [channelCount])
-            ]
+            let moments = EffectLibrary.pass(
+                "finishing_guided_moments", textures: [first, source, guide], buffers: [channelCount], grid: .threads(MTLSize(width: width, height: height / Int(channels), depth: 1)))
+            return [moments] + fits + [EffectLibrary.pass("finishing_guided_filter", textures: [output, guide, first], buffers: [channelCount])]
         }
     }
 

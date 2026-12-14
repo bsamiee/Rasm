@@ -5,7 +5,7 @@ import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, ConfigProvider, Effect, Filter, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Effect, Filter, Formatter, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { HashPlanInspector, HashPlanner, matchOutputPaths } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
@@ -17,6 +17,7 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[/\\]|\\\\)/u;
 const CLEANER = `${NxWorkspace.library.name}:clean`;
 const MACHINE_ENV_VARS = new Set(['HOME', 'USER', 'USERNAME', 'USERPROFILE', 'LOGNAME', 'HOSTNAME', 'TMPDIR', 'TEMP', 'TMP', 'PWD', 'OLDPWD', 'SHELL', 'PATH', 'SSH_AUTH_SOCK']);
+const MACHINE_RUNTIME = /\bsw_vers\b|\/nix\/store\//u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,7 +47,7 @@ const literalFolder = (pattern: string) => {
 const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
-    description: 'Checks tasks for dependencies on parameter-forwarding aggregates, and cacheable tasks for clean dependencies, untracked or overlapping outputs, workspace containment, executor input hashing, self-output contamination, and machine-specific paths or environment variables.',
+    description: 'Checks tasks for dependencies on parameter-forwarding aggregates, and cacheable tasks for clean dependencies, untracked or overlapping outputs, workspace containment, executor input hashing, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -128,7 +129,7 @@ const rule = createConformanceRule({
             });
             const { allWorkspaceFiles, projectFiles } = yield* Effect.fromNullishOr(externalReferences);
             const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
-            const inspected = yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment }) => ({ task, files, environment })));
+            const inspected = yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment, runtime }) => ({ task, files, environment, runtime })));
             const owners = new Map(new Set(inspected.flatMap(({ files }) => files)).values().map((file) => [file, findProjectForPath(file, roots)] as const));
             const overlaps = Array.dedupeWith(
                 outputFolders
@@ -214,6 +215,11 @@ const rule = createConformanceRule({
                     ),
                 ]),
                 ...staticEnv.map(({ id, project, variable }) => ({ sourceProject: project, message: `${id} hashes ${variable}, which is a machine-local environment variable, drop it from the inputs` })),
+                ...inspected.flatMap(({ task: { id, target }, runtime }) =>
+                    Array.dedupe(runtime)
+                        .filter((command) => MACHINE_RUNTIME.test(command))
+                        .map((command) => ({ sourceProject: target.project, message: `${id} hashes machine-specific runtime input ${Formatter.formatJson(command)}, drop sw_vers or /nix/store/ references` })),
+                ),
             ];
             const envViolations = yield* Effect.filterMapEffect(dynamicEnv, ({ id, project, variable }) =>
                 Config.option(Config.String(variable)).pipe(

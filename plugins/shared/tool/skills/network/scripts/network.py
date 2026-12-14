@@ -1,28 +1,26 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "expression", "msgspec", "psutil", "types-psutil", "zeroconf"]
+# dependencies = ["anyio", "expression", "lxml", "more-itertools", "msgspec", "psutil", "types-lxml", "types-psutil", "zeroconf"]
 #
 # [tool.uv]
 # prerelease = "allow"
 # ///
 """Diagnoses, monitors, audits, and organizes macOS and remote Linux network, Wi-Fi, LAN, and Tailscale state."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from functools import cache
 import os
 from pathlib import Path
 import sys
-from typing import Literal, override, TypeForm
+from typing import Literal, TypeForm
 lazy import argparse
 lazy from collections import Counter
-lazy from collections.abc import Awaitable, Callable, Sequence
+lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 lazy from contextlib import AsyncExitStack, nullcontext
-lazy import ctypes
 lazy from datetime import datetime, timedelta, UTC
-lazy from functools import reduce
+lazy from functools import partial, reduce
 lazy from heapq import nlargest
-lazy import io
 lazy import ipaddress
 lazy from itertools import groupby, pairwise
 lazy import re
@@ -33,17 +31,18 @@ lazy import statistics
 lazy import string
 lazy import subprocess
 lazy import time
-lazy import xml.parsers.expat
 
 import msgspec
 lazy import anyio
-lazy from anyio import to_thread
 lazy from anyio.abc import ByteReceiveStream
-lazy from anyio.streams.buffered import BufferedByteReceiveStream
+lazy import anyio.itertools
 lazy from expression import Error, Ok, Result
+lazy from expression.collections import AsyncSeq
 lazy from expression.extra.result import catch
+lazy from lxml import etree
+lazy from more_itertools import consecutive_groups, map_reduce
 lazy import psutil
-lazy from zeroconf import DNSIncoming, DNSOutgoing, DNSPointer, DNSQuestion, IncomingDecodeError, ServiceStateChange
+lazy from zeroconf import DNSIncoming, DNSOutgoing, DNSPointer, DNSQuestion, ServiceInfo, ServiceStateChange
 lazy from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -52,7 +51,7 @@ type _Obj = Mapping[str, object]
 type _Sev = Literal["high", "medium", "info"]
 type _ScanMode = Literal["active", "cached", "none"]
 type _Out[T] = T | _Failure
-type _Route = tuple[_Obj, _Obj, str, str | None, ipaddress.IPv4Network | None, tuple[str, ...]]
+type _Route = tuple[_Obj, _Obj, str, str | None, ipaddress.IPv4Network | None, tuple[str, ...], str | None]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -133,8 +132,19 @@ _FINDINGS: frozendict[str, tuple[str, _Sev, str, str]] = frozendict({
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _Failure(msgspec.Struct, frozen=True, gc=False):
-    message: str
+class _Failure(msgspec.Struct, frozen=True):
+    error: str
+    code: int = 1
+
+    @classmethod
+    def io(cls, cause: BaseException, /) -> _Failure:
+        match cause:
+            case OSError():
+                return cls(str(cause))
+            case ExceptionGroup(exceptions=[first, *_]) if cause.split(OSError)[1] is None:
+                return cls.io(first)
+            case _:
+                raise cause
 
 
 class _Finding(msgspec.Struct, frozen=True, gc=False):
@@ -169,25 +179,15 @@ def _at(obj: object, *keys: str) -> object:
     return reduce(lambda value, key: value.get(key) if isinstance(value, Mapping) else None, keys, obj)
 
 
-def _map(obj: object, *keys: str) -> _Obj:
-    fields = _at(obj, *keys)
-    return frozendict((key, value) for key, value in fields.items() if isinstance(key, str)) if isinstance(fields, Mapping) else frozendict()
+def _reader[T](project: Callable[[object], T], /) -> Callable[[object, *tuple[str, ...]], T]:
+    return lambda obj, *keys: project(_at(obj, *keys))
 
 
-def _seq(obj: object, *keys: str) -> Sequence[object]:
-    return val if isinstance(val := _at(obj, *keys), (list, tuple)) else ()
-
-
-def _flt(obj: object, *keys: str) -> float | None:
-    return float(val) if isinstance(val := _at(obj, *keys), (int, float)) and not isinstance(val, bool) else None
-
-
-def _int(obj: object, *keys: str) -> int | None:
-    return val if isinstance(val := _at(obj, *keys), int) and not isinstance(val, bool) else None
-
-
-def _str(obj: object, *keys: str) -> str | None:
-    return val if isinstance(val := _at(obj, *keys), str) and val else None
+_map = _reader(lambda v: frozendict((k, x) for k, x in v.items() if isinstance(k, str)) if isinstance(v, Mapping) else frozendict())
+_seq = _reader(lambda v: v if isinstance(v, (list, tuple)) else ())
+_flt = _reader(lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None)
+_int = _reader(lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None)
+_str = _reader(lambda v: v if isinstance(v, str) and v else None)
 
 
 def _rx(pat: str, text: str, /) -> str | None:
@@ -220,27 +220,22 @@ def _raw_json(src: _Out[str], default: bytes = b"{}", /) -> msgspec.Raw:
     return msgspec.Raw(default) if isinstance(r := _decode(src, msgspec.Raw), _Failure) else r
 
 
-class _Lines(AsyncIterator[bytes]):
-    def __init__(self, stream: ByteReceiveStream | None, /) -> None:
-        self.buffer = BufferedByteReceiveStream(stream) if stream is not None else None
+def _lines(stream: ByteReceiveStream | None, /) -> AsyncIterator[bytes]:
+    chunks = anyio.itertools.chain(stream or (), (b"\n",))
+    frames = AsyncSeq(chunks).scan(lambda prior, chunk: (prior[-1] + chunk).split(b"\n"), [b""])
+    return (line async for frame in frames for line in frame[:-1] if line)
 
-    @override
-    async def __anext__(self) -> bytes:
-        match self.buffer:
-            case BufferedByteReceiveStream() as buffer:
-                try:
-                    return await buffer.receive_until(b"\n", 65536)
-                except anyio.EndOfStream, anyio.IncompleteRead:
-                    self.buffer = None
-        raise StopAsyncIteration
+
+async def _attempt[T](operation: Awaitable[T], /) -> Result[T, OSError]:
+    try:
+        return Ok(await operation)
+    except OSError as exc:
+        return Error(exc)
 
 
 async def _run_cmd(args: Sequence[str], /) -> _Out[str]:
-    try:
-        done = await anyio.run_process(args, check=False)
-    except OSError as exc:
-        return _Failure(str(exc))
-    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else _Failure(done.stderr.decode("utf-8", errors="replace").strip() or f"exit {done.returncode}")
+    result = (await _attempt(anyio.run_process(args, check=False))).map_error(_Failure.io)
+    return result.map(lambda p: p.stdout.decode(errors="replace") if p.returncode == 0 else _Failure(p.stderr.decode(errors="replace").strip() or f"exit {p.returncode}")).merge()
 
 
 def _now_iso() -> str:
@@ -256,67 +251,43 @@ def _dedupe(*groups: Sequence[_Finding]) -> tuple[_Finding, ...]:
     return tuple(sorted({f.code: f for g in reversed(groups) for f in reversed(g)}.values(), key=lambda f: (("high", "medium", "info").index(f.severity), f.layer, f.code)))
 
 
-async def _load_baseline[T](path_str: str | None, schema: TypeForm[T], /) -> _Out[T | None]:
-    match await to_thread.run_sync(catch(Path(path_str).read_bytes, exception=OSError)) if path_str is not None else None:
-        case None:
-            return None
-        case Error(exc):
-            return _Failure(f"cannot read baseline {path_str}: {exc}")
-        case Ok(raw):
-            decoded = _decode(raw, schema)
-            return _Failure(f"invalid baseline JSON in {path_str}: {decoded.message}") if isinstance(decoded, _Failure) else decoded
+async def _snapshot[T](schema: TypeForm[T], run: Callable[[argparse.Namespace, T | None], Awaitable[object]], ns: argparse.Namespace, /) -> object:
+    path = anyio.Path(ns.baseline) if ns.baseline is not None else None
+    read = (await _attempt(path.read_bytes())).map_error(lambda exc: _Failure(f"cannot read baseline {path}: {exc}")) if path is not None else None
+    baseline = read.bind(lambda data: _decoder(schema)(data).map_error(lambda exc: _Failure(f"invalid baseline JSON in {path}: {exc}"))).merge() if read is not None else None
+    return baseline if isinstance(baseline, _Failure) else await run(ns, baseline)
 
 
 def _report(payload: object, /) -> bytes:
     return msgspec.json.format(msgspec.json.encode(payload), indent=2) + b"\n"
 
 
-async def _save_snapshot(path_str: str | None, payload: object, /) -> _Out[object]:
-    written = await to_thread.run_sync(catch(Path(path_str).write_bytes, exception=OSError), _report(payload)) if path_str is not None else None
-    return _Failure(f"cannot write snapshot {path_str}: {written.error}") if isinstance(written, Error) else payload
-
-
 # --- [STACK_AND_WIFI]
-
-
-def _read_sysctls() -> frozendict[str, int]:
-    match catch(ctypes.CDLL, exception=OSError)(None) if sys.platform == "darwin" else None:
-        case Ok(lib):
-            fn = lib.sysctlbyname
-        case _:
-            return frozendict()
-    fn.argtypes, fn.restype = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t], ctypes.c_int
-    buf = ctypes.create_string_buffer(8)
-    return frozendict(
-        (key, int.from_bytes(buf.raw[: size.value], sys.byteorder, signed=True))
-        for key in _SYSCTL_KEYS
-        for size in (ctypes.c_size_t(ctypes.sizeof(buf)),)
-        if fn(key.encode("ascii"), buf, ctypes.byref(size), None, 0) == 0 and size.value in {4, 8}
-    )
 
 
 async def _resolve_route(override: str | None, /) -> _Out[_Route]:
     r_txt = (_ok(r) for r in await anyio.amap(_run_cmd, (("route", "-n", "get", "default"), ("route", "-n", "get", "-inet6", "default"))))
-    r_kv = ((dict(re.findall(r"(?m)^\s*(gateway|interface):\s*(\S+)", t)), _pint(_rx(r"(?m)^\s*(?:\d+\s+){6}(\d+)\s+\d+\s*$", t))) for t in r_txt)
+    r_kv = ((dict(re.findall(r"(?m)^\s*(gateway|interface):\s*(\S+)", t)), _pint(_rx(r"(?m)^\s*(?:\d+\s+){6}(\d+)\s+-?\d+\s*$", t))) for t in r_txt)
     r4, r6 = (frozendict(gateway=f.get("gateway"), interface=f.get("interface"), mtu=m) for f, m in r_kv)
     iface = override or _str(r4, "interface") or _str(r6, "interface")
-    match iface:
-        case None:
+    match iface, psutil.net_if_addrs().get(iface) if iface is not None else None:
+        case None, _:
             return _Failure("no active default IPv4 or IPv6 route found; pass --interface <name>")
-    addrs = psutil.net_if_addrs().get(iface)
-    match addrs:
-        case None:
+        case _, None:
             return _Failure(f"interface {iface} unavailable")
+        case str(), addrs:
+            link = next((_norm_mac(a.address) for a in addrs if a.family == psutil.AF_LINK), None)
     va, vm = next(((a.address or None, a.netmask or None) for a in addrs if a.family == socket.AF_INET), (None, None))
     net4 = ipaddress.IPv4Network(f"{va}/{vm}", strict=False) if va is not None and vm is not None else None
     ipv6 = tuple(dict.fromkeys(u for a in addrs if a.family == socket.AF_INET6 and (u := a.address.partition("%")[0]) and not u.lower().startswith("fe80:")))
-    return (r4, r6, iface, va, net4, ipv6)
+    return r4, r6, iface, va, net4, ipv6, link
 
 
 async def _collect_stack(rt: _Route, /) -> _Obj:
-    r4, r6, iface, va, net4, ipv6 = rt
+    r4, r6, iface, va, net4, ipv6, link = rt
     c_s = (("scutil", "--dns"), ("scutil", "--proxy"), ("networksetup", "-listnetworkserviceorder"), ("ipconfig", "getpacket", iface), ("ipconfig", "getra", iface))
-    dns_r, prx_r, ord_r, dhcp_r, ra_r = await anyio.amap(_run_cmd, c_s)
+    dns_r, prx_r, ord_r, dhcp_r, ra_r, params = await anyio.amap(_run_cmd, (*c_s, ("sysctl", "-ie", *_SYSCTL_KEYS)))
+    sysctls = frozendict((key, int(value)) for key, value in re.findall(r"(?m)^([\w.]+)=(-?\d+)$", _ok(params)))
     kv = {k: v.strip() for k, v in re.findall(r"(?m)^([a-z0-9_]+)(?: \([^)]+\): | = )(.+)$", _ok(dhcp_r))}
     rtr, dhcp_mac = kv.get("router", "").strip("{}").split(",")[0].strip() or None, _norm_mac(kv.get("chaddr"))
     dns_s = tuple(p.strip() for p in kv.get("domain_name_server", "").strip("{}").split(",") if p.strip())
@@ -324,7 +295,9 @@ async def _collect_stack(rt: _Route, /) -> _Obj:
     dhcp = frozendict(dhcp_f, router=rtr, dns_servers=dns_s, lease_seconds=int(lr, 0) if (lr := kv.get("lease_time", "")).startswith("0x") else _pint(lr), mac=dhcp_mac)
     st, cnt = psutil.net_if_stats().get(iface), psutil.net_io_counters(pernic=True).get(iface)
     cnt_d = cnt._asdict() if cnt is not None else dict.fromkeys(("bytes_sent", "bytes_recv", "packets_sent", "packets_recv", "errin", "errout", "dropin", "dropout"))
-    ifc = frozendict(cnt_d, interface=iface, mtu=st.mtu if st is not None else None, ipv4=va or _str(dhcp, "ip"), ipv4_cidr=str(net4) if net4 is not None else None, ipv6=ipv6, mac=dhcp_mac)
+    wifi = _decode(await _run_cmd((*_WIFI_CMD, "--no-scan", "--interface", iface)), dict[str, object]) if dhcp_mac is None and link is None else None
+    mac = dhcp_mac or link or (_norm_mac(_str(wifi, "current", "hardwareAddress")) if _str(wifi, "current", "name") == iface else None)
+    ifc = frozendict(cnt_d, interface=iface, mtu=st.mtu if st is not None else None, ipv4=va or _str(dhcp, "ip"), ipv4_cidr=str(net4) if net4 is not None else None, ipv6=ipv6, mac=mac)
     h, r_mac = re.search(r"from\s+([\da-fA-F:]+).*?lifetime\s+(\d+)s.*?flags\s+(0x[\da-fA-F]+)", ra_t := _ok(ra_r)), _norm_mac(_rx(r"source link-address.*?:\s*([\da-fA-F:]+)", ra_t))
     r_ll, r_lt, m_fl, o_fl = (h.group(1), int(h.group(2)), bool((f := int(h.group(3), 16)) & 0x80), bool(f & 0x40)) if h else (None, None, None, None)
     rdnss, pfxs, rts = (tuple(dict.fromkeys(re.findall(p, ra_t))) for p in (r"rdnss.*?addr:\s*([0-9a-fA-F:]+)", r"prefix info.*?:\s*([0-9a-fA-F:]+/\d+)", r"route info.*?:\s*([0-9a-fA-F:]+/\d+)"))
@@ -334,10 +307,10 @@ async def _collect_stack(rt: _Route, /) -> _Obj:
     ord_rows = re.findall(r"(?m)^\((\d+|\*)\)\s+(.+?)\n\(Hardware Port:\s*(.+?),\s*Device:\s*([^)]*)\)", _ok(ord_r))
     orders = tuple(frozendict(order=None if o == "*" else int(o), name=n.strip(), hardware_port=p.strip(), device=d.strip() or None, disabled=o == "*") for o, n, p, d in ord_rows)
     r_blks = ((b, ns) for b in _ok(dns_r).partition("(for scoped queries)")[0].split("resolver #")[1:] if (ns := tuple(re.findall(r"nameserver\[\d+\]\s*:\s*(\S+)", b))))
-    r_meta = ((b, ns, _rx(r"domain\s*:\s*(\S+)", b), tuple(re.findall(r"search domain\[\d+\]\s*:\s*(\S+)", b))) for b, ns in r_blks)
-    r_full = ((ns, d, sd, _rx(r"if_index\s*:.*?\(([^)]+)\)", b), _pint(_rx(r"order\s*:\s*(\d+)", b)), "Supplemental" in b) for b, ns, d, sd in r_meta)
-    resolvers = tuple(frozendict(domain=d, nameservers=ns, search_domains=sd, interface=rif, order=ov, supplemental=sup) for ns, d, sd, rif, ov, sup in r_full)
-    return frozendict(route_v4=r4, route_v6=r6, interface=ifc, dhcp=dhcp, ipv6_ra=ra, service_order=orders, dns_resolvers=resolvers, proxy=proxy, sysctls=_read_sysctls())
+    domains = ((b, ns, _rx(r"domain\s*:\s*(\S+)", b), tuple(re.findall(r"search domain\[\d+\]\s*:\s*(\S+)", b))) for b, ns in r_blks)
+    scopes = ((ns, d, sd, _rx(r"if_index\s*:.*?\(([^)]+)\)", b), _pint(_rx(r"order\s*:\s*(\d+)", b)), "Supplemental" in b) for b, ns, d, sd in domains)
+    resolvers = tuple(frozendict(domain=d, nameservers=ns, search_domains=sd, interface=iface, order=order, supplemental=sup) for ns, d, sd, iface, order, sup in scopes)
+    return frozendict(route_v4=r4, route_v6=r6, interface=ifc, dhcp=dhcp, ipv6_ra=ra, service_order=orders, dns_resolvers=resolvers, proxy=proxy, sysctls=sysctls)
 
 
 def _parse_wdutil(res: _Out[str], /) -> _Obj:
@@ -370,24 +343,23 @@ def _wifi_metrics(view: _Obj | None, wd: _Obj, /) -> frozendict[str, object]:
     return frozendict(vals, snr_db=snr, tx_rate_mbps=tx, awdl_enabled=awdl, airdrop_mode=_str(coex, "airDropMode") or _str(wd, "awdl_airdrop_mode"))
 
 
-async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = None, include_scan_lists: bool = True) -> tuple[_Obj, tuple[_Finding, ...], tuple[str | None, str | None]]:
+async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = None, include_scan_lists: bool = True) -> tuple[_Obj, tuple[_Finding, ...]]:
     flags = (("--no-scan",) if mode == "none" else ("--cached",) if mode == "cached" else ()) + (("--interface", interface) if interface is not None else ())
     cw_r, wd_r = await anyio.amap(_run_cmd, ((*_WIFI_CMD, *flags), ("sudo", "-n", "wdutil", "info")))
     wd, dec = _parse_wdutil(wd_r), _decode(cw_r, dict[str, object])
-    view, err = (None, dec.message) if isinstance(dec, _Failure) else (dec, None)
-    wf, strip = _classify_wifi(view, wd), not include_scan_lists and view is not None and isinstance(view.get("spectrum"), dict)
-    trimmed = {**view, "spectrum": {k: v for k, v in _map(view, "spectrum").items() if k not in {"networks", "candidates"}}} if strip and view is not None else None
-    raw_cw = b"null" if view is None or isinstance(cw_r, _Failure) else msgspec.json.encode(trimmed) if trimmed is not None else cw_r.encode("utf-8")
-    cur = _map(view, "current")
-    return frozendict(corewlan=msgspec.Raw(raw_cw), wdutil=wd, findings=wf, corewlan_error=err), wf, (_str(cur, "name"), _norm_mac(_str(cur, "hardwareAddress")))
+    view, err = (None, dec.error) if isinstance(dec, _Failure) else (dec, None)
+    wf = _classify_wifi(view, wd)
+    spectrum = _map(view, "spectrum")
+    core = {**view, "spectrum": {k: v for k, v in spectrum.items() if k not in {"networks", "candidates"}}} if not include_scan_lists and view is not None and spectrum else view
+    return frozendict(corewlan=core, wdutil=wd, findings=wf, corewlan_error=err), wf
 
 
 # --- [LATENCY_AND_TAILSCALE]
 
 
-def _summarize_latency(host: str, samples: Sequence[tuple[int, float, float | None]], interval_ms: int, summary: tuple[int, int, float] | None = None, /) -> _Obj:
-    ordered = tuple(sorted(samples, key=lambda item: item[0]))
-    rtts = tuple(item[2] for item in ordered if item[2] is not None)
+def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], interval_ms: int, summary: tuple[int, int, float] | None, /) -> _Obj:
+    ordered = sorted(samples, key=lambda item: item[0])
+    rtts = tuple(ms for _, ms in ordered if ms is not None)
     sent, received = summary[:2] if summary is not None else (len(ordered), len(rtts))
     loss = summary[2] if summary is not None else 100.0 * (sent - received) / sent if sent else 0.0
     match rtts:
@@ -400,58 +372,57 @@ def _summarize_latency(host: str, samples: Sequence[tuple[int, float, float | No
             jitter = statistics.fmean(abs(b - a) for a, b in pairwise(rtts)) if len(rtts) > 1 else 0.0
             metrics = (min(rtts), p50, statistics.fmean(rtts), p95, p99, max(rtts), jitter, threshold)
             stats = {k: round(v, 2) for k, v in zip(_LAT_KEYS, metrics, strict=True)}
-            spikes = tuple(item for item in ordered if item[2] is None or item[2] >= threshold)
+            spikes = tuple(item for item in ordered if item[1] is None or item[1] >= threshold)
     step = float(interval_ms)
     onsets = (spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)) if rtts and len(spikes) >= 3 else ()
     deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets) if b[0] > a[0])
     median = statistics.median(deltas) if len(deltas) >= 2 else 0.0
     cv = statistics.pstdev(deltas) / median if median > 0.0 else None
     awdl = 512 * 1.024 * 0.8 <= median <= 512 * 1.024 * 1.2 and cv is not None and cv <= 0.35
-    per = frozendict(
-        detected=awdl or (cv is not None and cv <= 0.25 and len(deltas) >= 3),
-        median_interval_ms=round(median, 1) if cv is not None else None,
-        cv=round(cv, 3) if cv is not None else None,
-        intervals_count=len(deltas) if cv is not None else 0,
-        awdl_cadence_match=awdl,
-    )
-    grps = (tuple(x for _, x in g) for _, g in groupby(enumerate(spikes), key=lambda p: p[1][0] - p[0]))
-    b_rows = ((r, None if (p := max((x[2] for x in r if x[2] is not None), default=None)) is None else round(p, 2), round(len(r) * step, 1)) for r in grps)
-    bursts = tuple(frozendict(start_seq=r[0][0], end_seq=r[-1][0], count=len(r), peak_ms=pk, timeouts=sum(x[2] is None for x in r), duration_ms=d) for r, pk, d in b_rows)
+    interval, variation, count = (round(median, 1), round(cv, 3), len(deltas)) if cv is not None else (None, None, 0)
+    per = frozendict(detected=awdl or (cv is not None and cv <= 0.25 and count >= 3), median_interval_ms=interval, cv=variation, intervals_count=count, awdl_cadence_match=awdl)
+    grps = (tuple(g) for g in consecutive_groups(spikes, lambda item: item[0]))
+    b_rows = ((r, None if (p := max((x[1] for x in r if x[1] is not None), default=None)) is None else round(p, 2), round(len(r) * step, 1)) for r in grps)
+    bursts = tuple(frozendict(start_seq=r[0][0], end_seq=r[-1][0], count=len(r), peak_ms=pk, timeouts=sum(x[1] is None for x in r), duration_ms=d) for r, pk, d in b_rows)
     return frozendict(stats, host=host, sent=sent, received=received, loss_pct=round(loss, 2), spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
 
 
-async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_ms: int, emit: Callable[[object], Awaitable[None]] | None = None, catch_signals: bool = False) -> tuple[_Obj, ...]:
-    if not (unique := tuple(dict.fromkeys(t for t in targets if t))):
-        return ()
-    samples, summaries, started = {h: list[tuple[int, float, float | None]]() for h in unique}, dict[str, tuple[int, int, float]](), time.monotonic()
-    try:
-        proc = await anyio.open_process(("fping", "-J", *(("-l",) if count is None else ("-c", str(count))), "-p", str(interval_ms), *unique), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return tuple(_summarize_latency(h, (), interval_ms, (0, 0, 100.0)) for h in unique)
+async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_ms: int, started: float | None = None, emit: Callable[[object], Awaitable[None]] | None = None) -> tuple[_Obj, ...]:
+    unique = tuple(dict.fromkeys(filter(None, targets)))
+    mode = ("-l",) if count is None else ("-c", str(count))
+    opened = await _attempt(anyio.open_process(("fping", "-J", *mode, "-p", str(interval_ms), "--", *unique), stderr=subprocess.DEVNULL)) if unique else None
+    match opened:
+        case None | Error():
+            return tuple(_summarize_latency(host, (), interval_ms, (0, 0, 100.0)) for host in unique)
+    proc = opened.ok
 
-    async def watch_sig() -> None:
-        with anyio.open_signal_receiver(signal.SIGINT, signal.SIGTERM) as sigs:
-            await anext(aiter(sigs), None)
-            if proc.returncode is None:
-                proc.send_signal(signal.SIGINT)
+    async def interrupt(signals: AsyncIterator[signal.Signals], /) -> None:
+        await anext(signals)
+        catch(proc.send_signal, exception=ProcessLookupError)(signal.SIGINT)
 
-    async with proc, anyio.create_task_group() as tasks:
-        if catch_signals:
-            tasks.start_soon(watch_sig)
-        async for raw in _Lines(proc.stdout):
-            el = round(time.monotonic() - started, 3)
-            match _decode(raw, dict[str, object]):
-                case {"resp": {"host": str(h), "seq": int(sq), "rtt": int() | float()}} | {"timeout": {"host": str(h), "seq": int(sq)}} as msg:
-                    samples.setdefault(h, []).append((sq, el, val := _flt(msg, "resp", "rtt")))
-                case {"summary": {"host": str(h), "xmt": int(xmt), "rcv": int(rcv), "loss": int() | float() as loss}}:
-                    summaries[h] = (xmt, rcv, float(loss))
-                    continue
-                case _:
-                    continue
-            if emit is not None:
-                await emit(frozendict(kind="ping", timestamp=_now_iso(), elapsed_s=el, host=h, seq=sq, rtt_ms=val, timeout=val is None))
+    async def sample(raw: bytes, /) -> tuple[str, tuple[int, float | None] | tuple[int, int, float]] | None:
+        match _decode(raw, dict[str, object]):
+            case {"summary": {"host": str(host), "xmt": int(sent), "rcv": int(received), "loss": int() | float() as loss}}:
+                return host, (sent, received, float(loss))
+            case {"resp": {"host": str(host), "seq": int(seq), "rtt": int() | float()}} | {"timeout": {"host": str(host), "seq": int(seq)}} as event:
+                ms = _flt(event, "resp", "rtt")
+                match emit:
+                    case write if write is not None and started is not None:
+                        await write(frozendict(kind="ping", timestamp=_now_iso(), elapsed_s=round(time.monotonic() - started, 3), host=host, seq=seq, rtt_ms=ms, timeout=ms is None))
+                return host, (seq, ms)
+        return None
+
+    async with proc, AsyncExitStack() as cleanup:
+        cleanup.callback(catch(proc.terminate, exception=ProcessLookupError))
+        match started:
+            case float():
+                group = await cleanup.enter_async_context(anyio.create_task_group())
+                signals = cleanup.enter_context(anyio.open_signal_receiver(signal.SIGINT, signal.SIGTERM))
+                cleanup.callback(group.start_soon(interrupt, aiter(signals)).cancel)
+        events = [entry async for raw in _lines(proc.stdout) if (entry := await sample(raw)) is not None]
         await proc.wait()
-        tasks.cancel_scope.cancel()
+    summaries = {host: value for host, value in events if len(value) == 3}
+    samples = map_reduce(((h, v) for h, v in events if len(v) == 2), lambda pair: pair[0], lambda pair: pair[1])
     return tuple(_summarize_latency(h, samples.get(h, ()), interval_ms, summaries.get(h)) for h in unique)
 
 
@@ -466,9 +437,7 @@ async def _run_speed(*, run_nq: bool, run_cf: bool, max_seconds: int, interface:
             dl_m, ul_m, br = (round(v / s, 2) if (v := _flt(d, k)) is not None else None for k, s in (("dl_throughput", 1e6), ("ul_throughput", 1e6), ("base_rtt", 1.0)))
             dl_rm, ul_rm, ep = *(round(v, 1) if (v := _flt(d, k)) is not None else None for k in ("dl_responsiveness", "ul_responsiveness")), _str(d, "test_endpoint")
             p_dl, p_ul = (round(mv, 2) if (mv := max((v for x in _seq(d, f"lud_self_{s}_h2_req_resp") if (v := _flt(x)) is not None), default=None)) is not None else None for s in ("dl", "ul"))
-            pr, ec, l4 = (
-                max(((str(x), _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in ("protocols_seen", "ecn_values", "l4s_enablement")
-            )
+            pr, ec, l4 = (max(((x, _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in ("protocols_seen", "ecn_values", "l4s_enablement"))
             nq = frozendict(dl_mbps=dl_m, ul_mbps=ul_m, base_rtt_ms=br, dl_rpm=dl_rm, ul_rpm=ul_rm, peak_dl_ms=p_dl, peak_ul_ms=p_ul, protocol=pr, ecn=ec, l4s=l4, endpoint=ep, error=None)
 
     async def cf(fam: str, /) -> _Obj:
@@ -490,26 +459,32 @@ def _is_key_expiring(val: object, /, *, now: datetime, expired: bool = False, di
 
 
 async def _collect_tailscale(*, include_dns: bool = True) -> tuple[_Obj, msgspec.Raw | None, tuple[_Obj, ...]]:
-    if shutil.which("tailscale") is None:
-        return frozendict(state="not_installed"), None, ()
+    match shutil.which("tailscale"):
+        case None:
+            return frozendict(state="not_installed"), None, ()
     ts_c = ("status --json", "netcheck --format json-line", "get --json", "metrics print", "serve status --json", "funnel status --json", "lock status --json")
     st_r, nc_r, get_r, met_r, sv_r, fn_r, lk_r, *dns_rest = await anyio.amap(_run_cmd, [("tailscale", *s.split()) for s in (*ts_c, *(("dns status --json",) if include_dns else ()))])
-    if isinstance(st := _decode(st_r, dict[str, object]), _Failure):
-        return frozendict(state="error", error=st.message), None, ()
-    nc, cfg, sv, fn, lk = ({} if isinstance(d := _decode(r, dict[str, object]), _Failure) else d for r in (nc_r, get_r, sv_r, fn_r, lk_r))
-    dns_raw = _raw_json(dns_rest[0]) if dns_rest and not isinstance(dns_rest[0], _Failure) and dns_rest[0].strip() else None
+    st = _decode(st_r, dict[str, object])
+    match st:
+        case _Failure(message):
+            return frozendict(state="error", error=message), None, ()
+    nc, cfg, sv, fn, lk = (_map(_decode(r, dict[str, object])) for r in (nc_r, get_r, sv_r, fn_r, lk_r))
+    dns_raw = _raw_json(dns_rest[0]) if dns_rest and _ok(dns_rest[0]).strip() else None
     m_rows = re.findall(r'(?m)^tailscaled_([a-z0-9_]+?)(?:_total|_packets)?(?:\{[a-zA-Z0-9_]+="([^"]+)"\})?\s+(-?\d+(?:\.\d+)?)$', _ok(met_r))
     sc = {n: int(float(v)) for n, lbl, v in m_rows if not lbl}
     bks = {k: frozendict({lbl: int(float(v)) for n, lbl, v in m_rows if lbl and n == k}) for k in ("inbound_bytes", "outbound_bytes", "inbound_dropped", "outbound_dropped")}
     metrics = frozendict(bks, advertised_routes=sc.get("advertised_routes", 0), approved_routes=sc.get("approved_routes", 0), home_derp_region_id=sc.get("home_derp_region_id")) if m_rows else None
     p_keys = ("OS", "CurAddr", "PeerRelay", "Relay", "Online", "Active", "ExitNode", "Tags", "AllowedIPs", "RxBytes", "TxBytes", "LastHandshake", "KeyExpiry", "Expired")
-    p_snake, now, peers_l = tuple((k, re.sub(r"(?<=[a-z])(?=[A-Z])", "_", k).lower()) for k in p_keys), datetime.now(UTC), list[_Obj]()
-    for n in (_map(v) for v in _map(st, "Peer").values()):
+    p_snake, now = tuple((k, re.sub(r"(?<=[a-z])(?=[A-Z])", "_", k).lower()) for k in p_keys), datetime.now(UTC)
+
+    def peer(n: _Obj, /) -> _Obj:
         dns_n, ips = (_str(n, "DNSName") or "").rstrip("."), _seq(n, "TailscaleIPs")
         name = dns_n.partition(".")[0] or _str(n, "HostName") or (str(ips[0]) if ips else "unknown")
         pc_s = "offline" if not n.get("Online") else "idle" if not n.get("Active") else ("direct" if n.get("CurAddr") else "peer_relay" if n.get("PeerRelay") else "derp")
-        peers_l.append(frozendict({s: n.get(k) for k, s in p_snake}, ips=n.get("TailscaleIPs"), name=name, dns_name=dns_n or None, path_class=pc_s))
-    peers_t = tuple(sorted(peers_l, key=lambda p: (p["online"] is not True, p["active"] is not True, str(p["name"]))))
+        return frozendict({s: n.get(k) for k, s in p_snake}, ips=n.get("TailscaleIPs"), name=name, dns_name=dns_n or None, path_class=pc_s)
+
+    peers = (peer(_map(v)) for v in _map(st, "Peer").values())
+    peers_t = tuple(sorted(peers, key=lambda p: (p["online"] is not True, p["active"] is not True, str(p["name"]))))
     cnts, reg = Counter(str(p["path_class"]) for p in peers_t if p["online"] is True), _map(nc, "RegionLatency")
     top_reg = frozendict({k: round(v / 1e6, 2) for k, v in sorted(((str(k), v) for k, v in reg.items() if isinstance(v, int) and not isinstance(v, bool)), key=lambda p: p[1])[:5]})
     sv_ep = tuple(sorted({str(k) for m in (_map(sv, "TCP"), _map(sv, "Web")) for k in m}))
@@ -526,33 +501,42 @@ async def _collect_tailscale(*, include_dns: bool = True) -> tuple[_Obj, msgspec
 
 
 async def _udp_ptr_batch(ips: Sequence[str], server: str, port: int, timeout_s: float, /, *, multicast: bool = False) -> dict[str, str]:
-    results, by_txid, packets, pending = dict[str, str](), dict[bytes, str](), list[bytes](), set(ips)
-    base, by_qname = int.from_bytes(os.urandom(2), "big"), {f"{ipaddress.IPv4Address(ip).reverse_pointer}.".lower(): ip for ip in ips}
-    for idx, (qname, ip) in enumerate(by_qname.items(), 1):
-        txid = 0 if multicast else (base + idx) & 0xFFFF
-        by_txid |= {} if multicast else {txid.to_bytes(2, "big"): ip}
-        q = DNSOutgoing(0 if multicast else 0x0100, multicast=multicast, id_=txid)
-        q.add_question(DNSQuestion(qname, 12, 0x8001 if multicast else 1))
-        packets.append(q.packets()[0])
-    try:
-        async with await anyio.create_udp_socket(family=socket.AF_INET6 if ":" in server else socket.AF_INET) as sock:
-            for pkt in packets:
-                await sock.sendto(pkt, server, port)
-            with anyio.move_on_after(timeout_s):
-                while pending:
-                    data, _ = await sock.receive()
-                    if not multicast and data[:2] not in by_txid:
-                        continue
-                    try:
-                        answers = DNSIncoming(data).answers()
-                    except IncomingDecodeError:
-                        answers = []
-                    hits = {ip: ans.alias.rstrip(".") for ans in answers if isinstance(ans, DNSPointer) and ans.alias and (ip := by_qname.get(ans.name.lower())) in pending}
-                    results.update(hits)
-                    pending.difference_update(hits.keys() | ({by_txid[data[:2]]} if not multicast else set()))
-    except OSError:
-        return results
-    return results
+    base = int.from_bytes(os.urandom(2), "big")
+    by_name = {f"{ipaddress.IPv4Address(ip).reverse_pointer}.": ip for ip in ips}
+
+    def question(name: str, txid: int, /) -> bytes:
+        query = DNSOutgoing(0 if multicast else 0x0100, multicast=multicast, id_=txid)
+        query.add_question(DNSQuestion(name, 12, 0x8001 if multicast else 1))
+        return query.packets()[0]
+
+    queries = tuple((name, 0 if multicast else (base + idx) & 0xFFFF) for idx, name in enumerate(by_name, 1))
+    by_id = {txid.to_bytes(2, "big"): by_name[name] for name, txid in queries if not multicast}
+
+    def answers(data: bytes, /) -> dict[str, str | None]:
+        known = {ip: None for ip in (by_id.get(data[:2]),) if ip is not None}
+        records = DNSIncoming(data).answers() if multicast or known else ()
+        return {**known, **{ip: ptr.alias.rstrip(".") for ptr in records if isinstance(ptr, DNSPointer) and ptr.alias and (ip := by_name.get(ptr.name.lower())) is not None}}
+
+    sock = (await _attempt(anyio.create_udp_socket(family=socket.AF_INET6 if ":" in server else socket.AF_INET))).default_value(None)
+    match sock:
+        case None:
+            return {}
+    async with sock:
+        sent = (await _attempt(sock.sendto(question(name, txid), server, port)) for name, txid in queries)
+        match await anext((failure async for failure in sent if isinstance(failure, Error)), None):
+            case Error():
+                return {}
+        deadline = anyio.current_time() + timeout_s
+
+        async def receive() -> dict[str, str | None] | None:
+            with anyio.CancelScope(deadline=deadline):
+                return (await _attempt(sock.receive())).map(lambda packet: answers(packet[0])).default_value(None)
+            return None
+
+        responses = AsyncSeq(await receive() async for _ in anyio.itertools.count())
+        states = responses.scan(lambda state, reply: ((reply or {}) | state[0], reply is None), (dict[str, str | None](), False))
+        resolved = await anext(result async for result, done in states if done or len(result) == len(by_name))
+        return {ip: name for ip, name in resolved.items() if name is not None}
 
 
 # --- [CLASSIFIERS]
@@ -594,8 +578,8 @@ def _classify_wifi(view: _Obj | None, wd: _Obj, /) -> tuple[_Finding, ...]:
 
 
 def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool = False, speed: _Obj | None = None) -> tuple[_Finding, ...]:
-    by_host = {str(item["host"]): item for item in lat}
-    gw = by_host.get(gateway) if gateway is not None else None
+    by_host = {str(item["host"]): item for item in lat if item.get("sent") != 0}
+    gw = by_host.get(gateway or "")
     p50, p95, loss, bursts = _flt(gw, "p50_ms"), _flt(gw, "p95_ms"), _flt(gw, "loss_pct") or 0.0, len(_seq(gw, "bursts"))
     unstable = loss > 0 or bursts >= 2 or (p95 is not None and p50 is not None and p95 >= max(p50 * 4, 20))
     per = _map(gw, "periodicity")
@@ -610,14 +594,14 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
     match v4, v6:
         case _ if unstable or busy:
             return local
-        case {"p50_ms": float(a), "loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if t4 is not None and t6 is not None and t4 >= t6 * 1.25:
+        case {"p50_ms": float(a), "loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if lag and t4 is not None and t6 is not None and t4 >= t6 * 1.25:
             ev = f"icmp p50 v4={a} vs v6={b} ms (loss {x}% vs {y}%); tcp avg v4={t4} vs v6={t6} ms"
             return local + _finding(
                 "ipv4_v6_gap", ev, severity="medium", summary="IPv4 lags IPv6 on ICMP and TCP (CGNAT or 464XLAT)", action="Trace hop via `trip -m json -4|-6 -p tcp -P 443 -C 5` and prefer IPv6."
             )
         case {"loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if lag:
             return local + _finding("ipv4_v6_gap", f"icmp p50 v4={p4} ms vs v6={b} ms (loss {x}% vs {y}%)")
-        case {"received": int(count), "p50_ms": a}, {"received": 0, "loss_pct": y} if count > 0:
+        case {"received": int(count), "p50_ms": a}, {"sent": int(sent), "received": 0, "loss_pct": y} if count > 0 and sent > 0:
             return local + _finding("ipv6_unreachable", f"v4_p50={a} ms, v6_loss={y}%")
     return local
 
@@ -662,11 +646,12 @@ def _classify_stack(stack: _Obj, procs: Sequence[_Obj], /, *, io_d: tuple[int, i
     v4, v6 = _flt(speed, "cloudflare_v4", "dl_mbps"), _flt(speed, "cloudflare_v6", "dl_mbps")
     b_act = "Shape queues with SQM (CAKE or fq_codel) and A/B test `networkQuality -s -c -f h3,L4S` vs `noL4S`."
     ev_s = f"{ifc.get('interface')}: errin={ifc.get('errin')}, errout={ifc.get('errout')} (static since boot)"
+    l4s_off = sysctls.get("net.inet.tcp.l4s") == 0 and sysctls.get("net.classq.fq_codel.enable_l4s") == 1
     return (
         *bw,
         *_finding("interface_errors", f"{ifc.get('interface')}: d_ierrs={io_d[0]}, d_oerrs={io_d[1]}, d_idrops={io_d[2]}, d_odrops={io_d[3]}" if io_d is not None else "", when=io_hit),
         *_finding("interface_errors", ev_s, when=not io_hit and stat_err, severity="info" if io_d is not None else "medium"),
-        *_finding("tcp_l4s_disabled", "net.inet.tcp.l4s=0, fq_codel.enable_l4s=1, tcp.ecn=1", when=sysctls.get("net.inet.tcp.l4s") == 0 and sysctls.get("net.classq.fq_codel.enable_l4s") == 1),
+        *_finding("tcp_l4s_disabled", f"net.inet.tcp.l4s=0, fq_codel.enable_l4s=1, tcp.ecn={sysctls.get('net.inet.tcp.ecn')}", when=l4s_off),
         *_finding("bufferbloat", ev_nq, when=sev_bloat, severity="high", summary="Responsiveness <200 RPM (Low band) proves severe bufferbloat"),
         *_finding("bufferbloat", f"{ev_nq}{f', peak_ratio={ratio:.1f}x' if ratio is not None else ''}", when=not sev_bloat and mod_bloat, action=b_act),
         *_finding("ecn_disabled_on_path", f"tcp.ecn=1, networkQuality ecn=ecn_disabled, l4s={nq.get('l4s')}", when=sysctls.get("net.inet.tcp.ecn") == 1 and nq.get("ecn") == "ecn_disabled"),
@@ -677,30 +662,21 @@ def _classify_stack(stack: _Obj, procs: Sequence[_Obj], /, *, io_d: tuple[int, i
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def _fill_mac(stack: _Obj, hw_iface: str | None, hw_mac: str | None, iface: str, /) -> _Obj:
-    return stack if _str(stack, "interface", "mac") is not None or hw_mac is None or hw_iface != iface else frozendict(stack, interface=frozendict(_map(stack, "interface"), mac=hw_mac))
-
-
-async def _cmd_diagnose(ns: argparse.Namespace, /) -> _Out[object]:
-    loaded = await _load_baseline(ns.baseline, _DiagBaseline)
-    match loaded:
-        case _Failure():
-            return loaded
-
+async def _cmd_diagnose(ns: argparse.Namespace, loaded: _DiagBaseline | None, /) -> _Out[object]:
     async def snap_nettop() -> tuple[float, dict[tuple[str, int], tuple[int, int]]]:
         res = await _run_cmd(("nettop", "-P", "-L", "1", "-n", "-x", "-t", "external", "-J", "bytes_in,bytes_out"))
         rows = (p for ln in _ok(res).splitlines() if len(p := ln.rstrip(",").rsplit(",", 2)) == 3 and "." in p[0] and p[1].isdigit() and p[2].isdigit())
         return time.monotonic(), {(n, int(pid)): (int(r[1]), int(r[2])) for r in rows for n, _, pid in (r[0].rpartition("."),) if pid.isdigit()}
 
-    rt, (t0, nt0) = await anyio.gather(_resolve_route(ns.interface), snap_nettop())
-    match rt:
-        case _Failure():
-            return rt
-    gw, iface = _str(rt[0], "gateway"), rt[2]
-    c0, ping_t = psutil.net_io_counters(pernic=True).get(iface), tuple(dict.fromkeys((*(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None), *ns.targets)))
+    match await anyio.gather(_resolve_route(ns.interface), snap_nettop()):
+        case _Failure() as fault, _:
+            return fault
+        case rt, (t0, nt0):
+            gw, iface = _str(rt[0], "gateway"), rt[2]
+    c0, ping_t = psutil.net_io_counters(pernic=True).get(iface), (*(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None), *ns.targets)
     t_a = (_collect_stack(rt), _collect_wifi(mode="cached", include_scan_lists=False), _collect_tailscale(include_dns=False))
-    stack_raw, (wifi_d, wf, (hw_if, hw_mac)), (ts_d, _, _), lat_d = await anyio.gather(*t_a, _run_fping(ping_t, count=ns.count, interval_ms=ns.interval_ms))
-    stack_d, (t1, nt1), c1 = _fill_mac(stack_raw, hw_if, hw_mac, iface), await snap_nettop(), psutil.net_io_counters(pernic=True).get(iface)
+    stack_d, (wifi_d, wf), (ts_d, _, _), lat_d = await anyio.gather(*t_a, _run_fping(ping_t, count=ns.count, interval_ms=ns.interval_ms))
+    (t1, nt1), c1 = await snap_nettop(), psutil.net_io_counters(pernic=True).get(iface)
     dt = max(t1 - t0, 0.05)
     raw_p = ((n, pid, max(0, rx2 - rx1) / dt, max(0, tx2 - tx1) / dt) for (n, pid), (rx2, tx2) in nt1.items() for rx1, tx1 in (nt0.get((n, pid), (rx2, tx2)),))
     p_rows = (frozendict(process=n, pid=pid, rx_bytes_per_s=round(rx, 1), tx_bytes_per_s=round(tx, 1), total_bytes_per_s=round(rx + tx, 1)) for n, pid, rx, tx in raw_p if rx + tx > 0.0)
@@ -721,16 +697,12 @@ async def _cmd_diagnose(ns: argparse.Namespace, /) -> _Out[object]:
             m_wf = ((m, _flt(baseline.wifi, "wdutil", k), _flt(wifi_d, "wdutil", k), u) for m, k, u in (("wifi_cca", "cca_pct", "%"), ("wifi_tx_rate", "tx_rate_mbps", "Mbps")))
             m_nq = ((m, _flt(bn, k), _flt(an, k), u) for m, k, u in (("download", "dl_mbps", "Mbps"), ("upload", "ul_mbps", "Mbps"), ("dl_rpm", "dl_rpm", "RPM"), ("ul_rpm", "ul_rpm", "RPM")))
             oc, nc = {f.code for f in baseline.findings}, {f.code for f in findings}
-            deltas = tuple(
-                frozendict(metric=n, before=b, after=a, delta=round(a - b, 2) if b is not None and a is not None else None, unit=u)
-                for n, b, a, u in (*m_gw, *m_wn, *m_wf, *m_nq)
-                if b is not None or a is not None
-            )
+            metrics = ((n, b, a, u) for n, b, a, u in (*m_gw, *m_wn, *m_wf, *m_nq) if b is not None or a is not None)
+            deltas = tuple(frozendict(metric=n, before=b, after=a, delta=round(a - b, 2) if b is not None and a is not None else None, unit=u) for n, b, a, u in metrics)
             comparison = frozendict(baseline_path=path, baseline_timestamp=baseline.timestamp, deltas=deltas, resolved_findings=tuple(sorted(oc - nc)), new_findings=tuple(sorted(nc - oc)))
         case _:
             comparison = None
-    report = frozendict(timestamp=_now_iso(), stack=stack_d, wifi=wifi_d, tailscale=ts_d, latency=lat_d, top_processes=proc_d, speed=speed_blk, findings=findings, comparison=comparison)
-    return await _save_snapshot(ns.save, report)
+    return frozendict(timestamp=_now_iso(), stack=stack_d, wifi=wifi_d, tailscale=ts_d, latency=lat_d, top_processes=proc_d, speed=speed_blk, findings=findings, comparison=comparison)
 
 
 async def _cmd_wifi(ns: argparse.Namespace, /) -> _Out[object]:
@@ -738,25 +710,29 @@ async def _cmd_wifi(ns: argparse.Namespace, /) -> _Out[object]:
 
 
 async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
-    async def probe_peer(peer: str, target: str, /) -> _Obj:
+    async def probe_peer(spec: tuple[str, str], /) -> _Obj:
+        peer, target = spec
         res = await _run_cmd(("tailscale", "ping", "--c", "5", target))
         scales, rx = {"ns": 1e-6, "\u00b5s": 1e-3, "\u03bcs": 1e-3, "us": 1e-3, "ms": 1.0, "s": 1000.0}, r"^pong from \S+ \([^)]+\) via (\S+) in (\d+(?:\.\d+)?)(ns|\u00b5s|\u03bcs|us|ms|s)$"
-        if not (pongs := tuple((m.group(1), round(float(m.group(2)) * scales[m.group(3)], 2)) for ln in _ok(res).splitlines() if (m := re.match(rx, ln.strip())) is not None)):
-            err = res.message if isinstance(res, _Failure) else (res.strip() or "no pong received")
-            return frozendict(peer=peer, target=target, ok=False, path="unreachable", endpoint=None, rtt_ms=None, attempts=0, upgraded_from_derp=False, error=err)
+        pongs = tuple((m.group(1), round(float(m.group(2)) * scales[m.group(3)], 2)) for ln in _ok(res).splitlines() if (m := re.match(rx, ln.strip())) is not None)
+        match pongs:
+            case ():
+                err = res.error if isinstance(res, _Failure) else (res.strip() or "no pong received")
+                return frozendict(peer=peer, target=target, ok=False, path="unreachable", endpoint=None, rtt_ms=None, attempts=0, upgraded_from_derp=False, error=err)
         route, rtt = pongs[-1]
         path = "derp" if route.startswith("DERP(") else "peer_relay" if route.startswith("peer-relay") else ("direct_ipv6" if route.startswith("[") else "direct_ipv4")
         upg = any(r.startswith("DERP(") for r, _ in pongs[:-1]) and path != "derp"
         return frozendict(peer=peer, target=target, ok=True, path=path, endpoint=route, rtt_ms=rtt, attempts=len(pongs), upgraded_from_derp=upg, error=None)
 
     async def ts_api() -> _Obj:
-        if shutil.which("tscli") is None:
-            return frozendict(error="tscli not installed")
+        match shutil.which("tscli"):
+            case None:
+                return frozendict(error="tscli not installed")
         dev_r, dns_r, pol_r = await anyio.amap(_run_cmd, [("tscli", *s.split()) for s in ("list devices --all -o json", "get dns configuration -o json", "get policy --json")])
-        if isinstance(dev_r, _Failure) and isinstance(dns_r, _Failure) and isinstance(pol_r, _Failure):
-            return frozendict(error=dev_r.message or dns_r.message or pol_r.message or "tscli failed")
-        d_raw, p_raw = _decode(dev_r, list[object]), _decode(pol_r, dict[str, object])
-        devs, pol = [_map(x) for x in ([] if isinstance(d_raw, _Failure) else d_raw)], {} if isinstance(p_raw, _Failure) else p_raw
+        match dev_r, dns_r, pol_r:
+            case _Failure(dev), _Failure(dns), _Failure(pol):
+                return frozendict(error=dev or dns or pol or "tscli failed")
+        devs, pol = tuple(map(_map, _seq(_decode(dev_r, list[object])))), _map(_decode(pol_r, dict[str, object]))
         grants, named, now = [_map(g) for g in _seq(pol, "grants")], [((_str(d, "name") or "").partition(".")[0] or (_str(d, "hostname") or "unknown"), d) for d in devs], datetime.now(UTC)
         unauth, outd = tuple(n for n, d in named if d.get("authorized") is False), tuple(n for n, d in named if d.get("updateAvailable") is True)
         exp = tuple(n for n, d in named if _is_key_expiring(d.get("expires"), now=now, disabled=bool(d.get("keyExpiryDisabled"))))
@@ -771,7 +747,7 @@ async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
     by_name = {str(p["name"]).lower(): p for p in peer_infos}
     sel = [p for p in peer_infos if p.get("online") is True] if not ns.peers else [by_name.get(req.lower()) or frozendict(name=req, ips=(req,)) for req in ns.peers]
     targets = tuple((str(p["name"]), str(ips[0]) if (ips := _seq(p, "ips")) else str(p["name"])) for p in sel) if (ns.probe or ns.peers) and summary.get("state") == "Running" else ()
-    prober = anyio.amap(lambda t: probe_peer(t[0], t[1]), targets)
+    prober = anyio.amap(probe_peer, targets)
     raw_p, api_audit = await anyio.gather(prober, ts_api()) if ns.api else (await prober, None)
     probes, met, derp = tuple(raw_p), summary.get("metrics"), summary.get("derp_regions_ms")
     findings = _dedupe(_classify_tailscale(summary, probes=probes, api=api_audit))
@@ -779,67 +755,64 @@ async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
 
 
 async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
-    handle = await to_thread.run_sync(catch(Path(ns.out).open, exception=OSError), "ab") if ns.out is not None else None
-    match handle:
-        case Error(exc):
-            return _Failure(f"cannot open monitor NDJSON {ns.out}: {exc}")
-    async with anyio.AsyncFile(handle.ok) if isinstance(handle, Ok) else nullcontext() as sink:
+    async with await anyio.open_file(ns.out, "ab") if ns.out is not None else nullcontext() as sink:
         gw = _rx(r"(?m)^\s*gateway:\s*(\S+)", _ok(await _run_cmd(("route", "-n", "get", "default"))))
         chosen = tuple(ns.targets) or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
         count, started_iso, started_mono = None if ns.duration == 0 else max(1, (ns.duration * 1000 + ns.interval_ms - 1) // ns.interval_ms), _now_iso(), time.monotonic()
-        lock = anyio.Lock()
+        lock, encoder = anyio.Lock(), msgspec.json.Encoder()
 
         async def emit_ndjson(obj: object, /) -> None:
             match sink:
                 case anyio.AsyncFile():
                     async with lock:
-                        await sink.write(msgspec.json.encode(obj) + b"\n")
+                        await sink.write(encoder.encode_lines((obj,)))
                         await sink.flush()
 
         async def sample(raw: bytes, /) -> _Obj:
-            dec = _decode(raw, dict[str, object])
-            wd = _parse_wdutil(await _run_cmd(("sudo", "-n", "wdutil", "info")))
             ts, elapsed = _now_iso(), round(time.monotonic() - started_mono, 3)
-            item = frozendict(_wifi_metrics(None if isinstance(dec, _Failure) else dec, wd), timestamp=ts, elapsed_s=elapsed)
+            view = _decoder(dict[str, object])(raw).default_value(None)
+            wd = _parse_wdutil(await _run_cmd(("sudo", "-n", "wdutil", "info")))
+            item = frozendict(_wifi_metrics(view, wd), timestamp=ts, elapsed_s=elapsed)
             await emit_ndjson(frozendict(kind="wifi", timestamp=ts, elapsed_s=elapsed, wifi=item))
             return item
 
-        async def watch_wifi(stream: ByteReceiveStream | None, /) -> list[_Obj]:
-            return [await sample(raw) async for raw in _Lines(stream)]
+        async def watch_wifi(stream: ByteReceiveStream | None, /) -> tuple[_Obj, ...]:
+            return tuple([await sample(raw) async for raw in _lines(stream)])
 
-        try:
-            radio = await anyio.open_process((*_WIFI_CMD, "--watch", "2000"), stderr=subprocess.DEVNULL) if ns.wifi else None
-        except OSError:
-            radio = None
-        samples, lat_rows = None, tuple[_Obj, ...]()
-        async with radio or nullcontext(), anyio.create_task_group() as tasks, AsyncExitStack() as stop:
-            match radio:
-                case anyio.abc.Process():
-                    stop.callback(catch(radio.terminate, exception=ProcessLookupError))
-                    samples = tasks.start_soon(watch_wifi, radio.stdout)
-            lat_rows = await _run_fping(chosen, count=count, interval_ms=ns.interval_ms, emit=emit_ndjson if sink is not None else None, catch_signals=True)
+        opened = await _attempt(anyio.open_process((*_WIFI_CMD, "--watch", "2000"), stderr=subprocess.DEVNULL)) if ns.wifi else None
+        async with AsyncExitStack() as cleanup:
+            match opened:
+                case Ok(proc):
+                    radio = await cleanup.enter_async_context(proc)
+                    tasks = await cleanup.enter_async_context(anyio.create_task_group())
+                    cleanup.callback(catch(radio.terminate, exception=ProcessLookupError))
+                    readings = tasks.start_soon(watch_wifi, radio.stdout)
+                case _:
+                    readings = None
+            lat_rows = await _run_fping(chosen, count=count, interval_ms=ns.interval_ms, started=started_mono, emit=emit_ndjson if sink is not None else None)
         dur_s, findings = round(time.monotonic() - started_mono, 2), _dedupe(_classify_latency(lat_rows, gw))
-        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=ns.interval_ms, targets=lat_rows, wifi_samples=tuple(await samples) if samples is not None else (), findings=findings)
+        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=ns.interval_ms, targets=lat_rows, wifi_samples=await readings if readings is not None else (), findings=findings)
         await emit_ndjson(report)
         return report
 
 
 async def _cmd_audit(ns: argparse.Namespace, /) -> _Out[object]:
-    if isinstance(rt := await _resolve_route(ns.interface), _Failure):
-        return rt
-    gw, iface, tag, dom = _str(rt[0], "gateway"), rt[2], f"{time.monotonic_ns() & 0xFFFFFFFF:x}", ns.dns_domain
+    rt = await _resolve_route(ns.interface)
+    match rt:
+        case _Failure():
+            return rt
+    gw, tag, dom = _str(rt[0], "gateway"), f"{time.monotonic_ns() & 0xFFFFFFFF:x}", ns.dns_domain
     srv, ping_t = gw or "system", tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
 
     async def probe_dns(spec: tuple[str, str, str, str], /) -> _Obj:
         lbl, s, q, exp = spec
         rows = _decode(await _run_cmd(("q", "--format=json", "--timeout=2s", "A", q, *((f"@{s}",) if s != "system" else ()))), list[object])
-        if isinstance(rows, _Failure) or not rows:
-            err = rows.message if isinstance(rows, _Failure) else "empty q response"
-            return frozendict(label=lbl, server=s, query=q, cached_expectation=exp, time_ms=None, rcode=None, answers=(), error=err)
-        row, reply = _map(rows[0]), _map(replies[0]) if (replies := _seq(rows[0], "replies")) else frozendict()
+        row = _map(rows[0]) if isinstance(rows, list) and rows else frozendict()
+        reply = _map(replies[0]) if (replies := _seq(row, "replies")) else frozendict()
+        error = rows.error if isinstance(rows, _Failure) else None if rows else "empty q response"
         ans = tuple(val for a in _seq(reply, "answer") for k in ("a", "aaaa", "ptr", "cname") if (val := _str(a, k)) is not None)
         t_ms = round(t / 1e6, 2) if (t := _flt(row, "time")) is not None else None
-        return frozendict(label=lbl, server=_str(row, "server") or s, query=q, cached_expectation=exp, time_ms=t_ms, rcode=_int(reply, "rcode"), answers=ans, error=None)
+        return frozendict(label=lbl, server=_str(row, "server") or s, query=q, cached_expectation=exp, time_ms=t_ms, rcode=_int(reply, "rcode"), answers=ans, error=error)
 
     async def dns_posture() -> tuple[_Obj, ...]:
         w1 = (("warmup", srv, dom, "warmup"), ("local_uncached", srv, f"probe-l-{tag}.{dom}", "uncached"), ("direct_cf_udp", _WAN_V4, dom, "direct"))
@@ -852,26 +825,28 @@ async def _cmd_audit(ns: argparse.Namespace, /) -> _Out[object]:
         tcp_c, udp_c = ("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcunPT"), ("lsof", "-nP", "-iUDP", "-F", "pcunPT")
         fw_c = ("/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate", "--getstealthmode", "--getblockall", "--getallowsigned")
         fw_r, pf_r, tcp, udp = await anyio.amap(_run_cmd, (fw_c, ("sudo", "-n", "pfctl", "-s", "info"), ("sudo", "-n", *tcp_c), ("sudo", "-n", *udp_c)))
-        if not (priv := not isinstance(tcp, _Failure) and not isinstance(udp, _Failure)):
-            tcp, udp = await anyio.amap(_run_cmd, (tcp_c, udp_c))
-        fw_ok, t, pt = not isinstance(fw_r, _Failure), _ok(fw_r).lower(), _ok(pf_r).lower()
-        fp1 = (("app_firewall_enabled", ("state = 1", "state = 2", "firewall is enabled")), ("stealth_mode", ("stealth mode is on", "stealth mode enabled")))
-        fp2 = (("block_all", ("block all state set to enabled", "block all incoming connections")), ("allow_signed_builtin", ("built-in signed software enabled",)))
-        fw_f = {k: any(p in t for p in pats) if fw_ok else None for k, pats in (*fp1, *fp2, ("allow_signed_downloaded", ("downloaded signed software enabled",)))}
-        fw = frozendict(fw_f, pf_enabled=("status: enabled" in pt) if not isinstance(pf_r, _Failure) else None, error=fw_r.message if isinstance(fw_r, _Failure) else None)
+        priv = isinstance(tcp, str) and isinstance(udp, str)
+        tcp, udp = (tcp, udp) if priv else await anyio.amap(_run_cmd, (tcp_c, udp_c))
+        text = _ok(fw_r).lower()
+        fields = {"app_firewall_enabled": r"(?:state = |firewall is )([012]|enabled|disabled)", "stealth_mode": r"stealth mode (?:is )?(on|off|enabled|disabled)"}
+        block = _rx(r"block all state set to (enabled|disabled)", text)
+        signed = {f"allow_signed_{key}": rf"{name} signed software (enabled|disabled|on|off)" for key, name in (("builtin", "built-in"), ("downloaded", "downloaded"))}
+        states = {key: value in {"1", "2", "enabled", "on"} if (value := _rx(pattern, text)) is not None else None for key, pattern in (fields | signed).items()}
+        pf = _rx(r"status: (enabled|disabled)", _ok(pf_r).lower())
+        blocked = block == "enabled" if block is not None else True if "block all incoming connections" in text else None
+        fw = frozendict(states, block_all=blocked, pf_enabled=pf == "enabled" if pf is not None else None, error=fw_r.error if isinstance(fw_r, _Failure) else None)
         blks = ((p, lns[0], lns) for p, r in (("tcp", tcp), ("udp", udp)) for blk in f"\n{_ok(r)}".split("\np")[1:] if (lns := blk.splitlines()))
         meta = ((p, int(p0) if p0.isdigit() else 0, next((s[1:] for s in lns if s.startswith("c")), ""), next((s[1:] for s in lns if s.startswith("u")), ""), lns) for p, p0, lns in blks)
         ends = ((p, c, i, u, h, pr) for p, i, c, u, lns in meta for s in lns if s.startswith("n") and "->" not in s and s != "n*:*" and ":" in s for h, _, pr in (s[1:].rpartition(":"),))
-        s_rows = (
+        s_rows = {
             frozendict(protocol=p, process=c, pid=i, user=u, address=h, port=int(r) if r.isdigit() else None, scope="loopback" if h in _LOOPBACK else "lan_or_wildcard") for p, c, i, u, h, r in ends
-        )
-        socks = tuple(sorted(set(s_rows), key=lambda r: (str(r["scope"]), str(r["protocol"]), _int(r, "port") or 0, str(r["process"]))))
+        }
+        socks = tuple(sorted(s_rows, key=lambda r: (str(r["scope"]), str(r["protocol"]), _int(r, "port") or 0, str(r["process"]))))
         exp, lo = tuple(s for s in socks if s["scope"] == "lan_or_wildcard"), tuple(s for s in socks if s["scope"] == "loopback")
         return fw, frozendict(privileged=priv, loopback_count=len(lo), lan_or_wildcard_count=len(exp), lan_or_wildcard=exp, loopback=lo)
 
     t_a = (_collect_stack(rt), _collect_wifi(mode="cached", include_scan_lists=False), _run_fping(ping_t, count=10, interval_ms=50))
-    stack_raw, (wifi_d, wf, (hw_if, hw_mac)), lat_d, dns_d, (ts_d, _, _), (fw_d, ls_d) = await anyio.gather(*t_a, dns_posture(), _collect_tailscale(include_dns=False), host_posture())
-    stack_d = _fill_mac(stack_raw, hw_if, hw_mac, iface)
+    stack_d, (wifi_d, wf), lat_d, dns_d, (ts_d, _, _), (fw_d, ls_d) = await anyio.gather(*t_a, dns_posture(), _collect_tailscale(include_dns=False), host_posture())
     lt, dt, exp_n = _flt(dns_d[0], "time_ms"), _flt(dns_d[3], "time_ms"), _int(ls_d, "lan_or_wildcard_count") or 0
     sample = ", ".join(f"{_at(s, 'process')}:{_at(s, 'protocol')}/{_at(s, 'port')}" for s in _seq(ls_d, "lan_or_wildcard")[:8])
     base_f = (*wf, *_classify_latency(lat_d, gw), *_classify_tailscale(ts_d), *_classify_stack(stack_d, ()))
@@ -884,76 +859,64 @@ async def _cmd_audit(ns: argparse.Namespace, /) -> _Out[object]:
     return frozendict(timestamp=_now_iso(), stack=stack_d, wifi=wifi_d, latency_parity=lat_d, dns_probes=dns_d, tailscale=ts_d, firewall=fw_d, listeners=ls_d, findings=findings)
 
 
-async def _cmd_lan(ns: argparse.Namespace, /) -> _Out[object]:
-    if isinstance(loaded := await _load_baseline(ns.baseline, _LanBaseline), _Failure):
-        return loaded
-    if isinstance(rt := await _resolve_route(ns.interface), _Failure):
-        return rt
+async def _cmd_lan(ns: argparse.Namespace, loaded: _LanBaseline | None, /) -> _Out[object]:
+    match await _resolve_route(ns.interface):
+        case _Failure() as fault:
+            return fault
+        case rt:
+            gw, iface, iface_ip, ipv4_net = _str(rt[0], "gateway"), rt[2], rt[3], rt[4]
 
     async def bonjour(iface_ip: str | None, /) -> tuple[tuple[str, ...], frozendict[str, tuple[str, ...]], frozendict[str, str]]:
-        found, hsvcs, hmods = set[tuple[str, str]](), dict[str, set[str]](), dict[str, str]()
+        found = set[tuple[str, str]]()
 
-        def on_svc(zeroconf: object, service_type: str, name: str, state_change: ServiceStateChange) -> None:
-            if zeroconf and state_change is not ServiceStateChange.Removed:
-                found.add((service_type, name))
+        def on_svc(service_type: str, name: str, state_change: ServiceStateChange, **_context: object) -> None:
+            match state_change:
+                case ServiceStateChange.Added | ServiceStateChange.Updated:
+                    found.add((service_type, name))
 
         async with AsyncZeroconf(interfaces=[iface_ip]) if iface_ip is not None else AsyncZeroconf() as azc:
             await azc.zeroconf.async_wait_for_start()
             svc_q = ["_services._dns-sd._udp.local.", *(f"{s}.local." for s in sorted(_BONJOUR_INSPECT))]
-            browser = AsyncServiceBrowser(azc.zeroconf, svc_q, handlers=[on_svc])
-            await anyio.sleep(0.4)
-            await browser.async_cancel()
-            svc_types = {n.removesuffix(".local.") for s, n in found if s == "_services._dns-sd._udp.local."}
-            infos = await anyio.amap(lambda p: azc.async_get_service_info(p[0], p[1], timeout=250), ordered := sorted(p for p in found if p[0] != "_services._dns-sd._udp.local."))
-        for stype, info in ((s, i) for (s, _), i in zip(ordered, infos, strict=True) if i is not None):
-            svc_types.add(svc := stype.removesuffix(".local."))
+            async with AsyncServiceBrowser(azc.zeroconf, svc_q, handlers=[on_svc]):
+                await anyio.sleep(0.4)
+            advertised = {n.removesuffix(".local.") for s, n in found if s == svc_q[0]}
+            ordered = sorted(p for p in found if p[0] != svc_q[0])
+            infos = await anyio.amap(lambda p: azc.async_get_service_info(p[0], p[1], timeout=250), ordered)
+
+        def service(svc: str, info: ServiceInfo, /) -> tuple[str, tuple[str, ...], str | None]:
             srv = (info.server.rstrip(".").lower(),) if info.server is not None and info.server else ()
             keys = (*(ip for ip in info.parsed_addresses() if ip not in _LOOPBACK and not ip.lower().startswith("fe80:")), *srv)
-            props = {k.decode("utf-8", "replace"): v.decode("utf-8", "replace") for k, v in info.properties.items() if v is not None}
+            props = info.decoded_properties
             parts, md = tuple(dict.fromkeys(p for k in ("manufacturer", "integrator", "model") if (p := props.get(k)) is not None and p)), props.get("md")
             model = " ".join(parts) if parts else (props.get("am") or (md if md is not None and md and (svc == "_googlecast._tcp" or not all(c in "0123456789," for c in md)) else props.get("fn")))
-            for key in keys:
-                hsvcs.setdefault(key, set()).add(svc)
-                if model is not None and model:
-                    hmods.setdefault(key, model)
-        return tuple(sorted(svc_types)), frozendict({k: tuple(sorted(v)) for k, v in hsvcs.items()}), frozendict(hmods)
+            return svc, keys, model
+
+        services = tuple(service(s.removesuffix(".local."), info) for (s, _), info in zip(ordered, infos, strict=True) if info is not None)
+        rows = tuple((key, svc, model) for svc, keys, model in services for key in keys)
+        by_host = frozendict(map_reduce(rows, lambda r: r[0], lambda r: r[1], lambda services: tuple(sorted(set(services)))))
+        models = frozendict((key, model) for key, _, model in reversed(rows) if model is not None and model)
+        return tuple(sorted(advertised.union(svc for svc, _, _ in services))), by_host, models
 
     def parse_nmap(raw: bytes, /) -> dict[str, tuple[str | None, str | None, str | None, float | None]]:
-        hosts, cur = dict[str, tuple[str | None, str | None, str | None, float | None]](), dict[str, str | None]()
+        parsed = catch(etree.fromstring, exception=etree.XMLSyntaxError)(raw)
+        up = (node for node in parsed.ok.iterfind("host") if (status := node.find("status")) is None or status.get("state") == "up") if isinstance(parsed, Ok) else ()
+        addresses = ((node, {a.get("addrtype"): a.attrib for a in node.iterfind("address")}) for node in up)
+        rows = ((ip, a.get("mac", {}), node) for node, a in addresses if (ip := a.get("ipv4", {}).get("addr")) is not None and ip)
+        return {
+            ip: (
+                _norm_mac(mac.get("addr")),
+                mac.get("vendor") or None,
+                next((name for n in node.iterfind(".//hostname") if (name := n.get("name")) is not None and name), None),
+                round(ms / 1000, 2) if ms is not None else None,
+            )
+            for ip, mac, node in rows
+            for ms in (next((_pint(t.get("srtt")) for t in reversed(node.findall("times"))), None),)
+        }
 
-        def start(name: str, a: dict[str, str]) -> None:
-            if name == "host":
-                cur["up"] = "1"
-            elif cur and name == "status":
-                cur["up"] = "1" if a.get("state") == "up" else ""
-            elif cur and name == "address" and (at := a.get("addrtype")) in {"ipv4", "mac"}:
-                cur.update({"ip": a.get("addr") or None} if at == "ipv4" else {"mac": _norm_mac(a.get("addr")), "vendor": a.get("vendor") or None})
-            elif cur and name == "hostname" and cur.get("host") is None:
-                cur["host"] = a.get("name") or None
-            elif cur and name == "times":
-                cur["srtt"] = a.get("srtt")
-
-        def end(name: str) -> None:
-            if name == "host":
-                if cur.get("up") == "1" and (ip := cur.get("ip")) is not None:
-                    hosts[ip] = (cur.get("mac"), cur.get("vendor"), cur.get("host"), round(srtt / 1000.0, 2) if (srtt := _pint(cur.get("srtt"))) is not None else None)
-                cur.clear()
-
-        parser = xml.parsers.expat.ParserCreate()
-        parser.StartElementHandler, parser.EndElementHandler = start, end
-        try:
-            parser.ParseFile(io.BytesIO(raw))
-        except xml.parsers.expat.ExpatError:
-            return {}
-        return hosts
-
-    gw, iface, iface_ip, ipv4_net = _str(rt[0], "gateway"), rt[2], rt[3], rt[4]
     safe_cidr = str(ipv4_net) if ipv4_net is not None and ipv4_net.is_private and ipv4_net.prefixlen >= 22 else None
     base_lan = (("sudo", "-n", "arp", "-an"), ("sudo", "-n", "ndp", "-an"), ("tshark", "--log-level", "warning", "-G", "manuf"))
     cmds = (*base_lan, ("sudo", "-n", "nmap", "-sn", "-PR", "-oX", "-", safe_cidr)) if ns.active and safe_cidr is not None else base_lan
-    stack_raw, cmds_out, (b_svcs, b_host_svcs, b_host_mods) = await anyio.gather(_collect_stack(rt), anyio.amap(_run_cmd, cmds), bonjour(iface_ip))
-    cw_m = _decode(await _run_cmd((*_WIFI_CMD, "--no-scan", "--interface", iface)), dict[str, object]) if _str(stack_raw, "interface", "mac") is None else None
-    stack_d = _fill_mac(stack_raw, iface, _norm_mac(_str(cw_m, "current", "hardwareAddress")), iface)
+    stack_d, cmds_out, (b_svcs, b_host_svcs, b_host_mods) = await anyio.gather(_collect_stack(rt), anyio.amap(_run_cmd, cmds), bonjour(iface_ip))
     ifc, dhcp, (arp_r, ndp_r, manuf_r, *nmap_rest) = _map(stack_d, "interface"), _map(stack_d, "dhcp"), cmds_out
     self_ip, self_mac, bcast = _str(ifc, "ipv4"), _str(ifc, "mac"), ipv4_net.broadcast_address if ipv4_net is not None else None
     arp_hits = [(m.group(1), m.group(2)) for ln in _ok(arp_r).splitlines() if (m := re.match(r"^\?\s+\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+(\S+)\s+on\s+(\S+)", ln)) and m.group(3) == iface]
@@ -961,8 +924,10 @@ async def _cmd_lan(ns: argparse.Namespace, /) -> _Out[object]:
     ndp_raw = ((m.group(1), _norm_mac(m.group(2))) for ln in _ok(ndp_r).splitlines()[1:] if (m := re.match(r"^([0-9a-fA-F:]+)(?:%\S+)?\s+(\S+)\s+(\S+)\s+", ln)) and m.group(3) == iface)
     ndp_hits = [(mac, addr) for addr, mac in ndp_raw if mac is not None and not int(mac[:2], 16) & 1 and not addr.lower().startswith("fe80:")]
     ndp_mac = {mac: tuple(dict.fromkeys(sorted(a for _, a in grp))) for mac, grp in groupby(sorted(ndp_hits), key=lambda p: p[0])}
-    nmap_map = parse_nmap(xml_t.encode("utf-8")) if nmap_rest and (xml_t := _ok(nmap_rest[0]).strip()) else {}
-    all_ips = tuple(sorted({*arp_map, *nmap_map, *(ip for ip in (self_ip, gw) if ip is not None)}, key=lambda ip: (int(ipaddress.IPv4Address(ip)), ip)))
+    nmap_map = parse_nmap(xml_t.encode()) if nmap_rest and (xml_t := _ok(nmap_rest[0]).strip()) else {}
+    addresses = {*arp_map, *nmap_map, *(ip for ip in (self_ip, gw) if ip is not None)}
+    parse_ip = catch(ipaddress.IPv4Address, exception=ipaddress.AddressValueError)
+    all_ips = tuple(map(str, sorted(parsed.ok for ip in addresses if isinstance(parsed := parse_ip(ip), Ok))))
     needed_oui = frozenset(m[:8].upper() for m in (*arp_map.values(), *(v[0] for v in nmap_map.values()), self_mac) if m is not None)
     o_ps = (ln.split("\t") for ln in _ok(manuf_r).splitlines() if len(ln) >= 8 and ln[0] != "#" and ln[:8] in needed_oui)
     o_raw = ((ps, int(b) if b.isdigit() else 24, a.replace(":", "").ljust(12, "0")) for ps in o_ps if len(ps) >= 2 for a, _, b in (ps[0].strip().partition("/"),))
@@ -971,8 +936,8 @@ async def _cmd_lan(ns: argparse.Namespace, /) -> _Out[object]:
     first_ns = next((str(x) for r in _seq(stack_d, "dns_resolvers") for x in _seq(r, "nameservers")[:1]), None)
     mdns_t = _udp_ptr_batch(all_ips, "224.0.0.251", 5353, 0.35, multicast=True) if ns.dns and all_ips else None
     ptr_map, mdns_map = ({}, {}) if mdns_t is None else (await anyio.gather(_udp_ptr_batch(all_ips, u, 53, 0.5), mdns_t) if (u := gw or first_ns) is not None else ({}, await mdns_t))
-    hosts: list[_Obj] = []
-    for ip in all_ips:
+
+    def host(ip: str, /) -> _Obj:
         nm_mac, nm_ven, nm_ptr, rtt = nmap_map.get(ip, (None, None, None, None))
         mac, ptr, mdns = nm_mac or arp_map.get(ip) or (self_mac if ip == self_ip else None), ptr_map.get(ip) or nm_ptr, mdns_map.get(ip)
         oui_v, v6s = int(mac.replace(":", ""), 16) if mac is not None else 0, ndp_mac.get(mac or "", ())
@@ -983,19 +948,24 @@ async def _cmd_lan(ns: argparse.Namespace, /) -> _Out[object]:
         leaf = "named" if ptr is not None or mdns is not None else "vendor_known" if ven is not None else "randomized_unknown" if priv else "unknown"
         txt = " ".join(p.lower() for p in (*(n.partition(".")[0] for n in (ptr, mdns) if n is not None), mod, ven) if p is not None and p)
         rc = next((c for c, sv, pat in _DEVICE_RULES if (sv and set(svcs) & sv) or (pat is not None and re.search(pat, txt) is not None)), "unknown")
-        role, cls = ("gateway" if ip == gw else "self" if ip == self_ip else leaf), ("gateway" if ip == gw else "workstation" if ip == self_ip else rc)
-        hosts.append(frozendict(ip=ip, mac=mac, private_mac=priv, vendor=ven, ptr_name=ptr, mdns_name=mdns, model=mod, services=svcs, ipv6_addresses=v6s, rtt_ms=rtt, role=role, device_class=cls))
-    priv_ips, diff = tuple(str(h["ip"]) for h in hosts if h["private_mac"] is True), None
-    if loaded is not None and ns.baseline is not None:
-        oip, nip = {str(h["ip"]): h for h in loaded.hosts if "ip" in h}, {str(h["ip"]): h for h in hosts}
-        omac, nmac = {m: h for h in oip.values() if (m := _str(h, "mac")) is not None}, {m: h for h in hosts if (m := _str(h, "mac")) is not None}
-        added, removed = tuple(h for ip, h in nip.items() if ip not in oip and _str(h, "mac") not in omac), tuple(h for ip, h in oip.items() if ip not in nip and _str(h, "mac") not in nmac)
-        ip_c = tuple(frozendict(key=m, before=omac[m].get("ip"), after=h.get("ip")) for m, h in nmac.items() if m in omac and omac[m].get("ip") != h.get("ip"))
-        mac_c = tuple(frozendict(key=ip, before=oip[ip].get("mac"), after=h.get("mac")) for ip, h in nip.items() if ip in oip and oip[ip].get("mac") != h.get("mac"))
-        oname = {ip: _str(h, "ptr_name") or _str(h, "mdns_name") for ip, h in oip.items()}
-        ren = tuple(frozendict(key=ip, before=oname[ip], after=na) for ip, h in nip.items() if ns.dns and ip in oname and oname[ip] != (na := _str(h, "ptr_name") or _str(h, "mdns_name")))
-        chg = {str(h["ip"]) for h in added} | {str(c["after"]) for c in ip_c} | {str(c["key"]) for c in (*mac_c, *ren)}
-        diff = frozendict(baseline_path=ns.baseline, added=added, removed=removed, ip_changed=ip_c, mac_changed=mac_c, renamed=ren, unchanged_count=sum(ip in oip and ip not in chg for ip in nip))
+        role, cls = ("gateway", "gateway") if ip == gw else ("self", "workstation") if ip == self_ip else (leaf, rc)
+        return frozendict(ip=ip, mac=mac, private_mac=priv, vendor=ven, ptr_name=ptr, mdns_name=mdns, model=mod, services=svcs, ipv6_addresses=v6s, rtt_ms=rtt, role=role, device_class=cls)
+
+    hosts = tuple(map(host, all_ips))
+    priv_ips = tuple(str(h["ip"]) for h in hosts if h["private_mac"] is True)
+    match loaded:
+        case None:
+            diff = None
+        case _LanBaseline():
+            oip, nip = {str(h["ip"]): h for h in loaded.hosts if "ip" in h}, {str(h["ip"]): h for h in hosts}
+            omac, nmac = {m: h for h in oip.values() if (m := _str(h, "mac")) is not None}, {m: h for h in hosts if (m := _str(h, "mac")) is not None}
+            added, removed = tuple(h for ip, h in nip.items() if ip not in oip and _str(h, "mac") not in omac), tuple(h for ip, h in oip.items() if ip not in nip and _str(h, "mac") not in nmac)
+            ip_c = tuple(frozendict(key=m, before=omac[m].get("ip"), after=h.get("ip")) for m, h in nmac.items() if m in omac and omac[m].get("ip") != h.get("ip"))
+            mac_c = tuple(frozendict(key=ip, before=oip[ip].get("mac"), after=h.get("mac")) for ip, h in nip.items() if ip in oip and oip[ip].get("mac") != h.get("mac"))
+            oname = {ip: _str(h, "ptr_name") or _str(h, "mdns_name") for ip, h in oip.items()}
+            ren = tuple(frozendict(key=ip, before=oname[ip], after=na) for ip, h in nip.items() if ns.dns and ip in oname and oname[ip] != (na := _str(h, "ptr_name") or _str(h, "mdns_name")))
+            chg = {str(h["ip"]) for h in added} | {str(c["after"]) for c in ip_c} | {str(c["key"]) for c in (*mac_c, *ren)}
+            diff = frozendict(baseline_path=ns.baseline, added=added, removed=removed, ip_changed=ip_c, mac_changed=mac_c, renamed=ren, unchanged_count=sum(ip in oip and ip not in chg for ip in nip))
     is_loc = (dom := (d_raw := _str(dhcp, "domain_name") or "").strip().rstrip(".").lower()) == "local" or dom.endswith(".local")
     bad_dom = bool(dom) and dom not in {"home.arpa", "internal"} and not dom.endswith((".home.arpa", ".internal")) and (is_loc or "." not in dom)
     d_sm = "DHCP advertises `.local`, colliding with RFC 6762 mDNS" if is_loc else f"DHCP advertises unreserved `.{dom}` instead of `home.arpa` or `.internal`"
@@ -1010,16 +980,17 @@ async def _cmd_lan(ns: argparse.Namespace, /) -> _Out[object]:
     named_n, v6_n, inc = sum(bool(h["ptr_name"] or h["mdns_name"]) for h in hosts), sum(bool(h["ipv6_addresses"]) for h in hosts), sum(raw == "(incomplete)" for _, raw in arp_hits)
     cnt_d = frozendict(total=len(hosts), named=named_n, private_mac=len(priv_ips), ipv6=v6_n, unknown=sum(h["role"] in {"unknown", "randomized_unknown"} for h in hosts), incomplete_arp=inc)
     cls_c, ra = frozendict(sorted(Counter(str(h["device_class"]) for h in hosts).items())), stack_d.get("ipv6_ra")
-    rep = frozendict(timestamp=_now_iso(), network=net_d, dhcp=dhcp, ipv6_ra=ra, counts=cnt_d, bonjour_services=b_svcs, class_counts=cls_c, hosts=tuple(hosts), diff=diff, findings=fnds)
-    return await _save_snapshot(ns.save, rep)
+    return frozendict(timestamp=_now_iso(), network=net_d, dhcp=dhcp, ipv6_ra=ra, counts=cnt_d, bonjour_services=b_svcs, class_counts=cls_c, hosts=hosts, diff=diff, findings=fnds)
 
 
 async def _cmd_remote(ns: argparse.Namespace, /) -> _Out[object]:
-    if isinstance(res := await _run_cmd(("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ns.host, _LINUX_PROBE)), _Failure):
-        return _Failure(f"remote SSH probe failed for {ns.host}: {res.message}")
+    res = await _run_cmd(("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ns.host, _LINUX_PROBE))
+    match res:
+        case _Failure(message):
+            return _Failure(f"remote SSH probe failed for {ns.host}: {message}")
     secs = dict(zip((p := re.split(r"(?m)^===([A-Z0-9]+)===$\n?", res))[1::2], p[2::2], strict=True))
-    nic, q_dec = secs.get("N", "").strip() or None, _decode(secs.get("Q", ""), list[object])
-    qdiscs = [_map(x) for x in ([] if isinstance(q_dec, _Failure) else q_dec)]
+    nic = secs.get("N", "").strip() or None
+    qdiscs = map(_map, _seq(_decode(secs.get("Q", ""), list[object])))
     off_k = {"rx-udp-gro-forwarding", "rx-gro-list", "tx-udp-segmentation", "tx-generic-segmentation", "generic-receive-offload", "tcp-segmentation-offload"}
     offloads = frozendict({k.strip(): v.strip().startswith("on") for ln in secs.get("E", "").splitlines() if ":" in ln for k, _, v in (ln.partition(":"),) if k.strip() in off_k})
     sysctls = frozendict({k.strip(): int(v) if (v := raw.strip()).isdigit() else v for ln in secs.get("S", "").splitlines() if "=" in ln for k, _, raw in (ln.partition("="),)})
@@ -1036,7 +1007,7 @@ async def _cmd_remote(ns: argparse.Namespace, /) -> _Out[object]:
     exp_s = tuple(frozendict(protocol=pr, address=h, port=int(pt) if pt.isdigit() else None, process=_rx(r'"([^"]+)"', r) or "") for pr, h, pt, r in exp_l)
     fw_nft, _, fw_ufw = secs.get("F", "").partition("---U---")
     fw = frozendict(nft_tables=tuple(ln.strip() for ln in fw_nft.splitlines() if ln.strip()), ufw_status=next((ln.strip() for ln in fw_ufw.splitlines() if ln.strip()), None))
-    ts_d = None if isinstance(td := _decode(secs.get("T", ""), dict[str, object]), _Failure) else td
+    ts_d = _decoder(dict[str, object])(secs.get("T", "")).default_value(None)
     ts_sum = frozendict(state=_str(ts_d, "BackendState"), health_warnings=tuple(str(x) for x in _seq(ts_d, "Health"))) if ts_d is not None else None
     cc, dq, rm, wm = _str(sysctls, "net.ipv4.tcp_congestion_control"), _str(sysctls, "net.core.default_qdisc"), _int(sysctls, "net.core.rmem_max"), _int(sysctls, "net.core.wmem_max")
     nic_q, ct_hi, ct_med = tuple(_str(q, "kind") for q in qdiscs if nic is not None and q.get("dev") == nic), ct_pct is not None and ct_pct >= 80.0, ct_ratio is not None and ct_ratio > 8.0
@@ -1060,64 +1031,70 @@ async def _cmd_remote(ns: argparse.Namespace, /) -> _Out[object]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="network", description=__doc__)
-    subs, bopt = parser.add_subparsers(dest="command", required=True), argparse.BooleanOptionalAction
+    parser.set_defaults(save=None)
+    subs = parser.add_subparsers(required=True)
 
-    def pos(lo: int, /) -> Callable[[str], int]:
-        def check(raw: str, /) -> int:
-            if (val := int(raw)) < lo:
-                raise argparse.ArgumentTypeError(f"expected >= {lo}")
-            return val
+    def minimum(lo: int, raw: str, /) -> int:
+        match catch(int, exception=ValueError)(raw):
+            case Ok(value) if value >= lo:
+                return value
+            case _:
+                raise argparse.ArgumentTypeError(f"expected an integer >= {lo}, got {raw!r}")
 
-        return check
-
-    def cmd(
-        name: str,
-        desc: str,
-        run: Callable[[argparse.Namespace], Awaitable[_Out[object]]],
-        /,
-        *,
-        iface: bool = False,
-        snap: bool = False,
-        bools: Sequence[tuple[str, bool, str]] = (),
-        ints: Sequence[tuple[str, int, Callable[[str], int], str]] = (),
-        ext: tuple[str, str] | None = None,
-    ) -> argparse.ArgumentParser:
-        sub = subs.add_parser(name, help=desc)
+    def command(name: str, desc: str, run: Callable[[argparse.Namespace], Awaitable[_Out[object]]], /, *parents: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        sub = subs.add_parser(name, help=desc, parents=parents)
         sub.set_defaults(run=run)
-        for fl, hp in ((("--interface", "Network interface override."),) if iface else ()) + ((("--save", "Save JSON snapshot."), ("--baseline", "Compare JSON baseline.")) if snap else ()):
-            sub.add_argument(fl, default=None, help=hp)
-        for fl, df, hp in bools:
-            sub.add_argument(fl, action=bopt, default=df, help=hp)
-        for fl, df, tp, hp in ints:
-            sub.add_argument(fl, type=tp, default=df, help=hp)
-        if ext is not None:
-            sub.add_argument(ext[0], nargs="+", action="extend", default=[], help=ext[1])
         return sub
 
-    p1, p0 = pos(1), pos(0)
-    d_ints = (("--count", 10, p1, "ICMP probes."), ("--interval-ms", 50, p1, "Ping interval ms."), ("--speed-seconds", 15, p1, "Max speed duration s."))
-    d_bools = (("--speed", False, "Run networkQuality test."), ("--family-split", False, "Run IPv4 vs IPv6 cfspeedtest."))
-    cmd("diagnose", "Parallel read-only layer triage with optional speed tests.", _cmd_diagnose, iface=True, snap=True, bools=d_bools, ints=d_ints, ext=("--targets", "Extra ping targets."))
-    cmd("wifi", "Merge CoreWLAN radio/overlap scan with wdutil.", _cmd_wifi, iface=True).add_argument("--scan", choices=("active", "cached", "none"), default="active", help="Scan mode.")
-    m_ints = (("--duration", 15, p0, "Seconds (0 until SIGINT/SIGTERM)."), ("--interval-ms", 100, p1, "Ping interval ms."))
-    m_sub = cmd("monitor", "Stream latency monitor and optional Wi-Fi telemetry.", _cmd_monitor, bools=(("--wifi", False, "Stream Wi-Fi."),), ints=m_ints, ext=("--targets", "Ping targets."))
-    m_sub.add_argument("--out", default=None, help="Append NDJSON events and summary to path.")
-    cmd("audit", "Audit stack, Wi-Fi, parity, DNS, Tailscale, firewall, listeners.", _cmd_audit, iface=True).add_argument("--dns-domain", default="example.com", help="DNS probe domain.")
-    l_bools = (("--active", False, "Active nmap ARP scan on private /22+."), ("--dns", True, "Reverse PTR and mDNS lookups."))
-    cmd("lan", "Inventory LAN hosts, vendors, PTR, mDNS, Bonjour, classes, diff.", _cmd_lan, iface=True, snap=True, bools=l_bools)
-    t_bools = (("--probe", False, "Live tailscale ping probes."), ("--api", False, "Include tscli policy/device audit."))
-    cmd("tailscale", "Inspect Tailscale paths, NAT, DNS, metrics, probes, policy.", _cmd_tailscale, bools=t_bools, ext=("--peers", "Peers to probe."))
-    cmd("remote", "Audit remote Linux host over one SSH probe.", _cmd_remote).add_argument("host", help="SSH host or user@host.")
+    interface = argparse.ArgumentParser(add_help=False)
+    interface.add_argument("--interface", help="Network interface override.")
+    snapshot = argparse.ArgumentParser(add_help=False)
+    snapshot.add_argument("--save", help="Save JSON snapshot.")
+    snapshot.add_argument("--baseline", help="Compare JSON baseline.")
+
+    diagnose = command("diagnose", "Parallel read-only layer triage with optional speed tests.", partial(_snapshot, _DiagBaseline, _cmd_diagnose), interface, snapshot)
+    diagnose.add_argument("--speed", action=argparse.BooleanOptionalAction, default=False, help="Run networkQuality test.")
+    diagnose.add_argument("--family-split", action=argparse.BooleanOptionalAction, default=False, help="Run IPv4 vs IPv6 cfspeedtest.")
+    diagnose.add_argument("--count", type=partial(minimum, 1), default=10, help="ICMP probes.")
+    diagnose.add_argument("--interval-ms", type=partial(minimum, 1), default=50, help="Ping interval ms.")
+    diagnose.add_argument("--speed-seconds", type=partial(minimum, 1), default=15, help="Max speed duration s.")
+    diagnose.add_argument("--targets", nargs="+", action="extend", default=[], help="Extra ping targets.")
+
+    wifi = command("wifi", "Merge CoreWLAN radio/overlap scan with wdutil.", _cmd_wifi, interface)
+    wifi.add_argument("--scan", choices=("active", "cached", "none"), default="active", help="Scan mode.")
+
+    monitor = command("monitor", "Stream latency monitor and optional Wi-Fi telemetry.", _cmd_monitor)
+    monitor.add_argument("--wifi", action=argparse.BooleanOptionalAction, default=False, help="Stream Wi-Fi.")
+    monitor.add_argument("--duration", type=partial(minimum, 0), default=15, help="Seconds (0 until SIGINT/SIGTERM).")
+    monitor.add_argument("--interval-ms", type=partial(minimum, 1), default=100, help="Ping interval ms.")
+    monitor.add_argument("--targets", nargs="+", action="extend", default=[], help="Ping targets.")
+    monitor.add_argument("--out", help="Append NDJSON events and summary to path.")
+
+    audit = command("audit", "Audit stack, Wi-Fi, parity, DNS, Tailscale, firewall, listeners.", _cmd_audit, interface)
+    audit.add_argument("--dns-domain", default="example.com", help="DNS probe domain.")
+
+    lan = command("lan", "Inventory LAN hosts, vendors, PTR, mDNS, Bonjour, classes, diff.", partial(_snapshot, _LanBaseline, _cmd_lan), interface, snapshot)
+    lan.add_argument("--active", action=argparse.BooleanOptionalAction, default=False, help="Active nmap ARP scan on private /22+.")
+    lan.add_argument("--dns", action=argparse.BooleanOptionalAction, default=True, help="Reverse PTR and mDNS lookups.")
+
+    tailscale = command("tailscale", "Inspect Tailscale paths, NAT, DNS, metrics, probes, policy.", _cmd_tailscale)
+    tailscale.add_argument("--probe", action=argparse.BooleanOptionalAction, default=False, help="Live tailscale ping probes.")
+    tailscale.add_argument("--api", action=argparse.BooleanOptionalAction, default=False, help="Include tscli policy/device audit.")
+    tailscale.add_argument("--peers", nargs="+", action="extend", default=[], help="Peers to probe.")
+    command("remote", "Audit remote Linux host over one SSH probe.", _cmd_remote).add_argument("host", help="SSH host or user@host.")
     return parser
 
 
 def main(argv: Sequence[str] | None = None, /) -> int:
     """Run the selected network diagnostic subcommand and write its JSON result."""
     ns = _build_parser().parse_args(argv)
-    result: _Out[object] = anyio.run(ns.run, ns)
-    stream, body, code = (sys.stderr, {"error": result.message, "code": 1}, 1) if isinstance(result, _Failure) else (sys.stdout, result, 0)
-    stream.buffer.write(_report(body))
-    return code
+    run = catch(catch(anyio.run, exception=OSError), exception=ExceptionGroup)
+    result = run(ns.run, ns).map_error(_Failure.io).merge()
+    body = _report(result)
+    saved = catch(Path(ns.save).write_bytes, exception=OSError)(body) if ns.save is not None and not isinstance(result, _Failure) else None
+    fault = _Failure(f"cannot write snapshot {ns.save}: {saved.error}") if isinstance(saved, Error) else result if isinstance(result, _Failure) else None
+    (sys.stderr if fault else sys.stdout).buffer.write(_report(fault) if fault is not None else body)
+    return fault.code if fault is not None else 0
 
 
 if __name__ == "__main__":

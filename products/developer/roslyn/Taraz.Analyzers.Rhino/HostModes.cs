@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -33,9 +32,8 @@ internal static class HostConditions {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class HostModeAnalyzer() : RuleAnalyzer(Descriptors.s_mainThreadDispatch, Descriptors.s_unattendedDialog) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch, Descriptors.s_unattendedDialog) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);

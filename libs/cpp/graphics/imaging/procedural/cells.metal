@@ -1,9 +1,14 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,8 +27,8 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
 
 [[kernel]] void cell_means(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
-    const uint2 pixels = uint2(input.get_width(), input.get_height());
-    const uint2 cells = uint2(output.get_width(), output.get_height());
+    const uint2 pixels = texture_extent(input);
+    const uint2 cells = texture_extent(output);
     const uint2 low = position * pixels;
     const uint2 high = low + pixels;
     const uint2 last = (high - 1U) / cells;
@@ -47,7 +52,7 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> means [[texture(2)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const uint2 cell = position * uint2(means.get_width(), means.get_height()) / uint2(output.get_width(), output.get_height());
+    const uint2 cell = position * texture_extent(means) / texture_extent(output);
     output.write(premultiply_translucent(float4(cell_color(means.read(cell)), input.read(position).a)), position);
 }
 
@@ -83,10 +88,13 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
 [[kernel]] void glyph_ranks(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     const uint2 cell = uint2(position.x % means.get_width(), position.x / means.get_width());
-    const float ink = means.read(cell).a;
-    const auto ranked = [&](const auto& self, const uint rank, const uint other) -> uint {
-        const float held = table_entry(means, other).a;
-        const uint next = rank + uint(metal::select(held < ink, held <= ink, other < position.x));
+    const auto ink_of = [=](const uint glyph) {
+        const float ink = table_entry(means, glyph).a;
+        return metal::isnan(ink) ? -INFINITY : ink;
+    };
+    const auto ranked = [&, ink = ink_of(position.x)](const auto& self, const uint rank, const uint other) -> uint {
+        const float held = ink_of(other);
+        const uint next = rank + uint(other < position.x ? held <= ink : held < ink);
         return other + 1U < output.get_width() ? self(self, next, other + 1U) : next;
     };
     output.write(float4(float2(cell), 0.0F, 1.0F), uint2(ranked(ranked, 0U, 0U), 0U));
@@ -100,8 +108,8 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     metal::texture2d<float, metal::access::read> colors [[texture(5)]],
     constant Glyph_tiles& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const uint2 pixels = uint2(output.get_width(), output.get_height());
-    const uint2 scaled = position * uint2(means.get_width(), means.get_height());
+    const uint2 pixels = texture_extent(output);
+    const uint2 scaled = position * texture_extent(means);
     const uint2 cell = scaled / pixels;
     const uint field = seeded(parameters.seed);
     const int4 key = int4(int2(cell), 0, 0);

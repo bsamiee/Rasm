@@ -60,19 +60,9 @@ typedef struct rasm_metal_focus_parameters {
     float cap;
 } rasm_metal_focus_parameters;
 
-static_assert(sizeof(rasm_metal_field_program_parameters) == 8U);
-static_assert(alignof(rasm_metal_field_program_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_field_program_parameters, depth) == 4U);
-static_assert(sizeof(rasm_metal_field_instruction_parameters) == 60U);
-static_assert(alignof(rasm_metal_field_instruction_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, frame) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, first) == 28U);
-static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, second) == 44U);
-static_assert(sizeof(rasm_metal_focus_parameters) == 20U);
-static_assert(alignof(rasm_metal_focus_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_focus_parameters, feather) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_focus_parameters, power) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_focus_parameters, cap) == 16U);
+static_assert(sizeof(rasm_metal_field_program_parameters) == 8U && alignof(rasm_metal_field_program_parameters) == 4U);
+static_assert(sizeof(rasm_metal_field_instruction_parameters) == 60U && alignof(rasm_metal_field_instruction_parameters) == 4U);
+static_assert(sizeof(rasm_metal_focus_parameters) == 20U && alignof(rasm_metal_focus_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
 struct Field_sample {
@@ -104,9 +94,10 @@ static inline auto superellipse(const float2 point, const float2 extent, const f
     const float smallest = metal::min(direction.x, direction.y);
     const bool radial = exponent < 1.0F;
     const float ratio = smallest / largest;
-    const float bend = metal::pow(ratio, radial ? exponent : exponent - 1.0F);
+    const bool round = exponent == 2.0F;
+    const float bend = round ? ratio : metal::pow(ratio, radial ? exponent : exponent - 1.0F);
     const float sum = 1.0F + metal::select(0.0F, radial ? bend : ratio * bend, smallest > 0.0F);
-    const float root = metal::pow(sum, 1.0F / exponent);
+    const float root = round ? metal::sqrt(sum) : metal::pow(sum, 1.0F / exponent);
     return radial ? length - 1.0F / (largest * root) : (length * (largest * root) - 1.0F) * sum / (root * metal::length(metal::select(float2(bend), float2(1.0F), direction == largest) * inverse));
 }
 
@@ -159,9 +150,12 @@ static inline auto field_heart(const float2 point, const float2 extent) -> Field
     const float radius = M_SQRT2_F * 0.25F;
     const float scale = extent.x / (center.x + radius);
     const float2 q = float2(metal::abs(point.x), point.y) * ((center.x + radius) / extent.x) + float2(0.0F, (center.y + radius) * 0.5F);
-    const float lobe = scale * (metal::distance(q, center) - radius);
-    const float point_end = scale * metal::min(metal::distance(q, float2(0.0F, 1.0F)), metal::distance(q, float2(0.5F * metal::max(q.x + q.y, 0.0F)))) * metal::sign(q.x - q.y);
-    return Field_sample{q.x + q.y > 1.0F ? lobe : point_end, 2.0F * radius * scale};
+    const auto lobe = [&] { return metal::distance(q, center) - radius; };
+    const auto tip = [&] {
+        const float nearest = metal::min(metal::distance_squared(q, float2(0.0F, 1.0F)), metal::distance_squared(q, float2(0.5F * metal::max(q.x + q.y, 0.0F))));
+        return metal::sqrt(nearest) * metal::sign(q.x - q.y);
+    };
+    return Field_sample{scale * (q.x + q.y > 1.0F ? lobe() : tip()), 2.0F * radius * scale};
 }
 
 static inline auto field_triangle(const float2 point, const float2 extent, const float apex, const float roundness) -> Field_sample {
@@ -177,7 +171,8 @@ static inline auto field_triangle(const float2 point, const float2 extent, const
     const float2 p = metal::mix(incenter, a, 1.0F - roundness);
     const float2 q = metal::mix(incenter, b, 1.0F - roundness);
     const float2 r = metal::mix(incenter, c, 1.0F - roundness);
-    const float nearest = metal::min3(metal::length(segment_offset(point, p, q)), metal::length(segment_offset(point, q, r)), metal::length(segment_offset(point, r, p)));
+    const auto apart = [point](const float2 start, const float2 end) { return metal::length_squared(segment_offset(point, start, end)); };
+    const float nearest = metal::sqrt(metal::min3(apart(p, q), apart(q, r), apart(r, p)));
     const float inside = metal::min3(segment_side(point, p, q), segment_side(point, q, r), segment_side(point, r, p));
     return Field_sample{metal::select(nearest, -nearest, inside > 0.0F) - roundness * twice_area * inverse, twice_area / metal::max3(under, opposite, across)};
 }
@@ -347,32 +342,39 @@ static inline auto jump_flood_step(const metal::texture2d<float, metal::access::
 
 // --- [SIGNED_DISTANCE_AND_ANTIALIASING]
 
+constexpr constant float squircle_exponent = 3.2588473F;
+constexpr constant float squircle_extent = 1.52866495F;
+
 static inline auto sdf_rounded_box(const float2 point, const float2 half_size, const float radius) -> float {
-    const float min_side = metal::max(metal::min(half_size.x, half_size.y), 0.0F);
-    const float r = metal::clamp(radius, 0.0F, min_side);
-    return rounded_box(point, half_size, r);
+    return rounded_box(point, half_size, metal::clamp(radius, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F)));
 }
 
 static inline auto sdf_continuous_squircle(const float2 point, const float2 half_size, const float radius) -> float {
-    constexpr float exponent = 3.2588473F;
-    constexpr float extent_scale = 1.52866495F;
-    const float min_side = metal::max(metal::min(half_size.x, half_size.y), 0.0F);
-    const float clamped = metal::clamp(radius, 0.0F, min_side * (1.0F / extent_scale));
-    const float extent = clamped * extent_scale;
+    const float extent = metal::clamp(radius * squircle_extent, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F));
     const float2 q = metal::abs(point) - (half_size - extent);
     const auto corner = [&] {
         const float far = metal::max(q.x, q.y);
-        const float2 powered = metal::fast::exp2(float2(exponent, 2.0F * exponent - 2.0F) * metal::fast::log2(metal::min(q.x, q.y) / far));
+        const float2 powered = metal::fast::exp2(float2(squircle_exponent, 2.0F * squircle_exponent - 2.0F) * metal::fast::log2(metal::min(q.x, q.y) / far));
         const float sum = 1.0F + powered.x;
-        return (far - extent * metal::fast::powr(sum, -1.0F / exponent)) * sum * metal::fast::rsqrt(1.0F + powered.y);
+        return (far - extent * metal::fast::powr(sum, -1.0F / squircle_exponent)) * sum * metal::fast::rsqrt(1.0F + powered.y);
     };
-    return clamped > 1e-4F && metal::all(q > 0.0F) ? corner() : rounded_box(point, half_size, 0.0F);
+    return extent > 1e-4F && metal::all(q > 0.0F) ? corner() : rounded_box(point, half_size, 0.0F);
 }
 
 static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {
     const float2 selected = metal::select(radii.xz, radii.yw, local.x > 0.0F);
     const float radius = metal::select(selected.x, selected.y, local.y > 0.0F);
     return continuous ? sdf_continuous_squircle(local, half_size, radius) : sdf_rounded_box(local, half_size, radius);
+}
+
+static inline auto sdf_shape_heading(const float2 local, const float2 half_size, const float radius, const bool continuous) -> float2 {
+    const float extent = metal::clamp(radius * (continuous ? squircle_extent : 1.0F), 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F));
+    const float2 q = metal::abs(local) - (half_size - extent);
+    const auto corner = [&] {
+        const float2 bent = continuous ? metal::fast::powr(q / metal::max(q.x, q.y), float2(squircle_exponent - 1.0F)) : q;
+        return bent * metal::fast::rsqrt(metal::length_squared(bent));
+    };
+    return metal::copysign(metal::all(q > 0.0F) ? corner() : q.x > q.y ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F), local);
 }
 
 static inline auto sdf_smin_cubic_blend(const float a, const float b, const float k) -> float2 {

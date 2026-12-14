@@ -155,7 +155,7 @@ public struct RasterSnapshot: Equatable, Sendable {
     private let tiles: [TileCoordinate: Tile]
 
     public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(RenderingError) {
-        switch PixelBlock(format: pixelFormat, options: []) {
+        switch PixelLayout(format: pixelFormat, options: []).block {
         case let layout where pixelWidth >= 0 && pixelHeight >= 0 && layout.width == 1 && layout.height == 1:
             let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
             let snapshot = Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: layout.bytes, colorSpace: space, tiles: [:])

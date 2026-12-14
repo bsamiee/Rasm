@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicateAnalyzer> {
+public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicateRule> {
 
     [Fact]
     public Task ReportsPurePredicatesOverSpansAndInlineSequences() => VerifyAnalyzerAsync(

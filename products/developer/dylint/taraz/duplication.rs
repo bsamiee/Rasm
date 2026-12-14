@@ -356,7 +356,4 @@ where
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub(crate) mod duplicate_body;
-pub(crate) mod duplicate_trait_constant;
-pub(crate) mod duplicate_type;
+rules!(duplicate_body, duplicate_trait_constant, duplicate_type);

@@ -31,9 +31,18 @@
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/pen.hpp"
 #include "rhino/viewport/state.hpp"
 
 namespace rasm::rhino::scene {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Program : std::uint8_t {
+    unread,
+    relative,
+    shared,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -48,11 +57,6 @@ inline constexpr std::uint32_t plane_components = 3U * coordinates;
 struct Primitive {
     rasm_rhino_range fill{};
     std::variant<rasm_rhino_geometry_primitive, rasm_rhino_place, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> shape;
-};
-
-struct Program_slot {
-    std::uint32_t slot{};
-    bool relative{};
 };
 
 // --- [ROWS]
@@ -75,10 +79,11 @@ struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
 struct Part_facts {
     std::vector<std::uint32_t> reads;
     std::vector<std::uint32_t> writes;
-    std::optional<ON_Viewport> projection;
+    std::optional<const ON_Viewport&> projection;
     bool in_cell{};
     bool locked{};
     bool responsive{};
+    bool fixed{};
 };
 
 struct Rows {
@@ -106,10 +111,13 @@ struct Rows {
     std::vector<ON_UUID> objects;
     std::vector<std::reference_wrapper<const ON_Font>> fonts;
     std::vector<Geometry> geometries;
-    std::flat_map<std::uint64_t, ON_wString> strings;
+    ankerl::unordered_dense::map<std::uint64_t, ON_wString> strings;
     std::vector<std::uint32_t> owners;
-    std::flat_map<std::uint64_t, Program_slot> programs{};
+    std::vector<Program> programs{};
     std::vector<std::uint32_t> rulers{};
+    std::vector<std::uint32_t> built{};
+    std::vector<std::uint32_t> varying{};
+    std::vector<std::uint32_t> reporting{};
     std::vector<std::uint32_t> order;
     std::vector<Part_facts> facts;
     std::size_t stack{};
@@ -120,6 +128,7 @@ struct Rows {
     rasm_rhino_range frame{};
     rasm_rhino_presence_flags presence{};
     std::uint32_t alternate{};
+    bool referencing{};
 };
 
 // --- [VALUES]
@@ -198,6 +207,7 @@ struct List_snapshot {
     std::vector<Mark_state> marked{};
     std::uint64_t revision{};
     std::uint64_t defined{};
+    Clock::time_point settled{};
     Interaction interaction{};
 };
 
@@ -262,6 +272,7 @@ struct State : std::enable_shared_from_this<State> {
     data::handles::Pool<std::shared_ptr<Host>, rasm_rhino_handle, Refusal> hosts;
     std::unique_ptr<CRhinoDisplayConduit> extents{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
+    ankerl::unordered_dense::map<Pen_key, std::unique_ptr<CRhinoDisplayPen, Release_pen>, Pen_hash> pens{};
 };
 
 struct List_access {
@@ -276,6 +287,10 @@ struct List_access {
 inline auto Reader::rows() const noexcept -> const Rows& { return *list().rows; }
 
 inline auto Reader::row() const noexcept -> const rasm_rhino_part& { return rows().parts[part_]; }
+
+inline auto Reader::cache(std::uint32_t primitive) const noexcept -> Primitive_cache& {
+    return source_ == Source::initial ? evaluation().ghosted[primitive - row().primitives.first] : evaluation().built[primitive];
+}
 
 inline auto Reader::value(std::uint32_t component) const noexcept [[clang::nonallocating]] -> double {
     const Value& stated = list().values[component];
@@ -305,6 +320,8 @@ inline auto scale_of(const rasm_rhino_component& component) -> Scale {
 constexpr auto holds(std::size_t size, rasm_rhino_range range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
 
 constexpr auto contains(rasm_rhino_range range, std::uint32_t index) noexcept [[clang::nonallocating]] -> bool { return index - range.first < range.count; }
+
+constexpr auto last_of(rasm_rhino_range range) noexcept [[clang::nonallocating]] -> std::size_t { return std::size_t{range.first} + range.count - 1U; }
 
 constexpr auto indices_of(rasm_rhino_range range) noexcept { return std::views::iota(range.first, range.first + range.count); }
 
@@ -362,13 +379,81 @@ auto cast(const Geometry& geometry [[clang::lifetimebound]]) -> std::expected<st
     });
 }
 
+// --- [SCALARS]
+
+template <std::invocable<const rasm_rhino_scalar&> Visit>
+struct Scalar_walk {
+    std::reference_wrapper<const Rows> rows;
+    Visit visit;
+
+    auto operator()(const auto&... nodes) const -> void
+        requires(sizeof...(nodes) > 1U)
+    {
+        ((*this)(nodes), ...);
+    }
+
+    auto operator()(const std::ranges::input_range auto& nodes) const -> void { std::ranges::for_each(nodes, std::cref(*this)); }
+
+    auto operator()(const rasm_rhino_scalar& scalar) const -> void { std::invoke(visit, scalar); }
+
+    auto operator()(const rasm_rhino_range& scalars) const -> void { (*this)(slice(rows.get().scalars, scalars)); }
+
+    auto operator()(const rasm_rhino_place& place) const -> void { (*this)(place.x, place.y, place.z); }
+
+    auto operator()(const rasm_rhino_join& join) const -> void { (*this)(join.when); }
+
+    auto operator()(const rasm_rhino_cell& cell) const -> void { (*this)(cell.shown, cell.extent); }
+
+    auto operator()(const rasm_rhino_part& part) const -> void { (*this)(part.origin, part.repeat_offset, part.shown, part.repeat, part.repeat_rotation); }
+
+    auto operator()(const rasm_rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.places); }
+
+    auto operator()(const rasm_rhino_motion& motion) const -> void {
+        (*this)(motion.origin, motion.spans, slice(rows.get().rails, motion.kind == rasm_rhino_motion_kind_along ? rasm_rhino_range{.first = motion.rail, .count = 1U} : rasm_rhino_range{}));
+    }
+
+    auto operator()(const rasm_rhino_readout_run& run) const -> void { (*this)(run.value); }
+
+    auto operator()(const rasm_rhino_graduation& graduation) const -> void { (*this)(graduation.marks); }
+
+    auto operator()(const rasm_rhino_stop& stop) const -> void { (*this)(stop.position, stop.color_components); }
+
+    auto operator()(const rasm_rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows.get().stops, paint.stops)); }
+
+    auto operator()(const rasm_rhino_gradient& gradient) const -> void { (*this)(gradient.from, gradient.to, gradient.repeat, slice(rows.get().stops, gradient.stops)); }
+
+    auto operator()(const rasm_rhino_state_style& styled) const -> void {
+        (*this)(styled.fill, styled.stroke, styled.ink, styled.halo, styled.width, styled.opacity, styled.extent, styled.inner, styled.corner, styled.font_size);
+    }
+
+    auto operator()(const rasm_rhino_style& style) const -> void { (*this)(style.preview, style.states); }
+
+    auto operator()(const rasm_rhino_sector& sector) const -> void { (*this)(sector.origin, sector.inner, sector.outer, sector.from, sector.to); }
+
+    auto operator()(const rasm_rhino_path& path) const -> void { (*this)(path.places, path.samples, path.spans); }
+
+    auto operator()(const rasm_rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows.get().rails[ruler.rail], slice(rows.get().graduations, ruler.graduations)); }
+
+    auto operator()(const rasm_rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.get().readout_runs, label.readout)); }
+
+    auto operator()(const rasm_rhino_image& image) const -> void { (*this)(image.at, image.width, image.height); }
+
+    auto operator()(const One_of<rasm_rhino_geometry_primitive, rasm_rhino_shape, rasm_rhino_uuid> auto&) const -> void {}
+
+    auto operator()(const Primitive& primitive) const -> void {
+        (*this)(slice(rows.get().gradients, primitive.fill));
+        primitive.shape.visit(std::cref(*this));
+    }
+};
+
+template <typename Visit>
+Scalar_walk(std::reference_wrapper<const Rows>, Visit) -> Scalar_walk<Visit>;
+
 // --- [TEXT]
 
 constexpr auto key_of(rasm_rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 
-inline auto text_of(const Rows& rows [[clang::lifetimebound]], rasm_rhino_range range) -> const ON_wString& {
-    return rows.strings.values()[static_cast<std::size_t>(rows.strings.find(key_of(range)) - rows.strings.begin())];
-}
+inline auto text_of(const Rows& rows [[clang::lifetimebound]], rasm_rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
 
 inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const rasm_rhino_style& {
     const Rows& rows = reader.rows();

@@ -10,9 +10,8 @@ namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TensorPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_tensorPredicate) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredicate) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? tensor = types.GetOrCreateTypeByMetadataName("System.Numerics.Tensors.TensorPrimitives");
         INamedTypeSymbol? number = types.GetOrCreateTypeByMetadataName("System.Numerics.INumberBase`1");

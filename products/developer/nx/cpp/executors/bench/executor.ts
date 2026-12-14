@@ -37,15 +37,18 @@ const runBench = executor(
             },
         );
         const source = new CMakeTree({ workspaceRoot: root, tree });
-        yield* source.exclusive(
-            Effect.forEach(
-                presets,
-                Effect.fnUntraced(function* ({ configure, build }) {
-                    const configured = yield* source.configure(project.data.root, configure, []);
-                    yield* Effect.forEach(Array.fromNullishOr(build), (held) => configured.build(held, []));
-                }),
-                { discard: true },
-            ),
+        yield* Effect.forEach(
+            presets,
+            Effect.fnUntraced(function* ({ configure, build }) {
+                yield* source.exclusive(
+                    Effect.gen(function* () {
+                        const configured = yield* source.configure(project.data.root, configure, []);
+                        yield* Effect.forEach(Array.fromNullishOr(build), (held) => configured.build(held, []));
+                    }),
+                    configure,
+                );
+            }),
+            { discard: true },
         );
         const fs = yield* FileSystem.FileSystem;
         const directory = join(root, project.data.root);

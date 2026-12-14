@@ -25,6 +25,8 @@ concurrency:
 
 cache-mode: none
 
+permissions: {}
+
 env:
     NX_DISABLE_REMOTE_CACHE: 'true'
 
@@ -147,7 +149,7 @@ jobs:
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: &attach-target nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
+              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
             - id: google
               name: Exchange OIDC token for Chrome Web Store access
               if: ${{ env.PUBLISH != '' }}
@@ -251,18 +253,15 @@ jobs:
                   archive: false
                   retention-days: 30
             - name: Attach release files to GitHub releases
-              if: ${{ env.ATTACH != '' }}
+              if: ${{ env.ATTACH != '' || env.RETAINED_ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
                   ASC_API_KEY_P8: *notary-key
                   ASC_API_KEY_ID: *notary-id
                   ASC_API_ISSUER_ID: *notary-issuer
-              run: *attach-target
-            - name: Attach retained packages
-              if: ${{ env.RETAINED_ATTACH != '' }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
+              run: |-
+                  [[ -z "${ATTACH}" ]] || nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
+                  [[ -z "${RETAINED_ATTACH}" ]] || nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
             - id: nuget
               name: Exchange OIDC token for NuGet API key
               if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'dotnet') }}
@@ -355,18 +354,33 @@ jobs:
 
     # Publishes the drafts nx release created once every delivery job has attached its files
     finalize:
-        name: Publish release drafts
+        name: Attest and publish release drafts
         needs: [version, browser, deliver, unreal]
         if: ${{ !cancelled() && !failure() && needs.version.outputs.commit != '' && fromJSON(needs.version.outputs.plan).tags[0] != null }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *release
         permissions:
-            contents: write # publishes drafts after delivery
+            contents: write # publishes drafts after delivery and attestation
+            id-token: write # signs attestations through Sigstore
+            attestations: write # stores build provenance attestations
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
             TAGS: ${{ toJSON(fromJSON(needs.version.outputs.plan).tags) }}
         steps:
+            - id: checksums
+              name: Collect release asset checksums
+              run: |-
+                  jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release view {} --json assets --jq '.assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)"' > "${RUNNER_TEMP}/checksums.txt"
+                  [[ ! -s "${RUNNER_TEMP}/checksums.txt" ]] || printf 'has_assets=true\n' >> "${GITHUB_OUTPUT}"
+            - name: Attest release build provenance
+              if: ${{ steps.checksums.outputs.has_assets == 'true' }}
+              uses: actions/attest-build-provenance@v4.2.2
+              with:
+                  subject-checksums: ${{ runner.temp }}/checksums.txt
             - name: Publish release drafts
-              run: jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release edit {} --draft=false
+              run: |-
+                  jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release edit {} --draft=false
+                  assets=$(wc -l < "${RUNNER_TEMP}/checksums.txt")
+                  jq -nr --arg assets "${assets// /}" --argjson tags "${TAGS}" '"### Published releases", "", "- Attested assets: `\($assets)`", ($tags[] | "- `\(.)`")' >> "${GITHUB_STEP_SUMMARY}"

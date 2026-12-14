@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, SingleReaderCodeFix> {
+public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderRule, SingleReaderCodeFix> {
     [Fact]
     public Task KeepsMembershipCallsRepresentableInAnExpressionTree() => VerifyAnalyzerAsync(
         """

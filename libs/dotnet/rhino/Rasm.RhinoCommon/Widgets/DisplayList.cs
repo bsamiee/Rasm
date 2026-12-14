@@ -339,7 +339,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
     private Unit Write(
         Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, StyleEnvironment first, Seq<(rasm_rhino_style First, rasm_rhino_style Alternate)> tables) {
         _components.Add(
-            toSeq(_lowering.Declarations).Map((declaration, position) => (declaration.Measure.Components, Locked: presence.Locked.Exists(held => held == position)))
+            toSeq(_lowering.Declarations).Map((declaration, position) => (declaration.Measure.Components, Locked: presence.Locked.Contains(position)))
                 .Bind(static held => held.Components.Map(component => (Component: component, held.Locked))),
             held => Lowered(held.Component, held.Locked));
         bool alternates = tables.Exists(static pair => !Pool.Equal(in pair.First, in pair.Alternate));

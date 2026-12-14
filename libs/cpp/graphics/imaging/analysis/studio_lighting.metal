@@ -24,7 +24,7 @@
     const float phase = cycle - 2.0F * metal::floor(cycle / 2.0F);
     const float banded = parameters.blinds > 0.0F && (phase >= 1.0F || phase <= 0.0F) ? 0.45F : 1.0F;
     const float radius_squared = metal::dot(point, point);
-    const float rim = parameters.rim == 0.0F ? 0.0F : metal::fast::powr(metal::saturate(metal::sqrt(radius_squared) - 0.5F), 1.4F) * parameters.rim;
+    const float rim = parameters.rim == 0.0F ? 0.0F : metal::fast::powr(metal::saturate(metal::fast::sqrt(radius_squared) - 0.5F), 1.4F) * parameters.rim;
     const float vignette = 1.0F - metal::min(radius_squared, 1.0F) * parameters.vignette;
     output.write(float4((light * banded + rim) * vignette, 1.0F), position);
 }

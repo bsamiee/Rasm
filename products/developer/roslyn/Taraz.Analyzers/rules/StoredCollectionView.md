@@ -9,7 +9,7 @@ Copy or view of a held collection stored, derive it at each use.
 |  [01]   | Name     | `StoredCollectionView`           |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `StoredCollectionViewAnalyzer`   |
+|  [04]   | Analyzer | `StoredCollectionViewRule`       |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

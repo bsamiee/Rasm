@@ -34,6 +34,7 @@ struct Rounded_lens {
     bool continuous;
 
     auto distance(const float2 point) const -> float { return sdf_shape_distance(point, half_size, float4(corner_radius), continuous); }
+    auto heading(const float2 point) const -> float2 { return sdf_shape_heading(point, half_size, corner_radius, continuous); }
 };
 
 struct Optical_surface {
@@ -92,14 +93,12 @@ static inline auto dielectric_fresnel(const float cos_theta, const float refract
 }
 
 static inline auto convex_lens_surface(const Rounded_lens lens, const float2 point, const float2 distance_pixel_width) -> Optical_surface {
-    const float pitch = 0.75F * distance_pixel_width.y;
-    const float bezel = metal::max3(lens.corner_radius, 0.25F * metal::min(lens.half_size.x, lens.half_size.y), pitch);
-    const auto height = [&](const float distance) {
-        const float edge = metal::smoothstep(-bezel, 0.0F, distance);
-        return lens.thickness * metal::sqrt((1.0F - edge) * (1.0F + edge));
-    };
-    const auto profile = [&](const float2 at) { return height(lens.distance(at)); };
-    return {safe_normalize(float3(-central_difference(profile, point, pitch), 2.0F * pitch)), height(distance_pixel_width.x)};
+    const float bezel = metal::max3(lens.corner_radius, 0.25F * metal::min(lens.half_size.x, lens.half_size.y), 0.75F * distance_pixel_width.y);
+    const float rise = metal::saturate(1.0F + distance_pixel_width.x / bezel);
+    const float edge = rise * rise * (3.0F - 2.0F * rise);
+    const float shoulder = metal::sqrt((1.0F + 2.0F * rise) * (1.0F + edge));
+    const float slope = distance_pixel_width.x < 0.0F ? 6.0F * lens.thickness * rise * edge / (bezel * shoulder) : 0.0F;
+    return {metal::normalize(float3(slope * lens.heading(point), 1.0F)), lens.thickness * (1.0F - rise) * shoulder};
 }
 
 static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, const float lambda_um) -> float {
@@ -124,7 +123,7 @@ template <typename Ray>
 static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spectrum) -> float4 {
     const auto dispersed = [&](const auto... index) {
         const float reference = optical_reference_ior(spectrum.material);
-        const auto tap = [&](const uint band) {
+        const auto tap = [&](const uint band) __attribute__((always_inline)) {
             const float3 weight = optical_cie_d65_weights[band];
             const float ior = metal::fma(spectrum.dispersion, sellmeier_ior(spectrum.material, optical_cie_d65_lambdas[band]) - reference, spectrum.base_ior);
             const float4 color = ray(ior);
@@ -140,13 +139,13 @@ static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spe
 
 template <typename Sampler>
 static inline auto spectral_refraction(const Sampler sample, const float2 position, const Optical_refraction optics) -> float4 {
-    const auto ray = [&](const float ior) { return float4(sample(optical_refraction_position(position, optics, ior))); };
+    const auto ray = [&](const float ior) __attribute__((always_inline)) { return float4(sample(optical_refraction_position(position, optics, ior))); };
     return spectral_refraction(ray, {optics.material, optics.base_ior, optics.dispersion});
 }
 
 template <typename Sampler>
 static inline auto planar_lens_refraction(const Sampler sample, const float2 position, const half4 base, const Optical_surface surface, const Optical_spectrum spectrum) -> half4 {
-    const auto ray = [&](const float ior) -> float4 {
+    const auto ray = [&](const float ior) __attribute__((always_inline)) -> float4 {
         constexpr float3 view_normal(0.0F, 0.0F, 1.0F);
         const float index = metal::max(ior, 1.0F);
         const float3 inside = metal::refract(-view_normal, surface.normal, 1.0F / index);
@@ -173,9 +172,9 @@ static inline auto optical_dither(const half4 base, const float2 position) -> ha
 
 template <typename Sampler>
 static inline auto optical_frost(const Sampler sample, const float2 position, const float radius) -> float4 {
-    const auto quarter = [&](const float2 heading) {
+    const auto quarter = [&](const float2 heading) __attribute__((always_inline)) {
         const metal::float2x2 axes = rotation(heading);
-        const auto tap = [&](const float x, const float y) { return float4(sample(position + axes * float2(x, y))); };
+        const auto tap = [&](const float x, const float y) __attribute__((always_inline)) { return float4(sample(position + axes * float2(x, y))); };
         return 8.0F * tap(2.0F, 0.0F) + 10.0F * tap(1.0F, 1.0F) + 2.0F * tap(2.0F, 2.0F) + tap(3.0F, 1.0F) + tap(1.0F, 3.0F);
     };
     const float2 reach = float2(0.5F + 0.5F * radius, 0.0F);
@@ -207,7 +206,7 @@ static inline auto optical_diagonal_band(const float2 local, const float2 half_s
     const float2 from_spine = local - spine;
     const float2 from_diagonal = local - diagonal;
     const float2 offset = metal::length_squared(from_spine) <= metal::length_squared(from_diagonal) ? from_spine : from_diagonal;
-    const float2 sweep = float2(metal::fast::cos(angle_width_radius.x), metal::fast::sin(angle_width_radius.x));
+    const float2 sweep = bearing(angle_width_radius.x);
     const float2 uv = offset / metal::max(2.0F * min_side, 1.0F) + 0.5F;
     return specular_sweep_band(uv, sweep, 0.5F, angle_width_radius.y);
 }

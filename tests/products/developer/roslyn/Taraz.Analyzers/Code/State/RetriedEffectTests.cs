@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.State;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectAnalyzer> {
+public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRule> {
     [Fact]
     public Task ReportsTheResourceAllocatedThroughTwoFactoriesAcrossFiles() => VerifyAsync(new() {
         TestState = { Sources = {

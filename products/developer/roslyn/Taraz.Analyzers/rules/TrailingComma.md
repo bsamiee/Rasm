@@ -9,7 +9,7 @@ Trailing comma out of place, end a list closing below its last element with one 
 |  [01]   | Name     | `TrailingComma`                  |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `TrailingCommaAnalyzer`          |
+|  [04]   | Analyzer | `TrailingCommaRule`              |
 |  [05]   | Code fix | `ExpressionsCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

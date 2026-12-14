@@ -1,13 +1,34 @@
-import { posix } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, Console, Effect, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Config, Console, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ACTIONS = ['.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
+const CONFORMANCE_INPUTS = [
+    '{workspaceRoot}/nx.json',
+    '{workspaceRoot}/**/.gitignore',
+    '{workspaceRoot}/.nxignore',
+    '{workspaceRoot}/pnpm-workspace.yaml',
+    '{workspaceRoot}/pnpm-lock.yaml',
+    '{workspaceRoot}/**/package.json',
+    '{workspaceRoot}/**/project.json',
+    '{workspaceRoot}/**/tsconfig*.json',
+    '{workspaceRoot}/**/{executors,generators}.json',
+    '{workspaceRoot}/**/{executors,generators}/**/schema.json',
+    '{workspaceRoot}/**/Cargo.toml',
+    '{workspaceRoot}/**/*.{csproj,fsproj,vbproj,props,targets}',
+    '{workspaceRoot}/**/pyproject.toml',
+    '{workspaceRoot}/**/{CMakeLists.txt,CMakePresets.json,*.cmake,vcpkg.json}',
+    '{workspaceRoot}/**/Package.swift',
+    '{workspaceRoot}/**/*.{uproject,uplugin}',
+    '{workspaceRoot}/**/*.bench.*',
+    '{workspaceRoot}/**/bench_*.py',
+] as const;
 const FLAKE = 'flake.nix';
 const HOOKS = '.config/hk.pkl';
 const PIN_ACTIONS = String.raw`set -euo pipefail
@@ -24,7 +45,7 @@ const plugin = Plugin({
     glob: '{package,project}.json',
     options: Schema.Struct({}),
     nodes:
-        (_, { configFiles, exec, glob, isProject, nxJsonConfiguration, readProjectName, unregistered, upgrade }) =>
+        (_, { configFiles, exec, glob, isProject, nxJsonConfiguration, readProjectName, relativize, unregistered, upgrade, workspaceRoot }) =>
         (file: string) =>
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
@@ -35,6 +56,29 @@ const plugin = Plugin({
                           .filter(NxWorkspace.isContained)
                           .map((path) => NxWorkspace.ancestorsOrSelf(posix.dirname(path)).filter((folder) => folder !== '.'));
                       const ruleProjects = Array.dedupe(ruleFolders.flatMap((folders) => Array.fromNullishOr(folders.find(isProject)).map((folder) => readProjectName(folder))));
+                      const rootManifest = join(workspaceRoot, 'package.json');
+                      const pluginFolders = Array.dedupe(
+                          (nxJsonConfiguration.plugins ?? [])
+                              .map((entry) => (Predicate.isString(entry) ? entry : entry.plugin))
+                              .flatMap((specifier) => {
+                                  const resolved = specifier.startsWith('.')
+                                      ? Option.some(posix.dirname(NxWorkspace.normalizeRoot(specifier)))
+                                      : Option.fromNullishOr(NxWorkspace.findManifest(specifier, rootManifest)).pipe(
+                                            Option.flatMap(Option.liftThrowable((at: string) => realpathSync(at))),
+                                            Option.map((manifestPath) => posix.dirname(relativize(manifestPath))),
+                                        );
+                                  return Option.filter(resolved, (folder) => folder !== '.' && NxWorkspace.isContained(folder)).pipe(
+                                      Option.flatMapNullishOr((path) =>
+                                          NxWorkspace.ancestorsOrSelf(path)
+                                              .filter((folder) => folder !== '.')
+                                              .find(isProject),
+                                      ),
+                                      Option.toArray,
+                                  );
+                              }),
+                      );
+                      const pluginProjects = Array.dedupe(pluginFolders.map((folder) => readProjectName(folder)));
+                      const conformanceProjects = Array.dedupe([...ruleProjects, ...pluginProjects]);
                       const steps = [
                           { held: workflows.length > 0, commands: [{ apply: Array.make('jactionlint', 'update', '--apply'), preview: Array.make('jactionlint', 'update', '--diff') }], inputs: ['.github/jactionlint.yaml', ...ACTIONS] },
                           { held: flake, commands: [{ apply: Array.make('nix', 'flake', 'update'), preview: Array.make('nix', 'flake', 'update', '--output-lock-file', '/dev/stdout') }], inputs: [FLAKE, 'flake.lock'] },
@@ -42,7 +86,7 @@ const plugin = Plugin({
                           { held: flake && hooks, commands: [{ apply: Array.make('bash', '-c', PIN_HOOKS) }], inputs: [HOOKS] },
                       ].filter(Struct.get('held'));
                       return {
-                          ...unregistered('.', ['nx.json', ...Array.dedupe(ruleFolders.flat()).flatMap((folder) => unregistered(folder).sources ?? [])]),
+                          ...unregistered('.', ['nx.json', ...Array.dedupe([...ruleFolders.flat(), ...pluginFolders]).flatMap((folder) => unregistered(folder).sources ?? [])]),
                           listings: ACTIONS,
                           projects: {
                               '.': {
@@ -60,14 +104,17 @@ const plugin = Plugin({
                                                     verb: 'check',
                                                     tool: 'conformance',
                                                     target: {
+                                                        cache: true,
                                                         command: `${exec()} nx conformance:check`,
-                                                        inputs: [
-                                                            '{workspaceRoot}/nx.json',
-                                                            '{workspaceRoot}/**/{package,project,tsconfig*,executors,generators}.json',
-                                                            '{workspaceRoot}/**/{executors,generators}/**/schema.json',
-                                                            '{workspaceRoot}/**/.gitignore',
-                                                            ...ruleProjects.map((owner) => ({ input: 'default', projects: [owner] })),
-                                                        ],
+                                                        inputs: NxWorkspace.joinInputs([
+                                                            ...CONFORMANCE_INPUTS,
+                                                            ...(Array.isReadonlyArrayNonEmpty(conformanceProjects)
+                                                                ? [
+                                                                      { input: 'default', projects: conformanceProjects },
+                                                                      { input: 'default', projects: conformanceProjects, dependencies: true },
+                                                                  ]
+                                                                : []),
+                                                        ]),
                                                         metadata: { description: 'Checks workspace conformance rules against the project graph', help: Plugin.help('nx conformance:check --help') },
                                                     },
                                                 },

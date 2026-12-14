@@ -12,7 +12,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::{Span, Symbol};
 
-use crate::{associated_trait, emit, item_path, path, paths, result_parts};
+use crate::{Shared, associated_trait, emit, item_path, path, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ pub(crate) struct Pass {
 lint!(Pass; BLOCKING_CALL_IN_ASYNC: "blocking `std`, `fs_err`, `futures`, and `tokio` calls inside an async body");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             calls: paths(
                 tcx,

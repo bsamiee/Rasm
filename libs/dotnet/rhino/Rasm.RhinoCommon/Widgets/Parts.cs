@@ -24,6 +24,7 @@ public abstract partial record ReadoutRun {
 [InterpolatedStringHandler]
 public sealed class Readout {
     private static readonly ValueFormat s_plain = new ValueFormat.Number();
+    private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
     public Readout(int _, int __) => Runs = [];
 
@@ -38,7 +39,7 @@ public sealed class Readout {
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
     public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property
-        => Runs += value.Measure.Components.Map<ReadoutRun>((component, index) => new ReadoutRun.Value(value[index], component.Format)).Intersperse(new ReadoutRun.Text(", "));
+        => Runs += value.Measure.Components.Map<ReadoutRun>((component, index) => new ReadoutRun.Value(value[index], component.Format)).Intersperse(s_comma);
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 
@@ -97,7 +98,9 @@ public abstract partial record Motion {
 // --- [DRAGS]
 
 public sealed record Drag(params Seq<Motion> Motions) {
-    public PointGuide Guide { get; init; } = new();
+    private static readonly PointGuide s_unguided = new();
+
+    public PointGuide Guide { get; init; } = s_unguided;
     public Option<Place> Base { get; init; }
     public Option<double> Distance { get; init; }
     public Seq<(Scalar Low, Scalar High)> Limits { get; init; }
@@ -174,6 +177,8 @@ public abstract partial record Primitive {
     public sealed record Built(IO<GeometryBase> Build) : Primitive;
 
     public sealed record Sector(Plane Plane, Scalar Inner, Scalar Outer, Scalar From, Scalar To) : Primitive {
+        public Sector(Plane plane, Scalar radius, Scalar from, Scalar to) : this(plane, radius, radius, from, to) { }
+
         public Option<Place> Origin { get; init; }
         public DimensionStyle.ArrowType Start { get; init; }
         public DimensionStyle.ArrowType End { get; init; }
@@ -192,6 +197,8 @@ public abstract partial record Primitive {
     public sealed record Samples(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along) : Primitive;
 
     public sealed record Ruler(Rail Rail, Seq<Graduation> Graduations) : Primitive {
+        private static readonly RulerFacing s_view = new RulerFacing.View();
+
         public Option<(Scalar From, Scalar To)> Drawn { get; init; }
         public bool Snaps { get; init; }
         public bool AlignedLabels { get; init; }
@@ -200,7 +207,7 @@ public abstract partial record Primitive {
         public double Major { get; init; } = 12d;
         public double Medium { get; init; } = 9d;
         public double Minor { get; init; } = 7d;
-        public RulerFacing Facing { get; init; } = new RulerFacing.View();
+        public RulerFacing Facing { get; init; } = s_view;
         public RulerSide Side { get; init; } = RulerSide.Left;
     }
 
@@ -236,7 +243,7 @@ public abstract partial record PartFrame {
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record PartInput {
     public sealed record Passive : PartInput;
 
@@ -252,12 +259,15 @@ public abstract partial record PartInput {
 }
 
 public sealed record Part(params Seq<Primitive> Primitives) {
+    private static readonly PartFrame s_world = new PartFrame.Model(Plane.WorldXY);
+    private static readonly PartInput s_passive = new PartInput.Passive();
+
     public WidgetRole Role { get; init; } = WidgetRole.Trace;
     public Option<uint> Series { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
-    public PartFrame Frame { get; init; } = new PartFrame.Model(Plane.WorldXY);
+    public PartFrame Frame { get; init; } = s_world;
     public Seq<Motion> Motions { get; init; }
-    public PartInput Input { get; init; } = new PartInput.Passive();
+    public PartInput Input { get; init; } = s_passive;
     public Option<StateEdit> Secondary { get; init; }
     public Option<Property> Step { get; init; }
     public Option<Readout> Readout { get; init; }
@@ -330,14 +340,18 @@ public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
     public static Widget operator +(Widget left, Widget right) => left.Combine(right);
 
     public Widget Combine(Widget other)
-        => new(Parts + other.Parts) {
-            Frame = Frame | other.Frame,
-            Panels = Panels + other.Panels,
-            Pressed = Pressed.Union(other.Pressed, Merge: static (_, _, over) => over),
-            StyleSheet = StyleSheet.Combine(other.StyleSheet),
+        => (ReferenceEquals(this, Empty), ReferenceEquals(other, Empty)) switch {
+            (true, _) => other,
+            (_, true) => this,
+            _ => new(Parts + other.Parts) {
+                Frame = Frame | other.Frame,
+                Panels = Panels + other.Panels,
+                Pressed = Pressed.Union(other.Pressed, Merge: static (_, _, over) => over),
+                StyleSheet = StyleSheet.Combine(other.StyleSheet),
+            },
         };
 
     public Widget Styled(WidgetStyleSheet sheet) => this with { StyleSheet = StyleSheet.Combine(sheet) };
 
-    public Widget Under(params Seq<Motion> parents) => this with { Parts = Parts.Map(part => part with { Motions = parents + part.Motions, Origin = part.Origin }) };
+    public Widget Under(params Seq<Motion> parents) => this with { Parts = Parts.Map(part => part with { Motions = parents + part.Motions, Origin = part.Origin }).Strict() };
 }

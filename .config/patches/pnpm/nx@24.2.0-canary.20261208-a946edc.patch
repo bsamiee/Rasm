@@ -50,8 +50,21 @@ index 500fd87839c55379a7b61c1f77be1b36cbf7cee0..c0ffab1e784ff9665daf7302d60f08a7
      if (nxArgs.exclude) {
          const excludedProjects = new Set((0, find_matching_projects_1.findMatchingProjects)(nxArgs.exclude, affectedGraph.nodes));
          return Object.entries(affectedGraph.nodes)
+diff --git a/dist/src/plugins/js/index.js b/dist/src/plugins/js/index.js
+index 1b4124003d..4e71421b42 100644
+--- a/dist/src/plugins/js/index.js
++++ b/dist/src/plugins/js/index.js
+@@ -149,7 +149,7 @@ function writeCache(path, key, data) {
+ }
+ function safeStringify(data) {
+     try {
+-        return JSON.stringify(data, null, 2);
++        return JSON.stringify(data);
+     }
+     catch {
+         return undefined;
 diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/src/plugins/js/project-graph/affected/npm-packages.js
-index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..4af1a013b3a0bd5f904683010ec153dbb95efaf8 100644
+index 0fe78fc..cbfc642 100644
 --- a/dist/src/plugins/js/project-graph/affected/npm-packages.js
 +++ b/dist/src/plugins/js/project-graph/affected/npm-packages.js
 @@ -7,6 +7,7 @@ const json_diff_1 = require("../../../../utils/json-diff");
@@ -76,15 +89,22 @@ index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..4af1a013b3a0bd5f904683010ec153db
   */
  function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
      const packageJsonChange = touchedFiles.find((f) => f.file === 'package.json');
-@@ -49,38 +51,20 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
+@@ -49,40 +51,28 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
          ? [...packageJsonChange.getChanges()]
          : [];
      if (workspaceYamlChange) {
 -        for (const c of workspaceYamlChange.getChanges()) {
--            // Unparseable yaml - be conservative and fall back to all projects.
++        const yamlChanges = workspaceYamlChange.getChanges();
++        const wholeFile = yamlChanges.find(file_utils_1.isWholeFileChange);
++        if (wholeFile) {
++            changes.push(wholeFile);
++        }
++        else {
+             // Unparseable yaml - be conservative and fall back to all projects.
 -            if (!(0, json_diff_1.isJsonChange)(c))
--                return null;
--            // Catalog, patchedDependencies, settings, etc. do not change which
++            if (!yamlChanges.every(json_diff_1.isJsonChange))
+                 return null;
+             // Catalog, patchedDependencies, settings, etc. do not change which
 -            // packages the lockfile resolves to.
 -            if (c.path[0] !== 'overrides')
 -                continue;
@@ -111,25 +131,23 @@ index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..4af1a013b3a0bd5f904683010ec153db
 -                ...c,
 -                path: ['pnpm', 'overrides', ...c.path.slice(1)],
 -            });
--        }
-+        const yamlChanges = workspaceYamlChange.getChanges();
-+        // Unparseable yaml - be conservative and fall back to all projects.
-+        if (!yamlChanges.every(json_diff_1.isJsonChange))
-+            return null;
-+        // Catalog, patchedDependencies, settings, etc. do not change which
-+        // packages the lockfile resolves to; the diff carries the `overrides`
-+        // container whenever anything under it changed.
-+        const overrides = yamlChanges.find((c) => c.path.length === 1 && c.path[0] === 'overrides');
-+        const overrideChanges = overrides
-+            ? pnpmOverrideChanges(overrides.value.lhs, overrides.value.rhs)
-+            : [];
-+        if (overrideChanges === null)
-+            return null;
-+        changes.push(...overrideChanges);
++            // packages the lockfile resolves to; the diff carries the `overrides`
++            // container whenever anything under it changed.
++            const overrides = yamlChanges.find((c) => c.path.length === 1 && c.path[0] === 'overrides');
++            const overrideChanges = overrides
++                ? pnpmOverrideChanges(overrides.value.lhs, overrides.value.rhs)
++                : [];
++            if (overrideChanges === null)
++                return null;
++            changes.push(...overrideChanges);
+         }
      }
-     const npmPackages = Object.values((0, project_graph_pruning_1.getExternalNodes)(projectGraph));
+-    const npmPackages = Object.values((0, project_graph_pruning_1.getExternalNodes)(projectGraph));
++    const npmPackages = Object.values((0, project_graph_pruning_1.getExternalNodes)(projectGraph)).filter((pkg) => pkg.type === 'npm');
      let packagesByName;
-@@ -130,13 +114,13 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
+     const missingTouchedNpmPackages = [];
+     for (const c of changes) {
+@@ -130,20 +120,20 @@ function touchedNpmPackages(touchedFiles, nxJson, projectGraph) {
              const packageSelector = getPackageSelector(c);
              if (!packageSelector)
                  continue;
@@ -145,7 +163,15 @@ index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..4af1a013b3a0bd5f904683010ec153db
                  return null;
              }
              touched.push(...matchingNpmPackages.map((pkg) => pkg.name));
-@@ -161,39 +145,117 @@ function getPackageSelector(change) {
+         }
+         else if ((0, file_utils_1.isWholeFileChange)(c)) {
+             // Whole file was touched, so all npm packages are touched.
+-            touched = npmPackages.map((pkg) => pkg.name);
++            touched.push(...npmPackages.map((pkg) => pkg.name));
+             break;
+         }
+     }
+@@ -161,39 +151,117 @@ function getPackageSelector(change) {
      const selector = change.path[selectorIndex];
      return selector === '.' ? change.path[selectorIndex - 1] : selector;
  }
@@ -286,6 +312,29 @@ index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..4af1a013b3a0bd5f904683010ec153db
 +function isMap(value) {
 +    return value !== null && typeof value === 'object' && !Array.isArray(value);
  }
+diff --git a/dist/src/project-graph/nx-deps-cache.js b/dist/src/project-graph/nx-deps-cache.js
+index 8f84a33264..dc2c8e5456 100644
+--- a/dist/src/project-graph/nx-deps-cache.js
++++ b/dist/src/project-graph/nx-deps-cache.js
+@@ -163,15 +163,15 @@ function writeCache(cache, projectGraph, sourceMaps, errors, computedAt) {
+                 ...projectGraph,
+                 errors: errors.map(serializable_error_1.createSerializableError),
+                 computedAt,
+-            });
++            }, { spaces: 0 });
+             (0, node_fs_1.renameSync)(tmpProjectGraphPath, exports.nxProjectGraph);
+-            (0, fileutils_1.writeJsonFile)(tmpSourceMapPath, sourceMaps);
++            (0, fileutils_1.writeJsonFile)(tmpSourceMapPath, sourceMaps, { spaces: 0 });
+             (0, node_fs_1.renameSync)(tmpSourceMapPath, exports.nxSourceMaps);
+             // only write the file map if there are no errors
+             // if there were errors, the errors make the filemap invalid
+             // TODO: We should be able to keep the valid part of the filemap if the errors being thrown told us which parts of the filemap were invalid
+             if (errors.length === 0 && cache) {
+-                (0, fileutils_1.writeJsonFile)(tmpFileMapPath, cache);
++                (0, fileutils_1.writeJsonFile)(tmpFileMapPath, cache, { spaces: 0 });
+                 (0, node_fs_1.renameSync)(tmpFileMapPath, exports.nxFileMap);
+             }
+             if ((0, is_on_daemon_1.isOnDaemon)()) {
 diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
 index 9014799cfb98f624d9d2b04891c3c9d876c64916..ac9b205b75d18ee5c47da2d6c9460a0a84a21242 100644
 --- a/dist/src/project-graph/plugins/public-api.d.ts
@@ -299,6 +348,130 @@ index 9014799cfb98f624d9d2b04891c3c9d876c64916..ac9b205b75d18ee5c47da2d6c9460a0a
  };
  export type PostTasksExecutionContext = {
      readonly id: string;
+diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
+index f394d9d8d1..b3a7657e1a 100644
+--- a/dist/src/tasks-runner/cache.js
++++ b/dist/src/tasks-runner/cache.js
+@@ -247,7 +247,7 @@ class DbCache {
+             return files;
+         }
+         const remoteCache = this.remoteCache;
+-        if (!remoteCache) {
++        if (!remoteCache || process.env.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY === 'true') {
+             return files;
+         }
+         // The upload gets its own retry loop, separate from the local write above,
+@@ -273,7 +273,10 @@ class DbCache {
+         this.cache.recordTerminalOutputs(records);
+     }
+     copyFilesFromCache(_, cachedResult, outputs) {
+-        return tryAndRetry(async () => this.cache.copyFilesFromCache(cachedResult, outputs));
++        return tryAndRetry(async () => {
++            const cloned = cloneFilesFromCache(workspace_root_1.workspaceRoot, cachedResult?.outputsPath, outputs);
++            return cloned !== undefined ? cloned : this.cache.copyFilesFromCache(cachedResult, outputs);
++        });
+     }
+     removeOldCacheRecords() {
+         return this.cache.removeOldCacheRecords();
+@@ -522,7 +525,7 @@ class Cache {
+             }
+         });
+         const remoteCache = this.options.remoteCache;
+-        if (!remoteCache || this.options.skipRemoteCache) {
++        if (!remoteCache || this.options.skipRemoteCache || process.env.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY === 'true') {
+             return;
+         }
+         // Kept out of the tryAndRetry above so a failing cache server no longer
+@@ -691,6 +694,78 @@ function handleRemoteCacheError(e, operation, task) {
+         ],
+     });
+ }
++const NON_PLAIN_OUTPUT = /[*?{}[\]!]/;
++function isContainedPath(root, candidate) {
++    const rel = (0, path_1.relative)(root, candidate);
++    return rel !== '' && !rel.startsWith('..') && !(0, path_1.isAbsolute)(rel);
++}
++function cloneTree(src, dest, workspaceRoot, files) {
++    const stat = (0, node_fs_1.lstatSync)(src);
++    if (stat.isSymbolicLink()) {
++        return false;
++    }
++    if (stat.isDirectory()) {
++        (0, node_fs_1.mkdirSync)(dest, { recursive: true });
++        for (const entry of (0, node_fs_1.readdirSync)(src)) {
++            if (!cloneTree((0, path_1.join)(src, entry), (0, path_1.join)(dest, entry), workspaceRoot, files)) {
++                return false;
++            }
++        }
++        return true;
++    }
++    if (!stat.isFile()) {
++        return false;
++    }
++    (0, node_fs_1.mkdirSync)((0, path_1.dirname)(dest), { recursive: true });
++    (0, node_fs_1.copyFileSync)(src, dest, node_fs_1.constants.COPYFILE_FICLONE);
++    const written = (0, node_fs_1.statSync)(dest, { bigint: true });
++    files.push({
++        path: (0, path_1.relative)(workspaceRoot, dest).split(path_1.sep).join('/'),
++        stamp: `${written.mtimeNs}:${written.size}`,
++    });
++    return true;
++}
++function cloneFilesFromCache(workspaceRoot, outputsPath, outputs) {
++    if (process.platform !== 'darwin' || !outputsPath || outputs.length === 0) {
++        return undefined;
++    }
++    if (outputs.some((o) => !o || NON_PLAIN_OUTPUT.test(o))) {
++        return undefined;
++    }
++    const files = [];
++    try {
++        for (const output of outputs) {
++            const src = (0, path_1.resolve)(outputsPath, output);
++            const dest = (0, path_1.resolve)(workspaceRoot, output);
++            if (!isContainedPath(outputsPath, src) || !isContainedPath(workspaceRoot, dest)) {
++                return undefined;
++            }
++            if (!(0, node_fs_1.existsSync)(src)) {
++                continue;
++            }
++            (0, node_fs_1.rmSync)(dest, { recursive: true, force: true });
++            if (!cloneTree(src, dest, workspaceRoot, files)) {
++                return undefined;
++            }
++        }
++        return files;
++    }
++    catch {
++        return undefined;
++    }
++}
++const NON_RETRYABLE_HTTP_STATUSES = new Set([400, 401, 403]);
++const NON_RETRYABLE_HTTP_MESSAGE = /(?:status(?:\s+code)?|http)\s*[:=]?\s*(?:400|401|403)\b|\b(?:400\s+bad\s+request|401\s+unauthorized|403\s+forbidden)\b/i;
++function isNonRetryableError(e) {
++    if (isFatalRemoteCacheError(e)) {
++        return true;
++    }
++    const status = typeof e?.status === 'number' ? e.status : typeof e?.statusCode === 'number' ? e.statusCode : undefined;
++    if (status !== undefined && NON_RETRYABLE_HTTP_STATUSES.has(status)) {
++        return true;
++    }
++    return typeof e?.message === 'string' && NON_RETRYABLE_HTTP_MESSAGE.test(e.message);
++}
+ function tryAndRetry(fn) {
+     let attempts = 0;
+     // Generate a random number between 2 and 4 to raise to the power of attempts
+@@ -703,8 +778,8 @@ function tryAndRetry(fn) {
+         }
+         catch (e) {
+             // Max time is 15 * (4 + 4² + 4³ + 4⁴ + 4⁵) = 20460ms
+-            if (attempts === 6) {
+-                // After enough attempts, throw the error
++            if (attempts === 6 || isNonRetryableError(e)) {
++                // After enough attempts, or on a deterministic fatal/auth error, throw immediately
+                 throw e;
+             }
+             await new Promise((res) => setTimeout(res, baseTimeout * baseExponent ** attempts));
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
 index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366557ab45b 100644
 --- a/dist/src/tasks-runner/run-command.js
@@ -362,3 +535,240 @@ index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366
          });
          if (runTasks !== 'yes') {
              process.exit(1);
+diff --git a/schemas/nx-schema.json b/schemas/nx-schema.json
+index f59098d5c6..2305e2d53b 100644
+--- a/schemas/nx-schema.json
++++ b/schemas/nx-schema.json
+@@ -180,7 +180,7 @@
+       "description": "Specifies the default location of the cache directory."
+     },
+     "maxCacheSize": {
+-      "type": ["string", "number"],
++      "oneOf": [{ "type": "string" }, { "type": "number" }],
+       "description": "Sets the maximum size of the local cache. Accepts a number followed by an optional unit (B, KB, MB or GB), such as `100MB`. Set it to `0` to remove the limit."
+     },
+     "useDaemonProcess": {
+@@ -281,8 +281,7 @@
+                     "description": "Whether to require semver to be used for the release tag pattern. If set to false, the release tag pattern will not be checked for semver compliance."
+                   },
+                   "preferDockerVersion": {
+-                    "type": ["boolean", "string"],
+-                    "enum": [true, false, "both"],
++                    "oneOf": [{ "type": "boolean" }, { "type": "string", "const": "both" }],
+                     "description": "Controls how docker versions are used relative to semver versions when creating git tags and changelog entries. Set to true to use only the docker version, false to use only the semver version, or 'both' to create tags and changelog entries for both docker and semver versions. By default, this is set to true when docker configuration is present, and false otherwise."
+                   },
+                   "strictPreid": {
+@@ -401,8 +400,7 @@
+               "description": "Whether to require semver to be used for the release tag pattern. If set to false, the release tag pattern will not be checked for semver compliance."
+             },
+             "preferDockerVersion": {
+-              "type": ["boolean", "string"],
+-              "enum": [true, false, "both"],
++              "oneOf": [{ "type": "boolean" }, { "type": "string", "const": "both" }],
+               "description": "Controls how docker versions are used relative to semver versions when creating git tags and changelog entries. Set to true to use only the docker version, false to use only the semver version, or 'both' to create tags and changelog entries for both docker and semver versions. By default, this is set to true when docker configuration is present, and false otherwise."
+             },
+             "strictPreid": {
+@@ -624,7 +622,7 @@
+               "items": {
+                 "allOf": [
+                   { "$ref": "#/definitions/ownersPattern" },
+-                  { "required": ["owners"] }
++                  { "type": "object", "properties": { "owners": {} }, "required": ["owners"] }
+                 ]
+               }
+             },
+@@ -686,9 +684,10 @@
+           "description": "Ready when an HTTP or HTTPS GET gets a status from 200 to 403. A redirect counts as ready and is not followed"
+         },
+         "port": {
+-          "type": ["integer", "string"],
+-          "minimum": 0,
+-          "maximum": 65535,
++          "oneOf": [
++            { "type": "integer", "minimum": 0, "maximum": 65535 },
++            { "type": "string" }
++          ],
+           "description": "Ready when a TCP connection to this port succeeds. A string can be a port number, auto, or a placeholder such as {options.port}. With 0 or auto the server picks its port, so Nx runs no check and the target counts as ready once it starts"
+         },
+         "host": {
+@@ -728,15 +727,15 @@
+         }
+       },
+       "oneOf": [
+-        { "required": ["..."] },
++        { "properties": { "...": {} }, "required": ["..."] },
+         {
+-          "not": { "required": ["..."] },
++          "not": { "properties": { "...": {} }, "required": ["..."] },
+           "oneOf": [
+-            { "required": ["url"] },
+-            { "required": ["port"] },
+-            { "required": ["command"] },
+-            { "required": ["logMatches"] },
+-            { "required": ["signal"] }
++            { "properties": { "url": {} }, "required": ["url"] },
++            { "properties": { "port": {} }, "required": ["port"] },
++            { "properties": { "command": {} }, "required": ["command"] },
++            { "properties": { "logMatches": {} }, "required": ["logMatches"] },
++            { "properties": { "signal": {} }, "required": ["signal"] }
+           ]
+         }
+       ],
+@@ -852,22 +851,28 @@
+             },
+             "oneOf": [
+               {
++                "properties": { "projects": {}, "input": {} },
+                 "required": ["projects", "input"]
+               },
+               {
++                "properties": { "dependencies": {}, "input": {} },
+                 "required": ["dependencies", "input"],
+                 "not": {
++                  "properties": { "projects": {} },
+                   "required": ["projects"]
+                 }
+               },
+               {
++                "properties": { "input": {} },
+                 "required": ["input"],
+                 "not": {
+                   "anyOf": [
+                     {
++                      "properties": { "projects": {} },
+                       "required": ["projects"]
+                     },
+                     {
++                      "properties": { "dependencies": {} },
+                       "required": ["dependencies"]
+                     }
+                   ]
+@@ -1215,19 +1220,24 @@
+                 },
+                 "oneOf": [
+                   {
++                    "properties": { "projects": {}, "target": {} },
+                     "required": ["projects", "target"]
+                   },
+                   {
++                    "properties": { "dependencies": {}, "target": {} },
+                     "required": ["dependencies", "target"]
+                   },
+                   {
++                    "properties": { "target": {} },
+                     "required": ["target"],
+                     "not": {
+                       "anyOf": [
+                         {
++                          "properties": { "projects": {} },
+                           "required": ["projects"]
+                         },
+                         {
++                          "properties": { "dependencies": {} },
+                           "required": ["dependencies"]
+                         }
+                       ]
+@@ -1341,7 +1351,10 @@
+           "description": "Custom git commit message to use when committing the changes made by this command"
+         },
+         "commitArgs": {
+-          "type": ["string", "array"],
++          "oneOf": [
++            { "type": "string" },
++            { "type": "array", "items": { "type": "string" } }
++          ],
+           "description": "Additional arguments (added after the --message argument, which may or may not be customized with --git-commit-message) to pass to the `git commit` command invoked behind the scenes"
+         },
+         "stageChanges": {
+@@ -1357,7 +1370,10 @@
+           "description": "Custom git tag message to use when tagging the changes made by this command. This defaults to be the same value as the tag itself."
+         },
+         "tagArgs": {
+-          "type": ["string", "array"],
++          "oneOf": [
++            { "type": "string" },
++            { "type": "array", "items": { "type": "string" } }
++          ],
+           "description": "Additional arguments to pass to the `git tag` command invoked behind the scenes"
+         },
+         "push": {
+@@ -1365,7 +1381,10 @@
+           "description": "Whether or not to automatically push the changes made by this command. This defaults to false"
+         },
+         "pushArgs": {
+-          "type": ["string", "array"],
++          "oneOf": [
++            { "type": "string" },
++            { "type": "array", "items": { "type": "string" } }
++          ],
+           "description": "Additional arguments to pass to the `git push` command invoked behind the scenes"
+         }
+       }
+@@ -1470,18 +1489,23 @@
+           "default": true
+         },
+         "preserveMatchingDependencyRanges": {
+-          "type": ["boolean", "array"],
+           "description": "Whether to preserve matching dependency ranges when updating them during versioning. This is true by default. (e.g. The new version will be '1.2.0' and the current version range in dependents is already '^1.0.0'. Therefore, the manifest file is not updated.)",
+           "default": true,
+-          "items": {
+-            "type": "string",
+-            "enum": [
+-              "dependencies",
+-              "devDependencies",
+-              "peerDependencies",
+-              "optionalDependencies"
+-            ]
+-          }
++          "oneOf": [
++            { "type": "boolean" },
++            {
++              "type": "array",
++              "items": {
++                "type": "string",
++                "enum": [
++                  "dependencies",
++                  "devDependencies",
++                  "peerDependencies",
++                  "optionalDependencies"
++                ]
++              }
++            }
++          ]
+         },
+         "adjustSemverBumpsForZeroMajorVersion": {
+           "type": "boolean",
+@@ -1597,18 +1621,23 @@
+           "default": true
+         },
+         "preserveMatchingDependencyRanges": {
+-          "type": ["boolean", "array"],
+           "description": "Whether to preserve matching dependency ranges when updating them during versioning. This is true by default. (e.g. The new version will be '1.2.0' and the current version range in dependents is already '^1.0.0'. Therefore, the manifest file is not updated.)",
+           "default": true,
+-          "items": {
+-            "type": "string",
+-            "enum": [
+-              "dependencies",
+-              "devDependencies",
+-              "peerDependencies",
+-              "optionalDependencies"
+-            ]
+-          }
++          "oneOf": [
++            { "type": "boolean" },
++            {
++              "type": "array",
++              "items": {
++                "type": "string",
++                "enum": [
++                  "dependencies",
++                  "devDependencies",
++                  "peerDependencies",
++                  "optionalDependencies"
++                ]
++              }
++            }
++          ]
+         },
+         "adjustSemverBumpsForZeroMajorVersion": {
+           "type": "boolean",

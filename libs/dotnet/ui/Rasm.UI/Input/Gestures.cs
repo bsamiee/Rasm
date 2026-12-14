@@ -77,7 +77,7 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
 
     private TState Last { get; init; } = Start;
     private bool Dragging { get; init; }
-    private HashSet<int> Opened { get; init; }
+    private Seq<(Receiver<TState> Receiver, bool Opened)> Held { get; init; } = Receivers.Map(static receiver => (receiver, false)).Strict();
 
     // --- [STEPS]
 
@@ -88,22 +88,22 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
     internal Option<Reply> Stepped(Func<TState, Option<TState>> next)
         => next(Start).Map(state => new Reply(Receivers.Filter(receiver => !receiver.Same(Start, state)).Choose(receiver => receiver.Emit(Edit.Of(EditPhase.Step, state))), None));
 
-    private Seq<(Receiver<TState> Receiver, int Index)> Indexed => Receivers.Map(static (receiver, index) => (Receiver: receiver, Index: index));
-
     private Reply Continued(TState state, bool dragging) {
-        Seq<(int Index, IO<Unit> Effect)> moved = Indexed.Filter(held => !held.Receiver.Same(Last, state))
-            .Choose(held => held.Receiver.Emit(Edit.Of(Opened.Contains(held.Index) ? EditPhase.Preview : EditPhase.Begin, state)).Map(effect => (held.Index, effect)));
-        return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }).Track));
+        Seq<(Receiver<TState> Receiver, bool Opened, Option<IO<Unit>> Effect)> moved = Held.Map(held =>
+            (held.Receiver.Same(Last, state) ? None : held.Receiver.Emit(Edit.Of(held.Opened ? EditPhase.Preview : EditPhase.Begin, state))) switch {
+                var effect => (held.Receiver, held.Opened || effect.IsSome, effect),
+            }).Strict();
+        return new(moved.Choose(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Held = moved.Map(static held => (held.Receiver, held.Opened)).Strict() }).Track));
     }
 
     private Track Track
         => new(gesture => Step(Start, gesture).Match(Some: state => Continued(state, Drags(gesture)), None: () => Continued(Last, Dragging)),
             gesture => Released(Step(Start, gesture).IfNone(Last)) switch {
-                var state => Indexed.Choose(held => !held.Receiver.Same(Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
-                    : Opened.Contains(held.Index) ? held.Receiver.Emit(Edit.Cancel<TState>())
+                var state => Held.Choose(held => !held.Receiver.Same(Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
+                    : held.Opened ? held.Receiver.Emit(Edit.Cancel<TState>())
                     : None),
             },
-            () => Indexed.Filter(held => Opened.Contains(held.Index)).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
+            () => Held.Filter(static held => held.Opened).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
             Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
             Detent = Detent(Last),
             Preview = Preview(Last),

@@ -205,10 +205,12 @@ public static class Toolbars {
         => toolbars.Traverse(static declared =>
             from file in IO.lift(static () => PlugInRegistry.Identity(Session.Assembly))
             let updates = (declared.Extensions.Bind(extension => Entries(file, extension)) + declared.Menus.Bind(menu => Entries(file, menu)))
-                .Bind(static entry => entry.Items).Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
-            from live in use(() => toAtomHashMap(updates.Map(static item => (item.Id, item))), static items => items.Clear())
+                .Bind(static entry => entry.Items).Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome).Strict()
+            from live in use(
+                () => Atom(updates.ToFrozenDictionary(static item => item.Id, static item => (item, item.Run.Appearance.Text))),
+                static held => held.Swap(static _ => FrozenDictionary<Guid, (MenuEntry.Item, string)>.Empty))
             let handler = Updated(live)
-            from registered in IO.lift(Products.Each(live.Values.ToSeq(), (item, index) => Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
+            from registered in IO.lift(Products.Each(updates, (item, index) => Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
             let rows = declared.Groups
                 .Filter(static row => OnHost(row.Appearance.Platforms) && toSeq(row.Tabs).Exists(static tab => OnHost(tab.Toolbar.Appearance.Platforms)))
                 .Map(row => (Id: GroupId(file, row), row.Visible))
@@ -244,16 +246,20 @@ public static class Toolbars {
         }
     }
 
-    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry.Item> live)
-        => (_, ui) => Session.Run(live.Find(ui.MenuItemId).Traverse(item =>
-            from scope in RowScope.Open(Optional(RhinoDoc.ActiveDoc), new CommitMode.Immediate())
-            from enabled in scope.Holds(item.Run.Enabled)
-            from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
-            from written in IO.lift(() => {
-                (ui.Enabled, ui.Text) = (enabled, item.Run.Appearance.Text);
-                marked.Iter(held => item.Mark.Apply(ui, held));
-            })
-            select unit).As());
+    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(Atom<FrozenDictionary<Guid, (MenuEntry.Item Item, string Text)>> live)
+        => (_, ui) => Session.Run(
+            () => live.Value.TryGetValue(ui.MenuItemId, out (MenuEntry.Item Item, string Text) held) ? Stated(ui, held.Item, held.Text).RunSafe() : unit,
+            unit);
+
+    private static IO<Unit> Stated(RuiUpdateUi ui, MenuEntry.Item item, string text)
+        => from scope in RowScope.Open(Optional(RhinoDoc.ActiveDoc), new CommitMode.Immediate())
+           from enabled in scope.Holds(item.Run.Enabled)
+           from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
+           from written in IO.lift(() => {
+               (ui.Enabled, ui.Text) = (enabled, text);
+               marked.Iter(held => item.Mark.Apply(ui, held));
+           })
+           select unit;
 
     // --- [HOST_FILES]
 

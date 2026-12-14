@@ -98,3 +98,18 @@ typedef struct Chart_patches {
     int32_t taps_down;
     packed_float2 sides;
 } Chart_patches;
+
+static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
+static_assert(sizeof(Luminance_samples) == 48U && alignof(Luminance_samples) == 4U);
+static_assert(sizeof(Color_samples) == 20U && alignof(Color_samples) == 4U);
+static_assert(sizeof(Statistic_texel) == 4U && alignof(Statistic_texel) == 4U);
+static_assert(sizeof(Metering_samples) == 24U && alignof(Metering_samples) == 4U);
+static_assert(sizeof(Clipping_samples) == 8U && alignof(Clipping_samples) == 4U);
+static_assert(sizeof(Lighting_levels) == 16U && alignof(Lighting_levels) == 4U);
+static_assert(sizeof(Lighting_gradients) == 4U && alignof(Lighting_gradients) == 4U);
+static_assert(sizeof(Lighting_band) == 20U && alignof(Lighting_band) == 4U);
+static_assert(sizeof(Histogram_parameters) == 20U && alignof(Histogram_parameters) == 4U);
+static_assert(sizeof(Waveform_parameters) == 20U && alignof(Waveform_parameters) == 4U);
+static_assert(sizeof(Vectorscope_parameters) == 76U && alignof(Vectorscope_parameters) == 4U);
+static_assert(sizeof(Chromaticity_parameters) == 72U && alignof(Chromaticity_parameters) == 4U);
+static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);

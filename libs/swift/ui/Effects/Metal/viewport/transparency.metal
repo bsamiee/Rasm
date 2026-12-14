@@ -48,11 +48,9 @@ static inline auto insert(const Glass_layer incoming, const Glass_layers layers,
 
 [[fragment]] Glass_store viewport_glass_accumulate(
     const Glass_vertex in [[stage_in]], const Glass_layers previous [[imageblock_data]], const constant float4* settings [[buffer(0)]], const texture2d<float, access::read> scene [[texture(0)]]) {
-    const float4 opaque = scene.read(uint2(in.position.xy));
-    const float4 clip = load_matrix(settings) * float4(opaque.xyz, 1.0F);
-    const float4 tint = settings[10];
-    const float4 color = clamp(in.color * tint, float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F));
-    const bool visible = color.a > 0.0F && (opaque.w <= 0.0F || in.position.z <= clip.z / clip.w + settings[11].x);
+    const float nearest = scene_depth(load_matrix(settings), scene.read(uint2(in.position.xy)));
+    const float4 color = clamp(in.color * settings[10], float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F));
+    const bool visible = color.a > 0.0F && in.position.z <= nearest + settings[11].x;
     const auto accumulate = [&]() -> Glass_store {
         const Glass_layer incoming = {premultiply(color), in.position.z};
         const Glass_insertion a = insert(incoming, previous, 0U);

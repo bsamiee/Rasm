@@ -317,10 +317,10 @@ internal import simd
             return body && !notch && !hole
         }
         let source = try oracle.makeTexture(width: width, height: height, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
-        let horizontal = try oracle.makeTexture(width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
         let field = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
         let output = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
-        let overflow = try #require(oracle.device.makeBuffer(length: 16, options: .storageModePrivate))
+        let offsets = try #require(oracle.device.makeBuffer(length: 4 * width * height, options: .storageModePrivate))
+        let sites = try #require(oracle.device.makeBuffer(length: 8 * width * height, options: .storageModePrivate))
 
         let rowPipeline = try await pipelineLibrary.computePipeline(functionName: "edt_row_pass")
         let colPipeline = try await pipelineLibrary.computePipeline(functionName: "edt_col_pass")
@@ -335,22 +335,19 @@ internal import simd
             let edtSlice = try graph.scratch.allocate(edtUniforms)
             let layerSlice = try graph.scratch.allocate(layerUniforms)
 
-            let rowTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress), .buffer(overflow)], textures: [horizontal, source])
-            let colTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress), .buffer(overflow)], textures: [field, horizontal])
+            let rowTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress), .buffer(offsets)], textures: [source])
+            let colTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress), .buffer(offsets), .buffer(sites)], textures: [field])
             let compositeTable = try graph.argumentTable(buffers: [.address(layerSlice.gpuAddress)], textures: [output, source, field])
 
-            let tgBytes = ((2 * max(width, height) * 4 + 15) / 16) * 16
             try graph.computePass(label: "LayerEffectsEDT") { pass in
                 pass.setComputePipelineState(rowPipeline)
                 pass.setArgumentTable(rowTable)
-                pass.setThreadgroupMemoryLength(tgBytes, atIndex: 0)
-                pass.dispatchThreadgroups(MTLSize(width: height, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                pass.dispatchThreads(MTLSize(width: height, height: 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
                 pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
 
                 pass.setComputePipelineState(colPipeline)
                 pass.setArgumentTable(colTable)
-                pass.setThreadgroupMemoryLength(tgBytes, atIndex: 0)
-                pass.dispatchThreadgroups(MTLSize(width: width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                pass.dispatchThreads(MTLSize(width: width, height: 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
                 pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
 
                 pass.setComputePipelineState(compositePipeline)
@@ -363,11 +360,11 @@ internal import simd
         let edtTexels = MetalOracleHarness.readTexels(from: output)
         let fieldComponents = MetalOracleHarness.readTexels(from: field, as: Float.self)
         let fieldValues = foreground.indices.map { index in SIMD4(fieldComponents[(index * 4)..<(index * 4 + 4)]) }
-        let expectedDistances = Self.signedDistances(foreground, width: width)
+        let expectedDistances = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
         let maximumError = zip(fieldValues, expectedDistances).map { actual, expected in abs(actual.x - expected) }.max() ?? .infinity
         let tolerance: Float = 1e-4
         let withinDistanceTolerance = maximumError < tolerance
-        #expect(withinDistanceTolerance, "Every pixel must agree with the signed brute-force Euclidean distance")
+        #expect(withinDistanceTolerance, "Every pixel must agree with the signed brute-force Euclidean distance to the boundary")
         #expect(fieldValues.allSatisfy { sample in abs(hypot(sample.y, sample.z) - 1) < tolerance })
         let normalProbes: [(x: Int, y: Int, expected: SIMD2<Float>)] = [(9, 2, SIMD2(0, -1)), (4, 7, SIMD2(-1, 0)), (12, 10, SIMD2(1, 0)), (6, 16, SIMD2(-1, 0)), (25, 12, SIMD2(0, 1))]
         normalProbes.forEach { probe in

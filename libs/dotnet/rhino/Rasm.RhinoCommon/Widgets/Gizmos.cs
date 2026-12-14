@@ -273,7 +273,7 @@ public static class Gizmos {
                 }) with { Style = Handles.Diamond },
             }) switch {
                 var marks =>
-                    new Part(new Primitive.Ruler(rail, Graduation.Time())) {
+                    new Part(new Primitive.Ruler(rail, Graduation.Time)) {
                         Role = WidgetRole.Tick, Input = new PartInput.Enclose([.. marks.Zip(keys).Map(static pair => (Place.Of(pair.First), (Property)pair.Second.Chosen))]),
                     }
                     + new Part(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead)), Labeled = false }) { Role = WidgetRole.Span }

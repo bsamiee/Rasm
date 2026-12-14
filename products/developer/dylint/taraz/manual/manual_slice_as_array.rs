@@ -8,7 +8,6 @@ use clippy_utils::sugg::Sugg;
 use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, sym};
 use itertools::Either;
 use rustc_ast::BinOpKind;
-use rustc_attr_ir::RustcVersion;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
@@ -17,8 +16,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::Spanned;
 
-use super::repeatable;
-use crate::{associated_trait, emit, expanded_externally, path, result_parts, suggest};
+use crate::{Shared, associated_trait, emit, expanded_externally, path, repeatable, result_parts, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,10 +31,10 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_SLICE_AS_ARRAY: "`try_into` and `try_from` conversions checking a slice's length to view it as an array");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         let methods = |names: [&str; 2]| names.map(|name| path(tcx, PathNS::Value, name));
         Self {
-            msrv: msrv.into(),
+            msrv: shared.msrv.into(),
             whole: methods(["slice::as_array", "slice::as_mut_array"]),
             first: methods(["slice::first_chunk", "slice::first_chunk_mut"]),
             last: methods(["slice::last_chunk", "slice::last_chunk_mut"]),

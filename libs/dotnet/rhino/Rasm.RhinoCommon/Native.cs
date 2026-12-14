@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.PlugIns;
@@ -45,15 +46,14 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
     public Fin<TResult> Invoke<T, TResult>(Entry<T> entry, Func<rasm_rhino_status, T, Fin<TResult>> answer) where T : unmanaged {
         T value = default;
-        bool referenced = false;
+        SafeHandleMarshaller<NativeSession>.ManagedToUnmanagedIn held = new();
         try {
-            DangerousAddRef(ref referenced);
-            return answer(entry((rasm_rhino_session*)handle, &value), value);
-        } catch (ObjectDisposedException) when (!referenced) {
+            held.FromManaged(this);
+            return answer(entry((rasm_rhino_session*)held.ToUnmanaged(), &value), value);
+        } catch (ObjectDisposedException) when (IsClosed) {
             return answer(rasm_rhino_status.missing, value);
         } finally {
-            if (referenced)
-                DangerousRelease();
+            held.Free();
         }
     }
 
@@ -134,17 +134,15 @@ internal static unsafe class Native {
     [SupportedOSPlatform("macos")]
     public static IO<rasm_rhino_handle> Acquire(object subject, Entry<rasm_rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
-            session.Call<rasm_rhino_handle, rasm_rhino_handle>((native, handle) => {
-                rasm_rhino_status status = rasm_rhino_status.failed;
-                try {
-                    status = add(native, handle);
-                    return status;
-                } finally {
-                    if (status is not rasm_rhino_status.done && handle->pool is not 0)
-                        _ = NativeMethods.rasm_rhino_release(native, *handle);
-                }
-            }, (status, handle) => status.ToFin(subject, handle)),
+            session.Call<rasm_rhino_handle, rasm_rhino_handle>((native, handle) => Added(native, handle, add), (status, handle) => status.ToFin(subject, handle)),
             handle => session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_release(native, handle), (status, _) => status is rasm_rhino_status.missing ? unit : status.ToFin(subject, unit))));
+
+    [SupportedOSPlatform("macos")]
+    private static rasm_rhino_status Added(rasm_rhino_session* session, rasm_rhino_handle* handle, Entry<rasm_rhino_handle> add) {
+        Fin<rasm_rhino_status> added = Try.lift(() => add(session, handle)).Run();
+        _ = handle->pool is 0 || added.Exists(static status => status is rasm_rhino_status.done) ? rasm_rhino_status.done : NativeMethods.rasm_rhino_release(session, *handle);
+        return added.ThrowIfFail();
+    }
 
     [SupportedOSPlatform("macos")]
     public static IO<rasm_rhino_handle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class
@@ -153,8 +151,7 @@ internal static unsafe class Native {
             try {
                 return register(session, (void*)GCHandle<object>.ToIntPtr(held), handle);
             } finally {
-                if (handle->pool is 0)
-                    Free(held);
+                _ = handle->pool is 0 ? Freed(held) : unit;
             }
         });
 
@@ -162,15 +159,16 @@ internal static unsafe class Native {
 
     internal static nint SpaceMorphPointer(SpaceMorph morph)
         => morph switch {
-            BendSpaceMorph bend when bend.GetType() == typeof(BendSpaceMorph) => m_space_morph(bend),
-            FlowSpaceMorph flow when flow.GetType() == typeof(FlowSpaceMorph) => m_space_morph(flow),
-            MaelstromSpaceMorph maelstrom when maelstrom.GetType() == typeof(MaelstromSpaceMorph) => m_space_morph(maelstrom),
-            MeshCageMorph cage when cage.GetType() == typeof(MeshCageMorph) => m_space_morph(cage),
-            SplopSpaceMorph splop when splop.GetType() == typeof(SplopSpaceMorph) => m_space_morph(splop),
-            SporphSpaceMorph sporph when sporph.GetType() == typeof(SporphSpaceMorph) => m_space_morph(sporph),
-            StretchSpaceMorph stretch when stretch.GetType() == typeof(StretchSpaceMorph) => m_space_morph(stretch),
-            TaperSpaceMorph taper when taper.GetType() == typeof(TaperSpaceMorph) => m_space_morph(taper),
-            TwistSpaceMorph twist when twist.GetType() == typeof(TwistSpaceMorph) => m_space_morph(twist),
+            _ when morph.GetType().Assembly != typeof(SpaceMorph).Assembly => 0,
+            BendSpaceMorph bend => m_space_morph(bend),
+            FlowSpaceMorph flow => m_space_morph(flow),
+            MaelstromSpaceMorph maelstrom => m_space_morph(maelstrom),
+            MeshCageMorph cage => m_space_morph(cage),
+            SplopSpaceMorph splop => m_space_morph(splop),
+            SporphSpaceMorph sporph => m_space_morph(sporph),
+            StretchSpaceMorph stretch => m_space_morph(stretch),
+            TaperSpaceMorph taper => m_space_morph(taper),
+            TwistSpaceMorph twist => m_space_morph(twist),
             _ => 0,
         };
 
@@ -216,13 +214,11 @@ internal static unsafe class Native {
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static void Released(void* context)
-        => ignore(Try.lift(() => Session.Run(Fin<Unit> () => {
-            Free(GCHandle<object>.FromIntPtr((nint)context));
-            return unit;
-        }, unit)).Run());
+        => ignore(Try.lift(() => Session.Run(Fin<Unit> () => Freed(GCHandle<object>.FromIntPtr((nint)context)), unit)).Run());
 
-    private static void Free(GCHandle<object> context) {
+    private static Unit Freed(GCHandle<object> context) {
         using GCHandle<object> held = context;
         (held.Target as IDisposable)?.Dispose();
+        return unit;
     }
 }

@@ -10,7 +10,7 @@ if(NOT result STREQUAL "0")
     message(FATAL_ERROR "Installed consumer failed (${result}):\n${output}\n${loaded}")
 endif()
 
-foreach(name IN ITEMS librasm-denoising librasm-oidn librasm-oidn_core librasm-oidn_device_metal)
+foreach(name IN ITEMS librasm-denoising liboidn-metal liboidn-metal_core liboidn-metal_device_metal)
     string(FIND "${loaded}" " ${prefix}/lib/${name}.dylib\n" found)
     if(found EQUAL -1)
         message(FATAL_ERROR "Expected dyld to load ${prefix}/lib/${name}.dylib. Actual images:\n${loaded}")

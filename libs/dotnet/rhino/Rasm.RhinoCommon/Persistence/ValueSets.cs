@@ -23,16 +23,13 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     // --- [STATES]
 
-    private static readonly ValueSet s_blank = new(HashMap<EntryKey, string>());
-
-    public static ValueSet Of(Seq<ValueSet> parts)
-        => parts.IsEmpty ? s_blank : new(parts.Fold(s_blank.Entries, static (held, part) => held + part.Entries));
+    public static ValueSet Of(Seq<ValueSet> parts) => new(parts.Fold(HashMap<EntryKey, string>(), static (held, part) => held + part.Entries));
 
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default)
         => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, ArchivableDictionaries.Options));
 
     public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default)
-        => Under(owner.Cons(prefix)) switch {
+        => Under(owner, prefix) switch {
             { IsEmpty: true } => current,
             var rows => ArchivableDictionaries.Decoded(owner, () =>
                 Merged(JsonSerializer.SerializeToNode(current, ArchivableDictionaries.Options), Grown(rows)).Deserialize<T>(ArchivableDictionaries.Options)),
@@ -57,21 +54,21 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
         => new(Entries.Union<string, Change<string>>(after.Entries,
                 static (_, held) => Change<string>.Removed(held),
                 static (_, recalled) => Change<string>.Added(recalled),
-                static (_, held, recalled) => ValueDiff.Between<string>(held, recalled))
+                static (_, held, recalled) => ValueDiff.Between(held, recalled))
             .Filter(static change => change.HasChanged));
 
     // --- [TREES]
 
-    internal JsonObject Tree => Branch(Under([]));
+    internal JsonObject Tree
+        => Branch(toSeq(Entries.AsIterable()).Map(static entry => (entry.Key.Owner.Cons(entry.Key.Path), entry.Value)));
 
     internal static ValueSet Keyed(Seq<string> path, JsonNode? node)
         => new(toHashMap(Leaves(node, path).Map(static leaf => (new EntryKey(leaf.Path[0], leaf.Path.Tail), leaf.Text))));
 
-    private Seq<(Seq<string> Path, string Text)> Under(Seq<string> path)
+    private Seq<(Seq<string> Path, string Text)> Under(string owner, Seq<string> prefix)
         => toSeq(Entries.AsIterable())
-            .Map(static entry => (Path: entry.Key.Owner.Cons(entry.Key.Path), Text: entry.Value))
-            .Filter(row => row.Path.Take(path.Count) == path)
-            .Map(row => (row.Path.Skip(path.Count), row.Text))
+            .Filter(entry => string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal) && entry.Key.Path.Take(prefix.Count) == prefix)
+            .Map(entry => (entry.Key.Path.Skip(prefix.Count), entry.Value))
             .Strict();
 
     private static Seq<(Seq<string> Path, string Text)> Leaves(JsonNode? node, Seq<string> path)
@@ -100,43 +97,49 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     public static ValueDiff Unchanged { get; } = new(HashMap<EntryKey, Change<string>>());
 
-    public ValueSet After()
-        => new(toHashMap(toSeq(Changes.AsIterable()).Choose(static entry => entry.Value.ToOption().Map(text => (entry.Key, text)))));
+    public ValueSet Before() => Recalled(static change => Prior(change));
 
-    public ValueDiff Inverse() => new(Changes.Map(static change => Between(change.ToOption(), Before(change))));
+    public ValueSet After() => Recalled(static change => change.ToOption());
+
+    public ValueDiff Inverse() => new(Changes.Map(static change => Between(change.ToOption(), Prior(change))));
 
     public ValueDiff Then(ValueDiff later)
-        => new(Changes.Union(later.Changes, static (_, earlier, next) => Between(Before(earlier), next.ToOption())).Filter(static change => change.HasChanged));
+        => new(Changes.Union(later.Changes, static (_, earlier, next) => Between(Prior(earlier), next.ToOption())).Filter(static change => change.HasChanged));
 
     public static ValueDiff Together(Seq<ValueDiff> diffs)
         => new(diffs.Fold(Unchanged.Changes, static (earlier, later) => earlier + later.Changes));
 
-    internal static Change<T> Between<T>(Option<T> before, Option<T> after)
-        => (before.Case, after.Case) switch {
-            (T held, T written) => Equals(held, written) ? Change<T>.None : Change<T>.Mapped(held, written),
-            (T held, _) => Change<T>.Removed(held),
-            (_, T written) => Change<T>.Added(written),
-            _ => Change<T>.None,
-        };
+    internal static Change<string> Between(string before, string after)
+        => string.Equals(before, after, StringComparison.Ordinal) ? Change<string>.None : Change<string>.Mapped(before, after);
 
-    private static Option<T> Before<T>(Change<T> change)
+    private static Change<string> Between(Option<string> before, Option<string> after)
+        => before.Match(
+            Some: held => after.Match(Some: written => Between(held, written), None: () => Change<string>.Removed(held)),
+            None: () => after.Match(Some: Change<string>.Added, None: static () => Change<string>.None));
+
+    private static Option<string> Prior(Change<string> change)
         => change switch {
-            EntryRemoved<T> removed => removed.OldValue,
-            EntryMapped<T, T> mapped => mapped.From,
+            EntryRemoved<string> removed => removed.OldValue,
+            EntryMapped<string, string> mapped => mapped.From,
             _ => None,
         };
+
+    private ValueSet Recalled(Func<Change<string>, Option<string>> text)
+        => new(toHashMap(toSeq(Changes.AsIterable()).Choose(entry => text(entry.Value).Map(held => (entry.Key, held)))));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<ValueSet, IO<IO<ValueDiff>>> Prepare) {
+    internal Seq<string> Owners { get; } = toSeq(Defaults.Entries.Keys).Map(static key => key.Owner).Distinct().Strict();
+
     public static ValueBinding Of<TValue>(string owner, TValue @default, Preference<TValue> preference) where TValue : notnull
         => new(ValueSet.Fields(owner, @default),
             preference.Read.Map(held => ValueSet.Fields(owner, held)),
             incoming =>
                 from held in preference.Read
                 from next in IO.lift(incoming.Recalled(owner, held))
-                select preference.Write(next).Map(_ => ValueSet.Fields(owner, held).Diff(ValueSet.Fields(owner, next))));
+                select preference.Write(next).Map(_ => Conversions.Same(held, next) ? ValueDiff.Unchanged : ValueSet.Fields(owner, held).Diff(ValueSet.Fields(owner, next))));
 }
 
 public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
@@ -152,14 +155,12 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
            select ValueDiff.Together(written);
 
     internal IO<Seq<IO<ValueDiff>>> Prepared(ValueSet incoming, HashSet<EntryKey> locks)
-        => incoming.Entries.Except(locks) switch {
-            var unlocked => Products.Each(Bindings
-                .Map(binding => toHashSet(toSeq(binding.Defaults.Entries.Keys).Map(static key => key.Owner)) switch {
-                    var owners => (binding.Prepare, Values: new ValueSet(unlocked.Filter((key, _) => owners.Contains(key.Owner)))),
-                })
-                .Filter(static row => !row.Values.Entries.IsEmpty)
-                .Map(static row => row.Prepare(row.Values))),
-        };
+        => from unlocked in IO.lift(() => incoming.Entries.AsIterable().Filter(entry => !locks.Contains(entry.Key)).ToLookup(static entry => entry.Key.Owner, StringComparer.Ordinal))
+           from prepared in Products.Each(Bindings
+               .Map(binding => (binding.Prepare, Values: new ValueSet(toHashMap(binding.Owners.Bind(owner => toSeq(unlocked[owner]))))))
+               .Filter(static row => !row.Values.Entries.IsEmpty)
+               .Map(static row => row.Prepare(row.Values)))
+           select prepared;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -178,7 +179,7 @@ internal sealed class ValueDiffConverter : JsonConverter<ValueDiff> {
             : throw new JsonException($"{nameof(ValueDiff)} holds no values before and after");
 
     public override void Write(Utf8JsonWriter writer, ValueDiff value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, new[] { value.Inverse().After(), value.After() }, options);
+        => JsonSerializer.Serialize(writer, new[] { value.Before(), value.After() }, options);
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Strict, WriteIndented = true)]

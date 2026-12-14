@@ -84,7 +84,7 @@ public sealed class WidgetMathAndGraphsTests {
             Assert.Equal(["N", "NE", "E", "SE", "S", "SW", "W", "NW"], cardinal.Labels);
         });
 
-        AssertMonotonic(Graduation.Time());
+        AssertMonotonic(Graduation.Time);
     }
 
     private static void AssertMonotonic(Seq<Graduation> series) {

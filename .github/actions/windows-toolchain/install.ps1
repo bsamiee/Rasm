@@ -43,27 +43,21 @@ $root = (New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP '
 $staging = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'downloads')).FullName
 $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
 $cmake = "cmake-$($Versions.cmake)-windows-x86_64"
-$llvm = Join-Path $root 'llvm'
+$llvm = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'llvm')).FullName
 $llvmTree = "clang+llvm-$($Versions.llvm)-x86_64-pc-windows-msvc"
 $llvmFiles = 'bin/clang.exe', 'bin/clang++.exe', 'bin/clang-cl.exe', 'bin/libclang.dll', 'lib/clang' | ForEach-Object { "$llvmTree/$_" }
 
 & $tar -xf ("https://github.com/Kitware/CMake/releases/download/v$($Versions.cmake)/$cmake.zip" | Save-SdkArchive -Into $staging) -C $root
 # Driver, compiler runtime and resource directory, without the LLVM SDK libraries
-$null = New-Item -ItemType Directory -Force -Path $llvm
 zstd.exe --memory=1024MB -dc ("https://github.com/llvm/llvm-project/releases/download/llvmorg-$($Versions.llvm)/$([uri]::EscapeDataString("$llvmTree.tar.zst"))" | Save-SdkArchive -Into $staging) |
     & $tar -xf - -C $llvm --strip-components=1 @llvmFiles
 
 $slices = @{
     'ci-rust'   = {
+        cargo clippy --version | Out-Host
         # Linking through Conda relocates sqlite3.pc and installs the pkg-config entrypoint
         $library = Join-Path $root 'conda/Library'
-        $packages = @(
-            'sqlite-3.55.0-h9c079cd_100.conda'
-            'libsqlite-3.55.0-h6990d8e_100.conda'
-            'pkgconf-3.0.11-pkg_config_h92eb25d_1.conda'
-            'libpkgconf-3.0.11-h7a3f0e1_1.conda'
-        ) | ForEach-Object { "https://conda.anaconda.org/conda-forge/win-64/$_" } | Save-SdkArchive -Into $staging
-        & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --offline --no-default-packages --prefix (Split-Path $library) @packages | Out-Host
+        & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --override-channels -c conda-forge --no-default-packages --prefix (Split-Path $library) sqlite pkg-config | Out-Host
         @{
             Variables = [ordered] @{
                 CMAKE_GENERATOR     = 'Ninja'
@@ -77,36 +71,45 @@ $slices = @{
         }
     }
     'ci-dotnet' = {
-        $source = (New-Item -ItemType Directory -Force -Path (Join-Path $staging 'clangsharp')).FullName
         $bin = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin')).FullName
-        $generator = Join-Path $root 'clangsharp'
-        & $tar -xf ("https://github.com/dotnet/ClangSharp/archive/refs/tags/v$($Versions.clangsharp).tar.gz" | Save-SdkArchive -Into $staging) -C $source --strip-components=1
+        $generator = Join-Path $env:GITHUB_WORKSPACE '.cache/clangsharp'
         @(
             "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/resvg-win-x86_64.zip"
             "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/usvg-win-x86_64.zip"
             "https://github.com/Ortham/svg_to_ico/releases/download/$($Versions.svg_to_ico)/svg_to_ico.7z"
         ) | Save-SdkArchive -Into $staging | ForEach-Object { & $tar -xf $_ -C $bin }
         dotnet tool install dotnet-dump --version $Versions.'dotnet-dump' --tool-path $bin | Out-Host
-        # The platform package's patches, which the flake output carries as one text
-        $patch = Join-Path $staging 'clangsharp.patch'
-        Set-Content -LiteralPath $patch -Value $Versions.'clangsharp-patch' -NoNewline
-        git -C $source apply $patch
-        # SDK resolves global.json from the working folder, so ClangSharp's own pin applies inside its tree
-        Set-Location -LiteralPath $source
-        dotnet publish 'sources/ClangSharpPInvokeGenerator' --runtime win-x64 --no-self-contained -p:RuntimeIdentifiers= -p:PublishAot=false --output $generator | Out-Host
+        $stamp = Join-Path $generator '.version'
+        $expected = "$($Versions.clangsharp):$([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([string] $Versions.'clangsharp-patch'))))"
+        $cached = (Test-Path -LiteralPath (Join-Path $generator 'ClangSharpPInvokeGenerator.exe')) -and (Test-Path -LiteralPath $stamp) -and ((Get-Content -LiteralPath $stamp -Raw) -ceq $expected)
+        @($cached) | Where-Object { -not $_ } | ForEach-Object {
+            $source = (New-Item -ItemType Directory -Force -Path (Join-Path $staging 'clangsharp')).FullName
+            & $tar -xf ("https://github.com/dotnet/ClangSharp/archive/refs/tags/v$($Versions.clangsharp).tar.gz" | Save-SdkArchive -Into $staging) -C $source --strip-components=1
+            $patch = Join-Path $staging 'clangsharp.patch'
+            Set-Content -LiteralPath $patch -Value $Versions.'clangsharp-patch' -NoNewline
+            git -C $source apply $patch
+            Push-Location -LiteralPath $source
+            try {
+                dotnet publish 'sources/ClangSharpPInvokeGenerator' --runtime win-x64 --no-self-contained -p:RuntimeIdentifiers= -p:PublishAot=false --output $generator | Out-Host
+            } finally {
+                Pop-Location
+            }
+            Set-Content -LiteralPath $stamp -Value $expected -NoNewline
+        }
         @{
-            # Rows of the flake's dotnet and dotnet-crash slices
             Variables = @{
                 DOTNET_DbgEnableMiniDump        = '1'
                 DOTNET_DbgMiniDumpType          = '1'
                 DOTNET_DbgMiniDumpName          = Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp'
                 NX_DOTNET_REQUIRE_PROJECT_GRAPH = 'true'
+                ROSLYN_CACHE_PATH               = Join-Path $env:GITHUB_WORKSPACE '.cache/roslyn'
             }
             Paths     = $bin, $generator
         }
     }
 }
 $slice = & ($slices[$Sdk] ?? { throw "SDK slice '$Sdk' is not one of: $($slices.Keys -join ', ')" })
+pnpm install --frozen-lockfile
 
 Add-Content -LiteralPath $env:GITHUB_ENV -Value $slice.Variables.GetEnumerator().ForEach({ "$($_.Key)=$($_.Value)" })
-Add-Content -LiteralPath $env:GITHUB_PATH -Value ($slice.Paths + (Join-Path $llvm 'bin') + (Join-Path $root "$cmake/bin"))
+Add-Content -LiteralPath $env:GITHUB_PATH -Value ($slice.Paths + (Join-Path $llvm 'bin') + (Join-Path $root "$cmake/bin") + (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin'))

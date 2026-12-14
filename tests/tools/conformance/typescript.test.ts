@@ -22,7 +22,7 @@ describe('typescript', () => {
             checked({
                 projects: { app: { projectFiles: [] } },
                 files: {
-                    'libs/app/tsconfig.browser.json': { include: ['**/*.browser.ts'] },
+                    'libs/app/tsconfig.browser.json': { extends: '../../tsconfig.base.json', include: ['**/*.browser.ts'] },
                     'libs/app/main.browser.ts': 'export const platform = "browser";',
                 },
             }),
@@ -72,19 +72,19 @@ describe('typescript', () => {
             files: {
                 'libs/bad/tsconfig.json': '{ invalid json',
                 'libs/bad/package.json': '{ invalid json',
-                'libs/defaults/tsconfig.json': { compilerOptions: { outDir: 'dist' }, exclude: ['node_modules', 'dist/**'] },
-                'libs/omit-out/tsconfig.json': { compilerOptions: { outDir: 'dist' }, exclude: ['**/*.node.ts'] },
-                'libs/omit-out/tsconfig.valid.json': { compilerOptions: { outDir: 'dist' }, exclude: ['${configDir}/dist', '**/*.node.ts'] },
-                'libs/empty-exclude/tsconfig.json': { compilerOptions: { outDir: 'dist' }, exclude: [] },
-                'libs/non-solution/tsconfig.json': { files: [], include: ['**/*.ts'], references: [{ path: './tsconfig.lib.json' }], compilerOptions: { outDir: 'dist' }, exclude: ['**/*.test.ts'] },
-                'libs/non-solution/tsconfig.lib.json': { compilerOptions: { composite: true } },
+                'libs/defaults/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: ['node_modules', 'dist/**'] },
+                'libs/omit-out/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: ['**/*.node.ts'] },
+                'libs/omit-out/tsconfig.valid.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: ['${configDir}/dist', '**/*.node.ts'] },
+                'libs/empty-exclude/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: [] },
+                'libs/non-solution/tsconfig.json': { extends: '../../tsconfig.base.json', files: [], include: ['**/*.ts'], references: [{ path: './tsconfig.lib.json' }], compilerOptions: { outDir: 'dist' }, exclude: ['**/*.test.ts'] },
+                'libs/non-solution/tsconfig.lib.json': { extends: '../../tsconfig.base.json', compilerOptions: { composite: true } },
                 'libs/non-solution/entry.ts': 'export const value = 1;\n',
                 'libs/solution/tsconfig.json': { files: [], references: [{ path: './tsconfig.lib.json' }], compilerOptions: { outDir: 'dist' }, exclude: ['**/*.test.ts'] },
-                'libs/solution/tsconfig.lib.json': { compilerOptions: { composite: true } },
-                'libs/no-emit/tsconfig.json': { compilerOptions: { noEmit: true, outDir: 'dist' }, exclude: ['*.workers.test.ts'] },
-                'libs/out-pkg/tsconfig.json': { compilerOptions: { outDir: 'dist' } },
+                'libs/solution/tsconfig.lib.json': { extends: '../../tsconfig.base.json', compilerOptions: { composite: true } },
+                'libs/no-emit/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { noEmit: true, outDir: 'dist' }, exclude: ['*.workers.test.ts'] },
+                'libs/out-pkg/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' } },
                 'libs/out-pkg/dist/package.json': {},
-                'libs/root-out/tsconfig.json': { compilerOptions: { outDir: '.' } },
+                'libs/root-out/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: '.' } },
                 'libs/root-out/package.json': { name: '@test/root-out', description: 'Root outDir package', type: 'module' },
                 'libs/consumer/package.json': { name: '@test/consumer', description: 'Consumer package', type: 'module', exports: { './secret': './dist/secret.js', './package.json': './package.json' } },
             },
@@ -97,6 +97,7 @@ describe('typescript', () => {
     it('enforces tsconfig hygiene with case-insensitive defaults, preserves overrides back to defaults, gates useDefineForClassFields on ES2022+, and checks @types/node parity', async () => {
         const expected = [
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'sets "composite": false, omit it or set "noEmit": true' },
+            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'sets "incremental": false, omit it so TypeScript keeps incremental build info' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'declares compilerOptions.paths, resolve package subpaths through package.json instead' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states an include its base or the TypeScript default already selects, drop it' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.types, drop it' },
@@ -107,6 +108,8 @@ describe('typescript', () => {
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.moduleResolution, drop it' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'references forbidden src/, internal/, or index.ts path' },
             { sourceProject: 'bad-rootdir', file: 'libs/bad-rootdir/tsconfig.json', message: 'references forbidden src/, internal/, or index.ts path' },
+            { sourceProject: 'no-base', file: 'libs/no-base/tsconfig.json', message: 'concrete tsconfig must extend tsconfig.base.json directly or transitively' },
+            { sourceProject: 'bad-ts', file: 'libs/bad-ts/package.json', message: 'must omit package.json os field, derive platform constraints structurally from inputs instead' },
             { sourceProject: 'bad-ts', file: 'libs/bad-ts/package.json', message: "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies" },
             { sourceProject: 'missing-node', file: 'libs/missing-node/package.json', message: "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies" },
         ];
@@ -115,6 +118,7 @@ describe('typescript', () => {
             projects: {
                 'bad-ts': { projectFiles: [] },
                 'bad-rootdir': { projectFiles: [] },
+                'no-base': { projectFiles: [] },
                 'missing-node': { projectFiles: [] },
                 'override-default': { projectFiles: [] },
                 'legacy-target': { projectFiles: [] },
@@ -124,20 +128,21 @@ describe('typescript', () => {
             },
             files: {
                 'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true, types: [] } },
-                'tsconfig.allow-js.json': { compilerOptions: { allowJs: true, types: [] } },
-                'libs/bad-ts/package.json': { name: '@test/bad-ts', description: 'Valid package description', type: 'module', devDependencies: { '@types/node': 'catalog:' } },
+                'tsconfig.allow-js.json': { extends: './tsconfig.base.json', compilerOptions: { allowJs: true } },
+                'libs/bad-ts/package.json': { name: '@test/bad-ts', description: 'Valid package description', type: 'module', os: ['darwin'], devDependencies: { '@types/node': 'catalog:' } },
                 'libs/bad-ts/tsconfig.json': {
                     extends: '../../tsconfig.base.json',
-                    compilerOptions: { composite: false, types: [], strict: true, strictNullChecks: true, isolatedModules: true, useDefineForClassFields: true, moduleResolution: 'NodeNext', paths: { '#alias': ['./internal/a.ts'] } },
+                    compilerOptions: { composite: false, incremental: false, types: [], strict: true, strictNullChecks: true, isolatedModules: true, useDefineForClassFields: true, moduleResolution: 'NodeNext', paths: { '#alias': ['./internal/a.ts'] } },
                     include: ['**/*'],
                 },
-                'libs/bad-rootdir/tsconfig.json': { compilerOptions: { rootDir: 'src' } },
+                'libs/bad-rootdir/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { rootDir: 'src' } },
+                'libs/no-base/tsconfig.json': { compilerOptions: { noEmit: true } },
                 'libs/missing-node/package.json': { name: '@test/missing-node', description: 'Valid package description', type: 'module' },
                 'libs/missing-node/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { types: ['node'] } },
                 'libs/override-default/package.json': { name: '@test/override-default', description: 'Overrides inherited allowJs back to false', type: 'module' },
                 'libs/override-default/tsconfig.json': { extends: '../../tsconfig.allow-js.json', compilerOptions: { allowJs: false } },
                 'libs/legacy-target/package.json': { name: '@test/legacy-target', description: 'Legacy target keeping useDefineForClassFields', type: 'module' },
-                'libs/legacy-target/tsconfig.json': { compilerOptions: { target: 'es2015', useDefineForClassFields: true } },
+                'libs/legacy-target/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { target: 'es2015', useDefineForClassFields: true } },
                 'libs/codegen/package.json': { name: '@test/codegen', description: 'Codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: { command: 'node codegen.ts' } } } },
                 'libs/codegen/tsconfig.json': { extends: '../../tsconfig.base.json' },
                 'libs/codegen-shorthand/package.json': { name: '@test/codegen-shorthand', description: 'Shorthand codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: 'node codegen.ts' } } },
@@ -203,7 +208,7 @@ describe('typescript', () => {
                 },
                 'libs/typescript/web/routing/ok.ts': '',
                 'libs/typescript/web/routing/src/index.ts': '',
-                'libs/typescript/web/routing/tsconfig.json': {},
+                'libs/typescript/web/routing/tsconfig.json': { extends: '../../../../tsconfig.base.json' },
                 'libs/misplaced-pkg/package.json': {
                     name: '@test/misplaced-pkg',
                     description: 'Misplaced package.json export',
@@ -217,7 +222,7 @@ describe('typescript', () => {
                     exports: { './entry': './entry.ts', './package.json': './package.json' },
                 },
                 'libs/undescribed/entry.ts': '',
-                'libs/undescribed/tsconfig.json': {},
+                'libs/undescribed/tsconfig.json': { extends: '../../tsconfig.base.json' },
                 'libs/string-exports/package.json': {
                     name: '@test/string-exports',
                     description: 'String shorthand exports package',
@@ -248,7 +253,7 @@ describe('typescript', () => {
                 'libs/typescript/web/hosting/server/node.ts': '',
                 'libs/typescript/web/hosting/styles.css': '',
                 'libs/typescript/web/hosting/tsconfig.base.json': {},
-                'libs/typescript/web/hosting/tsconfig.json': {},
+                'libs/typescript/web/hosting/tsconfig.json': { extends: '../../../../tsconfig.base.json' },
                 'libs/plugin/package.json': {
                     name: '@test/plugin',
                     description: 'Nx plugin package',
@@ -267,7 +272,7 @@ describe('typescript', () => {
                 'libs/plugin/plugin.ts': '',
                 'libs/plugin/executors.json': { executors: {} },
                 'libs/plugin/generators.json': { generators: {} },
-                'libs/plugin/tsconfig.json': {},
+                'libs/plugin/tsconfig.json': { extends: '../../tsconfig.base.json' },
             },
         });
 
@@ -295,7 +300,7 @@ describe('typescript', () => {
                     exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' },
                 },
                 'libs/good-types/client.d.ts': '',
-                'libs/good-types/tsconfig.json': {},
+                'libs/good-types/tsconfig.json': { extends: '../../tsconfig.base.json' },
                 'libs/bad-types-path/package.json': {
                     name: '@test/bad-types-path',
                     description: 'Wrong types path for subpath',
@@ -303,7 +308,7 @@ describe('typescript', () => {
                     exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' },
                 },
                 'libs/bad-types-path/other.d.ts': '',
-                'libs/bad-types-path/tsconfig.json': {},
+                'libs/bad-types-path/tsconfig.json': { extends: '../../tsconfig.base.json' },
                 'libs/bad-types-extra/package.json': {
                     name: '@test/bad-types-extra',
                     description: 'Extra condition beside ambient types',
@@ -312,7 +317,7 @@ describe('typescript', () => {
                 },
                 'libs/bad-types-extra/client.d.ts': '',
                 'libs/bad-types-extra/client.ts': '',
-                'libs/bad-types-extra/tsconfig.json': {},
+                'libs/bad-types-extra/tsconfig.json': { extends: '../../tsconfig.base.json' },
             },
         });
 

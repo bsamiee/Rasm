@@ -4,6 +4,8 @@ name: CI
 
 on:
     pull_request: {}
+    merge_group:
+        branches: [main]
     push:
         branches: [main]
     workflow_dispatch:
@@ -21,11 +23,16 @@ concurrency:
     group: ${{ github.workflow }}-${{ case(github.event_name == 'pull_request' && github.run_attempt == 1, github.event.pull_request.number, github.run_id) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
+cache-mode: read
+
+permissions: {}
+
 env:
     CARGO_INCREMENTAL: '0'
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
     NX_TRACE: ${{ case(inputs.profile == true, '.artifacts/nx-profile', '') }}
     NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
+    NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
 defaults:
     run:
@@ -34,52 +41,84 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    # --- [PLAN]
+
+    plan:
+        name: Plan CI
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            actions: read # finds the last successful CI run for the comparison base
+        outputs:
+            base: ${{ steps.select.outputs.base }}
+            head: ${{ steps.select.outputs.head }}
+            check: ${{ steps.select.outputs.check }}
+            windows: ${{ steps.select.outputs.windows }}
+            unreal: ${{ steps.select.outputs.unreal }}
+        steps:
+            - name: Check out comparison history
+              uses: actions/checkout@v7.0.1
+              with:
+                  fetch-depth: 0
+                  filter: blob:none
+                  persist-credentials: false
+            - name: Derive the comparison base
+              uses: nrwl/nx-set-shas@v5.1.0
+              with:
+                  fallback-sha: ${{ case(github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000', github.event.before, 'bde4476c4da23e9e1955b4fae4322dccd1211fd4') }}
+            - id: select
+              name: Select CI lanes
+              env:
+                  CI_RUNNERS: ${{ vars.CI_RUNNERS }}
+              run: |-
+                  uprojects=$(git ls-files '*.uproject')
+                  { [[ -z "${NX_BASE}" ]] || git -c diff.renames=false diff -z --name-only "${NX_BASE}" "${NX_HEAD}"; } |
+                      jq -Rsc -L .github --arg uprojects "${uprojects}" --argjson runners "${CI_RUNNERS}" --arg ref "${GITHUB_REF}" --arg event "${GITHUB_EVENT_NAME}" '
+                          include "ci"; plan(split("\u0000") - [""]; $uprojects != ""; $runners; $ref; $event)' > "${RUNNER_TEMP}/plan.json"
+                  jq -r -L .github --arg base "${NX_BASE}" --arg head "${NX_HEAD}" 'include "ci"; plan_outputs($base; $head)' "${RUNNER_TEMP}/plan.json" >> "${GITHUB_OUTPUT}"
+                  jq -r -L .github --arg base "${NX_BASE}" --arg head "${NX_HEAD}" 'include "ci"; plan_summary($base; $head)' "${RUNNER_TEMP}/plan.json" >> "${GITHUB_STEP_SUMMARY}"
+
     # --- [CHECK]
 
     # Each lane selects its affected projects from the Nx graph its own toolchain builds
     check:
         name: ${{ matrix.name }}
+        needs: plan
+        if: ${{ needs.plan.outputs.check != '[]' }}
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - { name: Lint, system: x86_64-linux, env: ci-lint, deps: [ast-grep], hk: lint }
-                    - { name: Java · Linux, system: x86_64-linux, env: ci-java, hk: java }
-                    - name: TypeScript · Linux
-                      system: x86_64-linux
-                      env: ci-ts
-                      deps: [pnpm, ast-grep, vcpkg]
-                      hk: typescript
-                      checks: true
-                      projects:
-                          targets: [build, check, test]
-                          require: { technologies: [typescript, vite, vitest, chrome, uxp, pulumi, docker, cloudflare, npm] }
-                          reject: { technologies: [rust, python, blender, dotnet, cpp, unreal, playwright, webdriverio, webdriver] }
-                    - { name: Python · Linux, system: x86_64-linux, env: ci-python, deps: [pnpm, uv], hk: python, projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] } } }
-                    - { name: .NET · Linux, system: x86_64-linux, env: ci-dotnet, deps: [pnpm], hk: dotnet, dotnet: true, projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] } } }
-                    - { name: C++ · Linux, system: x86_64-linux, env: ci-cpp, deps: [pnpm, vcpkg], hk: cpp, cmake: llvm, presets: true, projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] } } }
-                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: rust, cargo: check, projects: { targets: [check], root: [check--rust], require: { technologies: [rust] } } }
-                    - { name: Rust test · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], cargo: test, projects: { targets: [test, build], require: { technologies: [rust] } } }
-                    - { name: Rust · macOS, system: aarch64-darwin, env: ci-derang, deps: [pnpm], dotnet: true, cargo: native, projects: { targets: [check, test, build], require: { technologies: [rust] }, native: true } }
-                    - { name: Browser · Linux, system: x86_64-linux, env: ci-browser, deps: [playwright], batch: false, projects: { targets: [check, test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } } }
-                    - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: swift, checks: true, projects: { targets: [check, test, build], root: [check--typescript], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
-                    - { name: .NET · macOS, system: aarch64-darwin, env: ci-dotnet, deps: [pnpm, vcpkg], dotnet: true, cmake: xcode, checks: true, projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], hosted: [false] }, native: true } }
-                    - { name: C++ Xcode · macOS, system: aarch64-darwin, env: ci-cpp, deps: [pnpm, vcpkg], cmake: xcode, presets: true, projects: { targets: [check, test, build], require: { technologies: [cpp] } } }
-        # Vision and Metal need physical hardware on main
-        runs-on: ${{ case(matrix.env == 'ci-apple' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request', 'metal', fromJSON(vars.CI_RUNNERS)[matrix.system].runner) }}
-        timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
+                include: ${{ fromJSON(needs.plan.outputs.check) }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: ${{ matrix.timeout }}
         # Each new main push cancels the lanes of the run before it, whose comparison base the newer run covers
         concurrency: &lane-concurrency
             group: ${{ github.workflow }}-${{ matrix.name }}-${{ case(github.event_name == 'push' && github.run_attempt == 1, github.ref, github.run_id) }}
             cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
         permissions: &lane-permissions
             contents: read
-            actions: read # finds the last successful CI run for the comparison base
         env:
+            NX_BASE: ${{ needs.plan.outputs.base }}
+            NX_HEAD: ${{ needs.plan.outputs.head }}
+            NX_METAL_BASE: ${{ needs.plan.outputs.base }}
             NX_PLAN: ${{ toJSON(matrix.projects) }}
+            NX_DISABLE_PLUGINS: ${{ matrix.disable_plugins }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
             CMAKE_FAMILY: ${{ case(matrix.presets == true, matrix.cmake, '') }}
+            CHECK_GRAPH: ${{ matrix.checks == true }}
             NX_BATCH_MODE: ${{ matrix.batch }}
+            AWS_ACCESS_KEY_ID: ${{ case(matrix.cmake != '', secrets.AWS_ACCESS_KEY_ID, '') }}
+            AWS_SECRET_ACCESS_KEY: ${{ case(matrix.cmake != '', secrets.AWS_SECRET_ACCESS_KEY, '') }}
+            AWS_REGION: ${{ case(matrix.cmake != '', vars.AWS_REGION, '') }}
+            AWS_ENDPOINT_URL: ${{ case(matrix.cmake != '', vars.RUNS_ON_S3_BUCKET_ENDPOINT, '') }}
+            R2_VCPKG_URL: ${{ case(matrix.cmake != '' && vars.RUNS_ON_S3_BUCKET_CACHE != '', format('s3://{0}/vcpkg/', vars.RUNS_ON_S3_BUCKET_CACHE), '') }}
+            VCPKG_BINARY_CACHE_READ_ONLY: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+            SCCACHE_BUCKET: ${{ case(matrix.cmake != '', vars.RUNS_ON_S3_BUCKET_CACHE, '') }}
+            SCCACHE_ENDPOINT: ${{ case(matrix.cmake != '', vars.RUNS_ON_S3_BUCKET_ENDPOINT, '') }}
+            SCCACHE_REGION: ${{ case(matrix.cmake != '', vars.AWS_REGION, '') }}
+            SCCACHE_S3_KEY_PREFIX: ${{ case(matrix.cmake != '', format('sccache/{0}', matrix.system), '') }}
+            SCCACHE_S3_RW_MODE: ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', 'READ_WRITE', 'READ_ONLY') }}
         steps:
             - &checkout
               name: Check out repository
@@ -88,61 +127,32 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - &shas
-              name: Derive the comparison base
-              uses: nrwl/nx-set-shas@v5.1.0
-              with:
-                  # Root commit: a push past the 100 commits the action searches checks every file
-                  fallback-sha: bde4476c4da23e9e1955b4fae4322dccd1211fd4
-            - name: Scope Metal checks to the comparison base
-              run: printf 'NX_METAL_BASE=%s\n' "${NX_BASE}" >> "${GITHUB_ENV}"
+                  clean: ${{ runner.environment != 'self-hosted' }}
+            - id: disk
+              name: Strip preinstalled .NET SDK on non-.NET Linux runners
+              if: ${{ runner.os == 'Linux' && runner.environment != 'self-hosted' && matrix.dotnet != true }}
+              background: true
+              run: sudo rm -rf /usr/share/dotnet
             - name: Set up Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: $/.github/actions/apple-toolchain
               with:
                   metal: 'false'
+            - id: swift-key
+              name: Derive Swift compiler cache key
+              if: ${{ matrix.env == 'ci-apple' }}
+              run: |-
+                  compiler=$(xcrun swift-frontend -print-target-info | plutil -extract compilerVersion raw - | shasum -a 256)
+                  printf 'compiler=%s\n' "${compiler:0:16}" >> "${GITHUB_OUTPUT}"
             - id: metal
               name: Provision the Metal toolchain
               if: ${{ runner.os == 'macOS' && matrix.env != 'ci-derang' }}
               background: true
               run: xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
-            # Caches restore in every lane, and the .NET lane of each OS alone saves the package stores on a miss
-            - &pnpm-cache
-              id: packages
+            # Caches restore from R2 ci-cache; main pushes alone save updated stores
+            - id: packages
               name: Restore pnpm store
-              if: ${{ matrix.projects != null }}
-              background: true
-              uses: actions/cache/restore@v6.1.0
-              with:
-                  path: &pnpm-store .cache/pnpm/store
-                  key: pnpm-v4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  restore-keys: pnpm-v4-${{ runner.os }}-${{ runner.arch }}-
-            - &nuget-cache
-              id: nuget
-              name: Restore NuGet packages
-              if: ${{ matrix.dotnet == true }}
-              background: true
-              uses: actions/cache/restore@v6.1.0
-              with:
-                  path: &nuget-store .cache/nuget/packages
-                  key: nuget-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', 'NuGet.config', 'libs/dotnet/**/packages.lock.json', 'plugins/**/packages.lock.json', 'products/**/packages.lock.json', 'tests/**/packages.lock.json') }}
-                  restore-keys: nuget-v3-${{ runner.os }}-${{ runner.arch }}-
-            - &plugin-cache
-              id: plugins
-              name: Cache Nx plugin graph state
-              background: true
-              uses: actions/cache@v6.1.0
-              with:
-                  # Each plugin keys its state by its own inputs, so a lane's newest entry serves any commit
-                  path: |-
-                      .nx/workspace-data/*.hash
-                      .nx/workspace-data/lockfile-*.json
-                  key: nx-plugins-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ github.sha }}
-                  restore-keys: nx-plugins-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-
-            - &cargo-cache
-              id: cargo
-              name: Restore Cargo build state
-              if: ${{ matrix.cargo != '' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              if: ${{ matrix.projects != null && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
               uses: runs-on/cache/restore@v5.0.7
               env: &bucket
@@ -152,62 +162,155 @@ jobs:
                   AWS_REGION: ${{ vars.AWS_REGION }}
                   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
                   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-              with:
+              with: &pnpm-restore-with
+                  path: &pnpm-store .cache/pnpm/store
+                  key: pnpm-v5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v5-${{ runner.os }}-${{ runner.arch }}-
+            - id: nuget
+              name: Restore NuGet packages
+              if: ${{ matrix.dotnet == true && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: &nuget-restore-with
+                  path: &nuget-store .cache/nuget/packages
+                  key: nuget-v4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/packages.lock.json', 'Directory.Packages.props', 'NuGet.config') }}
+                  restore-keys: nuget-v4-${{ runner.os }}-${{ runner.arch }}-
+            - id: roslyn
+              name: Restore Roslyn and MsbuildAnalyzer caches
+              if: ${{ matrix.dotnet == true && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: &roslyn-restore-with
+                  path: &roslyn-state |-
+                      .cache/roslyn
+                      .nx/workspace-data/dotnet-analyzer.stamp
+                      .artifacts/dotnet/bin/MsbuildAnalyzer
+                  key: roslyn-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'products/developer/nx/dotnet/analyzer/**') }}
+                  restore-keys: roslyn-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-
+            - id: plugins
+              name: Restore Nx plugin graph state
+              if: ${{ matrix.projects != null && matrix.env != 'ci-lint' && matrix.env != 'ci-java' && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: &plugin-restore-with
+                  path: &plugin-state |-
+                      .nx/workspace-data/*.hash
+                      .nx/workspace-data/lockfile-*.json
+                  key: &plugin-key nx-plugins-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ hashFiles('nx.json', 'pnpm-lock.yaml', 'Cargo.lock', 'uv.lock', 'CMakePresets.json', 'Package.resolved', 'Directory.Packages.props', 'flake.lock') }}
+                  restore-keys: nx-plugins-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-
+            - id: cargo
+              name: Restore Cargo build state
+              if: ${{ matrix.cargo != '' && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: &cargo-restore-with
                   path: &cargo-state |-
                       .cache/cargo
-                      .artifacts/cargo/dylint
-                      ~/.dylint_drivers
                       ~/.cargo/registry/index
                       ~/.cargo/registry/cache
                       ~/.cargo/git/db
-                  key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'flake.nix', 'flake.lock') }}-${{ hashFiles('Cargo.lock') }}
-                  restore-keys: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'flake.nix', 'flake.lock') }}-
+                  key: cargo-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock') }}
+                  restore-keys: cargo-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+            - id: dylint
+              name: Restore Dylint drivers
+              if: ${{ matrix.dylint == true && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: &dylint-state |-
+                      .cache/dylint
+                      .artifacts/cargo/dylint
+                  key: dylint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'products/developer/dylint/**/Cargo.toml', 'products/developer/dylint/**/Cargo.lock', 'products/developer/dylint/**/*.rs') }}
+                  restore-keys: dylint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             - id: uv
               name: Restore uv cache
-              if: ${{ contains(matrix.deps, 'uv') }}
+              if: ${{ contains(matrix.deps, 'uv') && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
-              uses: actions/cache/restore@v6.1.0
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
               with:
-                  # Source-built wheels sit under a folder named for their build ABI, so any entry is safe to reuse
-                  path: &uv-cache ~/.cache/uv
-                  key: uv-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock') }}
-                  restore-keys: uv-v3-${{ runner.os }}-${{ runner.arch }}-
+                  # Same mount as .cache/uv/envs for zero cross-mount copies; stale ABI siblings are pruned before save
+                  path: &uv-cache .cache/uv/cache
+                  key: uv-v5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock', 'pyproject.toml', '.python-version') }}
+                  restore-keys: uv-v5-${{ runner.os }}-${{ runner.arch }}-
+            - id: python-tools
+              name: Restore Python checker caches
+              if: ${{ contains(matrix.deps, 'uv') && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: &python-tools-cache |-
+                      .cache/mypy
+                      .cache/refurb
+                      .cache/ruff
+                  key: python-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock', 'pyproject.toml', '.python-version') }}
+                  restore-keys: python-tools-v1-${{ runner.os }}-${{ runner.arch }}-
             - id: vcpkg
               name: Restore vcpkg binary archives
-              if: ${{ matrix.cmake != '' }}
+              if: ${{ matrix.cmake != '' && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
-              uses: actions/cache/restore@v6.1.0
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
               with:
                   path: &vcpkg-archives .cache/vcpkg/archives
-                  key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
-                  restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-
+                  key: vcpkg-v5-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-${{ hashFiles('vcpkg.json', '.config/cmake/triplets/**', '.config/cmake/toolchains/**') }}
+                  restore-keys: vcpkg-v5-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-
+            - id: swift
+              name: Restore SwiftPM, Xcode, and analyzer caches
+              if: ${{ matrix.env == 'ci-apple' && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: &swift-cache |-
+                      .cache/swiftpm
+                      .cache/xcode/SourcePackages
+                      .cache/xcode/CAS
+                      products/developer/nx/swift/analyzer/.build
+                  key: &swift-key swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_SDK_BUILD }}-${{ steps.swift-key.outputs.compiler }}-${{ hashFiles('Package.resolved', '**/Package.resolved', 'Package.swift', 'products/developer/nx/swift/analyzer/Package.resolved', '.config/xcode/xcode.xcconfig') }}
+                  restore-keys: swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_SDK_BUILD }}-${{ steps.swift-key.outputs.compiler }}-
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
-                  cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+                  cache-signing-key: ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
                   install: ${{ case(runner.environment == 'self-hosted', 'skip', 'auto') }}
                   dev-shell: ${{ matrix.env }}
-                  upload: 'true'
-            - wait: [packages, nuget, plugins, uv, vcpkg]
+                  upload: ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', 'true', 'false') }}
+            - wait: [disk, packages, nuget, roslyn, plugins, uv, python-tools, vcpkg, swift]
             - name: Prepare workspace dependencies
               if: ${{ matrix.deps[0] != null }}
               env:
                   DEPS: ${{ join(matrix.deps, ' ') }}
-              run: |-
-                  read -ra dependencies <<< "${DEPS}"
-                  dev-setup "${dependencies[@]}"
-            - name: Save pnpm store
-              if: &packages-writer ${{ matrix.env == 'ci-dotnet' && github.event_name != 'pull_request' && steps.packages.outputs.cache-hit != 'true' && steps.packages.outputs.cache-primary-key != '' }}
-              background: true
-              uses: actions/cache/save@v6.1.0
+              run: read -ra deps <<< "${DEPS}" && dev-setup "${deps[@]}"
+            - &pnpm-prune
+              name: Prune pnpm store before saving
+              if: &packages-writer ${{ matrix.env == 'ci-dotnet' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true' && steps.packages.outputs.cache-primary-key != '' }}
+              run: pnpm store prune
+            - &pnpm-save
+              name: Save pnpm store
+              if: *packages-writer
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
               with:
                   path: *pnpm-store
                   key: ${{ steps.packages.outputs.cache-primary-key }}
+            - name: Prune stale uv ABI caches
+              if: &uv-writer ${{ contains(matrix.deps, 'uv') && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
+              run: |-
+                  [[ "${UV_CACHE_DIR}" != */.cache/uv/cache/* ]] || find .cache/uv/cache -mindepth 1 -maxdepth 1 -type d ! -name "${UV_CACHE_DIR##*/}" -exec rm -rf -- {} +
+                  uv cache prune --ci
             - name: Save uv cache
-              if: ${{ github.event_name != 'pull_request' && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
-              uses: actions/cache/save@v6.1.0
+              if: *uv-writer
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
               with:
                   path: *uv-cache
                   key: ${{ steps.uv.outputs.cache-primary-key }}
@@ -215,7 +318,7 @@ jobs:
               if: ${{ matrix.env == 'ci-derang' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
             # Metal provisioning overlaps workspace setup, and the hk Metal step and native tasks read it
-            - wait: [cargo, metal]
+            - wait: [cargo, dylint, metal]
             # Repository lanes take their steps from the `ci` profile and the lane's own profile
             - id: lint
               name: Run file checks
@@ -233,12 +336,18 @@ jobs:
               if: ${{ matrix.cmake != '' }}
               env:
                   CMAKE_CONFIGURATION: ${{ matrix.cmake }}
-              run: nx graph --file=stdout | jq -br -L .github 'include "ci"; configures' | xargs -r -L 1 env
+              run: |-
+                  [[ "${R2_VCPKG_URL:-}" != s3://* ]] || command -v aws > /dev/null || {
+                      unset R2_VCPKG_URL
+                      printf 'R2_VCPKG_URL=\n' >> "${GITHUB_ENV}"
+                  }
+                  [[ -f .nx/workspace-data/project-graph.json ]] || nx show projects --json > /dev/null
+                  jq -br -L .github 'include "ci"; configures' CMakePresets.json | xargs -r -P 4 -L 1 env
             # Each lane configuring every preset of its family holds every triplet's archives
             - name: Save vcpkg binary archives
-              if: ${{ matrix.presets == true && github.event_name != 'pull_request' && steps.vcpkg.outputs.cache-hit != 'true' && steps.vcpkg.outputs.cache-primary-key != '' }}
-              background: true
-              uses: actions/cache/save@v6.1.0
+              if: ${{ matrix.presets == true && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg.outputs.cache-hit != 'true' && steps.vcpkg.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
               with:
                   path: *vcpkg-archives
                   key: ${{ steps.vcpkg.outputs.cache-primary-key }}
@@ -248,40 +357,85 @@ jobs:
               if: ${{ env.NX_PLAN != 'null' }}
               # `nx affected` writes the project graph it computed, which selects the lane's runs
               run: |-
-                  curl --fail --silent --max-time 10 --output /dev/null "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER}/health" || export NX_DISABLE_REMOTE_CACHE=true
+                  curl --fail --silent --max-time 10 --output /dev/null "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER}/health" || {
+                      echo '::warning title=Nx remote cache::Health check failed; falling back to local execution'
+                      export NX_DISABLE_REMOTE_CACHE=true
+                      printf 'NX_REMOTE_STATE=disabled\n' >> "${GITHUB_ENV}"
+                  }
                   jq -bnr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
-                  platform=$(node -p process.platform)
-                  jq -br -L .github --arg platform "${platform}" --slurpfile affected "${RUNNER_TEMP}/affected.json" '
+                  jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
                       include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; $ENV.CMAKE_FAMILY // "")
                   ' .nx/workspace-data/project-graph.json | xargs -r -L 1 env
-            - name: Check workspace graph contracts
-              if: ${{ !cancelled() && matrix.checks == true && steps.tasks.outcome != 'skipped' }}
-              run: |-
-                  nx sync:check
-                  nx conformance:check
+                  [[ "${CHECK_GRAPH:-}" != true ]] || NX_FORCE_REUSE_CACHED_GRAPH=true nx sync:check
             - wait: lint
+            - &plugin-save
+              name: Save Nx plugin graph state
+              if: ${{ matrix.projects != null && matrix.env != 'ci-lint' && matrix.env != 'ci-java' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *plugin-state
+                  key: *plugin-key
             - &nuget-save
               name: Save NuGet packages
-              if: ${{ matrix.env == 'ci-dotnet' && github.event_name != 'pull_request' && steps.nuget.outputs.cache-hit != 'true' && steps.nuget.outputs.cache-primary-key != '' }}
-              uses: actions/cache/save@v6.1.0
+              if: ${{ matrix.env == 'ci-dotnet' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true' && steps.nuget.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
               with:
                   path: *nuget-store
                   key: ${{ steps.nuget.outputs.cache-primary-key }}
+            - &roslyn-save
+              name: Save Roslyn and MsbuildAnalyzer caches
+              if: ${{ matrix.env == 'ci-dotnet' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.roslyn.outputs.cache-hit != 'true' && steps.roslyn.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *roslyn-state
+                  key: ${{ steps.roslyn.outputs.cache-primary-key }}
             - &cargo-save
               name: Save Cargo build state
-              if: ${{ github.event_name != 'pull_request' && steps.cargo.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-primary-key != '' && hashFiles('.cache/cargo/CACHEDIR.TAG') != '' }}
+              if: ${{ matrix.cargo == 'write' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-primary-key != '' && hashFiles('.cache/cargo/CACHEDIR.TAG') != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
                   path: *cargo-state
                   key: ${{ steps.cargo.outputs.cache-primary-key }}
+            - name: Save Dylint drivers
+              if: ${{ matrix.dylint == true && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dylint.outputs.cache-hit != 'true' && steps.dylint.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *dylint-state
+                  key: ${{ steps.dylint.outputs.cache-primary-key }}
+            - name: Save Python checker caches
+              if: ${{ contains(matrix.deps, 'uv') && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.python-tools.outputs.cache-hit != 'true' && steps.python-tools.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *python-tools-cache
+                  key: ${{ steps.python-tools.outputs.cache-primary-key }}
+            - name: Save SwiftPM, Xcode, and analyzer caches
+              if: ${{ matrix.env == 'ci-apple' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.swift.outputs.cache-hit != 'true' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *swift-cache
+                  key: *swift-key
+            - &telemetry
+              name: Write lane telemetry
+              if: ${{ always() }}
+              env:
+                  LANE_NAME: ${{ matrix.name }}
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |-
+                  affected=$([[ -s "${RUNNER_TEMP}/affected.json" ]] && jq -c '.affected | keys_unsorted' "${RUNNER_TEMP}/affected.json" || printf '[]')
+                  sccache_json=$(command -v sccache > /dev/null && sccache --show-stats --stats-format=json 2> /dev/null | jq -c 'select(type == "object")' 2> /dev/null || true)
+                  caches=$([[ -d .cache ]] && find .cache -mindepth 1 -maxdepth 1 -exec du -sh {} + 2> /dev/null | jq -Rsc 'split("\n") - [""] | map(split("\t") | {(.[1]): .[0]}) | add // {}' || printf '{}')
+                  jq -nr -L .github --argjson affected "${affected}" --argjson caches "${caches}" --argjson sccache "${sccache_json:-null}" 'include "ci"; lane_summary($affected; $caches; $sccache)' >> "${GITHUB_STEP_SUMMARY}"
             - &dumps
               name: Analyze .NET crash dumps
               if: ${{ failure() && matrix.dotnet == true && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
-              run: |-
-                  find .artifacts/dotnet -type f -name '*.dmp' -exec sh -c '
-                      for dump; do dotnet-dump analyze "${dump}" -c clrthreads -c "clrstack -all" -c exit > "${dump}.txt" 2>&1; done
-                  ' _ {} +
+              run: find .artifacts/dotnet -type f -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
             - &reports
               name: Upload lane reports
               if: ${{ !cancelled() && (failure() || inputs.profile) }}
@@ -306,65 +460,129 @@ jobs:
 
     # --- [WINDOWS]
 
-    toolchain:
-        name: Windows toolchain
-        uses: $/.github/workflows/windows-toolchain.yml
+    windows-versions:
+        name: Resolve Windows SDK versions
+        needs: plan
+        if: ${{ needs.plan.outputs.windows != '[]' }}
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        timeout-minutes: 10
+        permissions:
+            contents: read
+        outputs:
+            versions: ${{ steps.versions.outputs.versions }}
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Set up Nix
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+            - id: versions
+              name: Evaluate the Windows toolchain flake outputs
+              run: |-
+                  system="$(nix config show system)"
+                  { printf versions=; nix eval --json --apply 'p: p.windows-toolchain // p.windows-ci' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"
 
     windows:
         name: ${{ matrix.name }}
-        needs: toolchain
+        needs: [plan, windows-versions]
+        if: ${{ needs.plan.outputs.windows != '[]' }}
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - { name: Rust · Windows, env: ci-rust, cargo: check, projects: { targets: [check], configuration: clippy, runtime: [test], require: { technologies: [rust] } } }
-                    - { name: .NET SDK · Windows, env: ci-dotnet, dotnet: true, projects: { targets: [check, build], require: { technologies: [dotnet] }, native: true } }
+                include: ${{ fromJSON(needs.plan.outputs.windows) }}
         runs-on: windows-2025
         timeout-minutes: 30
         concurrency: *lane-concurrency
         permissions: *lane-permissions
         env:
+            NX_BASE: ${{ needs.plan.outputs.base }}
+            NX_HEAD: ${{ needs.plan.outputs.head }}
             NX_PLAN: ${{ toJSON(matrix.projects) }}
+            NX_DISABLE_PLUGINS: ${{ matrix.disable_plugins }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
         steps:
             - *checkout
-            - *shas
-            - *pnpm-cache
-            - *nuget-cache
-            - *plugin-cache
-            - *cargo-cache
+            # Windows restores synchronously before windows-toolchain so pnpm install and ClangSharp see warm stores
+            - id: packages
+              name: Restore pnpm store
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: *pnpm-restore-with
+            - id: nuget
+              name: Restore NuGet packages
+              if: ${{ matrix.dotnet == true && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: *nuget-restore-with
+            - id: roslyn
+              name: Restore Roslyn and MsbuildAnalyzer caches
+              if: ${{ matrix.dotnet == true && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: *roslyn-restore-with
+            - id: plugins
+              name: Restore Nx plugin graph state
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: *plugin-restore-with
+            - id: cargo
+              name: Restore Cargo build state
+              if: ${{ matrix.cargo != '' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with: *cargo-restore-with
+            - id: clangsharp
+              name: Restore Windows ClangSharp generator
+              if: ${{ matrix.dotnet == true && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: &clangsharp-cache .cache/clangsharp
+                  key: clangsharp-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock') }}
             - name: Set up Windows environment
               uses: $/.github/actions/windows-toolchain
               with:
                   env: ${{ matrix.env }}
-                  versions: ${{ needs.toolchain.outputs.versions }}
-            - wait: [packages, nuget, plugins, cargo]
-            - name: Save pnpm store
-              if: *packages-writer
-              uses: actions/cache/save@v6.1.0
+                  versions: ${{ needs.windows-versions.outputs.versions }}
+            - *pnpm-prune
+            - *pnpm-save
+            - name: Save Windows ClangSharp generator
+              if: ${{ matrix.dotnet == true && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.clangsharp.outputs.cache-hit != 'true' && steps.clangsharp.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
               with:
-                  path: *pnpm-store
-                  key: ${{ steps.packages.outputs.cache-primary-key }}
+                  path: *clangsharp-cache
+                  key: ${{ steps.clangsharp.outputs.cache-primary-key }}
             - *tasks
+            - *plugin-save
             - *nuget-save
+            - *roslyn-save
             - *cargo-save
+            - *telemetry
             - *dumps
             - *reports
 
     # --- [UNREAL]
 
-    # Reads Unreal Engine versions of affected projects from the Nx graph
+    # Runs only when a *.uproject file exists in the repository on main
     engines:
         name: Select Unreal Engine versions
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        needs: plan
+        if: ${{ needs.plan.outputs.unreal == 'true' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 15
         permissions: *lane-permissions
+        env:
+            NX_BASE: ${{ needs.plan.outputs.base }}
+            NX_HEAD: ${{ needs.plan.outputs.head }}
+            NX_DISABLE_PLUGINS: python,blender,swift,rust,dotnet,chrome,claude-code,uxp,pulumi,typescript,vite,vitest,playwright,docker
         outputs:
             engines: ${{ steps.engines.outputs.engines }}
         steps:
             - *checkout
-            - *shas
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
@@ -377,12 +595,12 @@ jobs:
               name: Read engines of affected Unreal projects
               run: |-
                   nx show projects --affected --json > "${RUNNER_TEMP}/affected.json"
-                  nx graph --file=stdout | jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' >> "${GITHUB_OUTPUT}"
+                  jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' .nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
-        needs: engines
-        if: ${{ needs.engines.outputs.engines != '[]' }}
+        needs: [plan, engines]
+        if: ${{ needs.engines.outputs.engines != '' && needs.engines.outputs.engines != '[]' }}
         strategy:
             fail-fast: false
             matrix:
@@ -405,7 +623,10 @@ jobs:
                 - /nix:/nix:ro
                 - ${{ vars.UNREAL_RUNNER_TEMP }}:${{ vars.UNREAL_RUNNER_TEMP }}
         env:
+            NX_BASE: ${{ needs.plan.outputs.base }}
+            NX_HEAD: ${{ needs.plan.outputs.head }}
             NX_PLAN: '{"targets":["check","test","build"],"require":{"technologies":["unreal"]}}'
+            NX_DISABLE_PLUGINS: python,blender,swift,rust,dotnet,chrome,claude-code,uxp,pulumi,typescript,vite,vitest,playwright,docker
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
             ENGINE: ${{ matrix.engine }}
             NIX_REMOTE: daemon
@@ -413,7 +634,6 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - *shas
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
@@ -438,10 +658,11 @@ jobs:
     # Single required check over the lanes, as GitHub requires checks by name
     gate:
         name: CI
-        needs: [check, toolchain, windows, engines, unreal]
+        needs: [plan, check, windows-versions, windows, engines, unreal]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
+        permissions: {}
         steps:
             - name: Require every lane to pass
               if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}

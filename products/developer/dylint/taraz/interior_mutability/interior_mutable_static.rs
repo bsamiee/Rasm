@@ -8,7 +8,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, GenericArg, TyCtxt};
 
-use crate::{emit, expanded_externally, generated, in_test, path};
+use crate::{Shared, emit, expanded_externally, generated, in_test, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ pub(crate) struct Pass<'tcx> {
 lint!(Pass<'_>; INTERIOR_MUTABLE_STATIC: "`static` items and `thread_local!` statics holding an interior mutable type");
 
 impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(tcx: TyCtxt<'tcx>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, _: &Shared) -> Self {
         Self { lazy: path(tcx, PathNS::Type, "std::sync::LazyLock"), global_alloc: path(tcx, PathNS::Type, "core::alloc::GlobalAlloc"), interior: InteriorMut::new(tcx, &[]) }
     }
 }

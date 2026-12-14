@@ -4,7 +4,9 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 
 namespace Rasm.Imaging.Quantization;
 
@@ -25,55 +27,74 @@ public sealed record Quantizer {
 }
 
 [SmartEnum<string>]
-public sealed partial class OutputDepth {
-    public static readonly OutputDepth UInt8 = Integer<byte>(8);
-    public static readonly OutputDepth UInt10 = Integer<ushort>(10);
-    public static readonly OutputDepth UInt12 = Integer<ushort>(12);
-    public static readonly OutputDepth UInt14 = Integer<ushort>(14);
-    public static readonly OutputDepth UInt16 = Integer<ushort>(16);
-    public static readonly OutputDepth Float16 = Floating<Half>();
-    public static readonly OutputDepth Float32 = Floating<float>();
+public abstract partial class OutputDepth {
+    public static readonly OutputDepth UInt8 = new Integer<byte>(Kept);
+    public static readonly OutputDepth UInt10 = new Packed(10);
+    public static readonly OutputDepth UInt12 = new Packed(12);
+    public static readonly OutputDepth UInt14 = new Packed(14);
+    public static readonly OutputDepth UInt16 = new Integer<ushort>(Reversed16);
+    public static readonly OutputDepth Float16 = new Floating<Half>(Reversed16);
+    public static readonly OutputDepth Float32 = new Floating<float>(Reversed32);
 
     internal int Bits { get; }
-
     public Option<Quantizer> Levels { get; }
 
     internal int SampleBytes => (Bits + 7) / 8;
 
+    internal abstract void Encode(ReadOnlySpan<float> samples, Span<byte> destination);
+
     [UseDelegateFromConstructor]
-    internal partial void Encode(ReadOnlySpan<float> samples, Span<byte> destination);
+    internal partial void ToBigEndian(Span<byte> words);
 
-    internal void ToBigEndian(Span<byte> words) {
-        if (Bits is 16)
-            BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, ushort>(words), MemoryMarshal.Cast<byte, ushort>(words));
-        else if (Bits is 32)
-            BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, uint>(words), MemoryMarshal.Cast<byte, uint>(words));
-    }
+    private static string Named(string kind, int bits) => string.Create(CultureInfo.InvariantCulture, $"{kind}{bits}");
 
-    private static OutputDepth Integer<T>(int bits) where T : unmanaged, IBinaryInteger<T>, IUnsignedNumber<T> {
-        Quantizer levels = Quantizer.Validated(1 << bits).ThrowIfFail();
-        Action<ReadOnlySpan<float>, Span<byte>> store = bits == 8 * Unsafe.SizeOf<T>()
-            ? static (codes, destination) => TensorPrimitives.ConvertSaturating(codes, MemoryMarshal.Cast<byte, T>(destination))
-            : (codes, destination) => Packed(codes, destination, bits);
-        return new(string.Create(CultureInfo.InvariantCulture, $"uint{bits}"), bits, levels, (samples, destination) => {
+    private static void Kept(Span<byte> words) { }
+
+    private static void Reversed16(Span<byte> words) => BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, ushort>(words), MemoryMarshal.Cast<byte, ushort>(words));
+
+    private static void Reversed32(Span<byte> words) => BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, uint>(words), MemoryMarshal.Cast<byte, uint>(words));
+
+    private sealed class Integer<T>(Action<Span<byte>> reversed) : OutputDepth(Named("uint", s_bits), s_bits, s_levels, reversed) where T : unmanaged, IBinaryInteger<T>, IUnsignedNumber<T> {
+        private static readonly int s_bits = 8 * Unsafe.SizeOf<T>();
+        private static readonly Quantizer s_levels = Quantizer.Validated(1 << s_bits).ThrowIfFail();
+
+        internal override void Encode(ReadOnlySpan<float> samples, Span<byte> destination) {
             using SpanOwner<float> codes = SpanOwner<float>.Allocate(samples.Length);
-            levels.Coded(samples, codes.Span);
-            store(codes.Span, destination);
-        });
+            s_levels.Coded(samples, codes.Span);
+            TensorPrimitives.ConvertSaturating(codes.Span, MemoryMarshal.Cast<byte, T>(destination));
+        }
     }
 
-    private static OutputDepth Floating<T>() where T : unmanaged, IFloatingPointIeee754<T>
-        => new(string.Create(CultureInfo.InvariantCulture, $"float{8 * Unsafe.SizeOf<T>()}"), 8 * Unsafe.SizeOf<T>(), None,
-            static (samples, destination) => TensorPrimitives.ConvertSaturating(samples, MemoryMarshal.Cast<byte, T>(destination)));
+    private sealed class Floating<T>(Action<Span<byte>> reversed) : OutputDepth(Named("float", 8 * Unsafe.SizeOf<T>()), 8 * Unsafe.SizeOf<T>(), None, reversed) where T : unmanaged, IFloatingPointIeee754<T> {
+        internal override void Encode(ReadOnlySpan<float> samples, Span<byte> destination) => TensorPrimitives.ConvertSaturating(samples, MemoryMarshal.Cast<byte, T>(destination));
+    }
 
-    private static void Packed(ReadOnlySpan<float> codes, Span<byte> destination, int bits) {
-        (ulong held, int filled, int at) = (0UL, 0, 0);
-        foreach (float code in codes) {
-            (ulong word, int pending) = ((held << bits) | ulong.CreateSaturating(code), filled + bits);
-            BinaryPrimitives.WriteUInt16BigEndian(destination[at..], (ushort)(((word << 16) >> pending) & ushort.MaxValue));
-            (held, filled, at) = (word, pending & 7, at + (pending >> 3));
+    private sealed class Packed : OutputDepth {
+        private readonly Quantizer _levels;
+
+        public Packed(int bits) : this(bits, Quantizer.Validated(1 << bits).ThrowIfFail()) { }
+
+        private Packed(int bits, Quantizer levels) : base(Named("uint", bits), bits, levels, Kept) => _levels = levels;
+
+        internal override unsafe void Encode(ReadOnlySpan<float> samples, Span<byte> destination) {
+            int groups = (samples.Length + 3) / 4;
+            using SpanOwner<float> codes = SpanOwner<float>.Allocate(4 * groups);
+            using SpanOwner<byte> packed = SpanOwner<byte>.Allocate((groups * Bits / 2) + sizeof(ulong));
+            codes.Span[samples.Length..].Clear();
+            _levels.Coded(samples, codes.Span);
+            fixed (float* from = codes.Span)
+            fixed (byte* into = packed.Span)
+                ParallelHelper.For(0, groups, new Packing((Vector128<float>*)from, into, Bits), int.MaxValue);
+            packed.Span[..(((samples.Length * Bits) + 7) / 8)].CopyTo(destination);
         }
 
-        destination.Slice(at, (filled + 7) >> 3).Fill((byte)((held << (8 - filled)) & byte.MaxValue));
+        private readonly unsafe struct Packing(Vector128<float>* codes, byte* packed, int bits) : IAction {
+            public void Invoke(int i) {
+                Vector128<uint> group = Vector128.ConvertToUInt32(codes[i]);
+                BinaryPrimitives.WriteUInt64BigEndian(
+                    new Span<byte>(packed + (i * bits / 2), sizeof(ulong)),
+                    (((((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits) | group[3]) << (64 - (4 * bits)));
+            }
+        }
     }
 }

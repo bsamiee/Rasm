@@ -14,7 +14,7 @@ use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause, TyCtxt};
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
-use crate::{bounds_of, emit, expanded_externally, parameter_of, paths, resolve};
+use crate::{Shared, bounds_of, emit, expanded_externally, parameter_of, paths, resolve};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ pub(crate) struct Pass {
 lint!(Pass; STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` before the tail, and reassignment of local variables");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             neighbors: paths(tcx, PathNS::Value, &["static_aabb2d_index::StaticAABB2DIndex::visit_neighbors", "static_aabb2d_index::StaticAABB2DIndex::visit_neighbors_with_queue"]),
             controls: resolve(tcx, PathNS::Value, &[("static_aabb2d_index::Control::Break", true), ("static_aabb2d_index::Control::Continue", false)]),

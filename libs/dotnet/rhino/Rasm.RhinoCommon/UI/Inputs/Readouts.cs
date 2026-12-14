@@ -26,9 +26,9 @@ public abstract partial record ReadoutSource<TValue> where TValue : notnull {
             cell: static (_, cell) => IO.lift(() => (cell.Held.Value, Subscriptions.Changed(cell.Held))),
             scoped: static (held, reading) => reading.Read(held).Map(value => (value, held.Listened(reading.Read))));
 
-    internal IO<TControl> Live<TControl>(Func<TValue, IO<TControl>> build, Func<TControl, TValue, IO<Unit>> show, RowScope scope) where TControl : Control
-        => from first in Watched(scope).Map(static watched => watched.Value).Bracket()
-           from control in build(first)
+    internal IO<TControl> Live<TControl>(IO<TControl> build, Func<TControl, TValue, IO<Unit>> show, RowScope scope) where TControl : Control
+        => from control in build
+           from first in Watched(scope).Map(static watched => watched.Value).Bracket()
            from shown in show(control, first)
            from followed in ViewOps.Loaded(control,
                from watched in Watched(scope)
@@ -45,10 +45,9 @@ public sealed record ReadoutRow<TValue>(ReadoutSource<TValue> Source, Func<TValu
     static IO<RowCells> IRow<ReadoutRow<TValue>>.Realize(IO<ReadoutRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
            from live in first.Source.Live(
-               state =>
-                   from made in use(() => new Label { Text = first.Format(state), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Wrap = WrapMode.None })
-                   from digits in HostTheme.Applied(made, IHostPlatform.Current.Digits(made))
-                   select made,
+               from made in use(static () => new Label { TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Wrap = WrapMode.None })
+               from digits in HostTheme.Applied(made, IHostPlatform.Current.Digits(made))
+               select made,
                (made, state) => latest.Bind(current => IO.lift(() => { made.Text = current.Format(state); })), scope)
            select new RowCells(live, IO.pure(unit));
 }
@@ -58,7 +57,7 @@ public sealed record ProgressRow<TValue>(ReadoutSource<Loading<TValue>> Source) 
 
     static IO<RowCells> IRow<ProgressRow<TValue>>.Realize(IO<ProgressRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-           from live in first.Source.Live(static _ => use(static () => new ProgressBar { MinValue = 0 }), Indicated, scope)
+           from live in first.Source.Live(use(static () => new ProgressBar { MinValue = 0 }), Indicated, scope)
            select new RowCells(live, IO.pure(unit));
 
     internal static IO<Unit> Indicated(ProgressBar bar, Loading<TValue> work)
@@ -107,9 +106,9 @@ public sealed record ComputedRow<TRequest, TValue>(TRequest Request, Func<TReque
                         | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(ComputedRow<,>))).Map(_ => (Loading<TValue>)new Loading<TValue>.Failed(error))))
                     .Bind(content => received(id, content)))
                 from started in Products.Replace(working, worker).Scoped(owned)
+                from drawn in shown
                 select unit).As()
             from forked in forking
-            from redrawn in shown
             select unit)),
             (atomicIO(() => { held.Value = None; }) >> IO.lift(() => { frame.Content = null; }) >> Products.Clear(body))
                 .Finally(Products.Clear(working))));

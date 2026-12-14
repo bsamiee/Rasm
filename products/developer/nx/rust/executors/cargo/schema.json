@@ -93,6 +93,10 @@
             "type": "string",
             "description": "Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification"
         },
+        "featureDigest": {
+            "type": "string",
+            "description": "SHA digest of the workspace-unified dependency features affecting this crate"
+        },
         "moduleFilesEnvPrefixes": {
             "type": "array",
             "items": {

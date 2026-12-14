@@ -1,10 +1,11 @@
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <expected>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <utility>
-#include <vector>
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
@@ -33,14 +34,17 @@ auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::s
             return require(spline != nullptr, Refusal::declined)
                 .and_then([&] { return require(spline->Domain() == domain, Refusal::mismatched); })
                 .and_then([&] {
-                    std::vector<double> stations = heights | std::views::transform(&rasm_rhino_radius_spline_data::t) | std::ranges::to<std::vector>();
-                    stations.append_range(std::views::indices(curve.CVCount()) | std::views::transform([&](int index) {
-                        return curve.GrevilleAbcissa(index);
-                    }) | std::views::filter([&](double parameter) { return domain.Includes(parameter); }));
-                    std::ranges::sort(stations);
-                    const auto duplicates = std::ranges::unique(stations);
-                    stations.erase(duplicates.begin(), duplicates.end());
-                    return simple_array_of(stations);
+                    ON_SimpleArray<double> stations;
+                    return require(stations.Reserve(heights.size() + static_cast<std::size_t>(curve.CVCount())) != nullptr, Refusal::out_of_memory).transform([&] {
+                        std::ranges::for_each(heights, [&](const rasm_rhino_radius_spline_data& height) { stations.Append(height.t); });
+                        std::ranges::for_each(std::views::indices(curve.CVCount()), [&](int index) {
+                            const auto parameter = curve.GrevilleAbcissa(index);
+                            stations.Append(domain.Includes(parameter) ? 1 : 0, &parameter);
+                        });
+                        std::ranges::sort(stations);
+                        stations.SetCount(static_cast<int>(std::ranges::distance(stations.begin(), std::ranges::unique(stations).begin())));
+                        return std::move(stations);
+                    });
                 })
                 .and_then([&](const ON_SimpleArray<double>& stations) { return adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, stations, spline.get())}); });
         });
@@ -50,7 +54,7 @@ auto reflection_planes(const ON_NurbsCurve& curve, double tolerance, double angl
     ON_SimpleArray<ON_PlaneEquation> equations;
     const int found = ON_Symmetry::FindNurbsCurveReflectionSymmetries(curve, tolerance, angle, equations);
     return require(found == equations.Count(), Refusal::failed).and_then([&] {
-        return require(assign_range(planes, equations, [](const ON_PlaneEquation& equation) { return ON_Plane{equation}; }), Refusal::out_of_memory);
+        return assign_range(planes, equations, [](const ON_PlaneEquation& equation) { return ON_Plane{equation}; });
     });
 }
 

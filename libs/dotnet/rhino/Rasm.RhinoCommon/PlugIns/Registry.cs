@@ -19,7 +19,7 @@ public static class PlugInRegistry {
 
     public static Seq<Type> Types(Assembly plugIn)
         => toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run()
-                .BindFail(static error => error.Exception.Case is ReflectionTypeLoadException { Types: var loaded } ? loaded : error)
+                .BindFail(static error => error.Exception.Bind(static held => Optional(held as ReflectionTypeLoadException)).Map(static held => held.Types).ToFin(error))
                 .ThrowIfFail())
             .Choose(Optional);
 

@@ -68,6 +68,14 @@ typedef struct Signal_color {
     packed_float4 color;
 } Signal_color;
 
+static_assert(sizeof(Cube_parameters) == 40U && alignof(Cube_parameters) == 8U);
+static_assert(sizeof(Monotonic_span_parameters) == 12U && alignof(Monotonic_span_parameters) == 4U);
+static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_parameters) == 8U);
+static_assert(sizeof(Affine_parameters) == 64U && alignof(Affine_parameters) == 4U);
+static_assert(sizeof(Range_parameters) == 16U && alignof(Range_parameters) == 4U);
+static_assert(sizeof(Cdl_parameters) == 60U && alignof(Cdl_parameters) == 4U);
+static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -145,7 +153,7 @@ inline auto range_applied(const float3 color, const Range_parameters parameters)
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
-    const auto raised = [&](const float3 value) { return metal::select(metal::select(metal::powr(value, float3(parameters.power)), value, value < 0.0F), float3(0.0F), metal::isnan(value)); };
+    const auto raised = [&](const float3 value) { return metal::select(metal::select(metal::fast::powr(value, float3(parameters.power)), value, value < 0.0F), float3(0.0F), metal::isnan(value)); };
     const auto saturated = [&](const float3 value) {
         const float luma = metal::dot(value, float3(parameters.luma));
         return luma + parameters.saturation * (value - luma);

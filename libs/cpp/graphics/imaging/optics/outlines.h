@@ -5,10 +5,6 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct Outline_disparity {
-    uint32_t orthographic;
-} Outline_disparity;
-
 typedef struct Outline_claim {
     uint32_t first;
 } Outline_claim;
@@ -40,11 +36,7 @@ typedef struct Outlines_crease_parameters {
 typedef struct Outlines_silhouette_parameters {
     uint32_t first;
     float step_squared;
+    uint32_t orthographic;
 } Outlines_silhouette_parameters;
 
-typedef struct Outlines_silhouette_fused_parameters {
-    Outlines_silhouette_parameters marking;
-    uint32_t orthographic;
-} Outlines_silhouette_fused_parameters;
-
-static_assert(sizeof(Outlines_silhouette_fused_parameters) == 12U, "Outlines_silhouette_fused_parameters size");
+static_assert(sizeof(Outlines_parameters) == 180U && alignof(Outlines_parameters) == 4U);

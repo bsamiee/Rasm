@@ -168,14 +168,14 @@ public sealed record Mount {
 
     private Mount Pruning(Mount prior) {
         (Seq<PointerCapture> captured, Seq<PointerCapture> uncaptured) = Routing.Capture.ToSeq().Partition(held =>
-            held.Switch(Scene, part: static (scene, part) => scene.EnabledPartAt(part.Owner).IsSome, handle: static (scene, handle) => scene.Scroller(handle.Owner).IsSome));
+            held.Switch(Scene, part: static (scene, part) => scene.EnabledPartAt(part.Owner).IsSome, handle: static (scene, handle) => scene.ScrollerAt(handle.Owner).IsSome));
         (Seq<Latch> latched, Seq<Latch> unlatched) = Routing.Latch.ToSeq().Partition(held =>
-            held.Switch(Scene, part: static (scene, part) => scene.EnabledPartAt(part.Owner).IsSome, scroll: static (scene, scroll) => scene.Scroller(scroll.Owner).IsSome));
+            held.Switch(Scene, part: static (scene, part) => scene.EnabledPartAt(part.Owner).IsSome, scroll: static (scene, scroll) => scene.ScrollerAt(scroll.Owner).IsSome));
         return (this with {
             Routing = Routing with {
                 Capture = captured.Head,
                 Latch = latched.Head,
-                Focus = Routing.Focus.Map(focus => Followed(prior, focus)).Filter(followed => Elements.ContainsKey(followed.Element) && (Scene.Owner(followed.Element).IsSome || Scene.Scroller(followed.Element).IsSome || !Scene.Anchoring(followed.Element).IsEmpty)),
+                Focus = Routing.Focus.Map(focus => Followed(prior, focus)).Filter(followed => Elements.ContainsKey(followed.Element) && (Scene.Owner(followed.Element).IsSome || Scene.ScrollerAt(followed.Element).IsSome || !Scene.Anchoring(followed.Element).IsEmpty)),
             },
         }).WithEffects(uncaptured.Bind(static held => held.Cancelled) + unlatched.Bind(static held => held.Cancelled));
     }
@@ -292,7 +292,7 @@ public sealed record Mount {
 
     // --- [LOOKUPS]
 
-    internal Option<Scroller> Thumb(Seq<Key> path) => Scene.Scroller(path).Filter(scroller => scroller.Owner != path);
+    internal Option<Scroller> Thumb(Seq<Key> path) => Scene.ScrollerAt(path).Filter(scroller => scroller.Owner != path);
 
     private HashMap<Seq<Key>, NodaTime.Duration> Pending
         => toHashMap(Scene.Triggered.Filter(held => held.Delay.IsSome && !Opened.ContainsKey(held.Layout.Path) && Over(held)).Choose(static held => held.Delay.Map(delay => (held.Layout.Path, delay))));

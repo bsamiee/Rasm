@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMappingResultAnalyzer> {
+public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMappingResultRule> {
     [Fact]
     public Task ReportsDiscoveredMappingAndIgnoresExcludedHelpers() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],

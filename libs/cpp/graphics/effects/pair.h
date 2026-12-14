@@ -110,34 +110,25 @@ static inline auto pair_field_angle(const float2 local, const float angle) -> fl
 template <typename Field>
 static inline auto pair_map(const shader_paired_transition_uniforms uniforms, const float2 uv, const Field field) -> float {
     const float2 origin = uniforms.timing.yz;
-    const float2 centered = uv - origin;
-    const float2 direction = bearing(uniforms.timing.x);
-    const float line = 0.5F + metal::dot(uv - 0.5F, direction) / metal::dot(metal::abs(direction), float2(1.0F));
     const float count = metal::max(uniforms.timing.w, 1.0F);
-    const float largest_radius = metal::length(metal::max(origin, 1.0F - origin));
-    const float value = [&] {
-        switch (uniforms.field) {
-        case shader_paired_transition_field_direction:
-            return line;
-        case shader_paired_transition_field_radial:
-            return metal::length(centered) / metal::max(largest_radius, 1e-5F);
-        case shader_paired_transition_field_clock:
-            return pair_field_angle(centered, uniforms.timing.x);
-        case shader_paired_transition_field_blinds:
-            return metal::fract(line * count);
-        case shader_paired_transition_field_grid:
-            return 2.0F * metal::length(metal::fract(uv * count) - 0.5F) * M_SQRT1_2_F;
-        case shader_paired_transition_field_noise:
-            return 0.5F + 0.5F * gradient_noise(2, float4(uv * count, 0.0F, 0.0F), uniforms.seed, gradient_shift(uniforms.seed));
-        case shader_paired_transition_field_samples:
-        case shader_paired_transition_field_texture:
-        case shader_paired_transition_field_luminance:
-        case shader_paired_transition_field_vector_noise:
-            return field(uv).x;
-        }
-        return line;
-    }();
+    const auto line = [&]() __attribute__((always_inline)) {
+        const float2 direction = bearing(uniforms.timing.x);
+        return 0.5F + metal::dot(uv - 0.5F, direction) / metal::dot(metal::abs(direction), float2(1.0F));
+    };
+    const float value =
+        uniforms.field == shader_paired_transition_field_direction ? line()
+        : uniforms.field == shader_paired_transition_field_radial  ? metal::fast::length(uv - origin) / metal::max(metal::length(metal::max(origin, 1.0F - origin)), 1e-5F)
+        : uniforms.field == shader_paired_transition_field_clock   ? pair_field_angle(uv - origin, uniforms.timing.x)
+        : uniforms.field == shader_paired_transition_field_blinds  ? metal::fract(line() * count)
+        : uniforms.field == shader_paired_transition_field_grid    ? 2.0F * metal::fast::length(metal::fract(uv * count) - 0.5F) * M_SQRT1_2_F
+        : uniforms.field == shader_paired_transition_field_noise   ? 0.5F + 0.5F * gradient_noise(2, float4(uv * count, 0.0F, 0.0F), uniforms.seed, gradient_shift(uniforms.seed))
+                                                                   : field(uv).x;
     return metal::saturate(uniforms.invert == 0U ? value : 1.0F - value);
+}
+
+template <typename Sources>
+static inline auto pair_mix(const Sources sources, const float2 from, const float2 to, const float weight) -> float4 {
+    return metal::mix(weight < 1.0F ? sources.from(from) : float4(0.0F), weight > 0.0F ? sources.to(to) : float4(0.0F), weight);
 }
 
 template <typename Sources>
@@ -161,7 +152,7 @@ inline auto pair_map_wipe(const Pair_location location, const shader_paired_tran
     const float alpha = softness > 0.0F ? metal::smoothstep(-softness, softness, d) : float(d >= 0.0F);
     const float rim = edge > 0.0F ? 1.0F - metal::smoothstep(0.0F, edge, metal::abs(d)) : 0.0F;
     const float4 gradient = metal::mix(uniforms.tint, uniforms.ground, edge > 0.0F ? metal::saturate(d / (2.0F * edge) + 0.5F) : 0.5F);
-    return pair_over(premultiply(gradient, rim), metal::mix(sources.from(location.uv), sources.to(location.uv), alpha));
+    return pair_over(premultiply(gradient, rim), pair_mix(sources, location.uv, location.uv, alpha));
 }
 
 template <typename Sources>
@@ -177,9 +168,10 @@ inline auto pair_container_morph(const Pair_location location, const shader_pair
     const float shadow = feather > 0.0F ? sdf_analytic_shadow(distance, feather) * (location.to_extent.x == 0.0F ? 1.0F - p : 1.0F) : 0.0F;
     const float2 uv = metal::saturate(local / extent);
     const float overlap = metal::max(0.002F, uniforms.parameters.z);
-    const float mix = metal::smoothstep(0.5F - 0.5F * overlap, 0.5F + 0.5F * overlap, p);
-    const float4 color = metal::mix(sources.from(pair_aspect_fill(uv, location.from_extent, extent)), sources.to(pair_aspect_fill(uv, location.to_extent, extent)), mix);
-    return pair_over(color * coverage, premultiply(uniforms.tint, shadow));
+    const float weight = metal::smoothstep(0.5F - 0.5F * overlap, 0.5F + 0.5F * overlap, p);
+    const float4 color =
+        coverage > 0.0F ? pair_mix(sources, pair_aspect_fill(uv, location.from_extent, extent), pair_aspect_fill(uv, location.to_extent, extent), weight) * coverage : float4(0.0F);
+    return pair_over(color, premultiply(uniforms.tint, shadow));
 }
 
 template <typename Sources>
@@ -202,7 +194,7 @@ inline auto pair_displace_crossfade(const Pair_location location, const shader_p
     const float2 vector = uniforms.field == shader_paired_transition_field_luminance ? blurred() : uniforms.field == shader_paired_transition_field_vector_noise ? noise() : sources.field(uv).xy;
     const float2 reach = float2(uniforms.parameters.x) / location.extent;
     const float2 offset = rotation(uniforms.parameters.y) * metal::clamp(vector, -1.0F, 1.0F) * reach * pair_edge_envelope(uv, reach);
-    return metal::mix(sources.from(uv + offset * uniforms.progress), sources.to(uv - offset * (1.0F - uniforms.progress)), uniforms.progress);
+    return pair_mix(sources, uv + offset * uniforms.progress, uv - offset * (1.0F - uniforms.progress), uniforms.progress);
 }
 
 template <typename Step>
@@ -216,17 +208,14 @@ static inline auto pair_sample_phase(const Pair_location location, const uint se
 
 template <typename Sources>
 inline auto pair_cross_zoom(const Pair_location location, const shader_paired_transition_uniforms uniforms, const Sources sources) -> float4 {
-    const float p = uniforms.progress;
-    const float strength = uniforms.parameters.x;
+    const float eased = metal::smoothstep(0.0F, 1.0F, uniforms.progress);
     const float2 center = uniforms.timing.yz;
     const float2 delta = location.uv - center;
-    const float envelope = metal::sinpi(p);
-    const float zoom = 1.0F / (1.0F + strength * envelope);
+    const float envelope = metal::sinpi(uniforms.progress);
+    const float zoom = 1.0F / (1.0F + uniforms.parameters.x * envelope);
     const float blur = (1.0F - zoom) * envelope;
     return pair_tap_average(metal::max(uniforms.taps, 1U), pair_sample_phase(location, uniforms.seed), [&](const float phase) {
-        const float2 from = center + delta * (zoom + blur * phase);
-        const float2 to = center + delta * (zoom - blur * phase);
-        return metal::mix(sources.from(from), sources.to(to), p * p * (3.0F - 2.0F * p));
+        return pair_mix(sources, center + delta * (zoom + blur * phase), center + delta * (zoom - blur * phase), eased);
     });
 }
 
@@ -235,13 +224,12 @@ static inline auto pair_mirror(const float2 uv) -> float2 { return 1.0F - metal:
 template <typename Sources>
 inline auto pair_whip_pan(const Pair_location location, const shader_paired_transition_uniforms uniforms, const Sources sources) -> float4 {
     const float p = uniforms.progress;
-    const float eased = p * p * (3.0F - 2.0F * p);
-    const float velocity = 6.0F * p * (1.0F - p);
+    const float eased = metal::smoothstep(0.0F, 1.0F, p);
     const float2 travel = bearing(uniforms.parameters.y) * uniforms.parameters.x / location.extent;
-    const float blur = velocity * uniforms.parameters.z;
+    const float blur = 6.0F * p * (1.0F - p) * uniforms.parameters.z;
     return pair_tap_average(metal::max(uniforms.taps, 1U), pair_sample_phase(location, uniforms.seed), [&](const float phase) {
         const float2 uv = location.uv + phase * blur * travel;
-        return metal::mix(sources.from(pair_mirror(uv + travel * eased)), sources.to(pair_mirror(uv - travel * (1.0F - eased))), eased);
+        return pair_mix(sources, pair_mirror(uv + travel * eased), pair_mirror(uv - travel * (1.0F - eased)), eased);
     });
 }
 
@@ -261,15 +249,11 @@ inline auto pair_page_curl(const Pair_location location, const shader_paired_tra
     const float2 back_uv = (point - normal * (radius * (M_PI_F - turn) - d)) / location.extent;
     const bool back = d > 0.0F && d < radius && metal::all(back_uv == metal::saturate(back_uv));
     const bool front = d < radius && metal::all(front_uv == metal::saturate(front_uv));
-    const float4 background = sources.to(location.uv);
     const float shadow = 2.0F * uniforms.parameters.y * sdf_analytic_shadow(metal::abs(d - radius), 0.25F * radius);
-    const float4 under = background * float4(float3(1.0F - shadow), 1.0F);
-    const float4 paper = [&] {
-        const float4 sample = sources.from(back_uv);
-        const float4 tinted = pair_over(premultiply(uniforms.tint, sample.a), sample);
-        return tinted * float4(float3(0.56F + 0.44F * metal::sin(turn)), 1.0F);
-    }();
-    return back ? pair_over(paper, under) : front ? pair_over(sources.from(front_uv), under) : under;
+    const float4 under = sources.to(location.uv) * float4(float3(1.0F - shadow), 1.0F);
+    const float4 sheet = back || front ? sources.from(back ? back_uv : front_uv) : float4(0.0F);
+    const float4 paper = pair_over(premultiply(uniforms.tint, sheet.a), sheet) * float4(float3(0.56F + 0.44F * metal::saturate(d / radius)), 1.0F);
+    return pair_over(back ? paper : sheet, under);
 }
 
 template <typename Sources>
@@ -278,7 +262,7 @@ inline auto pair_tile_flip(const Pair_location location, const shader_paired_tra
     const float2 slot = metal::min(metal::floor(location.uv * count), count - 1.0F);
     const float2 center = (slot + 0.5F) / count;
     const float delay = uniforms.from_rect.w;
-    const float p = metal::saturate((uniforms.progress - delay * pair_map(uniforms, center, sources.field)) / (1.0F - delay));
+    const float p = metal::saturate((uniforms.progress - delay * pair_map(uniforms, center, sources.field)) / metal::max(1.0F - delay, 1e-5F));
     const float2 direction = bearing(uniforms.parameters.z);
     const float2 local = (location.uv - center) * count;
     const float along = metal::dot(local, direction);
@@ -289,9 +273,8 @@ inline auto pair_tile_flip(const Pair_location location, const shader_paired_tra
     const float2 unprojected = local * (1.0F + depth * projected) + direction * (projected - along * (1.0F + depth * projected));
     const float2 uv = center + metal::clamp(unprojected, -0.5F, 0.5F) / count;
     const bool visible = divisor > 0.0F && metal::all(metal::abs(unprojected) < 0.5F);
-    const float shade = 0.65F + 0.35F * metal::abs(facing);
-    const float4 color = (facing >= 0.0F ? sources.from(uv) : sources.to(uv)) * float4(float3(shade), 1.0F);
-    return visible ? pair_over(color, premultiply(uniforms.ground)) : premultiply(uniforms.ground);
+    const float4 tile = !visible ? float4(0.0F) : facing >= 0.0F ? sources.from(uv) : sources.to(uv);
+    return pair_over(tile * float4(float3(0.65F + 0.35F * metal::abs(facing)), 1.0F), premultiply(uniforms.ground));
 }
 
 template <typename Sources>
@@ -311,8 +294,8 @@ inline auto pair_panel_fold(const Pair_location location, const shader_paired_tr
     const float2 uv = metal::saturate(location.uv + axis * ((metal::clamp(unfolded, -0.5F, 0.5F) - local) * reach / folds));
     const float shade = 1.0F - uniforms.parameters.w * (1.0F - facing) * (0.75F + 0.25F * alternating);
     const float4 target = sources.to(location.uv);
-    const float4 panel = sources.from(uv) * float4(float3(shade), 1.0F) * (1.0F - p);
-    return metal::abs(unfolded) < 0.5F && projection > 0.0F ? pair_over(panel, target * p) : target;
+    const bool covered = metal::abs(unfolded) < 0.5F && projection > 0.0F;
+    return covered ? pair_over(sources.from(uv) * float4(float3(shade), 1.0F) * (1.0F - p), target * p) : target;
 }
 
 template <typename Endpoint, typename Apply>

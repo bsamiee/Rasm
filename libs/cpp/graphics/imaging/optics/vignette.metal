@@ -1,24 +1,30 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/optics/vignette.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
 auto pulled(const float4 color, const rasm_metal_table_texture tint_table, const float amount) -> float4 {
-    const float3 tint = metal::select(tint_table.read(uint2(0)).rgb * color.a, float3(0.0F), bool3(color.a == 0.0F));
-    const float3 mixed = metal::select(metal::mix(color.rgb, tint, amount), tint, bool3(amount == 1.0F));
-    return float4(metal::select(mixed, color.rgb, bool3(amount == 0.0F)), color.a);
+    const auto tinted = [&] {
+        const float3 tint = color.a == 0.0F ? float3(0.0F) : tint_table.read(uint2(0U)).rgb * color.a;
+        return float4(amount == 1.0F ? tint : metal::mix(color.rgb, tint, amount), color.a);
+    };
+    return amount == 0.0F ? color : tinted();
 }
 
 }
 
 [[stitchable]] auto pull_illumination(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Pull_illumination_parameters parameters = parameters_of<Pull_illumination_parameters>(step);
-    const Optional<float> lit = illumination(parameters.lens, float2(position) + 0.5F);
-    return pulled(color, parameters.color, parameters.alpha * metal::select(0.0F, 1.0F - lit.value, lit.has_value));
+    const float lit = illumination(parameters.lens, float2(position) + 0.5F);
+    return pulled(color, parameters.color, parameters.alpha * (metal::isfinite(lit) ? 1.0F - lit : 0.0F));
 }
 
 [[stitchable]] auto pull_coverage(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {

@@ -22,3 +22,6 @@ typedef struct Spectral_gain {
     float knee;
     float coverage;
 } Spectral_gain;
+
+static_assert(sizeof(Diffraction_iris_parameters) == 32U && alignof(Diffraction_iris_parameters) == 8U);
+static_assert(sizeof(Diffraction_lines) == 24U && alignof(Diffraction_lines) == 8U);

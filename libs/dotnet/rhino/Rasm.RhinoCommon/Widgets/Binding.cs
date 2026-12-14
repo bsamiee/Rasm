@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Widgets;
 public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
     public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
 
-    public Seq<int> Locked { get; init; }
+    public HashSet<int> Locked { get; init; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

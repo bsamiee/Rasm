@@ -9,12 +9,12 @@
 #include <functional>
 #include <iterator>
 #include <memory>
-#include <mutex>
 #include <numeric>
+#include <optional>
 #include <tuple>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
@@ -56,10 +56,18 @@ struct Pool_group {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Sessions {
-    std::mutex gate;
-    std::unordered_map<Session_key, std::shared_ptr<rasm_rhino_session>> live;
+    Unfair_lock gate;
+    std::vector<std::shared_ptr<rasm_rhino_session>> live{};
     std::uint64_t next_pool{1U};
+
+    auto find(Session_key key) noexcept {
+        return std::ranges::find(live, std::optional{key}, [](const auto& session) static { return session_key_of(session.get()); });
+    }
+
+    [[clang::no_destroy]] static constinit Sessions open;
 };
+
+constinit Sessions Sessions::open{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -90,16 +98,11 @@ consteval auto pool_offset() -> std::uint32_t {
     return index == 0 ? 0U : pool_ends[static_cast<std::size_t>(index - 1)];
 }
 
-auto sessions() -> Sessions& {
-    [[clang::no_destroy]] static Sessions instance;
-    return instance;
-}
-
 auto allocate_pool_block() -> std::expected<std::uint32_t, Refusal> {
-    auto& active = sessions();
-    const std::scoped_lock lock{active.gate};
-    const auto next = active.next_pool + pool_ends.back();
-    return require(std::in_range<std::uint32_t>(next - 1U), Refusal::out_of_range).transform([&active, next] { return static_cast<std::uint32_t>(std::exchange(active.next_pool, next)); });
+    return Sessions::open.gate.run([] {
+        const auto next = Sessions::open.next_pool + pool_ends.back();
+        return require(std::in_range<std::uint32_t>(next - 1U), Refusal::out_of_range).transform([next] { return static_cast<std::uint32_t>(std::exchange(Sessions::open.next_pool, next)); });
+    });
 }
 
 auto publish_session(const ON_UUID& product, std::uint32_t first_pool) -> std::reference_wrapper<rasm_rhino_session> {
@@ -107,7 +110,7 @@ auto publish_session(const ON_UUID& product, std::uint32_t first_pool) -> std::r
     const auto scene_first = first_pool + pool_offset<&rasm_rhino_session::scene>();
     owner->first_pool = first_pool;
     owner->document = std::make_unique<document::State>(first_pool + pool_offset<&rasm_rhino_session::document>());
-    owner->ui = std::make_shared<ui::State>();
+    owner->ui = std::make_unique<ui::State>();
     owner->events = std::make_unique<events::State>(product, first_pool + pool_offset<&rasm_rhino_session::events>());
     owner->render = std::make_unique<render::State>(first_pool + pool_offset<&rasm_rhino_session::render>());
     owner->viewport = std::make_shared<viewport::State>(first_pool + pool_offset<&rasm_rhino_session::viewport>());
@@ -115,17 +118,17 @@ auto publish_session(const ON_UUID& product, std::uint32_t first_pool) -> std::r
     owner->widgets = std::make_shared<widgets::State>(product);
     owner->grips = std::make_shared<grips::State>(product);
 
-    auto& active = sessions();
-    const std::scoped_lock lock{active.gate};
-    active.live.emplace(std::bit_cast<Session_key>(owner.get()), owner);
+    Sessions::open.gate.run([&owner] { Sessions::open.live.push_back(owner); });
     return std::ref(*owner);
 }
 
 auto withdraw_session(Session_key session) -> std::shared_ptr<rasm_rhino_session> {
-    auto& active = sessions();
-    const std::scoped_lock lock{active.gate};
-    const auto entry = active.live.extract(session);
-    return entry.empty() ? nullptr : std::move(entry.mapped());
+    return Sessions::open.gate.run([session] {
+        const auto found = Sessions::open.find(session);
+        auto withdrawn = found == Sessions::open.live.end() ? nullptr : std::move(*found);
+        Sessions::open.live.erase(found, std::ranges::next(found, 1, Sessions::open.live.end()));
+        return withdrawn;
+    });
 }
 
 auto release_handle(rasm_rhino_session& session, rasm_rhino_handle handle) -> std::expected<void, Refusal> {
@@ -140,11 +143,10 @@ auto release_handle(rasm_rhino_session& session, rasm_rhino_handle handle) -> st
 
 auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, Refusal> {
     return require(session.has_value(), Refusal::invalid).and_then([session] {
-        const bool on_main = on_rhino_main_thread();
-        auto& active = sessions();
-        const std::scoped_lock lock{active.gate};
-        const auto found = active.live.find(*session);
-        return require(found != active.live.end(), Refusal::missing).and_then([on_main] { return require(on_main, Refusal::declined); }).transform([&found] { return found->second; });
+        return Sessions::open.gate.run([key = *session] {
+            const auto found = Sessions::open.find(key);
+            return require(found != Sessions::open.live.end(), Refusal::missing).and_then([] { return require(on_rhino_main_thread(), Refusal::declined); }).transform([&found] { return *found; });
+        });
     });
 }
 

@@ -212,39 +212,43 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public static WidgetStyle Empty { get; } = new();
 
     public WidgetStyle Combine(WidgetStyle other)
-        => new() {
-            Stroke = other.Stroke | Stroke,
-            Fill = other.Fill | Fill,
-            Ink = other.Ink | Ink,
-            Halo = other.Halo | Halo,
-            Preview = other.Preview | Preview,
-            Shadow = other.Shadow | Shadow,
-            Opacity = other.Opacity | Opacity,
-            OccludedOpacity = other.OccludedOpacity | OccludedOpacity,
-            InactiveOpacity = other.InactiveOpacity | InactiveOpacity,
-            InactiveWidth = other.InactiveWidth | InactiveWidth,
-            GhostedOpacity = other.GhostedOpacity | GhostedOpacity,
-            Fade = other.Fade | Fade,
-            Width = other.Width | Width,
-            WidthFactor = other.WidthFactor | WidthFactor,
-            HaloWidth = other.HaloWidth | HaloWidth,
-            Dash = other.Dash | Dash,
-            Extent = other.Extent | Extent,
-            Inner = other.Inner | Inner,
-            Corner = other.Corner | Corner,
-            PickboxRadius = other.PickboxRadius | PickboxRadius,
-            Inset = other.Inset | Inset,
-            Gap = other.Gap | Gap,
-            Point = other.Point | Point,
-            Face = other.Face | Face,
-            FontSize = other.FontSize | FontSize,
-            Weight = other.Weight | Weight,
-            Slant = other.Slant | Slant,
-            Stretch = other.Stretch | Stretch,
-            Tracking = other.Tracking | Tracking,
-            Uppercase = other.Uppercase | Uppercase,
-            Transition = other.Transition | Transition,
-            States = States.Union(other.States, Merge: static (_, under, over) => under.Combine(over)),
+        => (ReferenceEquals(this, Empty), ReferenceEquals(other, Empty)) switch {
+            (_, true) => this,
+            (true, _) => other,
+            _ => new() {
+                Stroke = other.Stroke | Stroke,
+                Fill = other.Fill | Fill,
+                Ink = other.Ink | Ink,
+                Halo = other.Halo | Halo,
+                Preview = other.Preview | Preview,
+                Shadow = other.Shadow | Shadow,
+                Opacity = other.Opacity | Opacity,
+                OccludedOpacity = other.OccludedOpacity | OccludedOpacity,
+                InactiveOpacity = other.InactiveOpacity | InactiveOpacity,
+                InactiveWidth = other.InactiveWidth | InactiveWidth,
+                GhostedOpacity = other.GhostedOpacity | GhostedOpacity,
+                Fade = other.Fade | Fade,
+                Width = other.Width | Width,
+                WidthFactor = other.WidthFactor | WidthFactor,
+                HaloWidth = other.HaloWidth | HaloWidth,
+                Dash = other.Dash | Dash,
+                Extent = other.Extent | Extent,
+                Inner = other.Inner | Inner,
+                Corner = other.Corner | Corner,
+                PickboxRadius = other.PickboxRadius | PickboxRadius,
+                Inset = other.Inset | Inset,
+                Gap = other.Gap | Gap,
+                Point = other.Point | Point,
+                Face = other.Face | Face,
+                FontSize = other.FontSize | FontSize,
+                Weight = other.Weight | Weight,
+                Slant = other.Slant | Slant,
+                Stretch = other.Stretch | Stretch,
+                Tracking = other.Tracking | Tracking,
+                Uppercase = other.Uppercase | Uppercase,
+                Transition = other.Transition | Transition,
+                States = States.Union(other.States, Merge: static (_, under, over) => under.Combine(over)),
+            },
         };
 }
 
@@ -278,13 +282,13 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     internal static WidgetTransition ValueTransition { get; } = Over(150d);
 
-    private static readonly WidgetStyle s_states = Toward(Ground, 0.7d) switch {
-        var dimmed => new() {
-            Transition = ValueTransition,
-            States = HashMap(
-                (WidgetStyleState.Disabled, new WidgetStyle { Fill = dimmed, Stroke = dimmed, Ink = dimmed, Halo = dimmed, Opacity = Some<Scalar>(0.48d) }),
-                (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(Feedback), Dash = (3d, 2d), WidthFactor = 1.5d, Transition = Over(80d) })),
-        },
+    private static readonly Option<WidgetPaint> s_dimmed = Toward(Ground, 0.7d);
+
+    private static readonly WidgetStyle s_states = new() {
+        Transition = ValueTransition,
+        States = HashMap(
+            (WidgetStyleState.Disabled, new WidgetStyle { Fill = s_dimmed, Stroke = s_dimmed, Ink = s_dimmed, Halo = s_dimmed, Opacity = Some<Scalar>(0.48d) }),
+            (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(Feedback), Dash = (3d, 2d), WidthFactor = 1.5d, Transition = Over(80d) })),
     };
 
     internal static readonly WidgetStyle s_viewportStates = s_states.Combine(new WidgetStyle {
@@ -338,8 +342,10 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     public static WidgetStyleSheet Empty { get; } = new(HashMap<(WidgetRole, Option<uint>), WidgetStyle>());
 
-    internal static WidgetStyleSheet Base
-        => new(toHashMap(
+    internal static WidgetStyleSheet Base => s_base((GumballSettings.TipLength, GumballSettings.TipWidth));
+
+    private static readonly Func<(double Length, double Width), WidgetStyleSheet> s_base = memoUnsafe<(double Length, double Width), WidgetStyleSheet>(static _ =>
+        new(toHashMap(
             toSeq(WidgetRole.Items).Map(static role => Row(role, role.Style()))
             + Seq(Row(WidgetRole.Marquee, 1u, new WidgetStyle {
                 Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingStrokeColor))),
@@ -348,14 +354,19 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             + toSeq(Enum.GetValues<WidgetColor>()).Map(static (member, index) =>
                 Row(WidgetRole.Handle, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])) }))
             + Seq(nameof(GumballSettings.XAxisColor), nameof(GumballSettings.YAxisColor), nameof(GumballSettings.ZAxisColor)).Map(static (member, index) =>
-                Row(WidgetRole.Axis, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(Setting(typeof(GumballSettings), member, Legible(3d))) }))));
+                Row(WidgetRole.Axis, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(Setting(typeof(GumballSettings), member, Legible(3d))) })))));
 
     internal WidgetStyle this[WidgetRole role, Option<uint> series]
         => new WidgetStyle { Preview = Styles.Find((WidgetRole.Preview, Option<uint>.None)).Bind(static preview => preview.Stroke) }
             .Combine(Styles.Find((role, Option<uint>.None)).IfNone(WidgetStyle.Empty))
             .Combine(series.Bind(held => Styles.Find((role, Some(held)))).IfNone(WidgetStyle.Empty));
 
-    public WidgetStyleSheet Combine(WidgetStyleSheet other) => new(Styles.Union(other.Styles, Merge: static (_, under, over) => under.Combine(over)));
+    public WidgetStyleSheet Combine(WidgetStyleSheet other)
+        => (Styles.IsEmpty, other.Styles.IsEmpty) switch {
+            (_, true) => this,
+            (true, _) => other,
+            _ => new(Styles.Union(other.Styles, Merge: static (_, under, over) => under.Combine(over))),
+        };
 
     public WidgetStyleSheet Tinted(ColorBinding paint)
         => Combine(new WidgetStyleSheet(toHashMap(
@@ -376,14 +387,16 @@ internal sealed record StyleEnvironment(
     AccessibilityDisplay Accessibility,
     HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle> Shadows,
     double PickboxRadius,
-    string Face,
-    (double X1, double Y1, double X2, double Y2) Ease) {
-    public bool Dark => ColorModifier.IsDark(View);
+    string Face) {
+    private readonly Func<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>> _color =
+        memoUnsafe<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>>(
+            asked => RhinoTheme.Resolved(asked.Binding, Palette, asked.On, asked.Floor).Map(color => new rasm_rhino_color {
+                argb = unchecked((uint)RhinoTheme.ToColor(asked.Opaque ? asked.On.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color).ToArgb()),
+            }));
 
-    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour on, double floor, bool opaque)
-        => RhinoTheme.Resolved(binding, Palette, on, floor).Map(color => new rasm_rhino_color {
-            argb = unchecked((uint)RhinoTheme.ToColor(opaque ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color).ToArgb()),
-        });
+    public bool Dark { get; } = ColorModifier.IsDark(View);
+
+    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour on, double floor, bool opaque) => _color((binding, on, floor, opaque));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -395,23 +408,28 @@ internal static class Styles {
 
     private static readonly Atom<HashMap<((double Blur, double Alpha, double Corner) Shape, double Scale), rasm_rhino_handle>> s_shadows = Atom(HashMap<((double, double, double), double), rasm_rhino_handle>());
 
+    private static readonly Func<bool, Unicolour> s_grounds =
+        memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));
+
     internal static IO<(StyleEnvironment First, StyleEnvironment Alternate)> Environments(Seq<WidgetStyle> styles)
         => from palette in RhinoTheme.HostPalette
-           from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
-           from panel in IO.lift(palette.Find(WidgetStyleSheet.PanelBackground).ToFin(Fault.Of(RhinoReason.Missing, WidgetStyleSheet.PanelBackground)))
-           from other in IO.lift(() => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(darkMode: !ColorModifier.IsDark(view)).ViewportBackgroundColor))
            from accessibility in IHostPlatform.Current.Accessibility
-           from host in IO.lift(static () => (ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased(), Scale: NSScreen.Screens.Max(static screen => screen.BackingScaleFactor)))
-           from shadows in accessibility.ReduceTransparency
-               ? IO.pure(HashMap<(double, double, double), rasm_rhino_handle>())
-               : styles.Choose(static style => style.Shadow.Map(shadow => (shadow.Blur, shadow.Alpha, Corner: CornerOf(style))))
-                   .Distinct()
-                   .Traverse(key => Shadowed(key, host.Scale))
-                   .As()
-                   .Map(static held => toHashMap(held))
-           select new StyleEnvironment(palette, view, panel, accessibility, shadows, host.MousePickboxRadius, host.Face, host.Ease) switch {
-               var first => (first, first with { View = other }),
-           };
+           from shadows in Shadows(accessibility.ReduceTransparency ? [] : styles)
+           from environments in IO.lift(() => (Ground(palette, RhinoTheme.ViewportBackground), Ground(palette, WidgetStyleSheet.PanelBackground))
+               .Apply((view, panel) => new StyleEnvironment(palette, view, panel, accessibility, shadows, ModelAidSettings.MousePickboxRadius, AppearanceSettings.DefaultFontFaceName))
+               .As()
+               .Map(static first => (first, first with { View = s_grounds(!first.Dark) })))
+           select environments;
+
+    private static Fin<Unicolour> Ground(HashMap<ThemeKey, Unicolour> palette, ThemeKey key) => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key));
+
+    private static IO<HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle>> Shadows(Seq<WidgetStyle> styles)
+        => toSeq(styles.AsEnumerable().Select(static style => style.Shadow.Map(cast => (cast.Blur, cast.Alpha, Corner: CornerOf(style)))).Somes().Distinct().ToArray()) switch {
+            { IsEmpty: true } => IO.pure(HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle>()),
+            var cast => from scale in IO.lift(static () => (double)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor))
+                        from held in cast.Traverse(key => Shadowed(key, scale)).As()
+                        select toHashMap(held),
+        };
 
     private static IO<((double Blur, double Alpha, double Corner) Key, rasm_rhino_handle Image)> Shadowed((double Blur, double Alpha, double Corner) key, double scale)
         => s_shadows.Value.Find((key, scale)).Match(
@@ -449,60 +467,60 @@ internal static class Styles {
             return (DisplayImage)new DisplayImage.Pixels(pixels, new(side, side));
         });
 
+    private static readonly (double X1, double Y1, double X2, double Y2) s_ease = Eased();
+
     private static (double X1, double Y1, double X2, double Y2) Eased() {
         using CAMediaTimingFunction curve = CAMediaTimingFunction.FromName(CAMediaTimingFunction.EaseOut);
-        return (curve.GetControlPoint(1), curve.GetControlPoint(2)) switch {
-            var (first, second) => (first.X, first.Y, second.X, second.Y),
-        };
+        (CGPoint first, CGPoint second) = (curve.GetControlPoint(1), curve.GetControlPoint(2));
+        return (first.X, first.Y, second.X, second.Y);
     }
 
-    internal static rasm_rhino_transition Transition(WidgetTransition transition, StyleEnvironment environment)
-        => transition.Curve.IfNone(environment.Ease) switch {
-            var (x1, y1, x2, y2) => new rasm_rhino_transition { seconds = environment.Accessibility.ReduceMotion ? 0d : transition.Over.TotalSeconds, x1 = x1, y1 = y1, x2 = x2, y2 = y2 },
-        };
+    internal static rasm_rhino_transition Transition(WidgetTransition transition, StyleEnvironment environment) {
+        (double x1, double y1, double x2, double y2) = transition.Curve.IfNone(s_ease);
+        return new() { seconds = environment.Accessibility.ReduceMotion ? 0d : transition.Over.TotalSeconds, x1 = x1, y1 = y1, x2 = x2, y2 = y2 };
+    }
 
     private static double CornerOf(WidgetStyle style) => style.Corner.Bind(static corner => corner is Scalar.Constant(var value) ? Some(value) : None).IfNone(0d);
 
     // --- [ROWS]
 
+    private static readonly Seq<(rasm_rhino_style_state State, Option<WidgetStyleState> Of)> s_entered =
+        toSeq(Enum.GetValues<rasm_rhino_style_state>()).Map(static state => (state, toSeq(WidgetStyleState.Items).Find(held => held.Lowered == state))).Strict();
+
     extension(DisplayList list) {
-        internal Fin<rasm_rhino_style> Style(WidgetStyle style, StyleEnvironment environment, Unicolour on)
-            => (style with { States = HashMap<WidgetStyleState, WidgetStyle>() }) switch {
-                var idle => (
-                    (State: rasm_rhino_style_state.idle, Style: idle).Cons(toSeq(WidgetStyleState.Items).Map(state => (State: state.Lowered, Style: idle.Combine(style.States.Find(state).IfNone(WidgetStyle.Empty)))))
-                        .Traverse(entered => list.Surface(idle, entered.Style, entered.State, environment, on).Map(surface => (entered.State, Surface: surface)))
-                        .As(),
-                    list.Paint(style.Preview, None, environment, on, Floor(environment, 4.5d), opaque: false))
-                    .Apply((surfaces, preview) => {
-                        rasm_rhino_style lowered = new() {
-                            preview = preview,
-                            shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(style))).Map(image =>
-                                new rasm_rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur })).IfNone(new rasm_rhino_shadow()),
-                            font = list.Fonts.Interned(new rasm_rhino_font {
-                                family = list.Lowered(style.Face.IfNone(environment.Face)),
-                                weight = style.Weight.IfNone(Font.FontWeight.Normal),
-                                style = style.Slant.IfNone(Font.FontStyle.Upright),
-                                stretch = style.Stretch.IfNone(Font.FontStretch.Medium),
-                            }),
-                            inset = style.Inset.IfNone(Vector2d.Zero),
-                            fade = style.Fade.IfNone(new Interval()),
-                            gap = style.Gap.IfNone(0d),
-                            pickbox_radius = style.PickboxRadius.IfNone(environment.PickboxRadius),
-                            occluded_opacity = style.OccludedOpacity.IfNone(0d),
-                            inactive_opacity = style.InactiveOpacity.IfNone(1d),
-                            inactive_width = style.InactiveWidth.IfNone(1d),
-                            ghosted_opacity = style.GhostedOpacity.IfNone(0d),
-                            tracking = style.Tracking.IfNone(0d),
-                            point_style = style.Point.IfNone(PointStyle.Simple),
-                            flags = style.Uppercase.Exists(static uppercase => uppercase) ? rasm_rhino_style_flags.uppercase : default,
-                        };
-                        Span<rasm_rhino_state_style> states = lowered.states;
-                        foreach ((rasm_rhino_style_state state, rasm_rhino_state_style surface) in surfaces.AsSpan())
-                            states[(int)state] = surface;
-                        return lowered;
-                    })
-                    .As(),
-            };
+        internal Fin<rasm_rhino_style> Style(WidgetStyle style, StyleEnvironment environment, Unicolour on) {
+            WidgetStyle idle = style with { States = [] };
+            return (
+                s_entered.Traverse(row => list.Surface(idle, row.Of.Bind(style.States.Find).Map(idle.Combine).IfNone(idle), row.State, environment, on)).As(),
+                list.Paint(style.Preview, None, environment, on, Floor(environment, 4.5d), opaque: false))
+                .Apply((surfaces, preview) => {
+                    rasm_rhino_style lowered = new() {
+                        preview = preview,
+                        shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(style))).Map(image =>
+                            new rasm_rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur })).IfNone(default(rasm_rhino_shadow)),
+                        font = list.Fonts.Interned(new rasm_rhino_font {
+                            family = list.Lowered(style.Face.IfNone(environment.Face)),
+                            weight = style.Weight.IfNone(Font.FontWeight.Normal),
+                            style = style.Slant.IfNone(Font.FontStyle.Upright),
+                            stretch = style.Stretch.IfNone(Font.FontStretch.Medium),
+                        }),
+                        inset = style.Inset.IfNone(Vector2d.Zero),
+                        fade = style.Fade.IfNone(default(Interval)),
+                        gap = style.Gap.IfNone(0d),
+                        pickbox_radius = style.PickboxRadius.IfNone(environment.PickboxRadius),
+                        occluded_opacity = style.OccludedOpacity.IfNone(0d),
+                        inactive_opacity = style.InactiveOpacity.IfNone(1d),
+                        inactive_width = style.InactiveWidth.IfNone(1d),
+                        ghosted_opacity = style.GhostedOpacity.IfNone(0d),
+                        tracking = style.Tracking.IfNone(0d),
+                        point_style = style.Point.IfNone(PointStyle.Simple),
+                        flags = style.Uppercase.IfNone(false) ? rasm_rhino_style_flags.uppercase : default,
+                    };
+                    surfaces.AsSpan().CopyTo(lowered.states);
+                    return lowered;
+                })
+                .As();
+        }
 
         internal Fin<rasm_rhino_gradient> Fill(Gradient gradient, StyleEnvironment environment, Unicolour on)
             => list.StopRows(gradient.Stops, environment, on, Floor(environment, 4.5d), opaque: false).Map(stops => new rasm_rhino_gradient {
@@ -513,33 +531,33 @@ internal static class Styles {
                 type = gradient.Type,
             });
 
-        private Fin<rasm_rhino_state_style> Surface(WidgetStyle idle, WidgetStyle state, rasm_rhino_style_state entered, StyleEnvironment environment, Unicolour on)
-            => (environment.Accessibility.DifferentiateWithoutColor && entered is rasm_rhino_style_state.hover or rasm_rhino_style_state.pressed or rasm_rhino_style_state.selected) switch {
-                var marked => (
-                        list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) && state.Ink.IsSome),
-                        list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
-                        list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
-                        list.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false))
-                    .Apply((fill, stroke, ink, halo) => new rasm_rhino_state_style {
-                        fill = fill,
-                        stroke = stroke,
-                        ink = ink,
-                        halo = halo,
-                        width = list.Lowered(Plus(Times(state.Width.IfNone(0d), marked ? Math.Max(state.WidthFactor.IfNone(1d), 1.5d) : state.WidthFactor.IfNone(1d)), environment.Accessibility.IncreaseContrast ? 0.5d : 0d)),
-                        opacity = list.Lowered(state.Opacity.IfNone(1d) switch {
-                            var stated => stated is Scalar.Constant(> 0d and < 1d) && (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) ? 1d : stated,
-                        }),
-                        extent = list.Lowered(state.Extent.IfNone(0d)),
-                        inner = list.Lowered(state.Inner.IfNone(0d)),
-                        corner = list.Lowered(state.Corner.IfNone(0d)),
-                        font_size = list.Lowered(state.FontSize.IfNone(0d)),
-                        transition = state.Transition.Map(timing => Transition(timing, environment)).IfNone(new rasm_rhino_transition()),
-                        halo_width = state.HaloWidth.IfNone(marked ? 1d : 0d) + (environment.Accessibility.IncreaseContrast ? 0.5d : 0d),
-                        dash_on = state.Dash.Map(static dash => dash.On).IfNone(0d),
-                        dash_off = state.Dash.Map(static dash => dash.Off).IfNone(0d),
-                    })
-                    .As(),
-            };
+        private Fin<rasm_rhino_state_style> Surface(WidgetStyle idle, WidgetStyle state, rasm_rhino_style_state entered, StyleEnvironment environment, Unicolour on) {
+            AccessibilityDisplay accessibility = environment.Accessibility;
+            bool marked = accessibility.DifferentiateWithoutColor && entered is rasm_rhino_style_state.hover or rasm_rhino_style_state.pressed or rasm_rhino_style_state.selected;
+            bool solid = accessibility.ReduceTransparency || accessibility.IncreaseContrast;
+            return (
+                list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), solid && state.Ink.IsSome),
+                list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
+                list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
+                list.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false))
+                .Apply((fill, stroke, ink, halo) => new rasm_rhino_state_style {
+                    fill = fill,
+                    stroke = stroke,
+                    ink = ink,
+                    halo = halo,
+                    width = list.Lowered((state.Width.IfNone(0d) * Math.Max(state.WidthFactor.IfNone(1d), marked ? 1.5d : 0d)) + Floor(environment, 0.5d)),
+                    opacity = list.Lowered(state.Opacity.Map(stated => solid && stated is Scalar.Constant(> 0d and < 1d) ? 1d : stated).IfNone(1d)),
+                    extent = list.Lowered(state.Extent.IfNone(0d)),
+                    inner = list.Lowered(state.Inner.IfNone(0d)),
+                    corner = list.Lowered(state.Corner.IfNone(0d)),
+                    font_size = list.Lowered(state.FontSize.IfNone(0d)),
+                    transition = state.Transition.Map(timing => Transition(timing, environment)).IfNone(default(rasm_rhino_transition)),
+                    halo_width = state.HaloWidth.IfNone(marked ? 1d : 0d) + Floor(environment, 0.5d),
+                    dash_on = state.Dash.Map(static dash => dash.On).IfNone(0d),
+                    dash_off = state.Dash.Map(static dash => dash.Off).IfNone(0d),
+                })
+                .As();
+        }
 
         private Fin<rasm_rhino_paint> Paint(Option<WidgetPaint> paint, Option<WidgetPaint> idle, StyleEnvironment environment, Unicolour on, double floor, bool opaque)
             => paint.Match(
@@ -563,10 +581,4 @@ internal static class Styles {
     }
 
     private static double Floor(StyleEnvironment environment, double raised) => environment.Accessibility.IncreaseContrast ? raised : 0d;
-
-    private static Scalar Times(Scalar scalar, double factor)
-        => factor is 1d ? scalar : scalar is Scalar.Constant(var value) ? value * factor : scalar * factor;
-
-    private static Scalar Plus(Scalar scalar, double amount)
-        => amount is 0d ? scalar : scalar is Scalar.Constant(var value) ? value + amount : scalar + amount;
 }

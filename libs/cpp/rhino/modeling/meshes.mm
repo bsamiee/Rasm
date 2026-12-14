@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -6,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -70,31 +73,37 @@ auto collapse_vertex(const ON_Mesh& mesh, int vertex, int into) -> std::expected
 }
 
 auto laplacian(const ON_Mesh& mesh, std::span<const double> field) -> std::expected<ON_SimpleArray<double>, Refusal> {
-    return require(std::cmp_equal(field.size(), mesh.Topology().TopVertexCount()) && std::ranges::all_of(field, [](double value) { return ON_IsValid(value); }), Refusal::mismatched)
+    const bool finite = std::transform_reduce(field.begin(), field.end(), true, std::bit_and<bool>{}, [](double value) static { return ON_IS_VALID(value); });
+    return require(finite && std::cmp_equal(field.size(), mesh.Topology().TopVertexCount()), Refusal::mismatched)
         .and_then([&] { return simple_array_of(field); })
         .and_then([&](ON_SimpleArray<double> computed) { return require(RhinoApplyTopologyLaplacianToScalar(mesh, computed), Refusal::declined).transform([&] { return std::move(computed); }); });
 }
 
-auto field_of(const ON_Mesh& mesh, rasm_rhino_mesh_field field, ON_SimpleArray<double>& values, double& total_angle_defect) -> std::expected<void, Refusal> {
-    switch (field) {
-    case rasm_rhino_mesh_field_voronoi:
-    case rasm_rhino_mesh_field_topology_voronoi:
-        return require(mesh.QuadCount() == 0, Refusal::mismatched).and_then([&] {
-            return require(MeshVoronoiAreas(mesh, values, field == rasm_rhino_mesh_field_topology_voronoi), Refusal::declined);
-        });
-    case rasm_rhino_mesh_field_gaussian:
-        return require(RhinoDiscreteGaussianMeshCurvature(mesh, values, &total_angle_defect), Refusal::declined);
-    case rasm_rhino_mesh_field_gaussian_boundary:
-        return require(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, values), Refusal::declined);
-    case rasm_rhino_mesh_field_dihedral_mean:
-        return require(RhinoDihedralMeanMeshCurvature(mesh, values), Refusal::declined);
-    case rasm_rhino_mesh_field_dihedral_mean_boundary:
-        return require(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, values), Refusal::declined);
-    case rasm_rhino_mesh_field_laplacian_mean:
-        return require(RhinoLaplacianMeanMeshCurvature(mesh, values), Refusal::declined);
-    }
-    return std::unexpected{Refusal::invalid};
+template <bool ByTopology>
+auto voronoi(const ON_Mesh& mesh, ON_SimpleArray<double>& values, double&) -> std::expected<void, Refusal> {
+    return require(mesh.QuadCount() == 0, Refusal::mismatched).and_then([&] { return require(MeshVoronoiAreas(mesh, values, ByTopology), Refusal::declined); });
 }
+
+template <auto Compute>
+auto curvature(const ON_Mesh& mesh, ON_SimpleArray<double>& values, double&) -> std::expected<void, Refusal> {
+    return require(Compute(mesh, values), Refusal::declined);
+}
+
+auto gaussian(const ON_Mesh& mesh, ON_SimpleArray<double>& values, double& total_angle_defect) -> std::expected<void, Refusal> {
+    return require(RhinoDiscreteGaussianMeshCurvature(mesh, values, &total_angle_defect), Refusal::declined);
+}
+
+constexpr Correspondence fields{
+    Row{.encoded = rasm_rhino_mesh_field_voronoi, .decoded = &voronoi<false>},
+    Row{.encoded = rasm_rhino_mesh_field_topology_voronoi, .decoded = &voronoi<true>},
+    Row{.encoded = rasm_rhino_mesh_field_gaussian, .decoded = &gaussian},
+    Row{.encoded = rasm_rhino_mesh_field_gaussian_boundary, .decoded = &curvature<&RhinoDiscreteGaussianMeshCurvatureIncludingNaked>},
+    Row{.encoded = rasm_rhino_mesh_field_dihedral_mean, .decoded = &curvature<&RhinoDihedralMeanMeshCurvature>},
+    Row{.encoded = rasm_rhino_mesh_field_dihedral_mean_boundary, .decoded = &curvature<&RhinoDihedralMeanMeshCurvatureIncludingNaked>},
+    Row{.encoded = rasm_rhino_mesh_field_laplacian_mean, .decoded = &curvature<&RhinoLaplacianMeanMeshCurvature>},
+};
+
+static_assert(fields.rows.size() == magic_enum::enum_count<rasm_rhino_mesh_field>());
 
 }
 
@@ -143,13 +152,11 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_mesh_field_read(const void* mes
     return boundary(
         borrowed(total_angle_defect),
         [=](ON_SimpleArray<double>& out) {
-            return geometry_of<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) {
-                ON_SimpleArray<double> computed;
-                double defect{};
-                return field_of(source, field, computed, defect).transform([&] {
-                    out = std::move(computed);
-                    return defect;
-                });
+            ON_SimpleArray<double> computed;
+            double defect{};
+            return build_from([&](const ON_Mesh& source, auto compute) { return compute(source, computed, defect); }, geometry_of<ON_Mesh>(mesh), fields.decode(field)).transform([&] {
+                out = std::move(computed);
+                return defect;
             });
         },
         borrowed(static_cast<ON_SimpleArray<double>*>(values)));

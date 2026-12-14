@@ -528,12 +528,11 @@ auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
     contain([&] {
         std::ranges::for_each(borrowed(object), [&](CRhinoObject& target) {
             auto registrations = slot_->states | std::views::transform([&target](const State* state) { return state->find(target); }) | std::views::join;
-            const auto owner = std::ranges::fold_left(registrations, std::optional<Grip_owner>{}, [](std::optional<Grip_owner> current, const Grip_owner& candidate) {
-                return !current || current->token < candidate.token ? std::optional{candidate} : current;
+            const auto newest = std::ranges::fold_left(registrations, std::optional<const Grip_owner&>{}, [](std::optional<const Grip_owner&> held, const Grip_owner& candidate) {
+                return !held || held->token < candidate.token ? std::optional<const Grip_owner&>{candidate} : held;
             });
-            if (!owner || !Defined_grips::enable(target, *owner, m_grips_id, now)) {
-                target.EnableGrips(true);
-            }
+            const bool custom = newest && Defined_grips::enable(target, *newest, m_grips_id, now).has_value();
+            std::ranges::for_each(custom ? std::nullopt : std::optional<CRhinoObject&>{target}, [](CRhinoObject& plain) { plain.EnableGrips(true); });
         });
     });
 }
@@ -565,19 +564,13 @@ auto State::release(const Grip_owner& owner) noexcept -> void {
     std::erase_if(owners_, [&owner](const Grip_owner& held) { return held.token == owner.token; });
 }
 
-auto State::register_grips(const CRhinoObjectGrips& grips, std::uint64_t token) -> void {
-    unregister_grips(grips);
-    active_.push_back({.address = std::bit_cast<std::uintptr_t>(&grips), .token = token});
-}
+auto State::register_grips(const CRhinoObjectGrips& grips, std::uint64_t token) -> void { active_.insert_or_assign(std::bit_cast<std::uintptr_t>(&grips), token); }
 
-auto State::unregister_grips(const CRhinoObjectGrips& grips) noexcept -> void {
-    const auto address = std::bit_cast<std::uintptr_t>(&grips);
-    std::erase_if(active_, [address](const Active_grips& held) { return held.address == address; });
-}
+auto State::unregister_grips(const CRhinoObjectGrips& grips) noexcept -> void { active_.erase(std::bit_cast<std::uintptr_t>(&grips)); }
 
 auto State::owns_grips(const CRhinoObjectGrips& grips, std::uint64_t token) const noexcept -> bool {
-    const auto address = std::bit_cast<std::uintptr_t>(&grips);
-    return std::ranges::any_of(active_, [address, token](const Active_grips& held) { return held.address == address && held.token == token; });
+    const auto found = active_.find(std::bit_cast<std::uintptr_t>(&grips));
+    return found != active_.end() && found->second == token;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

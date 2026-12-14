@@ -111,6 +111,15 @@ typedef struct Ramp_parameters {
     rasm_metal_table_texture opacity;
 } Ramp_parameters;
 
+static_assert(sizeof(Grading_style_parameters) == 84U && alignof(Grading_style_parameters) == 4U);
+static_assert(sizeof(Primary_parameters) == 76U && alignof(Primary_parameters) == 4U);
+static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
+static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameters) == 8U);
+static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
+static_assert(sizeof(Hue_range_parameters) == 148U && alignof(Hue_range_parameters) == 4U);
+static_assert(sizeof(Wheels_parameters) == 72U && alignof(Wheels_parameters) == 4U);
+static_assert(sizeof(Ramp_parameters) == 32U && alignof(Ramp_parameters) == 8U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -141,7 +150,7 @@ inline auto hsy_gain(const Grading_style_parameters style, const float3 hsy, con
         const auto blended = [&]() {
             const float b = low * knee + distance * alpha - scaled * excess;
             const float c = -scaled * knee;
-            const float root = metal::sqrt(b * b - 4.0F * low * excess * c);
+            const float root = metal::fast::sqrt(b * b - 4.0F * low * excess * c);
             const float2 gains = 2.0F * c / (float2(-root, root) - b);
             return metal::select(gains.y, gains.x, gains.x >= 0.0F);
         };
@@ -206,7 +215,7 @@ template <typename Lanes>
         const metal::float3x3 span = knot(metal::min(above, count - 1U)) - near;
         const float3 curvature = metal::select(0.5F * span[2] / metal::select(span[1], span[0], forward), float3(0.0F), span[0] == 0.0F);
         const float3 d = at - near[0];
-        const float3 value = near[1] + metal::select(2.0F * d / (near[2] + metal::sqrt(near[2] * near[2] + 4.0F * curvature * d)), d * (near[2] + d * curvature), forward);
+        const float3 value = near[1] + metal::select(2.0F * d / (near[2] + metal::fast::sqrt(near[2] * near[2] + 4.0F * curvature * d)), d * (near[2] + d * curvature), forward);
         return metal::select((value - header[1]) / header[2] + header[1], value, forward);
     };
     return metal::select(metal::select(metal::all(settled) ? t : solved(), (tail[1] * t + tail[2]) * t + tail[3], tailing), t, identity);
@@ -281,7 +290,7 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
     const float3 power = float3(parameters.power);
     const float span = parameters.white - parameters.black;
     const float3 shifted = (color + float3(parameters.offset) - parameters.anchor) * float3(parameters.scale) + (parameters.anchor - parameters.black);
-    const float3 rgb = (metal::all(power == 1.0F) ? shifted : metal::copysign(metal::powr(metal::abs(shifted) / span, power), shifted) * span) + parameters.black;
+    const float3 rgb = (metal::all(power == 1.0F) ? shifted : metal::copysign(metal::fast::powr(metal::abs(shifted) / span, power), shifted) * span) + parameters.black;
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
     const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0F);
     const float spread = metal::select(1.0F, 1.0F - low / high, high > 0.0F);
@@ -299,7 +308,7 @@ inline auto wheels_applied(const float3 color, const Wheels_parameters parameter
 
 inline auto ramp_applied(const float3 color, const Ramp_parameters parameters) -> float3 {
     const float luma = metal::dot(float3(parameters.luminance), color);
-    const float position = metal::copysign(metal::powr(metal::abs(luma), 1.0F / 3.0F), luma);
+    const float position = metal::copysign(metal::fast::powr(metal::abs(luma), 1.0F / 3.0F), luma);
     const auto mapped = [&](const rasm_metal_table_texture table) { return ramp_sample(table, 0U, table.get_width(), parameters.offset, position); };
     return metal::mix(color, mapped(parameters.colors).rgb, mapped(parameters.opacity).x);
 }

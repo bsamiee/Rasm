@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Numerics;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -27,7 +26,7 @@ internal sealed partial class Uniform {
 
     public static readonly Uniform Size = new("size", static target => target.Frame.Size);
     public static readonly Uniform Clock = new("time", static target => target.Clock);
-    public static readonly Uniform Radii = new("corners", static target => target.Corners.Clockwise.ToArray());
+    public static readonly Uniform Radii = new("corners", static target => target.Corners.Radii);
     public static readonly Uniform Pointer = new("pointer", static target => target.Pointer.Map(at => at - target.Frame.Location).IfNone(s_away));
 
     [UseDelegateFromConstructor]
@@ -116,16 +115,18 @@ public sealed partial class FilterFunction {
     private static readonly Matrix4x4 s_midGray = Matrix4x4.CreateScale(0f) with { Translation = new Vector3(0.5f) };
     private static readonly Matrix4x4 s_negative = Matrix4x4.CreateScale(-1f) with { Translation = Vector3.One };
 
-    public static readonly FilterFunction Blur = new(NonNegative, static (amount, input, _) => SKImageFilter.CreateBlur(amount, amount, input));
-    public static readonly FilterFunction Grayscale = new(NonNegative, Matrixed(static amount => Toward(s_luminance, amount)));
-    public static readonly FilterFunction Saturate = new(NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount)));
-    public static readonly FilterFunction Brightness = new(NonNegative, Matrixed(Matrix4x4.CreateScale));
-    public static readonly FilterFunction Contrast = new(NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_midGray, Matrix4x4.Identity, amount)));
-    public static readonly FilterFunction HueRotate = new(float.IsFinite, Matrixed(static amount => MathF.SinCos(float.DegreesToRadians(amount)) switch {
+    public static readonly FilterFunction Blur = new(3f, NonNegative, static (amount, input, _) => SKImageFilter.CreateBlur(amount, amount, input));
+    public static readonly FilterFunction Grayscale = new(0f, NonNegative, Matrixed(static amount => Toward(s_luminance, amount)));
+    public static readonly FilterFunction Saturate = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount)));
+    public static readonly FilterFunction Brightness = new(0f, NonNegative, Matrixed(Matrix4x4.CreateScale));
+    public static readonly FilterFunction Contrast = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_midGray, Matrix4x4.Identity, amount)));
+    public static readonly FilterFunction HueRotate = new(0f, float.IsFinite, Matrixed(static amount => MathF.SinCos(float.DegreesToRadians(amount)) switch {
         var (sin, cos) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + (s_hueRotation * sin),
     }));
-    public static readonly FilterFunction Invert = new(NonNegative, Matrixed(static amount => Toward(s_negative, amount)));
-    public static readonly FilterFunction Sepia = new(NonNegative, Matrixed(static amount => Toward(s_sepiaMatrix, amount)));
+    public static readonly FilterFunction Invert = new(0f, NonNegative, Matrixed(static amount => Toward(s_negative, amount)));
+    public static readonly FilterFunction Sepia = new(0f, NonNegative, Matrixed(static amount => Toward(s_sepiaMatrix, amount)));
+
+    internal float Reach { get; }
 
     [UseDelegateFromConstructor]
     internal partial bool Accepts(float amount);
@@ -157,9 +158,9 @@ public abstract partial record Filter {
 
     // --- [CHAINS]
 
-    private static readonly ConcurrentDictionary<Seq<Filter>, float> s_outsets = new();
+    internal static float Outset(Seq<Filter> filters) => filters.Fold(0f, static (reach, filter) => reach + filter.Reach);
 
-    internal static float Outset(Seq<Filter> filters) => s_outsets.GetOrAdd(filters, static held => Chained(held, PaintTarget.s_probe).Map(Reach).IfNone(0f));
+    internal virtual float Reach => 0f;
 
     internal virtual Seq<GlyphSource> Arts => [];
 
@@ -176,15 +177,6 @@ public abstract partial record Filter {
                 return built;
             }) | input);
 
-    // --- [REACH]
-
-    internal static float Reach(SKImageFilter graph) {
-        using SKImageFilter owned = graph;
-        using SKPaint probe = new() { ImageFilter = owned };
-        probe.GetFastBounds(SKRect.Create(1f, 1f), out SKRect bounds);
-        return float.Max(float.Max(-bounds.Left, -bounds.Top), float.Max(bounds.Right - 1f, bounds.Bottom - 1f));
-    }
-
     // --- [CASES]
 
     public sealed record Css : Filter {
@@ -192,6 +184,8 @@ public abstract partial record Filter {
 
         public FilterFunction Function { get; }
         public float Amount { get; }
+
+        internal override float Reach => Function.Reach * Amount;
 
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
 
@@ -204,6 +198,8 @@ public abstract partial record Filter {
         internal override bool Timed => Source.Timed;
 
         internal override bool Pointing => Source.Pointing;
+
+        internal override float Reach => MathF.Abs(Scale) / 2f;
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => Source.Shader(target).Map(map => {
@@ -228,18 +224,20 @@ public abstract partial record Filter {
     }
 
     public sealed record Convolve : Filter {
-        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias) => (Size, Kernel, Gain, Bias) = (size, kernel, gain, bias);
+        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias) => (Size, Kernel, Gain, Bias) = (size, kernel.Strict(), gain, bias);
 
         public SKSizeI Size { get; }
         public Seq<float> Kernel { get; }
         public float Gain { get; }
         public float Bias { get; }
 
+        internal override float Reach => int.Max(Size.Width, Size.Height) / 2;
+
         public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias)
             => Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count)).Map(_ => new Convolve(size, kernel, gain, bias));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
-            => SKImageFilter.CreateMatrixConvolution(Size, [.. Kernel], Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2), SKShaderTileMode.Clamp, convolveAlpha: false, input);
+            => SKImageFilter.CreateMatrixConvolution(Size, Kernel.AsSpan(), Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2), SKShaderTileMode.Clamp, convolveAlpha: false, input);
     }
 
     public sealed record Effect : Filter {
@@ -270,16 +268,14 @@ public abstract partial record Filter {
 }
 
 public sealed record Shadow(ColorValue Color, float Blur) {
-    private static readonly SKColorF s_probe = new(0f, 0f, 0f, 1f);
-    private static readonly ConcurrentDictionary<Seq<Shadow>, float> s_outsets = new();
-
-    internal static float Outset(Seq<Shadow> shadows)
-        => s_outsets.GetOrAdd(shadows, static held => held.Filter(static shadow => !shadow.Inside).Map(static shadow => Filter.Reach(shadow.Filtered(s_probe, PaintTarget.s_probe.Space))).Max(0f));
-
     public float X { get; init; }
     public float Y { get; init; }
     public float Spread { get; init; }
     public bool Inside { get; init; }
+
+    internal float Reach => float.Max(MathF.Abs(X), MathF.Abs(Y)) + (FilterFunction.Blur.Reach * Blur) + MathF.Abs(Spread);
+
+    internal static float Outset(Seq<Shadow> shadows) => shadows.Fold(0f, static (reach, shadow) => shadow.Inside ? reach : float.Max(reach, shadow.Reach));
 
     internal SKImageFilter Filtered(SKColorF color, SKColorSpace target) {
         using SKImageFilter? morphed = (Inside ? -Spread : Spread) switch { > 0f and var grown => SKImageFilter.CreateDilate(grown, grown), < 0f and var shrunk => SKImageFilter.CreateErode(-shrunk, -shrunk), _ => null };

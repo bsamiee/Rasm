@@ -75,9 +75,8 @@ public static class Links {
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadLayers(RhinoDoc doc, Guid definition, Seq<Guid> nested, nint context) {
-        Guid[] path = [.. nested];
-        fixed (Guid* ids = path)
-            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)path.Length, (void*)context, &ReceiveLayers);
+        fixed (Guid* ids = nested.AsSpan())
+            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, (void*)context, &ReceiveLayers);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -158,14 +157,11 @@ public static class Links {
             from modified in Products.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(definition.Index, reference, type, style, quiet: true))
             select modified).Bracket();
 
-    private static Seq<IO<Unit>> Pending(RhinoDoc doc, InstanceDefinition definition, bool repair, Option<bool> relative, bool reload)
-        => (Found: File.Exists(definition.SourceArchive), Relative: Conversions.Present(definition.SourceArchiveRelativePath).IsSome) switch {
-            var held => [
-                .. (held.Found ? Conversions.Present(relative.Exists(wanted => wanted != held.Relative), definition.SourceArchive)
-                    : repair ? Resolved(Conversions.Present(doc.Path), definition)
-                    : None).Bind(static path => InputPath.Of(path).ToOption())
-                    .Map(path => Relink(doc, definition, path, definition.UpdateType, definition.LayerStyle, relative.IfNone(held.Relative))).ToSeq(),
-                .. Conversions.Present(reload && definition.ArchiveFileStatus.Outdated, Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(definition))).ToSeq(),
-            ],
-        };
+    private static Seq<IO<Unit>> Pending(RhinoDoc doc, InstanceDefinition definition, bool repair, Option<bool> relative, bool reload) {
+        bool held = Conversions.Present(definition.SourceArchiveRelativePath).IsSome;
+        Option<string> source = Conversions.Present(definition.SourceArchive).Filter(File.Exists);
+        Option<string> moved = source.IsSome ? source.Filter(_ => relative.Exists(wanted => wanted != held)) : repair ? Resolved(Conversions.Present(doc.Path), definition) : None;
+        return moved.Bind(static path => InputPath.Of(path).ToOption()).Map(path => Relink(doc, definition, path, definition.UpdateType, definition.LayerStyle, relative.IfNone(held))).ToSeq()
+            + (reload && definition.ArchiveFileStatus.Outdated ? Seq(Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(definition))) : []);
+    }
 }

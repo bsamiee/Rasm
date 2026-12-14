@@ -2,7 +2,6 @@ use clippy_utils::paths::PathNS;
 use clippy_utils::ty::get_iterator_item_ty;
 use clippy_utils::{fn_def_id, get_parent_expr, sym};
 use itertools::Itertools as _;
-use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::FxIndexMap;
 use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
@@ -10,9 +9,8 @@ use rustc_hir::{Expr, ExprKind, HirId, Item, ItemKind, Node, Path};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef, TyCtxt};
 
-use super::{collects_vec, iterator_method};
 use crate::duplication::Bodies;
-use crate::{Gate, derived_impl, emit, expanded_externally, exported, path};
+use crate::{Gate, Shared, collects_vec, derived_impl, emit, expanded_externally, exported, iterator_method, path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,11 +37,11 @@ lint! {
 }
 
 impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(tcx: TyCtxt<'tcx>, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, shared: &Shared) -> Self {
         Self {
             bodies: Bodies::default(),
-            formatter: Gate::item(tcx, msrv, path(tcx, PathNS::Value, "core::fmt::from_fn")),
-            generator: Gate::language(tcx, msrv, sym::gen_blocks),
+            formatter: Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, "core::fmt::from_fn")),
+            generator: Gate::language(tcx, shared.msrv, sym::gen_blocks),
             implemented: Vec::new(),
             mentions: FxIndexMap::default(),
         }

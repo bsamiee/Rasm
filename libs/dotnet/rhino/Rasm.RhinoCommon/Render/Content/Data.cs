@@ -26,8 +26,8 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
                 GC.KeepAlive(content);
                 return status;
             })
-            from value in found.Traverse(_ => IO.lift(() =>
-                Optional(JsonSerializer.Deserialize(text.ToStringSafe(), Format)).ToFin(Fault.Of(RhinoReason.Invalid, Key)))).As()
+            from value in found.Traverse(_ => IO.lift(Fin<T> () =>
+                JsonSerializer.Deserialize(text.ToStringSafe(), Format) is { } value ? value : Fault.Of(RhinoReason.Invalid, Key))).As()
             select value).Bracket();
 
     public unsafe IO<Unit> Write(RenderContent content, T value)

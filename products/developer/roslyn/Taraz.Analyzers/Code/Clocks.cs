@@ -10,9 +10,8 @@ namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ClockProjectionAnalyzer() : RuleAnalyzer(Descriptors.s_clockProjection) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class ClockProjectionRule() : RuleSource(Descriptors.s_clockProjection) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
         INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));

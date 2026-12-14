@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.UI.Inputs;
 using Rasm.RhinoCommon.UI.Rows;
@@ -27,7 +26,8 @@ public static class Editors {
                 new Command<Invoke>.Run(new CommandAppearance("list-remove", "Remove"), new Invoke.Effect(_ =>
                     from picked in chosen
                     from held in items.Read
-                    from written in items.Write(held.Filter(item => !picked.Exists(gone => EqualityComparer<TKey>.Default.Equals(key(gone), key(item)))))
+                    let gone = toHashSet(picked.Map(key))
+                    from written in items.Write(held.Filter(item => !gone.Contains(key(item))).Strict())
                     select unit))),
         })))) { Signals = _ => IO.pure(Seq(items.Signal)) };
 
@@ -36,11 +36,11 @@ public static class Editors {
     public static Command<Invoke>.Run Presets(PresetBinding binding)
         => new(new CommandAppearance("section-presets", "Presets") { Icon = Some(IconResource.Presets) }, new Invoke.Popup(_ =>
             from shelf in binding.Shelf
-            from current in binding.Current
+            from current in binding.Current(shelf)
             select Seq(
                 shelf.Listed.Map(preset => (Command<Invoke>)CommandRows.Picked(new CommandAppearance($"preset-{preset.Name}", (string)preset.Name), current.Exists(held => held.Name == preset.Name), _ => binding.Apply(preset).Map(unit))),
                 Seq<Command<Invoke>>(new Command<Invoke>.Run(new CommandAppearance("preset-save", "Save preset"), new Invoke.Effect(_ =>
-                    from text in HostDialogs.Ask(() => (Dialogs.ShowEditBox(LocalText.Of("Save preset").Local, LocalText.Of("Name").Local, Conversions.Unset(current.Map(static held => (string)held.Name)), multiline: false, out string entered), entered))
+                    from text in HostDialogs.ShowEditBox(LocalText.Of("Save preset"), LocalText.Of("Name"), Conversions.Unset(current.Map(static held => (string)held.Name)), multiline: false)
                     from name in IO.lift(PresetName.Validated(text))
                     from saved in binding.Save(name)
                     select unit))))));

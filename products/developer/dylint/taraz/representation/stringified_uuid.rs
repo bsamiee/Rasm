@@ -9,7 +9,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{Ty, TyCtxt};
 
-use crate::{Access, Place, Renderings, access, associated_trait, constructed, emit, expanded_externally, is_text, paths, place};
+use crate::{Access, Place, Renderings, Shared, access, associated_trait, constructed, emit, expanded_externally, is_text, paths, place};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -22,8 +22,8 @@ pub(crate) struct Pass {
 lint!(Pass; STRINGIFIED_UUID: "text fields of local structs set from a `Uuid` rendered to text");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: Renderings) -> Self {
-        Self { identifiers: paths(tcx, PathNS::Type, &["uuid::Uuid", "uuid::fmt::Hyphenated", "uuid::fmt::Simple", "uuid::fmt::Urn", "uuid::fmt::Braced"]), format_args, renderings }
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
+        Self { identifiers: paths(tcx, PathNS::Type, &["uuid::Uuid", "uuid::fmt::Hyphenated", "uuid::fmt::Simple", "uuid::fmt::Urn", "uuid::fmt::Braced"]), format_args: shared.format_args.clone(), renderings: shared.renderings.clone() }
     }
 }
 

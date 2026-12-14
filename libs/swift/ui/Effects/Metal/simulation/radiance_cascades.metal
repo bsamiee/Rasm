@@ -2,6 +2,12 @@
 
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constant bool radiance_merges [[function_constant(0)]];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto merge_segments(const float4 nearer, const float4 farther) -> float4 { return float4(nearer.rgb + nearer.a * farther.rgb, nearer.a * farther.a); }
@@ -22,7 +28,7 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
         const float opacity = distance <= 0.0F || alpha == 0.0F ? 0.0F
                               : alpha == 1.0F                   ? 1.0F
                               : alpha < 0x1p-10F                ? alpha * distance * (1.0F + 0.5F * (1.0F - distance) * alpha)
-                                                                : 1.0F - metal::powr(1.0F - alpha, distance);
+                                                                : 1.0F - metal::fast::powr(1.0F - alpha, distance);
         const float3 emitted = alpha > 0.0F ? material.rgb * (opacity / alpha) : float3(0.0F);
         const float4 merged = merge_segments(ray, float4(emitted, 1.0F - opacity));
         const bool2 crossed = next <= metal::min(next.x, next.y);
@@ -33,56 +39,38 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
     return inside ? trace(trace, int2(metal::floor(origin)), crossings, 0.0F, empty) : empty;
 }
 
-static inline auto cascade_sampler(const metal::texture2d<float, metal::access::sample> atlas, const uint angular_side) {
-    const uint2 probes = uint2(atlas.get_width(), atlas.get_height()) / angular_side;
-    return [atlas, probes, angular_side](const uint ray, const float2 uv) {
-        constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-        const uint2 tile(ray % angular_side, ray / angular_side);
-        const float2 p = float2(tile * probes) + metal::clamp(uv * float2(probes), 0.5F, float2(probes) - 0.5F);
-        return atlas.sample(linear, p);
-    };
+static inline auto cone_average(const metal::texture2d<float, metal::access::sample> atlas, const uint side, const uint first, const float2 uv) -> float4 {
+    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+    const float2 probes = float2(uint2(atlas.get_width(), atlas.get_height()) / side);
+    const float2 within = metal::clamp(uv * probes, 0.5F, probes - 0.5F);
+    const auto sample = [&](const uint ray) { return atlas.sample(linear, float2(ray % side, ray / side) * probes + within); };
+    return 0.25F * (sample(first) + sample(first + 1U) + sample(first + 2U) + sample(first + 3U));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void field_radiance_trace(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> scene [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> upper [[texture(2)]],
     constant uint& level [[buffer(0)]],
     constant float& base_interval [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const uint angular_side = 2U << level;
-    const uint2 probes = uint2(output.get_width(), output.get_height()) / angular_side;
-    const uint2 tile = gid / probes;
-    const uint ray = tile.x + tile.y * angular_side;
-    const float angle = (float(ray) + 0.5F) * (math_tau / float(angular_side * angular_side));
-    const float2 direction = bearing(angle);
-    const float2 position = (float2(gid % probes) + 0.5F) * (float2(scene.get_width(), scene.get_height()) / float2(probes));
-    const float scale = metal::exp2(2.0F * float(level));
-    const float start = base_interval * (scale - 1.0F) / 3.0F;
-    output.write(trace_segment(scene, position + direction * start, direction, base_interval * scale), gid);
-}
-
-[[kernel]] void field_radiance_merge(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> local [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> upper [[texture(2)]],
-    constant uint& level [[buffer(0)]],
-    const uint2 gid [[thread_position_in_grid]]) {
     const uint side = 2U << level;
-    const uint2 probes = uint2(local.get_width(), local.get_height()) / side;
+    const uint2 probes = uint2(output.get_width(), output.get_height()) / side;
     const uint2 tile = gid / probes;
-    const uint ray = 4U * (tile.x + tile.y * side);
+    const uint ray = tile.x + tile.y * side;
+    const float2 direction = bearing((float(ray) + 0.5F) * (math_tau / float(side * side)));
     const float2 uv = (float2(gid % probes) + 0.5F) / float2(probes);
-    const auto sample = cascade_sampler(upper, side * 2U);
-    const float4 near_segment = local.read(gid);
-    const float4 far_segment = (sample(ray, uv) + sample(ray + 1U, uv) + sample(ray + 2U, uv) + sample(ray + 3U, uv)) * 0.25F;
-    output.write(merge_segments(near_segment, far_segment), gid);
+    const float scale = float(1U << (2U * level));
+    const float start = base_interval * (scale - 1.0F) / 3.0F;
+    const float4 near = trace_segment(scene, uv * float2(scene.get_width(), scene.get_height()) + direction * start, direction, base_interval * scale);
+    const auto merged = [&] { return merge_segments(near, cone_average(upper, side * 2U, 4U * ray, uv)); };
+    output.write(is_function_constant_defined(radiance_merges) && radiance_merges && near.a > 0.0F ? merged() : near, gid);
 }
 
 [[kernel]] void field_radiance_resolve(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> base [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(relaxed)
     const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
-    const auto sample = cascade_sampler(base, 2U);
-    const float4 radiance = (sample(0U, uv) + sample(1U, uv) + sample(2U, uv) + sample(3U, uv)) * 0.25F;
+    const float4 radiance = cone_average(base, 2U, 0U, uv);
     output.write(float4(radiance.rgb, 1.0F - radiance.a), gid);
 }

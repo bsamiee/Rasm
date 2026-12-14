@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class UnsetSentinelTests : CSharpAnalyzerVerifier<UnsetSentinelAnalyzer> {
+public sealed class UnsetSentinelTests : CSharpAnalyzerVerifier<UnsetSentinelRule> {
     [Fact]
     public Task PreservesDocumentedSdkAbsenceAndReportsSentinelsUsedAsDomainValues()
         => VerifyAnalyzerAsync("""

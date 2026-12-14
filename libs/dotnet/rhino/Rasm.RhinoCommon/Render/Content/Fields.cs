@@ -9,6 +9,15 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[SmartEnum]
+public sealed partial class FieldInput {
+    public static readonly FieldInput Value = new(linear: None);
+    public static readonly FieldInput Texture = new(linear: Some(false));
+    public static readonly FieldInput LinearTexture = new(linear: Some(true));
+
+    internal Option<bool> Linear { get; }
+}
+
 public sealed record ContentField<TState> where TState : notnull {
     internal ContentField(string key, Func<FieldDictionary, string, TState, Field> add, Func<Field, TState, TState> read, Func<TState, object> value, bool file)
         => (Key, Add, Read, Value, File) = (key, add, read, value, file);
@@ -30,15 +39,17 @@ public static class ContentField {
 
     // --- [FIELDS]
 
-    public static Fin<ContentField<TState>> Of<TState, T>(string key, Lens<TState, T> value, bool textured = false, bool linear = false) where TState : notnull where T : notnull {
-        Fin<Func<FieldDictionary, string, T, string, Field>> add = textured
-            ? Adding<Func<FieldDictionary, string, T, string, bool, Field>>(nameof(FieldDictionary.AddTextured))
-                .Map<Func<FieldDictionary, string, T, string, Field>>(make => (fields, name, initial, prompt) => make(fields, name, initial, prompt, linear))
-            : Adding<Func<FieldDictionary, string, T, string, Field>>(nameof(FieldDictionary.Add));
-        return add.Map(make => new ContentField<TState>(key, (fields, prompt, state) => make(fields, key, value.Get(state), prompt),
-            (field, state) => value.Set(typeof(T) == typeof(Color) ? (T)(object)((Color4fField)field).SystemColorValue : field.GetValue<T>(), state),
-            state => value.Get(state), file: false));
-    }
+    public static Fin<ContentField<TState>> Of<TState, T>(string key, Lens<TState, T> value, FieldInput input) where TState : notnull where T : notnull
+        => input.Linear.Match(
+                Some: static linear => Adding<Func<FieldDictionary, string, T, string, bool, Field>>(nameof(FieldDictionary.AddTextured))
+                    .Map<Func<FieldDictionary, string, T, string, Field>>(make => (fields, name, initial, prompt) => make(fields, name, initial, prompt, linear)),
+                None: static () => Adding<Func<FieldDictionary, string, T, string, Field>>(nameof(FieldDictionary.Add)))
+            .Map(make => new ContentField<TState>(
+                key,
+                (fields, prompt, state) => make(fields, key, value.Get(state), prompt),
+                (field, state) => value.Set(typeof(T) == typeof(Color) ? (T)(object)((Color4fField)field).SystemColorValue : field.GetValue<T>(), state),
+                state => value.Get(state),
+                file: false));
 
     public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull
         => new(key, (fields, prompt, state) => fields.AddFilename(key, path.Get(state), prompt, sectionId: 0),

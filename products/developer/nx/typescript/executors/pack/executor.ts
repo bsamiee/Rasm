@@ -9,6 +9,7 @@ import { Effect, FileSystem, Option, Schema } from 'effect';
 const pack = executor(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative folder that receives the packed tarball, cleared of earlier tarballs first' }),
+        catalogDigest: Schema.optionalKey(Schema.String).annotate({ description: 'Content hash of the workspace catalog entries this package manifest references' }),
     }).annotate({
         description: 'Packs a workspace package into a tarball using the workspace package manager',
     }),

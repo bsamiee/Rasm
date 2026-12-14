@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class IntegralParityTests : CSharpCodeFixVerifier<IntegralParityAnalyzer, ExpressionsCodeFix> {
+public sealed class IntegralParityTests : CSharpCodeFixVerifier<IntegralParityRule, ExpressionsCodeFix> {
 
     [Fact]
     public Task RewritesEquivalentIntegerPredicates() => VerifyCodeFixAsync(

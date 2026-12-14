@@ -7,8 +7,6 @@ online: true
 
 rules:
     continue-on-error: { steps: true }
-    excessive-permissions: 'off'
-    missing-permissions: 'off'
     max-run-lines: { max: 20 }
     self-hosted-runner: { allow: [ubuntu-*, xcode-*, windows-*], pull-request-only: true }
     stale-action-refs: 'off' # Forge releases from main with no tags, and rasm:upgrade pins its actions to the flake.lock revision
@@ -18,7 +16,7 @@ rules:
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 
 self-hosted-runner:
-    labels: [ubuntu-slim, windows-2025, self-hosted, unreal, macOS, ARM64]
+    labels: [ubuntu-slim, windows-2025, self-hosted, unreal, metal, macOS, ARM64]
     strict-labels: true
 
 # --- [SHELLCHECK] -----------------------------------------------------------------------

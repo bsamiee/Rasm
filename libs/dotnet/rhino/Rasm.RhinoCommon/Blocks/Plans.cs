@@ -74,14 +74,15 @@ public static class Plans {
 
     // --- [ORDER]
 
-    private static Fin<Seq<PlannedDefinition>> Ordered(Seq<PlannedDefinition> planned)
-        => toHashMap<EqStringOrdinalIgnoreCase, string, PlannedDefinition>(planned.Map(static row => (row.Metadata.Name, row))) switch {
-            var byName => planned.Map(static row => row.Metadata.Name)
-                .ToBidirectionalGraph(name => byName.Find(name).ToSeq().Bind(static row => row.Nested)
-                    .Choose(nested => byName.Find(nested).Map(found => new SEquatableEdge<string>(found.Metadata.Name, name))), allowParallelEdges: false)
-                .ToArrayBidirectionalGraph().Condensed.SourceFirst
-                .Map(order => order.Choose(byName.Find).Strict()),
-        };
+    private static Fin<Seq<PlannedDefinition>> Ordered(Seq<PlannedDefinition> planned) {
+        HashMap<EqStringOrdinalIgnoreCase, string, PlannedDefinition> byName = toHashMap<EqStringOrdinalIgnoreCase, string, PlannedDefinition>(planned.Map(static row => (row.Metadata.Name, row)));
+        ILookup<string, SEquatableEdge<string>> dependents = (from row in planned
+                                                              from nested in row.Nested
+                                                              from found in byName.Find(nested).ToSeq()
+                                                              select new SEquatableEdge<string>(found.Metadata.Name, row.Metadata.Name)).ToLookup(static edge => edge.Source, StringComparer.Ordinal);
+        return planned.Map(static row => row.Metadata.Name).ToBidirectionalGraph(name => dependents[name], allowParallelEdges: false).Condensed.SourceFirst
+            .Map(order => order.Choose(byName.Find).Strict());
+    }
 
     // --- [CHANGES]
 
@@ -138,9 +139,11 @@ public static class Plans {
     private static IO<bool> Stored(InstanceDefinitionTable table, InstanceDefinition live, PlannedDefinition planned)
         => planned.Switch(
             (Table: table, Live: live),
-            embedded: static (state, embedded) => IO.lift(() => Conversions.Rows(state.Live.GetObjects())).Bind(held => embedded.Members.Zip(held).FoldM(
-                !state.Live.IsLinkedType && held.Count == embedded.Members.Count,
-                (same, pair) => same ? Same(state.Table, pair.First, embedded.BasePoint, pair.Second) : IO.pure(value: false)).As()),
+            embedded: static (state, embedded) =>
+                from comparable in IO.lift(() => !state.Live.IsLinkedType && state.Live.ObjectCount == embedded.Members.Count)
+                from pairs in IO.lift(() => comparable ? embedded.Members.Zip(Conversions.Rows(state.Live.GetObjects())) : [])
+                from same in pairs.FoldM(comparable, (held, pair) => held ? Same(state.Table, pair.First, embedded.BasePoint, pair.Second) : IO.pure(value: false)).As()
+                select same,
             linked: static (state, linked) => IO.lift(() =>
                 state.Live.UpdateType == linked.UpdateType
                 && string.Equals(state.Live.SourceArchive, linked.Path, StringComparison.Ordinal)
@@ -150,13 +153,15 @@ public static class Plans {
                 && !state.Live.ArchiveFileStatus.Outdated));
 
     private static IO<bool> Same(InstanceDefinitionTable table, PlannedMember planned, Point3d basePoint, RhinoObject stored)
-        => Shaped(table, planned, None).Match(
-            Succ: shape =>
-                (from geometry in shape
-                 from placed in use(() => geometry.DuplicateShallow())
-                 from moved in Products.Accepted(() => placed.Translate(Point3d.Origin - basePoint))
-                 select GeometryBase.GeometryEquals(placed, stored.Geometry) && Rows.Satisfied(planned.Attributes, stored.Attributes)).Bracket(),
-            Fail: static _ => IO.pure(value: false));
+        => Rows.Satisfied(planned.Attributes, stored.Attributes)
+            ? Shaped(table, planned, None).Match(
+                Succ: shape =>
+                    (from geometry in shape
+                     from placed in basePoint == Point3d.Origin ? IO.pure(geometry) : use(() => geometry.DuplicateShallow())
+                     from moved in unless(ReferenceEquals(placed, geometry), Products.Accepted(() => placed.Translate(Point3d.Origin - basePoint))).As()
+                     select GeometryBase.GeometryEquals(placed, stored.Geometry)).Bracket(),
+                Fail: static _ => IO.pure(value: false))
+            : IO.pure(value: false);
 
     // --- [MEMBERS]
 

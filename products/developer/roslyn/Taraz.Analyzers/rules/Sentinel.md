@@ -9,7 +9,7 @@ Sentinel stands for absence, state absence in the type.
 |  [01]   | Name     | `Sentinel`                       |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SentinelAnalyzer`               |
+|  [04]   | Analyzer | `SentinelRule`                   |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

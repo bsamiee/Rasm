@@ -33,17 +33,22 @@ public sealed class PlugInShells : IIncrementalGenerator {
                 options.GlobalOptions.TryGetValue("build_property.PlugInBody", out string? body) ? body : "",
                 (options.GlobalOptions.TryGetValue("build_property.PlugInShellTypes", out string? types) ? types.Split(['|'], StringSplitOptions.RemoveEmptyEntries) : [])
                     .Select(static row => row.Trim()).Select(static row => row.Split('=') is { Length: 2 } parts ? (parts[0], parts[1]) : (row, null)).ToImmutableArray())));
+        IncrementalValueProvider<(Compilation Compilation, ImmutableArray<(IMethodSymbol Method, string? Exposed)> Binds)> bodies = scope.Select(static (held, _) => (
+            held.Compilation, held.Declared.Body.Length > 0 ? Binds(held.Compilation, held.Declared.Shells) : []));
         context.RegisterSourceOutput(
             context.SyntaxProvider.CreateSyntaxProvider(
                     static (node, _) => node is ClassDeclarationSyntax { BaseList: not null, Parent: BaseNamespaceDeclarationSyntax or CompilationUnitSyntax },
-                    static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) is INamedTypeSymbol { IsGenericType: false } defined && defined.DeclaringSyntaxReferences[0].GetSyntax(token) == syntax.Node
-                        ? DocumentationCommentId.CreateDeclarationId(defined)
+                    static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) is INamedTypeSymbol { IsGenericType: false } defined
+                        && defined.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax(token)).First(static declared => declared is ClassDeclarationSyntax { BaseList: not null }) == syntax.Node
+                        ? defined
                         : null)
-                .Where(static id => id is not null)
-                .Combine(scope)
-                .Select(static (entered, token) => entered.Right.Declared.Body.Length > 0 ? Entered(entered.Right.Compilation, entered.Left!, entered.Right.Declared.Shells, token) : null)
-                .Where(static entered => entered is not null),
-            static (output, entered) => output.AddSource($"{entered!.Value.Name}.g.cs", entered.Value.Source));
+                .Combine(bodies)
+                .Select(static (entered, token) => entered.Left is { } defined
+                    && entered.Right.Binds.RemoveAll(bind => !bind.Method.TypeParameters[0].ConstraintTypes.Any(constraint => defined.AllInterfaces.Contains(constraint, SymbolEqualityComparer.Default))) is { IsEmpty: false } entries
+                        ? (defined.Name, Source: Entering(entered.Right.Compilation, defined, entries, token))
+                        : default)
+                .Where(static entered => entered.Source is not null),
+            static (output, entered) => output.AddSource($"{entered.Name}.g.cs", entered.Source));
         context.RegisterSourceOutput(
             scope.SelectMany(static (shell, token) => shell.Declared.Body.Length > 0 && shell.Compilation.GetTypeByMetadataName(Entry) is { } entry
                 ? [Shells(shell.Compilation, entry, shell.Declared.Body, shell.Declared.Shells, token)]
@@ -51,17 +56,14 @@ public sealed class PlugInShells : IIncrementalGenerator {
             static (output, source) => output.AddSource($"{Entry}.g.cs", source));
     }
 
-    private static (string Name, string Source)? Entered(Compilation compilation, string id, ImmutableArray<(string Type, string? Exposed)> shells, CancellationToken token)
-        => DocumentationCommentId.GetFirstSymbolForDeclarationId(id, compilation) is INamedTypeSymbol defined
-        && (from shell in shells
-            from type in DocumentationCommentId.GetSymbolsForDeclarationId(shell.Type, compilation).OfType<INamedTypeSymbol>()
-            from method in type.GetMembers().OfType<IMethodSymbol>()
-            where method is { TypeParameters.Length: 1, Parameters.Length: > 0 }
-                && method.TypeParameters[0].ConstraintTypes.Any(constraint => defined.AllInterfaces.Contains(constraint, SymbolEqualityComparer.Default))
-            select (Method: method, shell.Exposed))
-            .ToImmutableArray() is { IsEmpty: false } entries
-            ? (defined.Name, Entering(compilation, defined, entries, token))
-            : null;
+    private static ImmutableArray<(IMethodSymbol Method, string? Exposed)> Binds(Compilation compilation, ImmutableArray<(string Type, string? Exposed)> shells)
+        => [
+            .. from shell in shells
+               from type in DocumentationCommentId.GetSymbolsForDeclarationId(shell.Type, compilation).OfType<INamedTypeSymbol>()
+               from method in type.GetMembers().OfType<IMethodSymbol>()
+               where method is { TypeParameters.Length: 1, Parameters.Length: > 0 }
+               select (method, shell.Exposed),
+        ];
 
     private static string Entering(Compilation compilation, INamedTypeSymbol defined, ImmutableArray<(IMethodSymbol Method, string? Exposed)> entries, CancellationToken token) {
         (string usings, Func<ISymbol, SymbolDisplayFormat, string> name) = Scope(
@@ -125,6 +127,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
     private static string Shells(Compilation compilation, INamedTypeSymbol entry, string body, ImmutableArray<(string Type, string? Exposed)> declared, CancellationToken token) {
         ImmutableArray<(IMethodSymbol Method, bool Exposed, INamedTypeSymbol Delegate, string Arguments, ImmutableArray<(ISymbol Member, string Path, ITypeSymbol Type)> Overrides)> shells = [
             .. from method in entry.GetMembers().OfType<IMethodSymbol>()
+               where method is { MethodKind: MethodKind.Ordinary, Parameters.Length: > 0 }
                let exposed = declared.Any(row => string.Equals(row.Exposed, method.Name, StringComparison.Ordinal))
                let hosted = Bases(method.Parameters[0].Type).SelectMany(static type => type.GetMembers()).ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase)
                select (Method: method, Exposed: exposed,
@@ -185,7 +188,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
     private static (string Usings, Func<ISymbol, SymbolDisplayFormat, string> Name) Scope(Compilation compilation, IEnumerable<ITypeSymbol> read, IEnumerable<string> declared, CancellationToken token) {
         string usings = string.Concat(read.SelectMany(Spaces).Where(static space => !space.IsGlobalNamespace).Select(static space => space.ToDisplayString())
             .Distinct(StringComparer.Ordinal).OrderBy(static space => space, StringComparer.Ordinal).Select(static space => $"using {space};\n"));
-        SyntaxTree probe = CSharpSyntaxTree.ParseText(usings + string.Concat(declared.Select(static type => $"class {type} {{ }}\n")), (CSharpParseOptions)compilation.SyntaxTrees.First().Options, cancellationToken: token);
+        SyntaxTree probe = CSharpSyntaxTree.ParseText(usings + string.Concat(declared.Select(static type => $"class {type} {{ }}\n")), compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions, cancellationToken: token);
         Compilation scoped = compilation.AddSyntaxTrees(probe);
         SemanticModel model = scoped.GetSemanticModel(probe);
         return (usings, (symbol, format) => (symbol is INamedTypeSymbol type && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly) ? scoped.GetTypeByMetadataName(Metadata(type)) ?? symbol : symbol)
@@ -257,7 +260,8 @@ public sealed class PlugInShells : IIncrementalGenerator {
                 ? (matched.Ordinal + 1, held.Passed.Add(matched.Name))
                 : (held.Next, held.Passed.Add(inherited))).Passed)})";
         return $"{(member.DeclaredAccessibility is Accessibility.Public ? "public" : "protected")} override {name(member, s_signature)}" + ((invoke?.ReturnType ?? type) switch {
-            { IsTupleType: true } => $" {{ (var returned, {string.Join(", ", parameters.Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out).Select(static parameter => parameter.Name))}) = {call}; return returned; }}", { NullableAnnotation: NullableAnnotation.Annotated } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => $" => {call} ?? {inherited};",
+            { IsTupleType: true } => $" {{ (var returned, {string.Join(", ", parameters.Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out).Select(static parameter => parameter.Name))}) = {call}; return returned; }}",
+            { NullableAnnotation: NullableAnnotation.Annotated } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => $" => {call} ?? {inherited};",
             _ => $" => {call};",
         });
     }

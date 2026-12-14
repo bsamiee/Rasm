@@ -9,7 +9,7 @@ Diagnostic suppressed in source, fix the cause.
 |  [01]   | Name     | `Suppression`                    |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SuppressionAnalyzer`            |
+|  [04]   | Analyzer | `SuppressionRule`                |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

@@ -27,7 +27,7 @@ class Fleet extends Schema.Opaque<Fleet>()(
         ),
     }),
 ) {
-    static readonly read = run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib.infrastructure'], { cwd: workspaceRoot }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Fleet))));
+    static readonly read = run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib.infrastructure'], { cwd: workspaceRoot }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Fleet))), Effect.cached, Effect.runSync);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

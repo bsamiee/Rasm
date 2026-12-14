@@ -158,9 +158,10 @@ internal static class SettingOverloads<T> where T : notnull {
 
     internal static Unit Write(PersistentSettings settings, string key, T value) => s_writer.Iter(write => write(settings, key, value));
 
-    internal static Unit Register(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule) {
+    internal static Unit Register(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule, bool hidden) {
         s_defaultWriter.Iter(write => write(settings, key, fallback));
-        return rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
+        rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
+        return Conversions.Present(hidden, key).Iter(settings.HideSettingFromUserInterface);
     }
 
     private static Option<T> Present(SettingRead<T> read, PersistentSettings settings, string key)

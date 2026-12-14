@@ -33,69 +33,85 @@ static inline auto blur_layer_dither(const half4 color, const float2 position, c
     return sdr ? dithered(color, position) : color;
 }
 
-static inline auto blur_layer_sample(const SwiftUI::Layer layer, const float2 position, const float4 bounds, const uint encoding) {
-    const float2 inset = metal::min(0.5F * metal::fwidth(position), 0.5F * bounds.zw);
-    return [=](const float2 point) __attribute__((always_inline)) {
-        const float2 bounded = metal::clamp(point, bounds.xy + inset, bounds.xy + bounds.zw - inset);
-        return blur_layer_linear(float4(layer.sample(bounded)), encoding);
-    };
-}
+// --- [LAYERS]
 
-static inline auto variable_radius(const SwiftUI::Layer layer, const float2 position, const float4 bounds, const float4 options, const float coverage, const uint encoding) -> half4 {
-    const float radius = options.x * coverage;
-    const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge(uint(options.z))});
-    const Blur_footprint footprint{position, radius, metal::clamp(options.y, 1.0F, 24.0F), 0.5F, 1.0F};
-    return radius >= 0.25F ? blur_layer_display(blur_spiral(tap, footprint), encoding) : swiftui_sample_inside(layer, position, bounds);
-}
+struct Blur_layer {
+    float4 bounds;
+    float2 position;
+    SwiftUI::Layer layer;
+    uint encoding;
+
+    auto center() const -> half4 { return swiftui_sample_inside(layer, position, bounds); }
+
+    auto taps(const Blur_edge edge) const {
+        const float2 texel = metal::fwidth(position);
+        const float2 inset = 0.5F * metal::min(texel, bounds.zw);
+        const float4 limits(bounds.xy + inset, bounds.xy + bounds.zw - inset);
+        const auto sample = [limits, layer = layer, encoding = encoding](const float2 point)
+                                __attribute__((always_inline)) { return blur_layer_linear(float4(layer.sample(metal::clamp(point, limits.xy, limits.zw))), encoding); };
+        return blur_taps(sample, Blur_domain{bounds, texel, edge});
+    }
+
+    auto colors() const {
+        return [tap = taps(Blur_edge::transparent)](const float2 point) __attribute__((always_inline)) { return tap(point, 1.0F)[0]; };
+    }
+
+    auto spiral(const float radius, const float2 options) const -> half4 {
+        const auto filtered = [&]() { return blur_layer_display(blur_spiral(taps(Blur_edge(uint(options.y))), Blur_footprint{position, radius, metal::max(options.x, 1.0F), 0.5F, 1.0F}), encoding); };
+        return radius >= 0.25F ? filtered() : center();
+    }
+};
+
+// --- [BLURS]
 
 [[stitchable]] half4 gaussian_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 gray, const half4 red) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
+    const Blur_layer source{bounds, position, layer, swiftui_display_encoding(gray, red)};
     const float radius = uniforms.params0.x;
-    const uint encoding = swiftui_display_encoding(gray, red);
-    const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge(uint(uniforms.params1.y))});
-    const float2 pixel = metal::fwidth(position);
-    const float pixel_length = metal::max(metal::length(pixel) * M_SQRT1_2_F, FLT_MIN);
-    const half4 center = swiftui_sample_inside(layer, position, bounds);
     const float limit = metal::clamp(uniforms.params1.x, 1.0F, 24.0F);
     const auto filtered = [&]() {
-        return metal::all(uniforms.params0.yz == 0.0F) ? blur_spiral(tap, Blur_footprint{position, radius, limit, uniforms.params0.w / radius, 1.0F})
-                                                       : blur_gaussian(tap, Blur_footprint{position, radius, limit, uniforms.params0.w, 1.0F}, float3(uniforms.params0.yz, pixel_length));
+        const auto tap = source.taps(Blur_edge(uint(uniforms.params1.y)));
+        const Blur_axis axis{uniforms.params0.yz, metal::max(metal::length(metal::fwidth(position)) * M_SQRT1_2_F, FLT_MIN), source.encoding >= 2U ? 1.0F : 2.0F};
+        return metal::all(axis.direction == 0.0F) ? blur_spiral(tap, Blur_footprint{position, radius, limit, uniforms.params0.w / radius, 1.0F})
+                                                  : blur_gaussian(tap, Blur_footprint{position, radius, limit, uniforms.params0.w, 1.0F}, axis);
     };
-    return radius >= 0.25F ? blur_layer_display(filtered(), encoding) : center;
+    return radius >= 0.25F ? blur_layer_display(filtered(), source.encoding) : source.center();
 }
 
 [[stitchable]] half4 dual_kawase_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 gray, const half4 red) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
+    const Blur_layer source{bounds, position, layer, swiftui_display_encoding(gray, red)};
     const float radius = uniforms.params0.x;
     const bool flat = (uniforms.flags & shader_blur_flags_no_karis) != 0U;
-    const uint encoding = swiftui_display_encoding(gray, red);
-    const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge(uint(uniforms.params0.z))});
-    const auto shared = [&](const float2 offset, const float share) __attribute__((always_inline)) {
-        const auto sample = tap(position + offset, share);
-        return sample * (flat ? 1.0F : karis_weight(blur_average(sample)));
+    const auto filtered = [&]() {
+        const auto tap = source.taps(Blur_edge(uint(uniforms.params0.z)));
+        const auto shared = [&](const float2 offset, const float share) __attribute__((always_inline)) {
+            const auto sample = tap(position + offset, share);
+            return sample * (flat ? 1.0F : karis_weight(blur_average(sample)));
+        };
+        const auto ring = [&](const float2 corner) __attribute__((always_inline)) { return shared(corner, 2.0F) + shared(corner + float2(-corner.y, corner.x), 1.0F); };
+        const auto octant = [&](const float d, const auto... corner) __attribute__((always_inline)) { return (... + ring(float2(corner) * d)); };
+        const auto pyramid = [&](const auto& self, const float stage, const metal::float2x4 sum) -> float4 {
+            const float d = 0.45F * radius * metal::exp2(1.0F - stage);
+            return stage <= uniforms.params0.y ? self(self, stage + 1.0F, sum + octant(d, int2(1, 1), int2(-1, 1), int2(-1, -1), int2(1, -1))) : blur_average(sum);
+        };
+        return pyramid(pyramid, 1.0F, shared(float2(0.0F), 4.0F));
     };
-    const auto ring = [&](const float2 corner) __attribute__((always_inline)) { return shared(corner, 2.0F) + shared(corner + float2(-corner.y, corner.x), 1.0F); };
-    const auto octant = [&](const float d, const auto... corner) __attribute__((always_inline)) { return (... + ring(float2(corner) * d)); };
-    const auto pyramid = [&](const auto& self, const float stage, const metal::float2x4 sum) -> float4 {
-        const float d = 0.45F * radius * metal::exp2(1.0F - stage);
-        return stage <= uniforms.params0.y ? self(self, stage + 1.0F, sum + octant(d, int2(1, 1), int2(-1, 1), int2(-1, -1), int2(1, -1))) : blur_average(sum);
-    };
-    return radius >= 0.25F ? blur_layer_display(pyramid(pyramid, 1.0F, shared(float2(0.0F), 4.0F)), encoding) : swiftui_sample_inside(layer, position, bounds);
+    return radius >= 0.25F ? blur_layer_display(filtered(), source.encoding) : source.center();
 }
 
 [[stitchable]] half4 variable_mask_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 gray, const half4 red) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
+    const Blur_layer source{bounds, position, layer, swiftui_display_encoding(gray, red)};
     const float2 local = position - bounds.xy - uniforms.params0.yz * bounds.zw;
     const float radius = uniforms.params0.x * blur_mask_coverage(local, bounds.zw, uniforms.params1, uniforms.flags != 0U);
-    const uint encoding = swiftui_display_encoding(gray, red);
-    const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge::transparent});
-    const Blur_footprint footprint{position, radius, metal::max(uniforms.params0.w, 1.0F), 0.5F, 1.0F};
-    return radius >= 0.25F ? blur_layer_dither(blur_layer_display(blur_spiral(tap, footprint), encoding), position, encoding) : swiftui_sample_inside(layer, position, bounds);
+    const half4 color = source.spiral(radius, float2(uniforms.params0.w, float(Blur_edge::transparent)));
+    return radius >= 0.25F ? blur_layer_dither(color, position, source.encoding) : color;
 }
 
 [[stitchable]] half4 field_radius_blur(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const float4 options, const float4 shape, const float4 control, const half4 gray, const half4 red) {
-    return variable_radius(layer, position, bounds, options, analytic_coverage(position, bounds, shape, control), swiftui_display_encoding(gray, red));
+    return Blur_layer{bounds, position, layer, swiftui_display_encoding(gray, red)}.spiral(options.x * analytic_coverage(position, bounds, shape, control), options.yz);
 }
 
 [[stitchable]] half4 image_radius_blur(const float2 position,
@@ -107,40 +123,36 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
     const half4 gray,
     const half4 red,
     const metal::texture2d<half> image) {
-    return variable_radius(layer, position, bounds, options, texture_coverage(swiftui_normalized_uv(position, bounds), bounds.zw, control, image), swiftui_display_encoding(gray, red));
+    const float coverage = texture_coverage(swiftui_normalized_uv(position, bounds), bounds.zw, control, image);
+    return Blur_layer{bounds, position, layer, swiftui_display_encoding(gray, red)}.spiral(options.x * coverage, options.yz);
 }
 
 [[stitchable]] half4 backdrop_blur(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 gray, const half4 red) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const uint encoding = swiftui_display_encoding(gray, red);
-    const float4 primary = unpremultiply(blur_layer_linear(float4(arg_primary), encoding));
+    const Blur_layer source{bounds, position, layer, swiftui_display_encoding(gray, red)};
+    const float4 primary = unpremultiply(blur_layer_linear(float4(arg_primary), source.encoding));
     const float radius = uniforms.params0.x;
-    const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge::transparent});
-    const Blur_footprint footprint{position, radius, metal::max(uniforms.params0.z, 1.0F), 0.55F, 1.2F};
-    const float4 sampled = radius >= 0.25F ? blur_spiral(tap, footprint) : blur_layer_linear(float4(swiftui_sample_inside(layer, position, bounds)), encoding);
-    return blur_layer_dither(blur_layer_display(blur_tint(sampled, metal::min(uniforms.params0.y, 2.0F), primary), encoding), position, encoding);
+    const auto filtered = [&]() { return blur_spiral(source.taps(Blur_edge::transparent), Blur_footprint{position, radius, metal::max(uniforms.params0.z, 1.0F), 0.55F, 1.2F}); };
+    const float4 sampled = radius >= 0.25F ? filtered() : blur_layer_linear(float4(source.center()), source.encoding);
+    return blur_layer_dither(blur_layer_display(blur_tint(sampled, metal::min(uniforms.params0.y, 2.0F), primary), source.encoding), position, source.encoding);
 }
 
 [[stitchable]] half4 directional_radial_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 gray, const half4 red) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const float strength = uniforms.params0.x;
-    const uint encoding = swiftui_display_encoding(gray, red);
-    const auto sample = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge::transparent});
-    const auto tap = [&](const float2 point) { return sample(point, 1.0F)[0]; };
-    const float count = metal::max(1.0F, uniforms.params1.x);
-    return strength >= 0.25F ? blur_layer_display(blur_directional(tap, position, bounds, uniforms.params0, uniforms.mode, count), encoding) : swiftui_sample_inside(layer, position, bounds);
+    const Blur_layer source{bounds, position, layer, swiftui_display_encoding(gray, red)};
+    const auto filtered = [&]() { return blur_directional(source.colors(), position, bounds, uniforms.params0, uniforms.mode, metal::max(1.0F, uniforms.params1.x)); };
+    return uniforms.params0.x >= 0.25F ? blur_layer_display(filtered(), source.encoding) : source.center();
 }
 
 [[stitchable]] half4 spectral_rainbow_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 gray, const half4 red) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
+    const Blur_layer source{bounds, position, layer, swiftui_display_encoding(gray, red)};
     const float spread = uniforms.params0.x;
-    const float2 axis = spread * bearing(uniforms.params0.y);
-    const uint encoding = swiftui_display_encoding(gray, red);
-    const auto sample = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge::transparent});
-    const auto tap = [&](const float2 point) { return sample(point, 1.0F)[0]; };
-    return spread >= 0.1F ? blur_layer_display(blur_spectral(tap, position, axis), encoding) : swiftui_sample_inside(layer, position, bounds);
+    return spread >= 0.1F ? blur_layer_display(blur_spectral(source.colors(), position, spread * bearing(uniforms.params0.y)), source.encoding) : source.center();
 }
+
+// --- [OPTICS]
 
 [[stitchable]] half4 optical_bokeh_dof(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);

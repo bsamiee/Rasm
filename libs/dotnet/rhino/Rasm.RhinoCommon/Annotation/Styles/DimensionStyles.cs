@@ -32,33 +32,36 @@ public static class DimensionStyles {
         static doc => doc.DimStyles.GetUnusedStyleName()) {
         Parent = static row => Conversions.Present(row.ParentId),
         InUse = InUse,
-        Unchanged = Some<Func<DimensionStyle, DimensionStyle, bool>>(static (live, staged) => SameFont(live.Font, staged.Font) && StyleTables.Same(live, staged, static style => (
-            style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow, UserStrings.Of(style.GetUserStrings()),
-            s_fields.Map(field => (
-                style.IsChild && style.IsFieldOverriden(field), GetDouble(style, field), GetInt(style, field), GetBool(style, field), GetString(style, field), GetGuid(style, field), GetColor(style, field).ToArgb()))
-            .Strict()))),
+        Unchanged = Some<Func<DimensionStyle, DimensionStyle, bool>>(static (live, staged) =>
+            StyleTables.Same(live, staged, static style => (style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow))
+            && s_fields.ForAll(field => StyleTables.Same(live, staged, style => (
+                style.IsChild && style.IsFieldOverriden(field), GetDouble(style, field), GetInt(style, field), GetBool(style, field), GetGuid(style, field), GetColor(style, field).ToArgb())))
+            && s_fields.ForAll(field => StyleTables.Same(live, staged, style => GetString(style, field)))
+            && SameFont(live.Font, staged.Font)
+            && StyleTables.Same(live, staged, static style => UserStrings.Of(style.GetUserStrings()))),
     };
 
-    private static Func<DimensionStyle, bool> InUse(RhinoDoc doc)
-        => toHashSet(ObjectTarget.All(doc.Objects, ObjectType.Annotation | ObjectType.ClipPlane).Choose(static user => user switch {
+    private static Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
+        HashSet<Guid> used = toHashSet(ObjectTarget.All(doc.Objects, ObjectType.Annotation | ObjectType.ClipPlane).Choose(static user => user switch {
             AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
             ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
             _ => Option<Guid>.None,
-        })) switch {
-            var used => row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || Kind.Live(doc).Exists(child => child.ParentId == row.Id),
-        };
+        }));
+        return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || Kind.Live(doc).Exists(child => child.ParentId == row.Id);
+    }
 
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs)
-        => from edges in specs.TraverseM(spec => Source(doc, specs, spec)).As()
+        => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, Kind.Names))
+           from edges in specs.TraverseM(spec => Source(doc, declared, spec)).As()
            let dependents = edges.Somes().ToLookup(static edge => edge.Source)
            from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).Condensed.SourceFirst)
            select order.Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(Rows.Find(doc.DimStyles, source))).ToSeq() + spec.Edits))
                .Strict();
 
-    private static IO<Option<SEquatableEdge<DimensionStyleSpec>>> Source(RhinoDoc doc, Seq<DimensionStyleSpec> specs, DimensionStyleSpec dependent)
+    private static IO<Option<SEquatableEdge<DimensionStyleSpec>>> Source(RhinoDoc doc, ILookup<string, DimensionStyleSpec> declared, DimensionStyleSpec dependent)
         => from name in dependent.Source.Traverse(source => source is ComponentRef<DimensionStyle>.ByName named ? IO.pure(named.Name) : Rows.Find(doc.DimStyles, source).Map(static row => row.Name)).As()
            select from held in name
-                  from dependency in specs.Find(spec => spec != dependent && Kind.Names.Equals(spec.Name, held))
+                  from dependency in toSeq(declared[held]).Find(spec => spec != dependent)
                   select new SEquatableEdge<DimensionStyleSpec>(dependency, dependent);
 
     private static RowEdit<DimensionStyle> Copied(IO<DimensionStyle> source)
@@ -150,7 +153,7 @@ public static class DimensionStyles {
     private static IO<double> Advance(DimensionStyle staged)
         => (from probe in use(() => staged.Duplicate())
             from sized in IO.lift(() => { (probe.TextHeight, probe.LineSpaceScale, probe.DimensionScale) = (1d, 1d, 1d); })
-            from lines in Products.Of(() => TextEntity.Create("H\nH", Plane.WorldXY, probe, wrapped: false, rectWidth: 0d, rotationRadians: 0d))
+            from lines in use(Products.Of(() => TextEntity.Create("H\nH", Plane.WorldXY, probe, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
             select lines.GetBoundingBox(accurate: true).Diagonal.Y - probe.TextHeight).Bracket();
 
     // --- [OVERRIDES]

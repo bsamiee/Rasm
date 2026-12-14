@@ -1,7 +1,6 @@
 use clippy_utils::higher::IfLet;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::{fn_def_id, peel_blocks_with_stmt, sym};
-use rustc_attr_ir::RustcVersion;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::LocalDefId;
 use rustc_hir::intravisit::FnKind;
@@ -10,7 +9,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::Span;
 
-use crate::{Gate, emit, expanded_externally, exported, impl_owner, parameter};
+use crate::{Gate, Shared, emit, expanded_externally, exported, impl_owner, parameter};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -21,7 +20,7 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_DROP_GUARD: "private one-field guards whose destructor only calls the closure they own");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { gate: Gate::item(tcx, msrv, tcx.get_diagnostic_item(sym::DropGuard)) } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { gate: Gate::item(tcx, shared.msrv, tcx.get_diagnostic_item(sym::DropGuard)) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

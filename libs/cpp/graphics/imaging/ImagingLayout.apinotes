@@ -1,10 +1,11 @@
 ---
 Name: ImagingLayout
 Functions:
-- {Name: pixel_block_layout, SwiftName: "PixelBlock.init(format:options:)"}
+- {Name: pixel_format_layout, SwiftName: "PixelLayout.init(format:options:)"}
 - {Name: pixel_transfer_maximum_row_blocks, SwiftName: "pixelTransferMaximumRowBlocks(_:type:block:)"}
 Tags:
 - {Name: pixel_block, SwiftName: PixelBlock}
+- {Name: pixel_layout, SwiftName: PixelLayout}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
 - {Name: Fog_layer, SwiftName: FogLayer}
@@ -381,7 +382,6 @@ Tags:
 - {Name: Edge_source_luma_parameters, SwiftName: EdgeLumaParameters}
 - {Name: Kuwahara_quadrants_parameters, SwiftName: KuwaharaQuadrantParameters}
 - {Name: Kuwahara_sectors_parameters, SwiftName: KuwaharaSectorParameters}
-- {Name: Outline_disparity, SwiftName: OutlineDisparity}
 - {Name: Outline_claim, SwiftName: OutlineClaim}
 - {Name: Jump_flood, SwiftName: JumpFloodParameters}
 - Name: Outlines_parameters
@@ -395,7 +395,6 @@ Tags:
   SwiftName: SilhouetteOutlineParameters
   Fields:
   - {Name: step_squared, SwiftName: stepSquared}
-- {Name: Outlines_silhouette_fused_parameters, SwiftName: FusedSilhouetteOutlineParameters}
 - {Name: Sharpen_parameters, SwiftName: SharpenParameters}
 - {Name: Tone_stops, SwiftName: ToneStops}
 - {Name: Local_tone_parameters, SwiftName: LocalToneParameters}
@@ -403,6 +402,7 @@ Tags:
 
 # --- [DIAGNOSTICS_AND_PRESENTATION] -----------------------------------------------------
 - {Name: Spans_parameters, SwiftName: SpanParameters}
+- {Name: Row_sort_stage, SwiftName: RowSortStage}
 - {Name: Reduction, SwiftName: StatisticReduction, EnumKind: CFClosedEnum}
 - {Name: Sample_region, SwiftName: SampleRegion}
 - {Name: Luminance_samples, SwiftName: LuminanceSamples}

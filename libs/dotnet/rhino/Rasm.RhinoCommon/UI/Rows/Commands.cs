@@ -87,7 +87,7 @@ internal sealed record CommandHost(RowScope Scope) {
     private IO<Unit> Refreshed(IO<Unit> refresh, Seq<RowRule> rules)
         => from shown in refresh
            from heard in Refreshes.Listen(_ => refresh)
-           from watched in Subscriptions.Merged(rules.Bind(rule => rule.Changes(Scope))).Attach(_ => refresh.OnUiThread())
+           from watched in unless(rules.IsEmpty, Subscriptions.Merged(rules.Bind(rule => rule.Changes(Scope))).Attach(_ => refresh.OnUiThread())).As()
            select unit;
 
     // --- [PRESSES]
@@ -130,7 +130,7 @@ internal sealed record CommandHost(RowScope Scope) {
                script: static (at, script) => IO.pure(at.Host.Scope.DocumentIO.Bind(document => Documents.RunScript(document, script.Macro.Text, echo: false, Some(at.Run.Appearance.Text)))),
                effect: static (at, effect) => IO.pure(effect.Run(at.Host.Scope)),
                popup: static (at, popup) => at.Host.Popped(popup).Map(static menu => IO.lift(menu.Show)))
-           from execute in IO.lift(() => new AsyncRelayCommand(async () => await Session.StartAsync(updated.Bind(holds => when(holds, deliver).As()).Finally(updated.Map(unit).OnUiThread())).ConfigureAwait(true), () => allowed.Value))
+           from execute in IO.lift(() => new AsyncRelayCommand(() => Session.StartAsync(updated.Bind(holds => when(holds, deliver).As()).Finally(updated.Map(unit).OnUiThread())), () => allowed.Value))
            from delegated in Products.Changed(() => command.DelegatedCommand, value => command.DelegatedCommand = value, execute)
            from refreshed in Refreshed(updated.Map(unit) >> IO.lift(execute.NotifyCanExecuteChanged), run.Enabled.ToSeq() + run.Marked.ToSeq())
            select command;
@@ -215,8 +215,11 @@ internal sealed record CommandHost(RowScope Scope) {
            select sub;
 
     private static IO<MenuItem> Created(Command command)
-        => use(IO.lift(command.CreateMenuItem), static held =>
-            Products.Each(Seq(IO.lift(() => { held.Command = null; }), IO.lift(held.Unbind), IO.lift(held.Dispose))).Map(unit));
+        => use(IO.lift(command.CreateMenuItem), static held => IO.lift(() => {
+            held.Command = null;
+            held.Unbind();
+            held.Dispose();
+        }));
 
     private static IO<Unit> Drawn(CommandAppearance appearance, MenuItem item)
         => (from icon in appearance.Drawn
@@ -296,7 +299,8 @@ internal sealed record CommandHost(RowScope Scope) {
            from pressed in Commanded(primary.Within(menu.Enabled))
            from dropped in Gated(menu.Appearance, menu.Enabled)
            from strip in Segmented(primary.Marked.IsSome ? SegmentedSelectionMode.Multiple : SegmentedSelectionMode.None, slot, new Segment(pressed, None), new Segment(dropped, None) { Menu = opened })
-           let members = menu.Groups.Flatten().Choose(static held => Optional(held as Command<Invoke>.Choice)).Bind(static choice => choice.Members)
+           let members = menu.Groups.Flatten().Bind(static held => held.Switch(
+               run: static _ => Seq<Command<Invoke>.Run>(), choice: static choice => choice.Members, menu: static _ => Seq<Command<Invoke>.Run>())).Strict()
            let painted =
                from marks in members.TraverseM(member => member.Marked.Traverse(mark => mark.Holds(Scope)).As().Map(holds => Conversions.Present(holds.IfNone(noneValue: false), member.Appearance))).As()
                from frames in (marks.Somes().Head.Bind(static appearance => appearance.Drawn) | primary.Appearance.Drawn).Traverse(art => Icons.Frames(art, slot)).As()
@@ -313,7 +317,10 @@ internal sealed record CommandHost(RowScope Scope) {
            from placed in segments.TraverseM(segment =>
                from item in use(
                    IO.lift(() => segment.Menu.Map<SegmentedItem>(menu => new MenuSegmentedItem(segment.Command) { CanSelect = false, Menu = menu }).IfNone(() => new ButtonSegmentedItem(segment.Command))),
-                   static held => Products.Each(Seq(IO.lift(held.Unbind), IO.lift(held.Dispose))).Map(unit))
+                   static held => IO.lift(() => {
+                       held.Unbind();
+                       held.Dispose();
+                   }))
                from added in IO.lift(() => strip.Items.Add(item))
                from themed in segment.Icon.Traverse(icon => Icons.Themed(icon, slot, strip, frames => item.Image = frames)).As()
                select unit).As()
@@ -354,7 +361,7 @@ public static class CommandRows {
                 from host in IO.lift(() => new CommandHost(scope))
                 from press in host.Press(held.Run)
                 select (held.Keys, Press: press)).As()
-            .Map(static pressed => toHashMap(pressed))
+            .Map(static pressed => HashMap<Keys, IO<bool>>().TryAddRange(pressed))
             .Map(static keyed => fun((Keys keys) => keyed.Find(keys).IfNone(IO.pure(value: false))));
 
     public static IO<Unit> Pressed(Func<Keys, IO<bool>> keyed, KeyEventArgs args)

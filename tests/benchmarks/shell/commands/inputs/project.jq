@@ -1,2 +1,1 @@
-def target: pick(.executor, .options.tree, .metadata.lineage, .configurations) | (.configurations | objects) |= map_values(pick(.presets));
-.graph |= {nodes: (.nodes | map_values({name, data: (.data | pick(.name, .root, .tags, .metadata, .targets) | (.targets | objects) |= map_values(target))}))}
+.graph |= (pick(.nodes) | .nodes[] |= (pick(.name, (.data | .name, .root, .tags, .metadata, .targets)) | (.data.targets | objects[]) |= (pick(.executor, .options.tree, .metadata.lineage, .configurations) | (.configurations | objects[]) |= pick(.presets))))

@@ -45,8 +45,14 @@ Tags:
     SwiftName: fillRule
 - Name: rasm_vector_clip_span
   SwiftName: VectorClipSpan
+- Name: rasm_vector_tile_range
+  SwiftName: VectorTileRange
 - Name: rasm_vector_tile_bin
   SwiftName: VectorTileBin
+
+Functions:
+- Name: rasm_vector_tiles_covered
+  SwiftName: "VectorTileRange.init(bounds:strokeWidth:uniforms:)"
 
 Enumerators:
 - Name: rasm_vector_fill_rule_non_zero

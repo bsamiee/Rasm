@@ -21,7 +21,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{AdtDef, Ty, TyCtxt, TypeckResults};
 use rustc_span::{Span, Spanned, Symbol};
 
-use crate::{constructed, emit, expanded_externally, is_error, paths, pattern_fields, result_parts, workspace_def};
+use crate::{Shared, constructed, emit, expanded_externally, is_error, paths, pattern_fields, result_parts, workspace_def};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ lint!(Pass; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of 
     and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self { contains: paths(tcx, PathNS::Value, &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"]) }
     }
 }

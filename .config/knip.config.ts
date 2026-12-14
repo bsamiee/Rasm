@@ -62,16 +62,18 @@ const knip = () =>
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
-        const tracked = (file: string) => run(['git', 'ls-files', '-z', '--', `:(glob)**/${file}`], { cwd: top }).pipe(Effect.map(({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)));
-        const [nxConfig, manifests, packages, hostings, tsconfigs, vitestConfigs, corpora, pnpmfile] = yield* Effect.all(
+        const suffixes = {
+            manifests: Mod.manifest,
+            packages: 'package.json',
+            hostings: 'hosting.config.ts',
+            tsconfigs: 'tsconfig.json',
+            vitestConfigs: 'vitest.config.ts',
+            corpora: 'fixtures/README.md',
+        } as const;
+        const [nxConfig, tracked, pnpmfile] = yield* Effect.all(
             [
                 fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
-                tracked(Mod.manifest),
-                tracked('package.json'),
-                tracked('hosting.config.ts'),
-                tracked('tsconfig.json'),
-                tracked('vitest.config.ts'),
-                tracked('fixtures/README.md'),
+                run(['git', 'ls-files', '-z', '--', ...Record.values(suffixes).map((file) => `:(glob)**/${file}`)], { cwd: top }).pipe(Effect.map(({ stdout }) => stdout.split('\0').filter(String.isNonEmpty))),
                 run(['pnpm', 'config', 'get', 'pnpmfile', '--json'], { cwd: top }).pipe(
                     Effect.map(({ stdout }) => stdout),
                     Effect.flatMap(decodePnpmfile),
@@ -79,6 +81,7 @@ const knip = () =>
             ],
             { concurrency: 'unbounded' },
         );
+        const { manifests, packages, hostings, tsconfigs, vitestConfigs, corpora } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
@@ -89,19 +92,22 @@ const knip = () =>
                 .map((at) => [dirname(at), { project: Array.make('**/*!', `!${relative(dirname(at), at)}/**`) }] as const),
         );
         const plugins = manifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => roots.has(root));
-        const entries = yield* Effect.forEach(plugins, (root) =>
-            Effect.gen(function* () {
-                const modules = yield* claudeCodePlugin.modules(join(top, root)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
-                const files = yield* claudeCodePlugin.files(join(top, root));
-                return [
-                    root,
-                    {
-                        entry: Record.values(modules)
-                            .map((module) => relative(join(top, root), module))
-                            .concat(files),
-                    },
-                ] as const;
-            }),
+        const entries = yield* Effect.forEach(
+            plugins,
+            (root) =>
+                Effect.gen(function* () {
+                    const modules = yield* claudeCodePlugin.modules(join(top, root)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
+                    const files = yield* claudeCodePlugin.files(join(top, root));
+                    return [
+                        root,
+                        {
+                            entry: Record.values(modules)
+                                .map((module) => relative(join(top, root), module))
+                                .concat(files),
+                        },
+                    ] as const;
+                }),
+            { concurrency: 'unbounded' },
         );
         const extensions = yield* Effect.filterMapEffect(roots, (root) => chromeExtension.entries(join(top, root)).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [root, { entry: found.map((source) => relative(join(top, root), source)) }] as const)))), {
             concurrency: 'unbounded',

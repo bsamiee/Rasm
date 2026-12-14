@@ -102,11 +102,11 @@ public static class Booleans {
            from paired in IO.lift(Fault.Unless(inputs.Count == answered.Values.Count, RhinoReason.Mismatched, (inputs.Count, answered.Values.Count)))
            select answered.Values.Zip(inputs, static (row, owners) => new Grouped<T, int>(row, toSeq(owners))).Strict();
 
-    private static IO<Seq<Grouped<T, int>>> PerFirst<T>(Seq<T> first, Func<T, IO<Seq<T>>> step)
-        => Products.Each(first.Map((operand, index) => step(operand).Map(pieces => pieces.Map(piece => new Grouped<T, int>(piece, [index])))))
-            .Map(static groups => groups.Flatten());
+    private static IO<Seq<Grouped<T, int>>> PerFirst<T>(Seq<T> first, Func<T, IO<Seq<T>>> step) where T : GeometryBase
+        => Products.Each(first.Map(step))
+            .Map(static groups => groups.Map(static (pieces, index) => pieces.Map(piece => new Grouped<T, int>(piece, [index]))).Flatten().Strict());
 
-    private static IO<Seq<Grouped<T, int>>> Meet<T>(Seq<T> first, Seq<T> second, IO<Seq<T>> union, Func<T, T, IO<Seq<T>>> binary)
+    private static IO<Seq<Grouped<T, int>>> Meet<T>(Seq<T> first, Seq<T> second, IO<Seq<T>> union, Func<T, T, IO<Seq<T>>> binary) where T : GeometryBase
         => (second.Count switch {
             0 => IO.pure(Seq<T>()),
             1 => IO.pure(second),

@@ -1,6 +1,7 @@
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 node_modules/
+.venv/
 
 # --- [SUBMODULES] ----------------------------------------------------------------------
 
@@ -29,6 +30,7 @@ __pycache__/
 .build/
 .cloudflare/
 .types/
+TestResults/
 dist/
 infra/sdks/
 libs/typescript/typography/typesetting/hyphenation/languages.ts

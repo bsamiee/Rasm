@@ -55,6 +55,11 @@
               pkgs.hdf5_2
               llvm.openmp
             ];
+            cppLlvmPackages = [
+              sysroot
+              (lib.getBin llvm.llvm)
+              pkgs.sqlite
+            ];
             build = {
               variables.HDF5_DIR = "@native@";
             }
@@ -100,18 +105,19 @@
                   HK_CACHE_DIR = "@root@/.cache/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/hypothesis";
                   NODE_COMPILE_CACHE = "@root@/.cache/node";
+                  PNPM_CONFIG_STORE_DIR = "@root@/.cache/pnpm/store";
                   RUFF_CACHE_DIR = "@root@/.cache/ruff";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
                   SE_CACHE_PATH = "@root@/.cache/selenium";
                   TOMBI_CACHE_HOME = "@root@/.cache/tombi";
-                  UV_CACHE_DIR = "@cache@/uv";
+                  UV_CACHE_DIR = "@root@/.cache/uv/cache";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   CTX7_TELEMETRY_DISABLED = "1";
                   NX_DB_NAME = projectName;
                   NX_ISOLATE_PLUGINS = "false";
-                  NX_PARALLEL = "100%";
+                  NX_PARALLEL.command = ''[[ -n "''${CLAUDECODE-}''${CODEX_CI-}''${ANTIGRAVITY_AGENT-}" ]] && printf 50% || printf 75%'';
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                 }
@@ -131,6 +137,7 @@
               lint = {
                 requires = [ "base" ];
                 packages = [
+                  pkgs.local.jscpd
                   pkgs.local.oxfmt
                   pkgs.local.ryl
                   pkgs.editorconfig-checker
@@ -168,7 +175,6 @@
                   XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
                 };
               };
-              rust-min.rust.components = [ ];
               rust-src.rust.components = [ "rust-src" ];
               rust = {
                 requires = [ "native-build" ];
@@ -183,6 +189,7 @@
                   pkgs.sqlite
                 ];
                 variables = {
+                  DYLINT_HOME = "@root@/.cache/dylint";
                   LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
                   PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                     [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat
@@ -191,18 +198,19 @@
               };
 
               cpp-llvm = {
-                requires = [
-                  "native-build"
-                  "rust-min"
-                ];
-                packages = [
-                  sysroot
-                  (lib.getBin llvm.llvm)
-                  pkgs.sqlite
-                ];
+                requires = [ "native-build" ];
+                cpp = {
+                  vcpkg = false;
+                  environmentPackages = cppLlvmPackages;
+                };
+                packages = cppLlvmPackages;
                 variables.CLANG_NO_DEFAULT_CONFIG = "1";
               };
               cpp-format = {
+                cpp = {
+                  vcpkg = false;
+                  environmentPackages = [ pkgs.local.clang-tools ];
+                };
                 packages = [
                   pkgs.gersemi
                   pkgs.local.clang-tools
@@ -211,7 +219,7 @@
               };
               cpp = {
                 requires = [ "cpp-llvm" ] ++ lib.optional isLinux "cpp-format";
-                cpp = { };
+                cpp.environmentPackages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 packages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
               };
@@ -241,6 +249,7 @@
                 variables = {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
+                  ROSLYN_CACHE_PATH = "@root@/.cache/roslyn";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
@@ -274,20 +283,14 @@
                 ];
               };
 
-              unreal.requires = [
-                "native-build"
-                "rust-min"
-              ];
+              unreal.requires = [ "native-build" ];
 
               python-min.python = {
                 sync = false;
                 nativeLibs = lib.optional isLinux pkgs.stdenv.cc.cc;
               };
               python-tools = {
-                requires = [
-                  "native-build"
-                  "rust-min"
-                ];
+                requires = [ "native-build" ];
                 packages = [
                   pkgs.local.ruff
                   pkgs.local.ty
@@ -371,14 +374,13 @@
               pulumi.packages = [ pkgs.local.pulumi ];
               ts = {
                 requires = [
-                  "wasm"
+                  "base"
                   "pulumi"
                 ];
                 packages = [
                   # @rasm/shell codegen reads completions from carapace
                   pkgs.carapace
                   pkgs.local.mq
-                  pkgs.local.jscpd
                   pkgs.claude-code
                   pkgs.local.docker-client
                   pkgs.regctl
@@ -446,10 +448,7 @@
               ];
               ci-ts = [
                 "ts"
-                "cpp"
-                "rust"
-                "python-min"
-                "dotnet"
+                "wasm"
               ];
               ci-dotnet = [
                 "cpp-llvm"

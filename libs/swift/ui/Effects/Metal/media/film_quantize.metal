@@ -80,10 +80,13 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
     const float3 draw = cell_draws(position / block, uint(uniforms.time * 12.0F) + uniforms.seed);
     const float shift = draw.x > 1.0F - density ? (2.0F * draw.y - 1.0F) * displacement : 0.0F;
     const auto tap = [&](const float lean) { return swiftui_sample_clamped(layer, position + float2(shift * lean, 0.0F), bounds); };
-    const half4 red = tap(1.3F);
-    const half4 green = tap(1.0F);
-    const half4 blue = tap(0.7F);
-    return swiftui_contains(position, bounds) ? half4(red.r, green.g, blue.b, metal::max3(red.a, green.a, blue.a)) : half4(0.0H);
+    const auto split = [&] {
+        const half4 red = tap(1.3F);
+        const half4 green = tap(1.0F);
+        const half4 blue = tap(0.7F);
+        return half4(red.r, green.g, blue.b, metal::max3(red.a, green.a, blue.a));
+    };
+    return !swiftui_contains(position, bounds) ? half4(0.0H) : shift != 0.0F ? split() : layer.sample(position);
 }
 
 [[stitchable]] half4 jpeg_codec_degrade(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
@@ -115,7 +118,6 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 
 [[stitchable]] half4 halftone_screen(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_secondary) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [pitch, angle] = uniforms.params0.xy;
     const metal::float2x2 turn = rotation(angle);
     const float2 cell = turn * (position - bounds.xy) / pitch;
@@ -123,7 +125,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
     const float feather = metal::clamp(swiftui_pixel_width(position) / pitch, 0.02F, 0.25F);
     const float radius = 0.92F * metal::sqrt(1.0F - metal::saturate(float(rec709_luma(unpremultiply(color).rgb))));
     const float paper = metal::smoothstep(radius - feather, radius + feather, 2.0F * metal::length(metal::fract(cell) - 0.5F));
-    return swiftui_contains(position, bounds) ? half4(metal::mix(color.rgb, premultiply(half4(secondary), color.a).rgb, half(paper)), color.a) : half4(0.0H);
+    return swiftui_contains(position, bounds) ? half4(metal::mix(color.rgb, arg_secondary.rgb * color.a, half(paper)), color.a) : half4(0.0H);
 }
 
 [[stitchable]] half4 mosaic_pixelate(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
@@ -138,14 +140,12 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 [[stitchable]] half4 ascii_glyph_mosaic(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
-    const float4 primary = unpremultiply(float4(arg_primary));
-    const float4 secondary = unpremultiply(float4(arg_secondary));
     const float pitch = uniforms.params0.x;
     const float2 cell = (position - bounds.xy) / pitch;
     const half4 color = swiftui_sample_clamped(layer, bounds.xy + cell_center(cell, pitch), bounds);
     const uint level = metal::min(uint(metal::saturate(float(rec709_luma(unpremultiply(color).rgb))) * 8.0F), 7U);
     const uint2 dot = uint2(metal::fract(cell) * 4.0F);
     const bool inked = ((ascii_glyph_bitmaps[level] >> (dot.y * 4U + dot.x)) & 1U) != 0U;
-    const half4 tint = half4(metal::saturate(primary));
-    return !swiftui_contains(position, bounds) ? half4(0.0H) : inked ? half4(metal::mix(color.rgb, tint.rgb * color.a, tint.a), color.a) : premultiply(half4(metal::saturate(secondary)), color.a);
+    const half4 tint = clamp_premultiplied(arg_primary);
+    return !swiftui_contains(position, bounds) ? half4(0.0H) : inked ? half4(color.rgb * (1.0H - tint.a) + tint.rgb * color.a, color.a) : clamp_premultiplied(arg_secondary) * color.a;
 }

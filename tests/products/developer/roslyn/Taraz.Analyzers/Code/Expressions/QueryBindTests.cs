@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindAnalyzer, ExpressionsCodeFix> {
+public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindRule, ExpressionsCodeFix> {
 
     [Fact]
     public Task KeepsTheReceiverWithTheContinuationAndItsEnclosingScope() => VerifyCodeFixAsync(

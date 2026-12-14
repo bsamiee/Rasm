@@ -6,19 +6,17 @@ using System.Text;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.s_statement) {
+public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
 
     // --- [RULES]
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? exception = types.Resolved(typeof(Exception));
         bool canLift = Members(LanguageExtTypes.Module(LanguageExtTypes.For(compilation).Try), "lift").Any(static method => method.IsStatic && !Sourced(method));

@@ -1,3 +1,5 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
@@ -6,6 +8,8 @@
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void fog_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -13,9 +17,9 @@
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     constant Fog_layer& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const Optional<Ray> sight = ray(parameters.lens, window_of(parameters.lens), float2(position) + 0.5F);
-    const float distance = depth.read(position).r / view_depth(parameters.lens, sight.value.direction);
-    const float path = sight.has_value && distance > parameters.start && distance <= parameters.cutoff ? (distance - parameters.start) * parameters.extinction : 0.0F;
+    const Ray sight = ray(parameters.lens, window_of(parameters.lens), float2(position) + 0.5F);
+    const float distance = depth.read(position).r / view_depth(parameters.lens, sight.direction);
+    const float path = distance > parameters.start && distance <= parameters.cutoff ? (distance - parameters.start) * parameters.extinction : 0.0F;
     const auto density = [&]() -> float {
         const float4 point = float4(transform(parameters.frame) * float3(float2(position), 1.0F), 0.0F, path);
         return metal::max(1.0F + parameters.variation * (2.0F * noise_sample(parameters.noise, point, seeded(parameters.seed)).value - 1.0F), 0.0F);

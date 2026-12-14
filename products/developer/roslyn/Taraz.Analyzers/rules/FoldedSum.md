@@ -9,7 +9,7 @@ Fold restates a sum, call `Sum`.
 |  [01]   | Name     | `FoldedSum`                      |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `FoldedSumAnalyzer`              |
+|  [04]   | Analyzer | `FoldedSumRule`                  |
 |  [05]   | Code fix | `ExpressionsCodeFix`             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <flat_map>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -167,23 +166,20 @@ auto check(const Rows& rows, const rasm_rhino_drag& drag) -> std::expected<void,
         flag_set_of(drag.flags));
 }
 
+constexpr std::array inputs{
+    +[](const Rows&, const rasm_rhino_input&) static -> std::expected<void, Refusal> { return {}; },
+    +[](const Rows&, const rasm_rhino_input&) static -> std::expected<void, Refusal> { return {}; },
+    +[](const Rows& rows, const rasm_rhino_input& input) static { return within(rows.components.size(), input.component); },
+    +[](const Rows& rows, const rasm_rhino_input& input) static { return within(rows.drags.size(), input.drag); },
+    +[](const Rows&, const rasm_rhino_input& input) static { return require(input.places.count == coordinates * input.joins.count, Refusal::invalid); },
+    +[](const Rows& rows, const rasm_rhino_input& input) static { return check_style(rows, input.candidate_style); },
+};
+static_assert(inputs.size() == magic_enum::enum_count<rasm_rhino_input_kind>());
+
 auto check(const Rows& rows, const rasm_rhino_input& input) -> std::expected<void, Refusal> {
-    return all(within(rows.joins.size(), input.joins), within(rows.scalars.size(), input.places, coordinates)).and_then([&rows, &input] -> std::expected<void, Refusal> {
-        switch (input.kind) {
-        case rasm_rhino_input_kind_passive:
-        case rasm_rhino_input_kind_press:
-            return {};
-        case rasm_rhino_input_kind_carry:
-            return check_style(rows, input.candidate_style);
-        case rasm_rhino_input_kind_choose:
-            return within(rows.components.size(), input.component);
-        case rasm_rhino_input_kind_hold:
-            return within(rows.drags.size(), input.drag);
-        case rasm_rhino_input_kind_enclose:
-            return require(input.places.count == coordinates * input.joins.count, Refusal::invalid);
-        }
-        return std::unexpected{Refusal::invalid};
-    });
+    return all(within(rows.joins.size(), input.joins), within(rows.scalars.size(), input.places, coordinates))
+        .and_then([&input] { return enumerator_of(input.kind); })
+        .and_then([&rows, &input](rasm_rhino_input_kind kind) { return inputs[std::to_underlying(kind)](rows, input); });
 }
 
 auto check(const Rows& rows, const rasm_rhino_path& path) -> std::expected<void, Refusal> {
@@ -261,18 +257,12 @@ auto check(const Rows& rows, const rasm_rhino_part& part) -> std::expected<void,
 }
 
 auto check(const Rows& rows, const rasm_rhino_cell& cell) -> std::expected<void, Refusal> {
-    return all(within(rows.parts.size(), cell.parts), within(rows.panels.size(), cell.panel), check_style(rows, cell.style)).and_then([&rows, &cell] -> std::expected<void, Refusal> {
-        switch (cell.kind) {
-        case rasm_rhino_cell_kind_row:
-        case rasm_rhino_cell_kind_entry:
-            return {};
-        case rasm_rhino_cell_kind_drawn:
-            return within(rows.components.size(), rasm_rhino_range{.first = cell.component, .count = pair});
-        case rasm_rhino_cell_kind_list:
-            return within(rows.components.size(), cell.component);
-        }
-        return std::unexpected{Refusal::invalid};
-    });
+    return all(within(rows.parts.size(), cell.parts), within(rows.panels.size(), cell.panel), check_style(rows, cell.style))
+        .and_then([&cell] { return enumerator_of(cell.kind); })
+        .and_then([&rows, &cell](rasm_rhino_cell_kind kind) {
+            const std::uint32_t read = kind == rasm_rhino_cell_kind_drawn ? pair : kind == rasm_rhino_cell_kind_list ? 1U : 0U;
+            return read == 0U ? std::expected<void, Refusal>{} : within(rows.components.size(), rasm_rhino_range{.first = cell.component, .count = read});
+        });
 }
 
 auto check(const Rows& rows, const rasm_rhino_panel& panel) -> std::expected<void, Refusal> {
@@ -350,29 +340,26 @@ auto copy(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void
     });
 }
 
+template <auto Member>
+auto shaped(const rasm_rhino_primitive& raw) -> Primitive {
+    return {.fill = raw.fill, .shape = raw.data.*Member};
+}
+
+constexpr std::array shapes{
+    &shaped<&rasm_rhino_primitive_data::geometry>,
+    &shaped<&rasm_rhino_primitive_data::point>,
+    &shaped<&rasm_rhino_primitive_data::sector>,
+    &shaped<&rasm_rhino_primitive_data::path>,
+    &shaped<&rasm_rhino_primitive_data::ruler>,
+    &shaped<&rasm_rhino_primitive_data::shape>,
+    &shaped<&rasm_rhino_primitive_data::label>,
+    &shaped<&rasm_rhino_primitive_data::image>,
+    &shaped<&rasm_rhino_primitive_data::object>,
+};
+static_assert(shapes.size() == magic_enum::enum_count<rasm_rhino_primitive_kind>());
+
 auto decode_primitive(const rasm_rhino_primitive& raw) -> std::expected<Primitive, Refusal> {
-    const rasm_rhino_primitive_data& data = raw.data;
-    switch (raw.kind) {
-    case rasm_rhino_primitive_kind_geometry:
-        return Primitive{.fill = raw.fill, .shape = data.geometry};
-    case rasm_rhino_primitive_kind_point:
-        return Primitive{.fill = raw.fill, .shape = data.point};
-    case rasm_rhino_primitive_kind_sector:
-        return Primitive{.fill = raw.fill, .shape = data.sector};
-    case rasm_rhino_primitive_kind_path:
-        return Primitive{.fill = raw.fill, .shape = data.path};
-    case rasm_rhino_primitive_kind_ruler:
-        return Primitive{.fill = raw.fill, .shape = data.ruler};
-    case rasm_rhino_primitive_kind_shape:
-        return Primitive{.fill = raw.fill, .shape = data.shape};
-    case rasm_rhino_primitive_kind_label:
-        return Primitive{.fill = raw.fill, .shape = data.label};
-    case rasm_rhino_primitive_kind_image:
-        return Primitive{.fill = raw.fill, .shape = data.image};
-    case rasm_rhino_primitive_kind_object:
-        return Primitive{.fill = raw.fill, .shape = data.object};
-    }
-    return std::unexpected{Refusal::invalid};
+    return enumerator_of(raw.kind).transform([&raw](rasm_rhino_primitive_kind kind) { return shapes[std::to_underlying(kind)](raw); });
 }
 
 auto copy_primitives(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal> {
@@ -453,7 +440,7 @@ auto adopt_geometries(Rows rows, const rasm_rhino_display_list& list, std::optio
 
 auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Refusal> {
     return require(std::in_range<int>(utf16.size()), Refusal::out_of_range).transform([utf16] {
-        const std::vector<wchar_t> text = transcoded(ON_ConvertUTF16ToWideChar, utf16);
+        const std::vector<wchar_t> text = transcoded<1U>(ON_ConvertUTF16ToWideChar, utf16);
         return ON_wString{text.data(), static_cast<int>(text.size())};
     });
 }
@@ -480,17 +467,15 @@ auto ranges_of(const Rows& rows, std::span<const rasm_rhino_font> fonts) -> std:
     return ranges;
 }
 
-auto strings_of(std::span<const std::uint16_t> characters, std::vector<rasm_rhino_range> ranges) -> std::expected<std::flat_map<std::uint64_t, ON_wString>, Refusal> {
+auto strings_of(std::span<const std::uint16_t> characters, std::span<const rasm_rhino_range> ranges) -> std::expected<decltype(Rows::strings), Refusal> {
+    decltype(Rows::strings) strings;
+    strings.reserve(ranges.size());
+    const auto hold = [&](rasm_rhino_range range) {
+        return widen(characters.subspan(range.first, range.count)).transform([&strings, range](ON_wString text) { strings.emplace(key_of(range), std::move(text)); });
+    };
     return require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), Refusal::out_of_range)
-        .and_then([characters, &ranges] {
-            std::ranges::sort(ranges, {}, key_of);
-            const auto [first, last] = std::ranges::unique(ranges, {}, key_of);
-            ranges.erase(first, last);
-            return decode_each(ranges, [characters](rasm_rhino_range range) { return widen(characters.subspan(range.first, range.count)); });
-        })
-        .transform([&ranges](std::vector<ON_wString> texts) {
-            return std::flat_map<std::uint64_t, ON_wString>{std::sorted_unique, ranges | std::views::transform(key_of) | std::ranges::to<std::vector>(), std::move(texts)};
-        });
+        .and_then([&] { return try_for_each(ranges, [&](rasm_rhino_range range) { return strings.contains(key_of(range)) ? std::expected<void, Refusal>{} : hold(range); }); })
+        .transform([&strings] { return std::move(strings); });
 }
 
 auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<std::reference_wrapper<const ON_Font>, Refusal> {
@@ -516,7 +501,7 @@ auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expecte
         .and_then([&rows, &list](std::span<const rasm_rhino_font> fonts) {
             return pool_of<rasm_rhino_display_pool_characters, std::uint16_t>(list)
                 .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
-                .and_then([&rows, fonts](std::flat_map<std::uint64_t, ON_wString> strings) {
+                .and_then([&rows, fonts](decltype(Rows::strings) strings) {
                     rows.strings = std::move(strings);
                     return decode_each(fonts, std::bind_front(font_of, std::cref(rows)));
                 });

@@ -55,13 +55,13 @@ public static class Commits {
             select unit).Uninterruptible();
 
     private static IO<Unit> Reverted(RhinoDoc doc, Option<uint> begun)
-        => Ended(doc, begun).Bind(kept => kept.Match(
-            Some: serial => Step(doc, () => doc.GetUndoRecords() is [{ SerialNumber: var latest }, ..] && latest == serial && doc.Undo()) >> IO.lift(doc.ClearRedoRecords),
-            None: static () => unitIO));
+        => Ended(doc, begun).Bind(kept => when(kept.IsSome, Step(doc, doc.Undo) >> IO.lift(doc.ClearRedoRecords)).As());
 
     private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
-        => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial)).Map(_ => serial)).As()
-            .Map(closed => closed.Filter(serial => doc.GetUndoRecords().Any(entry => entry.SerialNumber == serial)));
+        => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
+            .Bind(_ => IO.lift(() => begun.Filter(serial => Latest(doc) == Some(serial))));
+
+    internal static Option<uint> Latest(RhinoDoc doc) => doc.GetUndoRecords() is [{ SerialNumber: var serial }, ..] ? Some(serial) : None;
 
     // --- [CUSTOM]
 

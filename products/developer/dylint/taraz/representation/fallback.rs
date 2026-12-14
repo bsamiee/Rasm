@@ -12,7 +12,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::STDLIB_STABLE_CRATES;
 
-use crate::{emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
+use crate::{Shared, emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             methods: resolve(
                 tcx,

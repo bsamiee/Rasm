@@ -1,66 +1,85 @@
-import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
-import { isTokenCloseParen } from '@csstools/css-tokenizer';
-import { Option } from 'effect';
+import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
+import { Array, Option } from 'effect';
+import type { AtRule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
+import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const repeated = Template.table([
+    { message: 'repeatedFallback', find: 'var(@custom-property-name, var(@custom-property-name))', replace: 'var(@custom-property-name)' },
+    { message: 'repeatedFallback', find: 'var(@custom-property-name, var(@custom-property-name, @declaration-value))', replace: 'var(@custom-property-name, @declaration-value)' },
+]);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const variable = (item: ComponentValue) => (Value.isCall('var')(item) && isTokenCloseParen(item.endToken) ? Value.variable(item) : undefined);
+const read = (node: ComponentValue | undefined) => (isFunctionNode(node) && Value.isCall('var')(node) ? Value.variable(node) : undefined);
+
+const isDynamic = (call: ComponentValue): boolean => Value.callee(call)?.startsWith('--') === true || Value.isCall('style')(call) || Option.isNone(read(call)?.target ?? Option.some(call));
+
+const forwards = (body: AtRule, parameters: ReadonlySet<string>) => {
+    const declarations = Sheet.declarations(body);
+    const calls = declarations.flatMap((decl) => Value.calls(Value.of(decl).nodes).map((call) => ({ call, value: Value.of(decl) })));
+    const reads = Map.groupBy(
+        calls.flatMap(({ call, value }) => Array.fromOption(read(call)?.target ?? Option.none()).map((target) => ({ ...target, value }))),
+        ({ name }) => name,
+    );
+    const locals = Map.groupBy(declarations.filter(Sheet.isCustom), Sheet.property);
+    const isSource = (name: string): boolean => (locals.has(name) ? locals.get(name)?.length === 1 && !Value.calls(Value.of(locals.get(name)?.[0] ?? body).nodes).some(Value.isCall('var')) : parameters.has(name));
+    return calls.some(({ call }) => isDynamic(call))
+        ? []
+        : [...locals].flatMap(([name, [decl, ...others]]) => {
+              const value = Value.of(decl ?? body);
+              const [part, ...rest] = Value.significant(value.nodes);
+              const lookup = rest.length === 0 ? read(part) : undefined;
+              const uses = reads.get(name) ?? [];
+              return part !== undefined && others.length === 0 && !parameters.has(name) && uses.length > 0 && lookup?.fallback === undefined ? Array.fromOption(lookup?.target ?? Option.none()).flatMap((target) => (isSource(target.name) ? [{ name, target, value, part, uses }] : [])) : [];
+          });
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noRedundantReferences = LintRule.make(import.meta.url, {
+    fixable: true,
     messages: {
         repeatedFallback: (name: string) => `Fallback repeats the lookup of "${name}", keep one var()`,
         localForward: (name: string, target: string) => `Local custom property "${name}" forwards "${target}", read the source directly`,
     },
     options: {},
-    check: ({ sheet }) => [
-        ...sheet.declarations
-            .values()
-            .filter(({ value }) => value.includes(',') && (value.includes('--') || value.includes('\\')))
-            .flatMap((node) => {
-                const value = Value.of(node);
-                return Value.collect(value.nodes, (item) => {
-                    const lookup = variable(item);
-                    const parts = Value.significant(lookup?.fallback ?? []);
-                    const [fallback] = parts;
-                    const name = Option.getOrUndefined(lookup?.target ?? Option.none())?.name;
-                    return name !== undefined && parts.length === 1 && fallback !== undefined && Option.exists(variable(fallback)?.target ?? Option.none(), (target) => target.name === name) ? { emit: [{ node, message: 'repeatedFallback' as const, args: [name] as const, span: value.at(Value.span(fallback)) }] } : {};
-                });
+    check: ({ sheet, lexer, found }) => [
+        ...sheet.calls('var').flatMap(({ value, call }) =>
+            Array.fromOption(repeated(value, call, lexer)).map(({ message, bindings, edits }) => {
+                const [fallback = call] = Value.significant(Value.variable(call).fallback ?? []);
+                return found(message, value.at(Value.span(fallback), edits), Value.text(bindings.get('custom-property-name')?.nodes ?? []));
             }),
-        ...sheet.atRules
-            .values()
-            .filter(Sheet.at('function'))
-            .filter((node) => node.nodes?.every((item) => item.type === 'decl' || item.type === 'comment') === true)
+        ),
+        ...sheet
+            .at('function')
+            .filter(({ nodes }) => nodes?.every(({ type }) => type === 'decl' || type === 'comment') === true)
             .flatMap((node) =>
-                Option.toArray(Sheet.signature(node)).flatMap(({ parameters }) => {
-                    const names = new Set(parameters.map((parameter) => parameter.getName()));
-                    const declarations = Sheet.declarations(node);
-                    const locals = Map.groupBy(
-                        declarations.flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((name) => ({ name, decl }))),
-                        ({ name }) => name,
-                    );
-                    const calls = declarations.flatMap((decl) => Value.collect(Value.of(decl).nodes, (item) => (isFunctionNode(item) ? { emit: [{ call: item, lookup: variable(item), decl }] } : {})));
-                    const references = new Set(calls.flatMap(({ lookup }) => Option.toArray(lookup?.target ?? Option.none()).map(({ name }) => name)));
-                    const dependent = new Set(calls.flatMap(({ lookup, decl }) => (lookup === undefined ? [] : [decl])));
-                    const sources = new Set([...names.values().filter((name) => !locals.has(name)), ...locals.entries().flatMap(([name, entries]) => (entries.length === 1 && !entries.some(({ decl }) => dependent.has(decl)) ? [name] : []))]);
-                    return calls.some(({ call, lookup }) => call.getName().startsWith('--') || Value.isCall('style')(call) || (Value.isCall('var')(call) && (lookup === undefined || Option.isNone(lookup.target))))
-                        ? []
-                        : locals
-                              .entries()
-                              .flatMap(([name, entries]) => {
-                                  const [value] = entries.length === 1 && !names.has(name) && references.has(name) ? entries.map(({ decl }) => Value.of(decl)) : [];
-                                  const parts = Value.significant(value?.nodes ?? []);
-                                  const [part] = parts;
-                                  const lookup = parts.length === 1 && part !== undefined ? variable(part) : undefined;
-                                  const target = Option.getOrUndefined(lookup?.target ?? Option.none())?.name;
-                                  return value !== undefined && part !== undefined && lookup?.fallback === undefined && target !== undefined && sources.has(target) ? [{ node: value.node, message: 'localForward' as const, args: [name, target] as const, span: value.at(Value.span(part)) }] : [];
-                              })
-                              .toArray();
-                }),
+                Array.fromOption(Sheet.signature(Value.of(node))).flatMap(({ parameters }) =>
+                    forwards(node, new Set(parameters.map((parameter) => parameter.getName()))).map(({ name, target, value, part, uses }) =>
+                        found(
+                            'localForward',
+                            {
+                                ...value.at(Value.span(part)),
+                                fix: {
+                                    node,
+                                    apply: () => {
+                                        uses.forEach((use) => {
+                                            use.value.edit([{ ...use.span, text: value.source.slice(target.span.start, target.span.end) }]);
+                                        });
+                                        value.node.remove();
+                                    },
+                                },
+                            },
+                            name,
+                            target.name,
+                        ),
+                    ),
+                ),
             ),
     ],
 });

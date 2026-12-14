@@ -52,3 +52,8 @@ typedef struct Grid_layer {
     float mortar_size;
     float band;
 } Grid_layer;
+
+static_assert(sizeof(Ramp_bins) == 8U && alignof(Ramp_bins) == 4U);
+static_assert(sizeof(Ramp_gradient) == 36U && alignof(Ramp_gradient) == 4U);
+static_assert(sizeof(Stripe_layer) == 40U && alignof(Stripe_layer) == 4U);
+static_assert(sizeof(Grid_layer) == 72U && alignof(Grid_layer) == 4U);

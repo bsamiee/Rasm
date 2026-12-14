@@ -9,7 +9,7 @@ Failure classified by message text, classify by type or code.
 |  [01]   | Name     | `ErrorMessageMatch`              |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ErrorMessageMatchAnalyzer`      |
+|  [04]   | Analyzer | `ErrorMessageMatchRule`          |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

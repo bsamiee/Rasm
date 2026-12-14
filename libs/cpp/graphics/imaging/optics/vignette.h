@@ -18,3 +18,6 @@ typedef struct Pull_coverage_parameters {
     float alpha;
     float band;
 } Pull_coverage_parameters;
+
+static_assert(sizeof(Pull_illumination_parameters) == 104U && alignof(Pull_illumination_parameters) == 8U);
+static_assert(sizeof(Pull_coverage_parameters) == 24U && alignof(Pull_coverage_parameters) == 8U);

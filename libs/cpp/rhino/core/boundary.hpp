@@ -1,7 +1,6 @@
 #pragma once
 
 #import <Foundation/NSException.h>
-#import <Foundation/NSString.h>
 #include <os/log.h>
 
 #include <algorithm>
@@ -26,8 +25,7 @@ namespace rasm::rhino {
 }
 
 [[gnu::cold]] inline auto logged(const std::exception& caught, rasm_rhino_status status) noexcept -> rasm_rhino_status {
-    NSString* const message = [NSString stringWithUTF8String:caught.what()];
-    os_log_error(OS_LOG_DEFAULT, "%{public}@", message == nil ? @"C++ exception" : message);
+    os_log_error(OS_LOG_DEFAULT, "%{public}s", caught.what());
     return status;
 }
 
@@ -39,21 +37,22 @@ namespace rasm::rhino {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
+auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
+    return std::invoke(std::forward<Operation>(operation));
+} catch (NSException* caught) {
+    return std::invoke(std::forward<Recover>(recover), logged(caught));
+} catch (const std::bad_alloc& caught) {
+    return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_out_of_memory));
+} catch (const std::exception& caught) {
+    return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_failed));
+} catch (...) {
+    return std::invoke(std::forward<Recover>(recover), logged());
+}
+
+template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
 auto pooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
     @autoreleasepool {
-        try {
-            @try {
-                return std::invoke(std::forward<Operation>(operation));
-            } @catch (NSException* caught) {
-                return std::invoke(std::forward<Recover>(recover), logged(caught));
-            }
-        } catch (const std::bad_alloc& caught) {
-            return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_out_of_memory));
-        } catch (const std::exception& caught) {
-            return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_failed));
-        } catch (...) {
-            return std::invoke(std::forward<Recover>(recover), logged());
-        }
+        return unpooled_catch(std::forward<Recover>(recover), std::forward<Operation>(operation));
     }
 }
 

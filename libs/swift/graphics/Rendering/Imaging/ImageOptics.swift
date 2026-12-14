@@ -157,7 +157,7 @@ public enum ImageOptics: Sendable {
         let adjusted: (passes: [Pass], radius: any MTLTexture)
         switch smoothedMagnitudes {
         case let smoothed?:
-            let signed = try ImageGPU.surface(target)
+            let signed = try ImageGPU.surface(target, format: .r32Float)
             adjusted = ([ImageGPU.kernel("bokeh_radii", into: signed, reading: [radius, smoothed])], signed)
         case nil: adjusted = ([], radius)
         }
@@ -182,7 +182,7 @@ public enum ImageOptics: Sendable {
         let side = 8
         let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + side - 1) / side, (size.1 + side - 1) / side) }.dropFirst()
         let levels = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(source, width: size.0, height: size.1, format: .r32Float) })
-        let dimensions = Pass.Argument.value(UInt32(side))
+        let dimensions = Pass.Argument.value(UInt32(side / 2))
         let passes = zip(levels, levels.dropFirst()).map { read, write in ImageGPU.kernel("image_minimum", into: write, reading: [read], buffers: [dimensions]) }
         return (passes, levels.last ?? source)
     }

@@ -31,10 +31,12 @@ template <typename Depth>
     const float4 options,
     const float2 pixel,
     const float3 point,
-    const Surface_lighting surface,
+    const Surface_lobes surface,
+    const float facing,
     const constant float4* const lights,
     const uint count) -> float3 {
     const uint2 size = texture_extent(depth);
+    const float rim = (1.0F - facing) * (1.0F - facing);
     const auto direct = [&](const auto& self, const float3 accumulated, const uint index) -> float3 {
         const auto contribution = [&] {
             const float4 source = lights[3U * index];
@@ -56,10 +58,9 @@ template <typename Depth>
                 };
                 return projected.w > 0.0F && projected.z > 0.0F && projected.z < 1.0F && viewport::inside(projected.xy, size) && length_squared(projected.xy - pixel) > 1.0F && behind();
             };
-            const float visibility = trail > 0.0F && (blocked(1U) || blocked(2U) || blocked(3U) || blocked(4U) || blocked(5U) || blocked(6U) || blocked(7U) || blocked(8U)) ? 0.0F : 1.0F;
-            const float facing = saturate(dot(surface.normal, surface.view));
-            const float rim = (1.0F - facing) * (1.0F - facing);
-            return reach * visibility * radiation.rgb * mix(1.0F, rim, controls.y) * lit_lobe(surface, float4(direction, radiation.w));
+            const float3 lobe = reach > 0.0F ? lit_lobe(surface, float4(direction, radiation.w)) : float3(0.0F);
+            const auto shadowed = [&] { return trail > 0.0F && (blocked(1U) || blocked(2U) || blocked(3U) || blocked(4U) || blocked(5U) || blocked(6U) || blocked(7U) || blocked(8U)); };
+            return any(lobe > 0.0F) && !shadowed() ? reach * mix(1.0F, rim, controls.y) * radiation.rgb * lobe : float3(0.0F);
         };
         return index < count ? self(self, accumulated + contribution(), index + 1U) : accumulated;
     };
@@ -105,7 +106,7 @@ template <typename Depth>
             const float3 estimated = unpremultiply(original).rgb / max(words[12].x, FLT_MIN);
             const float3 base = clamp(material.z > 0.0F ? unpremultiply(albedo.read(id)).rgb : estimated, 0.0F, 1.0F);
             const Surface_lighting surface{facing, viewport::across(facing), base, view, material.x, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F, 0.0F};
-            const float3 lighting = relight_addition(depth, camera, depth_options, at, point, surface, words + 13, uint(material.w));
+            const float3 lighting = relight_addition(depth, camera, depth_options, at, point, surface_lobes(surface), saturate(dot(facing, view)), words + 13, uint(material.w));
             const float jump = max(farthest.x, farthest.y);
             const float edge = 1.0F - smoothstep(0.5F * depth_options.x, depth_options.x, jump);
             return float4(original.rgb + edge * lighting * original.a, original.a);
@@ -220,14 +221,17 @@ template [[host_name("finishing_camera_velocity")]] [[kernel]] decltype(view_vel
 template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(view_velocity<depth2d<float, access::sample>>) view_velocity<depth2d<float, access::sample>>;
 
 [[kernel]] void finishing_camera_motion_max(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> motion [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> motion [[texture(1)]],
+    const constant uint& tile [[buffer(0)]],
+    const uint2 id [[thread_position_in_grid]]) {
     const uint2 extent = texture_extent(motion);
-    const uint2 start = id * 8U;
+    const uint2 start = id * tile;
     const auto best = [&](const auto& self, const float4 held, const uint step) -> float4 {
-        const uint2 at = start + uint2(step % 8U, step / 8U);
+        const uint2 at = start + uint2(step % tile, step / tile);
         const float4 candidate = all(at < extent) ? motion.read(at) : float4(0.0F);
         const float4 selected = length_squared(candidate.xy) > length_squared(held.xy) ? candidate : held;
-        return step < 63U ? self(self, selected, step + 1U) : selected;
+        return step + 1U < tile * tile ? self(self, selected, step + 1U) : selected;
     };
     output.write(best(best, float4(0.0F), 0U), id);
 }
@@ -242,7 +246,7 @@ template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(v
     const float2 at = viewport::sample_position(id);
     const float4 original = source.sample(nearest_pixel, at);
     const auto blurred = [&] {
-        const int2 tile = int2(id / 8U);
+        const int2 tile = int2(id / uint(settings.w));
         const auto collect = [&](const auto& self, const float2 held, const uint step) -> float2 {
             const float4 candidate = clamped(maximum, tile + int2(int(step % 3U) - 1, int(step / 3U) - 1));
             const float depth_delta = (candidate.z - center.z) * settings.z;
@@ -255,8 +259,9 @@ template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(v
         const float divergence = saturate(length(strongest - center.xy) / max(length(strongest), FLT_MIN));
         const float2 streak = mix(strongest, center.xy, divergence * smoothstep(0.25F, 1.5F, center_speed));
         const uint count = min(uint(settings.x), 1U + uint(ceil(length(streak))));
+        const float jitter = ign_dither(float2(id));
         const auto accumulated = [&](const auto& self, const float4 color, const float total, const uint step) -> float4 {
-            const float t = (float(step) + ign_dither(float2(id))) / float(count);
+            const float t = (float(step) + jitter) / float(count);
             const float2 p = at + (t - 0.5F) * streak;
             const auto tap = [&] {
                 const float4 sampled = clamped(motion, int2(floor(p)));
@@ -267,7 +272,7 @@ template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(v
                 return float(sampled.w > 0.0F) * occlusion * coverage * (1.0F - abs(2.0F * t - 1.0F) * 0.5F);
             };
             const float weight = viewport::inside(p, texture_extent(output)) ? tap() : 0.0F;
-            const float4 gathered = color + source.sample(linear_pixel, p) * weight;
+            const float4 gathered = weight > 0.0F ? color + source.sample(linear_pixel, p) * weight : color;
             return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
         };
         return accumulated(accumulated, original, 1.0F, 0U);

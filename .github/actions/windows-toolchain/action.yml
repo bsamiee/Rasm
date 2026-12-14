@@ -35,10 +35,6 @@ runs:
           uses: TheMrMilchmann/setup-msvc-dev@v4.1.1
           with:
               arch: x64
-        - name: Resolve the workspace Rust toolchain
-          if: ${{ inputs.env == 'ci-rust' }}
-          shell: pwsh
-          run: cargo clippy --version
         - name: Install the Rust test runner
           if: ${{ inputs.env == 'ci-rust' }}
           uses: taiki-e/install-action@v2.91.1
@@ -52,15 +48,9 @@ runs:
               dotnet-version: ${{ join(fromJSON(inputs.versions).dotnet, fromJSON('"\n"')) }}
               check-latest: false
               skip-lts-prepass: true
-        - name: Install native SDK dependencies
+        - name: Install native SDKs and workspace packages
           shell: pwsh
           env:
               SDK: ${{ inputs.env }}
               VERSIONS: ${{ inputs.versions }}
           run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Sdk $env:SDK -Versions ($env:VERSIONS | ConvertFrom-Json)'
-        - name: Install workspace packages
-          shell: pwsh
-          run: |-
-              $PSNativeCommandUseErrorActionPreference = $true
-              pnpm install --frozen-lockfile
-              (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin') >> $env:GITHUB_PATH

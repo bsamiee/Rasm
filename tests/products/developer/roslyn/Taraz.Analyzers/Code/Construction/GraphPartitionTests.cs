@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class GraphPartitionTests : CSharpAnalyzerVerifier<GraphPartitionAnalyzer> {
+public sealed class GraphPartitionTests : CSharpAnalyzerVerifier<GraphPartitionRule> {
     [Fact]
     public Task ReportsFreshGraphOnlyConsumedAsAPartition() => VerifyAnalyzerAsync(
         """

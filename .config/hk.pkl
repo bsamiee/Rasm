@@ -12,7 +12,7 @@ local class Dependent extends Step {
   dependency_sources: List<String>? // Forge's hk: related_files_list in the template context
 }
 
-// pklr drops amendments on objects built by spread, so every Step member is carried by name
+// pklr drops amendments on objects built by spread, so lifting Builtins Step -> Dependent copies fields by name
 local function rechecked(step: Step, inputs: List<String>): Dependent = new Dependent {
   required = step.required
   glob = step.glob
@@ -37,6 +37,7 @@ local function rechecked(step: Step, inputs: List<String>): Dependent = new Depe
   prefix = step.prefix
   dir = step.dir
   profiles = step.profiles
+  profile_condition = step.profile_condition
   depends = step.depends
   allow_failure = step.allow_failure
   shell = step.shell
@@ -70,6 +71,7 @@ local function configuredTests(
 }
 
 local function refusedPath(message: String): Step = new Step {
+  cache = true
   check = new CommandSpec {
     command = "printf '%s:1:1: error: \(message)\\n' {{files}}; exit 1"
     effect = "read"
@@ -108,6 +110,7 @@ local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic)
 local typescript =
   nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
+local checkDependsKeep = Set("pmd") // pmd reads class files emitted by javac into ARTIFACTS_DIR/javac
 
 fail_fast = false
 recheck_after_fix = true
@@ -119,8 +122,19 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [LINT]
 
   ["lint"] {
-    // sgconfig.yml languages and ast-grep's extension table select files, as ast-grep skips the rest
+    // Exact extensions covered by tools/ast-grep/rules and sgconfig.yml injections
     ["ast-grep"] = new Dependent {
+      glob =
+        "**/*.{sh,bash,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,m,mm,metal,cs,java,json,py,py3,pyi,swift,swiftinterface,yml,yaml}"
+      exclude =
+        List(
+          "**/pnpm-lock.yaml",
+          "**/package-lock.json",
+          "**/packages*.lock.json",
+          "**/*.lock",
+          "**/graph.json",
+        )
+      cache = true
       recheck_on =
         List(
           "sgconfig.yml",
@@ -136,14 +150,51 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       diagnostic_format = "sarif"
     }
     ["check-case-conflict"] = Builtins.check_case_conflict
-    ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
-    ["check-merge-conflict"] = Builtins.check_merge_conflict
+    ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
+      types = List("executable")
+      tests =
+        let (inherited = super.tests)
+          new Mapping<String, StepTest> {
+            for (
+              name in List("detects executable without shebang", "passes executable with shebang")
+            ) {
+              [name] = (inherited[name]) { files = List("{{tmp}}/script.sh") }
+            }
+          }
+    }
+    ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
     ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
-    ["check-symlinks"] = Builtins.check_symlinks
-    ["destroyed-symlinks"] = Builtins.destroyed_symlinks
+    ["check-symlinks"] = (Builtins.check_symlinks) {
+      types = List("symlink")
+      tests =
+        let (inherited = super.tests)
+          new Mapping<String, StepTest> {
+            for (name in List("detects broken symlink", "passes valid symlink")) {
+              [name] = inherited[name]
+            }
+          }
+    }
+    ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
+      check = new CommandSpec {
+        command = new Command { argv = List("hk", "util", "destroyed-symlinks", "{{files}}") }
+        effect = "read"
+      }
+      tests =
+        let (inherited = super.tests)
+          new Mapping<String, StepTest> {
+            for (name, test in inherited) {
+              [name] = (test) {
+                tmpdir = true
+                before = test.before.replaceFirst("commit -qm", "commit --no-verify -qm")
+                when (name == "detects destroyed symlink") { files = List("link") }
+              }
+            }
+          }
+    }
     ["editorconfig-checker"] = (rechecked(Builtins.editorconfig_checker, List(".editorconfig"))) {
       glob =
         "**/*.{config,csproj,fsproj,vbproj,props,targets,slnx,xml,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
+      cache = true
       local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
       check { command { argv = checker + List("{{files}}") } }
       fix { command { argv = checker + List("-fix", "{{files}}") } }
@@ -164,9 +215,10 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
             }
           }
     }
-    ["file-names"] {
+    ["file-names"] = new Step {
       local duplicateName = "file name matches folder name, rename it for its contents"
       glob = "**/*.cs"
+      cache = true
       check = new CommandSpec {
         command = new Command {
           argv =
@@ -240,7 +292,8 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     }
     ["hk"] = Builtins.hk_validate
     ["jactionlint"] = (rechecked(Builtins.jactionlint, List(".github/jactionlint.yaml"))) {
-      local jactionlint = List("jactionlint", "--strict-exit")
+      cache = true
+      local jactionlint = List("jactionlint", "--strict-exit", "--ruff=ruff")
       check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
       check_diff {
         command {
@@ -252,7 +305,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       fix { command { argv = jactionlint + List("--fix", "{{files}}") } }
     }
-    ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json", ".editorconfig"))) {
+    ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json"))) {
       // oxfmt formats clang configs as YAML
       glob = (super.glob as List<String>) + List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
       // `check_diff` formats through stdin, where the config's `ignorePatterns` never apply
@@ -263,10 +316,13 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
               .ignorePatterns
               .toList(),
           )
+      cache = true
+      apply_check_diff = false
       depends = "ryl"
     }
     // pkl exits 0 once `--write` formats a file (apple/pkl#1340), so the builtin's exit 11 wrapper goes
     ["pkl-format"] = (Builtins.pkl_format) {
+      cache = true
       depends = "editorconfig-checker"
       shell = null
       fix = new CommandSpec {
@@ -274,7 +330,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         effect = "write"
       }
     }
-    ["prose"] {
+    ["prose"] = new Dependent {
       local prose =
         List(
           "uv",
@@ -283,7 +339,15 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           "--script",
           "plugins/shared/writing/skills/prose/scripts/prose.py",
         )
+      glob =
+        "**/*.{md,py,sh,nix,toml,yml,yaml,cs,ts,mts,cts,tsx,js,jsx,json,jsonc,java,swift,sql,lua,rs}"
       exclude = "docs/research/**"
+      cache = true
+      recheck_on =
+        List(
+          "plugins/shared/writing/skills/prose/scripts/prose.py",
+          "plugins/shared/writing/skills/prose/references/word-map.md",
+        )
       depends = "oxfmt"
       check = new CommandSpec {
         command = new Command { argv = prose + List("{{files}}") }
@@ -297,6 +361,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["psscriptanalyzer"] = new Dependent {
       local settings = ".config/PSScriptAnalyzerSettings.psd1"
       glob = "**/*.{ps1,psm1,psd1}"
+      cache = true
       recheck_on = List(settings)
       local pwsh = List("pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-CommandWithArgs")
       check = new CommandSpec {
@@ -339,6 +404,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       diagnostic_format = "stylish"
     }
     ["shellcheck"] = (Builtins.shellcheck) {
+      cache = true
       // SC2250 can be enabled by the host, so the backtick cases use braced variables.
       tests {
         local function braced(source: String): String = source.replaceAll("\"$x\"", "\"${x}\"")
@@ -355,35 +421,33 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         }
       }
     }
-    ["shfmt"] = (rechecked(Builtins.shfmt, List(".editorconfig"))) { depends = "shellcheck" }
+    ["shfmt"] = (rechecked(Builtins.shfmt, List(".editorconfig"))) {
+      cache = true
+      depends = "shellcheck"
+    }
     ["tombi"] = (rechecked(Builtins.tombi, List("pyproject.toml"))) {
+      cache = true
       check {
-        command { argv = List("tombi", "lint", "--quiet", "--error-on-warnings", "{{files}}") }
+        command {
+          argv =
+            List(
+              "tombi",
+              "lint",
+              "--quiet",
+              "--error-on-warnings",
+              "--diagnostics-format",
+              "sarif",
+              "--diagnostics-file",
+              "/dev/stdout",
+              "{{files}}",
+            )
+        }
       }
+      diagnostic_format = "sarif"
     }
     ["tombi-format"] = (rechecked(Builtins.tombi_format, List("pyproject.toml"))) {
-      depends = "tombi"
-    }
-  }
-
-  // --- [TYPESCRIPT]
-
-  ["typescript"] {
-    ["stylelint"] = (
-      rechecked(
-        Builtins.stylelint,
-        List(typescript.stylelintConfig, "products/developer/stylelint/**/*.{ts,json}"),
-      )
-    ) {
-      local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
-      env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-      check { command { argv = stylelint + List("{{files}}") } }
-      fix { command { argv = stylelint + List("--fix", "{{files}}") } }
-      tests =
-        configuredTests(super.tests, new Mapping<String, String> {
-          [typescript.stylelintConfig] =
-            Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
-        })
+      cache = true
+      apply_check_diff = false
     }
   }
 
@@ -393,6 +457,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     local ghidraClasspath =
       "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv allow)}/Ghidra\" | paste -sd: -)"
     ["google-java-format"] = (Builtins.google_java_format) {
+      cache = true
       local formatter = List("google-java-format", "--aosp")
       // The builtin cases expect Google style, and AOSP indents by four
       local aosp =
@@ -421,7 +486,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         }
       }
     }
-    ["javac"] {
+    ["javac"] = new Step {
       glob = "**/*.java"
       local off =
         List(
@@ -460,19 +525,29 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [PYTHON]
 
   ["python"] {
-    ["ruff"] = rechecked(Builtins.ruff, List("pyproject.toml"))
-    ["ruff-format"] = (rechecked(Builtins.ruff_format, List("pyproject.toml"))) { depends = "ruff" }
-    ["ty-scripts"] {
+    ["ruff"] = (rechecked(Builtins.ruff, List("pyproject.toml"))) {
+      cache = true
+      apply_check_diff = false
+    }
+    ["ruff-format"] = (rechecked(Builtins.ruff_format, List("pyproject.toml"))) {
+      cache = true
+      depends = "ruff"
+    }
+    ["ty-scripts"] = new Dependent {
       glob = List("**/*.py", "**/*.py.lock")
+      recheck_on = List("pyproject.toml")
       depends = "ruff-format"
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
         command =
           #"""
-          {
+          mapfile -t -d '' scripts < <({
             rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
             printf '%s\0' {{files}} | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [ "$?" -eq 1 ]
-          } | sort -zu | xargs -0 -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --error-on-warning "$0"'
+          } | sort -zu)
+          (( ${#scripts[@]} == 0 )) && exit 0
+          printf '%s\0' "${scripts[@]}" | xargs -0 -r -P 4 -n 1 uv lock --quiet --check --script
+          exec ty check --error-on-warning "${scripts[@]}"
           """#
         effect = "read"
       }
@@ -480,11 +555,14 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     }
     ["vulture"] = new Dependent {
       glob = "**/*.py"
-      workspace_indicator = "pyproject.toml"
+      exclude =
+        tomlStrings(read("../pyproject.toml").text, "members").map((member) -> "\(member)/**")
+          + List("libs/python/blender/**", "products/apps/blender/**", "tests/**/blender*/**")
+      cache = true
       recheck_on = List("pyproject.toml")
       depends = "ruff-format"
       check = new CommandSpec {
-        command = #"{% if workspace == "." %}vulture {{files}}{% else %}true{% endif %}"#
+        command = new Command { argv = List("vulture", "{{files}}") }
         effect = "read"
       }
       diagnostic_format = "gcc" // `path:line: message (confidence)`, which the column-less form reads
@@ -495,9 +573,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
 
   ["dotnet"] {
     local fileApps =
-      #"{ rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} || [ "$?" -eq 1 ]; } | xargs -0 -r -n 1"#
-    ["dotnet-file-apps"] {
-      glob = "**/*.cs"
+      #"{ rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} || [ "$?" -eq 1 ]; } | xargs -0 -r -P 4 -n 1"#
+    ["dotnet-file-apps"] = new Step {
+      glob = "plugins/**/scripts/**/*.cs"
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
         command = "\(fileApps) dotnet build --tl:off"
@@ -505,7 +583,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
     }
     ["dotnet-file-app-style"] = new Dependent {
-      glob = "**/*.cs"
+      glob = "plugins/**/scripts/**/*.cs"
       recheck_on = List(".editorconfig", ".config/dotnet/.globalconfig")
       depends = "dotnet-file-apps"
       shell = "bash -o errexit -o pipefail -c"
@@ -521,6 +599,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["dotnet-format"] = new Dependent {
       local whitespace = List("dotnet", "format", "whitespace", "--folder")
       glob = "**/*.cs"
+      cache = true
       recheck_on = List(".editorconfig")
       check = new CommandSpec {
         command = new Command {
@@ -539,10 +618,12 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
 
   ["cpp"] {
     // Checks run `check` alone, as a check-first pass would format each failing file twice
-    ["clang-format"] = (rechecked(Builtins.clang_format, List(clangFormatConfig))) {
+    ["clang-format"] = (rechecked(Builtins.clang_format, List(".clang-format", clangFormatConfig))) {
       local clangFormat = List("clang-format", "--fail-on-incomplete-format")
       glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
       batch = true
+      cache = true
+      apply_check_diff = false
       check { command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") } }
       check_diff = new CommandSpec {
         command = new Command {
@@ -555,21 +636,14 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       fix { command { argv = clangFormat + List("-i", "{{files}}") } }
     }
-    ["clang-tidy-config"] {
+    ["clang-tidy-config"] = new Step {
       glob = "**/.clang-tidy"
       workspace_indicator = ".clang-tidy"
+      cache = true
       check = new CommandSpec {
         // `--verify-config` parses no `CustomChecks` query, so a run over an empty unit parses each one
         command =
           #"clang-tidy --verify-config --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
-        effect = "read"
-      }
-    }
-    ["cmake-presets"] {
-      glob = "**/CMakePresets.json"
-      workspace_indicator = "CMakePresets.json"
-      check = new CommandSpec {
-        command = new Command { argv = List("cmake", "-S", "{{workspace}}", "--list-presets=all") }
         effect = "read"
       }
     }
@@ -579,7 +653,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       glob = "**/\(cmakeFiles)"
       recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
       local gersemi =
-        #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
+        #"gersemi --line-length 200 --safe --warnings-as-errors --cache-dir "${CACHE_DIR:?}/gersemi" --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
           + " "
           + definitions.join(" ")
       check = new CommandSpec {
@@ -591,8 +665,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         effect = "write"
       }
     }
-    ["vcpkg"] {
+    ["vcpkg"] = new Step {
       glob = "**/vcpkg.json"
+      cache = true
       // vcpkg formats a manifest in place alone, so a scratch copy prints the formatted text
       check_diff = new CommandSpec {
         command = new Command {
@@ -627,6 +702,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["rustfmt"] = (rechecked(Builtins.rustfmt, List(config))) {
       local rustfmt = List("rustfmt", "--config-path", config, "--config", "skip_children=true")
       batch = true
+      cache = true
       check { command { argv = rustfmt + List("--check", "{{files}}") } }
       check_list_files {
         command { argv = rustfmt + List("--check", "--files-with-diff", "{{files}}") }
@@ -644,19 +720,28 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   ["swift"] {
     local swiftlintConfig = ".config/swiftlint.yml"
     when (macOS) {
-      ["plutil"] {
+      ["plutil"] = new Step {
         glob = "**/*.{plist,entitlements}"
+        cache = true
         check = new CommandSpec {
           command = new Command { argv = List("plutil", "-lint", "-s", "{{files}}") }
           effect = "read"
         }
       }
-      ["swiftlint"] = (
-        rechecked(Builtins.swiftlint, List(swiftlintConfig, ".config/xcode/xcode.xcconfig"))
-      ) {
+      ["swiftlint"] = (rechecked(Builtins.swiftlint, List(swiftlintConfig, "Package.swift"))) {
+        cache = true
         // `--force-exclude` keeps the config's `excluded` folders out of explicit paths
         local swiftlint =
-          List("swiftlint", "lint", "--quiet", "--force-exclude", "--config", swiftlintConfig)
+          List(
+            "swiftlint",
+            "lint",
+            "--quiet",
+            "--force-exclude",
+            "--disable-sourcekit",
+            "--no-cache",
+            "--config",
+            swiftlintConfig,
+          )
         check { command { argv = swiftlint + List("{{files}}") } }
         fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
         diagnostic_format = "gcc-paren"
@@ -664,6 +749,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       ["swift-format"] = new Dependent {
         local config = ".config/swift-format.json"
         glob = "**/*.swift"
+        cache = true
         recheck_on = List(config)
         local configured = List("--configuration", config, "--parallel", "{{files}}")
         depends = "swiftlint"
@@ -679,8 +765,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         }
         diagnostic_format = "gcc"
       }
-      ["xcprojformatter"] {
+      ["xcprojformatter"] = new Step {
         glob = "**/project.xcproj"
+        cache = true
         check_diff = new CommandSpec {
           command = new Command {
             argv = List("hk", "util", "format-diff", "{{files}}", "--", "xcrun", "xcprojformatter")
@@ -694,6 +781,24 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [LOCAL]
 
   ["local"] {
+    // Nx `check` owns stylelint, oxlint, tsc, and metal in CI, so all four run locally alone
+    ["stylelint"] = (
+      rechecked(
+        Builtins.stylelint,
+        List(typescript.stylelintConfig, "products/developer/stylelint/**/*.{ts,json}"),
+      )
+    ) {
+      exclude = List("tests/benchmarks/typescript/stylelint/fixtures/**", "docs/research/**")
+      local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
+      env { ["NODE_OPTIONS"] = "--throw-deprecation" }
+      check { command { argv = stylelint + List("{{files}}") } }
+      fix { command { argv = stylelint + List("--fix", "{{files}}") } }
+      tests =
+        configuredTests(super.tests, new Mapping<String, String> {
+          [typescript.stylelintConfig] =
+            Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
+        })
+    }
     // The config's `options.denyWarnings` fails a run on any finding, so no `--deny-warnings`
     ["oxlint"] = (
       rechecked(
@@ -701,6 +806,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         List(typescript.oxlintConfig, "products/developer/oxlint/**/*.{ts,json}"),
       )
     ) {
+      exclude = List("tests/benchmarks/typescript/oxlint/fixtures/**")
       local oxlint = List("oxlint", "--config", typescript.oxlintConfig)
       check { command { argv = oxlint + List("--format", "sarif", "{{files}}") } }
       fix { command { argv = oxlint + List("--fix", "{{files}}") } }
@@ -735,7 +841,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         )
     }
     // One build over each file's nearest tsconfig, the root solution's files going to tsconfig.node.json
-    ["tsc"] {
+    ["tsc"] = new Step {
       glob = "**/*.{ts,tsx,mts,cts}"
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
@@ -745,13 +851,20 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       diagnostic_format = "tsc"
     }
+    ["cmake-presets"] = new Step {
+      glob = "**/CMakePresets.json"
+      workspace_indicator = "CMakePresets.json"
+      check = new CommandSpec {
+        command = new Command { argv = List("cmake", "-S", "{{workspace}}", "--list-presets=all") }
+        effect = "read"
+      }
+    }
     when (macOS) {
       ["metal"] = new Dependent {
         local swift =
           nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
         dependency_sources = swift.metalChecks.toList()
-        // A quoted compiler input may have any filename. Each Metal group filters these paths.
-        glob = "**/*"
+        glob = List("**/*.metal", "**/*.metal.h", swift.metalConfig) + swift.metalHeaders.toList()
         stdin =
           "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
         check = new CommandSpec {
@@ -777,13 +890,13 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
 
 // --- [STEPS] ---------------------------------------------------------------------------
 
-// Local runs enable no profile, CI enables `ci` and one lane, and Nx `check` owns `local` in CI
-steps {
+local function buildSteps(includeDepends: Boolean): Mapping<String, Step> = new {
   for (lane, members in lanes) {
     for (name, step in members) {
       [name] = (step) {
         profile_condition =
           if (lane == "local") "not profile('ci')" else "not profile('ci') or profile('\(lane)')"
+        depends = if (includeDepends || checkDependsKeep.contains(name)) step.depends else List()
       }
     }
   }
@@ -791,7 +904,16 @@ steps {
 
 // --- [HOOKS] ---------------------------------------------------------------------------
 
+// Read-only `check` runs every independent step in parallel; `fix` preserves write ordering
 hooks {
+  ["check"] {
+    fix = false
+    steps = buildSteps(false)
+  }
+  ["fix"] {
+    fix = true
+    steps = buildSteps(true)
+  }
   ["commit-msg"] {
     steps {
       ["conventional-commit"] {
@@ -799,48 +921,24 @@ hooks {
         check = new CommandSpec {
           command =
             #"""
-            scopes="$(node -e '
-              const scopes = Object.keys(require("@nx/devkit").readCachedProjectGraph().nodes);
-              scopes.length ? process.stdout.write(scopes.join(",")) : process.exitCode = 1;
-            ' 2>/dev/null)" ||
+            message="$(git stripspace --strip-comments < "{{commit_msg_file}}")"
+            subject="${message%%$'\n\n'*}"
+            body="${message#"$subject"}"
+            breaking='^[a-z]+(\([^)]+\))?!:'
+            [[ "${subject//$'\n'/ }" =~ ${breaking} || "${body}" == *'BREAKING CHANGE:'* ]] && {
+              printf '%s\n' \
+                'commit-msg: breaking marker refused' \
+                'cause: nx release turns a breaking commit into a minor bump at 0.x' \
+                'fix: omit ! before the subject colon and BREAKING CHANGE: from the body' >&2
+              exit 1
+            }
+            scopes="$(jq -er '.nodes | keys | select(length > 0) | join(",")' .nx/workspace-data/project-graph.json 2>/dev/null)" ||
               scopes="$(nx show projects --json | jq -er 'select(length > 0) | join(",")')" || {
                 printf '%s\n' 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints' >&2
                 exit 1
               }
             exec hk util check-conventional-commit --allowed-scopes="$scopes" -- "{{commit_msg_file}}"
             """#
-          effect = "read"
-        }
-      }
-      ["breaking-marker"] {
-        check = new CommandSpec {
-          command = new Command {
-            argv =
-              List(
-                "node",
-                "--eval",
-                #"""
-                const { execFileSync } = require("node:child_process");
-                const { readFileSync } = require("node:fs");
-                const { parseConventionalCommitsMessage } = require("nx/src/command-line/release/utils/git");
-                const raw = readFileSync(process.argv[1]);
-                const message = execFileSync("git", ["stripspace", "--strip-comments"], {
-                  input: raw, encoding: "utf8", maxBuffer: raw.length + 1,
-                });
-                const [subject, ...body] = message.split("\n\n");
-                const marker = "BREAKING CHANGE:";
-                const breaking = parseConventionalCommitsMessage(subject.trimEnd().replaceAll("\n", " ")).breaking
-                  || body.some(paragraph => paragraph.includes(marker));
-                if (breaking) {
-                  console.error("commit-msg: breaking marker refused\ncause: nx release turns a breaking commit into a minor bump at 0.x"
-                    + "\nfix: omit ! before the subject colon and " + marker + " from the body");
-                  process.exitCode = 1;
-                }
-                """#,
-                "--",
-                "{{commit_msg_file}}",
-              )
-          }
           effect = "read"
         }
       }

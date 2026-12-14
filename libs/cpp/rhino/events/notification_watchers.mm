@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <expected>
@@ -6,6 +5,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
@@ -85,14 +85,14 @@ public:
 
 template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
     requires(sizeof...(Identity) != 0U || !sdk_headless<Notification>)
-auto start_notification_watcher(const Watch& watch) -> std::shared_ptr<Watcher> {
-    return std::make_shared<Notification_watcher<Notification, Kind, Identity...>>(watch, watch.product, *Identity...);
+auto start_notification_watcher(const Watch& watch) -> std::unique_ptr<Watcher> {
+    return std::make_unique<Notification_watcher<Notification, Kind, Identity...>>(watch, watch.product, *Identity...);
 }
 
 template <typename Notification, rasm_rhino_event_kind Kind>
     requires sdk_headless<Notification>
-auto start_notification_watcher(const Watch& watch) -> std::shared_ptr<Watcher> {
-    return std::make_shared<Notification_watcher<Notification, Kind>>(watch, watch.product, watch.headless_documents(), watch.headless_application());
+auto start_notification_watcher(const Watch& watch) -> std::unique_ptr<Watcher> {
+    return std::make_unique<Notification_watcher<Notification, Kind>>(watch, watch.product, watch.headless_documents(), watch.headless_application());
 }
 
 // --- [TABLES] --------------------------------------------------------------------------

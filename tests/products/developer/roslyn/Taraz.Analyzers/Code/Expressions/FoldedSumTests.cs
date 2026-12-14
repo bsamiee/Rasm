@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumAnalyzer, ExpressionsCodeFix> {
+public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumRule, ExpressionsCodeFix> {
 
     [Fact]
     public Task RewritesBothNestedFoldsInOneFixAllPass() => VerifyAsync(new() {

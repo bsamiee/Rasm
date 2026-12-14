@@ -43,3 +43,8 @@ typedef struct Flicker_gain {
     rasm_metal_octaves_parameters octaves;
     rasm_metal_seed_parameters seed;
 } Flicker_gain;
+
+static_assert(sizeof(Mark_parameters) == 20U && alignof(Mark_parameters) == 4U);
+static_assert(sizeof(Spot_parameters) == 76U && alignof(Spot_parameters) == 4U);
+static_assert(sizeof(Damage_marks) == 332U && alignof(Damage_marks) == 4U);
+static_assert(sizeof(Flicker_gain) == 32U && alignof(Flicker_gain) == 4U);

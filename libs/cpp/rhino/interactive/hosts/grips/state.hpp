@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ankerl/unordered_dense.h>
+
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -27,11 +29,6 @@ struct Grip_owner {
     unsigned int document;
     ON_UUID object;
     std::uint64_t token{};
-};
-
-struct Active_grips {
-    std::uintptr_t address;
-    std::uint64_t token;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -71,7 +68,7 @@ private:
     ON_UUID id_;
     std::shared_ptr<Enabler_slot> slot_;
     std::vector<Grip_owner> owners_;
-    std::vector<Active_grips> active_;
+    ankerl::unordered_dense::map<std::uintptr_t, std::uint64_t> active_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

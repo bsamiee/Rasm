@@ -21,12 +21,13 @@ on:
                 description: Exact Rhino installer for a reproducible Windows run
                 type: string
 
-# Each suite waits for its earlier run, since every Mac suite shares one runner session
 concurrency:
-    group: ${{ github.workflow }}-${{ inputs.suite }}-caller
+    group: ${{ case(inputs.suite == 'rhino-windows', 'host-tests-rhino-windows', 'macbook-hosts') }}
     queue: max
 
 cache-mode: none
+
+permissions: {}
 
 defaults:
     run:
@@ -64,17 +65,16 @@ jobs:
                   install: skip
                   dev-shell: ${{ inputs.suite }}
             - name: Prepare host test workspace
-              run: |-
-                  dev-setup
-                  node -p "'NODE_PLATFORM=' + process.platform" >> "${GITHUB_ENV}"
+              run: dev-setup
             - name: Configure native project graph
               if: ${{ inputs.suite == 'metal' }}
               run: nx run-many --targets=configure --configuration=xcode
             - name: Run host tests
               run: &host-tests |-
-                  nx graph --file="${RUNNER_TEMP}/graph.json"
-                  projects=$(jq -er -L .github --arg platform "${NODE_PLATFORM}" 'include "ci"; host_projects' "${RUNNER_TEMP}/graph.json")
-                  nx run-many --projects="${projects#PROJECTS=}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
+                  [[ -f "${RUNNER_TEMP}/graph.json" ]] || nx graph --file="${RUNNER_TEMP}/graph.json"
+                  projects=$(jq -er -L .github 'include "ci"; host_projects' "${RUNNER_TEMP}/graph.json")
+                  jq -nr --arg host "${TEST_HOST}" --arg os "${RUNNER_OS}" --arg cfg "${CONFIGURATION:-default}" --arg projects "${projects}" '"### Host tests (`\($host)` · \($os))", "", "- Configuration: `\($cfg)`", "- Projects: `\($projects)`"' >> "${GITHUB_STEP_SUMMARY}"
+                  NX_FORCE_REUSE_CACHED_GRAPH=true nx run-many --projects="${projects}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
             - name: Run Blender UI tests
               if: ${{ inputs.suite == 'blender' }}
               env:
@@ -84,8 +84,9 @@ jobs:
             - name: Build and check host benchmarks
               if: ${{ !cancelled() }}
               run: |-
-                  projects=$(jq -er -L .github --arg platform "${NODE_PLATFORM}" 'include "ci"; host_benchmarks' "${RUNNER_TEMP}/graph.json")
-                  nx run-many --projects="${projects#PROJECTS=}" --targets=build,check
+                  projects=$(jq -er -L .github 'include "ci"; host_benchmarks' "${RUNNER_TEMP}/graph.json")
+                  jq -nr --arg projects "${projects}" '"- Benchmarks: `\($projects)`"' >> "${GITHUB_STEP_SUMMARY}"
+                  NX_FORCE_REUSE_CACHED_GRAPH=true nx run-many --projects="${projects}" --targets=build,check
             - &reports
               name: Upload host test reports
               if: ${{ !cancelled() }}
@@ -101,15 +102,32 @@ jobs:
 
     # --- [WINDOWS]
 
-    toolchain:
-        name: Windows toolchain
+    windows-versions:
+        name: Resolve Windows SDK versions
         if: ${{ inputs.suite == 'rhino-windows' }}
-        uses: $/.github/workflows/windows-toolchain.yml
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        timeout-minutes: 10
+        permissions:
+            contents: read
+        outputs:
+            versions: ${{ steps.versions.outputs.versions }}
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Set up Nix
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
+            - id: versions
+              name: Evaluate the Windows toolchain flake outputs
+              run: |-
+                  system="$(nix config show system)"
+                  { printf versions=; nix eval --json --apply 'p: p.windows-toolchain // p.windows-ci' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"
 
     # Windows Server licenses Rhino through the core-hour billing token alone
     windows:
         name: rhino host tests on Windows
-        needs: toolchain
+        needs: windows-versions
         runs-on: windows-2025
         timeout-minutes: 120
         permissions:
@@ -123,7 +141,7 @@ jobs:
               uses: $/.github/actions/windows-toolchain
               with:
                   env: ci-dotnet
-                  versions: ${{ needs.toolchain.outputs.versions }}
+                  versions: ${{ needs.windows-versions.outputs.versions }}
             - id: rhino
               name: Read the Rhino major version
               shell: pwsh

@@ -14,7 +14,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::middle::region::{Scope, ScopeData};
 use rustc_middle::ty::{self, TyCtxt, UpvarCapture};
 
-use crate::{Access, access, emit, expanded_externally, impl_owner, item_path, paths};
+use crate::{Access, Shared, access, emit, expanded_externally, impl_owner, item_path, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ pub(crate) struct Pass {
 lint!(Pass; UNENDING_JOIN: "joined futures draining a `watch` or `broadcast` stream with a sender that outlives the join");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         let subscriptions = paths(tcx, PathNS::Value, &["tokio::sync::watch::Sender::subscribe", "tokio::sync::broadcast::Sender::subscribe"]);
         Self {
             joins: paths(tcx, PathNS::Value, &["futures::future::join", "futures::future::join3", "futures::future::join4", "futures::future::join5"]),

@@ -82,16 +82,16 @@ public enum PlatformImagePass: Sendable {
                 position: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
                 sample: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
                 resolved: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve"),
-                initialized: try session.initializationMarker(label: "Bounce.Initialized"))
+                seeds: try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }
         let passes = [
+            EffectLibrary.seed("field_zero", textures: [cache.position], arguments: cache.seeds),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
-                "bounce_light_resolve", textures: [cache.resolved, cache.sample, motion, position, cache.previous, cache.position],
-                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .buffer(cache.initialized)]), EffectLibrary.pass("field_copy", textures: [cache.position, position]),
-            EffectLibrary.pass("field_copy", textures: [destination, cache.resolved])
+                "bounce_light_resolve", textures: [destination, cache.resolved, cache.sample, motion, position, cache.previous, cache.position],
+                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance))]), EffectLibrary.pass("field_copy", textures: [cache.position, position])
         ]
-        try EffectLibrary.encode(passes, into: &graph, marking: cache.initialized, preserving: [(cache.resolved, cache.previous)])
+        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous)])
     }
 
     private struct BounceHistory: Sendable {
@@ -99,7 +99,7 @@ public enum PlatformImagePass: Sendable {
         let position: any MTLTexture
         let sample: any MTLTexture
         let resolved: any MTLTexture
-        let initialized: any MTLBuffer
+        let seeds: any MTLBuffer
     }
 
     // --- [TONE]
@@ -110,17 +110,13 @@ public enum PlatformImagePass: Sendable {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
-        try RenderingError.require(
-            weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1 && UInt64(grid.y) * UInt64(grid.z) <= UInt64(Int.max),
-            .parameters)
+        try RenderingError.require(weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1, .parameters)
         let allocator = ComputeEffectSession(device: device)
-        let height = Int(grid.y) * Int(grid.z)
-        let gain = try allocator.makeTexture(width: Int(grid.x), height: height, pixelFormat: .rgba16Float, label: "Tone.Gain")
-        let bias = try allocator.makeTexture(width: Int(grid.x), height: height, pixelFormat: .rgba16Float, label: "Tone.Bias")
-        let tile = SIMD2(grid.x, grid.y)
-        let prediction = EffectLibrary.pass(
-            "learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.value(tile), .array(weights)], grid: .threads(MTLSize(width: gain.width, height: gain.height, depth: 1)))
-        let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(tile), .value(min(max(0, strength), 1))])
+        let (width, height, depth) = (Int(grid.x), Int(grid.y), Int(grid.z))
+        let gain = try allocator.makeTexture(width: width, height: height, depth: depth, pixelFormat: .rgba16Float, label: "Tone.Gain")
+        let bias = try allocator.makeTexture(width: width, height: height, depth: depth, pixelFormat: .rgba16Float, label: "Tone.Bias")
+        let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights)], grid: .threads(MTLSize(width: width, height: height, depth: 1)))
+        let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(min(max(0, strength), 1))])
         try EffectLibrary.encode([prediction, apply], into: &graph)
     }
 }

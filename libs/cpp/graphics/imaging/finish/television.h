@@ -43,6 +43,11 @@ typedef struct Cross_color_parameters {
     float amount;
 } Cross_color_parameters;
 
+static_assert(sizeof(Phosphor_mask_parameters) == 12U && alignof(Phosphor_mask_parameters) == 4U);
+static_assert(sizeof(Raster_parameters) == 48U && alignof(Raster_parameters) == 8U);
+static_assert(sizeof(Snow_parameters) == 48U && alignof(Snow_parameters) == 4U);
+static_assert(sizeof(Cross_color_parameters) == 40U && alignof(Cross_color_parameters) == 8U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -67,7 +72,7 @@ inline auto raster_applied(const float4 color, const uint2 position, const uint2
             return cell.xxxy * open + metal::clamp((point - cell * period).xxxy - offset, float4(0.0F), open);
         };
         const auto triads = [&](const float2 shift) {
-            const float2 at = metal::fmod(float2(position) * footprint + shift, period);
+            const float2 at = metal::fast::fmod(float2(position) * footprint + shift, period);
             const float4 area = opened(at + footprint) - opened(at);
             return area.xyz * area.w;
         };

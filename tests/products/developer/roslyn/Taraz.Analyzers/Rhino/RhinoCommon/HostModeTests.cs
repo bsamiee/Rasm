@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeAnalyzer> {
+public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeRule> {
     [Fact]
     public Task ReportsTheMainFrameFlagOnlyWhenItDecidesDispatch()
         => VerifyAnalyzerAsync("""

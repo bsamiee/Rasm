@@ -1,7 +1,8 @@
 import { join, normalize, resolve } from 'node:path';
 import { env, platform } from 'node:process';
 import { parseArgs } from 'node:util';
-import { createProjectGraphAsync, hashArray } from '@nx/devkit';
+import { hashArray } from '@nx/devkit';
+import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
@@ -56,28 +57,38 @@ const runCmake = executor(
         const owed = (later: boolean) => (later ? [] : words);
         const followsBuild = installDirectory !== undefined || commands.length > 0;
         const source = new CMakeTree({ workspaceRoot: context.root, tree });
-        yield* source.exclusive(
-            Effect.validate(
-                presets,
-                Effect.fnUntraced(function* ({ configure, build }) {
-                    const { fixesDirs, installPrefix, build: built } = yield* source.configure(context.project.data.root, configure, owed(build !== undefined || followsBuild));
-                    yield* Effect.forEach(Array.fromNullishOr(build), (held) =>
-                        built(held, owed(followsBuild || fixesDirs.length > 0)).pipe(
-                            Effect.andThen(Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' })),
-                            Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
+        const configuredRoots = yield* Effect.validate(
+            presets,
+            Effect.fnUntraced(function* ({ configure, build }) {
+                const { projectRoots } = yield* source.exclusive(
+                    source.configure(context.project.data.root, configure, owed(build !== undefined || followsBuild)).pipe(
+                        Effect.tap(({ fixesDirs, installPrefix, build: runBuild }) =>
+                            Effect.forEach(Array.fromNullishOr(build), (held) =>
+                                runBuild(held, owed(followsBuild || fixesDirs.length > 0)).pipe(
+                                    Effect.andThen(Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' })),
+                                    Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
+                                ),
+                            ).pipe(Effect.andThen(Effect.forEach(Array.fromNullishOr(installDirectory), (folder) => installMember(folder, { cwd, configured: installPrefix, flags: owed(commands.length > 0) }), { discard: true }))),
                         ),
-                    );
-                    yield* Effect.forEach(Array.fromNullishOr(installDirectory), (folder) => installMember(folder, { cwd, configured: installPrefix, flags: owed(commands.length > 0) }), { discard: true });
-                    yield* Effect.forEach(commands, (argv, index) => run([...argv, ...owed(index < commands.length - 1)], { cwd, ...stdio }), { discard: true });
-                }),
-                { ...(presets.every(({ build }) => build === undefined) && !followsBuild && { concurrency: 'unbounded' }), discard: true },
-            ),
+                    ),
+                    configure,
+                );
+                yield* Effect.forEach(commands, (argv, index) => run([...argv, ...owed(index < commands.length - 1)], { cwd, ...stdio }), { discard: true });
+                return projectRoots;
+            }),
+            { ...(presets.every(({ build }) => build === undefined) && !followsBuild && { concurrency: 'unbounded' }) },
         );
         yield* Effect.forEach(
             Array.fromNullishOr(graphed),
             Effect.fnUntraced(function* () {
-                const { nodes } = yield* Effect.tryPromise({ try: () => createProjectGraphAsync(), catch: NxError.from({ _tag: 'Unavailable' }, context.project.name) });
-                yield* Array.match(Array.difference(Record.keys(nodes), Record.keys(context.projectGraph.nodes)), {
+                const fs = yield* FileSystem.FileSystem;
+                const knownRoots = new Set(Record.values(context.projectGraph.nodes).map(({ data }) => NxWorkspace.normalizeRoot(data.root)));
+                const discovered = yield* Effect.filter(
+                    Array.dedupe(configuredRoots.flat()).filter((root) => NxWorkspace.isWorkspacePath(root) && !knownRoots.has(NxWorkspace.normalizeRoot(root))),
+                    (root) => fs.exists(join(context.root, root, CMakeLists.filename)),
+                    { concurrency: 'unbounded' },
+                );
+                yield* Array.match(discovered, {
                     onEmpty: () => Effect.void,
                     onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'configure added projects to the graph that this run did not select, run again to select their tasks', findings }, context.project.name)),
                 });

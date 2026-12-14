@@ -27,7 +27,14 @@ struct Blur_footprint {
 
 struct Blur_domain {
     float4 bounds;
+    float2 texel;
     Blur_edge edge;
+};
+
+struct Blur_axis {
+    float2 direction;
+    float texel;
+    float stride;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,16 +43,17 @@ template <typename Sample>
 static inline auto blur_taps(const Sample sample, const Blur_domain domain) {
     return [=](const float2 point, const float weight) __attribute__((always_inline)) {
         const float2 local = point - domain.bounds.xy;
-        const bool inside = metal::all(local >= 0.0F) && metal::all(local < domain.bounds.zw);
-        const float4 color = inside || domain.edge == Blur_edge::clamp ? float4(sample(point)) : float4(0.0F);
-        return metal::float2x4(color * weight, float4(inside || domain.edge != Blur_edge::normalize ? weight : 0.0F));
+        const float2 within = metal::saturate(0.5F + metal::min(local, domain.bounds.zw - local) / domain.texel);
+        const float covered = weight * within.x * within.y;
+        const float shown = domain.edge == Blur_edge::clamp ? weight : covered;
+        return metal::float2x4(shown > 0.0F ? float4(sample(point)) * shown : float4(0.0F), float4(domain.edge == Blur_edge::normalize ? covered : weight));
     };
 }
 
 static inline auto blur_mask_coverage(const float2 local, const float2 extent, const float4 shape, const bool inverted) -> float {
     const float feather = metal::max(shape.w * metal::min(extent.x, extent.y), 1.0F);
     const float distance = sdf_continuous_squircle(local, metal::max(shape.xy, 0.05F) * extent, shape.z) / feather;
-    return metal::select(metal::smoothstep(-0.5F, 0.5F, distance), metal::saturate(1.0F - distance), inverted);
+    return inverted ? metal::saturate(1.0F - distance) : metal::smoothstep(-0.5F, 0.5F, distance);
 }
 
 template <typename Tap>
@@ -61,15 +69,15 @@ template <typename Tap>
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_gaussian(const Tap tap, const Blur_footprint footprint, const float3 sampling) -> float4 {
-    const float count = metal::min(metal::ceil(footprint.radius / sampling.z), footprint.taps);
+[[gnu::always_inline]] static inline auto blur_gaussian(const Tap tap, const Blur_footprint footprint, const Blur_axis axis) -> float4 {
+    const float count = metal::min(metal::ceil(footprint.radius / axis.texel), footprint.taps * axis.stride);
     const float spacing = footprint.radius / metal::max(count, 1.0F);
     const auto gathered = [&](const auto& self, const float index, const metal::float2x4 sum) -> float4 {
-        const float distance = index * spacing;
-        const float2 offset = sampling.xy * distance;
-        const float width = distance / footprint.sigma;
-        const float weight = gaussian_weight(width * width, 1.0F);
-        return index <= count ? self(self, index + 1.0F, sum + tap(footprint.position + offset, weight) + tap(footprint.position - offset, weight)) : blur_average(sum);
+        const float2 steps(index, metal::min(index + axis.stride - 1.0F, count));
+        const float2 weights = gaussian_weight(steps * steps, footprint.sigma / spacing) * float2(1.0F, steps.y - steps.x);
+        const float weight = weights.x + weights.y;
+        const float2 offset = axis.direction * (spacing * (index + weights.y / metal::max(weight, FLT_MIN)));
+        return index <= count ? self(self, index + axis.stride, sum + tap(footprint.position + offset, weight) + tap(footprint.position - offset, weight)) : blur_average(sum);
     };
     return gathered(gathered, 1.0F, tap(footprint.position, footprint.center_weight));
 }
@@ -78,7 +86,7 @@ template <typename Tap>
 static inline auto blur_directional(const Tap tap, const float2 position, const float4 bounds, const float4 axis_options, const uint mode, const float count) -> float4 {
     const float2 local = position - bounds.xy - axis_options.yz * bounds.zw;
     const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
-    const float2 axis = axis_options.x * (metal::float3x2(bearing(axis_options.w), zoom, float2(-zoom.y, zoom.x)) * float3(mode == uint3(0U, 1U, 2U)));
+    const float2 axis = axis_options.x * (mode == 0U ? bearing(axis_options.w) : mode == 1U ? zoom : float2(-zoom.y, zoom.x));
     const float jitter = ign_dither(position) - 0.5F;
     const auto smeared = [&](const auto& self, const float index, const float4 sum) -> float4 {
         const float progress = 2.0F * (index + 0.5F + jitter) / count - 1.0F;

@@ -42,7 +42,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_definitions(rasm-bench PRIVATE BENCHMARK_HAS_LIBPFM)
     endif()
     target_sources(rasm-bench PRIVATE pmu_linux.c PUBLIC FILE_SET HEADERS FILES pmu_linux.h)
-    if(NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
+    if(NOT "address" IN_LIST TOOLCHAIN_SANITIZERS AND NOT "thread" IN_LIST TOOLCHAIN_SANITIZERS)
         target_sources(rasm-bench PRIVATE interposer_linux.c)
         foreach(
             symbol

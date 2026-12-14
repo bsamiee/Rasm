@@ -106,9 +106,9 @@ auto expected_frame(const Frame& frame) -> bool {
         rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .id = marker_id, .reserved = 0U},
     };
     std::unique_ptr<rasm_rhino_depth_scene, decltype(&rasm_rhino_depth_scene_destroy)> scene{nullptr, rasm_rhino_depth_scene_destroy};
-    const auto created = rasm_rhino_depth_scene_create(&projection, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
+    const auto created = rasm_rhino_depth_scene_create(&projection, frame.width, frame.height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
     verify_oracle(state, created == rasm_rhino_status_done, "rasm_rhino_depth_scene_create refused the ramp scene");
-    const auto last = measure(state, [&] { return rasm_rhino_depth_image_render(scene.get(), frame.width, frame.height, 0U, frame.height, frame.depths.data(), frame.ids.data(), pixels); });
+    const auto last = measure(state, [&] { return rasm_rhino_depth_image_render(scene.get(), 0U, frame.height, frame.depths.data(), frame.ids.data(), pixels); });
     verify_oracle(state, last == rasm_rhino_status_done && expected_frame(frame), "rasm_rhino_depth_image_render rows differ from the projected ramp and marker");
     processed(state, static_cast<std::int64_t>(pixels), static_cast<std::int64_t>(pixels * (sizeof(double) + sizeof(std::uint32_t))));
 }

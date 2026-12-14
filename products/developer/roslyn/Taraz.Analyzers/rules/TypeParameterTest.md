@@ -9,7 +9,7 @@ Type test on a type parameter, declare a static virtual member.
 |  [01]   | Name     | `TypeParameterTest`              |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `TypeParameterTestAnalyzer`      |
+|  [04]   | Analyzer | `TypeParameterTestRule`          |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

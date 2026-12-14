@@ -45,9 +45,9 @@ public static class EffectList {
     private const PostEffectType ToneMappingStage = PostEffectType.ToneMapping + 1;
 
     public static IO<Seq<EffectEntry>> Read(RenderSettings settings)
-        => Within(settings, static (effects, held) => IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)) switch {
-            var selected => held.Map(data => EffectEntry.Of(data, selected)).Strict(),
-        }));
+        => Within(settings, static (effects, held) =>
+            from selected in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
+            select held.Map(data => EffectEntry.Of(data, selected)).Strict());
 
     public static IO<Seq<EffectEntry>> Read(RenderSettingsSource source) => RenderSettingsSource.Read(source, static scope => Read(scope.Settings));
 
@@ -66,26 +66,20 @@ public static class EffectList {
         => RenderSettingsSource.Read(source, static scope => State(scope.Settings, typeof(TEffect).GUID, TEffect.Definition.Default));
 
     public static IO<TState> State<TEffect, TState>(EtoPostEffectCollapsibleSection section) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
-        => IO.lift(() => Listed(section).Find(static listed => listed.Id == typeof(TEffect).GUID).ToFin(Fault.Of(RhinoReason.Missing, typeof(TEffect).GUID)))
-            .Bind(static listed => Recalled(IO.lift(() => {
-                object? value = null;
-                return listed.GetParam(StateKey, ref value) ? Optional(value as string) : None;
-            }), TEffect.Definition.Default));
+        => Running(section, typeof(TEffect).GUID).Bind(static listed => Recalled(IO.lift(() => {
+            object? value = null;
+            return listed.GetParam(StateKey, ref value) ? Optional(value as string) : None;
+        }), TEffect.Definition.Default));
 
     public static Fin<TState> State<TEffect, TState>(Rimage image) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => image.State.Find(typeof(TEffect).GUID).Bind(static fields => fields.Find(StateKey)).Match(Some: Decoded<TState>, None: static () => TEffect.Definition.Default);
 
     public static IO<Unit> Tune<TEffect, TState>(RenderSettingsSource source, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
-        => Tuned(typeof(TEffect).GUID, state) switch {
-            var tuned => RenderSettingsSource.Edit(source, scope => Edit(scope.Settings, [tuned])),
-        };
+        => RenderSettingsSource.Edit(source, scope => Edit(scope.Settings, [Tuned(typeof(TEffect).GUID, state)]));
 
     public static IO<Unit> Tune<TEffect, TState>(EtoPostEffectCollapsibleSection section, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
-        => Encoded(state) switch {
-            var text => SectionModels.Write(section, new ProviderId<IDisposable>(ProviderIds.RdkRenderingPostEffects), _ =>
-                IO.lift(() => Listed(section).Find(static listed => listed.Id == typeof(TEffect).GUID).ToFin(Fault.Of(RhinoReason.Missing, typeof(TEffect).GUID)))
-                    .Bind(listed => Products.Accepted(() => listed.SetParam(StateKey, text)))),
-        };
+        => SectionModels.Write(section, new ProviderId<IDisposable>(ProviderIds.RdkRenderingPostEffects), _ =>
+            Running(section, typeof(TEffect).GUID).Bind(listed => Products.Accepted(() => listed.SetParam(StateKey, Encoded(state)))));
 
     // --- [EDITS]
 
@@ -110,10 +104,8 @@ public static class EffectList {
     public static Step<PostEffectCollection> Ordered(Seq<Guid> ids)
         => new(effects => IO.lift(() => Products.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index))).Map(_ => effects), ids);
 
-    public static Step<PostEffectCollection> Tuned<TState>(Guid effect, TState state) where TState : notnull => Tuned(effect, Encoded(state));
-
-    private static Step<PostEffectCollection> Tuned(Guid effect, string text)
-        => new(effects => Found(effects, effect).Bind(data => Products.Accepted(() => data.SetParameter(StateKey, text))).Map(_ => effects), effect);
+    public static Step<PostEffectCollection> Tuned<TState>(Guid effect, TState state) where TState : notnull
+        => new(effects => Found(effects, effect).Bind(data => Products.Accepted(() => data.SetParameter(StateKey, Encoded(state)))).Map(_ => effects), effect);
 
     // --- [EXECUTION]
 
@@ -130,19 +122,23 @@ public static class EffectList {
 
     private static IO<Unit> Synced(RhinoDoc changed)
         => from running in IO.lift(static () => toSeq(s_running.Values).Strict())
-           from tuned in when(!running.IsEmpty,
-               from stored in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static documents => Products.Each(documents.Map(static doc =>
-                   RenderSettingsSource.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
-                           held.Traverse(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
-                               .Map(static rows => toHashMap(rows.Somes()))))
-                       .Map(states => (doc.RuntimeSerialNumber, States: states)))))
-               let current = toHashMap(stored)
-               from synced in Products.Each(current.Find(changed.RuntimeSerialNumber).ToSeq().Bind(states => running.Choose(instance =>
-                   from text in states.Find(instance.Effect.Id)
-                   where instance.Accepts(text) && !current.Values.Exists(other => other.Find(instance.Effect.Id).Exists(instance.Holds))
-                   select Products.Accepted(() => instance.Effect.SetParam(StateKey, text)))))
-               select unit).As()
+           let effects = toHashSet(running.Map(static instance => instance.Effect.Id))
+           from states in running.IsEmpty ? IO.pure(HashMap<Guid, string>()) : Stored(changed, effects)
+           let candidates = running.Choose(instance => states.Find(instance.Effect.Id).Filter(text => !instance.Holds(text) && instance.Accepts(text)).Map(text => (Instance: instance, Text: text))).Strict()
+           from others in candidates.IsEmpty
+               ? IO.pure(Seq<HashMap<Guid, string>>())
+               : IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
+                   .Bind(documents => Products.Each(documents.Filter(doc => doc.RuntimeSerialNumber != changed.RuntimeSerialNumber).Map(doc => Stored(doc, effects))))
+           from synced in Products.Each(candidates
+               .Filter(row => !others.Exists(other => other.Find(row.Instance.Effect.Id).Exists(row.Instance.Holds)))
+               .Map(static row => Products.Accepted(() => row.Instance.Effect.SetParam(StateKey, row.Text))))
            select unit;
+
+    private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, HashSet<Guid> effects)
+        => RenderSettingsSource.Read(doc, scope => Within(scope.Settings, (_, held) =>
+            held.Filter(data => effects.Contains(data.Id))
+                .TraverseM(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
+                .Map(static rows => toHashMap(rows.Somes()))));
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     internal static extern uint RhinoDocumentId([UnsafeAccessorType("Rhino.Render.Rendering, RhinoCommon")] object rendering);
@@ -161,8 +157,12 @@ public static class EffectList {
 
     // --- [SCOPES]
 
-    private static Seq<PostEffect> Listed(EtoPostEffectCollapsibleSection host)
-        => toSeq(Enum.GetValues<PostEffectType>()).Bind(type => toSeq(host.GetPostEffects(type))).Strict();
+    private static readonly Seq<PostEffectType> s_stages = toSeq(Enum.GetValues<PostEffectType>());
+
+    private static Seq<PostEffect> Listed(EtoPostEffectCollapsibleSection host) => s_stages.Bind(type => toSeq(host.GetPostEffects(type))).Strict();
+
+    private static IO<PostEffect> Running(EtoPostEffectCollapsibleSection host, Guid id)
+        => IO.lift(() => Conversions.Required(Listed(host).Find(listed => listed.Id == id), subject: id));
 
     private static IO<T> Within<T>(RenderSettings settings, Func<PostEffectCollection, Seq<PostEffectData>, IO<T>> body)
         => (from effects in use(Products.Of(() => settings.PostEffects))
@@ -171,5 +171,5 @@ public static class EffectList {
             select value).Bracket();
 
     private static IO<PostEffectData> Found(PostEffectCollection effects, Guid id)
-        => Products.Acquired(Products.Many(() => effects, required: false)).Bind(held => IO.lift(held.Find(data => data.Id == id).ToFin(Fault.Of(RhinoReason.Missing, id))));
+        => Products.Acquired(Products.Many(() => effects, required: false)).Bind(held => IO.lift(() => Conversions.Required(held.Find(data => data.Id == id), subject: id)));
 }

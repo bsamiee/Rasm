@@ -6,7 +6,7 @@ cmake_policy(VERSION 4.5)
 # --- [VISIBILITY_AND_RTTI]
 
 set(CMAKE_C_FLAGS_INIT "-fvisibility-ms-compat")
-set(CMAKE_CXX_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -fvisibility-inlines-hidden -fno-rtti")
+set(CMAKE_CXX_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -fno-rtti")
 
 # --- [PLATFORM_SDKS]
 

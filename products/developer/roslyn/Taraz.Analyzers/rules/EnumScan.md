@@ -9,7 +9,7 @@ Smart enum items scanned for a key, call the generated lookup.
 |  [01]   | Name     | `EnumScan`                       |
 |  [02]   | Category | `Code.Thinktecture`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `EnumScanAnalyzer`               |
+|  [04]   | Analyzer | `EnumScanRule`                   |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

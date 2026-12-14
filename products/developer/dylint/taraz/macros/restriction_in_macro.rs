@@ -2,7 +2,6 @@ use clippy_utils::macros::{FormatArgsStorage, first_node_macro_backtrace, is_pan
 use clippy_utils::paths::PathNS;
 use clippy_utils::{fn_def_id, is_inside_always_const_context, sym};
 use rustc_ast::{FormatArgsPiece, FormatTrait};
-use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Body, Expr, ExprKind, LetStmt};
@@ -10,7 +9,7 @@ use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnId, MacroKind, Span};
 
-use crate::{Gate, emit, expanded_externally, item_path, path, paths, resolve};
+use crate::{Gate, Shared, emit, expanded_externally, item_path, path, paths, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -32,12 +31,12 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, msrv: Option<RustcVersion>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
         const ON_NONE: (&str, &str) = ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`");
         const ON_ERR: (&str, &str) = ("`Err`", "return the error with `?`");
         const ON_OK: (&str, &str) = ("`Ok`", "match the `Result` and handle `Ok`");
         Self {
-            format_args,
+            format_args: shared.format_args.clone(),
             methods: [(sym::option_unwrap, (UNWRAP_USED_IN_MACRO, ON_NONE)), (sym::option_expect, (EXPECT_USED_IN_MACRO, ON_NONE))]
                 .into_iter()
                 .filter_map(|(method, reported)| Some((tcx.get_diagnostic_item(method)?, reported)))
@@ -52,7 +51,7 @@ impl Pass {
                     ],
                 ))
                 .collect(),
-            pins: match Gate::item(tcx, msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
+            pins: match Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
                 Gate::Closed => FxHashSet::default(),
                 Gate::Open | Gate::Feature(_) => paths(tcx, PathNS::Macro, &["tokio::pin"]),
             },

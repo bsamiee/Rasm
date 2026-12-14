@@ -4,11 +4,20 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto depth_at(const metal::texture2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p).r; }
 
 static inline auto depth_at(const metal::depth2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p); }
+
+static inline auto greatest(const float4 value) -> float4 { return value; }
+
+template <typename... Rest>
+static inline auto greatest(const float4 value, const Rest... rest) -> float4 {
+    return metal::max(value, greatest(rest...));
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,24 +31,20 @@ static inline auto depth_at(const metal::depth2d<float, metal::access::read> dep
     constant uint& reduction [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const uint2 dimensions(source.get_width(), source.get_height());
-    const float2 scale = float2(dimensions) / float2(output.get_width(), output.get_height());
+    const uint2 target(output.get_width(), output.get_height());
+    const float2 scale = float2(dimensions) / float2(target);
     const float2 lo = float2(gid) * scale;
-    const float2 hi = float2(gid + 1U) * scale;
+    const float2 hi = lo + scale;
     const uint2 first = uint2(lo);
-    const auto tap = [&](const auto index) {
-        const uint2 offset(index % 3U, index / 3U);
-        const uint2 at = metal::min(first + offset, dimensions - 1U);
+    const float sign = reduction == 1U ? -1.0F : 1.0F;
+    const auto tap = [&](const uint index) {
+        const uint2 at = first + uint2(index % 3U, index / 3U);
         const float2 extent = metal::max(metal::min(float2(at) + 1.0F, hi) - metal::max(float2(at), lo), 0.0F);
-        const float weight = metal::all(first + offset < dimensions) ? extent.x * extent.y : 0.0F;
-        const float4 value = source.read(at);
-        return reduction == 0U ? weight * value : weight > 0.0F ? value : float4(reduction == 1U ? INFINITY : -INFINITY);
+        const float weight = metal::all(at < dimensions) ? extent.x * extent.y : 0.0F;
+        return weight > 0.0F ? source.read(at) * (reduction == 0U ? weight : sign) : float4(reduction == 0U ? 0.0F : -INFINITY);
     };
-    const auto reduce = [&](const auto... index) {
-        return reduction == 0U   ? (... + tap(index)) / (scale.x * scale.y)
-               : reduction == 1U ? metal::min(metal::min3(tap(0U), tap(1U), tap(2U)), metal::min(metal::min3(tap(3U), tap(4U), tap(5U)), metal::min3(tap(6U), tap(7U), tap(8U))))
-                                 : metal::max(metal::max3(tap(0U), tap(1U), tap(2U)), metal::max(metal::max3(tap(3U), tap(4U), tap(5U)), metal::max3(tap(6U), tap(7U), tap(8U))));
-    };
-    output.write(reduce(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U), gid);
+    const auto reduce = [&](const auto... index) { return reduction == 0U ? (... + tap(index)) / (scale.x * scale.y) : sign * greatest(tap(index)...); };
+    output.write(metal::all(dimensions == 2U * target) ? reduce(0U, 1U, 3U, 4U) : reduce(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U), gid);
 }
 
 template <typename Depth>
@@ -88,7 +93,7 @@ template [[host_name("frame_inputs_depth")]] [[kernel]] decltype(frame_reproject
         const auto gather = [&](const int2 offset) {
             const float4 other = positions.read(edge, int2(gid), offset);
             const float3 delta = other.xyz - center.xyz;
-            const float distance = metal::length(delta);
+            const float distance = metal::fast::length(delta);
             const float3 arrival = delta / metal::max(distance, FLT_MIN);
             const float3 emitter = safe_normalize(normals.read(edge, int2(gid), offset).xyz);
             const float facing = metal::saturate(metal::dot(normal, arrival));
@@ -101,28 +106,27 @@ template [[host_name("frame_inputs_depth")]] [[kernel]] decltype(frame_reproject
         const float4 far = gather(at(2.5F));
         return near.rgb + mid.rgb * (1.0F - near.a) + far.rgb * (1.0F - metal::max(near.a, mid.a));
     };
-    const float3 incoming = (sector(0U) + sector(1U) + sector(2U) + sector(3U)) / 12.0F;
-    output.write(float4(incoming * float(center.w > 0.0F), center.w), gid);
+    output.write(center.w > 0.0F ? float4((sector(0U) + sector(1U) + sector(2U) + sector(3U)) / 12.0F, center.w) : float4(float3(0.0F), center.w), gid);
 }
 
 [[kernel]] void bounce_light_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> incoming [[texture(1)]],
-    metal::texture2d<float, metal::access::read> motion [[texture(2)]],
-    metal::texture2d<float, metal::access::read> position [[texture(3)]],
-    metal::texture2d<float, metal::access::sample> history [[texture(4)]],
-    metal::texture2d<float, metal::access::sample> previous_position [[texture(5)]],
+    metal::texture2d<float, metal::access::write> resolved [[texture(1)]],
+    metal::texture2d<float, metal::access::read> incoming [[texture(2)]],
+    metal::texture2d<float, metal::access::read> motion [[texture(3)]],
+    metal::texture2d<float, metal::access::read> position [[texture(4)]],
+    metal::texture2d<float, metal::access::sample> history [[texture(5)]],
+    metal::texture2d<float, metal::access::sample> previous_position [[texture(6)]],
     constant float2& temporal [[buffer(0)]],
-    const device uint& initialized [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const float2 p = float2(gid) + 0.5F + motion.read(gid).xy;
     const float4 current = incoming.read(gid);
-    const float2 extent(output.get_width(), output.get_height());
+    const float4 world = position.read(gid);
+    const bool held = world.w > 0.0F && metal::all(p >= 0.0F) && metal::all(p < float2(output.get_width(), output.get_height()));
+    const float4 previous = held ? previous_position.sample(linear, p) : float4(0.0F);
+    const float weight = previous.w > 0.0F ? temporal.x * (1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::fast::distance(world.xyz, previous.xyz))) : 0.0F;
     const auto accumulated = [&] {
-        const float4 previous = previous_position.sample(linear, p);
-        const float4 world = position.read(gid);
-        const float weight = temporal.x * float(previous.w > 0.0F && world.w > 0.0F) * (1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::distance(world.xyz, previous.xyz)));
         const auto near = [&](const int2 offset) { return incoming.read(edge, int2(gid), offset).rgb; };
         const float3 up = near(int2(0, -1));
         const float3 left = near(int2(-1, 0));
@@ -132,6 +136,7 @@ template [[host_name("frame_inputs_depth")]] [[kernel]] decltype(frame_reproject
         const float3 hi = metal::max(metal::max(current.rgb, up), metal::max3(left, right, down));
         return metal::mix(current.rgb, metal::clamp(history.sample(linear, p).rgb, lo, hi), weight);
     };
-    const bool reuse = initialized != 0U && metal::all(p >= 0.0F) && metal::all(p < extent);
-    output.write(float4(reuse ? accumulated() : current.rgb, current.a), gid);
+    const float4 result(weight > 0.0F ? accumulated() : current.rgb, current.a);
+    resolved.write(result, gid);
+    output.write(result, gid);
 }

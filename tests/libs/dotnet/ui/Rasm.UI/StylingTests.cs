@@ -128,7 +128,7 @@ public sealed class StylingTests {
             new ColorValue.Current(Channel.Fill),
             buttonStyle,
             HashMap((Interaction.Hover, weight)),
-            static palette => palette.Samples));
+            static palette => palette.Blended));
 
         Assert.True(float.IsFinite(color.Red) && float.IsFinite(color.Green) && float.IsFinite(color.Blue));
     }

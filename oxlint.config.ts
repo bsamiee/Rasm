@@ -1,6 +1,4 @@
-import premierepro from '@adobe/eslint-plugin-premierepro';
 import playwright from 'eslint-plugin-playwright';
-import { meta, rules } from 'eslint-plugin-regexp';
 import { defineConfig } from 'oxlint';
 import taraz from 'oxlint-plugin-taraz/plugin.config';
 
@@ -8,7 +6,7 @@ import taraz from 'oxlint-plugin-taraz/plugin.config';
 
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
-    jsPlugins: ['@e18e/eslint-plugin', meta.name],
+    jsPlugins: ['@e18e/eslint-plugin'],
     settings: { playwright: { globalAliases: { test: ['it', 'portfolio'] } } },
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
@@ -204,16 +202,15 @@ export default defineConfig({
         'promise/prefer-await-to-then': 'off',
         'promise/valid-params': 'off',
 
-        // --- [REGEXP]
+        // --- [TARAZ]
 
-        ...Object.fromEntries(Object.values(rules).flatMap((rule) => (rule.meta.docs.recommended ? [[rule.meta.docs.ruleId, 'error']] : []))),
-        'no-empty-character-class': 'off',
-        'no-useless-backreference': 'off',
-        'regexp/no-missing-g-flag': 'off',
-        'regexp/no-obscure-range': 'off',
-        'regexp/no-super-linear-move': 'error',
-        'regexp/optimal-quantifier-concatenation': ['error', { capturingGroups: 'ignore' }],
-        'regexp/prefer-range': 'off',
+        'taraz/no-asserted-row-type': 'off',
+        'taraz/no-chained-assertion': 'off',
+        'taraz/no-nested-run': 'off',
+        'taraz/no-projection-generator': 'off',
+        'taraz/prefer-effect-fn': 'off',
+        'taraz/prefer-schema-tag': 'off',
+        'taraz/prefer-tagged-handler': 'off',
 
         // --- [TYPESCRIPT]
 
@@ -287,8 +284,13 @@ export default defineConfig({
         { files: ['**/web/media/view/*.ts'], rules: { 'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }] } },
         {
             files: ['**/premierepro/**/*.ts'],
-            jsPlugins: [premierepro.meta.name],
-            rules: Object.fromEntries(Object.entries(premierepro.rules).flatMap(([name, rule]) => (rule.meta.docs?.requiresTypeChecking === true ? [] : [[`@adobe/premierepro/${name}`, 'error']]))),
+            jsPlugins: ['@adobe/eslint-plugin-premierepro'],
+            rules: Object.fromEntries(
+                ['no-action-scope-escape', 'no-async-in-locked-access', 'no-async-in-execute-transaction', 'no-async-in-empty-selection', 'no-empty-selection-escape', 'prefer-locked-access-wrapper', 'prefer-undo-string', 'require-execute-transaction', 'require-action-lock-scope'].map((name) => [
+                    `@adobe/premierepro/${name}`,
+                    'error',
+                ]),
+            ),
         },
         {
             files: ['**/*.es5.ts'],
@@ -301,6 +303,7 @@ export default defineConfig({
                 'prefer-named-capture-group': 'off',
                 'prefer-object-has-own': 'off',
                 'require-unicode-regexp': 'off',
+                'taraz/no-chained-assertion': 'error',
                 'typescript/consistent-type-assertions': 'off',
                 'typescript/no-base-to-string': 'off',
                 'typescript/no-unsafe-type-assertion': 'off',

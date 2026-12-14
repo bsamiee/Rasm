@@ -1,39 +1,48 @@
+using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
-using MathNet.Numerics.Distributions;
 using MathNet.Numerics.LinearAlgebra;
-using SuperLinq;
 
 namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CubicBezier(Vector3D<double> Start, Vector3D<double> StartControl, Vector3D<double> EndControl, Vector3D<double> End);
+public readonly record struct CubicBezier(Vector3D<double> Start, Vector3D<double> StartControl, Vector3D<double> EndControl, Vector3D<double> End);
 
-public sealed record HermiteStation(Vector3D<double> Point, Vector3D<double> In, Vector3D<double> Out);
+public readonly record struct HermiteStation(Vector3D<double> Point, Vector3D<double> In, Vector3D<double> Out);
 
 public sealed record HermiteSpline {
-    private HermiteSpline(Seq<HermiteStation> stations)
-        => Spans = stations.Zip(stations.Tail, static (start, end) => new CubicBezier(start.Point, start.Point + (start.Out / 3d), end.Point - (end.In / 3d), end.Point)).Strict();
+    private HermiteSpline(Seq<CubicBezier> spans) => Spans = spans;
     public Seq<CubicBezier> Spans { get; }
 
-    public static Fin<HermiteSpline> Through(Seq<HermiteStation> stations) => Fault.Unless(stations.Count >= 2, GeometryRule.Count, stations.Count).Map(_ => new HermiteSpline(stations));
+    public static Fin<HermiteSpline> Through(Seq<HermiteStation> stations)
+        => Fault.Unless(stations.Count >= 2, GeometryReason.Count, stations.Count)
+            .Map(_ => new HermiteSpline(stations.Zip(stations.Tail, static (start, end) => new CubicBezier(start.Point, start.Point + (start.Out / 3d), end.Point - (end.In / 3d), end.Point)).Strict()));
 
     public static Fin<HermiteSpline> Tcb(Seq<Vector3D<double>> points, double tension, double continuity, double bias, bool closed)
-        => from valid in (Fault.Unless(points.Count >= 2, GeometryRule.Count, points.Count),
-             Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryRule.Range, (tension, continuity, bias)))
-                .Apply(static (_, _) => unit).As()
-           let before = (1d - tension) * (1d + bias) / 2d
-           let after = (1d - tension) * (1d - bias) / 2d
-           let path = closed ? points[^1].Cons(points) + points.Take(2) : (points[0] + (points[0] - points[1])).Cons(points).Add(points[^1] + (points[^1] - points[^2]))
-           select new HermiteSpline(toSeq(path.Window(3, span => (before * (span[1] - span[0]), after * (span[2] - span[1])) switch {
-               var (arriving, leaving) => new HermiteStation(span[1], ((1d - continuity) * arriving) + ((1d + continuity) * leaving), ((1d + continuity) * arriving) + ((1d - continuity) * leaving)),
-           })).Strict());
+        => (Fault.Unless(points.Count >= 2, GeometryReason.Count, points.Count),
+            Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryReason.Range, (tension, continuity, bias)))
+            .Apply((_, _) => {
+                ImmutableArray<Vector3D<double>> stations = [.. points];
+                int spans = closed ? stations.Length : stations.Length - 1;
+                (double before, double after) = ((1d - tension) * (1d + bias) / 6d, (1d - tension) * (1d - bias) / 6d);
+                (double sharp, double smooth) = (1d - continuity, 1d + continuity);
+                Vector3D<double> Chord(int span) => stations[(span + 1) % stations.Length] - stations[span];
+                return new HermiteSpline(toSeq(Enumerable.Range(0, spans).Select(span => {
+                    (Vector3D<double> start, Vector3D<double> end, Vector3D<double> chord) = (stations[span], stations[(span + 1) % stations.Length], Chord(span));
+                    (Vector3D<double> arriving, Vector3D<double> leaving) = closed
+                        ? (Chord((span + spans - 1) % spans), Chord((span + 1) % spans))
+                        : (Chord(int.Max(span - 1, 0)), Chord(int.Min(span + 1, spans - 1)));
+                    return new CubicBezier(start, start + (smooth * before * arriving) + (sharp * after * chord), end - (sharp * before * chord) - (smooth * after * leaving), end);
+                }).ToArray()));
+            }).As();
 }
 
 [ValueObject<double>(SkipFactoryMethods = true)]
 public sealed partial class ConicRho {
-    public static Fin<ConicRho> Validated(double value) => Fault.Unless(value is > 0d and < 1d, GeometryRule.Range, value).Map(_ => new ConicRho(value));
+    public static Fin<ConicRho> Validated(double value) => Fault.Unless(value is > 0d and < 1d, GeometryReason.Range, value).Map(_ => new ConicRho(value));
 }
 
 public sealed record RationalQuadratic {
@@ -46,12 +55,12 @@ public sealed record RationalQuadratic {
     public static RationalQuadratic Rho(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, ConicRho rho) => new(start, apex, end, (double)rho / (1d - (double)rho));
 
     public static Fin<RationalQuadratic> Hyperbola(double a, double b, ParameterSpan u)
-        => from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryRule.Range, (a, b))
+        => from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryReason.Range, (a, b))
            let weight = double.Cosh(u.Length / 2d)
            let start = Branch(a, b, u.Start)
            let apex = Branch(a, b, u.Start + (u.Length / 2d)) / weight
            let end = Branch(a, b, u.End)
-           from finite in Fault.Unless(double.IsFinite(weight) && start.IsFinite && apex.IsFinite && end.IsFinite, GeometryRule.Range, (a, b, u))
+           from finite in Fault.Unless(double.IsFinite(weight) && start.IsFinite && apex.IsFinite && end.IsFinite, GeometryReason.Range, (a, b, u))
            select new RationalQuadratic(start, apex, end, weight);
 
     private static Vector3D<double> Branch(double a, double b, double t) => new(a * double.Cosh(t), b * double.Sinh(t), 0d);
@@ -59,97 +68,97 @@ public sealed record RationalQuadratic {
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class HomogeneousGrid {
-    private readonly Seq<Matrix<double>> _components;
-    public Matrix<double> X => _components[0].Clone();
-    public Matrix<double> Y => _components[1].Clone();
-    public Matrix<double> Z => _components[2].Clone();
-    public Matrix<double> W => _components[3].Clone();
+    private readonly Seq<Vector256<double>> _cells;
+    public int Rows { get; }
+    public int Columns { get; }
+    public Matrix<double> X => Component(0);
+    public Matrix<double> Y => Component(1);
+    public Matrix<double> Z => Component(2);
+    public Matrix<double> W => Component(3);
+    public Vector256<double> this[int row, int column] => _cells[(row * Columns) + column];
 
     public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w)
         => from components in Fin.Succ(Seq(x, y, z, w))
            let shapes = components.Map(static component => (component.RowCount, component.ColumnCount))
-           from valid in Fault.Unless(shapes.Distinct() is [( >= 2, >= 2)], GeometryRule.Shape, shapes)
-           select new HomogeneousGrid(components.Map(static component => component.Clone()).Strict());
+           from valid in Fault.Unless(shapes.Distinct() is [( >= 2, >= 2)], GeometryReason.Shape, shapes)
+           select new HomogeneousGrid(
+               toSeq(Enumerable.Range(0, x.RowCount * x.ColumnCount)
+                   .Select(cell => int.DivRem(cell, x.ColumnCount))
+                   .Select(at => Vector256.Create(x[at.Quotient, at.Remainder], y[at.Quotient, at.Remainder], z[at.Quotient, at.Remainder], w[at.Quotient, at.Remainder])).ToArray()),
+               x.RowCount, x.ColumnCount);
 
     internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v)
-        => new(_components.Map(component => Bernstein(component, u, v)).Strict());
+        => new(toSeq(Transposed(Bernstein(Transposed(Bernstein([.. _cells], Columns, u), Columns), Rows, v), Rows)), Rows, Columns);
 
-    private static Matrix<double> Bernstein(Matrix<double> power, ParameterSpan u, ParameterSpan v) {
-        (int rows, int columns) = (power.RowCount, power.ColumnCount);
-        double[] storage = power.ToColumnMajorArray();
-        Span<double> coefficients = storage;
-        for (int column = 0; column < columns; column++)
-            Substitute(coefficients.Slice(column * rows, rows), 1, u);
-        for (int row = 0; row < rows; row++)
-            Substitute(coefficients[row..], rows, v);
-        return Matrix<double>.Build.Dense(rows, columns, storage);
+    private Matrix<double> Component(int lane) => Matrix<double>.Build.Dense(Rows, Columns, (row, column) => _cells[(row * Columns) + column][lane]);
 
-        static void Substitute(Span<double> line, int stride, ParameterSpan span) {
-            int last = (line.Length - 1) / stride * stride;
-            for (int first = last - stride; first >= 0; first -= stride) {
-                int degree = (last - first) / stride;
-                double step = 1d / degree;
-                double constant = line[first];
-                line[first] = double.FusedMultiplyAdd(span.Start, line[first + stride], constant);
-                for (int k = 1; k < degree; k++) {
-                    int at = first + (k * stride);
-                    double ratio = k * step;
-                    line[at] = double.FusedMultiplyAdd(span.End * ratio, line[at], double.FusedMultiplyAdd(span.Start * (1d - ratio), line[at + stride], constant));
-                }
+    private static Vector256<double>[] Transposed(Vector256<double>[] cells, int columns)
+        => [.. Enumerable.Range(0, cells.Length).Select(cell => cells[(cell % (cells.Length / columns) * columns) + (cell / (cells.Length / columns))])];
 
-                line[last] = double.FusedMultiplyAdd(span.End, line[last], constant);
-            }
-        }
-    }
+    private static Vector256<double>[] Bernstein(Vector256<double>[] power, int lanes, ParameterSpan span)
+        => Enumerable.Range(1, (power.Length / lanes) - 1).Aggregate(power[^lanes..], (held, degree) =>
+            [.. Enumerable.Range(0, (degree + 1) * lanes).Select(cell =>
+                power[power.Length - ((degree + 1) * lanes) + (cell % lanes)]
+                + (cell < lanes ? default : held[cell - lanes] * (span.End * (cell / lanes) / degree))
+                + (cell < held.Length ? held[cell] * (span.Start * (degree - (cell / lanes)) / degree) : default))]);
 }
 
 public sealed record PolynomialPatch(HomogeneousGrid Power, ParameterSpan U, ParameterSpan V) {
     public HomogeneousGrid Net => Power.Bernstein(U, V);
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
-public sealed partial class BezierVolume {
-    public int UDegree { get; }
-    public int VDegree { get; }
-    public int WDegree { get; }
+public sealed record BezierVolume {
+    private readonly (BernsteinBasis U, BernsteinBasis V, BernsteinBasis W) _bases;
+    private BezierVolume(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls) => (_bases, Controls) = ((new(uDegree), new(vDegree), new(wDegree)), controls);
+    public int UDegree => _bases.U.Degree;
+    public int VDegree => _bases.V.Degree;
+    public int WDegree => _bases.W.Degree;
     public Seq<Vector3D<double>> Controls { get; }
 
     public Vector3D<double> At(Vector3D<double> uvw) {
-        using SpanOwner<double> basis = SpanOwner<double>.Allocate(UDegree + VDegree + WDegree + 3);
-        Span<double> uBasis = Bernstein(basis.Span[..(UDegree + 1)], uvw.X);
-        Span<double> vBasis = Bernstein(basis.Span.Slice(uBasis.Length, VDegree + 1), uvw.Y);
-        Span<double> wBasis = Bernstein(basis.Span[(uBasis.Length + vBasis.Length)..], uvw.Z);
-        ReadOnlySpan<Vector3D<double>> controls = Controls.AsSpan();
-        Vector3D<double> sum = new(0d, 0d, 0d);
-        int index = 0;
-        foreach (double across in wBasis)
-            foreach (double along in vBasis) {
-                double row = across * along;
-                foreach (double weight in uBasis)
-                    sum += controls[index++] * (row * weight);
-            }
+        int line = 3 * (UDegree + 1);
+        int sheet = line * (VDegree + 1);
+        using SpanOwner<double> scratch = SpanOwner<double>.Allocate(sheet + line + 3 + int.Max(UDegree, int.Max(VDegree, WDegree)) + 1, AllocationMode.Clear);
+        Span<double> weights = scratch.Span[(sheet + line + 3)..];
+        ReadOnlySpan<double> acrossW = Blended(MemoryMarshal.Cast<Vector3D<double>, double>(Controls.AsSpan()), _bases.W.At(uvw.Z, weights), scratch.Span[..sheet]);
+        ReadOnlySpan<double> acrossV = Blended(acrossW, _bases.V.At(uvw.Y, weights), scratch.Span.Slice(sheet, line));
+        return MemoryMarshal.Cast<double, Vector3D<double>>(Blended(acrossV, _bases.U.At(uvw.X, weights), scratch.Span.Slice(sheet + line, 3)))[0];
+    }
 
+    private static ReadOnlySpan<double> Blended(ReadOnlySpan<double> rows, ReadOnlySpan<double> weights, Span<double> sum)
+        => weights.IsEmpty ? sum : Blended(rows[sum.Length..], weights[1..], Added(rows[..sum.Length], weights[0], sum));
+
+    private static Span<double> Added(ReadOnlySpan<double> row, double weight, Span<double> sum) {
+        TensorPrimitives.MultiplyAdd(row, weight, sum, sum);
         return sum;
-
-        static Span<double> Bernstein(Span<double> values, double at) {
-            int degree = values.Length - 1;
-            bool interpolates = at is >= 0d and <= 1d;
-            bool negativeBasis = at < 0d;
-            (double logAt, double logRest) = interpolates ? default : (double.Log(double.Abs(at)), double.Log(double.Abs(1d - at)));
-            for (int term = 0; term <= degree; term++) {
-                int rest = degree - term;
-                int signedExponent = negativeBasis ? term : rest;
-                values[term] = interpolates
-                    ? Binomial.PMF(at, degree, term)
-                    : double.CopySign(double.Exp(SpecialFunctions.BinomialLn(degree, term) + (term * logAt) + (rest * logRest)), 1d - (2d * (signedExponent & 1)));
-            }
-
-            return values;
-        }
     }
 
     public static Fin<BezierVolume> Validated(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls)
-        => (Fault.Unless((uDegree, vDegree, wDegree) is ( >= 1, >= 1, >= 1), GeometryRule.Range, (uDegree, vDegree, wDegree)),
-         Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryRule.Count, controls.Count))
+        => (Fault.Unless((uDegree, vDegree, wDegree) is ( >= 1, >= 1, >= 1), GeometryReason.Range, (uDegree, vDegree, wDegree)),
+            Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryReason.Count, controls.Count))
             .Apply((_, _) => new BezierVolume(uDegree, vDegree, wDegree, controls.Strict())).As();
+}
+
+internal sealed record BernsteinBasis(int Degree) {
+    private const double SmallestArgument = 1e-300;
+    private readonly ImmutableArray<double> _binomials = [.. Enumerable.Range(0, Degree + 1).Select(term => SpecialFunctions.BinomialLn(Degree, term))];
+    private readonly ImmutableArray<double> _powers = [.. Generate.LinearRange(0, Degree)];
+    private readonly ImmutableArray<double> _rests = [.. Generate.LinearRange(Degree, 0)];
+    private readonly ImmutableArray<double> _signs = [.. Enumerable.Range(0, Degree + 2).Select(static term => 1d - (2d * (term & 1)))];
+    private readonly ImmutableArray<double> _positive = [.. Enumerable.Repeat(1d, Degree + 1)];
+
+    public bool Equals(BernsteinBasis? other) => other?.Degree == Degree;
+    public override int GetHashCode() => Degree;
+
+    internal ReadOnlySpan<double> At(double at, Span<double> scratch) {
+        Span<double> weights = scratch[..(Degree + 1)];
+        TensorPrimitives.Multiply(_powers.AsSpan(), Logarithm(at), weights);
+        TensorPrimitives.MultiplyAdd(_rests.AsSpan(), Logarithm(1d - at), weights, weights);
+        TensorPrimitives.Add(weights, _binomials.AsSpan(), weights);
+        TensorPrimitives.Exp(weights, weights);
+        TensorPrimitives.CopySign(weights, at switch { < 0d => _signs.AsSpan()[..weights.Length], > 1d => _signs.AsSpan().Slice(Degree & 1, weights.Length), _ => _positive.AsSpan() }, weights);
+        return weights;
+    }
+
+    private static double Logarithm(double value) => double.Log(double.Max(double.Abs(value), SmallestArgument));
 }

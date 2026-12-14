@@ -24,24 +24,25 @@ public sealed record CurveChannel(string Name, string Caption, Seq<Vector2> Poin
     public Vector2 Clamped(Vector2 point) => new((float)Across.Clamped(point.X), (float)Along.Clamped(point.Y));
 
     public Seq<Vector2> Moved(int index, Vector2 entered)
-        => Points.Map((point, at) => at == index
-            ? new Vector2(
-                float.Clamp(entered.X, at is 0 ? (float)Across.Low : float.BitIncrement(Points[at - 1].X),
-                    at == Points.Count - 1 ? (float)Across.High : float.BitDecrement(Points[at + 1].X)),
-                (float)Along.Clamped(entered.Y))
-            : point);
+        => Points.Map((point, at) => at == index ? new Vector2(Between(at, entered.X).IfNone(point.X), (float)Along.Clamped(entered.Y)) : point).Strict();
 
     public Option<(Seq<Vector2> Points, int At)> Placed(float input)
         => (float)Across.Clamped(input) switch {
             var x when Points.Exists(point => point.X == x) => None,
-            var x => Points.Filter(point => point.X < x).Count switch {
-                var at => Some((Points.Take(at).Add(new Vector2(x, (float)Along.Clamped(Fit(x)))) + Points.Skip(at), at)),
-            },
+            var x => Some((
+                toSeq(Points.Add(new Vector2(x, (float)Along.Clamped(Fit(x)))).OrderBy(static point => point.X)).Strict(),
+                Points.Filter(point => point.X < x).Count)),
         };
 
     public Option<Seq<Vector2>> Removed(int index) => Points.Count > 2 && index >= 0 && index < Points.Count
-        ? Some(Points.Take(index) + Points.Skip(index + 1))
+        ? Some(toSeq(Points.Where((_, at) => at != index)).Strict())
         : None;
+
+    // Keeps points ordered, with no place left between neighbors one step of precision apart.
+    private Option<float> Between(int at, float x)
+        => (Low: at is 0 ? (float)Across.Low : float.BitIncrement(Points[at - 1].X), High: at == Points.Count - 1 ? (float)Across.High : float.BitDecrement(Points[at + 1].X)) switch {
+            var room => room.Low <= room.High ? Some(float.Clamp(x, room.Low, room.High)) : None,
+        };
 }
 
 internal sealed record CurvePlot(CurveChannel Channel) {
@@ -49,27 +50,34 @@ internal sealed record CurvePlot(CurveChannel Channel) {
     // --- [STATE]
 
     public Seq<Func<float, float>> References { get; init; }
-    public Option<Seq<float>> Underlay { get; init; }
     public Option<int> Picked { get; init; }
+
+    // Holds each bin as its share of the tallest.
+    public Option<Seq<float>> Underlay {
+        get;
+        init => field = value.Map(static bins => bins.Fold(float.Epsilon, float.Max) switch { var peak => bins.Map(bin => bin / peak).Strict() });
+    }
 
     public Option<Vector2> PickedPoint => Picked.Bind(index => Channel.Points.At(index));
 
-    public static float Handle => SystemFonts.Label().LineHeight / 4f;
+    public static float Handle { get; } = SystemFonts.Label().LineHeight / 4f;
 
     // --- [GEOMETRY]
 
     public Vector2 Plotted(PointF at, SizeF size)
-        => new((float)(Channel.Across.Low + (at.X / float.Max(size.Width - 1f, 1f) * (Channel.Across.High - Channel.Across.Low))),
-            (float)(Channel.Along.High - (at.Y / float.Max(size.Height - 1f, 1f) * (Channel.Along.High - Channel.Along.Low))));
+        => new((float)Channel.Across.Scale.Value(Channel.Across, at.X / float.Max(size.Width - 1f, 1f)),
+            (float)Channel.Along.Scale.Value(Channel.Along, 1f - (at.Y / float.Max(size.Height - 1f, 1f))));
 
     public PointF Placed(Vector2 point, SizeF size)
-        => new((float)((point.X - Channel.Across.Low) / (Channel.Across.High - Channel.Across.Low) * (size.Width - 1f)),
-            (float)((Channel.Along.High - point.Y) / (Channel.Along.High - Channel.Along.Low) * (size.Height - 1f)));
+        => new((float)Channel.Across.Scale.Fraction(Channel.Across, point.X) * (size.Width - 1f),
+            (1f - (float)Channel.Along.Scale.Fraction(Channel.Along, point.Y)) * (size.Height - 1f));
 
     public Option<int> Nearest(PointF at, SizeF size)
-        => Channel.Points.Map((point, index) => (Index: index, Distance: PointF.Distance(Placed(point, size), at))).Filter(static held => held.Distance <= Handle * 2f) switch {
-            var near => near.Head.Map(_ => near.MinBy(static held => held.Distance).Index),
-        };
+        => Channel.Points
+            .Map((point, index) => (Distance: PointF.Distance(Placed(point, size), at), Index: index))
+            .Filter(static held => held.Distance <= Handle * 2f)
+            .Min<Seq, (float Distance, int Index)>()
+            .Map(static near => near.Index);
 
     // --- [DRAWING]
 
@@ -79,8 +87,7 @@ internal sealed record CurvePlot(CurveChannel Channel) {
         Underlay.Iter(bins => {
             using SolidBrush brush = new(new Color(zone.Text.Secondary, 0.35f));
             float width = frame.Width / bins.Count;
-            float peak = float.Max(bins.Fold(0f, float.Max), float.Epsilon);
-            bins.ForEach((bin, index) => graphics.FillRectangle(brush, new RectangleF(index * width, frame.Bottom - (bin / peak * frame.Height), width, bin / peak * frame.Height)));
+            graphics.FillRectangles(brush, bins.Map((bin, index) => new RectangleF(index * width, frame.Bottom - (bin * frame.Height), width, bin * frame.Height)));
         });
         graphics.DrawRectangle(zone.Entry.Enabled.Border, frame);
         References.Iter(reference => Traced(graphics, reference, zone.Text.Disabled, bounds.Size));
@@ -95,9 +102,10 @@ internal sealed record CurvePlot(CurveChannel Channel) {
 
     private void Traced(Graphics graphics, Func<float, float> fit, Color color, SizeF size) {
         int samples = int.Max((int)MathF.Ceiling(size.Width), 2);
-        PointF[] points = [.. toSeq(Range(0, samples + 1)).Map(step => (float)(Channel.Across.Low + ((Channel.Across.High - Channel.Across.Low) * step / samples))).Map(x => Placed(Channel.Clamped(new Vector2(x, fit(x))), size))];
         using Pen pen = new(color);
-        graphics.DrawLines(pen, points);
+        graphics.DrawLines(pen, Enumerable.Range(0, samples + 1)
+            .Select(step => (float)Channel.Across.Scale.Value(Channel.Across, (double)step / samples))
+            .Select(x => Placed(Channel.Clamped(new Vector2(x, fit(x))), size)));
     }
 }
 
@@ -105,7 +113,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
 
     // --- [STATE]
 
-    public Option<Func<string, IO<Seq<float>>>> Pick { get; init; }
+    public Option<Func<CurveChannel, IO<Seq<float>>>> Pick { get; init; }
 
     public RowShape Shape { get; init; } = RowShape.Block;
 
@@ -121,16 +129,16 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
            from across in Axis(view, active, CurveChannel.X, static channel => channel.Across)
            from along in Axis(view, active, CurveChannel.Y, static channel => channel.Along)
            let shown =
-               from channel in active
                from row in latest
+               let channel = row.Channel(view.State.Channel.Name)
                from drawn in view.Show(view.State with {
                    Channel = channel,
                    References = toSeq(row.Channels).Filter(other => !string.Equals(other.Name, channel.Name, StringComparison.Ordinal) && other.Across == channel.Across && other.Along == channel.Along).Map(static other => other.Fit),
                    Picked = view.State.Picked.Filter(at => at < channel.Points.Count),
                })
                from tipped in IO.lift(() => { view.ToolTip = $"{label.Local}: {LocalText.Of(channel.Caption).Local}"; })
-               from inputs in across.Show(view.State.PickedPoint.Map(static point => CurveChannel.X.Get(point)))
-               from outputs in along.Show(view.State.PickedPoint.Map(static point => CurveChannel.Y.Get(point)))
+               from inputs in across.Show
+               from outputs in along.Show
                select unit
            from dragged in Surfaces.Dragged(view, at => view.State.Plotted(at, view.Size), edit => Dragged(active, view, edit) >> shown)
            from pressed in Subscriptions.On<MouseEventArgs>(h => view.MouseDown += h, h => view.MouseDown -= h).Attach(args =>
@@ -150,7 +158,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
            from picker in first.Pick.Traverse(read => CommandControl.Button(
                    new Command<Invoke>.Run(
                        new CommandAppearance("curve-pick", "Pick Point") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.SVGEditorEyeDropperSvg)) },
-                       new Invoke.Effect(_ => read(view.State.Channel.Name).Bind(xs => Inserted(active, view, xs)).Bind(_ => shown))),
+                       new Invoke.Effect(_ => active.Bind(read).Bind(xs => Inserted(active, view, xs)).Bind(_ => shown))),
                    IconSlot.Small, scope)).As()
            from body in chooser.Match(
                Some: held => Containers.Frame(() => new StackLayout(new StackLayoutItem(held.Control, HorizontalAlignment.Left), new StackLayoutItem(view, HorizontalAlignment.Stretch)) {
@@ -164,22 +172,18 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
                Menu = [Commands(active, view, shown)],
            };
 
-    private static IO<(Control Control, Func<Option<float>, IO<Unit>> Show)> Axis(Surface<CurvePlot> view, IO<CurveChannel> active, Lens<Vector2, float> axis, Func<CurveChannel, NumberRange> range)
-        => from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing()))
-           from digits in Values.Digits(field)
-           from show in Values.Bound(field, Values.Numeric(field), Values.Stepping, None, None, edit =>
+    private static IO<(Control Control, IO<Unit> Show)> Axis(Surface<CurvePlot> view, IO<CurveChannel> active, Lens<Vector2, float> axis, Func<CurveChannel, NumberRange> range)
+        => from first in active
+           from field in NumberFields.Scalar(range(first), edit =>
                from channel in active
                from moved in (from index in view.State.Picked from point in channel.Points.At(index) select (Index: index, Point: point))
                    .Traverse(held => channel.Edited(edit.Mapped(value => channel.Moved(held.Index, axis.Set((float)value, held.Point))))).As()
                select unit)
-           select ((Control)field, (Func<Option<float>, IO<Unit>>)(value =>
-               from channel in active
-               from ranged in IO.lift(() => {
-                   range(channel).Applied(field);
-                   field.Enabled = value.IsSome;
-               })
-               from written in value.Traverse(held => show(Some((double)held))).As()
-               select unit));
+           select ((Control)field.Control,
+               from ranged in field.Control.Ranged(range(view.State.Channel))
+               from enabled in IO.lift(() => { field.Control.Enabled = view.State.PickedPoint.IsSome; })
+               from written in field.Show(view.State.PickedPoint.Map(point => (double)axis.Get(point)))
+               select unit);
 
     private static IO<Unit> Switched(IO<CurveRow> latest, Surface<CurvePlot> view, string name)
         => from row in latest

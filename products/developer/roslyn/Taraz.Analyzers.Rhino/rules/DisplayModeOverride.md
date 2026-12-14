@@ -9,7 +9,7 @@
 |  [01]   | Name     | `DisplayModeOverride`            |
 |  [02]   | Category | `Rhino.RhinoCommon`              |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `DisplayModeOverrideAnalyzer`    |
+|  [04]   | Analyzer | `DisplayModeOverrideRule`        |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

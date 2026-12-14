@@ -24,25 +24,21 @@ public static class Session {
 
     // --- [STATE]
 
-    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, EnvIO Logging, JoinableTaskCollection Pending, Fin<NativeSession> Native);
+    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, EnvIO Logging, JoinableTaskCollection Pending, Fin<NativeSession> Native) {
+        public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
+    }
 
-    private static readonly Atom<Option<Task<JoinableTaskContext>>> s_uiThread = Atom(Option<Task<JoinableTaskContext>>.None);
+    private static volatile JoinableTaskContext? s_threading;
+    private static volatile Bound? s_state;
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftAsync(static environment => s_uiThread.Value.IfNone(() => RhinoApp.IsOnMainThread
-            ? ThreadingOnMainAsync()
-            : Application.Instance.InvokeAsync(ThreadingOnMainAsync).Unwrap().WaitAsync(environment.Token)));
+        => IO.liftVAsync(static async environment => s_threading ?? (RhinoApp.IsOnMainThread
+            ? OnMain()
+            : await Application.Instance.InvokeAsync(OnMain).WaitAsync(environment.Token).ConfigureAwait(false)));
 
-    private static Task<JoinableTaskContext> ThreadingOnMainAsync()
-        => s_uiThread.Value.IfNone(static () => {
-            Task<JoinableTaskContext> created = Task.FromResult(new JoinableTaskContext());
-            s_uiThread.Swap(_ => Some(created));
-            return created;
-        });
+    private static JoinableTaskContext OnMain() => s_threading ??= new JoinableTaskContext();
 
-    private static readonly Ref<Option<Bound>> s_state = Ref(Option<Bound>.None);
-
-    public static Option<PlugIn> BoundPlugIn => s_state.Value.Bind(static bound => bound.Host.ToOption());
+    public static Option<PlugIn> BoundPlugIn => Optional(s_state).Bind(static bound => bound.Host.ToOption());
 
     public static PlugIn PlugIn => Read(static bound => bound.Host.IfLeft(static skin => throw new InvalidOperationException($"{skin.GetType().FullName} binds a skin session, not a plug-in")));
 
@@ -55,10 +51,10 @@ public static class Session {
     private static EnvIO Scope => Read(static bound => bound.Scope);
 
     internal static Fin<NativeSession> Native
-        => s_state.Value.Match(Some: static bound => bound.Native, None: static Fin<NativeSession> () => Fault.Of(RhinoReason.Missing, typeof(NativeSession)));
+        => s_state is { } bound ? bound.Native : Fault.Of(RhinoReason.Missing, typeof(NativeSession));
 
     private static T Read<T>(Func<Bound, T> read)
-        => s_state.Value.Map(read).IfNone(static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
+        => s_state is { } bound ? read(bound) : throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session");
 
     // --- [LIFECYCLE]
 
@@ -67,7 +63,7 @@ public static class Session {
     public static IO<Unit> Bind(Skin skin, Type definition) => Open(skin, definition);
 
     public static IO<Unit> Close
-        => (from taken in s_state.Exchange(static _ => None)
+        => (from taken in IO.lift(static () => Optional(Interlocked.Exchange(ref s_state, value: null)))
             from closed in taken.Traverse(Release).As()
             select unit).Uninterruptible();
 
@@ -81,8 +77,8 @@ public static class Session {
                    new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
                    held.Scope, held.Logging, threading.CreateCollection(), native),
            })
-           from bound in atomicIO(() => s_state.Swap(prior => prior | Some(fresh)))
-           from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
+           from bound in IO.lift(() => Interlocked.CompareExchange(ref s_state, fresh, comparand: null) is null)
+           from taken in unless(bound, Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
            select unit;
 
     private static IO<Unit> Release(Bound bound)
@@ -121,14 +117,17 @@ public static class Session {
     // --- [EXECUTION]
 
     public static Fin<T> RunSafe<T>(IO<T> effect, CancellationToken token)
-        => Threading.RunSafe().Bind(threading => threading.Factory.Run(() => RunSafeAsync(effect, token)));
+        => Joined(() => RunSafeAsync(effect, token));
 
     public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect, CancellationToken token, IDisposable? owned = null)
         => IO.liftVAsync(() => effect.RunAsync(token))
             .Finally(IO.lift(() => owned?.Dispose()))
             .RunSafeAsync().AsTask();
 
-    public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Run(() => RunSafe(effect, CancellationToken.None), failed, member);
+    private static Fin<T> Joined<T>(Func<Task<Fin<T>>> work)
+        => (s_threading is { } held ? held : Threading.RunSafe()).Bind(threading => threading.Factory.Run(work));
+
+    public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Run(() => Joined(() => effect.RunSafeAsync().AsTask()), failed, member);
 
     public static T Run<T>(Func<Fin<T>> work, T failed, [CallerMemberName] string member = "")
         => Try.lift(work).Run().IfFail(error => {
@@ -152,7 +151,7 @@ public static class Session {
         => StartAsync(effect, name, owned, Some((kind, parent)));
 
     private static Task<Fin<T>> StartAsync<T>(IO<T> effect, string member, IDisposable? owned, Option<(ActivityKind Kind, ActivityContext Parent)> trace)
-        => Read(bound => bound.Pending.Context.CreateFactory(bound.Pending).RunAsync(async () => {
+        => Read(bound => bound.Starting.RunAsync(async () => {
             CancellationToken token = bound.Scope.Token;
             bool closing = token.IsCancellationRequested;
             IO<T> work = trace.Fold(effect, (body, tracked) => IO.liftVAsync(async environment => {
@@ -164,16 +163,13 @@ public static class Session {
             return answer;
         }).Task);
 
-    public static Unit Failed(Error error, [CallerMemberName] string member = "") => s_state.Value.Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
+    public static Unit Failed(Error error, [CallerMemberName] string member = "") => Optional(s_state).Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
 
     // --- [THREADS]
 
     extension<T>(IO<T> effect) {
         public IO<T> OnUiThread()
-            => Threading.Bind(threading => IO.liftVAsync(async environment => {
-                await threading.Factory.SwitchToMainThreadAsync(environment.Token);
-                return await effect.RunAsync(environment).ConfigureAwait(false);
-            }));
+            => IO.liftVAsync(environment => s_threading is { IsOnMainThread: true } ? effect.RunAsync(environment) : SwitchedAsync(effect, environment));
 
         public IO<T> Scoped(EnvIO scope) => IO.liftVAsync(_ => effect.RunAsync(scope));
 
@@ -183,6 +179,12 @@ public static class Session {
         });
 
         public IO<T> Scoped() => IO.liftVAsync(_ => effect.RunAsync(Scope));
+    }
+
+    private static async ValueTask<T> SwitchedAsync<T>(IO<T> effect, EnvIO environment) {
+        JoinableTaskContext threading = await Threading.RunAsync(environment).ConfigureAwait(false);
+        await threading.Factory.SwitchToMainThreadAsync(environment.Token);
+        return await effect.RunAsync(environment).ConfigureAwait(false);
     }
 }
 
@@ -219,8 +221,7 @@ internal sealed class CommandWindowLogger(string category, ChannelWriter<string>
 
     public bool IsEnabled(LogLevel logLevel) => logLevel is >= LogLevel.Warning and not LogLevel.None;
 
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) {
-        if (IsEnabled(logLevel))
-            lines.TryWrite(exception is null ? $"{category}: {formatter(state, exception)}" : $"{category}: {formatter(state, exception)}: {exception.Message}");
-    }
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        => ignore(IsEnabled(logLevel)
+            && lines.TryWrite(exception is null ? $"{category}: {formatter(state, exception)}" : $"{category}: {formatter(state, exception)}: {exception.Message}"));
 }

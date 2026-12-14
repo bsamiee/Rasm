@@ -1,5 +1,4 @@
 public import CoreGraphics
-internal import Encoding
 public import Foundation
 internal import ImageIO
 public import Vision

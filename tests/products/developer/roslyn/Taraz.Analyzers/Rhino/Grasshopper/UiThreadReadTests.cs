@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadAnalyzer> {
+public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadRule> {
     [Fact]
     public Task UsesTheModeOfTheCurrentComponentAtTheStartOfTheSolve()
         => VerifyAnalyzerAsync("""

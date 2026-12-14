@@ -100,12 +100,12 @@ auto track_edges(rasm_rhino_edge_slider& slider, const ON_3dPoint& point, rasm_r
     double offset{};
     const ON_3dPoint closest = slider.held.visit([&](const auto& held) { return held.slider->ClosestPickPoint(point, slide.across, positive_direction, edge_length, offset); });
     return require(closest.IsValid() && (slide.absolute || edge_length > 0.0), Refusal::declined)
-        .and_then([&] {
-            slide.amount = std::copysign(slide.absolute ? offset : offset / edge_length, positive_direction ? 1.0 : -1.0);
-            return valid(slide.amount).and_then([&](double) { return slide_edges(slider, slide); });
-        })
-        .transform([&](std::unique_ptr<ON_Geometry> geometry) {
-            return rasm_rhino_edge_slider_track_result{.point = std::bit_cast<rasm_rhino_point>(closest), .slide = slide, .geometry = geometry.release()};
+        .and_then([&] { return valid(std::copysign(slide.absolute ? offset : offset / edge_length, positive_direction ? 1.0 : -1.0)); })
+        .and_then([&](double amount) {
+            const rasm_rhino_edge_slide tracked{.amount = amount, .smoothness = slide.smoothness, .across = slide.across, .absolute = slide.absolute, .reserved = {}};
+            return slide_edges(slider, tracked).transform([&](std::unique_ptr<ON_Geometry> geometry) {
+                return rasm_rhino_edge_slider_track_result{.point = std::bit_cast<rasm_rhino_point>(closest), .slide = tracked, .geometry = geometry.release()};
+            });
         });
 }
 

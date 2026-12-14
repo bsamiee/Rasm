@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class UuidNamespaceTests : CSharpAnalyzerVerifier<UuidNamespaceAnalyzer> {
+public sealed class UuidNamespaceTests : CSharpAnalyzerVerifier<UuidNamespaceRule> {
     [Fact]
     public Task ReportsCanonicalNamespaceConstructorsAndParsers() => VerifyAnalyzerAsync(
         """

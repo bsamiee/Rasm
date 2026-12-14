@@ -69,11 +69,15 @@ public abstract partial record ImageFile {
                let clear = new PixelPass.Image(new ImageSource.Frame(new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, static cleared => cleared.Clear())))
                from composite in render(Flatten(layers, clear, clear), canvas.Size)
                from matched in IO.lift(Fault.Unless(composite.Size == canvas.Size, ImagingReason.Mismatch, (composite.Size, canvas.Size)))
-               select new Document((depth, keys.Layers, keys.Transparency), encoding, layers, canvas, new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, block => composite.Block.CopyTo(block)));
+               select new Document(
+                   (depth, keys.Layers, keys.Transparency), encoding, layers, canvas,
+                   composite.Window == canvas.Window && composite.Extent == canvas.Extent
+                       ? composite
+                       : new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, block => composite.Block.CopyTo(block)));
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
             => IO.lift(Fin<byte[]> (environment) => SourceData(environment.Token)).Bind(block =>
-                Scanlines(stream, _merged, _format.Depth, alpha: true, metadata, [.. RgbFields(_format.Depth, _encoding, metadata), (ImageSourceData, [block.Length, block])], s_sourceField));
+                Strips<Vector4, Straight>(stream, _merged, _format.Depth, StripCoding.Deflated, metadata, [.. RgbFields(_encoding, metadata), (ImageSourceData, [block.Length, block])], s_sourceField));
 
         private static int Counted(Seq<DocumentLayer> layers)
             => layers.Sum(static layer => layer.Switch(raster: static _ => 1, folder: static folder => 2 + Counted(folder.Children)));
@@ -94,7 +98,7 @@ public abstract partial record ImageFile {
                     None: () => BlendingMode.Normal.Mixed(state.Under, Flatten(folder.Children, state.Under, state.Clear), folder.Opacity, []).IfNone(state.Under))));
 
         private Fin<byte[]> SourceData(CancellationToken token) {
-            Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(_layers, token).Strict();
+            Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(_layers, Channels(token)).Strict();
             long info = records.Fold((long)sizeof(short), static (sum, record) => record.Data.Fold(sum + record.Fields.Length, static (total, data) => total + data.Length));
             long layered = info + (info & 1);
             long size = (DataBlock.Length + (6 * sizeof(uint)) + layered + 3) & ~3L;
@@ -111,27 +115,33 @@ public abstract partial record ImageFile {
             });
         }
 
-        private Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, CancellationToken token)
+        private Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, Dictionary<DocumentLayer, Seq<(short Id, ReadOnlyMemory<byte> Data)>> channels)
             => held.Bind(layer => layer.Switch(
-                (Document: this, Token: token),
+                (Document: this, Channels: channels),
                 raster: static (state, raster) => Seq(Record(
-                    state.Document._canvas.Window, state.Document.Channels(raster, state.Token), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, group: false, raster.Name, [],
+                    state.Document._canvas.Window, state.Channels[raster], raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, group: false, raster.Name, [],
                     raster.Mask.Map(_ => state.Document._canvas.Window))),
                 folder: static (state, folder) => [
                     Record(Rectangle.Empty, s_groupChannels, BlendingMode.Normal.BlendModeKey, 1f, visible: true, group: true, "</Layer group>", [3], None),
-                    .. state.Document.Records(folder.Children, state.Token),
+                    .. state.Document.Records(folder.Children, state.Channels),
                     Record(
                         Rectangle.Empty, s_groupChannels, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BlendingMode.Normal.BlendModeKey), folder.Opacity, folder.Visible, group: true,
                         folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BinaryPrimitives.ReadUInt32BigEndian("pass"u8))], None),
                 ]));
 
-        private Seq<(short Id, ReadOnlyMemory<byte> Data)> Channels(DocumentLayer.Raster raster, CancellationToken token) {
-            (PixelFrame Frame, int Component)[] sources = [.. s_colorChannels.Map(channel => (raster.Frame, channel.Component)), .. raster.Mask.Map(static mask => (mask, 3)).ToSeq()];
+        private Dictionary<DocumentLayer, Seq<(short Id, ReadOnlyMemory<byte> Data)>> Channels(CancellationToken token) {
+            (DocumentLayer Layer, PixelFrame Frame, short Id, int Component)[] sources = [
+                .. Rasters(_layers).AsEnumerable().Distinct<DocumentLayer.Raster>(ReferenceEqualityComparer.Instance).SelectMany(static raster =>
+                    s_colorChannels.Map(channel => (Frame: raster.Frame, channel.Id, channel.Component)).Concat(raster.Mask.Map(static mask => (Frame: mask, Id: (short)-2, Component: 3)).ToSeq())
+                        .Map(plane => ((DocumentLayer)raster, plane.Frame, plane.Id, plane.Component))),
+            ];
             byte[][] planes = new byte[sources.Length][];
             ParallelHelper.For(0, sources.Length, new ChannelAction(_format.Depth, sources, planes, token));
-            return (s_colorChannels.Map(static channel => channel.Id) + raster.Mask.Map(static _ => (short)-2).ToSeq())
-                .Map((id, plane) => (id, new ReadOnlyMemory<byte>(planes[plane])))
-                .Strict();
+            return sources.Zip(planes).GroupBy(static coded => coded.First.Layer, ReferenceEqualityComparer.Instance)
+                .ToDictionary(
+                    static layer => layer.First().First.Layer,
+                    static layer => toSeq(layer.Select(static coded => (coded.First.Id, new ReadOnlyMemory<byte>(coded.Second)))).Strict(),
+                    (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
         }
 
         private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Record(
@@ -185,20 +195,26 @@ public abstract partial record ImageFile {
             writer.Write((uint)length);
         }
 
-        private readonly struct ChannelAction(OutputDepth depth, (PixelFrame Frame, int Component)[] sources, byte[][] planes, CancellationToken token) : IAction {
+        private readonly struct ChannelAction(OutputDepth depth, (DocumentLayer Layer, PixelFrame Frame, short Id, int Component)[] sources, byte[][] planes, CancellationToken token) : IAction {
+            private const int BandSamples = 1 << 16;
+
             public void Invoke(int i) {
-                (PixelFrame frame, int component) = sources[i];
+                (_, PixelFrame frame, _, int component) = sources[i];
+                (OutputDepth encoding, CancellationToken cancelled, int band) = (depth, token, int.Max(frame.Size.Width, BandSamples));
+                int count = frame.Size.Width * frame.Size.Height;
                 using MemoryStream output = new();
-                using SpanOwner<float> samples = SpanOwner<float>.Allocate(frame.Size.Width);
-                using SpanOwner<byte> encoded = SpanOwner<byte>.Allocate(frame.Size.Width * depth.SampleBytes);
+                using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(band);
+                using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(band * depth.SampleBytes);
                 output.Write([2, 0]);
                 using (ZLibStream zlib = new(output, CompressionLevel.Optimal, leaveOpen: true)) {
-                    for (int y = 0; y < frame.Size.Height && !token.IsCancellationRequested; y++) {
-                        MemoryMarshal.Cast<Vector4, float>(frame.View.Span.GetRowSpan(y)).AsSpan2D(frame.Size.Width, 4).GetColumn(component).CopyTo(samples.Span);
-                        depth.Encode(samples.Span, encoded.Span);
-                        depth.ToBigEndian(encoded.Span);
-                        zlib.Write(encoded.Span);
-                    }
+                    toSeq(Enumerable.Sequence(0, count - 1, band)).TakeWhile(_ => !cancelled.IsCancellationRequested).Iter(first => {
+                        Span<float> lane = samples.Span[..int.Min(band, count - first)];
+                        Span<byte> bytes = encoded.Span[..(lane.Length * encoding.SampleBytes)];
+                        Kernels.Lane<Straight>(MemoryMarshal.Cast<float, Vector4>(frame.Block).Slice(first, lane.Length), component, lane);
+                        encoding.Encode(lane, bytes);
+                        encoding.ToBigEndian(bytes);
+                        zlib.Write(bytes);
+                    });
                 }
 
                 planes[i] = output.ToArray();

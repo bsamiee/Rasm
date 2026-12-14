@@ -37,6 +37,10 @@ struct Xray_varying {
     uint object [[flat]];
 };
 
+struct Xray_density {
+    float4 value [[color(1)]];
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto quad_corner(const uint vertex_number) -> float2 { return float2(float(vertex_number & 1U), float((vertex_number >> 1U) & 1U)) * 2.0F - 1.0F; }
@@ -53,11 +57,6 @@ static inline auto dash_coverage(const float arc, const float phase, const float
 }
 
 static inline auto line_offset(const float4 clip, const float2 offset, const float2 size) -> float4 { return float4(clip.xy + offset * float2(2.0F, -2.0F) * clip.w / size, clip.zw); }
-
-static inline auto scene_depth(const float4 scene, const float4x4 projection) -> float {
-    const float4 projected = projection * float4(scene.xyz, 1.0F);
-    return scene.w > 0.0F && projected.w > 0.0F && isfinite(projected.z) ? projected.z / projected.w : INFINITY;
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -123,7 +122,7 @@ static inline auto scene_depth(const float4 scene, const float4x4 projection) ->
     const float arc = in.arc.x + (in.segment.w > 0.0F ? progress : perspective) * in.arc.y;
     const float arc_aa = max(fwidth(arc), 1e-6F);
     const float4 visibility = settings[20];
-    const float depth_delta = line_occlusion ? ndc_depth - scene_depth(scene.read(uint2(pixel)), load_matrix(settings)) - visibility.x : -INFINITY;
+    const float depth_delta = line_occlusion ? ndc_depth - scene_depth(load_matrix(settings), scene.read(uint2(pixel))) - visibility.x : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
     const uint base = hidden ? 15U : 11U;
     const float4 style = settings[base];
@@ -206,7 +205,7 @@ static inline auto scene_depth(const float4 scene, const float4x4 projection) ->
     return {load_matrix(settings) * float4(point, 1.0F), point, geometry[index + 1U].xyz, geometry[index + 2U], as_type<uint>(geometry[index].w)};
 }
 
-[[fragment]] float4 viewport_xray_accumulate(const Xray_varying in [[stage_in]], const constant float4* settings [[buffer(0)]], const texture2d<float, access::read> scene [[texture(0)]]) {
+[[fragment]] Xray_density viewport_xray_accumulate(const Xray_varying in [[stage_in]], const constant float4* settings [[buffer(0)]], const texture2d<float, access::read> scene [[texture(0)]]) {
     const Camera view = camera(settings);
     const float4 style = settings[10];
     const float4 selection = settings[11];
@@ -215,12 +214,11 @@ static inline auto scene_depth(const float4 scene, const float4x4 projection) ->
     const float rim = mix(style.z, 1.0F, fast::powr(1.0F - cosine, style.y));
     const bool focus = in.object == as_type<uint>(selection.x);
     const float density = rim * max(0.0F, in.color.a) * style.x * (focus ? 1.0F : style.w);
-    const bool visible = !(in.position.z - scene_depth(scene.read(uint2(in.position.xy)), view.projection) > selection.y);
-    return visible ? float4(in.color.rgb * density, density) : float4(0.0F);
+    const bool visible = !(in.position.z - scene_depth(view.projection, scene.read(uint2(in.position.xy))) > selection.y);
+    return {visible ? float4(in.color.rgb * density, density) : float4(0.0F)};
 }
 
-[[fragment]] float4 viewport_xray_resolve(const float4 position [[position]], const texture2d<float, access::read> accumulated [[texture(0)]]) {
-    const float4 sample = accumulated.read(uint2(position.xy));
-    const float alpha = 1.0F - fast::exp(-sample.a);
-    return float4(sample.rgb * alpha / max(sample.a, FLT_MIN), alpha);
+[[fragment]] float4 viewport_xray_resolve(const Xray_density accumulated) {
+    const float alpha = 1.0F - fast::exp(-accumulated.value.a);
+    return float4(accumulated.value.rgb * alpha / max(accumulated.value.a, FLT_MIN), alpha);
 }

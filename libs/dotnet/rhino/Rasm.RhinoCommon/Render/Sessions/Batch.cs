@@ -50,19 +50,14 @@ file sealed class AsyncContext : AsyncRenderContext {
     public override void StopRendering()
         => Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
 
-    protected override void Dispose(bool isDisposing) {
-        if (isDisposing) {
-            Session.Run(Products.Clear(_works).Scoped());
-            _cancellation.Dispose();
-        }
-
-        base.Dispose(isDisposing);
-    }
+    protected override void Dispose(bool isDisposing)
+        => Session.Run(Products.Each((isDisposing ? Seq(Products.Clear(_works).Scoped(), IO.lift(_cancellation.Dispose)) : Seq<IO<Unit>>())
+            .Add(IO.lift(() => base.Dispose(isDisposing)))));
 
     private void Rendered(RenderWindow window, IO<Unit> render, Option<ExecutionControl> control, string caption) {
         RenderSuccessCode answer = Session.Operation(
             $"{nameof(RenderPipeline)}.{nameof(RenderPipeline.Render)}",
-            IO.lift(() => Session.RunSafe(render, _cancellation.Token))
+            IO.liftVAsync(_ => render.RunAsync(_cancellation.Token))
                 .Catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))
                 .Map(static _ => RenderSuccessCode.Completed),
             RenderSuccessCode.Failed);
@@ -151,8 +146,8 @@ public static class Batches {
                 pipeline,
                 full: static (session, _) => session.Render(),
                 region: static (session, region) => session.RenderWindow(region.View, region.Rectangle, region.InWindow)))
-            from result in IO.lift(pipeline.CommandResult() switch {
-                Result.Failure => Fin.Fail<Result>(Fault.Of(RhinoReason.Declined, RenderPipeline.LocalizeRenderReturnCode(code))),
+            from result in IO.lift(Fin<Result> () => pipeline.CommandResult() switch {
+                Result.Failure => Fault.Of(RhinoReason.Declined, RenderPipeline.LocalizeRenderReturnCode(code)),
                 var ended => ended,
             })
             select result).Bracket();

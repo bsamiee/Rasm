@@ -13,13 +13,11 @@ constexpr sampler filter_uv(coord::normalized, address::clamp_to_edge, filter::l
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Term>
-[[gnu::always_inline]] static inline auto windowed(const uint radius, const Term term) -> decltype(term(0)) {
-    const auto folded = [&](const auto& self, const auto sum, const int step) -> decltype(term(0)) {
-        const auto next = sum + term(step);
-        return step < int(radius) ? self(self, next, step + 1) : next;
-    };
-    return radius == 0U ? term(0) : folded(folded, term(-int(radius)), 1 - int(radius));
+template <typename Tap>
+[[gnu::always_inline]] static inline auto box_mean(const uint radius, const Tap tap) -> float4 {
+    const float first = 0.5F - float(radius);
+    const auto paired = [&](const auto& self, const float4 sum, const uint pair) -> float4 { return pair < radius ? self(self, sum + 2.0F * tap(first + 2.0F * float(pair)), pair + 1U) : sum; };
+    return paired(paired, tap(float(radius)), 0U) / float(2U * radius + 1U);
 }
 
 static inline auto guide_value(const float4 color) -> float { return rec709_luma(unpremultiply(color).rgb); }
@@ -41,28 +39,26 @@ static inline auto low_resolution_color(const texture2d<float, access::sample> i
     const constant uint& channels [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const uint rows = output.get_height() / channels;
-    const uint channel = id.y / rows;
     const float2 extent(output.get_width(), rows);
-    const float2 at = (float2(id.x, id.y % rows) + 0.5F) / extent;
+    const float2 at = (float2(id) + 0.5F) / extent;
     const float2 footprint = 0.25F / extent;
     const float4 source = low_resolution_color(input, at, footprint);
     const float i = guide_value(low_resolution_color(guide, at, footprint));
-    const float p = source[channel];
-    output.write(float4(i, p, p * i, i * i), id);
+    const auto strip = [&](const uint channel) { output.write(float4(i, source[channel], source[channel] * i, i * i), uint2(id.x, id.y + channel * rows)); };
+    const auto strips = [&](const auto... channel) { (strip(channel), ...); };
+    channels == 1U ? strip(0U) : strips(0U, 1U, 2U, 3U);
 }
 
 [[kernel]] void finishing_guided_box(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    texture2d<float, access::sample> input [[texture(1)]],
     const constant float4& controls [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const int rows = int(output.get_height() / uint(controls.z));
-    const int first_row = int(id.y) / rows * rows;
-    const int2 first(0, first_row);
-    const int2 last(int(output.get_width()) - 1, first_row + rows - 1);
-    const int2 step = controls.y > 0.0F ? int2(0, 1) : int2(1, 0);
-    const uint radius = uint(controls.x);
-    const auto sample = [&](const int i) { return input.read(uint2(clamp(int2(id) + step * i, first, last))); };
-    const float4 mean = windowed(radius, sample) / float(2U * radius + 1U);
+    const uint rows = output.get_height() / uint(controls.z);
+    const float first_row = float(id.y / rows * rows);
+    const float2 first = float2(0.5F, first_row + 0.5F);
+    const float2 last = float2(float(output.get_width()) - 0.5F, first_row + float(rows) - 0.5F);
+    const float2 step = controls.y > 0.0F ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F);
+    const float4 mean = box_mean(uint(controls.x), [&](const float offset) { return input.sample(filter_pixel, clamp(float2(id) + 0.5F + step * offset, first, last)); });
     const auto fit = [&] {
         const float variance = max(0.0F, mean.w - mean.x * mean.x);
         const float covariance = mean.z - mean.x * mean.y;

@@ -28,23 +28,26 @@ public static class Contents {
     // --- [ROWS]
 
     public static IO<Seq<RenderContent>> Rows(RhinoDoc doc, RenderContentKind kinds)
-        => IO.lift(() => Seq<(RenderContentKind Kind, IEnumerable<RenderContent> Table)>(
+        => IO.lift(() => toSeq(Listed(doc, kinds)).Strict());
+
+    private static IEnumerable<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds)
+        => Seq<(RenderContentKind Kind, IEnumerable<RenderContent> Table)>(
                 (RenderContentKind.Material, doc.RenderMaterials), (RenderContentKind.Environment, doc.RenderEnvironments), (RenderContentKind.Texture, doc.RenderTextures))
-            .Filter(row => kinds.HasFlag(row.Kind))
-            .Bind(static row => toSeq(row.Table))
-            .Strict());
+            .Where(row => kinds.HasFlag(row.Kind))
+            .SelectMany(static row => row.Table);
 
     public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ComponentRef<RenderContent> row, Seq<string> slots)
         => row.Switch(
                 (Doc: doc, Kinds: kinds),
                 byId: static (state, byId) => IO.lift(() => Optional(RenderContent.FromId(state.Doc, byId.Id)).Filter(found => state.Kinds.HasFlag(KindOf(found)))),
-                byIndex: static (state, byIndex) => Rows(state.Doc, state.Kinds).Map(rows => rows.At(byIndex.Index)),
+                byIndex: static (state, byIndex) => IO.lift(() => Optional(Listed(state.Doc, state.Kinds).ElementAtOrDefault(byIndex.Index))),
                 byName: static (state, byName) => Rows(state.Doc, state.Kinds)
                     .Map(rows => rows.Filter(content => string.Equals(content.Name, byName.Name, StringComparison.Ordinal)))
                     .Bind(named => named.Count > 1
                         ? IO.fail<Option<RenderContent>>(Fault.Of(RhinoReason.Repeated, (state.Kinds, byName.Name)))
                         : IO.pure(named.Head)))
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (kinds, row))))).Bind(top => IO.lift(slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As()));
+            .Bind(found => IO.lift(() => Conversions.Required(found, subject: (kinds, row))
+                .Bind(top => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())));
 
     // --- [LIFECYCLE]
 

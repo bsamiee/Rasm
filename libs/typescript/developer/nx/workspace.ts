@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -56,7 +57,29 @@ class Dependencies extends Schema.Opaque<Dependencies>()(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const packageResolutions = new Map<string, { readonly installed: readonly string[]; readonly packages: readonly string[]; readonly projects: readonly string[] }>();
+const requestToken = new AsyncLocalStorage<object>();
+
+const makeMemory = <K, V>(): (() => Map<K, V>) => {
+    const persistent = new Map<K, V>();
+    const perRequest = new WeakMap<object, Map<K, V>>();
+    return () =>
+        freshOnDisk()
+            ? UndefinedOr.match(requestToken.getStore(), {
+                  onUndefined: () => new Map<K, V>(),
+                  onDefined: (token) =>
+                      UndefinedOr.match(perRequest.get(token), {
+                          onDefined: Function.identity,
+                          onUndefined: () => {
+                              const created = new Map<K, V>();
+                              perRequest.set(token, created);
+                              return created;
+                          },
+                      }),
+              })
+            : persistent;
+};
+
+const packageResolutions = makeMemory<string, { readonly installed: readonly string[]; readonly packages: readonly string[]; readonly projects: readonly string[] }>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -201,14 +224,15 @@ const NxWorkspace = {
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     freshOnDisk,
-    memory: <K, V>(store: Map<K, V>): Map<K, V> => (freshOnDisk() ? new Map<K, V>() : store),
+    makeMemory,
+    withMemory: <A>(run: () => A): A => (freshOnDisk() ? requestToken.run({}, run) : run()),
     cache: <A, Encoded>({ workspaceRoot, name, schema }: { readonly workspaceRoot: string; readonly name: string; readonly schema: Schema.Codec<A, Encoded> }) => {
         const envGeneration = getDaemonClientEnvGeneration();
         const cache = new PluginCache<{ readonly stamp: string; readonly encoded: Encoded }>(dataDirectory(workspaceRoot, `${name}.hash`));
         const optional = Schema.decodeUnknownOption(schema);
         const decodeCached = Schema.decodeEffect(schema);
         const find = (key: object, stamp: string) =>
-            Option.fromUndefinedOr(cache.get(hashObject({ ...key, workspaceRoot }))).pipe(
+            Option.fromUndefinedOr(cache.get(hashObject(key))).pipe(
                 Option.filter((entry) => entry.stamp === stamp),
                 Option.flatMap(({ encoded }) => Option.map(optional(encoded), (decoded) => ({ encoded, decoded }))),
             );
@@ -224,7 +248,7 @@ const NxWorkspace = {
                                     Effect.tap(() =>
                                         Effect.when(
                                             Effect.sync(() => {
-                                                cache.set(hashObject({ ...key, workspaceRoot }), { stamp, encoded });
+                                                cache.set(hashObject(key), { stamp, encoded });
                                                 cache.writeToDisk();
                                             }),
                                             Effect.sync(() => getDaemonClientEnvGeneration() === envGeneration),
@@ -319,7 +343,7 @@ const NxWorkspace = {
         };
     },
     findPackages: (input: { readonly workspaceRoot: string; readonly file: string; readonly specifiers: readonly string[]; readonly loaded: readonly string[]; readonly generated?: { readonly root: string; readonly names: readonly string[] } }) =>
-        NxWorkspace.memory(packageResolutions).getOrInsertComputed(hashObject(input), () => {
+        packageResolutions().getOrInsertComputed(hashObject(input), () => {
             const { workspaceRoot, file, specifiers, loaded, generated } = input;
             const scanned = Array.isReadonlyArrayEmpty(loaded) ? [] : findImports({ [library.name]: loaded.map((at) => join(workspaceRoot, at)) }).flatMap((imported) => [...imported.staticImportExpressions, ...imported.dynamicImportExpressions].map((specifier) => [specifier, imported.file] as const));
             const found = [...specifiers.map((specifier) => [specifier, join(workspaceRoot, file)] as const), ...scanned]

@@ -20,19 +20,23 @@ public sealed record Panel(string Title, Seq<View> Body) {
     public Seq<View> Actions { get; init; }
     public Option<TextField> Search { get; init; }
 
-    public View Drawn
-        => new View.Choice(PhysicalAxis.Horizontal, [
-            new View.Flex(PhysicalAxis.Vertical,
-                Seq<View>(Header(Icon(Glyph), Title, Subtitle, Actions))
-                + Search.Map(static entry => (entry with { Glyph = entry.Glyph | Some(StyleRole.Magnifier) }).Drawn).ToSeq()
-                + Seq(Body.IsEmpty ? new View.Box { Height = Sizing.Grow.Unit } : Scrolled(Body))).Grown,
-            new View.Flex(PhysicalAxis.Vertical, [Icon(Glyph).Head.IfNone(() => new View.Text([Title]) { MaxLines = 1 })]) {
-                Height = Sizing.Grow.Unit,
-            },
-        ]) {
-            Role = StyleRole.Panel,
-            Accessible = new Accessible { Role = AccessRole.Group, Label = Title },
-        }.Grown;
+    public View Drawn {
+        get {
+            Seq<View> icon = Icon(Glyph).Strict();
+            return new View.Choice(PhysicalAxis.Horizontal, [
+                new View.Flex(PhysicalAxis.Vertical,
+                    Seq<View>(Header(icon, Title, Subtitle, Actions))
+                    + Search.Map(static entry => (entry with { Glyph = entry.Glyph | Some(StyleRole.Magnifier) }).Drawn).ToSeq()
+                    + Seq(Body.IsEmpty ? new View.Box { Height = Sizing.Grow.Unit } : Scrolled(Body))).Grown,
+                new View.Flex(PhysicalAxis.Vertical, [icon.Head.IfNone(() => new View.Text([Title]) { MaxLines = 1 })]) {
+                    Height = Sizing.Grow.Unit,
+                },
+            ]) {
+                Role = StyleRole.Panel,
+                Accessible = new Accessible { Role = AccessRole.Group, Label = Title },
+            }.Grown;
+        }
+    }
 
     internal static View.Flex Header(Seq<View> leading, string title, Option<string> subtitle, Seq<View> trailing)
         => new(PhysicalAxis.Horizontal,
@@ -56,10 +60,8 @@ public sealed record Panel(string Title, Seq<View> Body) {
             : s_signals.Find(states.Contains).Map(static signal => (View)new View.Box { Role = StyleRole.Status, States = [signal], Align = UnitPoint.Center });
 
     internal static View Scrolled(Seq<View> content)
-        => content switch {
-            [{ Height.Case: Sizing { Stretches: true } } only] => only,
-            _ => new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, content) { Width = Sizing.Grow.Unit }).Grown,
-        };
+        => content.Head.Filter(only => content.Count is 1 && only.Height.Exists(static sizing => sizing.Stretches))
+            .IfNone(() => new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, content) { Width = Sizing.Grow.Unit }).Grown);
 }
 
 public sealed record Section(string Title, Seq<View> Content) {
@@ -106,6 +108,8 @@ public sealed record Disclosure(View Header, View Content, bool Expanded) {
     public Option<Func<Edit<bool>, IO<Unit>>> Edited { get; init; }
     public StyleRole Role { get; init; } = StyleRole.Header;
 
+    private static readonly View s_blank = Face(open: false) with { Opacity = Fraction.MinValue };
+
     public View Drawn
         => new View.Flex(PhysicalAxis.Vertical,
             Seq(Edited.Match(
@@ -122,11 +126,9 @@ public sealed record Disclosure(View Header, View Content, bool Expanded) {
         };
 
     internal static View Chevron(Option<bool> open, Option<IO<Unit>> toggle)
-        => open.Match(
-            Some: shown => (Face(shown) with { Accessible = new Accessible { Role = AccessRole.Disclosure, Expanded = shown } }) switch {
-                var chevron => toggle.Map(run => new Part.Press(_ => run).Drawn(chevron)).IfNone(chevron),
-            },
-            None: static () => Face(open: false) with { Opacity = Fraction.MinValue });
+        => (from shown in open
+            let chevron = Face(shown) with { Accessible = new Accessible { Role = AccessRole.Disclosure, Expanded = shown } }
+            select toggle.Map(run => new Part.Press(_ => run).Drawn(chevron)).IfNone(chevron)).IfNone(s_blank);
 
     private static View.Box Face(bool open) => new() { Role = StyleRole.Chevron, States = open ? [StyleState.Selected] : [], Align = UnitPoint.Center };
 }
@@ -134,9 +136,10 @@ public sealed record Disclosure(View Header, View Content, bool Expanded) {
 public sealed record Split(PhysicalAxis Along, Seq<(View Content, Factor Weight)> Panes, Func<Edit<Seq<Factor>>, IO<Unit>> Edited) {
     public View Drawn {
         get {
-            double total = Panes.Sum(static pane => (double)(float)pane.Weight);
-            Seq<View> shared = Panes.Map(pane => new Sizing.Percent(new Fraction((float)((float)pane.Weight / total))) switch {
-                var share => Along.Map(horizontal: pane.Content with { Width = share }, vertical: pane.Content with { Height = share }),
+            double total = Panes.Fold(0d, static (sum, pane) => sum + (float)pane.Weight);
+            Seq<View> shared = Panes.Map(pane => {
+                Sizing share = new Sizing.Percent(new Fraction((float)((float)pane.Weight / total)));
+                return Along.Map(horizontal: pane.Content with { Width = share }, vertical: pane.Content with { Height = share });
             });
             View panes = new View.Flex(Along, shared.Intersperse(View.Divider(Along)).Strict()).Grown;
             return Panes.Count > 1
@@ -168,16 +171,21 @@ public sealed record Board<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Func
     public Factor Cell { get; init; } = Factor.Unit;
     public Option<Func<Seq<Key>, Part.Choice>> Choice { get; init; }
 
-    public Fin<View> Drawn
-        => toSeq(SuperEnumerable.Generate(Columns, static count => count / 2).TakeWhile(static count => count > 0))
-            .Traverse(count => Items.Traverse(item => Placed(item, count)).As().Map(tiles => Choice.Match(
-                Some: choice => choice(Items.Map(Keyed)).Drawn(tiles, members => Gridded(members, count)),
-                None: () => Gridded(tiles, count)))).As()
-            .Map(static alternatives => (View)new View.Choice(PhysicalAxis.Horizontal, alternatives) { Width = Sizing.Grow.Unit });
+    public Fin<View> Drawn {
+        get {
+            Seq<(Key Key, View Face, int Columns, int Rows)> tiles = Items.Map(item => (Keyed(item), Face(item), int.Max(1, Span(item)), int.Max(1, Rows(item)))).Strict();
+            Option<Part.Choice> choice = Choice.Map(made => made(tiles.Map(static tile => tile.Key).Strict()));
+            return toSeq(SuperEnumerable.Generate(int.Max(1, Columns), static count => count / 2).TakeWhile(static count => count > 0))
+                .Traverse(count => tiles.Traverse(tile => Placed(tile, count)).As().Map(placed => choice.Match(
+                    Some: made => made.Drawn(placed, members => Gridded(members, count)),
+                    None: () => Gridded(placed, count)))).As()
+                .Map(static alternatives => (View)new View.Choice(PhysicalAxis.Horizontal, alternatives) { Width = Sizing.Grow.Unit });
+        }
+    }
 
-    private Fin<View> Placed(TItem item, int count) {
-        (int columns, int rows) = (int.Clamp(Span(item), 1, count), int.Max(1, Rows(item)));
-        return Factor.Validated(columns * (float)Cell / rows).Map(aspect => Face(item) with { Key = Keyed(item), Spanning = new CellSpan(columns, rows), Aspect = aspect });
+    private Fin<View> Placed((Key Key, View Face, int Columns, int Rows) tile, int count) {
+        int columns = int.Min(tile.Columns, count);
+        return Factor.Validated(columns * (float)Cell / tile.Rows).Map(aspect => tile.Face with { Key = tile.Key, Spanning = new CellSpan(columns, tile.Rows), Aspect = aspect });
     }
 
     private static View.Grid Gridded(Seq<View> tiles, int count)

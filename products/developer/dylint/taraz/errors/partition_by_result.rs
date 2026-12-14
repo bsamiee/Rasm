@@ -11,7 +11,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{TyCtxt, TypeckResults};
 
 use super::receiver_and_arguments;
-use crate::{emit, expanded_externally, fn_item_value, path, resolve, result_parts};
+use crate::{Shared, emit, expanded_externally, fn_item_value, path, resolve, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ pub(crate) struct Pass {
 lint!(Pass; PARTITION_BY_RESULT: "`partition` calls splitting `Result` items by `is_ok`, `is_err`, or an `Ok` or `Err` pattern");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
         Self {
             partition: path(tcx, PathNS::Value, "core::iter::Iterator::partition"),
             cases: resolve(tcx, PathNS::Value, &[("core::result::Result::is_ok", true), ("core::result::Result::is_err", false)]),

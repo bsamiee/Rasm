@@ -50,7 +50,7 @@ public sealed record SceneBackend(
     public Option<Func<Transfer, SKPoint, IO<Unit>>> Lifted { get; init; }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record Hosted {
     public required Seq<Key> Path { get; init; }
     public required SKRect Frame { get; init; }

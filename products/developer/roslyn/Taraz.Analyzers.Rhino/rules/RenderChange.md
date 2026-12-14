@@ -4,14 +4,14 @@ Render change closes only through an effect finalizer.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]                |
-| :-----: | :------- | :--------------------- |
-|  [01]   | Name     | `RenderChange`         |
-|  [02]   | Category | `Rhino.RhinoCommon`    |
-|  [03]   | Severity | Error                  |
-|  [04]   | Analyzer | `RenderChangeAnalyzer` |
-|  [05]   | Code fix | None                   |
-|  [06]   | Reported | Per operation          |
+| [INDEX] | [FIELD]  | [VALUE]             |
+| :-----: | :------- | :------------------ |
+|  [01]   | Name     | `RenderChange`      |
+|  [02]   | Category | `Rhino.RhinoCommon` |
+|  [03]   | Severity | Error               |
+|  [04]   | Analyzer | `RenderChangeRule`  |
+|  [05]   | Code fix | None                |
+|  [06]   | Reported | Per operation       |
 
 ## [02]-[REFUSES]
 

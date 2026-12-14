@@ -2,6 +2,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/perceptual.h"
+#include "graphics/shading/primitives.h"
 #include "viewport/viewport.h"
 
 using namespace metal;
@@ -20,7 +21,7 @@ static inline auto pixel_index(const uint2 at, const uint width) -> uint { retur
 
 static inline auto weighted_sum(device atomic_uint* const words, const uint term) -> void {
     const uint previous = atomic_fetch_add_explicit(words, term, memory_order_relaxed);
-    static_cast<void>(atomic_fetch_add_explicit(words + 1, uint(previous > UINT_MAX - term), memory_order_relaxed));
+    static_cast<void>(previous > UINT_MAX - term ? atomic_fetch_add_explicit(words + 1, 1U, memory_order_relaxed) : 0U);
 }
 
 static inline auto accumulated(const device atomic_uint* const words) -> float {
@@ -55,20 +56,15 @@ static inline auto match_projection(const float coordinate) -> float { return (2
 // --- [STIPPLE]
 
 [[kernel]] void finishing_stipple_initialize(
-    device float2* const seeds [[buffer(0)]], const device uint& initialized [[buffer(1)]], const constant uint4* const settings [[buffer(2)]], const uint id [[thread_position_in_grid]]) {
+    device float2* const seeds [[buffer(0)]], const constant uint4* const settings [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
     const uint4 image = settings[0];
     const uint2 grid = settings[1].xy;
-    const auto fresh = [&] {
-        const uint2 cell(id % grid.x, id / grid.x);
-        const float2 draw = unit_draws(pcg(uint3(id, image.w, 753U))).xy;
-        const uint2 first = cell * image.xy / grid;
-        const uint2 last = (cell + 1U) * image.xy / grid;
-        return float2(first) + (0.15F + draw * 0.7F) * float2(last - first);
-    };
-    seeds[id] = initialized == 0U ? fresh() : seeds[id];
+    const uint2 cell(id % grid.x, id / grid.x);
+    const float2 draw = unit_draws(pcg(uint3(id, image.w, 753U))).xy;
+    const uint2 first = cell * image.xy / grid;
+    const uint2 last = (cell + 1U) * image.xy / grid;
+    seeds[id] = float2(first) + (0.15F + draw * 0.7F) * float2(last - first);
 }
-
-[[kernel]] void finishing_stipple_clear_grid(device atomic_uint* const grid [[buffer(0)]], uint id [[thread_position_in_grid]]) { atomic_store_explicit(grid + id, UINT_MAX, memory_order_relaxed); }
 
 [[kernel]] void finishing_stipple_stamp(
     device atomic_uint* const grid [[buffer(0)]], const device float2* const seeds [[buffer(1)]], const constant uint4* const settings [[buffer(2)]], const uint id [[thread_position_in_grid]]) {
@@ -82,8 +78,6 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     const uint index = atomic_load_explicit(grid + pixel_index(id, output.get_width()), memory_order_relaxed);
     output.write(float4(index == UINT_MAX ? float2(-1.0F) : float2(id), -1.0F, -1.0F), id);
 }
-
-[[kernel]] void finishing_stipple_clear_sums(device atomic_uint* const sums [[buffer(0)]], const uint id [[thread_position_in_grid]]) { atomic_store_explicit(sums + id, 0U, memory_order_relaxed); }
 
 [[kernel]] void finishing_stipple_measure(metal::texture2d<float, metal::access::read> source [[texture(0)]],
     metal::texture2d<float, metal::access::read> cells [[texture(1)]],
@@ -162,8 +156,6 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     output.write(float4(float3(cube_lattice(id, side)) / float(side - 1U), 1.0F), id);
 }
 
-[[kernel]] void finishing_match_clear(device atomic_uint* const histogram [[buffer(0)]], const uint id [[thread_position_in_grid]]) { atomic_store_explicit(histogram + id, 0U, memory_order_relaxed); }
-
 [[kernel]] void finishing_match_sample(texture2d<float, access::sample> source [[texture(0)]],
     texture2d<float, access::sample> reference [[texture(1)]],
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
@@ -185,27 +177,30 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     deposit(target, match_bins);
 }
 
+[[kernel]] void finishing_match_accumulate(device uint* const histograms [[buffer(0)]], const constant uint& bins [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
+    device uint* const cumulative = histograms + id * bins;
+    const auto accumulate = [&](const auto& self, const uint before, const uint bin) -> void {
+        const uint through = before + cumulative[bin];
+        cumulative[bin] = through;
+        bin + 1U < bins ? self(self, through, bin + 1U) : void();
+    };
+    accumulate(accumulate, 0U, 0U);
+}
+
 [[kernel]] void finishing_match_curve(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device atomic_uint* const histogram [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
-    const uint match_bins = output.get_width();
-    const auto totals = [&](const auto& self, const uint3 held, const uint i) -> uint3 {
-        const uint standard = atomic_load_explicit(histogram + i, memory_order_relaxed);
-        const uint reference = atomic_load_explicit(histogram + match_bins + i, memory_order_relaxed);
-        const uint3 next = held + uint3(standard, reference, i < id ? 2U * standard : (i == id ? standard : 0U));
-        return i + 1U < match_bins ? self(self, next, i + 1U) : next;
-    };
-    const uint3 sum = totals(totals, uint3(0U), 0U);
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const standard [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
+    const uint bins = output.get_width();
+    const device uint* const reference = standard + bins;
+    const float2 totals(standard[bins - 1U], reference[bins - 1U]);
+    const float original = (float(id) + 0.5F) / float(bins);
     const auto quantile = [&] {
-        const float target = float(sum.y) * (0.5F * float(sum.z) / float(sum.x));
-        const auto seek = [&](const auto& self, const uint before, const uint i) -> float {
-            const uint votes = atomic_load_explicit(histogram + match_bins + i, memory_order_relaxed);
-            const uint through = before + votes;
-            return votes > 0U && float(through) >= target ? float(i) + saturate((target - float(before)) / float(votes)) : i + 1U < match_bins ? self(self, through, i + 1U) : float(match_bins);
-        };
-        return seek(seek, 0U, 0U) / float(match_bins);
+        const float held = float(id > 0U ? standard[id - 1U] : 0U) + float(standard[id]);
+        const float target = saturate(0.5F * held / totals.x) * totals.y;
+        const uint bin = partition_point(0U, bins - 1U, [&](const uint at) { return reference[at] == 0U || float(reference[at]) < target; });
+        const float before = float(bin > 0U ? reference[bin - 1U] : 0U);
+        return (float(bin) + saturate((target - before) / (float(reference[bin]) - before))) / float(bins);
     };
-    const float original = (float(id) + 0.5F) / float(match_bins);
-    const float recovered = sum.x > 0U && sum.y > 0U ? quantile() : original;
+    const float recovered = all(totals > 0.0F) ? quantile() : original;
     output.write(float4(match_projection(recovered - original + 0.5F)), uint2(id, 0U));
 }
 

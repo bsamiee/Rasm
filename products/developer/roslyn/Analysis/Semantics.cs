@@ -1,77 +1,13 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Analyzers;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal abstract record Rule {
-    internal abstract void Register(CompilationStartAnalysisContext start);
-
-    internal sealed record Operations<T>(ImmutableArray<OperationKind> Kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule where T : IOperation {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterOperationAction(analysis => Emit(Find((T)analysis.Operation, analysis), analysis.ReportDiagnostic), Kinds);
-    }
-
-    internal sealed record Census<T>(
-        ImmutableArray<OperationKind> Kinds,
-        Func<IOperation, OperationAnalysisContext, IEnumerable<(ISymbol Key, T Seen)>> Sight,
-        Func<OperationBlockAnalysisContext, IEnumerable<(ISymbol Key, T Seen)>> Survey,
-        Func<Ledger<T>, CompilationAnalysisContext, IEnumerable<Diagnostic>> Reduce) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start) {
-            ConcurrentDictionary<ISymbol, ImmutableArray<T>> seen = new(SymbolEqualityComparer.Default);
-            ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> bodies = new(SymbolEqualityComparer.Default);
-            void Record(IEnumerable<(ISymbol Key, T Seen)> sightings)
-                => Emit(sightings, sighting => seen.AddOrUpdate(sighting.Key, _ => [sighting.Seen], (_, held) => held.Add(sighting.Seen)));
-            if (!Kinds.IsEmpty) start.RegisterOperationAction(analysis => Record(Sight(analysis.Operation, analysis)), Kinds);
-            start.RegisterOperationBlockAction(block => {
-                ImmutableArray<IOperation> added = [
-                    .. block.OperationBlocks.Where(static held => held is not (IAttributeOperation or IParameterInitializerOperation)).Select(static held => held switch {
-                        ISymbolInitializerOperation initializer => initializer.Value,
-                        IMethodBodyBaseOperation { BlockBody: { } body } => body,
-                        IMethodBodyBaseOperation { ExpressionBody: { } body } => Sole(body) ?? body,
-                        IBlockOperation { Syntax: ArrowExpressionClauseSyntax } body => Sole(body) ?? body,
-                        _ => held,
-                    }),
-                ];
-                ISymbol member = Member(block.OwningSymbol);
-                bodies.AddOrUpdate(member.OriginalDefinition, added, (_, held) => held.AddRange(added));
-                if (!Same(member, block.OwningSymbol))
-                    bodies.AddOrUpdate(block.OwningSymbol.OriginalDefinition, added, (_, held) => held.AddRange(added));
-                Record(Survey(block));
-            });
-            start.RegisterCompilationEndAction(end => Emit(Reduce(
-                new Ledger<T>(seen.ToImmutableDictionary(SymbolEqualityComparer.Default), symbol => bodies.TryGetValue(symbol.OriginalDefinition, out ImmutableArray<IOperation> held) ? held : []),
-                end), end.ReportDiagnostic));
-        }
-    }
-}
-
-internal sealed record Ledger<T>(ImmutableDictionary<ISymbol, ImmutableArray<T>> Seen, Func<ISymbol, ImmutableArray<IOperation>> Bodies) {
-    internal IEnumerable<TCase> Cases<TCase>(ISymbol key) where TCase : T => Seen.TryGetValue(key, out ImmutableArray<T> held) ? held.OfType<TCase>() : [];
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public abstract class RuleAnalyzer(params DiagnosticDescriptor[] rules) : DiagnosticAnalyzer {
-    public sealed override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [.. rules];
-
-    protected virtual GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.None;
-
-    public sealed override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCode);
-        context.RegisterCompilationStartAction(start => Emit(Rules(start.Compilation), rule => rule.Register(start)));
-    }
-
-    private protected abstract IEnumerable<Rule> Rules(Compilation compilation);
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,10 +16,6 @@ internal static class Semantics {
     // --- [REPORTS]
 
     internal static readonly SymbolDisplayFormat s_shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-
-    internal static void Emit<T>(IEnumerable<T> found, Action<T> apply) {
-        foreach (T item in found) apply(item);
-    }
 
     internal static Location Named(IOperation operation)
         => operation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } syntax
@@ -104,11 +36,10 @@ internal static class Semantics {
         internal ImmutableArray<INamedTypeSymbol> Present(params ImmutableArray<string> names) => [.. names.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
     }
 
-    internal static bool Same(ISymbol? symbol, ISymbol? other)
-        => symbol is not null && other is not null && SymbolEqualityComparer.Default.Equals(Declaration(symbol), Declaration(other));
+    internal static bool Same(ISymbol? symbol, ISymbol? other) => symbol is not null && other is not null && DeclarationComparer.s_shared.Equals(symbol, other);
 
     internal static bool Among<T>(ISymbol? symbol, ImmutableArray<T> members) where T : class, ISymbol
-        => symbol is not null && members.Select(Declaration).Contains(Declaration(symbol), SymbolEqualityComparer.Default);
+        => symbol is not null && members.CastArray<ISymbol>().Contains(Declaration(symbol), DeclarationComparer.s_shared);
 
     internal static IEnumerable<T> Chain<T>(T? seed, Func<T, T?> next) where T : class {
         for (T? held = seed; held is not null; held = next(held)) yield return held;
@@ -159,7 +90,7 @@ internal static class Semantics {
     internal static string Label(ISymbol member)
         => member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? $"new {member.ContainingType.Name}" : $"{member.ContainingType.Name}.{member.Name}";
 
-    private static ISymbol Declaration(ISymbol value)
+    internal static ISymbol Declaration(ISymbol value)
         => (value is IMethodSymbol method ? method.AssociatedExtensionImplementation ?? method.ReducedFrom ?? method : value).OriginalDefinition;
 
     // --- [OPERATIONS]
@@ -189,6 +120,12 @@ internal static class Semantics {
         }).Any(argument => argument is { ArgumentKind: ArgumentKind.DefaultValue, Parameter: { } parameter }
             && Marked(parameter, caller)?.ConstructorArguments is [{ Value: string captured }]
             && string.Equals(name, captured, StringComparison.Ordinal));
+
+    /// <summary>Finds code read as data, an expression tree or text a caller argument captures, where a rewrite changes what runs.</summary>
+    internal static bool Quoted(IOperation operation)
+        => operation.SemanticModel is { Compilation: var compilation } && WellKnownTypeProvider.GetOrCreate(compilation) is var types
+        && ((types.Resolved(typeof(Expression<>)) is { } tree && Ancestor<IConversionOperation>(operation, cast => Same(cast.Type, tree)) is not null)
+            || CapturesText(operation, types.Resolved(typeof(CallerArgumentExpressionAttribute))));
 
     internal static IOperation Stripped(IOperation operation)
         => Chain(operation, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null).Last();
@@ -261,4 +198,12 @@ internal static class Semantics {
             ]),
             _ => null,
         };
+}
+
+internal sealed class DeclarationComparer : IEqualityComparer<ISymbol> {
+    internal static readonly DeclarationComparer s_shared = new();
+
+    public bool Equals(ISymbol? x, ISymbol? y) => x is not null && y is not null && SymbolEqualityComparer.Default.Equals(Declaration(x), Declaration(y));
+
+    public int GetHashCode(ISymbol obj) => SymbolEqualityComparer.Default.GetHashCode(Declaration(obj));
 }

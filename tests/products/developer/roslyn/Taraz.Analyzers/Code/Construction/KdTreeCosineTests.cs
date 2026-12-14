@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class KdTreeCosineTests : CSharpAnalyzerVerifier<KdTreeCosineAnalyzer> {
+public sealed class KdTreeCosineTests : CSharpAnalyzerVerifier<KdTreeCosineRule> {
     [Fact]
     public void CosinePruningCanHideTheNearestPoint() {
         IReadOnlyList<double>[] points = [[1d, 1.25d], [2d, 0d], [8d, 8d]];

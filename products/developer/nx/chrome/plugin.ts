@@ -49,7 +49,8 @@ const plugin = Plugin({
                               const listing = posix.join(root, Listing.file);
                               yield* NxWorkspace.decodeOptionalFile(Listing.Json, listing, { root: workspaceRoot, ...Listing.decoding });
                               const packageName = readJson(posix.join(root, 'package.json'), PackageSummary).pipe(Option.flatMapNullishOr(Struct.get('name')));
-                              const dependents = Array.sort((yield* members).filter(({ root: at, names }) => at !== root && Option.exists(packageName, (name) => names.includes(name))).map(Struct.get('projectName')), Order.String);
+                              const matchedDependents = (yield* members).filter(({ root: at, names }) => at !== root && Option.exists(packageName, (name) => names.includes(name)));
+                              const dependents = Array.sort(matchedDependents.map(Struct.get('projectName')), Order.String);
                               const folderName = basename(join(workspaceRoot, root));
                               const build = targetName('build');
                               const pack = targetName('pack');
@@ -76,7 +77,7 @@ const plugin = Plugin({
                                                   target: {
                                                       executor: context.executor('deploy'),
                                                       dependsOn: [pack, ...media],
-                                                      inputs: [VISIBLE],
+                                                      inputs: [NxWorkspace.fileset(listing), NxWorkspace.fileset(root, 'PRIVACY.md'), VISIBLE],
                                                       parallelism: false,
                                                       metadata: { description: 'Updates the Chrome Web Store Developer Dashboard item from store.json, PRIVACY.md, and store images, then submits for review' },
                                                   } satisfies TargetConfiguration,
@@ -85,6 +86,7 @@ const plugin = Plugin({
                                                   verb: 'dry-run',
                                                   target: {
                                                       executor: context.executor('deploy'),
+                                                      inputs: [NxWorkspace.fileset(listing), NxWorkspace.fileset(root, 'PRIVACY.md')],
                                                       parallelism: false,
                                                       options: { dryRun: true, outputsOf: deploy },
                                                       metadata: { description: `Prints each change ${deploy} makes over the packages and images on disk without running builds` },
@@ -101,7 +103,8 @@ const plugin = Plugin({
                                           ],
                                       },
                                   },
-                                  sources: [escapeGlob(file), escapeGlob(listing), ...Option.toArray(packageName).map(() => '**/package.json')],
+                                  sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Option.toArray(packageName).map(() => escapeGlob(posix.join(root, 'package.json'))), ...matchedDependents.map(({ root: at }) => escapeGlob(posix.join(at, 'package.json')))]),
+                                  listings: Option.isSome(packageName) ? ['**/package.json'] : [],
                               };
                           })
                         : Effect.succeed({ sources: [escapeGlob(file)] }),

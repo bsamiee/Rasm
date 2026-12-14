@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DiscardedUndoSerialTests : CSharpAnalyzerVerifier<DiscardedUndoSerialAnalyzer> {
+public sealed class DiscardedUndoSerialTests : CSharpAnalyzerVerifier<DiscardedUndoSerialRule> {
     [Fact]
     public Task RequiresTheSerialEvenWhenTheDocumentIsOptional() => VerifyAnalyzerAsync(
         """

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffAnalyzer> {
+public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffRule> {
     [Fact]
     public Task ReportsDecodeOfPixelsTheSameCodeEncodedAndIgnoresAnUnrelatedEncode() => VerifyAnalyzerAsync(
         """

@@ -14,8 +14,7 @@ namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleReader, Descriptors.s_forwardingProperty, Descriptors.s_foldedMember, Descriptors.s_forwardingMethod) {
+public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, Descriptors.s_forwardingProperty, Descriptors.s_foldedMember, Descriptors.s_forwardingMethod) {
     private abstract record Sighting {
         private Sighting() { }
 
@@ -36,9 +35,9 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
 
     private static readonly Regex s_word = new("[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    protected override GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.Analyze;
+    internal override bool ReadsGeneratedCode => true;
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> cells = [.. s_cells.Select(types.Resolved).OfType<INamedTypeSymbol>(), .. types.Present(s_channels), .. LanguageExtTypes.For(compilation).Atoms];
         ImmutableArray<INamedTypeSymbol> sets = [.. s_sets.Select(types.Resolved).OfType<INamedTypeSymbol>()];
@@ -484,9 +483,8 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ValueFactoryOverloadAnalyzer() : RuleAnalyzer(Descriptors.s_valueFactoryOverload) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueFactoryOverload) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => [new SymbolRule([SymbolKind.NamedType], static (symbol, _) =>
             symbol is INamedTypeSymbol owner
                 ? from named in owner.GetMembers().OfType<IMethodSymbol>()
@@ -520,9 +518,8 @@ public sealed class ValueFactoryOverloadAnalyzer() : RuleAnalyzer(Descriptors.s_
         && (Mentions(invoke.ReturnType, held) || invoke.Parameters.Any(argument => Mentions(argument.Type, held)));
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DefaultComparisonAnalyzer() : RuleAnalyzer(Descriptors.s_defaultComparison) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultComparison) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> numbers = compilation.GetTypesByMetadataName("System.Numerics.INumberBase`1");
         ControlFlow flow = ControlFlow.For(compilation);
@@ -558,9 +555,8 @@ public sealed class DefaultComparisonAnalyzer() : RuleAnalyzer(Descriptors.s_def
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class FuncEquivalentDelegateAnalyzer() : RuleAnalyzer(Descriptors.s_funcEquivalentDelegate) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_funcEquivalentDelegate) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         INamedTypeSymbol? arguments = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(EventArgs));
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);
         ImmutableDictionary<int, INamedTypeSymbol> actions = root.ContainingNamespace.GetTypeMembers(nameof(Action)).ToImmutableDictionary(static type => type.Arity);
@@ -586,9 +582,8 @@ public sealed class FuncEquivalentDelegateAnalyzer() : RuleAnalyzer(Descriptors.
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_sameNameEnumMapping) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNameEnumMapping) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         INamedTypeSymbol enumeration = compilation.GetSpecialType(SpecialType.System_Enum);
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);

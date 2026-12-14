@@ -3,13 +3,12 @@ use clippy_utils::source::snippet_with_context;
 use clippy_utils::sugg::Sugg;
 use clippy_utils::sym;
 use itertools::Itertools as _;
-use rustc_attr_ir::RustcVersion;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprField, ExprKind, StructTailExpr};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, TyCtxt};
 
-use crate::{Gate, emit, expanded_externally, suggest};
+use crate::{Gate, Shared, emit, expanded_externally, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -20,7 +19,7 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { gate: Gate::language(tcx, msrv, sym::type_changing_struct_update) } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { gate: Gate::language(tcx, shared.msrv, sym::type_changing_struct_update) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

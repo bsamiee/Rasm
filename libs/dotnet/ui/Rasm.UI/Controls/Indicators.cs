@@ -90,7 +90,7 @@ public sealed partial class Progress {
 public abstract partial record Content<T> where T : notnull {
     public Option<T> Current => Switch(pending: static pending => pending.Prior, ready: static ready => Some(ready.Value), empty: static _ => Option<T>.None, failed: static _ => Option<T>.None);
 
-    public HashSet<StyleState> States => Map<HashSet<StyleState>>(pending: [StyleState.Busy], ready: [], empty: [], failed: [StyleState.Faulted]);
+    public HashSet<StyleState> States => Switch<HashSet<StyleState>>(pending: static _ => [StyleState.Busy], ready: static _ => [], empty: static _ => [], failed: static _ => [StyleState.Faulted]);
 
     public Option<string> Message
         => Switch(

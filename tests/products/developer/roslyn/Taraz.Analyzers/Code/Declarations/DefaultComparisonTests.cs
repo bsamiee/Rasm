@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultComparisonAnalyzer> {
+public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultComparisonRule> {
     [Fact]
     public Task DistinguishesATypeParametersDefaultFromAnExplicitNullSentinel() => VerifyAnalyzerAsync(
         """

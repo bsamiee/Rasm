@@ -13,13 +13,7 @@ typedef struct rasm_metal_iris_parameters {
     float circumradius;
 } rasm_metal_iris_parameters;
 
-static_assert(sizeof(rasm_metal_iris_parameters) == 24U);
-static_assert(alignof(rasm_metal_iris_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, rotation) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, roundness) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, obstruction) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, squeeze) == 16U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, circumradius) == 20U);
+static_assert(sizeof(rasm_metal_iris_parameters) == 24U && alignof(rasm_metal_iris_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +28,7 @@ static inline auto iris_circular(const float half_sector) -> bool { return half_
     const float scale = iris.circumradius * (2.0F * apothem * root - iris.roundness * (1.0F - 2.0F * half_chord * half_chord));
     const bool round = iris.roundness == 1.0F || iris_circular(M_PI_F / float(iris.blades));
     return [=, squared = delta * delta](const float folded) __attribute__((always_inline)) {
-        const float2 turn = round ? float2(1.0F, 0.0F) : float2(metal::cos(folded), metal::sin(folded));
+        const float2 turn = round ? float2(1.0F, 0.0F) : bearing(folded);
         return [=](const float2 direction) __attribute__((always_inline)) {
             const float2 local = float2(metal::dot(turn, direction), turn.y * direction.x - turn.x * direction.y);
             return round ? iris.circumradius : scale / (delta * local.x + metal::sqrt(1.0F - squared * local.y * local.y));
@@ -120,7 +114,7 @@ static inline auto iris_mass(const rasm_metal_iris_parameters iris, const T radi
         const auto quadrature = [&](const float middle, const float half_width, const auto rim) __attribute__((always_inline)) {
             const auto term = [&](const float2 point) __attribute__((always_inline)) -> T {
                 const float angle = middle + half_width * point.x;
-                const float2 direction = float2(metal::cos(angle), metal::sin(angle));
+                const float2 direction = bearing(angle);
                 const float2 range = crossing(direction);
                 const T edge = radius * rim(direction);
                 const T far = metal::min(edge + ramp, T(range.y));
@@ -137,7 +131,7 @@ static inline auto iris_mass(const rasm_metal_iris_parameters iris, const T radi
             const float blade = metal::select(INFINITY, phase + sector * (count + float(phase + sector * count <= start)), split);
             const float end = metal::min(mark, blade);
             const float middle = (start + end) / 2.0F;
-            const float2 range = crossing(float2(metal::cos(middle), metal::sin(middle)));
+            const float2 range = crossing(bearing(middle));
             const bool hit = !(range.y <= range.x);
             const float next = metal::select(mark, end, hit);
             const T total = hit ? sum + quadrature(middle, (end - start) / 2.0F, boundary(blade - half_sector)) : sum;

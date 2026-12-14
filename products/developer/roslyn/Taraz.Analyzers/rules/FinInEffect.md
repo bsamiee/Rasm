@@ -9,7 +9,7 @@ Result value inside an effect, fail through the effect.
 |  [01]   | Name     | `FinInEffect`                    |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `FinInEffectAnalyzer`            |
+|  [04]   | Analyzer | `FinInEffectRule`                |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

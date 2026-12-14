@@ -1,36 +1,37 @@
 import { isTokenIdent, isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
-import { Array, Data, Match, Option, Predicate, pipe, Result, Schema } from 'effect';
+import { Array, Option, Predicate, pipe, Result, Schema } from 'effect';
 import type { AtRule, Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
+import { Source } from '#/ast/source';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SHADOW_HINT = /:(?:host(?:-context)?|:slotted)|\\/iu;
 const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
+const DIRECTION = new Set([':dir']);
+const DESCENT = new Set([' ', '>']);
+const parser = selectorParser();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isDirection = Schema.is(Schema.Literals(['ltr', 'rtl']));
 
-class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string; readonly ast: Option.Option<selectorParser.Root> }> {
+class Selector extends Source<Rule> {
     // --- [PARSING]
 
-    static readonly #parser = selectorParser();
-    static readonly #held = new WeakMap<Rule, Selector>();
+    static readonly #read = (rule: Rule): string => Source.verbatim(rule.selector, rule.raws.selector);
+    static readonly of = Source.cached(Selector.#read, (fields): Selector => new Selector(fields));
 
+    readonly ast = Result.getSuccess(Result.try(() => parser.astSync(this.source)));
+    readonly offset = 0;
     #resolution?: { readonly parent: Option.Option<selectorParser.Root> | undefined; readonly ast: Option.Option<selectorParser.Root> };
 
-    static of(rule: Rule): Selector {
-        const { selector } = rule.raws;
-        const source = selector?.value === rule.selector ? selector.raw : rule.selector;
-        const held = Selector.#held.get(rule);
-        return held?.source === source
-            ? held
-            : pipe(new Selector({ rule, source, ast: Result.getSuccess(Result.try(() => Selector.#parser.astSync(source))) }), (parsed) => {
-                  Selector.#held.set(rule, parsed);
-                  return parsed;
-              });
+    protected get text(): string {
+        return Selector.#read(this.node);
+    }
+
+    protected set text(next: string) {
+        this.node.assign({ selector: next });
     }
 
     static owner({ parent }: AtRule | Declaration | Rule): Option.Option<Rule> {
@@ -38,7 +39,7 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
     }
 
     get resolved(): Option.Option<selectorParser.Root> {
-        const parent = Option.map(Selector.owner(this.rule), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
+        const parent = Option.map(Selector.owner(this.node), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
         const held = this.#resolution;
         return held !== undefined && held.parent === parent
             ? held.ast
@@ -50,10 +51,8 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
 
     // --- [NODES]
 
-    static readonly #nodes = new WeakMap<selectorParser.Root, readonly selectorParser.Node[]>();
-
-    static nodes(ast: selectorParser.Root): readonly selectorParser.Node[] {
-        return Selector.#nodes.getOrInsertComputed(ast, (root) => Selector.#flatten(root.nodes));
+    static nodes(container: selectorParser.Root | selectorParser.Selector | selectorParser.Pseudo): readonly selectorParser.Node[] {
+        return container.nodes.flatMap((node) => (selectorParser.isContainer(node) ? [node, ...Selector.nodes(node)] : [node]));
     }
 
     static pseudoName({ value }: selectorParser.Pseudo): string {
@@ -62,109 +61,81 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
         return isTokenIdent(name) ? `${value.slice(0, colons)}${name[4].value.toLowerCase()}` : value.toLowerCase();
     }
 
+    static isPseudo(node: selectorParser.Node | undefined, names: ReadonlySet<string>): node is selectorParser.Pseudo {
+        return selectorParser.isPseudo(node) && names.has(Selector.pseudoName(node));
+    }
+
     static compound(node: selectorParser.Node): readonly selectorParser.Node[] {
-        return Option.match(Option.fromNullishOr(node.parent), {
-            onNone: () => [node],
-            onSome: (parent) => pipe(parent.index(node), (at) => [...Array.takeWhile(parent.nodes.slice(0, at).toReversed(), Predicate.not(selectorParser.isCombinator)).toReversed(), node, ...Array.takeWhile(parent.nodes.slice(at + 1), Predicate.not(selectorParser.isCombinator))]),
-        });
+        const at = node.parent?.index(node) ?? 0;
+        const siblings = node.parent?.nodes ?? [node];
+        return siblings.slice(siblings.slice(0, at).findLastIndex(selectorParser.isCombinator) + 1, Option.getOrUndefined(Array.findFirstIndex(siblings, (part, index) => index > at && selectorParser.isCombinator(part))));
     }
 
-    get pseudos(): readonly selectorParser.Pseudo[] {
-        return Option.toArray(this.ast).flatMap((ast) => Selector.nodes(ast).filter(selectorParser.isPseudo));
-    }
-
-    static #flatten(items: readonly selectorParser.Node[]): readonly selectorParser.Node[] {
-        return items.flatMap((item) => (selectorParser.isContainer(item) ? [item, ...Selector.#flatten(item.nodes)] : [item]));
-    }
-
-    // --- [REWRITES]
-
-    static readonly #children = Match.fn((node: selectorParser.Node, _target: selectorParser.Node, _replacement: string) => node).pipe(
-        Match.withReturnType<string>(),
-        Match.when(
-            (item): item is selectorParser.Pseudo => item.type === 'pseudo' && item.nodes.length > 0,
-            (pseudo, _node, target, replacement) => `${pseudo.rawSpaceBefore}${pseudo.value}(${pseudo.nodes.map((child) => Selector.#replace(child, target, replacement)).join(',')})${pseudo.rawSpaceAfter}`,
-        ),
-        Match.when({ type: 'root' }, (root, _node, target, replacement) => root.nodes.map((child) => Selector.#replace(child, target, replacement)).join(',')),
-        Match.when({ type: 'selector' }, (selector, _node, target, replacement) => selector.nodes.map((child) => Selector.#replace(child, target, replacement)).join('')),
-        Match.orElse((leaf) => leaf.toString()),
-    );
-
-    static #replace(node: selectorParser.Node, target: selectorParser.Node, replacement: string): string {
-        return node === target ? `${node.rawSpaceBefore}${replacement}${node.rawSpaceAfter}` : Selector.#children(node, target, replacement);
+    has(names: ReadonlySet<string>): boolean {
+        return Option.exists(this.ast, (ast) => Selector.nodes(ast).some((node) => Selector.isPseudo(node, names)));
     }
 
     // --- [IDENTITY]
 
     get canonical(): string {
-        return Selector.#normalize(Option.match(this.resolved, { onNone: () => this.rule.selector, onSome: (ast) => ast.toString() }));
+        return normalize(Option.match(this.resolved, { onNone: () => this.node.selector, onSome: String }));
     }
 
-    static descendsFrom(rule: Rule, ancestor: Rule): boolean {
-        return Option.exists(Option.all([Selector.of(rule).resolved, Selector.of(ancestor).resolved]), ([inner, outer]) => {
-            const enclosing = [...outer.nodes.map((selector) => ({ text: Selector.#normalize(selector.toString()), size: selector.nodes.length })), ...(outer.nodes.length > 1 ? [{ text: Selector.#normalize(`:is(${outer.nodes.map((selector) => selector.toString().trim()).join(',')})`), size: 1 }] : [])];
-            return inner.nodes.every((selector) =>
-                selector.nodes.some(
-                    (part, index, parts) =>
+    descendsFrom(ancestor: Selector): boolean {
+        return Option.exists(Option.all([this.resolved, ancestor.resolved]), ([inner, outer]) => {
+            const enclosing = [...outer.nodes, ...(outer.nodes.length > 1 ? parser.astSync(`:is(${outer.nodes.join(',')})`).nodes : [])].map((selector) => ({ text: normalize(selector.toString()), size: selector.nodes.length }));
+            return inner.nodes.every(({ nodes: parts }) =>
+                parts.some(
+                    (part, index) =>
                         selectorParser.isCombinator(part) &&
-                        (part.value === ' ' || part.value === '>') &&
-                        !parts.slice(index + 1).some((segment) => selectorParser.isCombinator(segment) && segment.value === '||') &&
+                        DESCENT.has(part.value) &&
+                        !parts.slice(index).some((later) => selectorParser.isCombinator(later) && later.value === '||') &&
                         enclosing.some(({ text, size }) => {
                             const first = Math.max(0, parts.slice(0, index).findLastIndex(selectorParser.isCombinator) + 2 - size);
-                            return parts
-                                .keys()
-                                .drop(first)
-                                .take(Math.max(0, index - size + 1 - first))
-                                .some((start) => Selector.#normalize(parts.slice(start, start + size).join('')) === text);
+                            return parts.slice(first, index).some((_, shift) => first + shift + size <= index && normalize(parts.slice(first + shift, first + shift + size).join('')) === text);
                         }),
                 ),
             );
         });
     }
 
-    static families<V extends string | number>(rule: Rule, pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>) {
-        return Option.toArray(Selector.of(rule).resolved).flatMap((ast) =>
-            ast.nodes.length === 1
-                ? Selector.nodes(ast).flatMap((node) =>
-                      pick(node).pipe(
-                          Option.map(({ wildcard, variant }) => ({ family: Selector.#normalize(Selector.#replace(ast, node, wildcard)), variant, node, ast })),
-                          Option.toArray,
-                      ),
-                  )
-                : [],
-        );
-    }
-
-    static #normalize(text: string): string {
-        return tokenize({ css: text })
-            .map((token) => (isTokenWhitespace(token) ? ' ' : token[1]))
-            .join('')
-            .trim();
+    families<V extends string | number>(pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>) {
+        return Array.fromOption(this.resolved)
+            .filter(({ length }) => length === 1)
+            .flatMap((ast) =>
+                Selector.nodes(ast).flatMap((node, index) =>
+                    Array.fromOption(pick(node)).map(({ wildcard, variant }) => {
+                        const copy = ast.clone();
+                        Selector.nodes(copy)[index]?.replaceWith(selectorParser.tag({ value: wildcard, spaces: node.spaces }));
+                        return { family: normalize(copy.toString()), rule: this.node, variant, node, ast };
+                    }),
+                ),
+            );
     }
 
     // --- [CONTEXT]
 
     get refines(): boolean {
-        return Option.exists(this.ast, (ast) => ast.nodes.every((selector) => selector.nodes.some(selectorParser.isNesting) && !selector.nodes.some((node) => selectorParser.isCombinator(node) || selectorParser.isPseudoElement(node))));
+        return Option.exists(this.ast, (ast) => ast.every((selector) => selector.some(selectorParser.isNesting) && !selector.some((node) => selectorParser.isCombinator(node) || selectorParser.isPseudoElement(node))));
     }
 
     get direction() {
-        return this.resolved.pipe(
-            Option.flatMap(({ nodes }) =>
-                Option.all(
-                    nodes.map((selector) =>
-                        Option.fromNullishOr(selector.last).pipe(Option.flatMap((last) => Array.findFirst(Selector.compound(last), (node) => (selectorParser.isPseudo(node) && Selector.pseudoName(node) === ':dir' ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none())))),
-                    ),
-                ),
-            ),
-            Option.flatMap((directions) => Option.filter(Array.head(directions), (first) => directions.every((direction) => direction === first))),
-        );
+        const directions = Array.fromOption(this.resolved).flatMap((ast) => ast.map(({ last }) => Array.findFirst(last === undefined ? [] : Selector.compound(last), (node) => (Selector.isPseudo(node, DIRECTION) ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none()))));
+        return Option.flatMap(Option.all(directions), (found) => Option.filter(Array.head(found), (first) => found.every((direction) => direction === first)));
     }
 
     static isShadow(rule: Rule): boolean {
-        return SHADOW_HINT.test(rule.selector) && Selector.of(rule).pseudos.some((pseudo) => SHADOW_PSEUDOS.has(Selector.pseudoName(pseudo)));
+        return rule.selector.includes(':') && Selector.of(rule).has(SHADOW_PSEUDOS);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const normalize = (text: string): string =>
+    tokenize({ css: text })
+        .map((token) => (isTokenWhitespace(token) ? ' ' : token[1]))
+        .join('')
+        .trim();
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,8 +1,15 @@
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <bit>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "rhino/core/boundary.hpp"
@@ -17,48 +24,83 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto move_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::int32_t position) -> std::expected<void, Refusal> {
-    ON_SimpleArray<ON_DECAL_CRC> all_crcs;
-    decals.GetDecalCRCs(all_crcs);
-    const auto count = static_cast<std::size_t>(all_crcs.Count());
-    const auto others = all_crcs | std::views::filter([crc](ON_DECAL_CRC held) { return crc != held; }) | std::ranges::to<std::vector>();
-    return all(require(others.size() < count, Refusal::missing), require(others.size() + 1U == count, Refusal::mismatched))
-        .and_then([&] { return require(position >= 0 && static_cast<std::size_t>(position) <= others.size(), Refusal::out_of_range); })
-        .and_then([&] { return require(decals.MoveDecalAfter(crc, position == 0 ? ON_NIL_DECAL_CRC : others[static_cast<std::size_t>(position - 1)]), Refusal::declined); });
+    ON_SimpleArray<ON_DECAL_CRC> order;
+    decals.GetDecalCRCs(order);
+    const auto held = static_cast<std::int32_t>(std::ranges::distance(order.begin(), std::ranges::find(order, crc)));
+    return require(held < order.Count(), Refusal::missing)
+        .and_then([&] { return require(std::ranges::count(order, crc) == 1, Refusal::mismatched); })
+        .and_then([&] { return require(position >= 0 && position < order.Count(), Refusal::out_of_range); })
+        .and_then([&] { return require(decals.MoveDecalAfter(crc, position == 0 ? ON_NIL_DECAL_CRC : order[position > held ? position : position - 1]), Refusal::declined); });
 }
 
-auto apply_decal_edit(ON_Decal& staged, const rasm_rhino_decal_edit& edit) -> std::expected<void, Refusal> {
-    const auto transform = std::bit_cast<ON_Xform>(edit.transform);
-    return require(edit.operation != rasm_rhino_decal_operation_transform || transform.IsValid(), Refusal::invalid).transform([&] {
-        edit.operation == rasm_rhino_decal_operation_show ? staged.SetIsVisible(edit.visible != 0U) : staged.ApplyTransformation(transform);
+auto update_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, const ON_Decal& decal) -> std::expected<std::uint32_t, Refusal> {
+    const auto next = static_cast<std::uint32_t>(decal.DecalCRC());
+    return require(decals.UpdateDecal(crc, decal), Refusal::declined).transform([next] { return next; });
+}
+
+auto restage_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::invocable<ON_Decal&> auto restage) -> std::expected<std::uint32_t, Refusal> {
+    const std::unique_ptr<const ON_Decal> current{decals.NewDecalForRead(crc)};
+    return present(current.get(), Refusal::missing).and_then([&](const ON_Decal& held) {
+        ON_Decal staged{held};
+        std::invoke(restage, staged);
+        return update_decal(decals, crc, staged);
     });
 }
 
-auto decal_edit(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
-    const auto crc = static_cast<ON_DECAL_CRC>(edit.crc);
-    const auto update = [&](const ON_Decal& held) {
-        const auto next = static_cast<std::uint32_t>(held.DecalCRC());
-        return require(decals.UpdateDecal(crc, held), Refusal::declined).transform([next] { return next; });
-    };
-    const auto stage = [&](const ON_Decal& held) {
-        ON_Decal staged{held};
-        return apply_decal_edit(staged, edit).and_then([&] { return update(staged); });
-    };
-    switch (edit.operation) {
-    case rasm_rhino_decal_operation_update:
-        return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then(update);
-    case rasm_rhino_decal_operation_transform:
-    case rasm_rhino_decal_operation_show: {
-        const std::unique_ptr<const ON_Decal> current{decals.NewDecalForRead(crc)};
-        return present(current.get(), Refusal::missing).and_then(stage);
-    }
-    case rasm_rhino_decal_operation_order:
-        return move_decal(decals, crc, edit.position).transform([&] { return edit.crc; });
-    case rasm_rhino_decal_operation_remove:
-        return require(decals.RemoveDecal(crc), Refusal::missing).transform([] static { return 0U; });
-    case rasm_rhino_decal_operation_cull:
-        return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; });
-    }
-    return std::unexpected{Refusal::invalid};
+constexpr Correspondence decal_edits{
+    Row{
+        .encoded = rasm_rhino_decal_operation_update,
+        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
+            return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return update_decal(decals, edit.crc, decal); });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_decal_operation_transform,
+        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
+            return check(std::bit_cast<ON_Xform>(edit.transform)).and_then([&](const ON_Xform& by) {
+                return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.ApplyTransformation(by); });
+            });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_decal_operation_show,
+        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
+            return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.SetIsVisible(edit.visible != 0U); });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_decal_operation_order,
+        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
+            return move_decal(decals, edit.crc, edit.position).transform([&] { return edit.crc; });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_decal_operation_remove,
+        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
+            return require(decals.RemoveDecal(edit.crc), Refusal::missing).transform([] static { return 0U; });
+        },
+    },
+    Row{
+        .encoded = rasm_rhino_decal_operation_cull,
+        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit&) static -> std::expected<std::uint32_t, Refusal> {
+            return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; });
+        },
+    },
+};
+
+static_assert(decal_edits.rows.size() == magic_enum::enum_count<rasm_rhino_decal_operation>());
+
+auto remove_override(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> std::expected<void, Refusal> {
+    auto& refs = attributes.m_dmref;
+    refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), std::ranges::remove(refs, viewport, &ON_DisplayMaterialRef::m_viewport_id).begin())));
+    return {};
+}
+
+auto add_override(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport, const ON_UUID& mode) -> std::expected<void, Refusal> {
+    ON_DisplayMaterialRef reference;
+    reference.m_viewport_id = viewport;
+    reference.m_display_material_id = mode;
+    return require(attributes.AddDisplayMaterialRef(reference), Refusal::declined);
 }
 
 auto with_attributes(void* const staged) -> std::expected<std::reference_wrapper<ON_3dmObjectAttributes>, Refusal> {
@@ -67,17 +109,15 @@ auto with_attributes(void* const staged) -> std::expected<std::reference_wrapper
 
 auto overrides_of(const CRhinoDoc& found, std::span<const rasm_rhino_uuid> objects) -> std::vector<rasm_rhino_override> {
     const auto serial = found.RuntimeSerialNumber();
-    return objects
-           | std::views::transform([serial](rasm_rhino_uuid id) { return borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); })
-           | std::views::join
-           | std::views::transform([](const CRhinoObject& object) static {
-                 const auto id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId());
-                 return object.Attributes().m_dmref | std::views::transform([id](const ON_DisplayMaterialRef& ref) {
-                     return rasm_rhino_override{.object_id = id, .viewport = std::bit_cast<rasm_rhino_uuid>(ref.m_viewport_id), .material = std::bit_cast<rasm_rhino_uuid>(ref.m_display_material_id)};
-                 });
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
+    std::vector<rasm_rhino_override> rows;
+    rows.reserve(objects.size());
+    std::ranges::for_each(objects | std::views::transform([serial](rasm_rhino_uuid id) { return borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); }) | std::views::join,
+        [&rows](const CRhinoObject& object) {
+            rows.append_range(object.Attributes().m_dmref | std::views::transform([id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())](const ON_DisplayMaterialRef& ref) {
+                return rasm_rhino_override{.object_id = id, .viewport = std::bit_cast<rasm_rhino_uuid>(ref.m_viewport_id), .material = std::bit_cast<rasm_rhino_uuid>(ref.m_display_material_id)};
+            }));
+        });
+    return rows;
 }
 
 auto decal_states(const ON_3dmObjectAttributes& held) -> std::expected<std::vector<rasm_rhino_decal_state>, Refusal> {
@@ -103,26 +143,15 @@ auto decal_states(const ON_3dmObjectAttributes& held) -> std::expected<std::vect
 
 extern "C" rasm_rhino_status rasm_rhino_document_overrides_read(
     uint32_t document, const rasm_rhino_uuid* _Nullable ids, size_t count, void* context, void (*receive)(void*, const rasm_rhino_override* _Nullable, size_t)) noexcept {
-    return boundary([=] { return build_from(overrides_of, document_of(document), elements_of(ids, count)).transform([=](const auto& values) { receive(context, values.data(), values.size()); }); });
+    return boundary(
+        [=](auto& deliver) { return build_from(overrides_of, document_of(document), elements_of(ids, count)).transform([&](const auto& rows) { deliver(context, rows.data(), rows.size()); }); },
+        borrowed(receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_document_override_write(void* staged, rasm_rhino_uuid viewport, rasm_rhino_uuid mode) noexcept {
     return boundary([=] {
         return with_attributes(staged).and_then([id = std::bit_cast<ON_UUID>(viewport), value = std::bit_cast<ON_UUID>(mode)](ON_3dmObjectAttributes& attributes) {
-            auto& refs = attributes.m_dmref;
-            return ON_UuidIsNil(value) ? [&] {
-                auto* const retained = std::ranges::remove(refs, id, &ON_DisplayMaterialRef::m_viewport_id).begin();
-                refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), retained)));
-                return std::expected<void, Refusal>{};
-            }()
-                                       : [&] {
-                                             ON_DisplayMaterialRef reference;
-                                             reference.m_viewport_id = id;
-                                             reference.m_display_material_id = value;
-                                             static_cast<void>(attributes.AddDisplayMaterialRef(reference));
-                                             return require(std::ranges::any_of(refs, [&](const ON_DisplayMaterialRef& row) { return row.m_viewport_id == id && row.m_display_material_id == value; }),
-                                                 Refusal::declined);
-                                         }();
+            return ON_UuidIsNil(value) ? remove_override(attributes, id) : add_override(attributes, id, value);
         });
     });
 }
@@ -131,20 +160,24 @@ extern "C" rasm_rhino_status rasm_rhino_document_attributes_edit(void* staged, c
     return boundary(
         borrowed(crc),
         [staged](const rasm_rhino_decal_edit& change) {
-            return with_attributes(staged).and_then([&change](ON_3dmObjectAttributes& attributes) {
-                ON_DecalObjectAttributesWrapper decals{attributes};
-                return decal_edit(decals, change);
-            });
+            return build_from(
+                [&change](ON_3dmObjectAttributes& attributes, auto apply) {
+                    ON_DecalObjectAttributesWrapper decals{attributes};
+                    return apply(decals, change);
+                },
+                with_attributes(staged),
+                decal_edits.decode(change.operation));
         },
         borrowed(edit));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_document_decals_read(const void* attributes, void* context, void (*receive)(void*, const rasm_rhino_decal_state* _Nullable, size_t)) noexcept {
-    return boundary([=] {
-        return present(ON_3dmObjectAttributes::Cast(static_cast<const ON_Object*>(attributes)), Refusal::mismatched).and_then(decal_states).transform([=](const auto& rows) {
-            receive(context, rows.data(), rows.size());
-        });
-    });
+    return boundary(
+        [=](auto& deliver, const ON_Object& object) {
+            return present(ON_3dmObjectAttributes::Cast(&object), Refusal::mismatched).and_then(decal_states).transform([&](const auto& rows) { deliver(context, rows.data(), rows.size()); });
+        },
+        borrowed(receive),
+        borrowed(static_cast<const ON_Object*>(attributes)));
 }
 
 }

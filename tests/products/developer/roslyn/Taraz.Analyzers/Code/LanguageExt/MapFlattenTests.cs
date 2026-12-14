@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class MapFlattenTests : CSharpAnalyzerVerifier<MapFlattenAnalyzer> {
+public sealed class MapFlattenTests : CSharpAnalyzerVerifier<MapFlattenRule> {
     [Fact]
     public Task ReportsOneArgumentLanguageExtMapThenFlattenAndIgnoresIndexedOrExternalMap() => VerifyAnalyzerAsync(
         """

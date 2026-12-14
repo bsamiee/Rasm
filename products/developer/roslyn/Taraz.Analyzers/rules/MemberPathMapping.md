@@ -9,7 +9,7 @@ Mapping method returns a source member path, map the property.
 |  [01]   | Name     | `MemberPathMapping`              |
 |  [02]   | Category | `Code.Mapperly`                  |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `MemberPathMappingAnalyzer`      |
+|  [04]   | Analyzer | `MemberPathMappingRule`          |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

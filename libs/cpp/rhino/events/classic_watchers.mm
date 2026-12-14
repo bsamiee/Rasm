@@ -45,7 +45,7 @@ public:
         const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
         return contain(unchanged, [&] {
             auto staged = layer_index_list | std::ranges::to<std::vector>();
-            const bool answered = interested(rasm_rhino_event_kind_delete_layer_check) && ask(rasm_rhino_event_kind_delete_layer_check, staged, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
+            const bool answered = ask(rasm_rhino_event_kind_delete_layer_check, staged, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
             const auto replaced = [&] {
                 std::ranges::copy(staged, layer_index_list.begin());
                 return 2;
@@ -89,7 +89,7 @@ public:
     }
 };
 
-auto start_classic_watcher(const Watch& watch) -> std::shared_ptr<Watcher> { return std::make_shared<Classic_watcher>(watch, watch.headless_documents(), watch.headless_application()); }
+auto start_classic_watcher(const Watch& watch) -> std::unique_ptr<Watcher> { return std::make_unique<Classic_watcher>(watch, watch.headless_documents(), watch.headless_application()); }
 
 }
 

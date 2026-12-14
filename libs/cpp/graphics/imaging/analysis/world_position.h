@@ -10,6 +10,8 @@ typedef struct World_position_parameters {
     rasm_metal_packed_float4x4 axes;
 } World_position_parameters;
 
+static_assert(sizeof(World_position_parameters) == 216U && alignof(World_position_parameters) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

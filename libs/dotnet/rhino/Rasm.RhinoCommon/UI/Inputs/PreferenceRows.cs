@@ -62,19 +62,18 @@ public static class PreferenceRows {
     private static ValueRow<TControl, T> Bound<TControl, T>(ValueRow<TControl, T> row, IO<Option<T>> current, Func<T, IO<Unit>> write, Func<T, IO<IO<Unit>>> swap, HostEvent<Unit> signal)
         where TControl : Control
         where T : notnull
-        => Ref(Option<IO<Unit>>.None) switch {
-            var restore => row with {
-                Current = current,
-                Changes = row.Changes.Add(signal),
-                Edited = edit => edit.Switch(
-                    (Restore: restore, Write: write, Swap: swap),
-                    changed: static (state, held) => held.Applies
-                        ? state.Restore.Exchange(static _ => None).Bind(_ => state.Write(held.Value))
-                        : atomicIO(() => state.Restore.Value).Bind(prior => prior.Match(
-                            Some: _ => state.Write(held.Value),
-                            None: IO<Unit> () => state.Swap(held.Value).Bind(back => atomicIO(() => state.Restore.Value = Some(back))).Map(unit))),
-                    cancel: static (state, _) => state.Restore.Exchange(static _ => None).Bind(static prior => prior.IfNone(IO.pure(unit)))),
-            },
+        => row with {
+            Current = current,
+            Changes = row.Changes.Add(signal),
+            Edited = edit => edit.Applied.Traverse(write).As().Map(unit),
+            Stored = Some<Func<Ref<Option<IO<Unit>>>, Edit<T>, IO<Unit>>>((restore, edit) => edit.Switch(
+                (Restore: restore, Write: write, Swap: swap),
+                changed: static (state, held) => held.Applies
+                    ? state.Restore.Exchange(static _ => None).Bind(_ => state.Write(held.Value))
+                    : atomicIO(() => state.Restore.Value).Bind(prior => prior.Match(
+                        Some: _ => state.Write(held.Value),
+                        None: IO<Unit> () => state.Swap(held.Value).Bind(back => atomicIO(() => state.Restore.Value = Some(back))).Map(unit))),
+                cancel: static (state, _) => state.Restore.Exchange(static _ => None).Bind(static prior => prior.IfNone(IO.pure(unit))))),
         };
 
     private static IO<Unit> Ignored<T>(Edit<T> _) where T : notnull => IO.pure(unit);

@@ -4,14 +4,14 @@ UI or document read in a solver-thread `Process`, run on the UI thread.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]                |
-| :-----: | :------- | :--------------------- |
-|  [01]   | Name     | `UiThreadRead`         |
-|  [02]   | Category | `Rhino.Grasshopper`    |
-|  [03]   | Severity | Error                  |
-|  [04]   | Analyzer | `UiThreadReadAnalyzer` |
-|  [05]   | Code fix | None                   |
-|  [06]   | Reported | Compilation end        |
+| [INDEX] | [FIELD]  | [VALUE]             |
+| :-----: | :------- | :------------------ |
+|  [01]   | Name     | `UiThreadRead`      |
+|  [02]   | Category | `Rhino.Grasshopper` |
+|  [03]   | Severity | Error               |
+|  [04]   | Analyzer | `UiThreadReadRule`  |
+|  [05]   | Code fix | None                |
+|  [06]   | Reported | Compilation end     |
 
 ## [02]-[REFUSES]
 

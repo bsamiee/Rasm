@@ -9,7 +9,7 @@ Qualified name around a project declaration, rename the declaration.
 |  [01]   | Name     | `ShadowedName`                   |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `QualifiedNameAnalyzer`          |
+|  [04]   | Analyzer | `QualifiedNameRule`              |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

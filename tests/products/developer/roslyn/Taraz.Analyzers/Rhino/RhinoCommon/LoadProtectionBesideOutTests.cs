@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class LoadProtectionBesideOutTests : CSharpAnalyzerVerifier<LoadProtectionBesideOutAnalyzer> {
+public sealed class LoadProtectionBesideOutTests : CSharpAnalyzerVerifier<LoadProtectionBesideOutRule> {
     [Fact]
     public Task ChecksTheOutValueWrittenByTheSameInvocation() => VerifyAnalyzerAsync(
         """

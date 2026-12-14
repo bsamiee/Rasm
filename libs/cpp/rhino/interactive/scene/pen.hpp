@@ -1,9 +1,11 @@
 #pragma once
 
+#include <ankerl/unordered_dense.h>
+
 #include <array>
 #include <bit>
 #include <cstdint>
-#include <memory>
+#include <tuple>
 
 namespace rasm::rhino::scene {
 
@@ -18,20 +20,19 @@ struct Pen_key {
 
     auto dashed() const noexcept -> bool { return pattern[0] > 0.0F && pattern[1] > 0.0F; }
 
-    auto operator==(const Pen_key& other) const noexcept -> bool {
-        return color == other.color && halo == other.halo && std::bit_cast<std::array<std::uint32_t, 2>>(pattern) == std::bit_cast<std::array<std::uint32_t, 2>>(other.pattern)
-               && std::bit_cast<std::uint32_t>(thickness) == std::bit_cast<std::uint32_t>(other.thickness)
-               && std::bit_cast<std::uint32_t>(halo_thickness) == std::bit_cast<std::uint32_t>(other.halo_thickness);
+    auto words() const noexcept -> std::array<std::uint64_t, 3> { return std::bit_cast<std::array<std::uint64_t, 3>>(*this); }
+
+    auto operator==(const Pen_key& other) const noexcept -> bool { return words() == other.words(); }
+};
+
+struct Pen_hash {
+    auto operator()(const Pen_key& key) const noexcept -> std::uint64_t {
+        return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>>{}(std::tuple_cat(key.words()));
     }
 };
 
 struct Release_pen {
     auto operator()(CRhinoDisplayPen* pen) const noexcept -> void;
-};
-
-struct Pen {
-    Pen_key key{};
-    std::unique_ptr<CRhinoDisplayPen, Release_pen> native;
 };
 
 }

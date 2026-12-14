@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderAnalyzer> {
+public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderRule> {
     [Fact]
     public Task ReportsDirectCallsWhenEveryUseBindsTheSameOverload() => VerifyAnalyzerAsync(
         """

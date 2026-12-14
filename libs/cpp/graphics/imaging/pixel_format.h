@@ -29,7 +29,6 @@ typedef struct pixel_layout {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // pixel_block.bytes of zero marks a format or plane without a linear transfer
-[[gnu::nothrow]] pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options);
 [[gnu::nothrow]] pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
 [[gnu::nothrow]] size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block);
 

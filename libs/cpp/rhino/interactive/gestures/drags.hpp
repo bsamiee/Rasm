@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ankerl/unordered_dense.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <array>
@@ -86,7 +87,7 @@ public:
     auto allows(const CRhinoGetPoint& getter) const -> bool;
 
 private:
-    std::flat_map<unsigned int, ON_UuidList> objects_;
+    std::flat_map<unsigned int, ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>> objects_;
 };
 
 // --- [POINTERS]
@@ -136,9 +137,11 @@ struct Frame {
     auto axes() const [[clang::lifetimebound]] -> std::span<const std::size_t> { return std::span{slots}.first(count); }
 };
 
-struct Rail_path {
-    std::shared_ptr<const ON_Curve> curve;
-    std::optional<double> length;
+struct Motion_start {
+    Frame frame;
+    ON_Xform inverse;
+    std::shared_ptr<const ON_Curve> rail{};
+    std::optional<double> length{};
 };
 
 struct Located_ruler {
@@ -147,13 +150,11 @@ struct Located_ruler {
 };
 
 struct Sample {
-    ON_3dPoint pointer;
-    ON_3dPoint start;
-    std::optional<ON_3dPoint> base;
     ON_Line ray;
     std::optional<std::array<ON_3dVector, 2>> trackball;
     std::optional<ON_Xform> transform{};
     bool constrained{};
+    bool snapped{};
 };
 
 // --- [EVENTS]
@@ -175,9 +176,7 @@ struct Event {
 class Lowering {
 public:
     Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
-    Lowering(const Lowering&) = delete("one loop serves one hold");
     Lowering(Lowering&&) noexcept = default;
-    auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one hold");
     auto operator=(Lowering&&) noexcept -> Lowering& = default;
     ~Lowering() = default;
 
@@ -195,16 +194,33 @@ private:
 
 // --- [HOLDING]
 
+struct Anchor_key {
+    ON_Xform before;
+    ON_3dPoint after;
+    std::vector<double> held;
+    std::vector<double> values;
+
+    auto operator==(const Anchor_key&) const -> bool = default;
+};
+
+struct Anchors {
+    Anchor_key key;
+    std::vector<ON_2dPoint> points;
+};
+
 struct Drag {
     Settings settings;
     scene::Drag_base base;
     std::vector<double> initials;
     std::vector<double> workspace;
-    std::vector<Rail_path> rails;
+    std::vector<Motion_start> motions;
+    std::vector<rasm_rhino_motion> outer;
     std::vector<rasm_rhino_range> frames;
-    ON_Xform placed;
     std::vector<std::uint32_t> order;
+    std::vector<rasm_rhino_join> joins;
+    std::optional<Anchors> anchors{};
     std::optional<Capture> capture{};
+    ON_Xform inverse;
     ON_3dPoint start;
     ON_3dPoint sampled;
     ON_3dPoint geared;
@@ -233,8 +249,7 @@ public:
     Gestures(std::weak_ptr<scene::List> list,
         std::uint32_t document,
         std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered,
-        std::function<void(Hold held, scene::Clock::time_point now)> ended,
-        scene::Clock::time_point boot);
+        std::function<void(Hold held, scene::Clock::time_point now)> ended);
     Gestures(Gestures&&) = delete("one event monitor serves one owner");
     auto operator=(Gestures&&) -> Gestures& = delete("one event monitor serves one owner");
     ~Gestures();
@@ -290,6 +305,8 @@ private:
 
     auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, Refusal>;
 
+    auto objects() -> CRhinoXformObjectList& { return const_cast<CRhinoXformObjectList&>(ObjectList()); }
+
     Subject& subject_;
     Snap_exclusions exclusions_;
     std::expected<Sampled, Refusal> sampled_{std::unexpect, Refusal::missing};
@@ -319,12 +336,11 @@ private:
 
 // --- [CONSTRAINTS]
 
-auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> std::optional<Frame>;
+auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> Frame;
 
 auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
 
-auto settings_of(const scene::Reader& reader, std::span<const Rail_path> rails, const ON_Xform& outer, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
-    -> std::expected<Settings, Refusal>;
+auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document) -> std::expected<Settings, Refusal>;
 
 // --- [SOLVING]
 
@@ -339,9 +355,9 @@ inline auto stepped(double value, double increment) noexcept -> double {
     return std::isfinite(snapped) ? snapped : value;
 }
 
-auto placement_of(const scene::Reader& reader, std::span<const double> values) -> ON_Xform;
+auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform;
 
-auto outer_of(const scene::Reader& reader, std::span<const double> values) -> ON_Xform;
+auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion>;
 
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
     return scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions) | std::views::filter([component](const rasm_rhino_motion& motion) {
@@ -358,14 +374,8 @@ inline auto gauge_of(const scene::Reader& reader) -> const ON_Xform& { return re
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 
-auto invert(const scene::Reader& reader,
-    const Sample& sample,
-    std::span<const Rail_path> rails,
-    std::span<const double> initials,
-    std::span<const double> currents,
-    std::span<double> requested,
-    const std::flat_map<std::uint32_t, double>& increments,
-    bool snapped) -> void;
+auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
+    -> void;
 
 // --- [VALUES]
 
@@ -421,8 +431,8 @@ auto cancel(scene::List& list, Hold held, scene::Clock::time_point now) -> void;
 
 template <std::invocable Step>
 auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
-    auto settled = std::invoke(step);
-    return settled ? *std::move(settled) : settle(step);
+    auto settled = std::views::iota(std::uint64_t{0}) | std::views::transform([&step](std::uint64_t) { return std::invoke(step); }) | std::views::join;
+    return *settled.begin();
 }
 
 auto gizmo(scene::State& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, Refusal>;

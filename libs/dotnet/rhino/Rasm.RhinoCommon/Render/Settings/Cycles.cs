@@ -38,7 +38,12 @@ public static class Cycles {
 
     public static IO<SettingsNode> Node => Installed("RhinoCycles").Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)));
 
-    private static IO<Guid> Installed(string name) => IO.lift(() => Conversions.Present(PlugIn.IdFromName(name)).ToFin(Fault.Of(RhinoReason.Missing, name)));
+    private static readonly AtomHashMap<string, Guid> s_installed = AtomHashMap<string, Guid>();
+
+    private static IO<Guid> Installed(string name)
+        => IO.lift(() => s_installed.Find(name).Match(
+            Some: Fin<Guid> (held) => held,
+            None: () => Conversions.Required(Conversions.Present(PlugIn.IdFromName(name)), subject: name).Map(id => s_installed.FindOrAdd(name, id))));
 
     // --- [DOCUMENTS]
 

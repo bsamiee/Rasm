@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SkippedFinalizerTests : CSharpAnalyzerVerifier<SkippedFinalizerAnalyzer> {
+public sealed class SkippedFinalizerTests : CSharpAnalyzerVerifier<SkippedFinalizerRule> {
     [Fact]
     public Task FindsAnEvaluatedFailureReachingCleanupAndPreservesDeferredOperations() => VerifyAnalyzerAsync(
         """

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanAnalyzer> {
+public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanRule> {
     [Fact]
     public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality() => VerifyThinktectureAnalyzerAsync(
         """

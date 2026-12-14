@@ -29,20 +29,25 @@ public sealed record SceneBatch {
         => new() {
             View = later.View | View,
             Workflow = later.Workflow | Workflow,
-            Transforms = Transforms.AddOrUpdateRange(later.Transforms.AsIterable()),
-            DynamicLights = DynamicLights.AddOrUpdateRange(later.DynamicLights.AsIterable()),
+            Transforms = Merged(Transforms, later.Transforms),
+            DynamicLights = Merged(DynamicLights, later.DynamicLights),
             Settings = later.Settings | Settings,
-            Environments = Environments.AddOrUpdateRange(later.Environments.AsIterable()),
+            Environments = Merged(Environments, later.Environments),
             Skylight = later.Skylight | Skylight,
             Sun = later.Sun | Sun,
-            Lights = Lights.AddOrUpdateRange(later.Lights.AsIterable()),
-            Materials = Materials.AddOrUpdateRange(later.Materials.AsIterable()),
-            Meshes = Meshes.AddOrUpdateRange(later.Meshes.AsIterable()),
-            Instances = Instances.AddOrUpdateRange(later.Instances.AsIterable()),
+            Lights = Merged(Lights, later.Lights),
+            Materials = Merged(Materials, later.Materials),
+            Meshes = Merged(Meshes, later.Meshes),
+            Instances = Merged(Instances, later.Instances),
             Ground = later.Ground | Ground,
-            ClippingPlanes = ClippingPlanes.AddOrUpdateRange(later.ClippingPlanes.AsIterable()),
+            ClippingPlanes = Merged(ClippingPlanes, later.ClippingPlanes),
             Display = later.Display | Display,
         };
+
+    private static HashMap<TKey, T> Merged<TKey, T>(HashMap<TKey, T> earlier, HashMap<TKey, T> later)
+        => later.IsEmpty ? earlier
+            : later.Count >= earlier.Count ? later + earlier
+            : earlier.AddOrUpdateRange(later.AsIterable());
 }
 
 public sealed record SceneLight(Light Data, Option<uint> MaterialId);

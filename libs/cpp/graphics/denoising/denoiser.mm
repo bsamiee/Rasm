@@ -4,7 +4,6 @@
 #import <Metal/MTLCommandQueue.h>
 #include <OpenImageDenoise/oidn.hpp>
 #include <os/log.h>
-#include <stdckdint.h>
 
 #include <algorithm>
 #include <array>
@@ -12,67 +11,119 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "graphics/denoising/errors.hpp"
 
 namespace {
 
+using graphics::denoising::Failure;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
+template <typename Key, typename Value>
+struct Row {
+    Key key;
+    Value value;
+};
+
 struct Pixel_layout {
-    rasm_metal_pixel_format key;
     oidn::Format format;
     std::size_t stride;
 };
 
-struct Status_entry {
-    oidn::Error error;
-    rasm_metal_status status;
+struct Filter_option {
+    const char* _Nonnull name;
+    rasm_metal_denoise_flags flag;
+    bool when;
 };
 
-struct Quality_entry {
-    rasm_metal_denoise_quality key;
-    oidn::Quality value;
-};
-
-struct Filter_plan {
+struct Filter_kind {
     const char* _Nonnull type;
     const char* _Nonnull primary;
-    std::array<std::optional<const char* _Nonnull>, 2> enabled{};
+    std::span<const Filter_option> options;
+    bool scaled;
+    bool guided;
 };
 
-struct Denoise_images {
-    id<MTLBuffer> _Nonnull image;
-    id<MTLBuffer> _Nonnull output;
-    id<MTLBuffer> _Nullable albedo;
-    id<MTLBuffer> _Nullable normal;
-};
-
-struct Denoise_request {
-    Denoise_images images;
-    Pixel_layout layout;
+struct Filter_shape {
     std::uint32_t width;
     std::uint32_t height;
-    std::optional<float> input_scale;
-    oidn::Quality quality;
-    Filter_plan filter;
+    rasm_metal_pixel_format format;
+    rasm_metal_denoise_quality quality;
+    rasm_metal_denoise_flags flags;
+    bool albedo;
+    bool normal;
+    bool in_place;
+
+    auto operator==(const Filter_shape&) const -> bool = default;
 };
 
-using graphics::denoising::Failure;
+struct Denoise_job {
+    std::array<id<MTLBuffer> _Nullable, 4> images;
+    Filter_shape shape;
+    Filter_kind kind;
+    Pixel_layout layout;
+    oidn::Quality quality;
+    float input_scale;
+};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::array statuses{
+    Row{oidn::Error::None, rasm_metal_status_done},
+    Row{oidn::Error::OutOfMemory, rasm_metal_status_out_of_memory},
+    Row{oidn::Error::InvalidArgument, rasm_metal_status_invalid},
+    Row{oidn::Error::InvalidOperation, rasm_metal_status_invalid},
+    Row{oidn::Error::UnsupportedHardware, rasm_metal_status_unsupported},
+};
+
+constexpr std::array qualities{
+    Row{rasm_metal_denoise_quality_fast, oidn::Quality::Fast},
+    Row{rasm_metal_denoise_quality_balanced, oidn::Quality::Balanced},
+    Row{rasm_metal_denoise_quality_high, oidn::Quality::High},
+};
+
+constexpr std::array pixel_layouts{
+    Row{rasm_metal_pixel_format_float4, Pixel_layout{.format = oidn::Format::Float3, .stride = 4U * sizeof(float)}},
+    Row{rasm_metal_pixel_format_half4, Pixel_layout{.format = oidn::Format::Half3, .stride = 4U * sizeof(std::uint16_t)}},
+};
+
+constexpr std::array beauty_options{
+    Filter_option{.name = "hdr", .flag = rasm_metal_denoise_flags_ldr_srgb, .when = false},
+    Filter_option{.name = "srgb", .flag = rasm_metal_denoise_flags_ldr_srgb, .when = true},
+    Filter_option{.name = "cleanAux", .flag = rasm_metal_denoise_flags_clean_aux, .when = true},
+};
+
+constexpr std::array lightmap_options{Filter_option{.name = "directional", .flag = rasm_metal_denoise_flags_directional, .when = true}};
+
+constexpr std::array kinds{
+    Row{rasm_metal_denoise_kind_beauty, Filter_kind{.type = "RT", .primary = "color", .options = beauty_options, .scaled = true, .guided = true}},
+    Row{rasm_metal_denoise_kind_lightmap, Filter_kind{.type = "RTLightmap", .primary = "color", .options = lightmap_options, .scaled = true, .guided = false}},
+    Row{rasm_metal_denoise_kind_albedo, Filter_kind{.type = "RT", .primary = "albedo", .options = {}, .scaled = false, .guided = false}},
+    Row{rasm_metal_denoise_kind_normal, Filter_kind{.type = "RT", .primary = "normal", .options = {}, .scaled = false, .guided = false}},
+};
 
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct rasm_metal_denoiser {
+    struct Lane {
+        oidn::FilterRef filter{};
+        std::optional<Filter_shape> committed{};
+    };
+
     oidn::DeviceRef device;
     std::mutex mutex{};
-    std::optional<oidn::FilterRef> submitted{};
+    std::array<Lane, kinds.size()> lanes{};
+    bool pending{};
     std::optional<Failure> deferred_failure{};
 
     explicit rasm_metal_denoiser(oidn::DeviceRef device_in)
@@ -83,188 +134,118 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr std::array status_table{
-    Status_entry{.error = oidn::Error::None, .status = rasm_metal_status_done},
-    Status_entry{.error = oidn::Error::OutOfMemory, .status = rasm_metal_status_out_of_memory},
-    Status_entry{.error = oidn::Error::InvalidArgument, .status = rasm_metal_status_invalid},
-    Status_entry{.error = oidn::Error::InvalidOperation, .status = rasm_metal_status_invalid},
-    Status_entry{.error = oidn::Error::UnsupportedHardware, .status = rasm_metal_status_unsupported},
-};
-
-constexpr std::array quality_table{
-    Quality_entry{.key = rasm_metal_denoise_quality_fast, .value = oidn::Quality::Fast},
-    Quality_entry{.key = rasm_metal_denoise_quality_balanced, .value = oidn::Quality::Balanced},
-    Quality_entry{.key = rasm_metal_denoise_quality_high, .value = oidn::Quality::High},
-};
-
-constexpr std::array pixel_layout_table{
-    Pixel_layout{.key = rasm_metal_pixel_format_float4, .format = oidn::Format::Float3, .stride = 4U * sizeof(float)},
-    Pixel_layout{.key = rasm_metal_pixel_format_half4, .format = oidn::Format::Half3, .stride = 4U * sizeof(std::uint16_t)},
-};
-
-constexpr auto has_flag(rasm_metal_denoise_flags flags, rasm_metal_denoise_flags bit) noexcept -> bool { return (flags & bit) != 0U; }
-
-template <auto Key, typename Row, std::size_t Count>
-constexpr auto row_of(const std::array<Row, Count>& rows, auto key) noexcept -> std::optional<Row> {
-    const auto found = std::ranges::find(rows, key, Key);
-    return found != rows.end() ? std::optional{*found} : std::nullopt;
+template <typename Key, typename Value, std::size_t Count>
+constexpr auto value_of(const std::array<Row<Key, Value>, Count>& rows, Key key) noexcept -> std::optional<Value> {
+    const auto found = std::ranges::find(rows, key, &Row<Key, Value>::key);
+    return found != rows.end() ? std::optional{found->value} : std::nullopt;
 }
 
-constexpr auto status_of(oidn::Error error) noexcept -> rasm_metal_status {
-    return row_of<&Status_entry::error>(status_table, error).transform([](Status_entry row) static { return row.status; }).value_or(rasm_metal_status_failed);
+constexpr auto has_flag(std::uint32_t flags, rasm_metal_denoise_flags bit) noexcept -> bool { return (flags & bit) != 0U; }
+
+constexpr auto accepts(const Filter_kind& kind, const rasm_metal_denoise_request& request) noexcept -> bool {
+    const auto options = std::ranges::fold_left(kind.options, 0U, [](std::uint32_t held, const Filter_option& option) static { return held | option.flag; });
+    const bool guided = request.albedo_buffer != nullptr || request.normal_buffer != nullptr || has_flag(request.flags, rasm_metal_denoise_flags_clean_aux);
+    return (request.flags & ~options) == 0U && (kind.scaled || request.input_scale == 0.0F) && (!guided || (kind.guided && request.albedo_buffer != nullptr));
 }
 
 auto check_device(oidn::DeviceRef& device) -> std::expected<void, Failure> {
     const char* message = nullptr;
     const auto error = device.getError(message);
-    return error == oidn::Error::None ? std::expected<void, Failure>{} : std::unexpected{graphics::denoising::described_failure(status_of(error), message != nullptr ? message : "")};
+    return error == oidn::Error::None
+               ? std::expected<void, Failure>{}
+               : std::unexpected{graphics::denoising::described_failure(value_of(statuses, error).value_or(rasm_metal_status_failed), message != nullptr ? message : "")};
 }
 
-auto checked_total_bytes(std::uint32_t width, std::uint32_t height, std::size_t pixel_stride) noexcept -> std::expected<std::size_t, Failure> {
-    std::size_t row_bytes = 0U;
-    std::size_t total_bytes = 0U;
-    return width != 0U && height != 0U && !ckd_mul(&row_bytes, std::size_t{width}, pixel_stride) && !ckd_mul(&total_bytes, row_bytes, std::size_t{height})
-               ? std::expected<std::size_t, Failure>{total_bytes}
-               : std::unexpected{Failure{.status = rasm_metal_status_invalid}};
-}
-
-auto decode_filter(const rasm_metal_denoise_request& request) noexcept -> std::optional<Filter_plan> {
-    const bool albedo = request.albedo_buffer != nullptr;
-    const bool normal = request.normal_buffer != nullptr;
-    switch (request.kind) {
-    case rasm_metal_denoise_kind_beauty: {
-        constexpr auto flags = rasm_metal_denoise_flags_clean_aux | rasm_metal_denoise_flags_ldr_srgb;
-        const bool clean_aux = has_flag(request.flags, rasm_metal_denoise_flags_clean_aux);
-        const bool srgb = has_flag(request.flags, rasm_metal_denoise_flags_ldr_srgb);
-        return (request.flags & ~flags) == 0U && (albedo || (!normal && !clean_aux))
-                   ? std::optional{Filter_plan{.type = "RT", .primary = "color", .enabled = {srgb ? "srgb" : "hdr", clean_aux ? std::optional{"cleanAux"} : std::nullopt}}}
-                   : std::nullopt;
-    }
-    case rasm_metal_denoise_kind_lightmap: {
-        const bool directional = has_flag(request.flags, rasm_metal_denoise_flags_directional);
-        return (request.flags & ~rasm_metal_denoise_flags_directional) == 0U && !albedo && !normal
-                   ? std::optional{Filter_plan{.type = "RTLightmap", .primary = "color", .enabled = {directional ? std::optional{"directional"} : std::nullopt}}}
-                   : std::nullopt;
-    }
-    case rasm_metal_denoise_kind_albedo:
-    case rasm_metal_denoise_kind_normal:
-        return request.flags == rasm_metal_denoise_flags_none && !albedo && !normal && request.input_scale == 0.0F
-                   ? std::optional{Filter_plan{.type = "RT", .primary = request.kind == rasm_metal_denoise_kind_albedo ? "albedo" : "normal"}}
-                   : std::nullopt;
-    }
-    return std::nullopt;
-}
-
-auto decode_images(const rasm_metal_denoise_request& request, std::size_t bytes) -> std::expected<Denoise_images, Failure> {
+auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<Denoise_job, Failure> {
+    const auto layout = value_of(pixel_layouts, request.format);
+    const auto quality = value_of(qualities, request.quality);
+    const auto kind = value_of(kinds, request.kind);
     const auto image = (__bridge id<MTLBuffer>)request.image_buffer;
-    const auto output = request.output_buffer != nullptr ? (__bridge id<MTLBuffer>)request.output_buffer : image;
-    const auto albedo = (__bridge id<MTLBuffer>)request.albedo_buffer;
-    const auto normal = (__bridge id<MTLBuffer>)request.normal_buffer;
-    const auto fits = [bytes](id<MTLBuffer> _Nullable buffer) { return buffer == nil || buffer.length >= bytes; };
-    const bool valid = image != nil && fits(image) && (output == image || fits(output)) && fits(albedo) && fits(normal);
-    return valid ? std::expected<Denoise_images, Failure>{Denoise_images{
-                       .image = static_cast<id<MTLBuffer> _Nonnull>(image),
-                       .output = static_cast<id<MTLBuffer> _Nonnull>(output),
-                       .albedo = albedo,
-                       .normal = normal,
+    const std::array<id<MTLBuffer> _Nullable, 4> images{
+        image,
+        request.output_buffer != nullptr ? (__bridge id<MTLBuffer>)request.output_buffer : image,
+        (__bridge id<MTLBuffer>)request.albedo_buffer,
+        (__bridge id<MTLBuffer>)request.normal_buffer,
+    };
+    const auto holds_extent = [&](id<MTLBuffer> _Nullable buffer) { return buffer == nil || buffer.length / layout->stride / request.height >= request.width; };
+    const bool valid = image != nil && layout && quality && kind && request.reserved == 0U && request.width != 0U && request.height != 0U && std::isfinite(request.input_scale)
+                       && request.input_scale >= 0.0F && accepts(*kind, request) && std::ranges::all_of(images, holds_extent);
+    return valid ? std::expected<Denoise_job, Failure>{Denoise_job{
+                       .images = images,
+                       .shape =
+                           {
+                               .width = request.width,
+                               .height = request.height,
+                               .format = request.format,
+                               .quality = request.quality,
+                               .flags = request.flags,
+                               .albedo = images[2] != nil,
+                               .normal = images[3] != nil,
+                               .in_place = images[1] == images[0] || images[1] == images[2] || images[1] == images[3],
+                           },
+                       .kind = *kind,
+                       .layout = *layout,
+                       .quality = *quality,
+                       .input_scale = request.input_scale > 0.0F ? request.input_scale : std::numeric_limits<float>::quiet_NaN(),
                    }}
                  : std::unexpected{Failure{.status = rasm_metal_status_invalid}};
 }
 
-auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<Denoise_request, Failure> {
-    const auto layout = row_of<&Pixel_layout::key>(pixel_layout_table, request.format);
-    const auto quality = row_of<&Quality_entry::key>(quality_table, request.quality).transform([](Quality_entry row) static { return row.value; });
-    const auto filter = decode_filter(request);
-    const bool valid = layout && quality && filter && request.reserved == 0U && std::isfinite(request.input_scale) && request.input_scale >= 0.0F;
-    const auto required_bytes = valid ? checked_total_bytes(request.width, request.height, layout->stride) : std::unexpected{Failure{.status = rasm_metal_status_invalid}};
-    return required_bytes.and_then([&](std::size_t bytes) { return decode_images(request, bytes); }).transform([&](Denoise_images images) {
-        return Denoise_request{
-            .images = std::move(images),
-            .layout = *layout,
-            .width = request.width,
-            .height = request.height,
-            .input_scale = request.input_scale > 0.0F ? std::optional{request.input_scale} : std::nullopt,
-            .quality = *quality,
-            .filter = *filter,
-        };
-    });
-}
-
-auto map_buffer(oidn::DeviceRef& device, id<MTLBuffer> _Nonnull buffer) -> std::expected<oidn::BufferRef, Failure> {
-    oidn::BufferRef mapped = device.newBuffer(buffer);
-    return mapped ? std::expected<oidn::BufferRef, Failure>{std::move(mapped)} : std::unexpected{check_device(device).error_or(Failure{.status = rasm_metal_status_failed})};
-}
-
-auto bind_images(oidn::DeviceRef& device, oidn::FilterRef& filter, const Denoise_request& request) -> std::expected<void, Failure> {
-    const auto& images = request.images;
-    const auto bind = [&](const char* _Nonnull channel, const oidn::BufferRef& buffer) {
-        filter.setImage(channel, buffer, request.layout.format, request.width, request.height, 0U, request.layout.stride);
-    };
-    const auto bind_guide = [&](const char* _Nonnull channel, id<MTLBuffer> _Nullable buffer) -> std::expected<void, Failure> {
-        return buffer != nil ? map_buffer(device, static_cast<id<MTLBuffer> _Nonnull>(buffer)).transform([&](const oidn::BufferRef& mapped) { bind(channel, mapped); })
-                             : std::expected<void, Failure>{};
-    };
-    const auto output = map_buffer(device, images.image).and_then([&](oidn::BufferRef primary) {
-        bind(request.filter.primary, primary);
-        return images.output == images.image ? std::expected<oidn::BufferRef, Failure>{std::move(primary)} : map_buffer(device, images.output);
-    });
-    return output.transform([&](const oidn::BufferRef& mapped) { bind("output", mapped); }).and_then([&] { return bind_guide("albedo", images.albedo); }).and_then([&] {
-        return bind_guide("normal", images.normal);
-    });
-}
-
-auto wait_for_filter(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
+auto wait_for_filters(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
     denoiser.device.sync();
-    denoiser.submitted.reset();
+    denoiser.pending = false;
     return check_device(denoiser.device);
 }
 
-auto build_filter(rasm_metal_denoiser& denoiser, const Denoise_request& request) -> std::expected<oidn::FilterRef, Failure> {
-    auto& device = denoiser.device;
-    auto filter = device.newFilter(request.filter.type);
-    const auto bound = filter ? bind_images(device, filter, request) : std::unexpected{check_device(device).error_or(Failure{.status = rasm_metal_status_failed})};
-    return bound
-        .and_then([&] {
-            std::ranges::for_each(request.filter.enabled | std::views::join, [&](const char* name) { filter.set(name, true); });
-            std::ranges::for_each(request.input_scale, [&](float scale) { filter.set("inputScale", scale); });
-            filter.set("quality", request.quality);
-            return check_device(device);
-        })
-        .and_then([&] {
-            auto previous = denoiser.submitted ? wait_for_filter(denoiser) : std::expected<void, Failure>{};
-            denoiser.deferred_failure = std::move(denoiser.deferred_failure).or_else([&] -> std::optional<Failure> { return previous ? std::nullopt : std::optional{std::move(previous).error()}; });
-            filter.commit();
-            return check_device(device);
-        })
-        .transform([&] { return std::move(filter); });
+auto settle(rasm_metal_denoiser& denoiser, bool reshaped) -> void {
+    auto previous = reshaped && denoiser.pending ? wait_for_filters(denoiser) : std::expected<void, Failure>{};
+    denoiser.deferred_failure = std::move(denoiser.deferred_failure).or_else([&] -> std::optional<Failure> { return previous ? std::nullopt : std::optional{std::move(previous).error()}; });
+}
+
+auto configure(const oidn::DeviceRef& device, oidn::FilterRef& filter, const Denoise_job& job) -> void {
+    const std::array channels{job.kind.primary, "output", "albedo", "normal"};
+    std::ranges::for_each(std::views::zip(channels, job.images) | std::views::take(job.kind.guided ? 4 : 2), [&](const auto& bound) {
+        const auto& [channel, buffer] = bound;
+        buffer != nil ? filter.setImage(channel, device.newBuffer(static_cast<id<MTLBuffer> _Nonnull>(buffer)), job.layout.format, job.shape.width, job.shape.height, 0U, job.layout.stride)
+                      : filter.unsetImage(channel);
+    });
+    std::ranges::for_each(job.kind.options, [&](const Filter_option& option) { filter.set(option.name, has_flag(job.shape.flags, option.flag) == option.when); });
+    filter.set("inputScale", job.input_scale);
+    filter.set("quality", job.quality);
+}
+
+auto commit_filter(rasm_metal_denoiser& denoiser, rasm_metal_denoiser::Lane& lane, const Denoise_job& job) -> std::expected<void, Failure> {
+    settle(denoiser, std::exchange(lane.committed, std::nullopt) != job.shape);
+    lane.filter = lane.filter ? std::move(lane.filter) : denoiser.device.newFilter(job.kind.type);
+    configure(denoiser.device, lane.filter, job);
+    lane.filter.commit();
+    return check_device(denoiser.device).transform([&] { lane.committed = job.shape; });
 }
 
 auto make_denoiser(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<rasm_metal_denoiser>, Failure> {
     oidn::getError();
     oidn::DeviceRef device = oidn::newMetalDevice(queue);
-    return device ? [&] {
-        device.commit();
-        return check_device(device).transform([&] { return std::make_unique<rasm_metal_denoiser>(std::move(device)); });
-    }()
-                  : std::unexpected{check_device(device).error_or(Failure{.status = rasm_metal_status_failed})};
+    device.commit();
+    return check_device(device).transform([&] { return std::make_unique<rasm_metal_denoiser>(std::move(device)); });
 }
 
 auto synchronize(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
-    auto current = wait_for_filter(denoiser);
+    auto current = wait_for_filters(denoiser);
     auto previous = std::exchange(denoiser.deferred_failure, std::nullopt);
     return previous ? std::unexpected{std::move(*previous)} : std::move(current);
 }
 
-auto log_synchronization_failure(const Failure& failure) noexcept -> void {
-    os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str());
+auto log_failure(const std::expected<void, Failure>& synchronized) noexcept -> void {
+    std::ranges::for_each(synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()}, [](const Failure& failure) static {
+        os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str());
+    });
 }
 
-auto submit_filter(rasm_metal_denoiser& denoiser, oidn::FilterRef filter) -> std::expected<void, Failure> {
-    denoiser.submitted.emplace(std::move(filter)).executeAsync();
+auto submit(rasm_metal_denoiser& denoiser, rasm_metal_denoiser::Lane& lane) -> std::expected<void, Failure> {
+    denoiser.pending = true;
+    lane.filter.executeAsync();
     return check_device(denoiser.device).or_else([&](Failure failure) -> std::expected<void, Failure> {
-        const auto synchronized = wait_for_filter(denoiser);
-        const auto cleanup_failure = synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()};
-        std::ranges::for_each(cleanup_failure, log_synchronization_failure);
+        log_failure(wait_for_filters(denoiser));
         return std::unexpected{std::move(failure)};
     });
 }
@@ -275,9 +256,11 @@ auto submit_filter(rasm_metal_denoiser& denoiser, oidn::FilterRef filter) -> std
 
 extern "C" uint64_t rasm_metal_denoiser_interface_digest() noexcept { return RASM_DENOISING_INTERFACE_DIGEST; }
 
-extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error) noexcept { return error != nullptr ? error->message : ""; }
+extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error) noexcept { return error != nullptr ? error->message.c_str() : ""; }
 
-extern "C" void rasm_metal_error_destroy(const rasm_metal_error* _Nullable error) noexcept { const std::unique_ptr<graphics::denoising::Owned_error> owned{error != nullptr ? error->owner : nullptr}; }
+extern "C" void rasm_metal_error_destroy(const rasm_metal_error* _Nullable error) noexcept {
+    const std::unique_ptr<const rasm_metal_error> owned{error != &graphics::denoising::out_of_memory_error ? error : nullptr};
+}
 
 extern "C" rasm_metal_status rasm_metal_denoiser_create(
     uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error) noexcept {
@@ -290,20 +273,19 @@ extern "C" rasm_metal_status rasm_metal_denoiser_create(
 }
 
 extern "C" void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser) noexcept {
-    const auto released = graphics::denoising::contain([denoiser] {
+    log_failure(graphics::denoising::contain([denoiser] {
         const std::unique_ptr<rasm_metal_denoiser> owned{denoiser};
         return owned ? synchronize(*owned) : std::expected<void, Failure>{};
-    });
-    const auto failure = released ? std::nullopt : std::optional<const Failure&>{released.error()};
-    std::ranges::for_each(failure, log_synchronization_failure);
+    }));
 }
 
 extern "C" rasm_metal_status rasm_metal_denoiser_execute(
     rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, const rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
-        return denoiser == nullptr || request == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : decode_request(*request).and_then([&](const Denoise_request& job) {
+        return denoiser == nullptr || request == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : decode_request(*request).and_then([&](const Denoise_job& job) {
             const std::scoped_lock lock{denoiser->mutex};
-            return build_filter(*denoiser, job).and_then([&](oidn::FilterRef filter) { return submit_filter(*denoiser, std::move(filter)); });
+            auto& lane = denoiser->lanes[std::to_underlying(request->kind)];
+            return commit_filter(*denoiser, lane, job).and_then([&] { return submit(*denoiser, lane); });
         });
     });
 }

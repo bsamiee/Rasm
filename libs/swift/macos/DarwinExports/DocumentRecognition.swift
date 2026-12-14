@@ -1,16 +1,80 @@
-internal import CasePaths
-internal import Concurrency
 public import CoreFoundation
 public import CoreGraphics
 public import DarwinExportsABI
 internal import Dispatch
-internal import Encoding
 internal import Foundation
 internal import Synchronization
 internal import VisionRecognition
 internal import notify
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+private enum WireOutcome<Success: Encodable>: Encodable {
+    case success(Success)
+    case failure(DarwinExportsError)
+
+    private enum CodingKeys: String, CodingKey { case error = "$error" }
+
+    init(_ result: Result<Success, DarwinExportsError>) {
+        self =
+            switch result {
+            case .success(let value): .success(value)
+            case .failure(let error): .failure(error)
+            }
+    }
+
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        do {
+            switch self {
+            case .success(let value):
+                var container = encoder.singleValueContainer()
+                try container.encode(value)
+            case .failure(let error):
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(error, forKey: .error)
+            }
+        } catch { throw error as? EncodingError ?? .invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "", underlyingError: error)) }
+    }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
+
+private final class BlockingSlot<Value: Sendable>: Sendable {
+    private enum State {
+        case pending
+        case delivered(Value)
+        case consumed
+    }
+
+    private let ready = DispatchSemaphore(value: 0)
+    private let state = Mutex<State>(.pending)
+
+    private init() {}
+
+    @available(*, noasync, message: "Use a Swift continuation from asynchronous code") static func wait(_ start: (_ deliver: @escaping @Sendable (Value) -> Void) -> Void) -> Value {
+        let slot = BlockingSlot<Value>()
+        start(slot.deliver)
+        slot.ready.wait()
+        return slot.state.withLock { held in
+            switch exchange(&held, with: .consumed) {
+            case .delivered(let value): value
+            case .pending, .consumed: preconditionFailure("The callback signaled without delivering a value")
+            }
+        }
+    }
+
+    private func deliver(_ delivered: Value) {
+        let signal = state.withLock { held -> DispatchSemaphore? in
+            switch held {
+            case .pending:
+                held = .delivered(delivered)
+                return ready
+            case .delivered, .consumed: return nil
+            }
+        }
+        _ = signal?.signal()
+    }
+}
 
 private final class RecognitionJob: Sendable {
     enum State: Sendable {
@@ -61,25 +125,31 @@ private func recognitionResponse<Parameters: Decodable & Sendable, Outcome: Enco
     to json: Data, image: CGImage, perform: @Sendable (CGImage, RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome
 ) async -> String? {
     let outcome = await Result { () async throws(DarwinExportsError) -> Outcome in
-        let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(as: DarwinExportsError.Reason.malformed) { () throws(DecodingError) in
+        let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(as: DarwinExportsError.malformed) { () throws(DecodingError) in
             switch String(validating: json, as: UTF8.self) {
-            case let text? where !text.utf8.contains(0): try DecodingError.converting(at: []) { try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json) }
+            case let text? where !text.utf8.contains(0):
+                do { return try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json) } catch {
+                    throw error as? DecodingError ?? .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: error))
+                }
             default: throw .dataCorrupted(.init(codingPath: [], debugDescription: "Options are not UTF-8 text without NUL bytes"))
             }
         }
-        return try await DarwinExportsError.catching(as: { (error: VisionRecognitionError) in DarwinExportsError(error).reason }) { () async throws(VisionRecognitionError) in
-            try await perform(image, decoded)
-        }
+        return try await DarwinExportsError.catching(as: DarwinExportsError.init) { () async throws(VisionRecognitionError) in try await perform(image, decoded) }
     }
     let encoder = JSONEncoder()
     let encode = { (outcome: Result<Outcome, DarwinExportsError>) -> Result<Data, DarwinExportsError> in
         Result { () throws(DarwinExportsError) -> Data in
-            try DarwinExportsError.catching(as: DarwinExportsError.Reason.encoding) { () throws(EncodingError) in
-                try EncodingError.converting(outcome, at: []) { try encoder.encode(EncodedResult(outcome)) }
+            try DarwinExportsError.catching(as: DarwinExportsError.encoding) { () throws(EncodingError) in
+                do { return try encoder.encode(WireOutcome(outcome)) } catch {
+                    throw error as? EncodingError ?? .invalidValue(outcome, .init(codingPath: [], debugDescription: "", underlyingError: error))
+                }
             }
         }
     }
-    return encode(outcome).flatMapError { error in encode(.failure(error)) }[case: \.success].map { String(decoding: $0, as: UTF8.self) }
+    return switch encode(outcome).flatMapError({ error in encode(.failure(error)) }) {
+    case .success(let data): String(decoding: data, as: UTF8.self)
+    case .failure: nil
+    }
 }
 
 private func exportRecognition<Parameters: Decodable & Sendable, Outcome: Encodable & Sendable>(

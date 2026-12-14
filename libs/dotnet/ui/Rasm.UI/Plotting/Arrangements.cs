@@ -1,14 +1,16 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
 using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.Random;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Operation.Polygonize;
 using NetTopologySuite.Triangulate;
 using QuikGraph;
 using QuikGraph.Algorithms;
-using RBush;
 using SkiaSharp;
 using SuperLinq;
 
@@ -74,71 +76,63 @@ public static class Arrangements {
         internal Coordinate Coordinate => new(at.X, at.Y);
     }
 
-    extension(Seq<SKPoint> line) {
-        internal Coordinate[] Coordinates => [.. line.Map(static at => at.Coordinate)];
-    }
-
     // --- [HIERARCHIES]
 
     public static Fin<Seq<Arranged>> Treemap(PlotFrame frame, Hierarchy root, float inner = 0f, float outer = 0f)
         => Fault.Unless(float.IsFinite(inner) && float.IsFinite(outer) && inner >= 0f && outer >= 0f, UIReason.Range, (inner, outer)).Map(_ => {
             float half = inner / 2f;
             return toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Rect: frame.Box), held =>
-                Squarified(toSeq(held.Node.Members.Filter(static member => member.Weight > 0f).OrderByDescending(static member => member.Weight)), Deflated(held.Rect, outer - half))
+                Squarified([.. held.Node.Members.Filter(static member => member.Weight > 0f).OrderByDescending(static member => member.Weight)], Deflated(held.Rect, outer - half))
                     .Map(section => (section.Node, Rect: Deflated(section.Rect, half)))))
                 .Choose(held => Rectangle(frame, held.Node.Key, held.Node.Weight, held.Rect));
         });
 
     public static Network Tree(PlotFrame frame, Hierarchy root) {
-        (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> spots, Seq<(float Left, float Right)> contour) = Shaped(root);
+        Branch trunk = Branch.Of(root);
         SKRect box = frame.Box;
-        (float low, float high) = (contour.Min(static depth => depth.Left), contour.Max(static depth => depth.Right));
-        int deepest = contour.Count - 1;
+        (float low, float high, int deepest) = (trunk.Contour.Min(static depth => depth.Left), trunk.Contour.Max(static depth => depth.Right), trunk.Contour.Count - 1);
         SKPoint Placed(Vector2 at) => new(box.Left + ((high > low ? (at.X - low) / (high - low) : 0.5f) * box.Width), box.Top + ((deepest > 0 ? at.Y / deepest : 0f) * box.Height));
+        Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> spots = toSeq(SuperEnumerable.TraverseDepthFirst((Branch: trunk, At: Vector2.Zero, From: Option<Vector2>.None), static held =>
+            held.Branch.Members.Map(member => (member.Branch, held.At + new Vector2(member.Offset, 1f), Some(held.At))))).Map(static held => (held.Branch.Node, held.At, held.From)).Strict();
         return new Network(
             spots.Choose(spot => frame.Valued(Placed(spot.At)).Map(at => new Arranged(spot.Node.Key, at, spot.Node.Weight, new Figure.Points([at])))),
             spots.Choose(spot => spot.From.Bind(from => Unframed(frame, [Placed(from), Placed(spot.At)]))
                 .Map(link => new Arranged(spot.Node.Key, link[1], spot.Node.Weight, new Figure.Path(link) { Interpolation = Interpolation.BumpY }))));
-
-        static (Hierarchy Node, Vector2 At, Option<Vector2> From) Moved((Hierarchy Node, Vector2 At, Option<Vector2> From) spot, Vector2 by) => (spot.Node, spot.At + by, spot.From.Map(from => from + by));
-
-        static (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) Joined(
-            (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) left,
-            (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) right) {
-            float offset = left.Contour.Zip(right.Contour, static (one, two) => one.Right - two.Left + 1f).DefaultIfEmpty(0f).Max();
-            return (left.Spots + right.Spots.Map(spot => Moved(spot, new Vector2(offset, 0f))),
-                toSeq(Range(0, int.Max(left.Contour.Count, right.Contour.Count))).Map(depth => (left.Contour.At(depth), right.Contour.At(depth).Map(held => (Left: held.Left + offset, Right: held.Right + offset))) switch {
-                    var (one, two) => (one, two).Apply(static (first, second) => (Left: float.Min(first.Left, second.Left), Right: float.Max(first.Right, second.Right))).As() | one | two,
-                }).Somes());
-        }
-
-        static (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) Shaped(Hierarchy node)
-            => node.Members.Head.Match(
-                Some: first => {
-                    (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> spots, Seq<(float Left, float Right)> contour) = node.Members.Tail.Fold(Shaped(first), static (held, branch) => Joined(held, Shaped(branch)));
-                    Seq<float> roots = spots.Choose(static spot => spot.From.IsNone ? Some(spot.At.X) : None);
-                    Vector2 shift = new(-(roots.Head.IfNone(0f) + roots.Last.IfNone(0f)) / 2f, 1f);
-                    return ((node, Vector2.Zero, Option<Vector2>.None).Cons(spots.Map(spot => Moved(spot, shift) switch { var moved => (moved.Node, moved.At, moved.From | Some(Vector2.Zero)) })),
-                        (Left: 0f, Right: 0f).Cons(contour.Map(depth => (Left: depth.Left + shift.X, Right: depth.Right + shift.X))));
-                },
-                None: () => (Seq((node, Vector2.Zero, Option<Vector2>.None)), Seq((0f, 0f))));
     }
 
-    private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Seq<Hierarchy> items, SKRect rect)
-        => toSeq(LanguageExt.List.unfold((items, rect), static (pending, space) =>
-            from total in Some(pending.Sum(static held => held.Weight))
-            where !pending.IsEmpty && space.Width > 0f && space.Height > 0f
-            let areas = pending.Map(item => item.Weight * space.Width * space.Height / total)
-            let starts = areas.Scan(0f, static (sum, area) => sum + area)
+    private sealed record Branch(Hierarchy Node, Seq<(Branch Branch, float Offset)> Members, Seq<(float Left, float Right)> Contour) {
+        internal static Branch Of(Hierarchy node) {
+            (Seq<(Branch Branch, float Offset)> members, Seq<(float Left, float Right)> contour) = node.Members.Map(Of).Fold(
+                (Members: Seq<(Branch Branch, float Offset)>(), Contour: Seq<(float Left, float Right)>()),
+                static (held, branch) => held.Contour.Zip(branch.Contour, static (one, two) => one.Right - two.Left + 1f).DefaultIfEmpty(0f).Max() switch {
+                    var offset => (held.Members.Add((branch, offset)), Joined(held.Contour, branch.Contour.Map(depth => (Left: depth.Left + offset, Right: depth.Right + offset)).Strict())),
+                });
+            float shift = -members.Last.Map(static last => last.Offset).IfNone(0f) / 2f;
+            return new Branch(node, members.Map(member => (member.Branch, member.Offset + shift)).Strict(), (Left: 0f, Right: 0f).Cons(contour.Map(depth => (Left: depth.Left + shift, Right: depth.Right + shift))).Strict());
+        }
+
+        private static Seq<(float Left, float Right)> Joined(Seq<(float Left, float Right)> one, Seq<(float Left, float Right)> two)
+            => (toSeq(one.Zip(two, static (left, right) => (Left: float.Min(left.Left, right.Left), Right: float.Max(left.Right, right.Right)))) + one.Skip(two.Count) + two.Skip(one.Count)).Strict();
+    }
+
+    private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Hierarchy[] items, SKRect rect) {
+        double scale = (double)rect.Width * rect.Height / items.Sum(static item => (double)item.Weight);
+        double[] sums = [.. SuperEnumerable.Scan(items, 0d, (sum, item) => sum + (item.Weight * scale))];
+        double Area(int from, int count) => sums[from + count] - sums[from];
+        return toSeq(LanguageExt.List.unfold((Start: 0, Space: rect), held =>
+            from space in Some(held.Space)
+            where held.Start < items.Length && space.Width > 0f && space.Height > 0f
             let along = space.Width >= space.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical
-            let side = along.Cross.Of(space.Size)
-            let worst = fun((int count) => (Sum: starts[count] * starts[count], Side: side * side) switch {
-                var (sum, square) => float.Max(square * areas[0] / sum, sum / (square * areas[count - 1])),
+            let side = (double)along.Cross.Of(space.Size)
+            let worst = fun((int count) => (Sum: Area(held.Start, count), Side: side * side) switch {
+                var (sum, square) => double.Max(square * Area(held.Start, 1) / (sum * sum), sum * sum / (square * Area(held.Start + count - 1, 1))),
             })
-            let taken = toSeq(Range(1, areas.Count)).TakeWhile(count => count is 1 || worst(count) <= worst(count - 1)).Last()
-            let thickness = starts[taken] / side
-            select (toSeq(Range(0, taken)).Map(index => (pending[index], along.Spanned(along.Cross.Spanned(space, along.Cross.Of(space.Location) + (starts[index] / thickness), areas[index] / thickness), along.Of(space.Location), thickness))),
-                pending.Skip(taken), along.Spanned(space, along.Of(space.Location) + thickness, along.Of(space.Size) - thickness)))).Flatten();
+            let taken = Enumerable.Range(1, items.Length - held.Start).TakeWhile(count => count is 1 || worst(count) <= worst(count - 1)).Last()
+            let thickness = Area(held.Start, taken) / side
+            let strip = along.Spanned(space, along.Of(space.Location), (float)thickness)
+            select (toSeq(Enumerable.Range(0, taken)).Map(index => (items[held.Start + index], along.Cross.Spanned(strip, along.Cross.Of(space.Location) + (float)(Area(held.Start, index) / thickness), (float)(Area(held.Start + index, 1) / thickness)))),
+                (held.Start + taken, along.Spanned(space, along.Of(space.Location) + (float)thickness, along.Of(space.Size) - (float)thickness))))).Flatten();
+    }
 
     private static SKRect Deflated(SKRect rect, float by)
         => SKRect.Inflate(rect, -by, -by) switch { var inset => new SKRect(float.Min(inset.Left, rect.MidX), float.Min(inset.Top, rect.MidY), float.Max(inset.Right, rect.MidX), float.Max(inset.Bottom, rect.MidY)) };
@@ -149,165 +143,195 @@ public static class Arrangements {
 
     public static Fin<Network> Sankey(PlotFrame frame, Seq<Flow> flows, Fraction width, Fraction gap) {
         BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph = flows.Map(static flow => new TaggedEdge<Key, Flow>(flow.Source, flow.Target, flow)).ToBidirectionalGraph<Key, TaggedEdge<Key, Flow>>();
-        Seq<Key> keys = toSeq(graph.Vertices);
-        Seq<Flow> Outgoing(Key key) => toSeq(graph.OutEdges(key)).Map(static edge => edge.Tag);
-        Seq<Flow> Incoming(Key key) => toSeq(graph.InEdges(key)).Map(static edge => edge.Tag);
-        return keys.IsEmpty ? new Network([], []) : (Fault.Unless(graph.IsDirectedAcyclicGraph(), UIReason.Order, flows.Count), Fault.Unless(toHashSet(flows.Map(static flow => flow.Key)).Count == flows.Count, UIReason.Repeated, flows.Count))
-            .Apply(static (_, _) => unit).As().Map(_ => {
-                SKRect box = frame.Box;
-                HashMap<Key, int> depths = toSeq(graph.SourceFirstBidirectionalTopologicalSort()).Fold(HashMap<Key, int>(), (ranks, vertex) =>
-                    ranks.Add(vertex, toSeq(graph.InEdges(vertex)).Fold(0, (rank, edge) => int.Max(rank, ranks[edge.Source] + 1))));
-                float Total(Func<Key, Seq<Flow>> linked, Key key) => linked(key).Sum(static flow => flow.Weight);
-                HashMap<Key, float> values = toHashMap(keys.Map(key => (key, float.Max(Total(Outgoing, key), Total(Incoming, key)))));
-                Seq<Seq<Key>> columns = toSeq(keys.GroupBy(key => depths[key]).OrderBy(static column => column.Key).Select(static column => toSeq(column)));
-                float node = (float)width * box.Width / columns.Count;
-                float span = box.Width - node;
-                float[] lefts = columns.Count is 1
-                    ? [box.Left + (span / 2f)]
-                    : [.. Range(0, columns.Count).Select(depth => box.Left + (depth * span / (columns.Count - 1)))];
-                float spacing = (float)gap * box.Height / float.Max(1f, columns.Max(static column => column.Count) - 1);
-                float scale = columns.Map(column => (Total: column.Sum(key => values[key]), Space: box.Height - ((column.Count - 1) * spacing)))
-                    .Filter(static column => column.Total > 0f).Map(static column => column.Space / column.Total).Min<Seq, float>().IfNone(0f);
-                float Left(Key key) => lefts[depths[key]];
-                float Middle(HashMap<Key, float> held, Key key) => held[key] + (values[key] * scale / 2f);
-                HashMap<Key, float> Collided(HashMap<Key, float> held, Seq<Key> column) {
-                    Seq<Key> ordered = toSeq(column.OrderBy(key => held[key]));
-                    HashMap<Key, float> pushed = ordered.Fold((Tops: held, Floor: box.Top), (state, key) => float.Max(state.Tops[key], state.Floor) switch {
-                        var top => (state.Tops.SetItem(key, top), top + (values[key] * scale) + spacing),
-                    }).Tops;
-                    return ordered.Rev().Fold((Tops: pushed, Ceiling: box.Bottom), (state, key) => float.Min(state.Tops[key], state.Ceiling - (values[key] * scale)) switch {
-                        var top => (state.Tops.SetItem(key, top), top - spacing),
-                    }).Tops;
-                }
+        return flows.IsEmpty
+            ? new Network([], [])
+            : (Fault.Unless(graph.IsDirectedAcyclicGraph(), UIReason.Order, flows.Count), Fault.Unless(toHashSet(flows.Map(static flow => flow.Key)).Count == flows.Count, UIReason.Repeated, flows.Count))
+                .Apply(static (_, _) => unit).As().Map(_ => Ranked(frame, flows, Station.Columns(graph), (float)width, (float)gap));
+    }
 
-                HashMap<Key, float> Toward(HashMap<Key, float> held, Seq<Key> column, Func<Key, Seq<Flow>> linked, Func<Flow, Key> other, float alpha)
-                    => Collided(column.Fold(held, (moved, key) => Some(linked(key)).Filter(static near => near.Exists(static flow => flow.Weight > 0f)).Map(near =>
-                        moved.SetItem(key, moved[key] + (alpha * ((near.Sum(flow => Middle(moved, other(flow)) * flow.Weight) / near.Sum(static flow => flow.Weight)) - Middle(moved, key))))).IfNone(moved)), column);
-                HashMap<Key, float> tops = Range(0, Relaxations).Fold(
-                    toHashMap(columns.Bind(column => column.Zip(column.Scan(box.Top, (top, key) => top + (values[key] * scale) + spacing), static (key, top) => (key, top)))),
-                    (held, iteration) => MathF.Pow(0.99f, iteration) switch {
-                        var alpha => columns.Fold(columns.Rev().Fold(held, (state, column) => Toward(state, column, Outgoing, static flow => flow.Target, alpha)), (state, column) => Toward(state, column, Incoming, static flow => flow.Source, alpha)),
-                    });
-                HashMap<Key, float> Offsets(Func<Key, Seq<Flow>> linked, Func<Flow, Key> other)
-                    => toHashMap(keys.Bind(key => toSeq(linked(key).OrderBy(flow => Middle(tops, other(flow)))) switch {
-                        var sorted => toSeq(sorted.Zip(sorted.Scan(0f, static (sum, flow) => sum + flow.Weight), static (flow, offset) => (flow.Key, offset))),
-                    }));
-                HashMap<Key, float> leaving = Offsets(Outgoing, static flow => flow.Target);
-                HashMap<Key, float> entering = Offsets(Incoming, static flow => flow.Source);
-                return new Network(
-                    keys.Choose(key => Rectangle(frame, key, values[key], SKRect.Create(Left(key), tops[key], node, values[key] * scale))),
-                    flows.Choose(flow => {
-                        SKPoint from = new(Left(flow.Source) + node, tops[flow.Source] + (leaving[flow.Key] * scale));
-                        SKPoint to = new(Left(flow.Target), tops[flow.Target] + (entering[flow.Key] * scale));
-                        SKPoint thickness = new(0f, flow.Weight * scale);
-                        return Unframed(frame, [from, to, to + thickness, from + thickness]).Map(link => new Arranged(flow.Key, Vector2.Lerp(link[0], link[3], 0.5f), flow.Weight, new Figure.Path(link) { Closed = true, Interpolation = Interpolation.BumpX }));
-                    }));
+    private static Network Ranked(PlotFrame frame, Seq<Flow> flows, Station[][] columns, float width, float gap) {
+        SKRect box = frame.Box;
+        (float node, float spacing) = (width * box.Width / columns.Length, gap * box.Height / float.Max(1f, columns.Max(static column => column.Length) - 1));
+        (float left, float stride) = columns.Length is 1 ? (box.Left + ((box.Width - node) / 2f), 0f) : (box.Left, (box.Width - node) / (columns.Length - 1));
+        float scale = columns.Select(column => (Total: column.Sum(static station => station.Value), Space: box.Height - ((column.Length - 1) * spacing)))
+            .Where(static column => column.Total > 0f).Select(static column => column.Space / column.Total).DefaultIfEmpty(0f).Min();
+
+        float Middle(ImmutableArray<float[]> tops, (int Column, int Slot) at) => tops[at.Column][at.Slot] + (columns[at.Column][at.Slot].Value * scale / 2f);
+
+        float[] Collided(Station[] column, float[] wanted) {
+            int[] order = [.. Enumerable.Range(0, wanted.Length).OrderBy(slot => wanted[slot])];
+            float[] pushed = [.. SuperEnumerable.Scan(order, (Top: box.Top, Floor: box.Top), (held, slot) => float.Max(wanted[slot], held.Floor) switch {
+                var top => (top, top + (column[slot].Value * scale) + spacing),
+            }).Skip(1).Select(static held => held.Top)];
+            float[] settled = [.. SuperEnumerable.Scan(Enumerable.Range(1, order.Length), (Top: box.Bottom, Ceiling: box.Bottom), (held, back) => float.Min(pushed[^back], held.Ceiling - (column[order[^back]].Value * scale)) switch {
+                var top => (top, top - spacing),
+            }).Skip(1).Select(static held => held.Top)];
+            System.Array.Reverse(order);
+            System.Array.Sort(order, settled);
+            return settled;
+        }
+
+        ImmutableArray<float[]> Toward(ImmutableArray<float[]> tops, int column, Func<Station, Link[]> linked, float alpha)
+            => tops.SetItem(column, Collided(columns[column], [.. columns[column].Select((station, slot) => (Links: linked(station), Weight: linked(station).Sum(static link => link.Flow.Weight)) switch {
+                (var links, > 0f and var weight) => tops[column][slot] + (alpha * ((links.Sum(link => Middle(tops, link.At) * link.Flow.Weight) / weight) - Middle(tops, (column, slot)))),
+                _ => tops[column][slot],
+            })]));
+
+        ImmutableArray<float[]> tops = Enumerable.Range(0, Relaxations).Aggregate(
+            columns.Select(column => (float[])[.. SuperEnumerable.Scan(column, box.Top, (top, station) => top + (station.Value * scale) + spacing).Take(column.Length)]).ToImmutableArray(),
+            (held, iteration) => MathF.Pow(0.99f, iteration) switch {
+                var alpha => Enumerable.Range(0, columns.Length).Aggregate(
+                    Enumerable.Range(1, columns.Length).Aggregate(held, (state, back) => Toward(state, columns.Length - back, static station => station.Leaving, alpha)),
+                    (state, column) => Toward(state, column, static station => station.Entering, alpha)),
             });
+
+        FrozenDictionary<Key, SKPoint> Ends(Func<Station, Link[]> linked, float side)
+            => columns.SelectMany((column, rank) => column.SelectMany((station, slot) => linked(station).OrderBy(link => Middle(tops, link.At)).ToArray() switch {
+                var sorted => sorted.Zip(SuperEnumerable.Scan(sorted, 0f, static (sum, link) => sum + link.Flow.Weight), (link, offset) => (link.Flow.Key, At: new SKPoint(left + (rank * stride) + side, tops[rank][slot] + (offset * scale)))),
+            })).ToFrozenDictionary(static held => held.Key, static held => held.At);
+
+        (FrozenDictionary<Key, SKPoint> leaving, FrozenDictionary<Key, SKPoint> entering) = (Ends(static station => station.Leaving, node), Ends(static station => station.Entering, 0f));
+        return new Network(
+            toSeq(columns.SelectMany((column, rank) => column.Select((station, slot) => (Station: station, Rect: SKRect.Create(left + (rank * stride), tops[rank][slot], node, station.Value * scale)))))
+                .Choose(held => Rectangle(frame, held.Station.Key, held.Station.Value, held.Rect)),
+            flows.Choose(flow => (From: leaving[flow.Key], To: entering[flow.Key], Thickness: new SKPoint(0f, flow.Weight * scale)) switch {
+                var (from, to, thickness) => Unframed(frame, [from, to, to + thickness, from + thickness])
+                    .Map(link => new Arranged(flow.Key, Vector2.Lerp(link[0], link[3], 0.5f), flow.Weight, new Figure.Path(link) { Closed = true, Interpolation = Interpolation.BumpX })),
+            }));
+    }
+
+    private readonly record struct Link(Flow Flow, (int Column, int Slot) At);
+
+    private sealed record Station(Key Key, Link[] Leaving, Link[] Entering) {
+        internal float Value { get; } = float.Max(Leaving.Sum(static link => link.Flow.Weight), Entering.Sum(static link => link.Flow.Weight));
+
+        internal static Station[][] Columns(BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph) {
+            HashMap<Key, int> ranks = toSeq(graph.SourceFirstBidirectionalTopologicalSort()).Fold(HashMap<Key, int>(), (held, key) => held.Add(key, graph.InEdges(key).Select(edge => held[edge.Source] + 1).DefaultIfEmpty(0).Max()));
+            Key[][] columns = [.. graph.Vertices.GroupBy(key => ranks[key]).OrderBy(static column => column.Key).Select(static column => column.ToArray())];
+            FrozenDictionary<Key, (int Column, int Slot)> placed = columns.SelectMany(static (column, rank) => column.Select((key, slot) => (Key: key, At: (Column: rank, Slot: slot)))).ToFrozenDictionary(static held => held.Key, static held => held.At);
+            return System.Array.ConvertAll(columns, column => System.Array.ConvertAll(column, key => new Station(
+                key,
+                [.. graph.OutEdges(key).Select(edge => new Link(edge.Tag, placed[edge.Target]))],
+                [.. graph.InEdges(key).Select(edge => new Link(edge.Tag, placed[edge.Source]))])));
+        }
     }
 
     public static Fin<Network> Chord(PlotPlane.Polar plane, Seq<Key> groups, Matrix<float> matrix, Fraction gap, Fraction inner) {
         int count = groups.Count;
-        Seq<float> totals = toSeq(matrix.RowSums().Enumerate());
-        float total = matrix.Enumerate().Sum();
+        float[][] cells = matrix.ToRowArrays();
+        float[] totals = System.Array.ConvertAll(cells, static row => TensorPrimitives.Sum<float>(row));
+        float total = TensorPrimitives.Sum<float>(totals);
         return Fault.Unless(matrix.RowCount == count && matrix.ColumnCount == count && matrix.ForAll(static cell => float.IsFinite(cell) && cell >= 0f) && total > 0f && count * (float)gap < 1f, UIReason.Range, (count, total, gap))
             .Map(_ => {
-                float share = (1f - (count * (float)gap)) / total;
-                Seq<float> starts = totals.Scan(0f, (start, sum) => start + (sum * share) + (float)gap);
-                Seq<Seq<float>> prefixes = toSeq(matrix.EnumerateRows()).Map(static row => toSeq(row.Enumerate()).Scan(0f, static (sum, cell) => sum + cell));
-                Matrix<float> weights = matrix + matrix.Transpose() - Matrix<float>.Build.DiagonalOfDiagonalVector(matrix.Diagonal());
-                (float Low, float High) Slice(int row, int column) => (starts[row] + (prefixes[row][column] * share)) switch { var start => (start, start + (matrix[row, column] * share)) };
-                Vector2 Valued(float angle, float radius) => plane.Valued(new Vector2(angle, radius));
-                Seq<Arranged> arcs = groups.Map((key, index) =>
-                    Figure.Region.Spanning(plane.Value(PhysicalAxis.Horizontal, starts[index]), plane.Value(PhysicalAxis.Horizontal, starts[index] + (totals[index] * share)), plane.Value(PhysicalAxis.Vertical, (float)inner), plane.Value(PhysicalAxis.Vertical, 1f))
-                        .Map(region => new Arranged(key, Valued(starts[index] + (totals[index] * share / 2f), 1f), totals[index], region))).Somes();
-                Seq<Arranged> ribbons = from row in toSeq(Range(0, count))
-                                        from column in toSeq(Range(row, count - row))
-                                        let weight = weights[row, column]
-                                        where weight > 0f
-                                        let source = Slice(row, column)
-                                        let target = Slice(column, row)
-                                        select new Arranged(new Key.Ordinal((uint)((row * count) + column)), Valued(source.Low, (float)inner), weight, new Figure.Path(
-                                            (Seq(new Vector2(source.Low, (float)inner), new Vector2(source.High, (float)inner)) + Bend(source.High, target.Low, (float)inner)
-                                                + Seq(new Vector2(target.Low, (float)inner), new Vector2(target.High, (float)inner)) + Bend(target.High, source.Low, (float)inner))
-                                            .Map(at => Valued(at.X, at.Y))) { Closed = true });
-                return new Network(arcs, ribbons);
+                (float share, float radius) = ((1f - (count * (float)gap)) / total, (float)inner);
+                float[] starts = [.. SuperEnumerable.Scan(totals, 0f, (start, sum) => start + (sum * share) + (float)gap)];
+                (float Low, float High)[][] slices = [.. cells.Zip(starts, (row, start) => ((float Low, float High)[])[.. row.Zip(SuperEnumerable.Scan(row, start, (at, cell) => at + (cell * share)), (cell, low) => (low, low + (cell * share)))])];
+                return new Network(
+                    groups.Choose((index, key) => (Low: starts[index], High: starts[index] + (totals[index] * share)) switch {
+                        var arc => Figure.Region.Spanning(plane.Value(PhysicalAxis.Horizontal, arc.Low), plane.Value(PhysicalAxis.Horizontal, arc.High), plane.Value(PhysicalAxis.Vertical, radius), plane.Value(PhysicalAxis.Vertical, 1f))
+                            .Map(region => new Arranged(key, plane.Valued(new Vector2((arc.Low + arc.High) / 2f, 1f)), totals[index], region)),
+                    }).Strict(),
+                    toSeq(from row in Enumerable.Range(0, count)
+                          from column in Enumerable.Range(row, count - row)
+                          let weight = cells[row][column] + (row == column ? 0f : cells[column][row])
+                          where weight > 0f
+                          let source = slices[row][column]
+                          let target = slices[column][row]
+                          let outline = toSeq(plane.Valued([
+                              new(source.Low, radius), new(source.High, radius), .. Bend(source.High, target.Low, radius),
+                              new(target.Low, radius), new(target.High, radius), .. Bend(target.High, source.Low, radius),
+                          ]))
+                          select new Arranged(new Key.Ordinal((uint)((row * count) + column)), outline[0], weight, new Figure.Path(outline) { Closed = true })).Strict());
             });
     }
 
-    private static Seq<Vector2> Bend(float from, float to, float radius) {
+    private static Vector2[] Bend(float from, float to, float radius) {
         (Vector2 start, Vector2 end) = (Circled(from, radius), Circled(to, radius));
-        return toSeq(Generate.LinearSpaced(int.Max(3, (int)MathF.Ceiling(float.RadiansToDegrees(Vector2.Distance(start, end))) + 1), 0d, 1d)[1..^1]).Map(step => (float)step switch {
-            var along => (((1f - along) * (1f - along) * start) + (along * along * end)) switch { var at => new Vector2(Euclid.Modulus(MathF.Atan2(at.Y, at.X) / MathF.Tau, 1f), at.Length()) },
-        });
+        int steps = int.Max(2, (int)MathF.Ceiling(float.RadiansToDegrees(Vector2.Distance(start, end))));
+        return [.. Enumerable.Range(1, steps - 1).Select(step => step / (float)steps).Select(along => (((1f - along) * (1f - along) * start) + (along * along * end)) switch {
+            var at => new Vector2(Euclid.Modulus(MathF.Atan2(at.Y, at.X) / MathF.Tau, 1f), at.Length()),
+        })];
     }
 
     private static Vector2 Circled(float turn, float radius) => MathF.SinCos(MathF.Tau * turn) switch { var (sin, cos) => new Vector2(cos, sin) * radius };
 
     // --- [FIELDS]
 
-    private static readonly Seq<Seq<(int From, int To)>> s_cuts = Seq(
-        Seq<(int From, int To)>(), Seq((3, 0)), Seq((0, 1)), Seq((3, 1)), Seq((1, 2)), Seq((3, 0), (1, 2)), Seq((0, 2)), Seq((3, 2)),
-        Seq((2, 3)), Seq((0, 2)), Seq((0, 1), (2, 3)), Seq((1, 2)), Seq((3, 1)), Seq((0, 1)), Seq((3, 0)), Seq<(int From, int To)>());
+    private const int Corners = 4;
 
-    private static readonly HashMap<int, Seq<(int From, int To)>> s_joined = HashMap((5, Seq((3, 2), (0, 1))), (10, Seq((3, 0), (1, 2))));
+    private static readonly (int From, int To)[][] s_parted = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, Corners - 1))];
+    private static readonly (int From, int To)[][] s_joined = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, 1))];
+
+    private static (int From, int To)[] Cuts(int shape, int turn) {
+        bool Inside(int corner) => ((shape >> (corner % Corners)) & 1) is 1;
+        return [.. from leaving in Enumerable.Range(0, Corners)
+                   where Inside(leaving) && !Inside(leaving + 1)
+                   select (leaving, Enumerable.Range(1, Corners - 1).Select(step => (leaving + (turn * step)) % Corners).First(edge => !Inside(edge) && Inside(edge + 1)))];
+    }
 
     public static Seq<Arranged> Contours(PlotPlane plane, Figure.Field field, Seq<float> thresholds) {
-        (int columns, int rows) = (field.Columns, field.Rows);
-        float Height(int column, int row) => column < 0 || row < 0 || column >= columns || row >= rows ? float.NegativeInfinity : field.Values.Values.Span[(row * columns) + column];
-        long Node(int column, int row) => ((row + 1L) * (columns + 2L)) + column + 1L;
-        Vector2 Center(long node) => new(((int)(node % (columns + 2)) - 0.5f) / columns, ((int)(node / (columns + 2)) - 0.5f) / rows);
-        return thresholds.Bind(Seq<(Seq<Vector2> Outer, Seq<Seq<Vector2>> Holes, float Threshold)> (threshold) => {
-            Coordinate Crossed(long edge) {
-                long low = edge / 2;
-                long high = long.IsEvenInteger(edge) ? low + 1 : low + columns + 2;
-                (float from, float to) = (Height((int)(low % (columns + 2)) - 1, (int)(low / (columns + 2)) - 1), Height((int)(high % (columns + 2)) - 1, (int)(high / (columns + 2)) - 1));
-                float along = (float.IsFinite(from), float.IsFinite(to)) switch {
+        int width = field.Columns + 2;
+        float[] heights = new float[width * (field.Rows + 2)];
+        System.Array.Fill(heights, float.NegativeInfinity);
+        field.Values.Values.Span.AsSpan2D(field.Rows, field.Columns).CopyTo(new Span2D<float>(heights, field.Rows + 2, width)[1..^1, 1..^1]);
+        Vector2 Center(int node) => new(((node % width) - 0.5f) / field.Columns, ((node / width) - 0.5f) / field.Rows);
+        return thresholds.Bind(threshold => Ringed(threshold).Map(ring => (Ring: ring, Threshold: threshold)))
+            .Map((held, index) => new Arranged(new Key.Ordinal((uint)index), held.Ring.Vertices[0], held.Threshold, held.Ring)).Strict();
+
+        Seq<Figure.Path> Ringed(float threshold) {
+            long[] edges = [0L, 3L, 2L * width, 1L];
+            int Inside(int node) => heights[node] >= threshold ? 1 : 0;
+            (int From, int To)[] Cut(int node, int shape)
+                => (shape is 5 or 10 && (heights[node] + heights[node + 1] + heights[node + width] + heights[node + width + 1]) / Corners >= threshold ? s_joined : s_parted)[shape];
+            SKPoint Crossed(long edge) {
+                int low = (int)(edge / 2L);
+                int high = low + (long.IsEvenInteger(edge) ? 1 : width);
+                return Vector2.Lerp(Center(low), Center(high), (float.IsFinite(heights[low]), float.IsFinite(heights[high])) switch {
                     (false, _) => 1f,
                     (_, false) => 0f,
-                    _ => (threshold - from) / (to - from),
-                };
-                Vector2 at = Vector2.Lerp(Center(low), Center(high), along);
-                return new Coordinate(at.X, at.Y);
+                    _ => (threshold - heights[low]) / (heights[high] - heights[low]),
+                });
             }
 
-            Polygonizer polygonizer = new(extractOnlyPolygonal: true);
-            polygonizer.Add([.. from row in toSeq(Range(-1, rows + 1))
-                                from column in toSeq(Range(-1, columns + 1))
-                                let corners = Seq(Height(column, row), Height(column + 1, row), Height(column + 1, row + 1), Height(column, row + 1))
-                                let shape = corners.Map((height, bit) => height >= threshold ? 1 << bit : 0).Fold(0, static (mask, bit) => mask | bit)
-                                let origin = Node(column, row)
-                                let edges = Seq(2 * origin, (2 * Node(column + 1, row)) + 1, 2 * Node(column, row + 1), (2 * origin) + 1)
-                                from cut in (s_joined.Find(shape) is { IsSome: true } joined && TensorPrimitives.Average([.. corners]) >= threshold ? joined : None).IfNone(() => s_cuts[shape])
-                                select (Geometry)GeometryFactory.Default.CreateLineString([Crossed(edges[cut.From]), Crossed(edges[cut.To])])]);
-            return toSeq(polygonizer.GetPolygons()).Choose(static geometry => geometry is Polygon polygon ? Some(polygon) : None)
-                .Map(polygon => (
-                    Outer: polygon.ExteriorRing.Vertices.Map(plane.Valued).Strict(),
-                    Holes: toSeq(polygon.InteriorRings).Map(ring => ring.Vertices.Map(plane.Valued).Strict()),
-                    Threshold: threshold));
-        }).Map(static (ring, index) => new Arranged(new Key.Ordinal((uint)index), ring.Outer[0], ring.Threshold, new Figure.Path(ring.Outer) { Closed = true, Holes = ring.Holes }));
+            Dictionary<long, long> next = (from node in Enumerable.Range(0, heights.Length - width - 1)
+                                           let shape = Inside(node) | (Inside(node + 1) << 1) | (Inside(node + width + 1) << 2) | (Inside(node + width) << 3)
+                                           where shape is > 0 and < (1 << Corners) - 1
+                                           from cut in Cut(node, shape)
+                                           select (From: (2L * node) + edges[cut.From], To: (2L * node) + edges[cut.To])).ToDictionary(static cut => cut.From, static cut => cut.To);
+            (SKPoint[] Ring, float Area)[] rings = [.. next.Keys.ToArray()
+                .Select(start => toSeq(LanguageExt.List.unfold(start, edge => next.Remove(edge, out long following) ? Some((Crossed(edge), following)) : None)).ToArray())
+                .Select(static ring => (Ring: ring, Area: Enumerable.Range(0, ring.Length).Sum(index => Vector2.Cross(ring[index], ring[(index + 1) % ring.Length]))))
+                .Where(static held => held.Area is not 0f)];
+            SKPoint[][] outers = [.. rings.Where(static held => held.Area > 0f).OrderBy(static held => held.Area).Select(static held => held.Ring)];
+            ILookup<int, SKPoint[]> holes = rings.Where(static held => held.Area < 0f)
+                .ToLookup(held => System.Array.FindIndex(outers, outer => System.Array.Exists(held.Ring, at => Figure.Inside([outer], at))), static held => held.Ring);
+            return toSeq(outers).Map((outer, index) => new Figure.Path(Placed(outer)) { Closed = true, Holes = toSeq(holes[index]).Map(Placed).Strict() });
+        }
+
+        Seq<Vector2> Placed(SKPoint[] ring) => toSeq(plane.Valued(MemoryMarshal.Cast<SKPoint, Vector2>(ring.DistinctUntilChanged().ToArray())));
     }
 
     public static Seq<Arranged> Hexbins(PlotFrame frame, Seq<Vector2> points, Factor radius) {
-        (float size, float across, float down) = ((float)radius, (float)radius * MathF.Sqrt(3f), (float)radius * 1.5f);
-        SKPoint origin = frame.Box.Location;
-        Seq<SKPoint> Corners(SKPoint center) => toSeq(Range(0, 6)).Map(corner => MathF.SinCos((MathF.PI / 6f) + (corner * MathF.PI / 3f)) switch { var (sin, cos) => center + new SKPoint(cos * size, sin * size) });
-        return toSeq(frame.Points(points).Filter(static at => float.IsFinite(at.X) && float.IsFinite(at.Y)).GroupBy(at => Binned(at - origin, across, down)))
-            .Choose(bin => (origin + new SKPoint((bin.Key.Column + (int.IsOddInteger(bin.Key.Row) ? 0.5f : 0f)) * across, bin.Key.Row * down)) switch {
-                var middle => (frame.Valued(middle), Unframed(frame, Corners(middle)))
-                    .Apply((center, corners) => new Arranged(new Key.Ordinal(unchecked((ushort)bin.Key.Column | ((uint)(ushort)bin.Key.Row << 16))), center, bin.Count(), new Figure.Path(corners) { Closed = true })).As(),
-            });
+        (float across, float down, SKPoint origin) = ((float)radius * MathF.Sqrt(3f), (float)radius * 1.5f, frame.Box.Location);
+        SKPoint[] corners = [.. Enumerable.Range(0, 6).Select(corner => (SKPoint)Circled((corner + 0.5f) / 6f, (float)radius))];
+        return toSeq(frame.Placed(points).Where(static at => float.IsFinite(at.X) && float.IsFinite(at.Y)).CountBy(at => Binned(at - origin, across, down))).Choose(bin =>
+            (origin + new SKPoint((bin.Key.Column + (int.IsOddInteger(bin.Key.Row) ? 0.5f : 0f)) * across, bin.Key.Row * down)) switch {
+                var middle => from center in frame.Valued(middle)
+                              from outline in Unframed(frame, System.Array.ConvertAll(corners, corner => middle + corner))
+                              select new Arranged(new Key.Ordinal(unchecked((ushort)bin.Key.Column | ((uint)(ushort)bin.Key.Row << 16))), center, bin.Value, new Figure.Path(outline) { Closed = true }),
+            }).Strict();
     }
 
     private static (int Column, int Row) Binned(SKPoint at, float across, float down) {
         float row = at.Y / down;
-        int j = (int)MathF.Round(row, MidpointRounding.ToEven);
+        int j = int.CreateSaturating(MathF.Round(row, MidpointRounding.ToEven));
         float stagger = int.IsOddInteger(j) ? 0.5f : -0.5f;
         float column = (at.X / across) - float.Max(stagger, 0f);
-        int i = (int)MathF.Round(column, MidpointRounding.ToEven);
+        int i = int.CreateSaturating(MathF.Round(column, MidpointRounding.ToEven));
         float rowOffset = row - j;
         (float otherI, int otherJ) = (i + ((column < i ? -1f : 1f) / 2f), j + (row < j ? -1 : 1));
         bool farther = MathF.Abs(rowOffset) * 3f > 1f && ((column - i) * (column - i)) + (rowOffset * rowOffset) > ((column - otherI) * (column - otherI)) + ((row - otherJ) * (row - otherJ));
-        return farther ? ((int)MathF.Round(otherI + stagger, MidpointRounding.ToEven), otherJ) : (i, j);
+        return farther ? (int.CreateSaturating(MathF.Round(otherI + stagger, MidpointRounding.ToEven)), otherJ) : (i, j);
     }
 
     // --- [DISTRIBUTIONS]
@@ -316,50 +340,44 @@ public static class Arrangements {
 
     public static Figure.Points Dodged(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor radius) {
         float reach = 2f * (float)radius;
-        Seq<float> placed = Positions(frame, along, values);
-        RBush<Indexed> tree = new();
-        HashMap<int, float> offsets = toSeq(placed.Map(static (at, index) => (At: at, Index: index)).OrderBy(static held => held.At)).Fold(HashMap<int, float>(), (held, point) => {
-            Seq<(float Offset, float Clear)> near = toSeq(tree.Search(new(point.At - reach, double.NegativeInfinity, point.At + reach, double.PositiveInfinity)))
-                .Map(other => ((float)other.Envelope.MinX - point.At) switch {
-                    var delta => (Offset: (float)other.Envelope.MinY, Clear: MathF.Sqrt((reach * reach) - (delta * delta))),
-                })
-                .Filter(static other => float.IsFinite(other.Clear));
-            float offset = toSeq(Seq(0f) + near.Bind(static other => Seq(other.Offset + other.Clear, other.Offset - other.Clear)))
-                .Filter(candidate => near.ForAll(other => MathF.Abs(candidate - other.Offset) >= other.Clear - (Slack * reach)))
-                .MinBy(static candidate => MathF.Abs(candidate));
-            tree.Insert(new Indexed(point.Index, new(point.At, offset, point.At, offset)));
-            return held.Add(point.Index, offset);
-        });
-        return Spread(frame, along, placed, index => offsets[index]);
+        float[] placed = Positions(frame, along, values);
+        int[] order = [.. Enumerable.Range(0, placed.Length).OrderBy(index => placed[index])];
+        float[] offsets = [.. SuperEnumerable.Scan(order, (Near: Seq<(float At, float Offset)>(), Offset: 0f), (held, index) => {
+            Seq<(float At, float Offset)> near = held.Near.Filter(other => other.At >= placed[index] - reach).Strict();
+            (float Offset, float Clear)[] clear = [.. near.Map(other => (other.Offset, MathF.Sqrt((reach * reach) - ((other.At - placed[index]) * (other.At - placed[index])))))];
+            float offset = clear.SelectMany(static other => (float[])[other.Offset + other.Clear, other.Offset - other.Clear]).Prepend(0f).OrderBy(MathF.Abs)
+                .First(candidate => System.Array.TrueForAll(clear, other => MathF.Abs(candidate - other.Offset) >= other.Clear - (Slack * reach)));
+            return (near.Add((placed[index], offset)), offset);
+        }).Skip(1).Select(static held => held.Offset)];
+        System.Array.Sort(order, offsets);
+        return Spread(frame, along, placed, offsets);
     }
 
-    public static Figure.Points Jittered(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor width, int seed) {
-        double[] uniform = Xoshiro256StarStar.Doubles(values.Count, seed);
-        return Spread(frame, along, Positions(frame, along, values), index => ((float)uniform[index] - 0.5f) * (float)width);
-    }
+    public static Figure.Points Jittered(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor width, int seed)
+        => Spread(frame, along, Positions(frame, along, values), System.Array.ConvertAll(Xoshiro256StarStar.Doubles(values.Count, seed), uniform => ((float)uniform - 0.5f) * (float)width));
 
-    private static Figure.Points Spread(PlotFrame frame, PhysicalAxis along, Seq<float> placed, Func<int, float> offset) {
+    private static Figure.Points Spread(PlotFrame frame, PhysicalAxis along, float[] placed, float[] offsets) {
         float middle = frame.Box switch { var box => along.Cross.Of(new Vector2(box.MidX, box.MidY)) };
-        return new Figure.Points(placed.Map((at, index) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset(index)), at)).Choose(frame.Valued));
+        return new Figure.Points(Unframed(frame, [.. placed.Zip(offsets, (at, offset) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset), at))]).IfNone([]));
     }
 
     // --- [MESHES]
 
     public static Network Triangulated(PlotFrame frame, Seq<Vector2> sites) {
-        Coordinate[] framed = frame.Points(sites).Coordinates;
+        Coordinate[] framed = System.Array.ConvertAll(frame.Placed(sites), static at => at.Coordinate);
         DelaunayTriangulationBuilder builder = new();
         builder.SetSites(framed);
         Geometry hull = GeometryFactory.Default.CreateMultiPointFromCoords(framed).ConvexHull();
         return new Network(
             Cells(frame, builder.GetTriangles(GeometryFactory.Default), static (_, index) => (uint)index),
-            toSeq(builder.GetEdges(GeometryFactory.Default).Geometries).Map(static (edge, index) => (Edge: edge, Index: index)).Choose(held => Unframed(frame, toSeq(held.Edge.Coordinates).Map(static at => at.Point))
+            toSeq(builder.GetEdges(GeometryFactory.Default).Geometries).Map(static (edge, index) => (Edge: edge, Index: index)).Choose(held => Unframed(frame, System.Array.ConvertAll(held.Edge.Coordinates, static at => at.Point))
                 .Map(line => new Arranged(new Key.Ordinal((uint)held.Index), Vector2.Lerp(line[0], line[1], 0.5f), (float)held.Edge.Length, new Figure.Path(line))))) {
-            Hull = from path in hull.Paths.Head from corners in Unframed(frame, path.Vertices.Map(static at => (SKPoint)at)) select path with { Vertices = corners },
+            Hull = from path in hull.Paths.Head from corners in Unframed(frame, [.. path.Vertices]) select path with { Vertices = corners },
         };
     }
 
     public static Seq<Arranged> Voronoi(PlotFrame frame, Seq<Vector2> sites) {
-        Coordinate[] framed = frame.Points(sites).Coordinates;
+        Coordinate[] framed = System.Array.ConvertAll(frame.Placed(sites), static at => at.Coordinate);
         FrozenDictionary<Coordinate, int> owners = framed.Select(static (site, index) => (Site: site, Index: index)).DistinctBy(static held => held.Site).ToFrozenDictionary(static held => held.Site, static held => held.Index);
         SKRect box = frame.Box;
         VoronoiDiagramBuilder builder = new() { ClipEnvelope = new(box.Left, box.Right, box.Top, box.Bottom) };
@@ -371,14 +389,14 @@ public static class Arrangements {
         => toSeq(Range(0, cells.NumGeometries)).Choose(index =>
             from cell in Optional(cells.GetGeometryN(index) as Polygon)
             from center in frame.Valued(cell.Centroid.Coordinate.Point)
-            from corners in Unframed(frame, cell.ExteriorRing.Vertices.Map(static at => (SKPoint)at))
+            from corners in Unframed(frame, [.. cell.ExteriorRing.Vertices])
             select new Arranged(new Key.Ordinal(owner(cell, index)), center, (float)cell.Area, new Figure.Path(corners) { Closed = true }));
 
     // --- [FRAMES]
 
-    private static Seq<float> Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values) => frame.Points(values.Map(value => along.With(Vector2.Zero, value))).Map(at => along.Of(at));
+    private static float[] Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values) => System.Array.ConvertAll(frame.Placed(values.Map(value => along.With(Vector2.Zero, value))), at => along.Of(at));
 
-    private static Option<Seq<Vector2>> Unframed(PlotFrame frame, Seq<SKPoint> pixels) => pixels.Traverse(pixel => frame.Valued(pixel)).As();
+    private static Option<Seq<Vector2>> Unframed(PlotFrame frame, SKPoint[] pixels) => frame.Valued(pixels).Map(static values => toSeq(values));
 
     private static Option<Arranged> Rectangle(PlotFrame frame, Key key, float weight, SKRect rect)
         => from low in frame.Valued(new SKPoint(rect.Left, rect.Bottom))

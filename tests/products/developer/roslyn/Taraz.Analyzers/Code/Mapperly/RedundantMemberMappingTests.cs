@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RedundantMemberMappingTests : CSharpAnalyzerVerifier<RedundantMemberMappingAnalyzer> {
+public sealed class RedundantMemberMappingTests : CSharpAnalyzerVerifier<RedundantMemberMappingRule> {
     [Fact]
     public Task ReportsMatchingNamesAndKeepsExplicitConversion() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],

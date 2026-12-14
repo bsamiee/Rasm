@@ -1,14 +1,20 @@
+#include <ankerl/unordered_dense.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -16,6 +22,7 @@
 #include "rhino/core/callbacks.hpp"
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
+#include "rhino/core/main_thread.hpp"
 #include "rhino/document/state.hpp"
 
 namespace rasm::rhino::document {
@@ -27,11 +34,20 @@ namespace {
 struct Pick_rule {
     std::uint32_t attributes;
     rasm_rhino_object_type types;
-    std::vector<ON_UUID> ids;
-    std::vector<rasm_rhino_pick_style> styles;
+    std::uint32_t styles;
+    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return 1U << style; }
+
+auto decode_styles(std::span<const rasm_rhino_pick_style> styles) -> std::expected<std::uint32_t, Refusal> {
+    const bool known = std::ranges::all_of(styles, [](rasm_rhino_pick_style style) static { return style <= std::uint32_t{CRhinoPickContext::crossing_pick}; });
+    return require(known, Refusal::invalid).transform([styles] {
+        return styles.empty() ? std::numeric_limits<std::uint32_t>::max() : std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
+    });
+}
 
 auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pick_rule, Refusal> {
     using enum CRhinoGetObject::GEOMETRY_ATTRIBUTE_FILTER;
@@ -51,14 +67,17 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
                                                 | open_mesh;
     const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
     return build_from(
-        [&description](std::uint32_t parent, std::span<const rasm_rhino_uuid> ids, std::span<const rasm_rhino_pick_style> styles) {
-            auto ordered = ids | std::views::transform([](rasm_rhino_uuid id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
-            std::ranges::sort(ordered, uuid_less);
-            return Pick_rule{.attributes = parent, .types = description.types, .ids = std::move(ordered), .styles = styles | std::ranges::to<std::vector>()};
+        [&description](std::uint32_t parent, std::span<const rasm_rhino_uuid> ids, std::uint32_t styles) {
+            return Pick_rule{
+                .attributes = parent,
+                .types = description.types == 0U ? std::numeric_limits<rasm_rhino_object_type>::max() : description.types,
+                .styles = styles,
+                .ids = ids | std::views::transform([](rasm_rhino_uuid id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>(),
+            };
         },
         require((attributes & ~parent_attributes) == 0U, Refusal::invalid).transform([attributes] { return attributes; }),
         elements_of(description.ids, description.id_count),
-        elements_of(description.styles, description.style_count));
+        elements_of(description.styles, description.style_count).and_then(decode_styles));
 }
 
 }
@@ -68,8 +87,8 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
 class Defined_pick_filter final : public Protected_region::Retire_node {
 public:
     Defined_pick_filter(Pick_rule rule, rasm_rhino_pick_filter_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
-        : rule_{std::move(rule)}, registration_{callbacks.on != nullptr ? std::optional{Registration{callbacks}} : std::nullopt}, open_{std::move(open)} {
-        getter_.SetGeometryAttributeFilter(rule_.attributes);
+        : rule_{std::move(rule)}, getter_{rule_.attributes != 0U ? std::optional<CRhinoGetObject>{std::in_place} : std::nullopt}, registration_{callbacks.on != nullptr ? std::optional{Registration{callbacks}} : std::nullopt}, open_{std::move(open)} {
+        std::ranges::for_each(getter_, [this](CRhinoGetObject& getter) { getter.SetGeometryAttributeFilter(rule_.attributes); });
     }
 
     auto adopt() noexcept -> void {
@@ -89,10 +108,10 @@ private:
     auto passes(const CRhinoPickContext& context, const CRhinoObject& object) const -> bool {
         const auto matches_attributes = [&] {
             const auto* const geometry = object.Geometry();
-            return geometry != nullptr && getter_.PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
+            return geometry != nullptr && getter_->PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
         };
-        return (rule_.types == 0U || (rule_.types & std::to_underlying(object.ObjectType())) != 0U) && (rule_.ids.empty() || std::ranges::binary_search(rule_.ids, object.ModelObjectId(), uuid_less))
-               && (rule_.styles.empty() || std::ranges::contains(rule_.styles, std::to_underlying(context.m_pick_style))) && (rule_.attributes == 0U || matches_attributes());
+        return (rule_.styles & style_bit(std::to_underlying(context.m_pick_style))) != 0U && (rule_.types & std::to_underlying(object.ObjectType())) != 0U
+               && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!getter_ || matches_attributes());
     }
 
     auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
@@ -119,7 +138,7 @@ private:
     }
 
     Pick_rule rule_;
-    CRhinoGetObject getter_;
+    std::optional<CRhinoGetObject> getter_;
     std::optional<Registration<rasm_rhino_pick_filter_callbacks>> registration_;
     std::shared_ptr<const std::atomic<bool>> open_;
     std::atomic<bool> enabled_{};
@@ -137,24 +156,31 @@ public:
 
     auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::handles::Pool<std::shared_ptr<Defined_pick_filter>, rasm_rhino_handle, Refusal>& handles)
         -> std::expected<rasm_rhino_handle, Refusal> {
-        const std::unique_lock lock{gate_};
-        auto next = std::make_shared<Rules>();
-        next->filters.reserve(current_->filters.size() + 1U);
-        std::ranges::copy_if(current_->filters, std::back_inserter(next->filters), [](const auto& entry) static { return !entry.expired(); });
-        next->filters.push_back(filter);
-        return handles.add([&](rasm_rhino_handle) { return filter; }).transform([&](rasm_rhino_handle handle) {
-            filter->adopt();
-            current_ = std::move(next);
-            return handle;
+        return gate_.run([&] {
+            auto next = retained(filter.get());
+            next->filters.push_back(filter);
+            return handles.add([&](rasm_rhino_handle) { return filter; }).transform([&](rasm_rhino_handle handle) {
+                filter->adopt();
+                publish(std::move(next));
+                return handle;
+            });
         });
     }
 
+    auto detach(const Defined_pick_filter& filter) -> void {
+        gate_.run([&] { publish(retained(&filter)); });
+    }
+
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> bool override {
+        return attached_.load(std::memory_order_acquire) == 0U || judge(context, borrowed(object), ignore_selection, ignore_locking, ignore_visibility);
+    }
+
+private:
+    auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
         const Protected_region region;
         return contain(false, [&] {
             // Callbacks can change the next snapshot while Rhino traverses its own filter array
-            const auto rules = snapshot();
-            const auto candidate = borrowed(object);
+            const auto rules = gate_.run([this] { return current_; });
             return std::ranges::all_of(rules->filters, [&](const auto& entry) {
                 const auto filter = entry.lock();
                 return !filter || filter->allows(context, candidate, ignore_selection, ignore_locking, ignore_visibility);
@@ -162,14 +188,24 @@ public:
         });
     }
 
-private:
-    auto snapshot() const -> std::shared_ptr<const Rules> {
-        const std::unique_lock lock{gate_};
-        return current_;
+    auto retained(const Defined_pick_filter* excluded) const -> std::shared_ptr<Rules> {
+        auto next = std::make_shared<Rules>();
+        next->filters.reserve(current_->filters.size() + 1U);
+        std::ranges::copy_if(current_->filters, std::back_inserter(next->filters), [excluded](const auto& entry) {
+            const auto held = entry.lock();
+            return held != nullptr && held.get() != excluded;
+        });
+        return next;
     }
 
-    mutable std::mutex gate_;
+    auto publish(std::shared_ptr<const Rules> next) noexcept -> void {
+        current_ = std::move(next);
+        attached_.store(current_->filters.size(), std::memory_order_release);
+    }
+
+    Unfair_lock gate_;
     std::shared_ptr<const Rules> current_{std::make_shared<const Rules>()};
+    std::atomic<std::size_t> attached_{};
 };
 
 auto dispatcher() -> Pick_dispatcher& {
@@ -201,6 +237,7 @@ auto State::register_pick_filter(const rasm_rhino_pick_filter& description, rasm
 auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal> {
     return handle.pool == pick_filters_.serial()     ? pick_filters_.take(handle).transform([](std::shared_ptr<Defined_pick_filter> filter) static noexcept {
         filter->disable();
+        contain([&filter] { dispatcher().detach(*filter); });
         Protected_region::end(std::move(filter));
     })
            : handle.pool == snapshot_holds_.serial() ? snapshot_holds_.remove(handle)

@@ -2,15 +2,102 @@
 
 #include <stdint.h>
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TABLES] --------------------------------------------------------------------------
 
-#define TEXEL(Component, Scalar, Channels) ((pixel_layout){.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)})
-#define BLOCK(Bytes, Width, Height) ((pixel_layout){.block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .channels = 0})
+#define TEXEL(Component, Scalar, Channels) {.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)}
+#define BLOCK(Bytes, Width, Height) {.block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone}
+#define WHOLE(Format, Bits, Unsigned, Signed, Channels) \
+    [MTLPixelFormat##Format##Bits##Uint] = TEXEL(Unsigned, uint##Bits##_t, Channels), [MTLPixelFormat##Format##Bits##Sint] = TEXEL(Signed, int##Bits##_t, Channels)
+#define NORMAL(Format, Bits, Unsigned, Signed, Channels) \
+    WHOLE(Format, Bits, Unsigned, Signed, Channels), [MTLPixelFormat##Format##Bits##Unorm] = TEXEL(Unsigned, uint##Bits##_t, Channels), \
+                                                     [MTLPixelFormat##Format##Bits##Snorm] = TEXEL(Signed, int##Bits##_t, Channels)
+#define BYTE(Format, Channels) NORMAL(Format, 8, UChar, Char, Channels)
+#define SHORT(Format, Channels) NORMAL(Format, 16, UShort, Short, Channels), [MTLPixelFormat##Format##16Float] = TEXEL(Half, _Float16, Channels)
+#define WORD(Format, Channels) WHOLE(Format, 32, UInt, Int, Channels), [MTLPixelFormat##Format##32Float] = TEXEL(Float, float, Channels)
+#define ENCODED(Format, Bytes) [MTLPixelFormat##Format] = BLOCK(Bytes, 4, 4), [MTLPixelFormat##Format##_sRGB] = BLOCK(Bytes, 4, 4)
+#define SIGNED(Format, Bytes) [MTLPixelFormat##Format##Unorm] = BLOCK(Bytes, 4, 4), [MTLPixelFormat##Format##Snorm] = BLOCK(Bytes, 4, 4)
 #define ASTC(Width, Height) \
-    case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
-    case MTLPixelFormatASTC_##Width##x##Height##_LDR: \
-    case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
-        return BLOCK(16, Width, Height)
+    [MTLPixelFormatASTC_##Width##x##Height##_sRGB] = BLOCK(16, Width, Height), [MTLPixelFormatASTC_##Width##x##Height##_LDR] = BLOCK(16, Width, Height), \
+                                                [MTLPixelFormatASTC_##Width##x##Height##_HDR] = BLOCK(16, Width, Height)
+
+static const pixel_layout layouts[] = {
+    BYTE(R, 1),
+    BYTE(RG, 2),
+    BYTE(RGB, 3),
+    BYTE(RGBA, 4),
+    SHORT(R, 1),
+    SHORT(RG, 2),
+    SHORT(RGB, 3),
+    SHORT(RGBA, 4),
+    WORD(R, 1),
+    WORD(RG, 2),
+    WORD(RGB, 3),
+    WORD(RGBA, 4),
+    [MTLPixelFormatA8Unorm] = TEXEL(UChar, uint8_t, 1),
+    [MTLPixelFormatR8Unorm_sRGB] = TEXEL(UChar, uint8_t, 1),
+    [MTLPixelFormatRG8Unorm_sRGB] = TEXEL(UChar, uint8_t, 2),
+    [MTLPixelFormatRGBA8Unorm_sRGB] = TEXEL(UChar, uint8_t, 4),
+    [MTLPixelFormatBGRA8Unorm] = TEXEL(UChar, uint8_t, 4),
+    [MTLPixelFormatBGRA8Unorm_sRGB] = TEXEL(UChar, uint8_t, 4),
+    [MTLPixelFormatStencil8] = TEXEL(UChar, uint8_t, 1),
+    [MTLPixelFormatDepth16Unorm] = TEXEL(UShort, uint16_t, 1),
+    [MTLPixelFormatDepth32Float] = TEXEL(Float, float, 1),
+    [MTLPixelFormatB5G6R5Unorm] = BLOCK(2, 1, 1),
+    [MTLPixelFormatA1BGR5Unorm] = BLOCK(2, 1, 1),
+    [MTLPixelFormatABGR4Unorm] = BLOCK(2, 1, 1),
+    [MTLPixelFormatBGR5A1Unorm] = BLOCK(2, 1, 1),
+    [MTLPixelFormatRGB10A2Unorm] = BLOCK(4, 1, 1),
+    [MTLPixelFormatRGB10A2Uint] = BLOCK(4, 1, 1),
+    [MTLPixelFormatRG11B10Float] = BLOCK(4, 1, 1),
+    [MTLPixelFormatRGB9E5Float] = BLOCK(4, 1, 1),
+    [MTLPixelFormatBGR10A2Unorm] = BLOCK(4, 1, 1),
+    [MTLPixelFormatBGR10_XR] = BLOCK(4, 1, 1),
+    [MTLPixelFormatBGR10_XR_sRGB] = BLOCK(4, 1, 1),
+    [MTLPixelFormatBGRA10_XR] = BLOCK(8, 1, 1),
+    [MTLPixelFormatBGRA10_XR_sRGB] = BLOCK(8, 1, 1),
+    [MTLPixelFormatGBGR422] = BLOCK(4, 2, 1),
+    [MTLPixelFormatBGRG422] = BLOCK(4, 2, 1),
+    ENCODED(BC1_RGBA, 8),
+    ENCODED(BC2_RGBA, 16),
+    ENCODED(BC3_RGBA, 16),
+    ENCODED(BC7_RGBAUnorm, 16),
+    ENCODED(ETC2_RGB8, 8),
+    ENCODED(ETC2_RGB8A1, 8),
+    ENCODED(EAC_RGBA8, 16),
+    SIGNED(BC4_R, 8),
+    SIGNED(BC5_RG, 16),
+    SIGNED(EAC_R11, 8),
+    SIGNED(EAC_RG11, 16),
+    [MTLPixelFormatBC6H_RGBFloat] = BLOCK(16, 4, 4),
+    [MTLPixelFormatBC6H_RGBUfloat] = BLOCK(16, 4, 4),
+    ASTC(4, 4),
+    ASTC(5, 4),
+    ASTC(5, 5),
+    ASTC(6, 5),
+    ASTC(6, 6),
+    ASTC(8, 5),
+    ASTC(8, 6),
+    ASTC(8, 8),
+    ASTC(10, 5),
+    ASTC(10, 6),
+    ASTC(10, 8),
+    ASTC(10, 10),
+    ASTC(12, 10),
+    ASTC(12, 12),
+};
+
+#undef ASTC
+#undef SIGNED
+#undef ENCODED
+#undef WORD
+#undef SHORT
+#undef BYTE
+#undef NORMAL
+#undef WHOLE
+#undef BLOCK
+#undef TEXEL
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
@@ -18,165 +105,8 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
                              : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
                              : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
                                                                                            : MTLPixelFormatInvalid;
-    switch (plane) {
-    case MTLPixelFormatA8Unorm:
-    case MTLPixelFormatR8Unorm:
-    case MTLPixelFormatR8Unorm_sRGB:
-    case MTLPixelFormatR8Uint:
-    case MTLPixelFormatStencil8:
-        return TEXEL(UChar, uint8_t, 1);
-    case MTLPixelFormatR8Snorm:
-    case MTLPixelFormatR8Sint:
-        return TEXEL(Char, int8_t, 1);
-    case MTLPixelFormatR16Unorm:
-    case MTLPixelFormatR16Uint:
-    case MTLPixelFormatDepth16Unorm:
-        return TEXEL(UShort, uint16_t, 1);
-    case MTLPixelFormatR16Snorm:
-    case MTLPixelFormatR16Sint:
-        return TEXEL(Short, int16_t, 1);
-    case MTLPixelFormatR16Float:
-        return TEXEL(Half, _Float16, 1);
-    case MTLPixelFormatRG8Unorm:
-    case MTLPixelFormatRG8Unorm_sRGB:
-    case MTLPixelFormatRG8Uint:
-        return TEXEL(UChar, uint8_t, 2);
-    case MTLPixelFormatRG8Snorm:
-    case MTLPixelFormatRG8Sint:
-        return TEXEL(Char, int8_t, 2);
-    case MTLPixelFormatB5G6R5Unorm:
-    case MTLPixelFormatA1BGR5Unorm:
-    case MTLPixelFormatABGR4Unorm:
-    case MTLPixelFormatBGR5A1Unorm:
-        return BLOCK(2, 1, 1);
-    case MTLPixelFormatRGB8Unorm:
-    case MTLPixelFormatRGB8Uint:
-        return TEXEL(UChar, uint8_t, 3);
-    case MTLPixelFormatRGB8Snorm:
-    case MTLPixelFormatRGB8Sint:
-        return TEXEL(Char, int8_t, 3);
-    case MTLPixelFormatR32Uint:
-        return TEXEL(UInt, uint32_t, 1);
-    case MTLPixelFormatR32Sint:
-        return TEXEL(Int, int32_t, 1);
-    case MTLPixelFormatR32Float:
-    case MTLPixelFormatDepth32Float:
-        return TEXEL(Float, float, 1);
-    case MTLPixelFormatRG16Unorm:
-    case MTLPixelFormatRG16Uint:
-        return TEXEL(UShort, uint16_t, 2);
-    case MTLPixelFormatRG16Snorm:
-    case MTLPixelFormatRG16Sint:
-        return TEXEL(Short, int16_t, 2);
-    case MTLPixelFormatRG16Float:
-        return TEXEL(Half, _Float16, 2);
-    case MTLPixelFormatRGBA8Unorm:
-    case MTLPixelFormatRGBA8Unorm_sRGB:
-    case MTLPixelFormatRGBA8Uint:
-    case MTLPixelFormatBGRA8Unorm:
-    case MTLPixelFormatBGRA8Unorm_sRGB:
-        return TEXEL(UChar, uint8_t, 4);
-    case MTLPixelFormatRGBA8Snorm:
-    case MTLPixelFormatRGBA8Sint:
-        return TEXEL(Char, int8_t, 4);
-    case MTLPixelFormatRGB10A2Unorm:
-    case MTLPixelFormatRGB10A2Uint:
-    case MTLPixelFormatRG11B10Float:
-    case MTLPixelFormatRGB9E5Float:
-    case MTLPixelFormatBGR10A2Unorm:
-    case MTLPixelFormatBGR10_XR:
-    case MTLPixelFormatBGR10_XR_sRGB:
-        return BLOCK(4, 1, 1);
-    case MTLPixelFormatRGB16Unorm:
-    case MTLPixelFormatRGB16Uint:
-        return TEXEL(UShort, uint16_t, 3);
-    case MTLPixelFormatRGB16Snorm:
-    case MTLPixelFormatRGB16Sint:
-        return TEXEL(Short, int16_t, 3);
-    case MTLPixelFormatRGB16Float:
-        return TEXEL(Half, _Float16, 3);
-    case MTLPixelFormatRG32Uint:
-        return TEXEL(UInt, uint32_t, 2);
-    case MTLPixelFormatRG32Sint:
-        return TEXEL(Int, int32_t, 2);
-    case MTLPixelFormatRG32Float:
-        return TEXEL(Float, float, 2);
-    case MTLPixelFormatRGBA16Unorm:
-    case MTLPixelFormatRGBA16Uint:
-        return TEXEL(UShort, uint16_t, 4);
-    case MTLPixelFormatRGBA16Snorm:
-    case MTLPixelFormatRGBA16Sint:
-        return TEXEL(Short, int16_t, 4);
-    case MTLPixelFormatRGBA16Float:
-        return TEXEL(Half, _Float16, 4);
-    case MTLPixelFormatRGB32Uint:
-        return TEXEL(UInt, uint32_t, 3);
-    case MTLPixelFormatRGB32Sint:
-        return TEXEL(Int, int32_t, 3);
-    case MTLPixelFormatRGB32Float:
-        return TEXEL(Float, float, 3);
-    case MTLPixelFormatRGBA32Uint:
-        return TEXEL(UInt, uint32_t, 4);
-    case MTLPixelFormatRGBA32Sint:
-        return TEXEL(Int, int32_t, 4);
-    case MTLPixelFormatRGBA32Float:
-        return TEXEL(Float, float, 4);
-    case MTLPixelFormatBC1_RGBA:
-    case MTLPixelFormatBC1_RGBA_sRGB:
-    case MTLPixelFormatBC4_RUnorm:
-    case MTLPixelFormatBC4_RSnorm:
-    case MTLPixelFormatEAC_R11Unorm:
-    case MTLPixelFormatEAC_R11Snorm:
-    case MTLPixelFormatETC2_RGB8:
-    case MTLPixelFormatETC2_RGB8_sRGB:
-    case MTLPixelFormatETC2_RGB8A1:
-    case MTLPixelFormatETC2_RGB8A1_sRGB:
-        return BLOCK(8, 4, 4);
-    case MTLPixelFormatBC2_RGBA:
-    case MTLPixelFormatBC2_RGBA_sRGB:
-    case MTLPixelFormatBC3_RGBA:
-    case MTLPixelFormatBC3_RGBA_sRGB:
-    case MTLPixelFormatBC5_RGUnorm:
-    case MTLPixelFormatBC5_RGSnorm:
-    case MTLPixelFormatBC6H_RGBFloat:
-    case MTLPixelFormatBC6H_RGBUfloat:
-    case MTLPixelFormatBC7_RGBAUnorm:
-    case MTLPixelFormatBC7_RGBAUnorm_sRGB:
-    case MTLPixelFormatEAC_RG11Unorm:
-    case MTLPixelFormatEAC_RG11Snorm:
-    case MTLPixelFormatEAC_RGBA8:
-    case MTLPixelFormatEAC_RGBA8_sRGB:
-        return BLOCK(16, 4, 4);
-    case MTLPixelFormatGBGR422:
-    case MTLPixelFormatBGRG422:
-        return BLOCK(4, 2, 1);
-    case MTLPixelFormatBGRA10_XR:
-    case MTLPixelFormatBGRA10_XR_sRGB:
-        return BLOCK(8, 1, 1);
-        ASTC(4, 4);
-        ASTC(5, 4);
-        ASTC(5, 5);
-        ASTC(6, 5);
-        ASTC(6, 6);
-        ASTC(8, 5);
-        ASTC(8, 6);
-        ASTC(8, 8);
-        ASTC(10, 5);
-        ASTC(10, 6);
-        ASTC(10, 8);
-        ASTC(10, 10);
-        ASTC(12, 10);
-        ASTC(12, 12);
-    default:
-        return (pixel_layout){0};
-    }
+    return plane < sizeof(layouts) / sizeof(*layouts) ? layouts[plane] : layouts[MTLPixelFormatInvalid];
 }
-
-#undef ASTC
-#undef BLOCK
-#undef TEXEL
-
-pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options) { return pixel_format_layout(format, options).block; }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block) {
     const size_t buffer_texture_width = 1ULL << 28U;

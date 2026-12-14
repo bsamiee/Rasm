@@ -15,16 +15,17 @@ struct Interface_palette {
     bool encoded;
 };
 
-struct Merge_sample {
+struct Merge_field {
     float4 material;
     float2 gradient;
+    float nearest;
     float weight;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto interface_region(const float2 point, const float4 rectangle, const float4 radii) -> float {
-    return metal::all(rectangle.zw > 0.0F) ? sdf_shape_distance(point - (rectangle.xy + 0.5F * rectangle.zw), 0.5F * rectangle.zw, radii, true) : INFINITY;
+    return metal::all(rectangle.zw > 0.0F) ? sdf_shape_distance(point - (rectangle.xy + 0.5F * rectangle.zw), 0.5F * rectangle.zw, radii, true) : 1e10F;
 }
 
 static inline auto interface_words(const device float* const fields, const uint slot) -> float4 {
@@ -36,13 +37,20 @@ static inline auto interface_region(const float2 point, const device float* cons
     return interface_region(point, interface_words(fields, 2U * index), interface_words(fields, 2U * index + 1U));
 }
 
+static inline auto interface_reach(const float2 point, const device float* const fields, const uint index) -> float {
+    const float4 rectangle = interface_words(fields, 2U * index);
+    const float2 outside = metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw);
+    return metal::max3(outside.x, outside.y, 0.0F);
+}
+
 template <typename T, typename Step, typename Done>
 static inline auto interface_regions(const uint count, const T initial, const Step step, const Done done) -> decltype(done(initial)) {
     const auto fold = [&](const auto& self, const uint index, const T held) -> decltype(done(initial)) { return index < count ? self(self, index + 1U, step(index, held)) : done(held); };
     return fold(fold, 0U, initial);
 }
 
-static inline auto interface_palette(const shader_interface_effect_uniforms uniform, const device half4* const colors, const int count) -> Interface_palette {
+static inline auto interface_palette(const device void* const ptr, const int bytes, const device half4* const colors, const int count) -> Interface_palette {
+    const auto uniform = load_uniforms<shader_interface_effect_uniforms>(ptr, bytes);
     const bool encoded = count < 4 || pair_encoded_working_space(colors[0]);
     const auto decoded = [&](const uint index) { return unpremultiply(pair_linearize(float4(colors[index]), encoded)); };
     const auto adjusted = [&]() -> shader_interface_effect_uniforms { return {uniform.parameters, uniform.timing, uniform.region, uniform.radii, decoded(1U), decoded(2U), decoded(3U)}; };
@@ -55,45 +63,36 @@ static inline auto interface_screen(const half4 current, const float4 overlay, c
 
 template <typename Material>
 static inline auto interface_control_body(const float2 point, const shader_interface_effect_uniforms u, const device float* const fields, const uint regions, const Material material) -> float4 {
+    constexpr float negligible = 8.3F;
     const float reach = u.parameters.x;
     const float pixel = u.parameters.w;
-    const float nearest = interface_regions(
-        regions,
-        1e10F,
-        [&](const uint index, const float held) {
-            const float4 rectangle = interface_words(fields, 2U * index);
-            const float2 outside = metal::max(metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw), 0.0F);
-            return metal::max(outside.x, outside.y) <= metal::max(0.0F, held) + 8.0F * reach ? metal::min(held, interface_region(point, fields, index)) : held;
-        },
-        [](const float held) { return held; });
-    const auto merge = [&] {
-        const float radius = metal::max(reach, 1e-4F);
-        const float epsilon = metal::max(0.25F, pixel * 0.5F);
-        const auto finish = [&](const Merge_sample blended) {
-            const float weight = metal::max(blended.weight, 1.0F);
-            const float4 color = blended.material / weight;
-            const float distance = nearest - reach * metal::log(weight);
-            const float coverage = sdf_aa_fill(distance, pixel);
-            const float2 gradient = blended.gradient / weight;
-            const float3 shaded = color.rgb * (1.0F + 0.12F * metal::dot(gradient, float2(0.6F, 0.8F)));
-            const float rim = sdf_aa_stroke(distance, u.parameters.y, pixel);
-            return pair_over(premultiply(u.secondary, rim), float4(shaded, color.a) * coverage);
-        };
-        return interface_regions(
-            regions,
-            Merge_sample{float4(0.0F), float2(0.0F), 0.0F},
-            [&](const uint index, const Merge_sample held) {
-                const float d = interface_region(point, fields, index);
-                const float weight = reach > 0.0F ? metal::exp((nearest - d) / radius) : float(d <= nearest + 1e-4F);
-                const auto contribution = [&] {
-                    const float2 grad = central_difference([&](const float2 p) { return interface_region(p, fields, index); }, point, epsilon) / (2.0F * epsilon);
-                    return Merge_sample{held.material + weight * material(index, d, grad), held.gradient + weight * grad, held.weight + weight};
-                };
-                return weight > 0.00025F ? contribution() : held;
-            },
-            finish);
+    const float epsilon = metal::max(0.25F, pixel * 0.5F);
+    const auto share = [&](const float lead) { return reach > 0.0F ? metal::exp(lead / metal::max(reach, 1e-4F)) : float(lead >= -1e-4F); };
+    const auto blended = [&](const Merge_field field) {
+        const float4 color = field.material / field.weight;
+        const float2 gradient = field.gradient / field.weight;
+        const float distance = field.nearest - reach * metal::log(field.weight);
+        const float3 shaded = color.rgb * (1.0F + 0.12F * metal::dot(gradient, float2(0.6F, 0.8F)));
+        return pair_over(premultiply(u.secondary, sdf_aa_stroke(distance, u.parameters.y, pixel)), float4(shaded, color.a) * sdf_aa_fill(distance, pixel));
     };
-    return nearest > metal::max(u.parameters.y, pixel) + 3.0F * reach ? float4(0.0F) : merge();
+    return interface_regions(
+        regions,
+        Merge_field{float4(0.0F), float2(0.0F), metal::max(u.parameters.y, pixel) + 3.0F * reach, 0.0F},
+        [&](const uint index, const Merge_field held) {
+            const auto merged = [&] {
+                const float distance = interface_region(point, fields, index);
+                const float nearest = metal::min(held.nearest, distance);
+                const float weight = share(nearest - distance);
+                const auto joined = [&]() -> Merge_field {
+                    const float kept = share(nearest - held.nearest);
+                    const float2 gradient = central_difference([&](const float2 p) { return interface_region(p, fields, index); }, point, epsilon) / (2.0F * epsilon);
+                    return {kept * held.material + weight * material(index, distance, gradient), kept * held.gradient + weight * gradient, nearest, kept * held.weight + weight};
+                };
+                return weight > 0.00025F ? joined() : held;
+            };
+            return interface_reach(point, fields, index) <= metal::max(held.nearest, 0.0F) + negligible * reach ? merged() : held;
+        },
+        [&](const Merge_field field) { return field.weight > 0.0F ? blended(field) : float4(0.0F); });
 }
 
 [[stitchable]] half4 interface_control_merge(const float2 at,
@@ -107,7 +106,7 @@ static inline auto interface_control_body(const float2 point, const shader_inter
     const int count,
     const device half4* const materials,
     const int material_count) {
-    const Interface_palette working = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const Interface_palette working = interface_palette(ptr, bytes, colors, color_count);
     const shader_interface_effect_uniforms u = working.uniforms;
     const bool encoded = working.encoded;
     const auto material = [&](const uint index, const float, const float2) {
@@ -126,7 +125,7 @@ static inline auto interface_control_body(const float2 point, const shader_inter
     const int color_count,
     const device float* const fields,
     const int count) {
-    const Interface_palette working = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const Interface_palette working = interface_palette(ptr, bytes, colors, color_count);
     const shader_interface_effect_uniforms u = working.uniforms;
     const bool encoded = working.encoded;
     const auto material = [&](const uint index, const float distance, const float2 gradient) {
@@ -137,14 +136,12 @@ static inline auto interface_control_body(const float2 point, const shader_inter
         const float2 reachable = local + metal::clamp(anchor - local, -u.parameters.z, u.parameters.z);
         return pair_linearize(float4(layer.sample(bounds.xy + metal::clamp(reachable, float2(0.0F), bounds.zw))), encoded);
     };
-    const float4 merged = interface_control_body(at - bounds.xy, u, fields, uint(metal::clamp(count / 8, 0, 16)), material);
-    const float2 uv = swiftui_normalized_uv(at, bounds);
-    return metal::all(uv == metal::saturate(uv)) ? half4(pair_encode_srgb(merged, encoded)) : half4(0.0H);
+    return swiftui_contains(at, bounds) ? half4(pair_encode_srgb(interface_control_body(at - bounds.xy, u, fields, uint(metal::clamp(count / 8, 0, 16)), material), encoded)) : half4(0.0H);
 }
 
 [[stitchable]] half4 interface_pointer_light(
     const float2 at, const half4 current, const float4 bounds, const device void* const ptr, const int bytes, const device half4* const colors, const int color_count) {
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     const float2 point = at - bounds.xy;
     const float2 pointer = u.timing.xy;
     const float radius = metal::max(u.parameters.x, 0.5F);
@@ -172,15 +169,14 @@ static inline auto interface_contrast_veil(const half4 current, const float lumi
 
 [[stitchable]] half4 interface_contrast_veil_layer(
     const float2 at, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int bytes, const device half4* const colors, const int color_count) {
-    const Interface_palette working = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const Interface_palette working = interface_palette(ptr, bytes, colors, color_count);
     const shader_interface_effect_uniforms u = working.uniforms;
     const bool encoded = working.encoded;
     const half4 current = layer.sample(at);
     const float2 blur = float2(u.parameters.w, 0.0F);
     const auto luma = [&](const float2 p) { return rec709_luma(unpremultiply(pair_linearize(float4(layer.sample(p)), encoded)).rgb); };
     const float luminance = 0.4F * rec709_luma(unpremultiply(pair_linearize(float4(current), encoded)).rgb) + 0.15F * (luma(at - blur) + luma(at + blur) + luma(at - blur.yx) + luma(at + blur.yx));
-    const float2 uv = swiftui_normalized_uv(at, bounds);
-    return metal::all(uv == metal::saturate(uv)) ? interface_contrast_veil(current, luminance, u, encoded) : half4(0.0H);
+    return swiftui_contains(at, bounds) ? interface_contrast_veil(current, luminance, u, encoded) : half4(0.0H);
 }
 
 [[stitchable]] half4 interface_contrast_veil_map(const float2 at,
@@ -192,20 +188,22 @@ static inline auto interface_contrast_veil(const half4 current, const float lumi
     const int color_count,
     const metal::texture2d<half> luminance) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
-    const float2 uv = swiftui_normalized_uv(at, bounds);
-    const float4 samples = float4(luminance.sample(linear, uv));
-    return metal::all(uv == metal::saturate(uv)) ? interface_contrast_veil(layer.sample(at), metal::mix(samples.r, samples.g, u.timing.x), u, encoded) : half4(0.0H);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
+    const float4 samples = float4(luminance.sample(linear, swiftui_normalized_uv(at, bounds)));
+    return swiftui_contains(at, bounds) ? interface_contrast_veil(layer.sample(at), metal::mix(samples.r, samples.g, u.timing.x), u, encoded) : half4(0.0H);
 }
 
 static inline auto interface_spotlight_overlay(const float2 point, const float4 current, const shader_interface_effect_uniforms u, const device float* const fields, const int count) -> float4 {
     const uint regions = uint(metal::max(count / 8, 0));
-    const float distance =
-        interface_regions(regions, 1e10F, [&](const uint index, const float held) { return metal::min(held, interface_region(point, fields, index)); }, [](const float held) { return held; });
+    const float distance = interface_regions(
+        regions,
+        metal::max3(u.parameters.x, u.parameters.y, u.parameters.w),
+        [&](const uint index, const float held) { return interface_reach(point, fields, index) < metal::max(held, 1e-4F) ? metal::min(held, interface_region(point, fields, index)) : held; },
+        [](const float held) { return held; });
     const float outside = metal::smoothstep(0.0F, metal::max(u.parameters.x, u.parameters.w), distance);
     const float luminance = rec709_luma(current.rgb);
     const float3 resting = metal::mix(current.rgb, float3(luminance), u.parameters.z * outside);
-    const float rim = float(distance > 0.0F && regions > 0U) * (1.0F - metal::smoothstep(0.0F, metal::max(u.parameters.y, 1e-4F), distance));
+    const float rim = float(distance > 0.0F) * (1.0F - metal::smoothstep(0.0F, metal::max(u.parameters.y, 1e-4F), distance));
     return pair_over(premultiply(u.secondary, rim), pair_over(premultiply(u.primary, outside), float4(resting, current.a)));
 }
 
@@ -218,7 +216,7 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const int color_count,
     const device float* const fields,
     const int count) {
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     return half4(pair_encode_srgb(interface_spotlight_overlay(at - bounds.xy, pair_linearize(float4(current), encoded), u, fields, count), encoded));
 }
 
@@ -231,9 +229,8 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const int color_count,
     const device float* const fields,
     const int count) {
-    const float2 uv = swiftui_normalized_uv(at, bounds);
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
-    return metal::all(uv == metal::saturate(uv)) ? half4(pair_encode_srgb(interface_spotlight_overlay(at - bounds.xy, pair_linearize(float4(layer.sample(at)), encoded), u, fields, count), encoded))
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
+    return swiftui_contains(at, bounds) ? half4(pair_encode_srgb(interface_spotlight_overlay(at - bounds.xy, pair_linearize(float4(layer.sample(at)), encoded), u, fields, count), encoded))
                                                  : half4(0.0H);
 }
 
@@ -246,7 +243,7 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const int color_count,
     const metal::texture2d<half> distance) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     const float value = float(distance.sample(linear, swiftui_normalized_uv(at, bounds)).r);
     const float mapped = (2.0F * value - 1.0F) * u.timing.x;
     return interface_screen(current, interface_selection_edge(at, mapped, u), encoded);
@@ -254,7 +251,9 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
 
 [[stitchable]] half4 interface_voice_orb(
     const float2 at, const half4 current, const float4 bounds, const device void* const ptr, const int bytes, const device half4* const colors, const int color_count) {
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const Interface_palette working = interface_palette(ptr, bytes, colors, color_count);
+    const shader_interface_effect_uniforms u = working.uniforms;
+    const bool encoded = working.encoded;
     const float radius = metal::max(1.0F, metal::min(bounds.z, bounds.w) * 0.5F - u.parameters.z);
     const float2 position = (at - swiftui_rect_center(bounds)) / radius;
     const float sq = metal::dot(position, position);
@@ -262,51 +261,52 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const float pixel = u.parameters.w;
     const float distance = (metal::sqrt(sq) - 1.0F) * radius;
     const float coverage = sdf_aa_fill(distance, pixel);
-    const float facing = metal::sqrt(metal::max(0.0F, 1.0F - sq));
-    const float3 normal = float3(position, facing);
-    const float phase = u.parameters.x;
-    const float3 bands = u.region.xyz;
-    const float3 mixing = u.timing.xyz;
-    const float4 palette = u.primary * mixing.x + u.secondary * mixing.y + u.tertiary * mixing.z;
-    const float4 sample = float4(normal * (2.0F + 3.0F * mixing.y) + float3(0.0F, -phase, 0.5F * phase), 0.0F);
-    const float turbulence = 0.68F * gradient_noise(3, sample, 71U, gradient_shift(71U)) + 0.32F * gradient_noise(3, sample * 2.1F + 0.17F, 79U, gradient_shift(79U));
-    const float ripples = metal::sinpi(3.0F * normal.y + phase + turbulence) * (bands.y + 0.25F * bands.x);
-    const float bloom = 0.45F + 0.48F * level + 0.22F * turbulence + 0.18F * ripples;
-    const float rim = fresnel_schlick(facing, 0.04F) * (0.24F + 0.45F * level + 0.20F * bands.z);
     const float halo = sdf_analytic_shadow(metal::max(0.0F, distance), u.parameters.z) * (1.0F - coverage) * (0.3F + 0.7F * level);
-    return interface_screen(current, premultiply(float4(palette.rgb * (bloom + rim) + float3(rim * 0.25F), palette.a), coverage + halo), encoded);
+    const auto lit = [&] {
+        const float facing = metal::sqrt(metal::max(0.0F, 1.0F - sq));
+        const float3 normal = float3(position, facing);
+        const float phase = u.parameters.x;
+        const float3 bands = u.region.xyz;
+        const float3 mixing = u.timing.xyz;
+        const float4 palette = u.primary * mixing.x + u.secondary * mixing.y + u.tertiary * mixing.z;
+        const float4 sample = float4(normal * (2.0F + 3.0F * mixing.y) + float3(0.0F, -phase, 0.5F * phase), 0.0F);
+        const float turbulence = 0.68F * gradient_noise(3, sample, 71U, gradient_shift(71U)) + 0.32F * gradient_noise(3, sample * 2.1F + 0.17F, 79U, gradient_shift(79U));
+        const float ripples = metal::sinpi(3.0F * normal.y + phase + turbulence) * (bands.y + 0.25F * bands.x);
+        const float bloom = 0.45F + 0.48F * level + 0.22F * turbulence + 0.18F * ripples;
+        const float rim = fresnel_schlick(facing, 0.04F) * (0.24F + 0.45F * level + 0.20F * bands.z);
+        return interface_screen(current, premultiply(float4(palette.rgb * (bloom + rim) + float3(rim * 0.25F), palette.a), coverage + halo), encoded);
+    };
+    return coverage + halo > 0.001F ? lit() : current;
 }
 
 [[stitchable]] half4 interface_pixel_loupe(
     const float2 at, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int bytes, const device half4* const colors, const int color_count) {
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const Interface_palette working = interface_palette(ptr, bytes, colors, color_count);
+    const shader_interface_effect_uniforms u = working.uniforms;
+    const bool encoded = working.encoded;
     const float2 local = at - bounds.xy;
-    const float2 center = u.timing.xy;
     const float pixel = u.parameters.w;
-    const float zoom = u.parameters.x;
-    const float2 anchor = u.timing.zw;
-    const float2 source = center + (local - anchor) / zoom;
-    const float2 grid = source / pixel;
-    const float2 cell = metal::floor(grid);
-    const float2 middle = (cell + 0.5F) * pixel;
-    const float2 low = metal::min(float2(pixel * 0.5F), bounds.zw * 0.5F);
-    const half4 color = layer.sample(bounds.xy + metal::clamp(middle, low, bounds.zw - low));
-    const float cell_size = pixel * zoom;
-    const float2 edge = metal::min(metal::fract(grid), 1.0F - metal::fract(grid)) * cell_size;
-    const float border = 1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y));
-    const float grid_weight = metal::smoothstep(5.0F, 7.0F, cell_size);
-    const bool marked = metal::all(cell == metal::floor(center / pixel) + u.parameters.yz);
-    const float distance = interface_region(local, u.region, u.radii);
-    const float coverage = sdf_aa_fill(distance, pixel);
-    const float4 grid_line = premultiply(marked ? u.secondary : u.primary, border * grid_weight);
-    const float4 inside = pair_over(grid_line, pair_linearize(float4(color), encoded));
-    const float2 uv = swiftui_normalized_uv(at, bounds);
-    return metal::all(uv == metal::saturate(uv)) ? half4(pair_encode_srgb(metal::mix(pair_linearize(float4(layer.sample(at)), encoded), inside, coverage), encoded)) : half4(0.0H);
+    const float coverage = sdf_aa_fill(interface_region(local, u.region, u.radii), pixel);
+    const half4 current = swiftui_sample_inside(layer, at, bounds);
+    const auto magnified = [&] {
+        const float2 center = u.timing.xy;
+        const float zoom = u.parameters.x;
+        const float2 grid = (center + (local - u.timing.zw) / zoom) / pixel;
+        const float2 cell = metal::floor(grid);
+        const float2 low = metal::min(float2(pixel * 0.5F), bounds.zw * 0.5F);
+        const half4 color = layer.sample(bounds.xy + metal::clamp((cell + 0.5F) * pixel, low, bounds.zw - low));
+        const float2 edge = metal::min(metal::fract(grid), 1.0F - metal::fract(grid)) * (pixel * zoom);
+        const float line = (1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y))) * metal::smoothstep(5.0F, 7.0F, pixel * zoom);
+        const bool marked = metal::all(cell == metal::floor(center / pixel) + u.parameters.yz);
+        const float4 inside = pair_over(premultiply(marked ? u.secondary : u.primary, line), pair_linearize(float4(color), encoded));
+        return half4(pair_encode_srgb(metal::mix(pair_linearize(float4(current), encoded), inside, coverage), encoded));
+    };
+    return coverage > 0.0F && swiftui_contains(at, bounds) ? magnified() : current;
 }
 
 [[stitchable]] half4 interface_liquid_level(
     const float2 at, const half4 current, const float4 bounds, const device void* const ptr, const int bytes, const device half4* const colors, const int color_count) {
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     const float2 local = at - bounds.xy - u.region.xy;
     const float2 extent = metal::max(u.region.zw, 1e-4F);
     const float2 uv = local / extent;
@@ -329,7 +329,7 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
 
 [[stitchable]] half4 interface_hold_fill(
     const float2 at, const half4 current, const float4 bounds, const device void* const ptr, const int bytes, const device half4* const colors, const int color_count) {
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     const float2 local = at - bounds.xy;
     const float distance = interface_region(local, u.region, u.radii);
     const float radial = metal::length(local - u.timing.xy) - u.parameters.y;
@@ -351,7 +351,7 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const metal::texture2d<half> analysis) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
-    const auto [u, encoded] = interface_palette(load_uniforms<shader_interface_effect_uniforms>(ptr, bytes), colors, color_count);
+    const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     const float2 uv = swiftui_normalized_uv(at, bounds);
     const float2 axis = bearing(u.parameters.y);
     const float span = metal::dot(metal::abs(axis), bounds.zw);
@@ -368,5 +368,5 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const float decay = metal::exp(-metal::max(distance, 0.0F) / u.timing.y) * metal::smoothstep(0.0F, width, distance);
     const float tint = 0.35F * metal::fract(region * 77.0F) + 0.30F * guide;
     const float active = float(progress > 0.0F) * (1.0F - metal::smoothstep(0.92F, 1.0F, progress));
-    return metal::all(uv == metal::saturate(uv)) ? interface_screen(layer.sample(at), premultiply(u.primary, active * metal::saturate(band * (0.2F + edge) + decay * tint)), encoded) : half4(0.0H);
+    return swiftui_contains(at, bounds) ? interface_screen(layer.sample(at), premultiply(u.primary, active * metal::saturate(band * (0.2F + edge) + decay * tint)), encoded) : half4(0.0H);
 }

@@ -65,7 +65,8 @@ class Machine extends Data.Class<{
     // --- [CONTAINERS]
 
     pull(image: string) {
-        return new RemoteImage(`local-${image}`, { name: interpolate`${image}@${getRegistryImageOutput({ name: image }, { provider: this.provider }).sha256Digest}` }, { provider: this.provider }).repoDigest;
+        const name = image.includes('@sha256:') ? image : interpolate`${image}@${getRegistryImageOutput({ name: image }, { provider: this.provider }).sha256Digest}`;
+        return new RemoteImage(`local-${image.split('@')[0]}`, { name }, { provider: this.provider }).repoDigest;
     }
 
     buildImage(name: string, { dockerfile, context }: Effect.Success<ReturnType<typeof planContainer>>['image']) {
@@ -119,7 +120,7 @@ class Machine extends Data.Class<{
                 ],
                 ports: Record.values(ENTRYPOINTS).map((port) => ({ internal: port, external: port })),
                 mounts: [
-                    { type: 'bind', source: '/var/run', target: '/var/run', readOnly: true },
+                    { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true },
                     { type: 'volume', source: machine.createVolume('traefik'), target: '/var/lib/traefik' },
                 ],
             });
@@ -141,6 +142,7 @@ class Machine extends Data.Class<{
             machine.runContainer(
                 guard,
                 {
+                    tests: ['CMD', '/app/healthcheck.sh'],
                     image: machine.pull(images.authelia),
                     envs: [interpolate`AUTHELIA_SESSION_SECRET=${secret(sealed.AUTHELIA_SESSION_SECRET)}`, interpolate`AUTHELIA_STORAGE_ENCRYPTION_KEY=${secret(sealed.AUTHELIA_STORAGE_ENCRYPTION_KEY)}`],
                     uploads: [

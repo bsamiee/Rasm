@@ -19,39 +19,35 @@ public abstract partial record Thumbnail {
     internal void Paint(Graphics graphics, RectangleF bounds, Color color)
         => Switch(
             (Graphics: graphics, Bounds: bounds, Color: color),
-            raster: static (at, raster) => Fitted(at.Graphics, raster.Pixels, at.Bounds),
+            raster: static (at, raster) => at.Graphics.DrawImage(raster.Pixels, Fitted(raster.Pixels.Size, at.Bounds)),
             linework: static (at, linework) => Plotted(at.Graphics, at.Bounds, at.Color, linework.Extent,
-                linework.Lines.Dashes.Map(static points => (Closed: true, Points: points))
-                + linework.Lines.CurveShapes.Filter(static points => points.Count > 1).Map(static points => (Closed: false, Points: points))
-                + linework.Lines.TextSurfaceShapes.Filter(static points => points.Count > 1).Map(static points => (Closed: true, Points: points))),
-            hatching: static (at, hatching) => {
-                if (hatching.Lines.IsEmpty) {
-                    at.Graphics.FillRectangle(at.Color, at.Bounds);
-                    return;
-                }
+                closed: linework.Lines.Dashes + linework.Lines.TextSurfaceShapes,
+                open: linework.Lines.CurveShapes),
+            hatching: static (at, hatching) => Plotted(at.Graphics, at.Bounds, at.Color, hatching.Extent,
+                closed: [],
+                open: hatching.Lines.Map(static line => Seq(line.From, line.To))),
+            solid: static (at, _) => at.Graphics.FillRectangle(at.Color, at.Bounds));
 
-                Plotted(at.Graphics, at.Bounds, at.Color, hatching.Extent, hatching.Lines.Map(static line => (Closed: false, Points: Seq(line.From, line.To))));
-            });
+    internal IO<Unit> Release => IO.lift(() => Switch(
+        raster: static raster => raster.Pixels.Dispose(),
+        linework: static _ => { },
+        hatching: static _ => { },
+        solid: static _ => { }));
 
-    internal IO<Unit> Release => IO.lift(() => (this as Raster)?.Pixels.Dispose());
+    // Scales about the center by the tighter axis, and content no axis bounds keeps its own size.
+    internal static RectangleF Fitted(SizeF content, RectangleF bounds)
+        => float.Min(bounds.Width / content.Width, bounds.Height / content.Height) switch {
+            var scale when float.IsFinite(scale) => content * scale,
+            _ => content,
+        } switch { var size => new RectangleF(bounds.Center - (size / 2f), size) };
 
-    private static void Fitted(Graphics graphics, Image image, RectangleF bounds) {
-        float scale = float.Min(bounds.Width / image.Width, bounds.Height / image.Height);
-        SizeF size = new(image.Width * scale, image.Height * scale);
-        graphics.DrawImage(image, new RectangleF(bounds.Center - (size / 2f), size));
-    }
-
-    private static void Plotted(Graphics graphics, RectangleF bounds, Color color, SizeF extent, Seq<(bool Closed, Seq<Vector2> Points)> shapes) {
-        float scale = float.Min(bounds.Width / extent.Width, bounds.Height / extent.Height);
-        PointF origin = bounds.Center - (new SizeF(extent.Width, extent.Height) * scale / 2f);
+    private static void Plotted(Graphics graphics, RectangleF bounds, Color color, SizeF extent, Seq<Seq<Vector2>> closed, Seq<Seq<Vector2>> open) {
+        RectangleF frame = Fitted(extent, bounds);
+        float scale = float.Max(frame.Width, frame.Height) / float.Max(float.Max(extent.Width, extent.Height), float.Epsilon);
+        Func<Seq<Vector2>, IEnumerable<PointF>> placed = points => points.Map(point => new PointF(frame.X + (point.X * scale), frame.Bottom - (point.Y * scale)));
         using Pen pen = new(color);
-        shapes.Iter(shape => {
-            PointF[] points = [.. shape.Points.Map(point => new PointF(origin.X + (point.X * scale), origin.Y + ((extent.Height - point.Y) * scale)))];
-            if (shape.Closed)
-                graphics.DrawPolygon(pen, points);
-            else
-                graphics.DrawLines(pen, points);
-        });
+        closed.Filter(static points => points.Count > 1).Iter(points => graphics.DrawPolygon(pen, [.. placed(points)]));
+        open.Filter(static points => points.Count > 1).Iter(points => graphics.DrawLines(pen, placed(points)));
     }
 
     public sealed record Raster(Bitmap Pixels) : Thumbnail;
@@ -59,14 +55,14 @@ public abstract partial record Thumbnail {
     public sealed record Linework(LinetypePreview Lines, SizeF Extent) : Thumbnail;
 
     public sealed record Hatching(Seq<(Vector2 From, Vector2 To)> Lines, SizeF Extent) : Thumbnail;
+
+    public sealed record Solid : Thumbnail;
 }
 
 [SmartEnum]
 internal sealed partial class ImageZoom {
     public static readonly ImageZoom Fit = new(new CommandAppearance("image-fit", "Fit") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.Svg_ZoomExtentsSvg)) }, Keys.D0,
-        static (image, viewport) => image.Width > 0 && image.Height > 0
-            ? float.Min((float)viewport.Width / image.Width, (float)viewport.Height / image.Height) switch { var scale => Size.Round(new SizeF(image.Width * scale, image.Height * scale)) }
-            : image);
+        static (image, viewport) => Size.Round(Thumbnail.Fitted(image, new RectangleF(viewport)).Size));
 
     public static readonly ImageZoom ActualSize = new(new CommandAppearance("image-actual", "Actual Size") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.Svg_Zoom1To1SvgSvg_Zoom1To1Svg)) }, Keys.D1,
         static (image, _) => image);
@@ -87,10 +83,7 @@ public sealed record ImageRow(ReadoutSource<Loading<Bitmap>> Image) : IRow<Image
            from readout in use(static () => new Label { TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center })
            from scroll in Containers.Frame(static () => new Scrollable { Border = BorderType.None, ExpandContentWidth = false, ExpandContentHeight = false })
            from view in first.Image.Live(
-               loaded =>
-                   from made in use(static () => new ImageView())
-                   from seeded in held.SwapIO(state => state with { Image = loaded })
-                   select made,
+               use(static () => new ImageView()),
                (made, content) => held.SwapIO(state => state with { Image = content }).Bind(_ => Shown(made, scroll, readout, held)), scope)
            let shown = Shown(view, scroll, readout, held)
            let groups = Seq(toSeq(ImageZoom.Items).Map(zoom => Zoomed(held, shown, zoom)))
@@ -131,11 +124,16 @@ public sealed record TileRow(ReadoutSource<Loading<Bitmap>> Image, Func<RowScope
     static IO<RowCells> IRow<TileRow>.Realize(IO<TileRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
            from view in first.Image.Live(
-               static _ => use(static () => new ImageView()),
+               use(static () => new ImageView()),
                static (made, content) => IO.lift(() => { made.Image = content.Held.ValueUnsafe(); }), scope)
-           from dragged in Subscriptions.On<MouseEventArgs>(h => view.MouseMove += h, h => view.MouseMove -= h).Attach(args =>
-               when(args.Buttons is MouseButtons.Primary && Optional(view.Image).IsSome,
-                   latest.Bind(current => current.File(scope)).Bind(path => path.Traverse(held => DataTransfer.Drag(view, [held], Optional(view.Image))).As()).Map(unit)).As())
+           from pressed in atomIO(false)
+           from armed in ViewOps.Handled<MouseEventArgs>(h => view.MouseDown += h, h => view.MouseDown -= h, args => pressed.Swap(_ => args.Buttons is MouseButtons.Primary))
+           from dragged in ViewOps.Admitted<MouseEventArgs>(h => view.MouseMove += h, h => view.MouseMove -= h, args => args.Buttons is MouseButtons.Primary && view.Image is not null && pressed.Value).Attach(_ =>
+               from started in pressed.SwapIO(static _ => false)
+               from current in latest
+               from path in current.File(scope)
+               from sent in path.Traverse(held => DataTransfer.Drag(view, [held], Optional(view.Image))).As()
+               select unit)
            select new RowCells(view, IO.pure(unit));
 }
 
@@ -151,7 +149,7 @@ public sealed record PreviewRow(Thumbnail Thumbnail, Size Extent) : IRow<Preview
                let prior = view.State
                from shown in view.Show(current.Thumbnail)
                from dropped in unless(ReferenceEquals(prior, current.Thumbnail), prior.Release).As()
-               from sized in IO.lift(() => { view.Size = current.Extent; })
+               from sized in unless(view.Size == current.Extent, IO.lift(() => { view.Size = current.Extent; })).As()
                select unit);
 }
 

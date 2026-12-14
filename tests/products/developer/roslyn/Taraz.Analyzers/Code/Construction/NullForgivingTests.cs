@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingAnalyzer> {
+public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRule> {
     [Fact]
     public Task ReportsNullForgivingOnNullableMethodPropertyAndGenericResultsAndIgnoresLocalsParametersAndFields() => VerifyAnalyzerAsync(
         """

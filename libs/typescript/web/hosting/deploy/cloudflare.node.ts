@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { type BuildOutputWorker, DEFAULT_WORKER_DIRECTORY_NAME, readBuildOutput } from '@cloudflare/build-output-utils';
 import {
     D1Database,
@@ -113,6 +114,18 @@ const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ res
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isHostingError = Schema.is(HostingError);
+const digestEntries = (entries: readonly { readonly key: string; readonly file: string }[]) =>
+    FileSystem.FileSystem.use((fs) => Effect.forEach(Array.sortWith(entries, Struct.get('key'), Order.String), ({ key, file }) => fs.readFile(file).pipe(Effect.map((bytes) => `${key}\0${hash('sha256', bytes, 'hex')}`)), { concurrency: 'unbounded' }).pipe(Effect.map((lines) => hash('sha256', lines.join('\0'), 'hex'))));
+const matchesDigest = (stamp: string, digest: string, required: readonly string[]) =>
+    FileSystem.FileSystem.use((fs) =>
+        fs.readFileString(stamp).pipe(
+            Effect.map((held) => held === digest),
+            Effect.flatMap((same) => (same ? Effect.forEach(required, (target) => fs.exists(target), { concurrency: 'unbounded' }).pipe(Effect.map((present) => present.every(identity))) : Effect.succeed(false))),
+            Effect.orElseSucceed(() => false),
+        ),
+    );
+const writeDigest = (stamp: string, digest: string) => Effect.all([Path.Path, FileSystem.FileSystem]).pipe(Effect.flatMap(([path, fs]) => fs.makeDirectory(path.dirname(stamp), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(stamp, digest)))));
 const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
     Effect.reduce(entries, Record.empty<string, B>, (indexed, entry) =>
         Effect.fromOption(Option.fromUndefinedOr(entry.name), () => HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)).pipe(
@@ -274,18 +287,40 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 const workerName = qualify(config.name);
                 const stagedRoot = path.join(root, '.cloudflare', 'staged', environment, directory);
                 const staged = { modules: path.join(stagedRoot, 'modules'), assets: path.join(stagedRoot, 'assets') };
-                const stagedAssets = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, staged.assets);
+                const assetsStamp = path.join(stagedRoot, '.assets.sha256');
+                const stagedAssets =
+                    assetsDir === undefined
+                        ? undefined
+                        : yield* Effect.gen(function* () {
+                              const listed = yield* fs.readDirectory(assetsDir, { recursive: true });
+                              const eligible = listed.filter((entry) => String.toLowerCase(path.extname(entry)) !== '.map' && path.basename(entry) !== App.workerAssets.headers);
+                              const files = yield* Effect.filter(eligible, (entry) => fs.stat(path.join(assetsDir, entry)).pipe(Effect.map(({ type }) => type === 'File')), { concurrency: 'unbounded' });
+                              const digest = yield* digestEntries(files.map((key) => ({ key, file: path.join(assetsDir, key) })));
+                              const fresh = yield* matchesDigest(assetsStamp, digest, [staged.assets]);
+                              return yield* fresh ? Effect.succeed(staged.assets) : stageAssetTree(assetsDir, staged.assets).pipe(Effect.tap(() => writeDigest(assetsStamp, digest)));
+                          }).pipe(Effect.mapError((cause) => (isHostingError(cause) ? cause : HostingError.from({ _tag: 'Unavailable' }, staged.assets)(cause))));
                 const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (assets) => path.join(assets, App.workerAssets.headers))), (file) => fs.exists(file));
                 const modules = [
                     ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], source: path.join(bundle, module) }))) ?? []),
                     ...headers.map((source) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source })),
                 ];
-                yield* fs
-                    .remove(staged.modules, { recursive: true, force: true })
-                    .pipe(
-                        Effect.andThen(Effect.forEach(modules, ({ name, source }) => fs.makeDirectory(path.dirname(path.join(staged.modules, name)), { recursive: true }).pipe(Effect.andThen(fs.copyFile(source, path.join(staged.modules, name)))), { discard: true })),
-                        Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)),
+                const modulesStamp = path.join(stagedRoot, '.modules.sha256');
+                yield* Effect.gen(function* () {
+                    const digest = yield* digestEntries(modules.map(({ name, source }) => ({ key: name, file: source })));
+                    const fresh = yield* matchesDigest(
+                        modulesStamp,
+                        digest,
+                        modules.map(({ name }) => path.join(staged.modules, name)),
                     );
+                    yield* fresh
+                        ? Effect.void
+                        : fs
+                              .remove(staged.modules, { recursive: true, force: true })
+                              .pipe(
+                                  Effect.andThen(Effect.forEach(modules, ({ name, source }) => fs.makeDirectory(path.dirname(path.join(staged.modules, name)), { recursive: true }).pipe(Effect.andThen(fs.copyFile(source, path.join(staged.modules, name)))), { concurrency: 'unbounded', discard: true })),
+                                  Effect.andThen(writeDigest(modulesStamp, digest)),
+                              );
+                }).pipe(Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)));
                 const migrate = Effect.fnUntraced(function* ([prior, ...descendants]: readonly Record.ReadonlyRecord<string, unknown>[]) {
                     const version = yield* decodePriorVersion(prior).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
                     const absent = yield* Effect.filter(version.inputs.modules ?? [], ({ name, contentFile }) => (contentFile === undefined ? Effect.succeed(false) : Effect.map(fs.exists(path.join(staged.modules, name)), (exists) => !exists))).pipe(
@@ -450,22 +485,25 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                         accountId,
                         scriptName: script.name,
                         strategy: 'percentage',
-                        versions: all([version.id, getWorkersDeploymentsOutput({ accountId, scriptName: script.name }, invokeOpts)]).apply(([versionId, { results }]) =>
-                            pipe(
-                                Array.head(results.flatMap(Struct.get('deployments'))),
-                                Option.map(({ versions }) => versions.filter((held) => held.versionId !== versionId)),
-                                Option.filter(Array.isArrayNonEmpty),
-                                Option.map(Array.max(Order.mapInput(Order.Number, Struct.get('percentage')))),
-                                Option.match({
-                                    onNone: () => [{ versionId, percentage: 100 }],
-                                    onSome: (serving) =>
-                                        [
-                                            { versionId, percentage: rollout },
-                                            { versionId: serving.versionId, percentage: 100 - rollout },
-                                        ].filter(({ percentage }) => percentage > 0),
-                                }),
-                            ),
-                        ),
+                        versions:
+                            rollout === 100
+                                ? version.id.apply((versionId) => [{ versionId, percentage: 100 }])
+                                : all([version.id, getWorkersDeploymentsOutput({ accountId, scriptName: script.name }, invokeOpts)]).apply(([versionId, { results }]) =>
+                                      pipe(
+                                          Array.head(results.flatMap(Struct.get('deployments'))),
+                                          Option.map(({ versions }) => versions.filter((held) => held.versionId !== versionId)),
+                                          Option.filter(Array.isArrayNonEmpty),
+                                          Option.map(Array.max(Order.mapInput(Order.Number, Struct.get('percentage')))),
+                                          Option.match({
+                                              onNone: () => [{ versionId, percentage: 100 }],
+                                              onSome: (serving) =>
+                                                  [
+                                                      { versionId, percentage: rollout },
+                                                      { versionId: serving.versionId, percentage: 100 - rollout },
+                                                  ].filter(({ percentage }) => percentage > 0),
+                                          }),
+                                      ),
+                                  ),
                     },
                     mergeOptions(opts, { dependsOn: [version] }),
                 );

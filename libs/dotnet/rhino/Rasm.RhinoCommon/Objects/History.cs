@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Rhino.Runtime;
@@ -37,23 +36,26 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     private static IO<Seq<Guid>> Placed(RhinoDoc doc, Command command, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
         => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
-            .Bind(ownsUndo => {
-                Stack<Guid> placed = new(built.Count);
-                IO<Seq<Guid>> place = built.Map((geometry, index) => IO.lift(() => {
-                    Option<Guid> id = Conversions.Present(doc.Objects.Add(geometry, attributes, record, reference: false));
-                    id.Iter(placed.Push);
-                    return Conversions.Required(id, index);
-                })).TraverseM(static write => write).As();
+            .Bind(ownsUndo => ownsUndo
+                ? Commits.Commit(doc, command.LocalName, new RedrawPolicy.Silent(), Added(doc, record, attributes, built, IO.pure)).Map(static committed => committed.Value)
+                : Reverting(doc, noted => Added(doc, record, attributes, built, noted)))
+            .Uninterruptible();
 
-                return ownsUndo
-                    ? Commits.Commit(doc, command.LocalName, new RedrawPolicy.Silent(), place).Map(static committed => committed.Value)
-                    : place.Catch(error =>
-                        Products.Each(toSeq(placed).Map(id => IO.lift(() =>
-                                Fault.Unless(doc.Objects.FindId(id) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true),
-                                    RhinoReason.Declined, id))))
-                            .MapFail(failed => Error.Many(Seq(error, failed)))
-                            .Bind(_ => IO.fail<Seq<Guid>>(error))).As();
-            }).Uninterruptible();
+    private static IO<Seq<Guid>> Reverting(RhinoDoc doc, Func<Func<Guid, IO<Guid>>, IO<Seq<Guid>>> add)
+        => from placed in atomIO(Seq<Guid>())
+           from added in add(id => IO.lift(() => placed.Swap(held => id.Cons(held))).Map(_ => id)) | @catch(error => Removed(doc, placed.Value, error))
+           select added;
+
+    private static IO<Seq<Guid>> Removed(RhinoDoc doc, Seq<Guid> placed, Error cause)
+        => Products.Each(placed.Map(id => IO.lift(Fin<Unit> () =>
+                Fault.Unless(doc.Objects.FindId(id) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true), RhinoReason.Declined, id))))
+            .MapFail(failed => Error.Many(Seq(cause, failed)))
+            .Bind(_ => IO.fail<Seq<Guid>>(cause));
+
+    private static IO<Seq<Guid>> Added(RhinoDoc doc, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built, Func<Guid, IO<Guid>> noted)
+        => built.Map((geometry, index) => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, attributes, record, reference: false)), index))
+                .Bind(noted))
+            .TraverseM(static added => added).As();
 
     // --- [REPLAY]
 
@@ -125,7 +127,6 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
     private static extern ref nint ObjectPairs(ReplayHistoryData data);
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

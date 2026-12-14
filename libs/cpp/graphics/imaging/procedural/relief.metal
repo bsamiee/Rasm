@@ -1,7 +1,11 @@
+#include <metal_stdlib>
+
 #include "graphics/imaging/optics/maps.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,12 +36,13 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
         const float2 off = metal::fract(at) - 0.25F - 0.5F * draw.yz;
         const float2 reach = float2(1.0F, 0.5F) * radius;
         const float2 width = reach * parameters.softness;
-        const float2 inside = reach - float2(metal::length(off), metal::abs(off.x));
+        const float2 inside = reach - float2(metal::fast::length(off), metal::abs(off.x));
         const auto [drop, trail] = metal::select(float2(inside > 0.0F), metal::smoothstep(float2(0.0F), width, inside), width > 0.0F);
-        const float lag = metal::select(0.0F, parameters.trails * (1.0F + off.y / (0.25F + 0.5F * draw.z)), off.y <= 0.0F);
+        const float lag = off.y <= 0.0F ? parameters.trails * (1.0F + off.y / (0.25F + 0.5F * draw.z)) : 0.0F;
         const float bead = off.x / reach.y;
-        const float4 relief = float4(
-            metal::select(float2(0.0F), -(1.0F + parameters.lens) * (off * spin), drop > 0.0F), lag * (1.0F - drop) * metal::sqrt(metal::max(0.0F, 1.0F - bead * bead)), metal::max(drop, lag * trail));
+        const float4 relief = float4(metal::select(float2(0.0F), -(1.0F + parameters.lens) * (off * spin), drop > 0.0F),
+            lag * (1.0F - drop) * metal::fast::sqrt(metal::max(0.0F, 1.0F - bead * bead)),
+            metal::max(drop, lag * trail));
         return glass_plane(parameters.surface, extent, relief);
     };
     output.write(draw.x >= parameters.density || radius <= 0.0F ? float4(0.0F) : beaded(), position);
@@ -54,7 +59,8 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
 [[kernel]] void surface_canvas(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const auto [across, down] = metal::sinpi(2.0F * glass_cell(parameters, position, extent));
+    const float2 cell = glass_cell(parameters, position, extent);
+    const auto [across, down] = metal::fast::sinpi(2.0F * (cell - metal::rint(cell)));
     output.write(glass_height(parameters, extent, 0.5F + 0.5F * across * down), position);
 }
 
@@ -69,5 +75,5 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 centered = metal::fract(glass_cell(parameters, position, extent)) - 0.5F;
-    output.write(glass_height(parameters, extent, metal::sqrt(metal::max(0.0F, 1.0F - 4.0F * metal::length_squared(centered)))), position);
+    output.write(glass_height(parameters, extent, metal::fast::sqrt(metal::max(0.0F, 1.0F - 4.0F * metal::length_squared(centered)))), position);
 }

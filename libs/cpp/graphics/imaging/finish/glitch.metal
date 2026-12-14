@@ -20,7 +20,7 @@
     const uint2 fields = uint2(branch(field, 1U), branch(field, 2U));
     const int4 cell = glitch_cell(pixel_offset(position, float2(output.get_width(), output.get_height())), float2(parameters.block));
     const float3 reach = float3(1.0F, 2.0F, 2.0F);
-    const float3 bent = metal::copysign(metal::pow(metal::abs(signal.xyz * reach), metal::exp2(4.0F * unit_draws(cell, fields.y).xy - 2.0F).xyy), signal.xyz) / reach;
+    const float3 bent = metal::copysign(metal::fast::powr(metal::abs(signal.xyz * reach), metal::exp2(4.0F * unit_draws(cell, fields.y).xy - 2.0F).xyy), signal.xyz) / reach;
     const float3 amount = float3(parameters.luma, parameters.chroma, parameters.chroma);
     const float3 color = metal::select(signal.xyz, metal::mix(signal.xyz, bent, amount), amount != 0.0F);
     output.write(unit_draws(cell, fields.x).x < parameters.density ? float4(color, signal.w) : signal, position);

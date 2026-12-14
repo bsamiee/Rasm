@@ -9,7 +9,7 @@ State changes after construction, write `init`, `readonly`, or `static readonly`
 |  [01]   | Name     | `MutableState`                   |
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `MutableStateAnalyzer`           |
+|  [04]   | Analyzer | `MutableStateRule`               |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

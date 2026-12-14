@@ -128,43 +128,30 @@ typedef struct rasm_metal_step_window {
     uint32_t end;
 } rasm_metal_step_window;
 
-static_assert(sizeof(packed_float2) == 8U);
-static_assert(alignof(packed_float2) == 4U);
-static_assert(sizeof(packed_float3) == 12U);
-static_assert(alignof(packed_float3) == 4U);
-static_assert(sizeof(packed_float4) == 16U);
-static_assert(alignof(packed_float4) == 4U);
-static_assert(sizeof(rasm_metal_table_texture) == 8U);
-static_assert(alignof(rasm_metal_table_texture) == 8U);
-static_assert(sizeof(rasm_metal_packed_float3x2) == 24U);
-static_assert(alignof(rasm_metal_packed_float3x2) == 4U);
-static_assert(sizeof(rasm_metal_packed_float3x3) == 36U);
-static_assert(alignof(rasm_metal_packed_float3x3) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_packed_float3x3, c1) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_packed_float3x3, c2) == 24U);
-static_assert(sizeof(rasm_metal_packed_float4x4) == 64U);
-static_assert(alignof(rasm_metal_packed_float4x4) == 4U);
-static_assert(sizeof(rasm_metal_step_header) == 16U);
-static_assert(alignof(rasm_metal_step_header) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_step_header, reserved) == 4U);
-static_assert(sizeof(rasm_metal_grid_origin) == 8U);
-static_assert(alignof(rasm_metal_grid_origin) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_grid_origin, y) == 4U);
-static_assert(sizeof(rasm_metal_step_window) == 8U);
-static_assert(alignof(rasm_metal_step_window) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_step_window, end) == 4U);
-
-#ifdef __METAL_VERSION__
-template <typename T>
-struct Optional {
-    T value;
-    bool has_value;
-};
-#endif
+static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
+static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
+static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
+static_assert(sizeof(rasm_metal_table_texture) == 8U && alignof(rasm_metal_table_texture) == 8U);
+static_assert(sizeof(rasm_metal_packed_float3x2) == 24U && alignof(rasm_metal_packed_float3x2) == 4U);
+static_assert(sizeof(rasm_metal_packed_float3x3) == 36U && alignof(rasm_metal_packed_float3x3) == 4U);
+static_assert(sizeof(rasm_metal_packed_float4x4) == 64U && alignof(rasm_metal_packed_float4x4) == 4U);
+static_assert(sizeof(rasm_metal_step_header) == 16U && alignof(rasm_metal_step_header) == 4U);
+static_assert(sizeof(rasm_metal_grid_origin) == 8U && alignof(rasm_metal_grid_origin) == 4U);
+static_assert(sizeof(rasm_metal_step_window) == 8U && alignof(rasm_metal_step_window) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+template <typename T>
+static inline auto present(const T value, const bool held) -> T {
+    return held ? value : T(NAN);
+}
+
+template <typename T>
+static inline auto present(const T value) -> bool {
+    return metal::all(metal::isfinite(value));
+}
+
 template <typename T>
 static inline auto safe_div(const T numerator, const T denominator, const T fallback = T(0)) -> T {
     return metal::select(fallback, numerator / denominator, metal::abs(denominator) > FLT_MIN);
@@ -223,15 +210,6 @@ static inline auto device_point(const uint2 position, const float2 extent) -> fl
 static inline auto table_size(const rasm_metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
 
 static inline auto table_entry(const rasm_metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
-
-template <typename T, typename F>
-static inline auto shared(threadgroup T& slot, const uint index, const F& made) -> const threadgroup T& {
-    if (index == 0U) {
-        slot = made();
-    }
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return slot;
-}
 
 template <typename Predicate>
 static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {

@@ -42,13 +42,15 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+        <UseRoslynCompilerCache>true</UseRoslynCompilerCache>
     </PropertyGroup>
 
     <PropertyGroup Label="Diagnostics">
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
-        <AnalysisLevel>latest-all</AnalysisLevel>
+        <AnalysisLevel>preview-all</AnalysisLevel>
         <WarningLevel>9999</WarningLevel> <!-- Every compiler warning wave, past the one the target framework selects -->
+        <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
         <Features>$(Features);strict</Features>
         <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only when it writes documentation -->
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
@@ -87,6 +89,10 @@
     <PropertyGroup Label="Build Output">
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
         <CreateHardLinksForCopyLocalIfPossible>true</CreateHardLinksForCopyLocalIfPossible>
+        <CreateHardLinksForCopyFilesToOutputDirectoryIfPossible>true</CreateHardLinksForCopyFilesToOutputDirectoryIfPossible>
+        <CreateHardLinksForCopyAdditionalFilesIfPossible>true</CreateHardLinksForCopyAdditionalFilesIfPossible>
+        <CreateHardLinksForAdditionalFilesIfPossible>true</CreateHardLinksForAdditionalFilesIfPossible>
+        <CreateHardLinksForPublishFilesIfPossible>true</CreateHardLinksForPublishFilesIfPossible>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

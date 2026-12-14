@@ -3,7 +3,7 @@ import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependen
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Data, Effect, Option, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Data, Effect, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
@@ -106,8 +106,16 @@ const plugin = Plugin({
                                         options: { ...editor, arguments: ['Development'] },
                                     }),
                                     row('typegen', `Runs typegen of ${base} through UnrealBuildTool -Mode=GenerateClangDatabase`, {
-                                        inputs: ['default', '^default'],
-                                        options: { descriptor: file, hosts: editor.hosts, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders(manifest) },
+                                        ...cached,
+                                        outputs: Array.dedupe([
+                                            NxWorkspace.fileset(root, 'compile_commands.json'),
+                                            ...folders(manifest)
+                                                .filter(Predicate.not(NxWorkspace.isContained))
+                                                .map((folder) => posix.join(root, folder))
+                                                .filter(NxWorkspace.isContained)
+                                                .map((folder) => NxWorkspace.fileset(folder, 'compile_commands.json')),
+                                        ]),
+                                        options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders(manifest) },
                                     }),
                                     row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, {
                                         ...cached,
@@ -157,7 +165,7 @@ const plugin = Plugin({
                                         release: released,
                                     },
                                     Array.match(users, {
-                                        onEmpty: () => ({ verb: 'install', target: { executor: 'nx:noop', dependsOn: builds, inputs: ['default', '^default'], metadata: { description: `Builds ${builds.flatMap(Struct.get('projects')).join(', ')}, where ${base} loads` } } }),
+                                        onEmpty: () => ({ verb: 'install', target: { executor: 'nx:noop', dependsOn: builds, inputs: [], metadata: { description: `Builds ${builds.flatMap(Struct.get('projects')).join(', ')}, where ${base} loads` } } }),
                                         onNonEmpty: () =>
                                             row('install', `Installs ${base} into the Plugins folder of each enabling Unreal project`, {
                                                 dependsOn: [build, ...builds],

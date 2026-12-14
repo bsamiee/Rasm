@@ -21,5 +21,5 @@ typedef struct Convolution_edges {
     uint32_t count;
 } Convolution_edges;
 
-static_assert(sizeof(Convolution) == 24, "Convolution size");
-static_assert(sizeof(Convolution_edges) == 36U, "Convolution_edges size");
+static_assert(sizeof(Convolution) == 24U && alignof(Convolution) == 4U);
+static_assert(sizeof(Convolution_edges) == 36U && alignof(Convolution_edges) == 4U);

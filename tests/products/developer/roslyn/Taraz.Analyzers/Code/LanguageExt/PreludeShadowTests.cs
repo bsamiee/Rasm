@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class PreludeShadowTests : CSharpAnalyzerVerifier<PreludeShadowAnalyzer> {
+public sealed class PreludeShadowTests : CSharpAnalyzerVerifier<PreludeShadowRule> {
     [Fact]
     public Task KeepsBoundContractNamesAndReportsIndependentShadows() => VerifyAnalyzerAsync(
         """

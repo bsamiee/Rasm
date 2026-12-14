@@ -13,7 +13,7 @@ namespace Rasm.UI.Rendering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Context(SKMatrix Device, Func<StatePalette, Func<Seq<int>, SKColorF>> Palettes) {
+internal sealed record Context(SKMatrix Device, Func<StatePalette, SKColorF> Palettes) {
     internal HashMap<Interaction, float> StateLayers { get; init; }
     internal Option<PlotFrame> Plot { get; init; }
 
@@ -151,7 +151,7 @@ internal static class Painter {
         Context inner = context with { Plot = pass.Mount.Animations.Planes.Find(layout.Path).Map(plane => plane.At(pass.Now).In(layout.Data)) || layout.Plotted(SKPoint.Empty) || context.Plot };
         Option<SKPaint> fade = from edge in layout.View.Role.Map(_ => style.Metrics[Metric.EdgeFade])
                                where edge > 0f
-                               from scroll in pass.Mount.Scene.Scroller(layout.Path)
+                               from scroll in pass.Mount.Scene.ScrollerAt(layout.Path)
                                let hidden = (Before: scroll.Value > 0f, After: scroll.Value < scroll.Overflow.Max)
                                let length = scroll.Axis.Of(local.Size)
                                where (hidden.Before || hidden.After) && length > 0f
@@ -212,8 +212,8 @@ internal static class Painter {
             canvas.Translate(shadow.X, shadow.Y);
             pass.Outlined(layout, frame, shadow.Inside ? -shadow.Spread : shadow.Spread).Iter(shape => {
                 SKPaint paint = pass.Cache.Shadowed(held);
-                Option<float> inset = shadow.Inside ? Some(Shadow.Outset([shadow with { Inside = false, Spread = MathF.Abs(shadow.Spread) }])) : None;
-                inset.Match(Some: reach => shape.Inset(canvas, SKRect.Inflate(frame, reach, reach), paint), None: () => shape.Draw(canvas, paint));
+                Action cast = shadow.Inside ? () => shape.Inset(canvas, SKRect.Inflate(frame, shadow.Reach, shadow.Reach), paint) : () => shape.Draw(canvas, paint);
+                cast();
             });
         });
     }

@@ -32,7 +32,7 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
             (Scene: scene, Layout: layout),
             @default: static (_, _) => Accessible.Empty,
             layer: static (_, layer) => new Accessible { Role = layer.Modal ? AccessRole.Dialog : layer.Trigger.Exists(static trigger => trigger.Acts.IsEmpty) ? AccessRole.Tooltip : AccessRole.Popover },
-            scroll: static (held, _) => held.Scene.Scroller(held.Layout.Path)
+            scroll: static (held, _) => held.Scene.ScrollerAt(held.Layout.Path)
                 .Map(static scroller => new Accessible {
                     Role = AccessRole.ScrollArea,
                     Value = Some(scroller.Overflow.Max).Filter(static extent => extent > 0f).Map<AccessValue>(extent => new AccessValue.Ranged(scroller.Value, 0f, extent)),

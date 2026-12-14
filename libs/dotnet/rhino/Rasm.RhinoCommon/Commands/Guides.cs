@@ -62,23 +62,20 @@ public sealed record PointGuide {
     public bool DrawsShadedMeshes { get; init; }
     public DragPermits Permits { get; init; } = new();
 
-    private static readonly Seq<(Func<DragPermits, bool> Holds, rasm_rhino_drag_flags Flag)> s_permissions = [
-        (static held => held.ObjectSnap, rasm_rhino_drag_flags.object_snap),
-        (static held => held.Ortho, rasm_rhino_drag_flags.ortho),
-        (static held => held.TrackingLine, rasm_rhino_drag_flags.tracking_line),
-        (static held => held.From, rasm_rhino_drag_flags.from),
-        (static held => held.Tab, rasm_rhino_drag_flags.tab),
-        (static held => held.CurveMarks, rasm_rhino_drag_flags.curve_marks),
-        (static held => held.OffObject, rasm_rhino_drag_flags.off_object),
-    ];
+    private Option<T> Constrained<T>() where T : DragConstraint => Constraint.Bind(static held => Optional(held as T));
 
     internal rasm_rhino_drag_flags Flags
-        => s_permissions.Fold(default(rasm_rhino_drag_flags), (flags, row) => row.Holds(Permits) ? flags | row.Flag : flags) |
+        => (Permits.ObjectSnap ? rasm_rhino_drag_flags.object_snap : default) |
+        (Permits.Ortho ? rasm_rhino_drag_flags.ortho : default) |
+        (Permits.TrackingLine ? rasm_rhino_drag_flags.tracking_line : default) |
+        (Permits.From ? rasm_rhino_drag_flags.from : default) |
+        (Permits.Tab ? rasm_rhino_drag_flags.tab : default) |
+        (Permits.CurveMarks ? rasm_rhino_drag_flags.curve_marks : default) |
+        (Permits.OffObject ? rasm_rhino_drag_flags.off_object : default) |
         (DrawBounds.IsSome ? rasm_rhino_drag_flags.draw_bounds : default) |
         (DrawsShadedMeshes ? rasm_rhino_drag_flags.shaded_meshes : default) |
-        (Constraint.Case is DragConstraint.OnConstructionPlane plane
-            ? (plane.ThroughBase ? rasm_rhino_drag_flags.through_base : default) | (plane.ProjectsSnaps ? rasm_rhino_drag_flags.projects_snaps : default)
-            : default);
+        (Constrained<DragConstraint.OnConstructionPlane>().Exists(static plane => plane.ThroughBase) ? rasm_rhino_drag_flags.through_base : default) |
+        (Constrained<DragConstraint.OnConstructionPlane>().Exists(static plane => plane.ProjectsSnaps) ? rasm_rhino_drag_flags.projects_snaps : default);
 
     internal rasm_rhino_point_reference BaseReference
         => BaseObject.Map(static held => new rasm_rhino_point_reference {
@@ -116,7 +113,7 @@ public sealed record PointGuide {
     [SupportedOSPlatform("macos27.0")]
     internal unsafe IO<Unit> Configure(GetPoint getter, Option<Point3d> start, Option<double> distance)
         => Native.Call<Unit>(this, (_, _) => {
-            Option<GeometryBase> geometry = Constraint.Bind(static value => Optional(value as DragConstraint.OnGeometry)).Map(static held => held.Geometry);
+            Option<GeometryBase> geometry = Constrained<DragConstraint.OnGeometry>().Map(static held => held.Geometry);
             rasm_rhino_point_guide guide = new() {
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
                 constraint = LowerConstraint(static _ => 0u),
@@ -182,10 +179,10 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
             } finally {
                 GC.KeepAlive(getter);
             }
-        }, (status, snap) =>
-            status is rasm_rhino_status.declined ? Option<PointSnap>.None
-            : status is rasm_rhino_status.missing ? ReadManaged(getter, point)
-            : status.ToFin(getter.GetType(), snap).Map(static seen => Some(new PointSnap((OsnapModes)seen.mode, (OsnapModes)seen.secondary) {
+        }, (status, snap) => status switch {
+            rasm_rhino_status.declined => Option<PointSnap>.None,
+            rasm_rhino_status.missing => ReadManaged(getter, point),
+            _ => status.ToFin(getter.GetType(), snap).Map(static seen => Some(new PointSnap((OsnapModes)seen.mode, (OsnapModes)seen.secondary) {
                 At = Conversions.Present(seen.point),
                 Near = Conversions.Present(seen.near_point),
                 Parameter = Conversions.Present(seen.parameter),
@@ -196,7 +193,8 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 Locked = Conversions.Present(seen.tab_locked, seen.locked),
                 SmartTrack = Conversions.Present(seen.inferred, (seen.smart_point, (SmartTrackKind)seen.smart_kind)),
                 ConstructionPoint = seen.construction,
-            })));
+            })),
+        });
 
     private static Option<SnapReference> Reference(rasm_rhino_point_reference value)
         => Conversions.Present(value.target.id)
@@ -204,6 +202,15 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
 }
 
 // --- [NUMBER_OPTIONS]
+
+[SmartEnum]
+public sealed partial class AngleEntry {
+    public static readonly AngleEntry Degrees = new(UnitsNet.Units.AngleUnit.Degree, rasm_rhino_number_format.degrees);
+    public static readonly AngleEntry Radians = new(UnitsNet.Units.AngleUnit.Radian, rasm_rhino_number_format.radians);
+
+    internal UnitsNet.Units.AngleUnit Unit { get; }
+    internal rasm_rhino_number_format Format { get; }
+}
 
 public sealed class PointOption {
     private readonly Func<GetPoint, IO<Unit>> _attach;
@@ -221,12 +228,10 @@ public sealed class PointOption {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Angle<TResult>(
-        string caption, Angle initial, bool radians, Option<Angle> minimum, Option<Angle> maximum,
-        Func<PointOption, IO<Angle>, IO<TResult>> body) {
-        double Measured(Angle value) => (radians ? value.Radians : value.Degrees).ToDouble();
-        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured),
-            radians ? rasm_rhino_number_format.radians : rasm_rhino_number_format.degrees,
-            (option, read) => body(option, read.Map(value => radians ? UnitsNet.Angle.FromRadians(Quantities.Exact(value)) : UnitsNet.Angle.FromDegrees(Quantities.Exact(value)))));
+        string caption, Angle initial, AngleEntry entry, Option<Angle> minimum, Option<Angle> maximum, Func<PointOption, IO<Angle>, IO<TResult>> body) {
+        double Measured(Angle value) => value.As(entry.Unit).ToDouble();
+        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured), entry.Format,
+            (option, read) => body(option, read.Map(value => UnitsNet.Angle.From(Quantities.Exact(value), entry.Unit))));
     }
 
     [SupportedOSPlatform("macos27.0")]

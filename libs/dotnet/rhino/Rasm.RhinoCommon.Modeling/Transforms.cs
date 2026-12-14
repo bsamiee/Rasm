@@ -12,23 +12,11 @@ public abstract partial record Decomposition {
         affine: static part => Transform.Translation(part.Translation) * part.Rotation * part.Orthogonal * Transform.Diagonal(part.Diagonal) * part.Orthogonal.Transpose(),
         singular: static part => Transform.Translation(part.Translation) * part.Linear);
 
-    private Option<(Vector3d Translation, Transform Rotation, double Orientation, Transform Stretch)> Polar => Switch(
-        rigid: static part => double.CopySign(1d, part.Rotation.Determinant) switch {
-            var sign => Some((part.Translation, Transform.Diagonal(sign, sign, sign) * part.Rotation, sign, Transform.Identity)),
-        },
-        similarity: static part => Math.Abs(part.Dilation) switch {
-            var scale => Some((part.Translation, part.Rotation, double.CopySign(1d, part.Dilation), Transform.Diagonal(scale, scale, scale))),
-        },
-        affine: static part => new Vector3d(double.CopySign(1d, part.Diagonal.X), double.CopySign(1d, part.Diagonal.Y), double.CopySign(1d, part.Diagonal.Z)) switch {
-            var signs => (signs.X * signs.Y * signs.Z) switch {
-                var sign => Some((
-                    part.Translation,
-                    Transform.Diagonal(sign, sign, sign) * part.Rotation * part.Orthogonal * Transform.Diagonal(signs) * part.Orthogonal.Transpose(),
-                    sign,
-                    part.Orthogonal * Transform.Diagonal(Math.Abs(part.Diagonal.X), Math.Abs(part.Diagonal.Y), Math.Abs(part.Diagonal.Z)) * part.Orthogonal.Transpose())),
-            },
-        },
-        singular: static _ => Option<(Vector3d, Transform, double, Transform)>.None);
+    private Option<(Vector3d Translation, Quaternion Turn, double Orientation, Transform Stretch)> Polar => Switch(
+        rigid: static part => Some(Polarized(part.Translation, part.Rotation, Transform.Identity, new Vector3d(1d, 1d, 1d))),
+        similarity: static part => Some(Polarized(part.Translation, part.Rotation, Transform.Identity, new Vector3d(part.Dilation, part.Dilation, part.Dilation))),
+        affine: static part => Some(Polarized(part.Translation, part.Rotation, part.Orthogonal, part.Diagonal)),
+        singular: static _ => Option<(Vector3d, Quaternion, double, Transform)>.None);
 
     public sealed record Rigid(Vector3d Translation, Transform Rotation) : Decomposition;
 
@@ -48,26 +36,32 @@ public abstract partial record Decomposition {
         : Fault.Unless(xform.DecomposeAffine(out Vector3d translation, out Transform linear), RhinoReason.Declined, xform).Map(Decomposition (_) => new Singular(translation, linear));
 
     public Fin<Transform> Interpolate(Decomposition other, double t)
-        => from ends in (Conversions.Within(new Interval(0d, 1d), t), Polar.ToFin(Fault.Of(RhinoReason.Unsupported, this)), other.Polar.ToFin(Fault.Of(RhinoReason.Unsupported, other))).Apply(static (_, start, end) => (Start: start, End: end)).As()
-           let start = ends.Start
-           let end = ends.End
-           from oriented in Fault.Unless(start.Orientation == end.Orientation, RhinoReason.Mismatched, (start.Orientation, end.Orientation))
-           select Transform.Translation(start.Translation + (t * (end.Translation - start.Translation)))
-               * Turned(Silk.NET.Maths.Quaternion<double>.Slerp(Turn(start.Rotation), Turn(end.Rotation), t))
-               * Transform.Diagonal(start.Orientation, start.Orientation, start.Orientation)
-               * Blend(start.Stretch, end.Stretch, t);
+        => (Conversions.Within(new Interval(0d, 1d), t), Toward(other)).Apply(static (at, blend) => blend(at)).As();
 
-    private static Silk.NET.Maths.Quaternion<double> Turn(Transform rotation)
-        => Silk.NET.Maths.Quaternion<double>.CreateFromRotationMatrix(new Silk.NET.Maths.Matrix3X3<double>(rotation.M00, rotation.M01, rotation.M02, rotation.M10, rotation.M11, rotation.M12, rotation.M20, rotation.M21, rotation.M22));
+    public Fin<Func<double, Transform>> Toward(Decomposition other)
+        => from ends in (Polar.ToFin(Fault.Of(RhinoReason.Unsupported, this)), other.Polar.ToFin(Fault.Of(RhinoReason.Unsupported, other))).Apply(static (start, end) => (Start: start, End: end)).As()
+           from oriented in Fault.Unless(ends.Start.Orientation == ends.End.Orientation, RhinoReason.Mismatched, (ends.Start.Orientation, ends.End.Orientation))
+           select fun((double t) => Placed(
+               ends.Start.Translation + (t * (ends.End.Translation - ends.Start.Translation)),
+               Turned(Quaternion.Slerp(ends.Start.Turn, Nearer(ends.Start.Turn, ends.End.Turn), t)) * Blend(ends.Start.Stretch, ends.End.Stretch, t)));
 
-    private static Transform Turned(Silk.NET.Maths.Quaternion<double> turn)
-        => Silk.NET.Maths.Matrix4X4.CreateFromQuaternion(turn) switch {
-            var rotation => new Transform(1d) {
-                M00 = rotation.M11, M01 = rotation.M12, M02 = rotation.M13,
-                M10 = rotation.M21, M11 = rotation.M22, M12 = rotation.M23,
-                M20 = rotation.M31, M21 = rotation.M32, M22 = rotation.M33,
-            },
-        };
+    private static (Vector3d Translation, Quaternion Turn, double Orientation, Transform Stretch) Polarized(Vector3d translation, Transform rotation, Transform orthogonal, Vector3d diagonal) {
+        Transform back = orthogonal.Transpose();
+        Transform turn = rotation * orthogonal * Transform.Diagonal(double.CopySign(1d, diagonal.X), double.CopySign(1d, diagonal.Y), double.CopySign(1d, diagonal.Z)) * back;
+        double orientation = double.CopySign(1d, turn.Determinant);
+        return (
+            translation,
+            Quaternion.Rotation(Plane.WorldXY, new Plane(Point3d.Origin, orientation * (turn * Vector3d.XAxis), orientation * (turn * Vector3d.YAxis))),
+            orientation,
+            orthogonal * Transform.Diagonal(orientation * double.Abs(diagonal.X), orientation * double.Abs(diagonal.Y), orientation * double.Abs(diagonal.Z)) * back);
+    }
+
+    private static Quaternion Nearer(Quaternion start, Quaternion end)
+        => (start.A * end.A) + (start.B * end.B) + (start.C * end.C) + (start.D * end.D) < 0d ? end * -1d : end;
+
+    private static Transform Turned(Quaternion turn) => turn.GetRotation(out Transform rotation) ? rotation : Transform.Identity;
+
+    private static Transform Placed(Vector3d translation, Transform linear) => linear with { M03 = translation.X, M13 = translation.Y, M23 = translation.Z };
 
     private static Transform Blend(Transform start, Transform end, double t)
         => new() {

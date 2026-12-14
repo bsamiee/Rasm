@@ -1,7 +1,9 @@
+import { posix } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { joinPathFragments } from '@nx/devkit';
 import { CMakeLists } from '@rasm/nx/cmake-lists';
-import { Array, Effect, Filter, Predicate, Result, Schema, Stream, Struct } from 'effect';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Array, Effect, Filter, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 
@@ -42,7 +44,7 @@ const rule = createConformanceRule<{
     name: 'tests-layout',
     category: 'consistency',
     description: 'Enforces test support and benchmark roots, benchmark isolation, and Python namespace packaging.',
-    implementation: ({ tree, ruleOptions: { support, benchmarks, suites, python } }) =>
+    implementation: ({ tree, fileMapCache, ruleOptions: { support, benchmarks, suites, python } }) =>
         Effect.gen(function* () {
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((file) => (tree.isFile(file) ? tree.read(file, 'utf-8') : null), ['.gitignore'], true));
             const children = (folder: string) =>
@@ -53,7 +55,13 @@ const rule = createConformanceRule<{
                 });
             const walk = (folder: string): readonly ReturnType<typeof children>[number][] => children(folder).flatMap((entry) => [entry, ...(entry.directory ? walk(entry.file) : [])]);
             const [benchmarkDirectories, benchmarkFiles] = Array.partition(walk(benchmarks.folder), Filter.fromPredicate(Struct.get('directory')));
-            const tests = suites.flatMap(walk).filter(({ directory }) => !directory);
+            const cachedFiles = Array.dedupe([...fileMapCache.fileMap.nonProjectFiles, ...Record.values(fileMapCache.fileMap.projectFileMap).flat()].map(Struct.get('file')));
+            const normalizedSuites = suites.map(NxWorkspace.normalizeRoot);
+            const tests = Array.isReadonlyArrayNonEmpty(cachedFiles)
+                ? cachedFiles
+                      .filter((file) => normalizedSuites.some((suite) => NxWorkspace.isContained(posix.relative(suite, file))) && !ignored.isIgnoredFile(file) && tree.isFile(file))
+                      .map((file) => ({ name: posix.basename(file), file, directory: false }))
+                : suites.flatMap(walk).filter(({ directory }) => !directory);
             const pythonMembers = children(python.folder)
                 .filter(({ directory }) => directory)
                 .flatMap(({ file }) => children(file));
@@ -87,6 +95,7 @@ const rule = createConformanceRule<{
                             onSuccess: (elements) => (elements.some((element) => containsElement(element, matches)) ? [{ file, message }] : []),
                         }),
                     ),
+                { concurrency: 'unbounded' },
             );
             const violations: ConformanceViolation[] = [
                 ...[support, benchmarks].flatMap(({ folder, roots }) =>

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SpanKeyLookupTests : CSharpAnalyzerVerifier<SpanKeyLookupAnalyzer> {
+public sealed class SpanKeyLookupTests : CSharpAnalyzerVerifier<SpanKeyLookupRule> {
     [Fact]
     public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer() => VerifyThinktectureAnalyzerAsync(
         """

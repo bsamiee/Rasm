@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ActiveDocumentTests : CSharpAnalyzerVerifier<ActiveDocumentAnalyzer> {
+public sealed class ActiveDocumentTests : CSharpAnalyzerVerifier<ActiveDocumentRule> {
     [Fact]
     public Task UsesTheCommandDocumentForModelStateEvenInsideAComparison() => VerifyAnalyzerAsync(
         """

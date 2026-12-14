@@ -57,62 +57,32 @@ static inline auto color_burn(const float3 backdrop, const float3 source) -> flo
 // --- [MODES]
 
 [[gnu::always_inline]] static inline auto blend(const Blending_mode_code mode, const float3 backdrop, const float3 source) -> float3 {
-    switch (mode) {
-    case blending_mode_code_normal:
-    case blending_mode_code_dissolve:
-        return source;
-    case blending_mode_code_multiply:
-        return backdrop * source;
-    case blending_mode_code_screen:
-        return premul_screen(backdrop, source);
-    case blending_mode_code_overlay:
-        return hard_light(source, backdrop);
-    case blending_mode_code_darken:
-        return metal::min(backdrop, source);
-    case blending_mode_code_lighten:
-        return metal::max(backdrop, source);
-    case blending_mode_code_color_dodge:
-        return color_dodge(backdrop, source);
-    case blending_mode_code_color_burn:
-        return color_burn(backdrop, source);
-    case blending_mode_code_hard_light:
-        return hard_light(backdrop, source);
-    case blending_mode_code_soft_light:
-        return soft_light(backdrop, source);
-    case blending_mode_code_difference:
-        return metal::abs(backdrop - source);
-    case blending_mode_code_exclusion:
-        return backdrop + source - 2.0F * backdrop * source;
-    case blending_mode_code_hue:
-        return set_lum(set_sat(source, sat(backdrop)), lum(backdrop));
-    case blending_mode_code_saturation:
-        return set_lum(set_sat(backdrop, sat(source)), lum(backdrop));
-    case blending_mode_code_color:
-        return set_lum(source, lum(backdrop));
-    case blending_mode_code_luminosity:
-        return set_lum(backdrop, lum(source));
-    case blending_mode_code_add:
-        return backdrop + source;
-    case blending_mode_code_subtract:
-        return backdrop - source;
-    case blending_mode_code_divide:
-        return metal::select(backdrop / source, backdrop, source == 0.0F);
-    case blending_mode_code_linear_light:
-        return backdrop + 2.0F * source - 1.0F;
-    case blending_mode_code_linear_burn:
-        return backdrop + source - 1.0F;
-    case blending_mode_code_darker_color:
-        return metal::dot(source, float3(1.0F)) < metal::dot(backdrop, float3(1.0F)) ? source : backdrop;
-    case blending_mode_code_lighter_color:
-        return metal::dot(source, float3(1.0F)) > metal::dot(backdrop, float3(1.0F)) ? source : backdrop;
-    case blending_mode_code_vivid_light:
-        return metal::select(color_dodge(backdrop, 2.0F * source - 1.0F), color_burn(backdrop, 2.0F * source), source <= 0.5F);
-    case blending_mode_code_pin_light:
-        return metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F);
-    case blending_mode_code_hard_mix:
-        return metal::step(float3(1.0F), backdrop + source);
-    }
-    return source;
+    return mode == blending_mode_code_multiply      ? backdrop * source
+           : mode == blending_mode_code_screen        ? premul_screen(backdrop, source)
+           : mode == blending_mode_code_overlay       ? hard_light(source, backdrop)
+           : mode == blending_mode_code_darken        ? metal::min(backdrop, source)
+           : mode == blending_mode_code_lighten       ? metal::max(backdrop, source)
+           : mode == blending_mode_code_color_dodge   ? color_dodge(backdrop, source)
+           : mode == blending_mode_code_color_burn    ? color_burn(backdrop, source)
+           : mode == blending_mode_code_hard_light    ? hard_light(backdrop, source)
+           : mode == blending_mode_code_soft_light    ? soft_light(backdrop, source)
+           : mode == blending_mode_code_difference    ? metal::abs(backdrop - source)
+           : mode == blending_mode_code_exclusion     ? backdrop + source - 2.0F * backdrop * source
+           : mode == blending_mode_code_hue           ? set_lum(set_sat(source, sat(backdrop)), lum(backdrop))
+           : mode == blending_mode_code_saturation    ? set_lum(set_sat(backdrop, sat(source)), lum(backdrop))
+           : mode == blending_mode_code_color         ? set_lum(source, lum(backdrop))
+           : mode == blending_mode_code_luminosity    ? set_lum(backdrop, lum(source))
+           : mode == blending_mode_code_add           ? backdrop + source
+           : mode == blending_mode_code_subtract      ? backdrop - source
+           : mode == blending_mode_code_divide        ? metal::select(backdrop / source, backdrop, source == 0.0F)
+           : mode == blending_mode_code_linear_light  ? backdrop + 2.0F * source - 1.0F
+           : mode == blending_mode_code_linear_burn   ? backdrop + source - 1.0F
+           : mode == blending_mode_code_darker_color  ? metal::dot(source, float3(1.0F)) < metal::dot(backdrop, float3(1.0F)) ? source : backdrop
+           : mode == blending_mode_code_lighter_color ? metal::dot(source, float3(1.0F)) > metal::dot(backdrop, float3(1.0F)) ? source : backdrop
+           : mode == blending_mode_code_vivid_light   ? metal::select(color_dodge(backdrop, 2.0F * source - 1.0F), color_burn(backdrop, 2.0F * source), source <= 0.5F)
+           : mode == blending_mode_code_pin_light     ? metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F)
+           : mode == blending_mode_code_hard_mix      ? metal::step(float3(1.0F), backdrop + source)
+                                                    : source;
 }
 
 // --- [COMPOSITION]
@@ -123,18 +93,18 @@ static inline auto blend_normal_premul(const metal::vec<T, 4> backdrop, const me
 }
 
 template <typename T>
-static inline auto blend_premultiplied(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source, const uint mode) -> metal::vec<T, 4> {
+static inline auto blend_premultiplied(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source, const Blending_mode_code mode) -> metal::vec<T, 4> {
     const auto mixed = [&] {
         const float3 back = float3(backdrop.rgb) / float(backdrop.a);
         const float3 front = float3(source.rgb) / float(source.a);
-        const float3 overlap = blend(static_cast<Blending_mode_code>(mode), back, front);
+        const float3 overlap = blend(mode, back, front);
         const float4 under = float4(backdrop);
         const float4 over = float4(source);
         const float3 rgb = under.rgb * (1.0F - over.a) + over.rgb * (1.0F - under.a) + overlap * (under.a * over.a);
         return metal::vec<T, 4>(metal::vec<T, 3>(rgb), T(metal::fma(1.0F - over.a, under.a, over.a)));
     };
     return mode == blending_mode_code_screen ? premul_screen(backdrop, source)
-           : mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || mode > blending_mode_code_hard_mix || backdrop.a == T(0) || source.a == T(0)
+           : mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a == T(0) || source.a == T(0)
                ? blend_normal_premul(backdrop, source)
                : mixed();
 }

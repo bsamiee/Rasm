@@ -61,7 +61,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     private (Process Process, StringBuilder Errors)? _worker;
 
     public ImageProbeFixture()
-        : this("uv", Workspace(), ["run", "--locked", "--only-group", "imaging", "python", "-I", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve"]) { }
+        : this("uv", AppContext.BaseDirectory, ["run", "--no-project", "--script", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve"]) { }
 
     internal ImageProbeFixture(string executable, string directory, string[] arguments) {
         _start = new(executable) {
@@ -171,13 +171,4 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
             } catch (InvalidOperationException) when (process.HasExited) { }
         }
     }
-
-    private static string Workspace()
-        => (Seq(AppContext.BaseDirectory) + Optional(Environment.GetEnvironmentVariable("ARTIFACTS_DIR")).ToSeq())
-            .Bind(static start => toSeq(LanguageExt.List.unfold<DirectoryInfo?, DirectoryInfo>(
-                new DirectoryInfo(start),
-                static current => current is null ? None : Some((current, current.Parent)))))
-            .Find(static directory => File.Exists(Path.Combine(directory.FullName, "Workspace.slnx")) && File.Exists(Path.Combine(directory.FullName, "uv.lock")))
-            .Map(static directory => directory.FullName)
-            .IfNone(static () => throw new DirectoryNotFoundException("The Rasm workspace could not be located from the test output or ARTIFACTS_DIR"));
 }

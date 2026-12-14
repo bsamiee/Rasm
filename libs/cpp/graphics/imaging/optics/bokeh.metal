@@ -4,6 +4,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bokeh_magnitude(

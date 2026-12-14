@@ -1,3 +1,4 @@
+using System.IO.Hashing;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Render.Content;
 using Rhino;
@@ -26,7 +27,8 @@ public static class Environments {
         => IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))));
 
     private static IO<(string Parameter, double Value)> Gain(RenderContent texture)
-        => s_gainParameters.TraverseM(parameter => ContentField.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As().Bind(found => IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, s_gainParameters)))));
+        => s_gainParameters.TraverseM(parameter => ContentField.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
+            .Bind(found => IO.lift(() => Conversions.Required(found.Somes().Head, subject: (texture.Id, s_gainParameters))));
 
     private static Step<RenderContent> Gained(double intensity)
         => Step.Derived<RenderContent>(texture =>
@@ -37,26 +39,27 @@ public static class Environments {
     // --- [LIGHTING]
 
     public static IO<UInt128> LightingKey(RhinoDoc doc)
-        => from lights in IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => row.LightGeometry switch {
-            var light => (row.Id, Key: ContentKeys.Of<Light>(stream => stream
-                .Integer((int)light.LightStyle)
-                .Integer(light.IsEnabled ? 1 : 0)
-                .Integer(light.Diffuse.ToArgb())
-                .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector), static (held, axis) => held.Number(axis.X).Number(axis.Y).Number(axis.Z))
-                .Rows(Seq(light.Intensity, light.PowerWatts, light.SpotAngleRadians, light.HotSpot, light.ShadowIntensity), static (held, scalar) => held.Number(scalar)))),
-        }).Strict())
-           from sky in RenderSettingsSource.Read(doc, static scope =>
+        => from sky in RenderSettingsSource.Read(doc, static scope =>
                (from sun in use(() => scope.Settings.Sun)
                 from skylight in use(() => scope.Settings.Skylight)
                 from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
                     .Map(static lit => lit.RenderHash))
                 select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
-           select ContentKeys.Of<RenderEnvironment>(stream => stream
-               .Rows(lights, static (row, light) => row.Id(light.Id).Integer(light.Key))
+           from key in IO.lift(() => ContentKeys.Of<RenderEnvironment>(stream => stream
+               .Rows(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Strict(), static (held, row) => Fields(held.Id(row.Id), row.LightGeometry))
                .Integer(sky.Sun)
                .Integer(sky.Skylight ? 1 : 0)
                .Number(sky.Shadow)
-               .Rows(sky.Environment.ToSeq(), static (row, hash) => row.Integer(hash)));
+               .Rows(sky.Environment.ToSeq(), static (held, hash) => held.Integer(hash))))
+           select key;
+
+    private static XxHash128 Fields(XxHash128 stream, Light light)
+        => Axis(Axis(Axis(Axis(Axis(stream
+                    .Integer((int)light.LightStyle).Integer(light.IsEnabled ? 1 : 0).Integer(light.Diffuse.ToArgb())
+                    .Number(light.Intensity).Number(light.PowerWatts).Number(light.SpotAngleRadians).Number(light.HotSpot).Number(light.ShadowIntensity),
+                new Vector3d(light.Location)), light.Direction), light.Length), light.Width), light.AttenuationVector);
+
+    private static XxHash128 Axis(XxHash128 stream, Vector3d axis) => stream.Number(axis.X).Number(axis.Y).Number(axis.Z);
 
     // --- [PHYSICAL_SKY]
 
@@ -69,7 +72,7 @@ public static class Environments {
                     return content;
                 }),
                 Contents.Child(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicalSkyTextureType, doc), slot)])
-            from texture in IO.lift(Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
+            from texture in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
             from configured in Contents.Edit(texture, RenderContent.ChangeContexts.Program, [
                 Step.Derived<RenderContent>(sky => ContentField.SetParameter(sky, "use-document-sun", useDocumentSun).Map(_ => sky)),
                 Gained(intensity)])

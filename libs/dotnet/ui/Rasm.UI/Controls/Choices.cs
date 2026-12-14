@@ -69,6 +69,7 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
     public View Drawn(CultureInfo culture) {
         HashSet<StyleState> marks = Edit.Marked(Rest, Value);
         Search query = Search.Of(Filter);
+        Part.Choice choosing = Choosing(Items);
         Option<Sizing> share = Items.IsEmpty ? None : Some<Sizing>(new Sizing.Percent(new Fraction(1f / Items.Count)));
         View listed = new View.Flex(PhysicalAxis.Vertical, Filter.Map(static field => field.Drawn).ToSeq().Add(new View.Scroll(PhysicalAxis.Vertical,
             Choosing(Items.Filter(key => query.Matches(Text(key), culture))).Drawn(
@@ -81,13 +82,13 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
         ]) { Role = StyleRole.Button, Width = Sizing.Grow.Unit, States = marks };
         View dropdown = Dropdown(face, listed) with {
             Width = Sizing.Grow.Unit,
-            Part = Some<Part>(Choosing(Items)),
+            Part = Some<Part>(choosing),
             Accessible = new Accessible { Value = Value.Map(key => (AccessValue)new AccessValue.Text(Text(key))) },
         };
         return Filter.IsSome
             ? dropdown
             : new View.Choice(PhysicalAxis.Horizontal, [
-                Choosing(Items).Drawn(
+                choosing.Drawn(
                     key => new View.Flex(PhysicalAxis.Horizontal, [Faced(key, Search.Everything, TextAlignment.Center, culture) with { Width = Sizing.Grow.Unit }]) { Role = StyleRole.Button, Width = share },
                     static segments => new View.Flex(PhysicalAxis.Horizontal, segments) { Role = StyleRole.Segment }) with {
                     States = marks,
@@ -108,16 +109,18 @@ public sealed record TokenField(Seq<Key> Items, Func<Key, View> Face, Selection 
     public Option<Func<Edit<Seq<Key>>, IO<Unit>>> Edited { get; init; }
     public Option<TextField> Entry { get; init; }
 
-    public View Drawn
-        => new View.Flex(PhysicalAxis.Horizontal,
-            Seq(new Part.Choice(Items, Selection, Selected) { Reorder = Edited, Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)) } switch {
-                var choice => choice.Drawn(key => new View.Flex(PhysicalAxis.Horizontal, Face(key).Cons(choice.Dismiss(key).ToSeq())) { Role = StyleRole.Chip }, static chips => new View.Flex(PhysicalAxis.Horizontal, chips) { Wraps = true }),
-            })
-            + Entry.Map(static entry => entry.Drawn.WithState(StyleState.Borderless)).ToSeq()) {
-            Role = StyleRole.Field,
-            Width = Sizing.Grow.Unit,
-            Wraps = true,
-        };
+    public View Drawn {
+        get {
+            Part.Choice choice = new(Items, Selection, Selected) { Reorder = Edited, Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)) };
+            return new View.Flex(PhysicalAxis.Horizontal,
+                Seq(choice.Drawn(key => new View.Flex(PhysicalAxis.Horizontal, Face(key).Cons(choice.Dismiss(key).ToSeq())) { Role = StyleRole.Chip }, static chips => new View.Flex(PhysicalAxis.Horizontal, chips) { Wraps = true }))
+                + Entry.Map(static entry => entry.Drawn.WithState(StyleState.Borderless)).ToSeq()) {
+                Role = StyleRole.Field,
+                Width = Sizing.Grow.Unit,
+                Wraps = true,
+            };
+        }
+    }
 }
 
 public sealed record Preset<T>(Key Key, string Label, T Value) where T : notnull;

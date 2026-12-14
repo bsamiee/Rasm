@@ -1,9 +1,13 @@
 #pragma once
 
+#include <magic_enum/magic_enum.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -11,10 +15,22 @@
 #include <vector>
 
 #include "data/handles/pool.hpp"
+#include "rhino/core/decoding.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/viewport/display.h"
 
 namespace rasm::rhino::viewport {
+
+// --- [TABLES] ---------------------------------------------------------------------------
+
+inline constexpr std::array pixel_sizes{
+    Row{.encoded = CRhinoDisplayEngine::PixelFormat::RGBA32F, .decoded = std::size_t{16U}},
+    Row{.encoded = CRhinoDisplayEngine::PixelFormat::RGBA16F, .decoded = std::size_t{8U}},
+    Row{.encoded = CRhinoDisplayEngine::PixelFormat::RGBA8, .decoded = std::size_t{4U}},
+    Row{.encoded = CRhinoDisplayEngine::PixelFormat::BGRA8, .decoded = std::size_t{4U}},
+};
+
+static_assert(pixel_sizes.size() == magic_enum::enum_count<CRhinoDisplayEngine::PixelFormat>());
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
@@ -24,9 +40,28 @@ enum class Depth_buffer : std::uint8_t {
     clear_in_place,
 };
 
+enum class Back_buffer : std::uint8_t {
+    unchanged,
+    save_and_restore,
+};
+
+enum class Color_writing : std::uint8_t {
+    unchanged,
+    disabled,
+    enabled,
+};
+
 // --- [MODELS] ---------------------------------------------------------------------------
 
 // --- [FRAMES]
+
+struct Frame_change {
+    std::optional<const ON_Viewport&> projection{};
+    std::optional<std::span<const std::reference_wrapper<const ON_Light>>> lights{};
+    Depth_buffer depth{Depth_buffer::unchanged};
+    Back_buffer back_buffer{Back_buffer::unchanged};
+    Color_writing color_writing{Color_writing::unchanged};
+};
 
 struct Pushed {
     std::optional<std::vector<ON_Light>> lights;
@@ -75,27 +110,11 @@ struct State {
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
-constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
-    switch (format) {
-    case CRhinoDisplayEngine::PixelFormat::RGBA32F:
-        return 16U;
-    case CRhinoDisplayEngine::PixelFormat::RGBA16F:
-        return 8U;
-    case CRhinoDisplayEngine::PixelFormat::RGBA8:
-    case CRhinoDisplayEngine::PixelFormat::BGRA8:
-        return 4U;
-    }
-    unreachable_enumerator();
-}
+constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t { return std::ranges::find(pixel_sizes, format, &decltype(pixel_sizes)::value_type::encoded)->decoded; }
 
-auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
+auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Refusal>;
 
-auto push(CRhinoDisplayPipeline& pipeline,
-    std::optional<const ON_Viewport&> projection,
-    std::optional<std::span<const ON_Light>> lights,
-    Depth_buffer depth,
-    bool saves_back_buffer = false,
-    std::optional<bool> color_writing = std::nullopt) -> std::expected<Pushed, Refusal>;
+auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::expected<Pushed, Refusal>;
 
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, Refusal>;
 

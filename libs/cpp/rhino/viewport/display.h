@@ -142,6 +142,8 @@ typedef struct rasm_rhino_depth_scene rasm_rhino_depth_scene;
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_view_hits_read(uint32_t view, const rasm_rhino_screen_point* _Nullable points, rasm_rhino_screen_hit* _Nullable hits, size_t count);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_depth_scene_create(const void* projection,
+    uint32_t width,
+    uint32_t height,
     const rasm_rhino_depth_object* _Nullable objects,
     size_t object_count,
     const rasm_rhino_plane* _Nullable clipping,
@@ -150,8 +152,7 @@ typedef struct rasm_rhino_depth_scene rasm_rhino_depth_scene;
 
 [[gnu::nothrow]] void rasm_rhino_depth_scene_destroy(rasm_rhino_depth_scene* _Nullable scene);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_depth_image_render(
-    const rasm_rhino_depth_scene* scene, uint32_t width, uint32_t height, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_depth_image_render(const rasm_rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_zebra_preview_draw(void* pipeline, const void* geometry, rasm_rhino_zebra_preview settings, rasm_rhino_color color);
 

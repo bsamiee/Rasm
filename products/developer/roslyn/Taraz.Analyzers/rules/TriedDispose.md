@@ -9,7 +9,7 @@ Release run through `Try`, acquire through `use`.
 |  [01]   | Name     | `TriedDispose`                   |
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `TriedDisposeAnalyzer`           |
+|  [04]   | Analyzer | `TriedDisposeRule`               |
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 

@@ -32,14 +32,17 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes, Option<HistoryRecord> history)
         => from shell in Construct(doc, state)
            from id in use(() => shell).Bind(made =>
-               IO.lift(() => Insert(doc, made, history.ValueUnsafe())).Bind(_ => IO.lift(Conversions.Required(Conversions.Present(made.Id)))).BracketFail()).Bracket()
+               IO.lift(() => Insert(doc, made, history.ValueUnsafe())).Bind(_ => IO.lift(Conversions.Required(Conversions.Present(made.Id))))).Bracket()
            from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
            select id;
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
         => from changed in IO.lift(() => State(owner).Bind(change))
            from shell in Construct(doc, changed)
-           from replaced in use(() => shell).Bind(made => Products.Accepted(() => doc.Objects.Replace(new ObjRef(doc, owner.Id), made))).Bracket()
+           from replaced in (from made in use(() => shell)
+                             from target in use(() => new ObjRef(doc, owner.Id))
+                             from accepted in Products.Accepted(() => doc.Objects.Replace(target, made))
+                             select accepted).Bracket()
            select unit;
 
     public IO<RhinoObject> Construct(RhinoDoc doc, T state)

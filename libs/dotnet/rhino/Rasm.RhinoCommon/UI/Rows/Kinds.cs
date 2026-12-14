@@ -81,9 +81,10 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
                    (held.Content, held.Header) = (null, null);
                    held.Dispose();
                })
-           from persisted in stored.Traverse(held => Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
-               .Attach(_ => IO.lift(() => expander.Expanded).Bind(held.Write))).As()
-           select new RowCells(expander, latest.Bind(current => table.Show(current.Rows)));
+           let filled = when(IO.lift(() => expander.Expanded), latest.Bind(current => table.Show(current.Rows))).As()
+           from toggled in Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
+               .Attach(_ => filled >> stored.Traverse(held => IO.lift(() => expander.Expanded).Bind(held.Write)).As().Map(unit))
+           select new RowCells(expander, filled);
 }
 
 public sealed record CommandRow(Command<Invoke> Command) : IRow<CommandRow> {

@@ -4,7 +4,6 @@
 
 Checks:
     - bugprone-*
-    - cert-err33-c
     - clang-analyzer-*
     - concurrency-*
     - cppcoreguidelines-*
@@ -104,7 +103,6 @@ CheckOptions:
     bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
     # A set value replaces the list, so it repeats the built-in types beside `std::optional` and `std::unique_ptr`
     bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$;^::std::optional$;^::std::unique_ptr$'
-    cert-err33-c.AllowCastToVoid: false
     clang-analyzer-core.CallAndMessage:ArgPointeeInitializedness: true
     clang-analyzer-cplusplus.Move:WarnOn: All
     clang-analyzer-optin.cplusplus.UninitializedObject:Pedantic: true

@@ -18,7 +18,10 @@ set(subsystems
 add_library(rasm-rhino-objects OBJECT library.mm entries.mm)
 set_target_properties(rasm-rhino-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(rasm-rhino-objects PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES session.hpp)
+set(public_headers "")
 foreach(subsystem IN LISTS subsystems)
+    get_target_property(headers ${subsystem} HEADER_SET)
+    list(APPEND public_headers ${headers})
     target_sources(rasm-rhino-objects INTERFACE $<TARGET_OBJECTS:${subsystem}>)
 endforeach()
 target_compile_definitions(rasm-rhino-objects PRIVATE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
@@ -26,11 +29,11 @@ target_link_libraries(
     rasm-rhino-objects
     PRIVATE ${subsystems} rasm-rhino-abi rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
+target_precompile_headers(rasm-rhino-objects REUSE_FROM rasm-rhino-core)
 target_link_options(rasm-rhino-objects INTERFACE "SHELL:-framework AppKit")
 
 # --- [PUBLIC_C_ABI] ---------------------------------------------------------------------
 
-file(GLOB public_headers CONFIGURE_DEPENDS "../*/*.h")
 add_library(rasm-rhino SHARED)
 set_target_properties(rasm-rhino PROPERTIES LINKER_LANGUAGE OBJCXX)
 target_sources(rasm-rhino PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers})

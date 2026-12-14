@@ -13,7 +13,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{Ty, TyCtxt};
 
-use crate::{Recorded, Renderings, associated_trait, emit, is_text, suggest};
+use crate::{Recorded, Renderings, Shared, associated_trait, emit, is_text, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ pub(crate) struct Pass {
 lint!(Pass; FORMATTED_TRACING_VALUE: "tracing events and spans recording values rendered to text in place of typed fields");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, renderings: Renderings) -> Self { Self { recorded: Recorded::new(tcx), renderings } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { recorded: Recorded::new(tcx), renderings: shared.renderings.clone() } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

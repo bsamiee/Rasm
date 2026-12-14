@@ -45,10 +45,10 @@ public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit
 
     public HostEvent<TArgs> DistinctUntilChanged<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull
         => new(Label, deliver =>
-            IO.lift(static () => Ref(HashMap<TKey, TMark>())).Bind(marks => Attach(args =>
+            IO.lift(static () => Atom((Marks: HashMap<TKey, TMark>(), Repeated: false))).Bind(seen => Attach(args =>
                 from raised in IO.lift(() => (Key: key(args), Mark: mark(args)))
-                from seen in marks.Exchange(held => held.AddOrUpdate(raised.Key, raised.Mark))
-                from delivered in unless(seen.Find(raised.Key) == Some(raised.Mark), deliver(args)).As()
+                from latest in seen.SwapIO(held => (held.Marks.AddOrUpdate(raised.Key, raised.Mark), held.Marks.Find(raised.Key) == Some(raised.Mark)))
+                from delivered in unless(latest.Repeated, deliver(args)).As()
                 select unit)));
 }
 
@@ -87,9 +87,7 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
         => rows.Count is 0
             ? IO.pure(unit)
             : Subscriptions.Registered(rows.Keys.Aggregate(0UL, static (mask, kind) => mask | (1UL << (int)kind)), headless, subject, label, observeInline,
-                raw => Optional(rows.GetValueOrDefault(raw.kind)).Match(
-                    Some: row => { row.Decode(raw).Iter(read); },
-                    None: () => { Session.Failed(Fault.Of(RhinoReason.Unsupported, raw.kind), label); }));
+                raw => ignore(rows.TryGetValue(raw.kind, out EventRow<TEvent>? row) ? row.Decode(raw).Iter(read) : Session.Failed(Fault.Of(RhinoReason.Unsupported, raw.kind), label)));
 }
 
 public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<Func<TArgs, TAnswer>, IO<Unit>> Attach);
@@ -334,8 +332,8 @@ public static class Subscriptions {
     public static DocumentEvent<MouseEvent> Mouse
         => new(
             nameof(Mouse),
-            static deliver => use(() => new MouseHook(raised => Session.Run(deliver(raised))) { Enabled = true }, static hook => hook.Enabled = false).Map(unit),
-            static raised => Conversions.Serial(raised.Args.View.Document));
+            static deliver => use(() => new MouseHook(raised => Session.Run(IO.pure(raised).Bind(deliver))) { Enabled = true }, static hook => hook.Enabled = false).Map(unit),
+            static raised => Conversions.Serial(raised.Args.View?.Document));
 
     private static IO<Unit> Attached<THandler>(Action<THandler> add, Action<THandler> remove, THandler handler) where THandler : Delegate
         => use(() => {

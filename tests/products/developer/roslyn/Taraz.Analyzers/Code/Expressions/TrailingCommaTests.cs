@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnalyzer, ExpressionsCodeFix> {
+public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaRule, ExpressionsCodeFix> {
 
     [Fact]
     public Task PreservesAConditionalSeparatorSharedByBuildConfigurations() => VerifyAnalyzerAsync(

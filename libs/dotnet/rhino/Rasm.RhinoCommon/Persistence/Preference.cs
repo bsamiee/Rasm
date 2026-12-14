@@ -1,5 +1,4 @@
 using System.Text.Json;
-using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.DocObjects;
@@ -101,7 +100,7 @@ public static class Preference {
     // --- [SETTINGS]
 
     public static Preference<T> Setting<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : notnull
-        => (Registered: Registered(node, key, fallback, rule, hidden), Holds: fun((T value) => rule.ForAll(check => check(value)))) switch {
+        => (Registered: Registered<T>(node, memoUnsafe((PersistentSettings settings) => SettingOverloads<T>.Register(settings, key, fallback, rule, hidden))), Holds: fun((T value) => rule.ForAll(check => check(value)))) switch {
             var (registered, holds) => new(
                 registered.Bind(settings => IO.lift(() => SettingOverloads<T>.Read(settings, key).Filter(holds).IfNone(fallback))),
                 value =>
@@ -117,11 +116,10 @@ public static class Preference {
     public static Preference<Option<string>> Setting(SettingsNode node, string key, bool hidden = false)
         => Setting(node, key, Conversions.Unset(Option<string>.None), hidden: hidden).Map(static held => Conversions.Present(held), static held => Conversions.Unset(held));
 
-    private static IO<PersistentSettings> Registered<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule, bool hidden) where T : notnull
+    private static IO<PersistentSettings> Registered<T>(SettingsNode node, Func<PersistentSettings, Unit> register) where T : notnull
         => from supported in IO.lift(SettingOverloads<T>.Supported)
            from settings in node.Created
-           from registered in IO.lift(() => SettingOverloads<T>.Register(settings, key, fallback, rule))
-           from concealed in when(hidden, IO.lift(() => settings.HideSettingFromUserInterface(key))).As()
+           from registered in IO.lift(() => register(settings))
            select settings;
 
     public static IO<Unit> WriteSettings(Seq<ApplicationSettingChange> changes)
@@ -155,7 +153,7 @@ public static class Preference {
             Viewports.Member(
                 doc, target,
                 port => IO.lift(() => Conversions.Present(port.GetUserString(key))),
-                (port, text) => UserStrings.Write(port, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq((key, text)))) >> IO.lift(() => { doc.Modified = true; })),
+                (port, text) => Products.Accepted(() => port.SetUserString(key, Conversions.Unset(text))) >> IO.lift(() => { doc.Modified = true; })),
             key, fallback);
 
     public static Preference<T> Object<T>(RhinoObject owner, string key, T fallback) where T : notnull
@@ -166,7 +164,7 @@ public static class Preference {
                     text =>
                         (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)))
                          from staged in use(() => found.Attributes.Duplicate())
-                         from strung in UserStrings.Write(UserStrings.Of(staged.GetUserStrings()), staged.SetUserString, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq((key, text))))
+                         from strung in Products.Accepted(() => staged.SetUserString(key, Conversions.Unset(text)))
                          from modified in Products.Accepted(() => doc.Objects.ModifyAttributes(found, staged, quiet: true))
                          select unit).Bracket(),
                     Some(Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
@@ -179,8 +177,7 @@ public static class Preference {
             text.Read.Bind(held => IO.lift(held.Match(
                 Some: stored => ArchivableDictionaries.Decoded(key, () => JsonSerializer.Deserialize<T>(stored, ArchivableDictionaries.Options)),
                 None: () => fallback))),
-            value => text.Write(Some(JsonSerializer.Serialize(value, ArchivableDictionaries.Options))
-                .Filter(stored => !string.Equals(stored, JsonSerializer.Serialize(fallback, ArchivableDictionaries.Options), StringComparison.Ordinal))),
+            value => text.Write(Conversions.Same(value, fallback) ? None : Some(JsonSerializer.Serialize(value, ArchivableDictionaries.Options))),
             Some(text.Signal));
 
     // --- [LIFECYCLE]

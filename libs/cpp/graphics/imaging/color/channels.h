@@ -25,6 +25,8 @@ typedef struct Channels_parameters {
     Channel_source_code alpha;
 } Channels_parameters;
 
+static_assert(sizeof(Channels_parameters) == 24U && alignof(Channels_parameters) == 8U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

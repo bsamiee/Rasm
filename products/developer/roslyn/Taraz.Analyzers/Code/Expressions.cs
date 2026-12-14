@@ -7,7 +7,6 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
@@ -16,9 +15,8 @@ namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class IntegralParityAnalyzer() : RuleAnalyzer(Descriptors.s_integralParity) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
         INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
@@ -108,9 +106,8 @@ public sealed class IntegralParityAnalyzer() : RuleAnalyzer(Descriptors.s_integr
         };
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.s_typeParameterTest) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParameterTest) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         INamedTypeSymbol? type = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.Type");
         ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IMethodSymbol> runtime = Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
@@ -159,11 +156,10 @@ public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.s_typ
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.s_escapeCharacter) {
+public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeCharacter) {
     private static readonly Regex s_escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
 
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => compilation is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }
         && Declared(compilation, "M:System.Convert.ToChar(System.Int32)", "M:System.Char.ConvertFromUtf32(System.Int32)") is var spellings
             ? [
@@ -192,9 +188,8 @@ public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.s_escap
             : [];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.s_trailingComma) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation)
+public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation)
         => [new SyntaxRule(
             [
                 SyntaxKind.ObjectInitializerExpression, SyntaxKind.CollectionInitializerExpression, SyntaxKind.ArrayInitializerExpression, SyntaxKind.WithInitializerExpression,
@@ -222,9 +217,8 @@ public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.s_trailin
                     : [])];
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.s_queryBind) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         IAssemblySymbol? effects = LanguageExtTypes.For(compilation).Prelude?.ContainingAssembly;
         INamedTypeSymbol? sequence = compilation.GetTypeByMetadataName(typeof(Enumerable).FullName);
         return [new SyntaxRule([SyntaxKind.QueryExpression], (node, analysis) =>
@@ -250,9 +244,8 @@ public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.s_queryBind) 
     }
 }
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class FoldedSumAnalyzer() : RuleAnalyzer(Descriptors.s_foldedSum) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? enumerable = types.Resolved(typeof(Enumerable));
         INamedTypeSymbol? quoted = types.Resolved(typeof(Expression<>));

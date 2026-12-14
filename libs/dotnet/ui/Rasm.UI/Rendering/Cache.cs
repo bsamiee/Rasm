@@ -16,19 +16,19 @@ internal interface ISlot : IDisposable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Slot<TKey, TValue>(Action<TValue> release) : ISlot where TKey : notnull {
+internal sealed class Slot<TKey, TValue>(Action<TValue> release) : ISlot where TKey : notnull where TValue : notnull {
     private readonly Lock _gate = new();
-    private HashMap<TKey, TValue> _live;
-    private HashMap<TKey, TValue> _aging;
+    private System.Collections.Generic.Dictionary<TKey, TValue> _live = [];
+    private System.Collections.Generic.Dictionary<TKey, TValue> _aging = [];
 
     internal Seq<TValue> Values {
         get {
-            lock (_gate) return toSeq(_live.Values) + toSeq(_aging.Values);
+            lock (_gate) return toSeq(_live.Values).Concat(toSeq(_aging.Values)).Strict();
         }
     }
 
     internal Option<TValue> Find(TKey key) {
-        lock (_gate) return _live.Find(key) || _aging.Find(key).Map(value => Kept(key, value));
+        lock (_gate) return _live.TryGetValue(key, out TValue? live) ? Some(live) : _aging.Remove(key, out TValue? aged) ? Some(Added(key, aged)) : None;
     }
 
     internal TValue GetOrAdd(TKey key, Func<TValue> make) {
@@ -40,24 +40,20 @@ internal sealed class Slot<TKey, TValue>(Action<TValue> release) : ISlot where T
     }
 
     public void Evict() {
-        HashMap<TKey, TValue> dead;
-        lock (_gate) (dead, _live, _aging) = (_aging, [], _live);
-        toSeq(dead.Values).Iter(release);
+        lock (_gate) {
+            toSeq(_aging.Values).Iter(release);
+            _aging.Clear();
+            (_live, _aging) = (_aging, _live);
+        }
     }
 
     public void Dispose() {
-        HashMap<TKey, TValue> dead;
-        lock (_gate) (dead, _live, _aging) = (_live + _aging, [], []);
-        toSeq(dead.Values).Iter(release);
-    }
-
-    private TValue Kept(TKey key, TValue value) {
-        (_live, _aging) = (_live.AddOrUpdate(key, value), _aging.Remove(key));
-        return value;
+        Evict();
+        Evict();
     }
 
     private TValue Added(TKey key, TValue made) {
-        _live = _live.AddOrUpdate(key, made);
+        _live[key] = made;
         return made;
     }
 }
@@ -85,6 +81,7 @@ internal sealed class PaintCache : IDisposable {
             Hinting = raster.IsUseDeviceIndependentFonts ? SKFontHinting.None : SKFontHinting.Slight,
             SubpixelPositioning = true,
         };
+        Palettes = palette => Blends.GetOrAdd(palette, () => palette.Blended);
         Blobs = run => TextBlobs.GetOrAdd(run, () => {
             using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning };
             using SKTextBlobBuilder builder = new();
@@ -92,14 +89,14 @@ internal sealed class PaintCache : IDisposable {
             return Optional(builder.Build());
         });
         _sceneSlots = [Recordings, Leaves, TextOutlines, TextBlobs, Interiors, Contours, Sprites, Meshes, Labels, Mattes, Arts, Decoded];
-        _frameSlots = [Filters, Brushes, Backdrops, Images, Valued, Dots, Atlases, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
+        _frameSlots = [Filters, Brushes, Backdrops, Images, Valued, Dots, Atlases, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids, Blends];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
 
     internal TextPaintOptions Raster { get; }
     internal SKColorSpace Space { get; }
     internal SKCanvasSaveLayerRecFlags Precision { get; }
-    internal Func<StatePalette, Func<Seq<int>, SKColorF>> Palettes { get; } = memo<StatePalette, Func<Seq<int>, SKColorF>>(static key => key.Samples);
+    internal Func<StatePalette, SKColorF> Palettes { get; }
     internal Func<Typeset.Run, Option<SKTextBlob>> Blobs { get; }
     internal Seq<Seq<Key>> Animated { get; private set; }
     internal HashSet<Seq<Key>> Moving => _retained.Map(static held => held.Moving).IfNone([]);
@@ -133,6 +130,7 @@ internal sealed class PaintCache : IDisposable {
     private Slot<(float Alpha, Option<SKImageFilter> Filter), SKPaint> Opacities { get; } = new(static value => value.Dispose());
     private Slot<(Option<SKPicture> Still, SKColorF Tint), SKPaint> Tints { get; } = new(static value => value.Dispose());
     private Slot<SKColorF, SKPaint> Solids { get; } = new(static value => value.Dispose());
+    private Slot<StatePalette, SKColorF> Blends { get; } = new(static _ => { });
 
     // --- [LAYERS]
 
@@ -225,7 +223,8 @@ internal sealed class PaintCache : IDisposable {
         Seq<LayoutNode> drawn = (scene.Layout.Cons(scene.Layers) + scene.Fragments.Values.ToSeq() + leaving).Bind(static layout => layout.Preorder).Strict();
         drawn.Iter(layout => Leaves.Find(layout));
         drawn.Choose(static layout => layout.TextNode).Bind(static text => text.Typeset.Lines).Bind(static line => line.Runs).Iter(held => TextBlobs.Find(held.Run));
-        _sceneSlots.Add(scene.Outlines).Iter(static slot => slot.Evict());
+        _sceneSlots.Iter(static slot => slot.Evict());
+        scene.Swept();
         Seq<((LayoutNode Layout, GlyphSource Source) Shown, Fin<LoadedMedia> Media)> arts = (
             from layout in drawn
             from source in (layout.View.SwitchPartially(@default: static _ => Seq<GlyphSource>(), glyph: static glyph => Seq(glyph.Art))

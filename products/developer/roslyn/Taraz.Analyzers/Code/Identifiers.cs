@@ -1,16 +1,14 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UuidNamespaceAnalyzer() : RuleAnalyzer(Descriptors.s_uuidNamespace) {
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+public sealed class UuidNamespaceRule() : RuleSource(Descriptors.s_uuidNamespace) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? guid = types.Resolved(typeof(Guid));
         INamedTypeSymbol? uuid = types.GetOrCreateTypeByMetadataName("UUIDNext.Uuid");
