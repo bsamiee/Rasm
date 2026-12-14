@@ -11,7 +11,6 @@ import { Rule } from '#/rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ERRORS = { Cause: ['YieldableError'], Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] };
-const UNIONS = { Schema: ['Union'] };
 const CATCH_ALLS = { Schema: ['Any', 'Unknown', 'Void'] };
 const UNREACHABLE = { Schema: ['Never'] };
 const STEPS = { Schema: ['annotate', 'check', 'encodeKeys', 'mapFields'] };
@@ -66,19 +65,19 @@ const models = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Report a schema accepting every value listed before other union members',
         messages: { shadowed: { suggest: 'Place `{{name}}` after the specific schemas it prevents from decoding' } },
-        uses: UNIONS,
+        uses: { Schema: ['Union'] },
         member: (member, { sourceCode }) => {
             const [members, options] = Nodes.call(member)?.arguments ?? [];
             const mode = Scopes.property(sourceCode, options, 'mode');
             const known = Scopes.value(sourceCode, mode);
-            const anyOf = options === undefined || mode === null || (known !== undefined && (known.value === undefined || known.value === 'anyOf')) || Scopes.isGlobal(sourceCode, options, 'undefined');
-            const listed = anyOf && Members.isCore(sourceCode, member, UNIONS) ? alternatives(sourceCode, members) : [];
-            const last = listed.findLastIndex((node) => !Members.isCore(sourceCode, Scopes.origin(sourceCode, node), UNREACHABLE));
+            const anyOf = mode === null || (known !== undefined && (known.value === undefined || known.value === 'anyOf'));
+            const listed = anyOf ? alternatives(sourceCode, members) : [];
+            const last = listed.findLastIndex((node) => !Members.is(sourceCode, Scopes.origin(sourceCode, node), UNREACHABLE));
             return last > 0
                 ? listed
                       .slice(0, last)
                       .flatMap((node, position) =>
-                          Members.isCore(sourceCode, Scopes.origin(sourceCode, node), CATCH_ALLS)
+                          Members.is(sourceCode, Scopes.origin(sourceCode, node), CATCH_ALLS)
                               ? [{ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) }, to: (fixer: Fixer) => listed.slice(position, last + 1).map((held, index, moved) => fixer.replaceText(held, sourceCode.getText(moved[index + 1] ?? node))) }]
                               : [],
                       )

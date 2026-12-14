@@ -16,7 +16,8 @@ const isBound = is('ThisExpression', 'Super');
 const isPaused = is('AwaitExpression', 'YieldExpression');
 const isScoped = is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression');
 const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
-const equality = new Set(['===', '!==', '==', '!=']);
+const EQUALITY = new Set(['===', '!==', '==', '!=']);
+const COMPARISONS = new Set([...EQUALITY, '<', '>', '<=', '>=', 'in', 'instanceof']);
 const isConstant = (node: ESTree.Node): boolean => (node.type === 'Literal' && !('regex' in node)) || (node.type === 'TemplateLiteral' && node.expressions.length === 0);
 
 const isNode = (value: unknown): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
@@ -29,20 +30,11 @@ const Nodes = {
     isNode,
     isCallable: is('ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression'),
     isClass: is('ClassDeclaration', 'ClassExpression'),
+    isBoolean: (node: ESTree.Node): boolean =>
+        (node.type === 'BinaryExpression' && COMPARISONS.has(node.operator)) || (node.type === 'UnaryExpression' && node.operator === '!') || (node.type === 'Literal' && typeof node.value === 'boolean') || (node.type === 'LogicalExpression' && Nodes.isBoolean(node.left) && Nodes.isBoolean(node.right)),
     isOwn: (node: ESTree.Node): boolean => !Nodes.isCallable(node) && !Nodes.isClass(node),
-    isMainGuard: (node: ESTree.Node): boolean =>
-        node.type === 'IfStatement' &&
-        node.parent.type === 'Program' &&
-        node.alternate === null &&
-        node.test.type === 'MemberExpression' &&
-        !node.test.computed &&
-        node.test.property.type === 'Identifier' &&
-        node.test.property.name === 'main' &&
-        node.test.object.type === 'MetaProperty' &&
-        node.test.object.meta.name === 'import' &&
-        node.test.object.property.name === 'meta',
     isLiteral: (node: ESTree.Node | null | undefined, value: string | number | boolean): boolean => node?.type === 'Literal' && node.value === value,
-    compared: (node: ESTree.Node): ESTree.Node | undefined => (node.type === 'BinaryExpression' && equality.has(node.operator) ? ((isConstant(node.left) ? node.right : undefined) ?? (isConstant(node.right) ? node.left : undefined)) : undefined),
+    compared: (node: ESTree.Node): ESTree.Node | undefined => (node.type === 'BinaryExpression' && EQUALITY.has(node.operator) ? ((isConstant(node.left) ? node.right : undefined) ?? (isConstant(node.right) ? node.left : undefined)) : undefined),
     tagSubject: (node: ESTree.Node): ESTree.Expression | undefined => {
         const member = node.type === 'SwitchStatement' ? node.discriminant : Nodes.compared(node);
         return member?.type === 'MemberExpression' && Nodes.key(member) === '_tag' ? member.object : undefined;

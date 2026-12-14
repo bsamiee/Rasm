@@ -131,7 +131,9 @@ it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('syn
             const [shell, spawner, path, { named }] = yield* Effect.all([Shell, ChildProcessSpawner.ChildProcessSpawner, Path.Path, Dialects]);
             const source = 'x=1; rec "$x" {a,b} [[ -n $x ]]';
             const entry = yield* path.fromFileUrl(new URL('sandbox.ts', import.meta.url));
-            const printed = yield* spawner.string(ChildProcess.make(process.execPath, [entry, named.bash.binary, source], { env: {}, extendEnv: false, stderr: 'inherit' }));
+            const sandbox = yield* spawner.spawn(ChildProcess.make(process.execPath, [entry, named.bash.binary, source], { env: {}, extendEnv: false, stderr: 'inherit' }));
+            const [printed, code] = yield* Effect.all([sandbox.stdout.pipe(Stream.decodeText, Stream.mkString), sandbox.exitCode], { concurrency: 'unbounded' });
+            assert.strictEqual(code, 0);
             const [{ reached, left, syntax }, read] = yield* Effect.all([Schema.decodeEffect(Hosted)(printed), shell.read(source, { dialect: named.bash })]);
             assert.deepStrictEqual(
                 reached.filter((url) => url.startsWith('node:')),

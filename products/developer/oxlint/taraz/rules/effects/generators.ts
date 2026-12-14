@@ -1,8 +1,6 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
-import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
@@ -61,66 +59,6 @@ const generators = Rule.family(import.meta.url, {
             const namedSpan = typeof Scopes.value(sourceCode, named?.arguments[0])?.value === 'string';
             const returnsEffect = Members.is(sourceCode, operation, BUILDS) || Members.is(sourceCode, operation, CONSUMES);
             return step !== undefined && namedSpan && Members.is(sourceCode, operation, { Layer: /./u, Stream: /./u }) && !returnsEffect ? [{ node: step, messageId: 'untraced', data: { step: sourceCode.getText(step) } }] : [];
-        },
-    },
-    'prefer-effect-fn': {
-        type: 'suggestion',
-        description: 'Define a traced generator function with Effect.fn',
-        messages: { span: { fix: 'Use `Effect.fn` with this span name and retain any scoped lifetime and span attributes' } },
-        uses: { Effect: ['gen'] },
-        member: (member, { sourceCode }) => {
-            const start = Nodes.call(member);
-            const body = start?.arguments.length === 1 ? start.arguments[0] : undefined;
-            const steps = Pipes.steps(sourceCode, start?.parent.type === 'MemberExpression' ? start.parent.parent : start?.parent);
-            const terminal = steps.at(-1);
-            const piped = start !== undefined && steps[0] === start && terminal?.type === 'CallExpression' && steps.slice(1, -1).every((stage) => Members.isCore(sourceCode, Nodes.head(stage), { Effect: /./u }));
-            const direct = start === undefined ? undefined : Pipes.next(sourceCode, start);
-            const span = piped ? { node: terminal, callee: terminal.callee, rest: terminal.arguments } : direct;
-            const [name, options] = span?.rest ?? [];
-            const canMove = options === undefined || (options.type === 'ObjectExpression' && options.properties.every((item) => Nodes.key(item) === 'attributes'));
-            const owner = span === undefined ? undefined : Nodes.closest(span.node, Nodes.isCallable);
-            const result = Nodes.returned(owner);
-            const middle = piped ? steps.slice(1, -1) : [];
-            const moved = [...middle, ...(options === undefined ? [] : [options])];
-            const kept = owner === undefined || body === undefined ? [] : [...owner.params, body, ...moved];
-            const isMovable =
-                owner?.type === 'ArrowFunctionExpression' &&
-                (owner.returnType ?? null) === null &&
-                !moved.some((held) => Nodes.isSuspended(sourceCode, held) || sourceCode.getDeclaredVariables(owner).some((variable) => Scopes.reads(variable).some((read) => Nodes.contains(held, read)))) &&
-                sourceCode.getCommentsInside(owner).every((comment) => kept.some((held) => Nodes.contains(held, comment)));
-            return start !== undefined &&
-                Members.isCore(sourceCode, member, { Effect: ['gen'] }) &&
-                body?.type === 'FunctionExpression' &&
-                body.generator &&
-                body.params.length === 0 &&
-                canMove &&
-                span !== undefined &&
-                Members.isCore(sourceCode, span.callee, { Effect: ['withSpan'] }) &&
-                name?.type === 'Literal' &&
-                typeof name.value === 'string' &&
-                owner?.async === false &&
-                !owner.generator &&
-                result !== undefined &&
-                Nodes.unwrap(result) === Pipes.result(sourceCode, span.node)
-                ? [
-                      {
-                          node: start,
-                          messageId: 'span',
-                          to: isMovable
-                              ? Edits.to(sourceCode, owner, `Effect.fn($name${options === undefined ? '' : ', $options'})(${['$generator', ...middle.map((_, position) => `$step${position}`)].join(', ')})`, {
-                                    $name: name,
-                                    ...(options !== undefined && { $options: options }),
-                                    $generator: {
-                                        type: 'FunctionExpression',
-                                        range: [owner.range[0], body.range[1]],
-                                        text: `function* ${owner.typeParameters === null || owner.typeParameters === undefined ? '' : sourceCode.getText(owner.typeParameters)}(${owner.params.map((param) => sourceCode.getText(param)).join(', ')}) ${body.body === null ? '{}' : sourceCode.getText(body.body)}`,
-                                    },
-                                    ...Object.fromEntries(middle.map((stage, position) => [`$step${position}`, { type: stage.type, range: stage.range, text: sourceCode.getText(stage) }])),
-                                })
-                              : undefined,
-                      },
-                  ]
-                : [];
         },
     },
 });

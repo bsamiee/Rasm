@@ -6,62 +6,26 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SQL = 'effect/sql';
-const SERVICES = new Map([
-    [SQL, 'SqlClient'],
-    ['@effect/sql-clickhouse', 'ClickhouseClient'],
-    ['@effect/sql-d1', 'D1Client'],
-    ['@effect/sql-libsql', 'LibsqlClient'],
-    ['@effect/sql-mssql', 'MssqlClient'],
-    ['@effect/sql-mysql2', 'MysqlClient'],
-    ['@effect/sql-pg', 'PgClient'],
-    ['@effect/sql-pglite', 'PgliteClient'],
-    ['@effect/sql-sqlite-bun', 'SqliteClient'],
-    ['@effect/sql-sqlite-do', 'SqliteClient'],
-    ['@effect/sql-sqlite-node', 'SqliteClient'],
-    ['@effect/sql-sqlite-wasm', 'SqliteClient'],
-]);
+const SQL = /^(?:effect\/sql|@effect\/sql-[^/]+)(?:\/|$)/u;
 const CONTEXT = { Context: ['get', 'getUnsafe'] };
 const EFFECT_ALL = { Effect: ['all'] };
 const STATEMENT = { Statement: ['statement'] };
+const CONSTRUCTORS = { SqlClient: ['Base'], Statement: ['Constructor'] };
 const USING_CLIENT = new Set(['use', 'useSync']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const implementation = (source: string): string | undefined => {
-    const boundary = source.lastIndexOf('/');
-    const namespace = SERVICES.get(source.slice(0, boundary));
-    return namespace === source.slice(boundary + 1) ? namespace : undefined;
+const isClient = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => {
+    const member = Members.of(sourceCode, node);
+    return member !== undefined && member.module === member.name && member.name.endsWith('Client') && SQL.test(member.source);
 };
 
-const service = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => {
-    const member = Members.of(sourceCode, Scopes.origin(sourceCode, node));
-    return member !== undefined && member.module === member.name && (SERVICES.get(member.source) ?? implementation(member.source)) === member.name;
-};
+const service = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => isClient(sourceCode, Scopes.origin(sourceCode, node));
 
-const qualified = (sourceCode: SourceCode, annotation: ESTree.TSType | null | undefined) => {
-    const type = annotation?.type === 'TSTypeReference' ? annotation.typeName : undefined;
-    const qualifier = type?.type === 'TSQualifiedName' ? type.left : type;
-    const local = qualifier?.type === 'TSQualifiedName' ? qualifier.left : qualifier;
-    const specifier = local?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, local))?.node : undefined;
-    const source = specifier?.parent?.type === 'ImportDeclaration' ? specifier.parent.source.value : undefined;
-    const direct = qualifier?.type === 'Identifier' && specifier?.type === 'ImportSpecifier' && specifier.imported.type === 'Identifier' ? specifier.imported.name : undefined;
-    const root = qualifier?.type === 'TSQualifiedName' && specifier?.type === 'ImportNamespaceSpecifier' ? qualifier.right.name : undefined;
-    const driver = source === undefined ? undefined : implementation(source);
-    const name = type?.type === 'TSQualifiedName' ? type.right.name : undefined;
-    const owner = root ?? direct ?? driver;
-    return [source, owner, name ?? (driver === undefined ? undefined : direct), driver] as const;
-};
-
-const sqlType = (sourceCode: SourceCode, annotation: ESTree.TSType | null | undefined): boolean => {
-    const [source, owner, name, driver] = qualified(sourceCode, annotation);
-    return (
-        (source === SQL && ((owner === 'SqlClient' && name === 'Base') || (owner === 'Statement' && name === 'Constructor'))) ||
-        (source !== undefined && owner === name && owner !== undefined && (SERVICES.get(source) ?? driver) === owner) ||
-        (annotation?.type === 'TSIntersectionType' && annotation.types.some((entry) => sqlType(sourceCode, entry))) ||
-        (annotation?.type === 'TSParenthesizedType' && sqlType(sourceCode, annotation.typeAnnotation))
-    );
-};
+const sqlType = (sourceCode: SourceCode, annotation: ESTree.TSType | null | undefined): boolean =>
+    (annotation?.type === 'TSTypeReference' && (isClient(sourceCode, annotation.typeName) || Members.is(sourceCode, annotation.typeName, CONSTRUCTORS))) ||
+    (annotation?.type === 'TSIntersectionType' && annotation.types.some((entry) => sqlType(sourceCode, entry))) ||
+    (annotation?.type === 'TSParenthesizedType' && sqlType(sourceCode, annotation.typeAnnotation));
 
 const receiver = (sourceCode: SourceCode, node: ESTree.Node | undefined, seen: readonly ESTree.Node[] = []): boolean => {
     const origin = Scopes.origin(sourceCode, node);
@@ -111,11 +75,10 @@ const proofs = Rule.family(import.meta.url, {
                 const shape = row?.type === 'TSTypeLiteral' && row.members.length === 1 ? row.members[0] : undefined;
                 const open = shape?.type === 'TSIndexSignature' && shape.parameters[0]?.typeAnnotation.typeAnnotation.type === 'TSStringKeyword' && shape.typeAnnotation.typeAnnotation.type === 'TSUnknownKeyword';
                 const asserted = callee !== undefined && row !== undefined && row.type !== 'TSObjectKeyword' && (row.type !== 'TSTypeLiteral' || row.members.length > 0) && !open;
-                const [source, owner, name] = asserted ? qualified(sourceCode, row) : [];
-                const defaultRow = source === SQL && owner === 'SqlConnection' && name === 'Row';
+                const defaultRow = row?.type === 'TSTypeReference' && Members.is(sourceCode, row.typeName, { SqlConnection: ['Row'] });
                 const origin = Scopes.origin(sourceCode, asserted && !defaultRow ? callee : undefined);
                 const input = origin?.type === 'MemberExpression' && Nodes.key(origin) === 'unsafe' ? origin.object : callee;
-                return origin !== undefined && ((Members.of(sourceCode, origin)?.source === SQL && Members.is(sourceCode, origin, STATEMENT)) || receiver(sourceCode, input)) ? [{ node, messageId: 'asserted' }] : [];
+                return origin !== undefined && (Members.is(sourceCode, origin, STATEMENT) || receiver(sourceCode, input)) ? [{ node, messageId: 'asserted' }] : [];
             },
         },
     },

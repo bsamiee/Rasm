@@ -59,7 +59,7 @@ const makeStorageArea = (failWith?: Error) => {
                     Match.value(keys).pipe(
                         Match.when(Predicate.isString, (key) => (store.has(key) ? { [key]: store.get(key) } : {})),
                         Match.when(Predicate.isNullish, () => Record.fromEntries(store.entries())),
-                        Match.orElse((defaults) => Record.fromEntries(Record.toEntries(defaults).map(([key, fallback]) => [key, store.has(key) ? store.get(key) : fallback] as const))),
+                        Match.orElse((defaults) => Record.map(defaults, (fallback, key) => (store.has(key) ? store.get(key) : fallback))),
                     ),
                 ),
             set: (items: Record.ReadonlyRecord<string, unknown>) =>

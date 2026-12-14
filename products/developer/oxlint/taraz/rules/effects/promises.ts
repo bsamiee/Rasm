@@ -24,11 +24,9 @@ const OPTIONS = new Map([
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const signalField = (sourceCode: SourceCode, expression: ESTree.Node | undefined): ESTree.Node | null | undefined => {
-    const argument = Scopes.value(sourceCode, expression);
     const signal = Scopes.property(sourceCode, expression, 'signal');
     const value = Scopes.value(sourceCode, signal);
-    const omitted = expression === undefined || (argument !== undefined && (argument.value === null || argument.value === undefined || typeof argument.value === 'string'));
-    return omitted || (value !== undefined && value.value === undefined) ? null : signal;
+    return value !== undefined && value.value === undefined ? null : signal;
 };
 
 const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | null | undefined => {
@@ -61,16 +59,15 @@ const promises = Rule.family(import.meta.url, {
         uses: { Effect: ['callback'], Stream: ['callback'] },
         member: (member, { sourceCode }) => {
             const [register] = Nodes.call(member)?.arguments ?? [];
-            const effect = Members.isCore(sourceCode, member, { Effect: ['callback'] });
-            const stream = Members.isCore(sourceCode, member, { Stream: ['callback'] });
-            const reads = Nodes.isCallable(register) && (effect || stream) ? Scopes.reads(Scopes.declared(sourceCode, register.params[0])) : [];
+            const effect = Members.is(sourceCode, member, { Effect: ['callback'] });
+            const reads = Nodes.isCallable(register) ? Scopes.reads(Scopes.declared(sourceCode, register.params[0])) : [];
             const settling = reads
                 .flatMap((read) => Scopes.uses(sourceCode, read))
                 .flatMap((read) => {
                     const operation = read.parent?.type === 'CallExpression' ? read.parent : undefined;
                     const callsResume = effect && operation?.callee === read;
                     const passesResume = effect && operation?.arguments.some((argument) => argument === read) === true;
-                    const publishes = stream && operation?.arguments[0] === read && Members.isCore(sourceCode, operation.callee, PUBLISHES);
+                    const publishes = !effect && operation?.arguments[0] === read && Members.is(sourceCode, operation.callee, PUBLISHES);
                     const callback = callsResume || publishes ? Nodes.closest(read, Nodes.isCallable) : undefined;
                     return [passesResume ? operation : undefined, callback?.parent];
                 });

@@ -84,14 +84,11 @@ class Editor {
                 Match.withReturnType<Result.Result<Content, Refused>>(),
                 Match.when({ type: Match.string }, (node) =>
                     at.origin.pipe(
-                        Option.match({
-                            onNone: Option.none,
-                            onSome: (script) => {
-                                const path = script.tree.path(node);
-                                const held = path[path.length - (node.type === 'Word' ? 1 : 2)]?.node;
-                                const quoted = path.slice(0, -1).some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
-                                return held?.type === 'Word' && script.tree.role(held) === 'Argument' && !quoted ? Option.some(Content.Source({ fragment: sliceFragment(script, script.tree.start(node), script.tree.located(node.end)), command: false })) : Option.none();
-                            },
+                        Option.flatMap((script) => {
+                            const path = script.tree.path(node);
+                            const held = path[path.length - (node.type === 'Word' ? 1 : 2)]?.node;
+                            const quoted = path.slice(0, -1).some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
+                            return held?.type === 'Word' && script.tree.role(held) === 'Argument' && !quoted ? Option.some(Content.Source({ fragment: sliceFragment(script, script.tree.start(node), script.tree.located(node.end)), command: false })) : Option.none();
                         }),
                         Result.fromOption((): Refused => ({ kind: 'Value' })),
                     ),

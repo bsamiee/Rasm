@@ -19,14 +19,11 @@ const LAST = ['ineffective', 'open', 'unknown', 'finite'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bound = (sourceCode: SourceCode, node: ESTree.Node | null | undefined, kind: 'count' | 'duration'): Limit => {
+const bound = (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Limit => {
     const known = Scopes.value(sourceCode, node);
-    const value = known?.value;
-    const duration = kind === 'duration';
-    const indefinite = value === Infinity || (duration && (value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, node), { Duration: ['infinity'] })));
-    const absent = node === null || (known !== undefined && value === undefined) ? 'open' : undefined;
-    const finite = typeof value === 'number' || (duration && typeof value === 'string') ? 'finite' : 'unknown';
-    return indefinite ? 'ineffective' : (absent ?? finite);
+    const absent = node === null || (known !== undefined && known.value === undefined) ? 'open' : undefined;
+    const stated = typeof known?.value === 'number' || typeof known?.value === 'string' ? 'finite' : 'unknown';
+    return Pipes.isIndefinite(sourceCode, node) ? 'ineffective' : (absent ?? stated);
 };
 
 const select = (order: readonly Limit[], values: readonly Limit[]): Limit => order.find((limit) => values.includes(limit)) ?? 'unknown';
@@ -42,14 +39,13 @@ const schedule = (sourceCode: SourceCode, node: ESTree.Node | null | undefined, 
         const [first, second] = stage?.type === 'CallExpression' ? stage.arguments : [];
         const previous = () => incoming ?? read(first);
         const argument = incoming === undefined ? second : first;
-        const normalized = name === 'during' ? 'duration' : 'count';
-        const measured = name === 'recurs' || name === 'during' ? bound(sourceCode, first, normalized) : undefined;
+        const measured = name === 'recurs' || name === 'during' ? bound(sourceCode, first) : undefined;
         const perpetual = name !== undefined && PERSISTENT.has(name) ? 'open' : undefined;
         const fixed = name === 'once' ? 'finite' : perpetual;
         const branches = name === 'min' || name === 'max' ? Scopes.origin(sourceCode, first, 'unescaped') : undefined;
         const merged = branches?.type === 'ArrayExpression' ? select(name === 'min' ? LAST : FIRST, branches.elements.map(read)) : undefined;
         const sequential = name === 'concat' || name === 'concatResult' ? select(LAST, [previous(), read(argument)]) : undefined;
-        const cap = name === 'upTo' ? select(FIRST, [bound(sourceCode, Scopes.property(sourceCode, argument, 'times'), 'count'), bound(sourceCode, Scopes.property(sourceCode, argument, 'duration'), 'duration')]) : undefined;
+        const cap = name === 'upTo' ? select(FIRST, [bound(sourceCode, Scopes.property(sourceCode, argument, 'times')), bound(sourceCode, Scopes.property(sourceCode, argument, 'duration'))]) : undefined;
         const limited = cap === undefined ? undefined : select(FIRST, [previous(), cap === 'open' ? 'ineffective' : cap]);
         const carry = name !== undefined && PRESERVES_STOP.has(name) ? previous() : 'unknown';
         return fixed ?? measured ?? merged ?? sequential ?? limited ?? carry;
@@ -75,7 +71,7 @@ const dispatch = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: Sour
     const input = nested ? subject.object : subject;
     const handler = input?.type === 'Identifier' ? Nodes.closest(node, Nodes.isCallable) : undefined;
     const call = handler?.parent;
-    const operation = call?.type === 'CallExpression' && Members.isCore(sourceCode, call.callee, { Effect: ['catch', 'catchIf'] }) ? call : undefined;
+    const operation = call?.type === 'CallExpression' && Members.is(sourceCode, call.callee, { Effect: ['catch', 'catchIf'] }) ? call : undefined;
     const argument = operation?.arguments.at(-1);
     const conditional = Members.of(sourceCode, operation?.callee)?.name === 'catchIf';
     const selected = conditional && handler !== undefined && operation?.arguments.at(-2) === handler && Nodes.returned(handler) === node;
@@ -89,7 +85,7 @@ const dispatch = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: Sour
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const failures = Rule.family(import.meta.url, {
+const errors = Rule.family(import.meta.url, {
     'no-error-alias-in-failure': {
         type: 'problem',
         description: 'Report native errors hidden behind a local binding in an Effect failure',
@@ -100,7 +96,7 @@ const failures = Rule.family(import.meta.url, {
             const creation = Scopes.origin(sourceCode, value);
             const callee = creation?.type === 'NewExpression' || creation?.type === 'CallExpression' ? creation.callee : undefined;
             const constructor = Scopes.origin(sourceCode, callee);
-            return value !== undefined && constructor !== undefined && (creation !== value || constructor !== callee) && Scopes.isGlobal(sourceCode, constructor, 'Error') && Members.isCore(sourceCode, member, { Effect: ['fail'] }) ? [{ node: value, messageId: 'error' }] : [];
+            return value !== undefined && constructor !== undefined && (creation !== value || constructor !== callee) && Scopes.isGlobal(sourceCode, constructor, 'Error') ? [{ node: value, messageId: 'error' }] : [];
         },
     },
     'no-ineffective-retry-limit': {
@@ -118,7 +114,7 @@ const failures = Rule.family(import.meta.url, {
             const options = Scopes.origin(sourceCode, policy, 'unescaped');
             const configured = Scopes.property(sourceCode, options, 'schedule');
             const hasPredicate = Scopes.property(sourceCode, options, 'while') !== null || Scopes.property(sourceCode, options, 'until') !== null;
-            const cap = options?.type === 'ObjectExpression' ? select(FIRST, [configured === null ? 'open' : schedule(sourceCode, configured), bound(sourceCode, Scopes.property(sourceCode, options, 'times'), 'count'), hasPredicate ? 'unknown' : 'open']) : schedule(sourceCode, policy);
+            const cap = options?.type === 'ObjectExpression' ? select(FIRST, [configured === null ? 'open' : schedule(sourceCode, configured), bound(sourceCode, Scopes.property(sourceCode, options, 'times')), hasPredicate ? 'unknown' : 'open']) : schedule(sourceCode, policy);
             const unreachable = hasFallback && (cap === 'open' || cap === 'ineffective');
             const messageId = unreachable ? 'unreachable' : 'ineffective';
             return policy !== undefined && (unreachable || cap === 'ineffective') ? [{ node: policy, messageId }] : [];
@@ -126,9 +122,9 @@ const failures = Rule.family(import.meta.url, {
     },
     'prefer-tagged-handler': {
         type: 'suggestion',
-        description: 'Select tagged failures through Effect error handlers',
+        description: 'Select tagged errors through Effect error handlers',
         messages: {
-            tag: { fix: 'Select the error with `Effect.catchTag` or `Effect.catchTags` and preserve the fallback for other failures' },
+            tag: { fix: 'Select the error with `Effect.catchTag` or `Effect.catchTags` and preserve the fallback for other errors' },
             reason: 'Select the nested error with Effect.catchReason or Effect.catchReasons and preserve unmatched reasons',
         },
         check: { BinaryExpression: dispatch, LogicalExpression: dispatch, SwitchStatement: dispatch },
@@ -137,4 +133,4 @@ const failures = Rule.family(import.meta.url, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { failures };
+export { errors };

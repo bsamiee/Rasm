@@ -149,6 +149,7 @@ Consumers:
 - Comments inside the region suppress its findings
 - `-U` writes the whole file once per document from original text, the last document wins, each later pass persists one more
 - Rewrites across documents take reruns to a clean scan
+- `-U` writes an injected region's fix into the host text unescaped, a fix adding `"` ends the JSON string around it
 - LSP reads injections, `test` does not
 
 Dynamic parser under one entry, the list bounding the walk and the capture choosing the parser:

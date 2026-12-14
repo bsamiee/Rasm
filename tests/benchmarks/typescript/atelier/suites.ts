@@ -102,6 +102,7 @@ return "form:" + updated + ":" + written;`,
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Done = Schema.Literal(true);
+const Reported = Schema.Struct({ digest: Schema.Literals(['closed', 'reset']) });
 const Built = Schema.Struct({ id: Schema.Int, source: Schema.Int, scratch: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -557,9 +558,9 @@ if (doc.numPages !== ${ACROBAT.pages}) throw new Error("built " + doc.numPages +
 return doc.numFields;`,
                     Schema.Int.check(Schema.isGreaterThanOrEqualTo(ACROBAT.pages * ACROBAT.rows)),
                 ),
-                () => session.run(acrobat('this.closeDoc(true);\nreturn "closed";'), Schema.Struct({ digest: Schema.Literal('closed') })).pipe(Effect.orDie),
+                () => session.run(acrobat('this.closeDoc(true);\nreturn "closed";'), Reported).pipe(Effect.orDie),
             );
-            const reset = session.run(acrobat('this.resetForm();\nreturn "reset";'), Schema.Struct({ digest: Schema.Literal('reset') }));
+            const reset = session.run(acrobat('this.resetForm();\nreturn "reset";'), Reported);
             return yield* session.measure([
                 { name: 'acrobat caro membrane 10 fields', probe: session.sample(acrobat(caro(10))) },
                 { name: 'acrobat caro membrane 500 fields', probe: session.sample(acrobat(caro(ACROBAT.pages * ACROBAT.rows))) },

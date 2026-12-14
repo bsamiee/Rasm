@@ -9,27 +9,9 @@ type Static = { readonly value: string | number | bigint | boolean | null | unde
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const GLOBALS = new Map<string, Static>([
-    ['undefined', { value: undefined }],
-    ['Infinity', { value: Number.POSITIVE_INFINITY }],
-]);
 const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Reference>>();
 const ARRAY_COPIES = new Set(['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with']);
-const ARRAY_BUILDERS = new Map([
-    ['copy', 1],
-    ['empty', 0],
-    ['filter', 2],
-    ['filterMap', 2],
-    ['flatMap', 2],
-    ['getSomes', 1],
-    ['make', 0],
-    ['makeBy', 2],
-    ['map', 2],
-    ['range', 2],
-    ['reverse', 1],
-    ['sort', 2],
-    ['sortWith', 3],
-]);
+const ARRAY_BUILDERS = [['empty', 'make'], ['copy', 'getSomes', 'reverse'], ['filter', 'filterMap', 'flatMap', 'makeBy', 'map', 'range', 'sort'], ['sortWith']];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,29 +19,17 @@ const index = ({ ast, scopeManager }: SourceCode): ReadonlyMap<ESTree.Node, Refe
 
 const evaluate = (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<ESTree.Node>): Static | undefined => {
     const held = Nodes.unwrap(node);
-    return seen.has(held) ? undefined : READERS[held.type]?.(sourceCode, held, new Set([...seen, held]));
-};
-
-const READERS: Partial<Record<ESTree.Node['type'], (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<ESTree.Node>) => Static | undefined>> = {
-    Literal: (_sourceCode, node) => (node.type === 'Literal' && !('regex' in node) ? { value: node.value } : undefined),
-    TemplateLiteral: (_sourceCode, node) => {
-        const cooked = node.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0]?.value.cooked : undefined;
-        return cooked === undefined || cooked === null ? undefined : { value: cooked };
-    },
-    UnaryExpression: (sourceCode, node, seen) => {
-        const expression = node.type === 'UnaryExpression' && (node.operator === '-' || node.operator === '!') ? node : undefined;
-        const operand = expression === undefined ? undefined : evaluate(sourceCode, expression.argument, seen);
-        const truth = operand === undefined ? undefined : Boolean(operand.value);
-        const negated = expression?.operator === '!' && truth !== undefined ? { value: !truth } : undefined;
-        const number = operand?.value;
-        return negated ?? (typeof number === 'number' || typeof number === 'bigint' ? { value: -number } : undefined);
-    },
-    Identifier: (sourceCode, node, seen) => {
-        const init = Scopes.initializer(sourceCode, node);
-        const global = node.type === 'Identifier' && Scopes.isGlobal(sourceCode, node, node.name) ? GLOBALS.get(node.name) : undefined;
-        return init === undefined ? global : evaluate(sourceCode, init, seen);
-    },
-    MemberExpression: (sourceCode, node) => (node.type === 'MemberExpression' && Nodes.key(node) === 'POSITIVE_INFINITY' && Scopes.isGlobal(sourceCode, node.object, 'Number') ? { value: Number.POSITIVE_INFINITY } : undefined),
+    const operator = held.type === 'UnaryExpression' && (held.operator === '-' || held.operator === '!') ? held.operator : undefined;
+    const source = held.type === 'UnaryExpression' && operator !== undefined ? held.argument : Scopes.initializer(sourceCode, held);
+    const inner = source === undefined || seen.has(held) ? undefined : evaluate(sourceCode, source, new Set([...seen, held]));
+    const opposite = operator === '-' && (typeof inner?.value === 'number' || typeof inner?.value === 'bigint') ? { value: -inner.value } : undefined;
+    const literal = held.type === 'Literal' && !('regex' in held) ? held.value : undefined;
+    const value = held.type === 'TemplateLiteral' && held.expressions.length === 0 ? (held.quasis[0]?.value.cooked ?? undefined) : literal;
+    const own = value === undefined ? undefined : { value };
+    const isTruthy = Boolean(inner?.value);
+    const negated = operator === '!' && inner !== undefined ? { value: !isTruthy } : opposite;
+    const infinite = Scopes.isGlobal(sourceCode, held, 'Infinity') || (held.type === 'MemberExpression' && Nodes.key(held) === 'POSITIVE_INFINITY' && Scopes.isGlobal(sourceCode, held.object, 'Number')) ? { value: Infinity } : undefined;
+    return own ?? (operator === undefined ? inner : negated) ?? infinite ?? (Scopes.isGlobal(sourceCode, held, 'undefined') ? { value: undefined } : undefined);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -106,7 +76,7 @@ const Scopes = {
         const member = Members.of(sourceCode, callee);
         const arity = member?.module === 'Array' && construction?.type === 'CallExpression' ? construction.arguments.length : undefined;
         const input = construction?.arguments[0];
-        const built = member === undefined ? undefined : ARRAY_BUILDERS.get(member.name);
+        const built = ARRAY_BUILDERS.findIndex((names) => names.includes(member?.name ?? ''));
         const converted = member?.name === 'fromIterable' && arity === 1;
         const independentlyOwned = input?.type === 'NewExpression' && ['Set', 'Map'].some((name) => Scopes.isGlobal(sourceCode, input.callee, name));
         const type = mode === 'fresh' ? undefined : Nodes.mutable(Scopes.annotation(sourceCode, subject));
@@ -115,7 +85,7 @@ const Scopes = {
             (!awaited && value?.type === 'ArrayExpression') ||
             (callee !== undefined && !awaited && Scopes.isGlobal(sourceCode, callee, 'Array')) ||
             (callee?.type === 'MemberExpression' && method !== undefined && ((Scopes.isGlobal(sourceCode, callee.object, 'Array') && (awaited ? method === 'fromAsync' : method === 'from' || method === 'of')) || (!awaited && ARRAY_COPIES.has(method) && Scopes.array(sourceCode, callee.object)))) ||
-            (!awaited && arity !== undefined && ((built !== undefined && arity >= built) || (converted && (mode === 'array' || independentlyOwned || (input !== undefined && Scopes.array(sourceCode, input, 'fresh')))))) ||
+            (!awaited && arity !== undefined && ((built !== -1 && arity >= built) || (converted && (mode === 'array' || independentlyOwned || (input !== undefined && Scopes.array(sourceCode, input, 'fresh')))))) ||
             type?.type === 'TSArrayType' ||
             type?.type === 'TSTupleType' ||
             ((named === 'Array' || named === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(subject), named))
@@ -125,15 +95,15 @@ const Scopes = {
     property: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, name: string): ESTree.Node | null | undefined => {
         const read = (value: ESTree.Node | null | undefined, seen: ReadonlySet<ESTree.Node>): ESTree.Node | null | undefined => {
             const object = Scopes.origin(sourceCode, value, 'unescaped');
+            const absent = value === null || value === undefined || Scopes.value(sourceCode, value) !== undefined ? null : undefined;
             return object?.type !== 'ObjectExpression' || seen.has(object)
-                ? undefined
+                ? absent
                 : object.properties.reduceRight<ESTree.Node | null | undefined>((later, field) => {
                       const key = Nodes.key(field);
-                      const inherited = key === '__proto__' && field.type === 'Property' && !field.computed && !field.shorthand && !field.method;
+                      const isInherited = key === '__proto__' && field.type === 'Property' && !field.computed && !field.shorthand && !field.method;
                       const supplied = key === name && field.type === 'Property' && field.kind === 'init' ? field.value : undefined;
-                      const missing = key !== undefined && key !== name && !inherited;
-                      const own = missing ? null : supplied;
-                      const result = later === null && field.type === 'SpreadElement' ? read(field.argument, new Set([...seen, object])) : own;
+                      const own = key !== undefined && key !== name && !isInherited ? null : supplied;
+                      const result = field.type === 'SpreadElement' ? read(field.argument, new Set([...seen, object])) : own;
                       return later === null ? result : later;
                   }, null);
         };

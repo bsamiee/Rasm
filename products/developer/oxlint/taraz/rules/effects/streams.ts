@@ -28,12 +28,11 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
         const [head, tail, options] = stage?.type === 'CallExpression' ? stage.arguments : [];
         const argument = prior === undefined ? tail : head;
         const policy = Scopes.origin(sourceCode, name === 'fromSchedule' ? head : argument);
-        const perpetual = Members.isCore(sourceCode, Nodes.head(policy), { Schedule: ['forever', 'spaced', 'fixed', 'exponential', 'fibonacci', 'windowed'] });
+        const perpetual = Members.is(sourceCode, Nodes.head(policy), { Schedule: ['forever', 'spaced', 'fixed', 'exponential', 'fibonacci', 'windowed'] });
         const repeats = name === 'forever' || (name === 'repeat' && perpetual);
         const passes = name !== undefined && (PRESERVES_COMPLETION.has(name) || name === 'repeat' || (name === 'take' && Scopes.value(sourceCode, argument)?.value === Infinity) || ((name === 'takeWhile' || name === 'takeUntil') && Nodes.isLiteral(Nodes.returned(argument), name === 'takeWhile')));
         const once = name === 'fromEventListener' ? Scopes.property(sourceCode, options, 'once') : undefined;
-        const capture = name === 'fromEventListener' ? Scopes.value(sourceCode, options) : undefined;
-        const listener = options === undefined || (capture !== undefined && (capture.value === undefined || typeof capture.value === 'boolean')) || once === null || Scopes.value(sourceCode, once)?.value === false;
+        const listener = once === null || Scopes.value(sourceCode, once)?.value === false;
         const periodic = name === 'never' || name === 'tick' || name === 'iterate';
         const endless = prior === undefined && (periodic || (name === 'fromEventListener' && tail !== undefined && listener) || (name === 'fromSchedule' && perpetual) || (name === 'range' && Number.isFinite(Scopes.value(sourceCode, head)?.value) && Scopes.value(sourceCode, tail)?.value === Infinity));
         const previous = passes || repeats ? (prior ?? completion(sourceCode, head === undefined ? [] : [head], active)) : undefined;

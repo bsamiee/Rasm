@@ -26,7 +26,6 @@ const CONNECTIONS = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest']);
 const CALLS = new Set(['Date', 'fetch', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'addEventListener', 'removeEventListener']);
 const GLOBALS = new Set([...BROWSER, ...HOST, ...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]);
 const DEFINERS = { Component: ['lazy'], Html: ['customElement'], Mount: ['make', 'makeStream'] };
-const RUNNERS = { Effect: /^run(?:Fork|Callback|(?:Promise|Sync)(?:Exit)?)(?:With)?$/u };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -142,17 +141,7 @@ const components = Rule.family(import.meta.url, {
                         'ambient',
                     ),
                     within([...definitions, ...Members.uses(sourceCode, DEFINERS).filter((member) => Nodes.call(member) !== undefined)], 'definition'),
-                    within(
-                        Members.uses(sourceCode, RUNNERS).flatMap((member) => {
-                            const contextual = Members.of(sourceCode, member)?.name.endsWith('With') === true;
-                            return Scopes.uses(sourceCode, member).flatMap((use) => {
-                                const call = Nodes.call(use);
-                                const launched = contextual && call !== undefined ? Scopes.uses(sourceCode, call) : [];
-                                return (contextual ? launched : [use]).filter((each) => Nodes.call(each) !== undefined || Pipes.steps(sourceCode, each.parent).indexOf(each) > 0);
-                            });
-                        }),
-                        'run',
-                    ),
+                    within(Pipes.runs(sourceCode), 'run'),
                     Members.uses(sourceCode, { HtmlKeyboard: ['shortcuts'] }).flatMap((member) => {
                         const call = Nodes.call(member);
                         const table = call?.arguments[0];

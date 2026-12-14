@@ -6,10 +6,6 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DURABLE_OBJECTS = new Set(['ClusterDurableQueue', 'ClusterEntity', 'ClusterSingleton', 'ClusterWorkflow']);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fieldOf = (body: ESTree.ClassBody, name: string, isStatic: boolean) =>
@@ -131,18 +127,6 @@ const exports = Rule.family(import.meta.url, {
             ExportAllDeclaration: (node) => [{ node, messageId: 'reexport' }],
             Program: ({ body }, { sourceCode }) => {
                 const forwarded = body.filter((node) => node.type === 'ExportNamedDeclaration').filter((node) => node.source !== null || node.specifiers.some(({ local }) => Scopes.definition(Scopes.resolve(sourceCode, local))?.type === 'ImportBinding'));
-                const objects = forwarded.find(
-                    ({ source, exportKind, specifiers }) =>
-                        source?.value === '@effect/platform-cloudflare/CloudflareDurableObjects' &&
-                        exportKind === 'value' &&
-                        specifiers.length === DURABLE_OBJECTS.size &&
-                        specifiers.every(({ local, exported, exportKind: kind }) => kind === 'value' && Exports.name(local) === Exports.name(exported) && DURABLE_OBJECTS.has(Exports.name(local))),
-                );
-                const handler =
-                    objects === undefined
-                        ? undefined
-                        : forwarded.find(({ source, exportKind, specifiers }) => source !== null && exportKind === 'value' && specifiers.length === 1 && specifiers.every((entry) => entry.exportKind === 'value' && Exports.name(entry.local) === 'default' && Exports.name(entry.exported) === 'default'));
-                const worker = handler !== undefined || (objects !== undefined && body.some((node) => node.type === 'ExportDefaultDeclaration'));
                 const copied = Exports.list(sourceCode).flatMap(({ node, declared, binding, typeOnly }) => {
                     const bindingNode = binding?.identifiers[0];
                     const init = Nodes.constant(declared)?.init;
@@ -155,7 +139,7 @@ const exports = Rule.family(import.meta.url, {
                     const copiedName = imported?.type === 'ImportBinding' && (node.type === 'ExportDefaultDeclaration' ? namespace && !direct : (declared?.type === 'VariableDeclarator' && declared.id.type === 'Identifier' && !direct) || (namespace && (direct || unpacked)));
                     return copiedName ? [node] : [];
                 });
-                return [...forwarded.filter((node) => !worker || (node !== objects && node !== handler)), ...copied].map((node) => ({ node, messageId: 'reexport' }));
+                return [...forwarded, ...copied].map((node) => ({ node, messageId: 'reexport' }));
             },
         },
     },

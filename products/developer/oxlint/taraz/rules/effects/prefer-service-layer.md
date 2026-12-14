@@ -6,7 +6,7 @@
 
 Service modules can own construction, dependencies and resource lifetime. The composition root selects layers. The rule follows local named factory imports used to build a service, including curried calls. Test doubles, external packages and ordinary factory calls remain available.
 
-Host values can enter during assembly of a managed runtime. A nested factory still owns its own services. Test, fake, mock and stub layers that simply return the same live layer hide that a test uses real dependencies. Select the live layer explicitly when testing an integration.
+Host values can enter during assembly of a managed runtime. A nested factory still owns its own services. A static layer returning another static layer of its class, such as a test layer returning the live one, hides which dependencies a reader gets. Select the owning layer explicitly.
 
 ## [02]-[REFUSED]
 

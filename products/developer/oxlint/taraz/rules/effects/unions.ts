@@ -26,10 +26,10 @@ const union = (sourceCode: SourceCode, site: ESTree.Node, type: ESTree.TSType | 
                   .map(Nodes.call)
                   .find((call) => {
                       const argument = call?.typeArguments?.params[0];
-                      return argument?.type === 'TSTypeReference' && Scopes.resolve(sourceCode, argument.typeName) === ref && Members.isCore(sourceCode, call?.callee, { Data: ['taggedEnum'] });
+                      return argument?.type === 'TSTypeReference' && Scopes.resolve(sourceCode, argument.typeName) === ref;
                   })?.parent;
     const name = data?.type === 'VariableDeclarator' && data.id.type === 'Identifier' ? data.id : undefined;
-    const owner = value?.type === 'CallExpression' && Members.isCore(sourceCode, value.callee, { Schema: ['TaggedUnion'] }) && schema !== undefined ? Scopes.resolve(sourceCode, schema) : Scopes.declared(sourceCode, name);
+    const owner = value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, { Schema: ['TaggedUnion'] }) && schema !== undefined ? Scopes.resolve(sourceCode, schema) : Scopes.declared(sourceCode, name);
     return owner !== undefined && Scopes.lookup(sourceCode.getScope(site), owner.name) === owner ? { owner: owner.name, isSchema: name === undefined } : undefined;
 };
 
@@ -55,7 +55,7 @@ const unions = Rule.family(import.meta.url, {
         },
         uses: { Data: ['taggedEnum'] },
         member: (member, { sourceCode }) => {
-            const made = Members.isCore(sourceCode, member, { Data: ['taggedEnum'] }) ? Nodes.call(member) : undefined;
+            const made = Nodes.call(member);
             return (made === undefined ? [] : Scopes.uses(sourceCode, made)).flatMap((node) => {
                 const { parent } = node;
                 const assignment = parent?.type === 'AssignmentExpression' && parent.right === node ? parent.left : undefined;
@@ -115,11 +115,11 @@ const unions = Rule.family(import.meta.url, {
         uses: { Schema: ['Union'] },
         member: (member, { sourceCode }) => {
             const call = Nodes.call(member);
-            const input = call?.arguments.length === 1 && Members.isCore(sourceCode, member, { Schema: ['Union'] }) ? call.arguments[0] : undefined;
+            const input = call?.arguments.length === 1 ? call.arguments[0] : undefined;
             const tags =
                 input?.type === 'ArrayExpression'
                     ? input.elements.map((element) => {
-                          const tag = element?.type === 'CallExpression' && element.arguments.length === 2 && Members.isCore(sourceCode, element.callee, { Schema: ['TaggedStruct'] }) ? element.arguments[0] : undefined;
+                          const tag = element?.type === 'CallExpression' && element.arguments.length === 2 && Members.is(sourceCode, element.callee, { Schema: ['TaggedStruct'] }) ? element.arguments[0] : undefined;
                           return tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/u.test(tag.value) ? tag.value : undefined;
                       })
                     : [];
@@ -128,9 +128,9 @@ const unions = Rule.family(import.meta.url, {
                 Scopes.uses(sourceCode, call).some((use) => {
                     const { parent } = use;
                     const step = Pipes.next(sourceCode, use);
-                    const custom = Members.isCore(sourceCode, step?.callee, { Schema: ['toTaggedUnion'] }) && !Nodes.isLiteral(step?.rest[0], '_tag');
+                    const custom = Members.is(sourceCode, step?.callee, { Schema: ['toTaggedUnion'] }) && !Nodes.isLiteral(step?.rest[0], '_tag');
                     const outer = parent?.type === 'ArrayExpression' ? parent.parent : undefined;
-                    return custom || (outer?.type === 'CallExpression' && Members.isCore(sourceCode, outer.callee, { Schema: ['Union'] })) || ['members', 'mapMembers', 'discriminants'].includes(Nodes.key(parent) ?? '');
+                    return custom || (outer?.type === 'CallExpression' && Members.is(sourceCode, outer.callee, { Schema: ['Union'] })) || ['members', 'mapMembers', 'discriminants'].includes(Nodes.key(parent) ?? '');
                 });
             const cases = (input?.type === 'ArrayExpression' ? input.elements : []).flatMap((element, position) => {
                 const [tag, field] = element?.type === 'CallExpression' ? element.arguments : [];
@@ -153,7 +153,6 @@ const unions = Rule.family(import.meta.url, {
                 });
                 return distinct(tags) ? [{ node, messageId: 'data' }] : [];
             },
-
             BinaryExpression: guard,
             SwitchStatement: guard,
             ObjectExpression: (node, { sourceCode }) => {

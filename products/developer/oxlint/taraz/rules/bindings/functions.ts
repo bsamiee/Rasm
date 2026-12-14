@@ -1,4 +1,5 @@
-import type { ESTree, Scope, SourceCode, Variable } from '@oxlint/plugins';
+import type { ESTree, Fixer, Scope, SourceCode, Variable } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -10,16 +11,13 @@ import { Rule } from '#/rule';
 const MATCHERS = { Match: ['fn', 'type', 'typeTags'] };
 const COMPILED = {
     ...MATCHERS,
-    Schema: /^(?:Array|Literals|NonEmptyArray|Record|Struct|StructWithRest|TaggedStruct|TaggedUnion|Tuple|TupleWithRest|Union|asserts|fromJsonString|is|(?:decode|encode)\w*|to[A-Z]\w*)$/u,
+    Schema: /^(?:Array|Literals|NonEmptyArray|Record|Struct|StructWithRest|TaggedStruct|TaggedUnion|Tuple|TupleWithRest|Union|(?:decode|encode)(?:To|Keys)?|fromJsonString|to(?!Type$|Encoded$|Equivalence$|Codec|Iso)[A-Z]\w*)$/u,
     SqlSchema: ['findAll', 'findNonEmpty', 'findOne', 'findOneOption', 'void'],
 };
-const SCHEMA = { Schema: /./u };
 const TRANSFORMS = { Schema: ['decode', 'decodeTo', 'encode', 'encodeKeys', 'encodeTo', 'toTaggedUnion'] };
-const INIT = { Effect: ['gen'] };
-const LAYERS = { Layer: /./u };
-const LAZY = new Set(['memoize', 'suspend']);
+const LAZY = new Set(['mapFields', 'memoize', 'suspend']);
+const RUNNERS = /(?:^|[/:])(?:test|vitest)$|^@jest\/globals$/u;
 const MATCH_OPERATIONS = new Set(['exec', 'test']);
-const REGEXP_CALL = ['CallExpression', 'NewExpression'].flatMap((node) => ['name', 'property.name', 'property.value'].map((key) => `${node}[callee.${key}="RegExp"]`)).join(', ');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,22 +43,31 @@ const chained = (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node => {
     return outer === undefined || outer === null ? node : chained(sourceCode, outer);
 };
 
-const canReuse = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
-    const enclosing = Nodes.closest(node, Nodes.isCallable);
-    const opened = enclosing?.parent;
+const isInitial = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
+    const callback = Nodes.closest(node, Nodes.isCallable);
+    const opened = callback?.parent;
     const holder = opened?.parent;
-    const isInit =
-        opened?.type === 'CallExpression' &&
-        Members.is(sourceCode, opened.callee, INIT) &&
-        Nodes.closest(opened, Nodes.isCallable) === undefined &&
-        ((holder?.type === 'Property' && Nodes.key(holder) === 'make') || Members.is(sourceCode, Nodes.head(holder), LAYERS) || Members.is(sourceCode, Pipes.next(sourceCode, opened)?.callee, LAYERS));
-    return (
-        enclosing !== undefined &&
-        !isInit &&
-        Nodes.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (Nodes.contains(ancestor, enclosing) && (Nodes.key(ancestor.callee) === 'mapFields' || Members.is(sourceCode, Nodes.head(ancestor), SCHEMA))))) ===
-            undefined &&
-        Scopes.isClosed(sourceCode, node)
-    );
+    const isService = opened?.type === 'CallExpression' && Members.is(sourceCode, opened.callee, { Effect: ['gen'] }) && (Nodes.key(holder) === 'make' || [Nodes.head(holder), Pipes.next(sourceCode, opened)?.callee].some((owner) => Members.is(sourceCode, owner, { Layer: /./u })));
+    return callback === undefined || (isService && isInitial(sourceCode, callback));
+};
+
+const rebuilt = (sourceCode: SourceCode, node: ESTree.Node, callee: ESTree.Node) => {
+    const callback = Nodes.closest(node, Nodes.isCallable);
+    const isDeferred =
+        Nodes.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (callback !== undefined && Nodes.contains(ancestor, callback) && Members.is(sourceCode, Nodes.head(ancestor), { Schema: /./u })))) !== undefined;
+    const name = Nodes.constant(node.parent)?.id;
+    const declaration = node.parent?.parent;
+    const statement = sourceCode.ast.body.find((held) => Nodes.contains(held, node));
+    const isTested = sourceCode.ast.body.some((held) => held.type === 'ImportDeclaration' && RUNNERS.test(held.source.value));
+    const isMovable =
+        name?.type === 'Identifier' &&
+        statement !== undefined &&
+        declaration?.type === 'VariableDeclaration' &&
+        declaration.declarations.length === 1 &&
+        sourceCode.scopeManager.scopes.every(({ set, through }) => (set.get(name.name)?.identifiers ?? [name]).every((identifier) => identifier === name) && (set.has(name.name) || through.every(({ identifier, resolved }) => identifier.name !== name.name || resolved !== null))) &&
+        Scopes.references(sourceCode, node).every(({ resolved }) => resolved === null || resolved.identifiers.every((identifier) => identifier.range[0] < statement.range[0] || Nodes.contains(node, identifier)));
+    const to = isMovable ? (fixer: Fixer) => [Edits.remove(sourceCode, declaration), fixer.insertTextBefore(statement, `${sourceCode.getText(declaration)}\n`)] : undefined;
+    return callback === undefined || isDeferred || isTested || isInitial(sourceCode, node) || !Scopes.isClosed(sourceCode, node) ? [] : [{ node, messageId: 'rebuilt' as const, data: { name: sourceCode.getText(callee) }, to }];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -115,50 +122,29 @@ const functions = Rule.family(import.meta.url, {
     },
     'no-function-scoped-constant': {
         type: 'problem',
-        description: 'Report a schema, decoder, query, matcher, or pattern compiled on every call though it reads nothing from its function, outside layer and service construction',
-        messages: {
-            rebuilt: '`{{name}}` reads nothing from its function and compiles again on each call, bind it at module or init scope',
+        description: 'Report a schema, query, matcher, or pattern built on every call though it reads nothing from its function',
+        messages: { rebuilt: { fix: '`{{name}}` reads nothing from its function and is built again on each call, bind it at module or init scope' } },
+        uses: COMPILED,
+        member: (callee, { sourceCode }) => {
+            const call = Nodes.call(callee);
+            const applied = Nodes.call(call);
+            const isTransform = Members.is(sourceCode, callee, TRANSFORMS);
+            const steps = isTransform ? Pipes.steps(sourceCode, call?.parent) : [];
+            const position = call === undefined ? -1 : steps.indexOf(call);
+            const matcher = call !== undefined && Members.is(sourceCode, callee, MATCHERS) ? chained(sourceCode, applied ?? call) : call;
+            const node = isTransform ? (applied ?? (position > 0 ? call : undefined)) : matcher;
+            const isNested = node !== undefined && Nodes.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && Members.is(sourceCode, Nodes.head(ancestor), COMPILED)) !== undefined;
+            return node === undefined || isNested || steps.slice(0, Math.max(position, 0)).some((step) => !Scopes.isClosed(sourceCode, step)) ? [] : rebuilt(sourceCode, node, callee);
         },
         check: {
-            Program: (_, { sourceCode }) => {
-                const found = Members.uses(sourceCode, COMPILED).flatMap((callee) => {
-                    const call = Nodes.call(callee);
-                    const isTransform = Members.is(sourceCode, callee, TRANSFORMS);
-                    const applied = Nodes.call(call);
-                    const steps = isTransform ? Pipes.steps(sourceCode, call?.parent) : [];
-                    const position = call === undefined ? -1 : steps.indexOf(call);
-                    const matched = call !== undefined && Members.is(sourceCode, callee, MATCHERS) ? chained(sourceCode, applied ?? call) : call;
-                    const node = isTransform ? (applied ?? call) : matched;
-                    return node === undefined || (isTransform && applied === undefined && position < 1) ? [] : [{ node, callee, preceding: steps.slice(0, position) }];
-                });
-                const compiled = new Set(found.map(({ node }) => node));
-                return found.flatMap(({ node, callee, preceding }) => {
-                    const isNested = Nodes.closest(node, (ancestor): ancestor is ESTree.Node => compiled.has(ancestor)) !== undefined;
-                    return isNested || !canReuse(sourceCode, node) || preceding.some((step) => !Scopes.isClosed(sourceCode, step)) ? [] : [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }];
-                });
-            },
-            [REGEXP_CALL]: (node: ESTree.CallExpression | ESTree.NewExpression, { sourceCode }) => {
-                const {
-                    callee,
-                    arguments: [pattern, flags],
-                } = node;
+            ':matches(CallExpression, NewExpression)[arguments.length>0]:matches([callee.name="RegExp"], [callee.property.name="RegExp"], [callee.property.value="RegExp"])': (node: ESTree.CallExpression | ESTree.NewExpression, { sourceCode }) => {
+                const [pattern, flags] = node.arguments;
                 const options = flags === undefined ? '' : Scopes.value(sourceCode, flags)?.value;
-                const declaration = node.parent.type === 'VariableDeclarator' && node.parent.init === node ? node.parent : undefined;
-                const uses = declaration === undefined ? [node] : sourceCode.getDeclaredVariables(declaration).flatMap(Scopes.reads);
-                const configured = [pattern, flags].some((argument) => argument !== undefined && Nodes.unwrap(argument).type === 'Identifier');
-                return configured &&
-                    typeof options === 'string' &&
-                    !/[gy]/u.test(options) &&
-                    typeof Scopes.value(sourceCode, pattern)?.value === 'string' &&
-                    Scopes.isGlobal(sourceCode, callee, 'RegExp') &&
-                    canReuse(sourceCode, node) &&
-                    uses.length > 0 &&
-                    uses.every((use) => {
-                        const { parent } = use;
-                        return parent?.type === 'MemberExpression' && parent.object === use && MATCH_OPERATIONS.has(Nodes.key(parent) ?? '') && Nodes.call(parent) !== undefined;
-                    })
-                    ? [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }]
-                    : [];
+                const uses = Scopes.bound(sourceCode, node);
+                const isConfigured = [pattern, flags].some((argument) => argument !== undefined && Nodes.unwrap(argument).type === 'Identifier');
+                const isStateless = typeof options === 'string' && !/[gy]/u.test(options) && typeof Scopes.value(sourceCode, pattern)?.value === 'string' && Scopes.isGlobal(sourceCode, node.callee, 'RegExp');
+                const isMatched = (uses === undefined ? [node] : Scopes.reads(uses)).every(({ parent }) => parent?.type === 'MemberExpression' && MATCH_OPERATIONS.has(Nodes.key(parent) ?? '') && Nodes.call(parent) !== undefined);
+                return isConfigured && isStateless && isMatched ? rebuilt(sourceCode, node, node.callee) : [];
             },
         },
     },

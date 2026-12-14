@@ -52,12 +52,31 @@ const options = Rule.family(import.meta.url, {
             const isDirect = module !== 'Exit' && present?.accesses.some((access) => access === present.arm) === true && (isUndefined || (absent?.arm.type === 'Literal' && absent.arm.value === null));
             const method = isUndefined ? 'getOrUndefined' : 'getOrNull';
             const [failure, success] = folded.map(({ accesses, field }, position) => `${(position === 0 ? variant?.absent : variant?.present) ?? ''}: (${accesses.length > 0 ? (field ?? '') : ''}) => $${position === 0 ? 'absent' : 'present'}`);
-            const captures = subject === undefined || absent === undefined || present === undefined ? undefined : { $subject: subject, $absent: Edits.substitute(sourceCode, absent.arm, absent.accesses, absent.field ?? ''), $present: Edits.substitute(sourceCode, present.arm, present.accesses, present.field ?? '') };
+            const read = ({ arm, accesses, field = '' }: (typeof folded)[number]) =>
+                Edits.apply(
+                    sourceCode,
+                    arm,
+                    accesses.map(({ range }) => ({ range, text: field })),
+                );
+            const captures = subject === undefined || absent === undefined || present === undefined ? undefined : { $subject: subject, $absent: read(absent), $present: read(present) };
             const to = folded.every(({ accesses, isFree }) => isFree || accesses.length === 0) ? `${module}.match($subject, { ${failure ?? ''}, ${success ?? ''} })` : undefined;
             return ternary !== undefined && captures !== undefined && first !== undefined && folded.every(({ isWhole }) => isWhole) && Scopes.isFixed(variable)
                 ? [{ node: ternary, messageId: isDirect ? 'direct' : 'unwrapped', captures, data: { guard: sourceCode.getText(guard), field: first.field, module, method }, to: isDirect ? `${module}.${method}($subject)` : to }]
                 : [];
         },
+    },
+    'no-restated-match': {
+        type: 'suggestion',
+        description: 'Report a match with an arm that returns its own case unchanged',
+        messages: { restated: { fix: 'One arm returns its case unchanged. `Option.flatMap`, `Option.exists`, or `getOrElse` states the other arm alone' } },
+        templates: [
+            ...['Option.none', '() => Option.none()'].map((none) => ({ from: `Option.match($value, { onNone: ${none}, onSome: $project })`, to: 'Option.flatMap($value, $project)' })),
+            ...['Function.constFalse', '() => false'].map((none) => ({ from: `Option.match($value, { onNone: ${none}, onSome: $project })`, to: 'Option.exists($value, $project)', when: ({ $project }: Captures) => $project !== undefined && Nodes.isBoolean(Nodes.returned($project) ?? $project) })),
+            ...['Function.identity', '($same) => $same'].flatMap((same) => [
+                { from: `Option.match($value, { onNone: $fallback, onSome: ${same} })`, to: 'Option.getOrElse($value, $fallback)' },
+                { from: `Result.match($value, { onFailure: $fallback, onSuccess: ${same} })`, to: 'Result.getOrElse($value, $fallback)' },
+            ]),
+        ].map((row) => ({ messageId: 'restated' as const, ...row })),
     },
     'prefer-undefined-or': {
         type: 'suggestion',

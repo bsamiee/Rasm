@@ -256,10 +256,7 @@ const make = Effect.gen(function* () {
             const [current, held] = yield* Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]);
             return held.pipe(
                 Option.filter((snap) => snap.folder === folder),
-                Option.match({
-                    onSome: ({ entries }) => !SAME_SNAPSHOT(current, entries),
-                    onNone: () => false,
-                }),
+                Option.exists(({ entries }) => !SAME_SNAPSHOT(current, entries)),
             );
         }),
         reindex,

@@ -14,7 +14,7 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
     Required<Pick<RuleMeta, 'type'>> & {
         readonly description: string;
         readonly messages: Readonly<Record<M, string | { readonly fix: string } | { readonly suggest: string }>>;
-        readonly templates?: readonly { readonly messageId: NoInfer<M>; readonly from: string; readonly to?: string; readonly when?: (captures: Captures, sourceCode: SourceCode) => boolean }[];
+        readonly templates?: readonly { readonly messageId: NoInfer<M>; readonly from: string; readonly to?: string; readonly when?: (captures: Captures, sourceCode: SourceCode, node: ESTree.Node) => boolean }[];
         readonly uses?: Selector;
         readonly member?: Handler<ESTree.Node, NoInfer<M>>;
         readonly check?: { readonly [K in ESTree.Node['type']]?: Handler<ESTree.Node & { readonly type: K }, NoInfer<M>> } & Readonly<Record<string, Handler<ESTree.Node, NoInfer<M>> | undefined>>;
@@ -66,7 +66,7 @@ const Rule = {
                                         .values()
                                         .flatMap(({ from, when, ...row }) => {
                                             const captures = Templates.match(context.sourceCode, from, node);
-                                            return captures === undefined || when?.(captures, context.sourceCode) === false ? [] : [{ node, captures, ...row }];
+                                            return captures === undefined || when?.(captures, context.sourceCode, node) === false ? [] : [{ node, captures, ...row }];
                                         })
                                         .take(1)
                                         .toArray(),

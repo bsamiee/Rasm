@@ -35,7 +35,7 @@ const logging = Rule.family(import.meta.url, {
             const [list, options] = provider?.type === 'CallExpression' && Members.is(sourceCode, provider.callee, { Logger: ['layer'] }) ? provider.arguments : [];
             const loggers = Scopes.origin(sourceCode, list, 'unescaped');
             const merge = Scopes.property(sourceCode, options, 'mergeWithExisting');
-            const replaces = options === undefined || merge === null || Nodes.isLiteral(merge, false) || Scopes.isGlobal(sourceCode, options, 'undefined');
+            const replaces = merge === null || Nodes.isLiteral(merge, false);
             return list !== undefined && replaces && loggers?.type === 'ArrayExpression' && loggers.elements.every((entry) => Members.is(sourceCode, Nodes.head(Scopes.origin(sourceCode, entry)), CONSOLE)) && layers.some(tracer)
                 ? [{ node: list, messageId: 'dropped', to: options === undefined ? (fixer: Fixer) => fixer.insertTextAfter(list, ', { mergeWithExisting: true }') : undefined }]
                 : [];
@@ -52,25 +52,25 @@ const logging = Rule.family(import.meta.url, {
         },
         uses: LOG,
         member: (member, { sourceCode }) =>
-            (Members.isCore(sourceCode, member, LOG) ? (Nodes.call(member)?.arguments ?? []) : []).flatMap((node) => {
+            (Nodes.call(member)?.arguments ?? []).flatMap((node) => {
                 const owner = node.type === 'Identifier' ? Nodes.closest(node, Nodes.isCallable) : undefined;
                 const handler = owner?.parent;
                 const branch = handler?.type === 'Property' && handler.parent.type === 'ObjectExpression' ? handler.parent.parent : undefined;
                 const onError =
-                    (handler?.type === 'CallExpression' && Members.isCore(sourceCode, handler.callee, { Effect: ['tapError', 'tapErrorTag', 'catch', 'catchTag'] })) ||
-                    (branch?.type === 'CallExpression' && Members.isCore(sourceCode, branch.callee, { Effect: Nodes.key(handler) === 'onFailure' ? ['catchTags', 'matchEffect'] : ['catchTags'] }));
+                    (handler?.type === 'CallExpression' && Members.is(sourceCode, handler.callee, { Effect: ['tapError', 'tapErrorTag', 'catch', 'catchTag'] })) ||
+                    (branch?.type === 'CallExpression' && Members.is(sourceCode, branch.callee, { Effect: Nodes.key(handler) === 'onFailure' ? ['catchTags', 'matchEffect'] : ['catchTags'] }));
                 const failure = onError && owner?.params[0]?.type === 'Identifier' && Scopes.definition(Scopes.resolve(sourceCode, node))?.name === owner.params[0];
                 return failure || Nodes.is('ObjectExpression', 'ArrayExpression')(node) ? [{ node, messageId: failure ? 'failure' : 'field', captures: { $error: node }, to: failure ? 'Cause.fail($error)' : undefined }] : [];
             }),
         check: {
             CallExpression: ({ callee, arguments: args }, { sourceCode }) => {
                 const method = Nodes.key(callee) ?? '';
-                const reducer = Members.isCore(sourceCode, callee, { Array: ['reduce', 'reduceRight'], Effect: ['reduce'] });
+                const reducer = Members.is(sourceCode, callee, { Array: ['reduce', 'reduceRight'], Effect: ['reduce'] });
                 const candidates = Scopes.native(sourceCode, callee, NATIVE) ? args.slice(0, 1) : [];
-                const indexed = Members.isCore(sourceCode, callee, INDEXED) ? args.slice(0, 2) : candidates;
+                const indexed = Members.is(sourceCode, callee, INDEXED) ? args.slice(0, 2) : candidates;
                 const callback = (reducer ? args.slice(-1) : indexed).find((arg) => {
                     const printer = Scopes.origin(sourceCode, arg);
-                    return Members.isCore(sourceCode, printer, LOG) || Members.isCore(sourceCode, printer, { Console: PRINT }) || (printer?.type === 'MemberExpression' && PRINT.includes(Nodes.key(printer) ?? '') && Scopes.isGlobal(sourceCode, printer.object, 'console'));
+                    return Members.is(sourceCode, printer, LOG) || Members.is(sourceCode, printer, { Console: PRINT }) || (printer?.type === 'MemberExpression' && PRINT.includes(Nodes.key(printer) ?? '') && Scopes.isGlobal(sourceCode, printer.object, 'console'));
                 });
                 return callback === undefined ? [] : [{ node: callback, messageId: reducer || method === 'reduce' || method === 'reduceRight' ? 'reduce' : 'index', captures: { $item: { type: 'Identifier', range: callback.range, text: 'item' }, $print: callback }, to: '($item) => $print($item)' }];
             },

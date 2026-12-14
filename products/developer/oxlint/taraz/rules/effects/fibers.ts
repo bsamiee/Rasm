@@ -47,21 +47,17 @@ const fibers = Rule.family(import.meta.url, {
             const reads = fork === undefined ? [] : Scopes.reads(Scopes.bound(sourceCode, Pipes.result(sourceCode, fork)));
             const next = fork === undefined ? undefined : Pipes.next(sourceCode, (reads.length === 1 ? reads[0] : undefined) ?? fork);
             const close = next !== undefined && Members.is(sourceCode, next.callee, { Effect: ['as', 'asVoid'] }) ? Pipes.next(sourceCode, next.node) : next;
-            const stated = Scopes.value(sourceCode, options);
-            const deferred =
-                options === undefined ||
-                (stated !== undefined && stated.value === undefined) ||
-                ['startImmediately', 'uninterruptible'].every((field) => {
-                    const configured = Scopes.property(sourceCode, options, field);
-                    const value = Scopes.value(sourceCode, configured);
-                    return configured === null || (value !== undefined && (value.value === false || value.value === undefined));
-                });
+            const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => {
+                const configured = Scopes.property(sourceCode, options, field);
+                const value = Scopes.value(sourceCode, configured);
+                return configured === null || (value !== undefined && (value.value === false || value.value === undefined));
+            });
             return fork !== undefined &&
                 subject !== undefined &&
                 subject.type !== 'ObjectExpression' &&
                 subject.type !== 'SpreadElement' &&
                 !Scopes.isGlobal(sourceCode, subject, 'undefined') &&
-                deferred &&
+                isDeferred &&
                 Members.is(sourceCode, close?.callee, { Effect: ['scoped'] }) &&
                 usesEffectPipe(sourceCode, fork) &&
                 usesEffectPipe(sourceCode, next?.node) &&
@@ -85,9 +81,7 @@ const fibers = Rule.family(import.meta.url, {
             const options = (callee?.type === 'CallExpression' ? callee.arguments : fork?.rest)?.[operation?.name === 'forkIn' ? 1 : 0];
             const start = Scopes.property(sourceCode, options, 'startImmediately');
             const deferred = start === null || (start !== undefined && (Nodes.isLiteral(start, false) || Scopes.isGlobal(sourceCode, start, 'undefined')));
-            const stated = Scopes.value(sourceCode, options);
-            const defaults = options === undefined || (stated !== undefined && stated.value === undefined);
-            return applied?.subject !== undefined && fork !== undefined && callee !== undefined && operation?.module === 'Effect' && DEFERRED.has(operation.name) && (defaults || (deferred && Scopes.property(sourceCode, options, 'uninterruptible') === null))
+            return applied?.subject !== undefined && fork !== undefined && callee !== undefined && operation?.module === 'Effect' && DEFERRED.has(operation.name) && deferred && Scopes.property(sourceCode, options, 'uninterruptible') === null
                 ? [{ node: fork.node, messageId: 'late', data: { name: sourceCode.getText(Nodes.head(callee) ?? callee) }, to: Edits.rewrite(sourceCode, fork.node, PROTECTED) }]
                 : [];
         },

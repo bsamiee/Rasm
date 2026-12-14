@@ -10,7 +10,7 @@ import { Scopes } from '#/ast/scopes';
 type Captures = Readonly<Record<string, ESTree.Node>>;
 type Matcher = (sourceCode: SourceCode, value: unknown, held: Captures) => Captures | undefined;
 type Piece = { readonly start: number; readonly end: number; readonly text: string };
-type Syntax = { readonly type: string; readonly start: number; readonly end: number };
+type Syntax = { readonly type: string; readonly start: number; readonly end: number; readonly operator?: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -55,16 +55,26 @@ const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
         const [module, operation] = Templates.member(pattern) ?? [];
         const selector = module === undefined || operation === undefined ? undefined : { [module]: [operation] };
         const inputs = pattern.type === 'CallExpression' ? compile(read(pattern, 'arguments')) : undefined;
-        const named = selector === undefined ? undefined : refine((sourceCode, node) => Members.isCore(sourceCode, node, selector));
+        const named = selector === undefined ? undefined : refine((sourceCode, node) => Members.is(sourceCode, node, selector));
         return selector === undefined || inputs === undefined
             ? named
             : (sourceCode, value, held) => {
                   const stage = Nodes.isNode(value) ? (Pipes.steps(sourceCode, value).at(-1) ?? value) : undefined;
                   const callee = Nodes.head(stage);
-                  const step = callee !== undefined && Members.isCore(sourceCode, callee, selector) ? Pipes.applied(sourceCode, callee) : undefined;
+                  const step = callee !== undefined && Members.is(sourceCode, callee, selector) ? Pipes.applied(sourceCode, callee) : undefined;
                   const isWhole = step?.node === stage && (stage?.type !== 'CallExpression' || !stage.optional);
                   return step !== undefined && isWhole ? inputs(sourceCode, step.subject === undefined ? [] : [step.subject, ...step.rest], held) : undefined;
               };
+    },
+    (pattern) => {
+        const params = pattern.type === 'ArrowFunctionExpression' ? read(pattern, 'params') : undefined;
+        const body = compile(read(pattern, 'body'));
+        return Array.isArray(params) && params.length === 0
+            ? (sourceCode, value, held) => {
+                  const callable = Nodes.isNode(value) && Nodes.isCallable(value) && !value.async && !value.generator && value.params.every(({ type }) => type === 'Identifier') && Scopes.isUnread(sourceCode, value) ? value : undefined;
+                  return callable === undefined ? undefined : body(sourceCode, Nodes.returned(callable), held);
+              }
+            : undefined;
     },
     (pattern) => {
         const fields = pattern.type === 'ObjectExpression' ? Templates.children(pattern).map(([, field]) => ({ key: name(read(field, 'key')) ?? '', match: compile(read(field, 'value')) })) : undefined;
@@ -81,11 +91,12 @@ const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
         const label = read(pattern, 'computed') === false ? name(read(pattern, 'property')) : undefined;
         const fields = sequence(keys.map((key) => (key === 'property' && label !== undefined ? (_, value, held) => (name(value) === label ? held : undefined) : compile(read(pattern, key)))));
         return (sourceCode, value, held) => {
-            const isShaped = Nodes.isNode(value) && value.type === pattern.type && (sourceCode.visitorKeys[value.type] ?? []).every((key) => key in pattern || [read(value, key) ?? []].flat().length === 0);
+            const node = Nodes.isNode(value) && value.type === 'TSAsExpression' && Nodes.isConst(value.typeAnnotation) ? value.expression : value;
+            const isShaped = Nodes.isNode(node) && node.type === pattern.type && (sourceCode.visitorKeys[node.type] ?? []).every((key) => key in pattern || [read(node, key) ?? []].flat().length === 0);
             return isShaped
                 ? fields(
                       sourceCode,
-                      keys.map((key) => read(value, key)),
+                      keys.map((key) => read(node, key)),
                       held,
                   )
                 : undefined;
@@ -107,6 +118,10 @@ const compile = (pattern: unknown): Matcher => {
 
 const Templates = {
     parse: (text: string): Expression => parses.getOrInsertComputed(text, () => parseExpressionAt(text, 0, { ecmaVersion: 'latest', sourceType: 'module' })),
+    call: (text: string) => {
+        const syntax = Templates.parse(text);
+        return syntax.type === 'CallExpression' ? syntax : undefined;
+    },
     children: (node: Syntax): readonly (readonly [key: string, child: Syntax])[] =>
         Object.keys(node).flatMap((key) => {
             const value = read(node, key);

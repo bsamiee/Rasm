@@ -20,7 +20,6 @@ const OPEN = new Map([
 ]);
 const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebTransport', 'Worker'];
 const ROOTS = { ManagedRuntime: ['make'], Layer: ['launch'] };
-const PROVIDERS = { Layer: ['effect', 'sync', 'succeed'], Effect: ['provideService', 'provideServiceEffect'] };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,7 +33,7 @@ const resources = Rule.family(import.meta.url, {
         },
         uses: { Effect: [...ACQUIRE.Effect, 'succeed'] },
         member: (member, { sourceCode }) => {
-            const direct = Members.isCore(sourceCode, member, { Effect: ['succeed'] });
+            const direct = Members.is(sourceCode, member, { Effect: ['succeed'] });
             const call = Nodes.call(member);
             const acquire = direct ? call : Scopes.origin(sourceCode, call?.arguments[0]);
             const callee = Nodes.head(acquire);
@@ -47,7 +46,7 @@ const resources = Rule.family(import.meta.url, {
             const resource = constructor || origin?.type === 'CallExpression' ? Scopes.origin(sourceCode, origin.callee) : undefined;
             const imported = Scopes.builtin(sourceCode, resource);
             const opens = (imported !== undefined && OPEN.get(imported.source)?.includes(imported.name) === true) || (constructor && resource !== undefined && (HOSTS.some((name) => Scopes.isGlobal(sourceCode, resource, name)) || Members.is(sourceCode, member, { Effect: ['acquireDisposable'] })));
-            const standalone = direct && call !== undefined && value === origin && !Scopes.uses(sourceCode, call).some(({ parent }) => parent?.type === 'CallExpression' && Members.isCore(sourceCode, parent.callee, ACQUIRE));
+            const standalone = direct && call !== undefined && value === origin && !Scopes.uses(sourceCode, call).some(({ parent }) => parent?.type === 'CallExpression' && Members.is(sourceCode, parent.callee, ACQUIRE));
             const eager = direct ? standalone : immediate || (callback !== undefined && origin !== undefined && !Nodes.contains(callback, origin));
             return value !== undefined && eager && opens ? [{ node: value, messageId: direct ? 'escape' : 'eager', to: value === origin ? Edits.rewrite(sourceCode, acquire, { 'Effect.succeed($resource)': 'Effect.sync(() => $resource)' }) : undefined }] : [];
         },
@@ -78,35 +77,35 @@ const resources = Rule.family(import.meta.url, {
     'prefer-service-layer': {
         type: 'suggestion',
         description: 'Keep construction of a service with its owning layer',
-        messages: { alias: 'This test layer returns the live layer. Use the live layer explicitly or supply an independent test implementation', layer: 'Export the layer from the module owning {{name}} and provide it at the composition root' },
+        messages: { alias: 'This layer returns `{{live}}` unchanged. Read `{{live}}` itself or supply an independent implementation', layer: 'Export the layer from the module owning {{name}} and provide it at the composition root' },
         check: {
             PropertyDefinition: (node, { sourceCode }) => {
-                const owner = node.parent.type === 'ClassBody' && node.static && /^(?:layer)?(?:Test|Mock|Stub|Fake)$/u.test(Nodes.key(node) ?? '') ? node.parent.parent : undefined;
+                const owner = node.parent.type === 'ClassBody' && node.static ? node.parent.parent : undefined;
                 const value = node.value?.type === 'ArrowFunctionExpression' && node.value.params.length === 0 ? Nodes.returned(node.value) : node.value;
                 const target = value?.type === 'MemberExpression' ? value.object : undefined;
                 const live = Nodes.key(value);
                 const same = target?.type === 'ThisExpression' || (target?.type === 'Identifier' && Scopes.definition(Scopes.resolve(sourceCode, target))?.node === owner);
-                const entry = Nodes.isClass(owner) && same && (live === 'Live' || live === 'layer') ? owner.body.body.find((field) => field.type === 'PropertyDefinition' && field.static && Nodes.key(field) === live) : undefined;
+                const entry = Nodes.isClass(owner) && same && live !== undefined ? owner.body.body.find((field) => field.type === 'PropertyDefinition' && field.static && field !== node && Nodes.key(field) === live) : undefined;
                 const source = entry?.type === 'PropertyDefinition' ? Scopes.origin(sourceCode, entry.value) : undefined;
                 const stages = Pipes.steps(sourceCode, source);
-                const constructs = Members.isCore(sourceCode, Nodes.head(stages[0] ?? source), { Layer: ['effect', 'effectContext', 'effectDiscard', 'empty', 'fresh', 'merge', 'mergeAll', 'mock', 'provide', 'provideMerge', 'succeed', 'succeedContext', 'suspend', 'sync', 'syncContext', 'unwrap'] });
+                const constructs = Members.is(sourceCode, Nodes.head(stages[0] ?? source), { Layer: ['effect', 'effectContext', 'effectDiscard', 'empty', 'fresh', 'merge', 'mergeAll', 'mock', 'provide', 'provideMerge', 'succeed', 'succeedContext', 'suspend', 'sync', 'syncContext', 'unwrap'] });
                 const annotated =
                     entry?.type === 'PropertyDefinition' &&
                     [node, entry].some(({ typeAnnotation }) => {
                         const type = typeAnnotation?.typeAnnotation;
-                        return type?.type === 'TSTypeReference' && Members.isCore(sourceCode, type.typeName, { Layer: ['Layer'] });
+                        return type?.type === 'TSTypeReference' && Members.is(sourceCode, type.typeName, { Layer: ['Layer'] });
                     });
-                return annotated || (constructs && stages.slice(1).every((step) => Members.isCore(sourceCode, Nodes.head(step), { Layer: ['provide', 'provideMerge', 'merge', 'fresh', 'orDie'] }))) ? [{ node, messageId: 'alias' }] : [];
+                return annotated || (constructs && stages.slice(1).every((step) => Members.is(sourceCode, Nodes.head(step), { Layer: ['provide', 'provideMerge', 'merge', 'fresh', 'orDie'] }))) ? [{ node, messageId: 'alias', data: { live: live ?? '' } }] : [];
             },
         },
-        uses: PROVIDERS,
+        uses: { Layer: ['effect', 'sync', 'succeed'], Effect: ['provideService', 'provideServiceEffect'] },
         member: (member, { sourceCode, filename }) => {
-            const isSource = !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filename) && Members.isCore(sourceCode, member, PROVIDERS);
-            const boundary = Nodes.closest(member, (site): site is typeof site => Nodes.isCallable(site) || (site.type === 'CallExpression' && Members.isCore(sourceCode, site.callee, ROOTS)));
+            const isSource = !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filename);
+            const boundary = Nodes.closest(member, (site): site is typeof site => Nodes.isCallable(site) || (site.type === 'CallExpression' && Members.is(sourceCode, site.callee, ROOTS)));
             const program = boundary?.parent;
-            const assembled = program?.type === 'CallExpression' && Members.isCore(sourceCode, program.callee, { Effect: ['gen'] }) ? Pipes.next(sourceCode, program) : undefined;
-            const unwrapped = assembled !== undefined && Members.isCore(sourceCode, assembled.callee, { Layer: ['unwrap'] }) ? assembled.node : undefined;
-            const root = boundary?.type === 'CallExpression' || (unwrapped !== undefined && Members.isCore(sourceCode, Pipes.next(sourceCode, unwrapped)?.callee, ROOTS));
+            const assembled = program?.type === 'CallExpression' && Members.is(sourceCode, program.callee, { Effect: ['gen'] }) ? Pipes.next(sourceCode, program) : undefined;
+            const unwrapped = assembled !== undefined && Members.is(sourceCode, assembled.callee, { Layer: ['unwrap'] }) ? assembled.node : undefined;
+            const root = boundary?.type === 'CallExpression' || (unwrapped !== undefined && Members.is(sourceCode, Pipes.next(sourceCode, unwrapped)?.callee, ROOTS));
             const call = Nodes.call(member);
             const value = call?.arguments.length === 1 ? Nodes.call(call)?.arguments[0] : call?.arguments.at(-1);
             const lazy = Members.of(sourceCode, member)?.name === 'sync';

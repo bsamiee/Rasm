@@ -8,7 +8,7 @@ import { conditions } from '#/rules/control-flow/conditions';
 import { negations } from '#/rules/control-flow/negations';
 import { options } from '#/rules/control-flow/options';
 import { statements } from '#/rules/control-flow/statements';
-import { failures } from '#/rules/effects/failures';
+import { errors } from '#/rules/effects/errors';
 import { fibers } from '#/rules/effects/fibers';
 import { generators } from '#/rules/effects/generators';
 import { logging } from '#/rules/effects/logging';
@@ -38,7 +38,7 @@ const plugin = {
         ...negations,
         ...options,
         ...statements,
-        ...failures,
+        ...errors,
         ...fibers,
         ...generators,
         ...logging,

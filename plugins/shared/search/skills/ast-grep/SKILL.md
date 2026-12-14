@@ -5,7 +5,7 @@ description: "Use when outlining, searching, or rewriting code with ast-grep or 
 
 # [SEARCH_AST_GREP]
 
-Search rules stay inline, durable rules sit under `ruleDirs`. Rules take no test folder or `testConfigs` row, the repository scan checks each one.
+Search rules stay inline, durable rules sit under `ruleDirs`. Cases of a rule's fix sit under a `testConfigs` folder, and the repository scan checks each rule over real code.
 
 Rules read syntax alone, without types, bindings, or imports, and hold shapes no native checker of their language owns. Checks reading names or types go to that language's rule API: an Oxlint JS plugin for TypeScript, a Roslyn analyzer for C#, a Dylint library for Rust, and a refurb plugin over mypy for Python.
 

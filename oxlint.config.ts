@@ -208,7 +208,6 @@ export default defineConfig({
         'taraz/no-chained-assertion': 'off',
         'taraz/no-nested-run': 'off',
         'taraz/no-projection-generator': 'off',
-        'taraz/prefer-effect-fn': 'off',
         'taraz/prefer-schema-tag': 'off',
         'taraz/prefer-tagged-handler': 'off',
 
@@ -315,7 +314,7 @@ export default defineConfig({
             },
         },
         { files: ['**/version-actions.ts'], rules: { 'taraz/single-export': 'off' } },
-        { files: ['**/*.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
+        { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'taraz/no-reexport': 'off' } },
         { files: ['**/*.test-d.ts'], rules: { 'no-warning-comments': 'off' } },
         {
@@ -336,7 +335,7 @@ export default defineConfig({
         },
         {
             files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'],
-            rules: { 'effecttsgo/async-function': 'off', 'taraz/no-function-scoped-constant': 'off', 'taraz/no-ignored-exit-code': 'off' },
+            rules: { 'effecttsgo/async-function': 'off' },
         },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],

@@ -1,5 +1,5 @@
 import { Suite } from '@rasm/nx/benchmark/suite';
-import { Array, Function, Match, Result, Schema, Struct } from 'effect';
+import { Array, Match, Result, Schema, Struct } from 'effect';
 import type { TestCase } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -42,13 +42,7 @@ const decodeBenchmarks = (testCase: TestCase, artifactMode: boolean): Suite['ben
                         ),
                         {
                             onEmpty: () => failed('benchmark returned no measured tasks'),
-                            onNonEmpty: (entries) =>
-                                entries.map((entry) =>
-                                    Result.match(decodeEntry(entry), {
-                                        onFailure: (error) => ({ name: entry.name, metrics: {}, error: error.message }),
-                                        onSuccess: Function.identity,
-                                    }),
-                                ),
+                            onNonEmpty: (entries) => entries.map((entry) => Result.getOrElse(decodeEntry(entry), (error) => ({ name: entry.name, metrics: {}, error: error.message }))),
                         },
                     ),
             }),

@@ -76,14 +76,12 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                 const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
                 return yield* Effect.fromOption(
                     pipe(
-                        Option.match(uxp, {
-                            onNone: Option.none,
-                            onSome: (script) =>
-                                Option.map(
-                                    Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), script.language)),
-                                    ({ name }) => Route.Uxp({ parameter: name, script }),
-                                ),
-                        }),
+                        Option.flatMap(uxp, (script) =>
+                            Option.map(
+                                Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), script.language)),
+                                ({ name }) => Route.Uxp({ parameter: name, script }),
+                            ),
+                        ),
                         Option.orElse(() => (plugged ? Option.some(Route.Unlinked()) : Option.none())),
                         Option.orElse(() => scripted),
                     ),

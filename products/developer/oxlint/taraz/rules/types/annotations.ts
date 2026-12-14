@@ -8,8 +8,7 @@ import { Rule } from '#/rule';
 const assertion = Nodes.is('TSAsExpression', 'TSTypeAssertion');
 const chain = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => {
     const { expression, typeAnnotation, parent } = node;
-    const literal = typeAnnotation.type === 'TSTypeReference' && typeAnnotation.typeName.type === 'Identifier' && typeAnnotation.typeName.name === 'const';
-    return !literal && assertion(expression) && !assertion(parent) ? [{ node, messageId: 'chain' as const }] : [];
+    return !Nodes.isConst(typeAnnotation) && assertion(expression) && !assertion(parent) ? [{ node, messageId: 'chain' as const }] : [];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -180,14 +180,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                         Effect.fnUntraced(function* (piped: ChildProcess.PipedCommand) {
                             const { commands, pipeOptions } = flattenCommand(piped);
                             const routes = pipeOptions.map((option) => ({ from: option.from ?? 'stdout', to: option.to ?? 'stdin' }));
-                            const sources = yield* Effect.forEach(
-                                routes,
-                                Match.type<Required<ChildProcess.PipeOptions>>().pipe(
-                                    Match.when({ to: 'stdin', from: Match.is('stdout', 'stderr', 'all') }, (route) => Effect.succeed(route.from)),
-                                    Match.when({ to: 'stdin' }, (route) => badArg(`SSH spawner does not support piping from ${route.from}`)),
-                                    Match.orElse((route) => badArg(`SSH spawner does not support piping to ${route.to}`)),
-                                ),
-                            );
+                            const sources = yield* Effect.forEach(routes, pipedSource);
                             const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>();
                             const fail = (cause: Cause.Cause<PlatformError.PlatformError>) => Deferred.failCause(failure, cause);
                             const first = yield* standard(Array.headNonEmpty(commands));
@@ -303,6 +296,11 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
 
 const annotateHost = (host: Destination) => Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, host.name);
 const badArg = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, ...(cause !== undefined && { cause }) });
+const pipedSource = Match.type<Required<ChildProcess.PipeOptions>>().pipe(
+    Match.when({ to: 'stdin', from: Match.is('stdout', 'stderr', 'all') }, (route) => Effect.succeed(route.from)),
+    Match.when({ to: 'stdin' }, (route) => badArg(`SSH spawner does not support piping from ${route.from}`)),
+    Match.orElse((route) => badArg(`SSH spawner does not support piping to ${route.to}`)),
+);
 const refuse = (rows: readonly (readonly [boolean, string])[]) =>
     Array.findFirst(rows, ([refused]) => refused).pipe(
         Option.map(([, description]) => badArg(description)),

@@ -1,4 +1,4 @@
-import type { ESTree, FixFn, Ranged, SourceCode, Variable } from '@oxlint/plugins';
+import type { ESTree, FixFn, SourceCode, Variable } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -45,6 +45,7 @@ const SLOTS = new Map<string, Readonly<Record<string, number>>>([
     ['TaggedTemplateExpression', { tag: 8 }],
     ['UnaryExpression', { argument: 6 }],
 ]);
+const INVERSE: Partial<Record<ESTree.BinaryOperator, string>> = { '==': '!=', '!=': '==', '===': '!==', '!==': '===' };
 const isTyped = Nodes.is('TSTypeAnnotation', 'TSTypeParameterInstantiation');
 const CONTINUATIONS = /^[([+\-/`<]/u;
 const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/u;
@@ -52,16 +53,23 @@ const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/u;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const enclose = (text: string, child: Syntax, parent: Syntax | null, slot: string | undefined): string => {
-    const operator = 'operator' in child && parent !== null && 'operator' in parent && parent.type === 'LogicalExpression' && child.operator === parent.operator;
+    const isChained = parent?.type === 'LogicalExpression' && child.operator === parent.operator;
     const needed = parent === null ? 0 : (SLOTS.get(parent.type)?.[slot ?? ''] ?? 1);
     const opens = text.startsWith('{') && parent?.type === 'ArrowFunctionExpression' && slot === 'body';
-    return (!operator && (RANKS.get(child.type) ?? 8) < needed) || opens ? `(${text})` : text;
+    return (!isChained && (RANKS.get(child.type) ?? 8) < needed) || opens ? `(${text})` : text;
 };
+
+const place = (text: string, syntax: Syntax, site: ESTree.Node): string => {
+    const { parent } = site;
+    return enclose(text, syntax, parent, parent === null ? undefined : Templates.children(parent).find(([, child]) => child === site)?.[0]);
+};
+
+const opens = (sourceCode: SourceCode, node: ESTree.Node): boolean => Nodes.closest(node, Nodes.is('ExpressionStatement'))?.range[0] === node.range[0] && ![undefined, ';', '{', '}'].includes(sourceCode.getTokenBefore(node)?.value);
 
 const stages = (sourceCode: SourceCode, node: ESTree.Node) => {
     const steps = node.parent === null ? [] : Pipes.steps(sourceCode, node.parent);
     const position = steps.indexOf(node);
-    return { first: position > 0 ? steps[0] : undefined, next: position > 0 ? steps[position + 1] : undefined, pipe: position > 0 ? node.parent : null };
+    return { steps, position, pipe: position > 0 ? node.parent : null };
 };
 
 const fragment = (sourceCode: SourceCode, held: ESTree.Node | Fragment): Fragment => {
@@ -79,7 +87,7 @@ const within = ([start, end]: Span, [from, to]: Span): boolean => from <= start 
 const Edits = {
     imports: (sourceCode: SourceCode, site: ESTree.Node, { replaced, kept, modules }: { readonly replaced: Span; readonly kept: readonly Span[]; readonly modules: ReadonlySet<string> }) => {
         const scope = sourceCode.getScope(site);
-        const rows = Members.imports(sourceCode);
+        const rows = Members.imports(sourceCode).filter(({ typeOnly }) => !typeOnly);
         const held = new Map(
             rows.flatMap(({ module, name, variable }) => {
                 const label = name ?? module;
@@ -121,13 +129,22 @@ const Edits = {
         return isFree && (missing.length === 0 || target !== undefined) ? { edits, names } : undefined;
     },
     to:
-        (sourceCode: SourceCode, node: ESTree.Node, template: string, captures: Pieces, wrap = (text: string): string => text): FixFn =>
+        (sourceCode: SourceCode, node: ESTree.Node, given: string, captures: Pieces, wrap = (text: string): string => text): FixFn =>
         () => {
+            const { steps, position, pipe: chain } = stages(sourceCode, node);
+            const call = Templates.call(given);
+            const [subject, input] = call?.arguments ?? [];
+            const value = subject === undefined ? undefined : captures[given.slice(subject.start, subject.end)];
+            const start = value === undefined || 'text' in value ? 0 : steps.indexOf(value) + 1;
+            const step = start > 0 && start <= position && steps.length - (position - start) > 2 ? steps[start] : undefined;
+            const template = call === undefined || step === undefined ? given : `${given.slice(0, call.callee.end)}${input === undefined ? '' : `(${given.slice(input.start)}`}`;
             const syntax = Templates.parse(template);
-            const { first, next, pipe } = stages(sourceCode, node);
+            const pipe = step === undefined ? chain : null;
+            const first = pipe === null ? undefined : steps[0];
+            const next = pipe === null ? undefined : steps[position + 1];
             const isMethod = pipe?.type === 'CallExpression' && !pipe.arguments.some((argument) => argument === first);
             const site = pipe !== null && (next === undefined || isMethod) ? pipe : node;
-            const range: [number, number] = next === undefined || first === undefined ? [...site.range] : [first.range[0], isMethod ? next.range[0] : node.range[1]];
+            const range: [number, number] = next === undefined || first === undefined ? [(step ?? site).range[0], site.range[1]] : [first.range[0], isMethod ? next.range[0] : node.range[1]];
             const kept = Object.entries(captures).flatMap(([label, held]): readonly Span[] => (template.includes(label) ? [fragment(sourceCode, held).range] : []));
             const plan = Edits.imports(sourceCode, node, { replaced: range, kept, modules: new Set(imported(syntax)) });
             const captured = captures[template];
@@ -142,13 +159,10 @@ const Edits = {
                 const native = global === undefined || Scopes.binds(scope, global) ? undefined : { start: part.start, end: part.end, text: global };
                 return own ?? native ?? (module === undefined ? undefined : { start: part.start, end: part.start + module.length, text: plan?.names.get(module) ?? module });
             });
-            const parent = next === undefined ? site.parent : null;
-            const placed = next === undefined ? enclose(text, root, parent, parent === null ? undefined : Templates.children(parent).find(([, child]) => child === site)?.[0]) : text;
+            const placed = next === undefined ? place(text, root, site) : text;
             const continued = next !== undefined && isMethod ? `${enclose(text, root, { type: 'MemberExpression', start: 0, end: 0 }, 'object')}.pipe(` : placed;
-            const before = sourceCode.getTokenBefore(site);
-            const starts = Nodes.closest(site, Nodes.is('ExpressionStatement'))?.range[0] === range[0];
-            const isAmbiguous = starts && ((before !== null && ![';', '{', '}'].includes(before.value) && CONTINUATIONS.test(continued)) || BLOCK_STARTS.test(continued));
-            const losesComment = sourceCode.getCommentsInside(site).some((comment) => within(comment.range, range) && !kept.some((span) => within(comment.range, span)));
+            const isAmbiguous = (opens(sourceCode, site) && CONTINUATIONS.test(continued)) || (Nodes.closest(site, Nodes.is('ExpressionStatement'))?.range[0] === range[0] && BLOCK_STARTS.test(continued));
+            const losesComment = sourceCode.getCommentsInside(node.parent ?? node).some((comment) => within(comment.range, range) && !kept.some((span) => within(comment.range, span)));
             const losesType = Nodes.all(sourceCode, site, { matches: isTyped, enters: (child) => !kept.some((span) => within(child.range, span)) }).some(({ range: held }) => within(held, range));
             return plan === undefined || isAmbiguous || losesComment || losesType ? null : [...plan.edits, { range, text: wrap(continued) }];
         },
@@ -163,11 +177,38 @@ const Edits = {
                   })
                   .take(1)
                   .toArray()[0],
-    substitute: (sourceCode: SourceCode, node: ESTree.Node, replaced: readonly Ranged[], text: string): Fragment => ({
-        type: replaced.some((held) => held === node) ? 'Identifier' : node.type,
+    apply: (sourceCode: SourceCode, node: ESTree.Node, edits: readonly Edit[]): Fragment => ({
+        type: edits.some(({ range: [start, end] }) => start === node.range[0] && end === node.range[1]) ? 'Identifier' : node.type,
         range: node.range,
-        text: replaced.toSorted((left, right) => right.range[0] - left.range[0]).reduce((held, { range: [start, end] }) => held.slice(0, start - node.range[0]) + text + held.slice(end - node.range[0]), sourceCode.getText(node)),
+        text: edits.toSorted((left, right) => right.range[0] - left.range[0]).reduce((held, { range: [start, end], text }) => held.slice(0, start - node.range[0]) + text + held.slice(end - node.range[0]), sourceCode.getText(node)),
     }),
+    negate: (sourceCode: SourceCode, node: ESTree.Node, { operator, truth, keeps = false }: { readonly operator?: ESTree.LogicalOperator; readonly truth: boolean; readonly keeps?: boolean }): readonly Edit[] => {
+        const before = sourceCode.getTokenBefore(node);
+        const after = sourceCode.getTokenAfter(node);
+        const isGrouped = before?.value === '(' && after?.value === ')';
+        const isLoose = !isGrouped && (RANKS.get(node.type) ?? 8) < 6;
+        const chain = node.type === 'LogicalExpression' && node.operator === operator ? node : undefined;
+        const swapped = chain === undefined && node.type === 'BinaryExpression' ? INVERSE[node.operator] : undefined;
+        const join = node.type === 'BinaryExpression' || node.type === 'LogicalExpression' ? sourceCode.getFirstTokenBetween(node.left, node.right, ({ value }) => value === node.operator) : null;
+        const replacement = swapped ?? (chain?.operator === '&&' ? '||' : '&&');
+        const isBare = isGrouped && sourceCode.getCommentsBefore(node).length + sourceCode.getCommentsAfter(node).length === 0;
+        const stripped = node.type === 'UnaryExpression' && node.operator === '!' && (truth || (node.argument.type === 'UnaryExpression' && node.argument.operator === '!'));
+        const literal: readonly Edit[] = node.type === 'Literal' && typeof node.value === 'boolean' ? [{ range: node.range, text: String(!node.value) }] : [];
+        const isTight = isBare && (RANKS.get(node.type) ?? 8) >= 6;
+        const opening: readonly Edit[] = isGrouped ? [{ range: isTight ? [...before.range] : [before.range[0], before.range[0]], text: '!' }] : [{ range: [node.range[0], node.range[0]], text: isLoose ? '!(' : '!' }];
+        const loosened: readonly Edit[] = isLoose ? [{ range: [node.range[1], node.range[1]], text: ')' }] : [];
+        const closing: readonly Edit[] = isGrouped && isTight ? [{ range: [...after.range], text: '' }] : loosened;
+        const removed: readonly Edit[] = stripped ? [{ range: [node.range[0], node.range[0] + 1], text: '' }] : literal;
+        return join !== null && (chain !== undefined || swapped !== undefined)
+            ? [
+                  { range: join.range, text: replacement },
+                  ...(chain !== undefined && isBare && !keeps ? [before, after].map(({ range }): Edit => ({ range: [...range], text: '' })) : []),
+                  ...(chain === undefined ? [] : [chain.left, chain.right].flatMap((side) => Edits.negate(sourceCode, side, { operator: chain.operator, truth }))),
+              ]
+            : [...removed, ...(removed.length === 0 ? [...opening, ...closing] : [])];
+    },
+    encloses: (node: ESTree.Node, operator: ESTree.LogicalOperator): boolean => place('', { type: 'LogicalExpression', start: 0, end: 0, operator }, node) !== '',
+    opens,
     remove: ({ text }: SourceCode, { range: [start, end] }: ESTree.Node): Edit => ({ range: [start, end + Number(text[end] === '\n')], text: '' }),
     rename: (variable: Variable, text: string): readonly Edit[] =>
         [...new Set(Scopes.reads(variable))].map((read): Edit => {

@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations';
-import { Effect, FileSystem, Option, Struct } from 'effect';
+import { Effect, FileSystem, Option, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -73,7 +73,9 @@ Since: 25.0
 `,
         );
         const query = fileURLToPath(new URL('declarations.mq', import.meta.resolve('@rasm/aftereffects/scripting/reference.node')));
-        const rows = yield* spawner.string(ChildProcess.make('mq', ['--aggregate', '--parallel-threshold', '1', '--from-file', query, '--output-format', 'jsonl', file], { stderr: 'inherit' }));
+        const mq = yield* spawner.spawn(ChildProcess.make('mq', ['--aggregate', '--parallel-threshold', '1', '--from-file', query, '--output-format', 'jsonl', file], { stderr: 'inherit' }));
+        const [rows, code] = yield* Effect.all([mq.stdout.pipe(Stream.decodeText, Stream.mkString), mq.exitCode], { concurrency: 'unbounded' });
+        assert.strictEqual(code, 0);
         const { definition } = yield* readDocuments(rows);
         const documented = yield* definition('SampleLayer');
         assert.deepStrictEqual(
