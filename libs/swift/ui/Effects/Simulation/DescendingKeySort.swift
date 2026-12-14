@@ -22,7 +22,7 @@ internal enum DescendingKeySort: Sendable {
 
     // --- [ENCODING]
 
-    internal static func passes(_ keys: any MTLBuffer, runs: Int = 1, length: Int, encoded: (Self, [Pass.Argument], Pass.Grid) -> Pass) -> [Pass] {
+    internal static func passes(_ keys: any MTLBuffer, length: Int, runs: Int = 1, encoded: (Self, [Pass.Argument], Pass.Grid) -> Pass) -> [Pass] {
         let pass = { (kernel: Self, stage: Int, step: Int) in
             let bits =
                 switch kernel {
@@ -32,8 +32,9 @@ internal enum DescendingKeySort: Sendable {
             return encoded(kernel, [.buffer(keys), .value(SIMD4(UInt32(stage), UInt32(step), UInt32(length - 1), 0))], .threads(MTLSize(width: (runs * length) >> bits, height: 1, depth: 1)))
         }
         let merges = (blockStages..<max(blockStages, length.trailingZeroBitCount)).flatMap { stage in
-            stride(from: stage, through: blockStages, by: -exchangedBits).map { step in pass(.exchange(bits: min(exchangedBits, step - blockStages + 1)), stage, step) }
-                + [pass(.blocks, stage, blockStages - 1)]
+            stride(from: stage, through: blockStages, by: -exchangedBits).map { step in pass(.exchange(bits: min(exchangedBits, step - blockStages + 1)), stage, step) } + [
+                pass(.blocks, stage, blockStages - 1)
+            ]
         }
         return [pass(.blocks, 0, 0)] + merges
     }

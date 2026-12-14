@@ -16,10 +16,8 @@ constant bool has_history [[function_constant(1)]];
 
 static inline auto sectors(const float2 endpoints) -> uint {
     const float2 angles = endpoints / M_PI_F + 0.5F;
-    const int2 bins = int2(floor(32.0F * saturate(angles)));
-    const int lower = clamp(min(bins.x, bins.y), 0, 31);
-    const int upper = clamp(max(bins.x, bins.y), 0, 31);
-    return max(angles.x, angles.y) > 0.0F && min(angles.x, angles.y) < 1.0F ? (~0U << uint(lower)) & (~0U >> uint(31 - upper)) : 0U;
+    const uint2 bins = min(uint2(32.0F * saturate(angles)), 31U);
+    return any(angles > 0.0F) && any(angles < 1.0F) ? (~0U << min(bins.x, bins.y)) & (~0U >> (31U - max(bins.x, bins.y))) : 0U;
 }
 
 static inline auto occluded_slice(const texture2d<float, access::read> positions,

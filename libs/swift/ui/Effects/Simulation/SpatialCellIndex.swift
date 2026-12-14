@@ -17,7 +17,8 @@ public struct SpatialCellIndex: Sendable {
 
     // --- [ENCODING]
 
-    public static func encode(points: any MTLBuffer, count: Int, cellSize: Float, size: SIMD2<UInt32>, session: ComputeEffectSession? = nil, into graph: inout PassGraph) throws(RenderingError) -> Self {
+    public static func encode(points: any MTLBuffer, count: Int, cellSize: Float, size: SIMD2<UInt32>, into graph: inout PassGraph, session: ComputeEffectSession? = nil) throws(RenderingError) -> Self
+    {
         let maximum = min(graph.commandQueue.device.maxBufferLength / MemoryLayout<UInt32>.stride, Int(UInt32.max))
         let product = UInt64(size.x) * UInt64(size.y)
         try RenderingError.require(points.device === graph.commandQueue.device, .sameDevice)

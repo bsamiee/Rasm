@@ -20,7 +20,7 @@ static inline auto heat_value(const texture2d<float, access::read> field, const 
     const float2 f = fract(at);
     const auto tap = [&](const int2 index, const float weight) {
         const float v = field.read(uint2(clamp(corner + index, 0, limit))).r;
-        return isfinite(v) ? float2(v * weight, weight) : float2(0.0F);
+        return abs(v) < INFINITY ? float2(v * weight, weight) : float2(0.0F);
     };
     const float2 sum = tap(int2(0, 0), (1.0F - f.x) * (1.0F - f.y)) + tap(int2(1, 0), f.x * (1.0F - f.y)) + tap(int2(0, 1), (1.0F - f.x) * f.y) + tap(int2(1, 1), f.x * f.y);
     return sum.y > 0.0F ? sum.x / sum.y : fallback;
@@ -117,8 +117,8 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
         const int2 after = clamp(at + axis, 0, limit);
         const float low = heights.read(uint2(before)).x;
         const float high = heights.read(uint2(after)).x;
-        const bool has_low = isfinite(low) && any(before != at);
-        const bool has_high = isfinite(high) && any(after != at);
+        const bool has_low = abs(low) < INFINITY && any(before != at);
+        const bool has_high = abs(high) < INFINITY && any(after != at);
         return (select(center, high, has_high) - select(center, low, has_low)) / (units * max(1.0F, float(int(has_low) + int(has_high))));
     };
     const float2 slope = float2(gradient(int2(1, 0), options.x), gradient(int2(0, 1), options.y)) * options.z;

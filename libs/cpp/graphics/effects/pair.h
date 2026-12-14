@@ -110,7 +110,7 @@ static inline auto pair_map(const shader_paired_transition_uniforms uniforms, co
                         : uniforms.field == shader_paired_transition_field_clock   ? pair_field_angle(uv - origin, uniforms.timing.x)
                         : uniforms.field == shader_paired_transition_field_blinds  ? metal::fract(line() * count)
                         : uniforms.field == shader_paired_transition_field_grid    ? 2.0F * metal::fast::length(metal::fract(uv * count) - 0.5F) * M_SQRT1_2_F
-                        : uniforms.field == shader_paired_transition_field_noise   ? 0.5F + 0.5F * gradient_noise(2, float4(uv * count, 0.0F, 0.0F), uniforms.seed, gradient_shift(uniforms.seed))
+                        : uniforms.field == shader_paired_transition_field_noise   ? 0.5F + 0.5F * gradient_noise(uv * count, uniforms.seed)
                                                                                    : sources.field(uv).x;
     return metal::saturate(uniforms.invert == 0U ? value : 1.0F - value);
 }
@@ -176,8 +176,8 @@ inline auto pair_displace_crossfade(const Pair_location location, const shader_p
         return float2(luma(uv + dx) - luma(uv - dx), luma(uv + dy) - luma(uv - dy));
     };
     const auto noise = [&] {
-        const float4 coordinate = float4(uv * uniforms.timing.w, 0.0F, 0.0F);
-        return float2(gradient_noise(2, coordinate, uniforms.seed, gradient_shift(uniforms.seed)), gradient_noise(2, coordinate + 9.7F, uniforms.seed + 1U, gradient_shift(uniforms.seed + 1U)));
+        const float2 coordinate = uv * uniforms.timing.w;
+        return float2(gradient_noise(coordinate, uniforms.seed), gradient_noise(coordinate + 9.7F, uniforms.seed + 1U));
     };
     const float2 vector = uniforms.field == shader_paired_transition_field_luminance ? blurred() : uniforms.field == shader_paired_transition_field_vector_noise ? noise() : sources.field(uv).xy;
     const float2 reach = float2(uniforms.parameters.x) / location.extent;

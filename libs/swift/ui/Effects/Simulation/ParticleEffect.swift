@@ -54,9 +54,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             self.tumble = tumble
         }
 
-        fileprivate var flocks: Flocking? {
-            flocking.flatMap { flock in flock.radius > 0 && (flock.separation != 0 || flock.alignment != 0 || flock.cohesion != 0) ? flock : nil }
-        }
+        fileprivate var flocks: Flocking? { flocking.flatMap { flock in flock.radius > 0 && (flock.separation != 0 || flock.alignment != 0 || flock.cohesion != 0) ? flock : nil } }
 
         fileprivate var constants: FunctionConstants { [0: .bool(curlStrength != 0), 1: .bool(flocks != nil)] }
     }
@@ -175,10 +173,9 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             return [
                 .surface(
                     .overlay, configuration: .init(drawableAccess: .renderAttachment),
-                    pipelines: [
-                        .compute(Self.stepFunction, constants: behavior.constants),
-                        .render(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, blend: .additive)
-                    ] + (behavior.flocks == nil ? [] : [.compute(Self.pointsFunction), .compute(Self.neighborsFunction)] + SpatialCellIndex.pipelines)
+                    pipelines: Set(
+                        [.compute(Self.stepFunction, constants: behavior.constants), .render(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, blend: .additive)]
+                            + (behavior.flocks == nil ? [] : [.compute(Self.pointsFunction), .compute(Self.neighborsFunction)] + SpatialCellIndex.pipelines))
                 ) { graph, drawable, _, _, liveContext, budget, session throws(RenderingError) in
                     try encode(session: session, destination: drawable.texture, context: liveContext, budget: budget, into: &graph)
                 }
@@ -228,8 +225,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         try RenderingError.require(destination.device === graph.commandQueue.device && pool.device === device, .sameDevice)
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
         let behavior = dynamics ?? preset.dynamics
-        let renderPipeline = try EffectLibrary.additivePipeline(
-            vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, pixelFormat: destination.pixelFormat, device: device)
+        let renderPipeline = try EffectLibrary.additivePipeline(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, pixelFormat: destination.pixelFormat, device: device)
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let palette = colorMode.colors(in: context)
         let stops = palette.flatMap(\.self).map { EffectContext.convertLinearDisplayP3($0, to: context.destination) }
@@ -257,7 +253,8 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let paletteCount = try graph.scratch.allocate(UInt32(ranges.count))
         let particles = Pass.Grid.threads(MTLSize(width: countValue, height: 1, depth: 1))
         try graph.encode(Pass.copy(from: state.current, to: state.previous, size: byteLength), label: "Effects.ParticlePrevious")
-        let company = try behavior.flocks.map { flock throws(RenderingError) in try Self.neighbors(of: state.previous, count: countValue, extent: extent, flock: flock, session: pool, into: &graph) } ?? []
+        let company =
+            try behavior.flocks.map { flock throws(RenderingError) in try Self.neighbors(of: state.previous, count: countValue, extent: extent, flock: flock, session: pool, into: &graph) } ?? []
         let curlScale = max(behavior.curlScale ?? extent.min() / 2, 1)
         let step = EffectLibrary.pass(
             Self.stepFunction,
@@ -313,7 +310,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         }
         let grid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         try EffectLibrary.encode([EffectLibrary.pass(pointsFunction, buffers: [.buffer(particles), .buffer(points)], grid: grid)], into: &graph)
-        let cells = try SpatialCellIndex.encode(points: points, count: count, cellSize: cellSize, size: size, session: session, into: &graph)
+        let cells = try SpatialCellIndex.encode(points: points, count: count, cellSize: cellSize, size: size, into: &graph, session: session)
         try EffectLibrary.encode([EffectLibrary.pass(neighborsFunction, buffers: [.buffer(particles), .buffer(cells.indices), .buffer(neighbors)], grid: grid)], into: &graph)
         return [
             .value(Flock(radius: flock.radius, separation: flock.separation, alignment: flock.alignment, cohesion: flock.cohesion, grid: size, cellSize: cellSize)), .buffer(neighbors),

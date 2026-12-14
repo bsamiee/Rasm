@@ -94,9 +94,10 @@ struct Cover_vertex {
         const auto indices = [&](const auto... corner) { (shape.set_index(6U * lane + corner, metal::uchar(first + ((0xDA4U >> (2U * corner)) & 3U))), ...); };
         vertices(-1.0F, 1.0F);
         indices(0U, 1U, 2U, 3U, 4U, 5U);
+        return first;
     };
-    lane == 0U ? shape.set_primitive_count(2U * blades) : static_cast<void>(0);
-    lane < blades ? blade() : static_cast<void>(0);
+    shape.set_primitive_count(2U * blades);
+    static_cast<void>(lane < blades ? blade() : 0U);
 }
 
 [[fragment]] auto ground_cover_ink(const Cover_vertex in [[stage_in]]) -> half4 { return half4(in.ink, 1.0H); }

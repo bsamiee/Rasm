@@ -78,9 +78,10 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     const auto gathered = [&](const auto& self, const uint index, const uint end, const float4 sum) -> float4 { return index < end ? self(self, index + 1U, end, sum + pull(neighbors[index])) : sum; };
     const auto row = [&](const int step) __attribute__((always_inline)) {
         const int line = cell.y + step;
-        const uint base = uint(metal::clamp(line, 0, last.y)) * flock.grid.x;
-        const uint first = offsets[base + uint(metal::max(cell.x - 1, 0))];
-        const uint end = line >= 0 && line <= last.y ? offsets[base + uint(metal::min(cell.x + 1, last.x)) + 1U] : first;
+        const int2 low = metal::clamp(int2(cell.x - 1, line), int2(0), last);
+        const uint base = uint(low.y) * flock.grid.x;
+        const uint first = offsets[base + uint(low.x)];
+        const uint end = line == low.y ? offsets[base + uint(metal::min(cell.x + 1, last.x)) + 1U] : first;
         return gathered(gathered, first, end, float4(0.0F));
     };
     const float4 total = row(-1) + row(0) + row(1);

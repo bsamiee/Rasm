@@ -47,8 +47,7 @@ public enum FieldImageEffect: ComputeEffect {
         }
         let passes = zip(cascades, [nil] + cascades.map(Optional.some)).map { cascade, upper in
             EffectLibrary.pass(
-                "field_radiance_trace", textures: [cascade.atlas, scene] + [upper?.atlas].compactMap(\.self), buffers: [.value(cascade.level), .value(interval)],
-                constants: [0: .bool(upper != nil)])
+                "field_radiance_trace", textures: [cascade.atlas, scene] + [upper?.atlas].compactMap(\.self), buffers: [.value(cascade.level), .value(interval)], constants: [0: .bool(upper != nil)])
         }
         try EffectLibrary.encode(passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])], into: &graph)
     }

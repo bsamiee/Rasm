@@ -35,11 +35,9 @@ static inline auto perceptual_mix(const float4 from, const float4 to, const floa
     const float3 start = rgb_to_oklab(from.rgb);
     const float3 end = rgb_to_oklab(to.rgb);
     const float2 chroma = metal::fast::sqrt(float2(metal::length_squared(start.yz), metal::length_squared(end.yz)));
-    const bool hued = chroma.x > 1e-3F;
     const float reach = metal::mix(chroma.x, chroma.y, amount);
-    const float sweep = hued ? metal::precise::atan2(start.y * end.z - start.z * end.y, metal::dot(start.yz, end.yz)) : 0.0F;
-    const float2 heading = (hued ? start.yz : end.yz) / metal::max(hued ? chroma.x : chroma.y, 1e-6F);
-    const float2 hue = rotation(sweep * (amount * chroma.y / metal::max(reach, 1e-6F))) * heading;
+    const float sweep = metal::precise::atan2(start.y * end.z - start.z * end.y, metal::dot(start.yz, end.yz));
+    const float2 hue = rotation(sweep * (amount * chroma.y / metal::max(reach, 1e-6F))) * safe_normalize(metal::length_squared(start.yz) > FLT_MIN ? start.yz : end.yz);
     return float4(metal::max(oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * hue)), 0.0F), metal::mix(from.a, to.a, amount));
 }
 #endif

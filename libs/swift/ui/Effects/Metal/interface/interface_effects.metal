@@ -263,8 +263,8 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
         const float3 bands = u.region.xyz;
         const float3 mixing = u.timing.xyz;
         const float4 palette = u.primary * mixing.x + u.secondary * mixing.y + u.tertiary * mixing.z;
-        const float4 sample = float4(normal * (2.0F + 3.0F * mixing.y) + float3(0.0F, -phase, 0.5F * phase), 0.0F);
-        const float turbulence = 0.68F * gradient_noise(3, sample, 71U, gradient_shift(71U)) + 0.32F * gradient_noise(3, sample * 2.1F + 0.17F, 79U, gradient_shift(79U));
+        const float3 sample = normal * (2.0F + 3.0F * mixing.y) + float3(0.0F, -phase, 0.5F * phase);
+        const float turbulence = 0.68F * gradient_noise(sample, 71U) + 0.32F * gradient_noise(sample * 2.1F + 0.17F, 79U);
         const float ripples = metal::sinpi(3.0F * normal.y + phase + turbulence) * (bands.y + 0.25F * bands.x);
         const float bloom = 0.45F + 0.48F * level + 0.22F * turbulence + 0.18F * ripples;
         const float rim = fresnel_schlick(facing, 0.04F) * (0.24F + 0.45F * level + 0.20F * bands.z);

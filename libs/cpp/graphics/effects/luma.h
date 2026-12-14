@@ -2,7 +2,6 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
-#else
 #endif
 
 // --- [MODELS] --------------------------------------------------------------------------

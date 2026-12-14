@@ -70,8 +70,7 @@ public struct TrailAgents: Equatable, Sendable {
         let relaxation = SIMD2(exp(-decay * deltaTime), 1 - exp(-diffusion * deltaTime))
         let passes = [
             EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, buffers: [.buffer(cache.agents), .value(extent), .value(seed)]),
-            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]),
-            Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass(
                 "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
             EffectLibrary.pass("trail_agents_diffuse", textures: [destination, cache.next, cache.trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
@@ -136,8 +135,8 @@ public struct LiquidParticles: Equatable, Sendable {
             State(
                 particles: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Liquid.Particles"),
                 masses: try session.makeBuffer(length: gridEntries * MemoryLayout<Int32>.stride, options: .storageModePrivate, label: "Liquid.Masses"),
-                grid: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"), seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds")
-            )
+                grid: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"),
+                seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds"))
         }
         let size = SIMD2(UInt32(width), UInt32(height))
         let scale = SIMD2(Float(cellSize), maximumSpeed)

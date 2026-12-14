@@ -379,7 +379,7 @@ public enum RenderedImageTransition: Sendable {
             let uniforms = PairedTransitionUniforms(
                 progress: p, parameters: SIMD4(Float(reach), Float(max(0, highlightGain)), Float(aperture.roundness), Float(aperture.squeeze)),
                 timing: SIMD4(Float(aperture.rotation.radians), 0, 0, Float(aperture.obstruction)), taps: UInt32(aperture.blades), seed: seed, pixelFormats: formats)
-            try encodePaired("bokeh_dissolve", uniforms, from: source, to: destination, into: output, radius: footprint, graph: &graph)
+            try encodePaired("bokeh_dissolve", uniforms, from: source, to: destination, into: output, graph: &graph, radius: footprint)
         case .flowMorph(let forward, let backward, let confidence, let strength, let consistency, let maximumTravel):
             let uniforms = PairedTransitionUniforms(
                 progress: p, parameters: SIMD4(Float(max(0.0001, consistency)), transitionProgress(strength), Float(max(0.0002, maximumTravel)), 0), pixelFormats: formats)
@@ -410,7 +410,7 @@ extension EffectBudget {
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
 
 private func encodePaired(
-    _ name: String, _ uniforms: PairedTransitionUniforms, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, radius: CGFloat = 0, graph: inout PassGraph
+    _ name: String, _ uniforms: PairedTransitionUniforms, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph, radius: CGFloat = 0
 ) throws(RenderingError) {
     let moving = uniforms.progress > 0 && uniforms.progress < 1
     let filterable = { (image: any MTLTexture, format: UInt8, graph: inout PassGraph) throws(RenderingError) in
@@ -446,18 +446,17 @@ private func filterablePyramid(_ source: any MTLTexture, format: UInt8, radius: 
             case nil: throw .init(.unavailable(.texture(width: source.width, height: source.height)))
             }
         graph.residency.retain(pyramid)
-        switch linearize {
-        case true:
-            let pass = EffectLibrary.pass(
-                "pair_linear_crossfade_kernel", textures: [pyramid, source, nil, nil, nil, nil], buffers: [.value(PairedTransitionUniforms(progress: 0, pixelFormats: SIMD4(format, 0, 0, 0)))])
-            try EffectLibrary.encode([pass], into: &graph)
-        case false:
-            graph.residency.retain(source)
-            let usages = [PassResourceUsage(resource: pyramid, access: .write(stages: .blit)), PassResourceUsage(resource: source, access: .read(stages: .blit))]
-            try graph.computePass(label: "Transition pyramid base", usages: usages) { scope in
-                scope.encoder.copy(sourceTexture: source, sourceSlice: 0, sourceLevel: 0, destinationTexture: pyramid, destinationSlice: 0, destinationLevel: 0, sliceCount: 1, levelCount: 1)
+        let base = { (image: any MTLTexture) throws(RenderingError) -> any MTLTexture in
+            switch image.makeTextureView(pixelFormat: image.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1) {
+            case let level?: level
+            case nil: throw .init(.unavailable(.texture(width: image.width, height: image.height)))
             }
         }
+        let origin = PairedTransitionUniforms(progress: 0, pixelFormats: SIMD4(format, 0, 0, 0))
+        let filled =
+            try linearize
+            ? EffectLibrary.pass("pair_linear_crossfade_kernel", textures: [base(pyramid), source, nil, nil, nil, nil], buffers: [.value(origin)]) : Pass.copy(from: base(source), to: base(pyramid))
+        try EffectLibrary.encode([filled], into: &graph)
         switch pyramid.mipmapLevelCount {
         case 1: ()
         default:

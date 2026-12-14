@@ -51,8 +51,8 @@ struct Glyph_bitmap {
 };
 
 struct Glyph_field {
-    texture2d<float> image;
     float4 crop;
+    texture2d<float> image;
     float weight;
 
     auto sample(const float2 place) const -> float {
@@ -66,11 +66,11 @@ struct Glyph_field {
 };
 
 struct Glyph_surface {
-    Glyph_field field;
-    const constant float4* uniforms;
     float4 geometry;
     float4 optics;
     float4 light;
+    Glyph_field field;
+    const constant float4* uniforms;
     float2 at;
     float pixel;
     float distance;
@@ -381,8 +381,8 @@ template <auto& Style>
     const float4 crop = uniforms[0];
     const float2 scale = crop.zw / float2(output.get_width(), output.get_height());
     const float2 at = crop.xy + (float2(gid) + 0.5F) * scale;
-    const Glyph_field source{field, crop, uniforms[1].x};
-    output.write(Style(Glyph_surface{source, uniforms, uniforms[1], uniforms[2], uniforms[3], at, max(scale.x, scale.y), source.sample(at), traits.x, traits.y}), gid);
+    const Glyph_field source{crop, field, uniforms[1].x};
+    output.write(Style(Glyph_surface{uniforms[1], uniforms[2], uniforms[3], source, uniforms, at, max(scale.x, scale.y), source.sample(at), traits.x, traits.y}), gid);
 }
 
 template [[host_name("glyph_shade_finish")]] [[kernel]] decltype(glyph_shade<glyph_finish>) glyph_shade<glyph_finish>;

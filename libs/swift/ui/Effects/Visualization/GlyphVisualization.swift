@@ -258,7 +258,9 @@ public enum GlyphFieldStyle: Sendable {
         case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps):
             let depth = simd_length(distance)
             let direction = depth > 0 ? distance / depth : .zero
-            return ("glyph_shade_extrude", 0, [SIMD4(0, depth, Float(max(1, steps)), 0), SIMD4(direction.x, direction.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), face, wall, .zero, .zero])
+            return (
+                "glyph_shade_extrude", 0, [SIMD4(0, depth, Float(max(1, steps)), 0), SIMD4(direction.x, direction.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), face, wall, .zero, .zero]
+            )
         case .neon(let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _):
             return (
                 "glyph_shade_neon", seed,

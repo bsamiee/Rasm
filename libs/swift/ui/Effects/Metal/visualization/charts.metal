@@ -105,7 +105,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const uint hits = simd_sum(reduced.hits);
     const uint part = 2U * group + lane;
     const float4 entry = lane == 0U ? float4(minimum, maximum, energy / max(1.0F, float(hits)), float(hits)) : float4(values[first], values[end - 1U], float(end - first), 0.0F);
-    lane < 2U ? static_cast<void>(columns[part] = entry) : static_cast<void>(0);
+    static_cast<void>(lane < 2U ? (columns[part] = entry) : entry);
 }
 
 [[vertex]] auto chart_fullscreen(const uint index [[vertex_id]]) -> Visualization_vertex {
@@ -202,7 +202,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const constant uint2& extent [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) -> void {
     const uint bin = heat_index(heat_cell((points[index] - grid.xy) / grid.z, grid.w > 0.0F), extent);
-    bin != ~0U ? static_cast<void>(atomic_fetch_add_explicit(&bins[bin], 1U, memory_order_relaxed)) : static_cast<void>(0);
+    static_cast<void>(bin != ~0U ? atomic_fetch_add_explicit(&bins[bin], 1U, memory_order_relaxed) : 0U);
 }
 
 [[kernel]] auto density_resolve(const texture2d<float, access::write> output [[texture(0)]],

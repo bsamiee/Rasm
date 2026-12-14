@@ -293,7 +293,7 @@ public enum ParticleLayers: Sendable {
         let evaluate = EffectLibrary.pass(
             "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .array(layout.bounds), .value(ordering), .value(threshold)],
             grid: .threads(MTLSize(width: 2 * halfSlots, height: 1, depth: 1)))
-        let passes = DescendingKeySort.passes(keys.buffer, runs: 2, length: halfSlots) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
+        let passes = DescendingKeySort.passes(keys.buffer, length: halfSlots, runs: 2) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
         let coverageBindings: [Pass.Argument] = [
             .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset), .buffer(keys.buffer, offset: keys.dispatchOffset)
         ]

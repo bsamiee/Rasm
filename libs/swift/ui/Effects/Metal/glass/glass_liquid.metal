@@ -187,13 +187,12 @@ static inline auto placed_region(const float4 region, const float4 bounds) -> fl
     const float4 primary = unpremultiply(float4(arg_primary));
     const float2 uv = swiftui_normalized_uv(position, bounds) * uniforms.params0.x;
     const float t = uniforms.time * uniforms.params0.w;
-    const float4 shift = gradient_shift(uniforms.seed);
 
     const auto octave = [&](const float2 level) -> float3 {
         constexpr float2 eps = float2(0.05F, 0.0F);
-        const float4 p = float4(uv * level.x + t * float2(0.4F, -0.35F), t * 0.5F, 0.0F);
-        const float n0 = gradient_noise(3, p, uniforms.seed, shift);
-        const float2 moved = float2(gradient_noise(3, p + eps.xyyy, uniforms.seed, shift), gradient_noise(3, p + eps.yxyy, uniforms.seed, shift));
+        const float3 p = float3(uv * level.x + t * float2(0.4F, -0.35F), t * 0.5F);
+        const float n0 = gradient_noise(p, uniforms.seed);
+        const float2 moved = float2(gradient_noise(p + eps.xyy, uniforms.seed), gradient_noise(p + eps.yxy, uniforms.seed));
         return level.y * float3((moved - n0) / eps.x, metal::powr(1.0F - metal::saturate(metal::abs(n0)), 4.0F));
     };
     constexpr float2 ratio = float2(1.85F, 0.55F);

@@ -38,8 +38,7 @@ public struct ViewportSplats: Sendable {
                 library.computePipeline(functionName: DescendingKeySort.exchange(bits: 2).function, reflection: PipelineLibrary.bindingReflection),
                 library.computePipeline(functionName: DescendingKeySort.exchange(bits: 3).function, reflection: PipelineLibrary.bindingReflection),
                 library.computePipeline(functionName: DescendingKeySort.exchange(bits: 4).function, reflection: PipelineLibrary.bindingReflection)
-            ],
-            drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
+            ], drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             format: format)
     }
 

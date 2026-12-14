@@ -29,10 +29,8 @@ public final class ComputeEffectSession: Sendable {
         self.scope = scope
     }
 
-    /// Creates or rejoins a named simulation scope relative to this session.
     public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)]) }
 
-    /// Releases the resources for this scope and all its descendants.
     public func reset() {
         storage.held.withLock { held in
             switch scope.first {
@@ -92,7 +90,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     internal func makeTexture(
-        width: Int, height: Int, depth: Int? = nil, pixelFormat: MTLPixelFormat, label: String, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
         descriptor.textureType = depth == nil ? .type2D : .type3D
@@ -107,7 +105,6 @@ public final class ComputeEffectSession: Sendable {
         try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, .buffer(bytes: length), label: label)
     }
 
-    /// Holds one indirect dispatch per grid, whose threads the first completed graph clears.
     internal func seedArguments(_ grids: MTLSize..., label: String) throws(RenderingError) -> any MTLBuffer {
         let records = grids.map { grid in
             MTLDispatchThreadsIndirectArguments(threadsPerGrid: (UInt32(grid.width), UInt32(grid.height), UInt32(grid.depth)), threadsPerThreadgroup: (32, UInt32(min(8, grid.height)), 1))

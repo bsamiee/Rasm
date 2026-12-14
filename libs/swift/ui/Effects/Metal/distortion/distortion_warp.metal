@@ -74,8 +74,10 @@
 // --- [LAYERS]
 
 [[stitchable]] half4 multi_wave_ripple(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<shader_ripple_uniforms>(ptr, size);
-    const auto wave = [&](const float4 origin_time_crest, const float4 shape) {
+    const uint count =
+        metal::min(load_uniforms<uint>(ptr, size, __builtin_offsetof(shader_ripple_uniforms, count)), uint(__builtin_offsetof(shader_ripple_uniforms, count) / sizeof(shader_ripple_wave)));
+    const auto wave = [&](const uint index) {
+        const auto [origin_time_crest, shape] = load_uniforms<shader_ripple_wave>(ptr, size, index * sizeof(shader_ripple_wave));
         const auto [amplitude, frequency, speed, decay] = shape;
         const float elapsed = origin_time_crest.z;
         const float2 delta = position - bounds.xy - origin_time_crest.xy;
@@ -84,11 +86,7 @@
         const auto [crest, slope] = bearing(lag * frequency);
         return ring * float3(safe_normalize(delta) * (amplitude * slope), origin_time_crest.w * metal::max(crest, 0.0F));
     };
-    const auto summed = [&](const auto& self, const float3 sum, const uint index) -> float3 {
-        return index < metal::min(uniforms.count, uint(sizeof(uniforms.waves) / sizeof(uniforms.waves[0])))
-                   ? self(self, sum + wave(uniforms.waves[index].origin_time_crest, uniforms.waves[index].amp_freq_speed_decay), index + 1U)
-                   : sum;
-    };
+    const auto summed = [&](const auto& self, const float3 sum, const uint index) -> float3 { return index < count ? self(self, sum + wave(index), index + 1U) : sum; };
     const float3 ripple = summed(summed, float3(0.0F), 0U);
     return screen_surface(swiftui_sample_inside(layer, position - ripple.xy, bounds), half3(half(ripple.z)));
 }

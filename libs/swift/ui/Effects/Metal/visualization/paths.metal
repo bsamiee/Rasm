@@ -14,9 +14,9 @@ using namespace metal;
 
 struct Stroke_vertex {
     float4 position [[position]];
-    float2 local;
     float4 ends [[flat]];
     float4 span [[flat]];
+    float2 local;
     uint path [[flat]];
     bool resolving [[flat]];
 };
@@ -49,7 +49,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     const float2 side = strip_corner(corner);
     const auto resolve = [&]() {
         const float2 at = path[0].xy + side * path[0].zw;
-        return Stroke_vertex{visualization_clip(at, extent), at, float4(0.0F), float4(0.0F), piece.x, true};
+        return Stroke_vertex{visualization_clip(at, extent), float4(0.0F), float4(0.0F), at, piece.x, true};
     };
     const auto capsule = [&]() {
         const uint last = as_type<uint>(path[1].y) - 1U;
@@ -64,7 +64,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
         const float reach = max(start.z, tip.z) + 1.0F;
         const float2 at = mix(start.xy - along * reach, tip.xy + along * reach, side.x) + float2(-along.y, along.x) * (reach * (2.0F * side.y - 1.0F));
         const bool drawn = piece.y == last ? progress > 0.0F : start.w < visible;
-        return Stroke_vertex{drawn ? visualization_clip(at, extent) : float4(2.0F, 2.0F, 0.0F, 1.0F), at, float4(start.xy, tip.xy), float4(start.zw, tip.zw), piece.x, false};
+        return Stroke_vertex{drawn ? visualization_clip(at, extent) : float4(2.0F, 2.0F, 0.0F, 1.0F), float4(start.xy, tip.xy), float4(start.zw, tip.zw), at, piece.x, false};
     };
     return piece.y == ~0U ? resolve() : capsule();
 }

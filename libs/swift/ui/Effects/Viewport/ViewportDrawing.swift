@@ -115,7 +115,9 @@ public struct ViewportDrawing: Sendable {
             format: format, drafting: drafting, hidden: hidden, pencil: pencil, pencilHidden: pencilHidden,
             sectionWinding: library.renderPipeline(vertexFunction: "viewport_mesh_vertex", fragmentFunction: "viewport_section_winding", colorPixelFormats: [.r32Float], blendModes: [.additive]),
             sectionFill: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_section_cap", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
-            xrayAccumulate: library.renderPipeline(vertexFunction: "viewport_xray_vertex", fragmentFunction: "viewport_xray_accumulate", colorPixelFormats: [format, .rgba32Float], blendModes: [.additive, .additive], writeMasks: [[], .all]),
+            xrayAccumulate: library.renderPipeline(
+                vertexFunction: "viewport_xray_vertex", fragmentFunction: "viewport_xray_accumulate", colorPixelFormats: [format, .rgba32Float], blendModes: [.additive, .additive],
+                writeMasks: [[], .all]),
             xrayResolve: library.renderPipeline(
                 vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_xray_resolve", colorPixelFormats: [format, .rgba32Float], blendModes: [.premultipliedAlpha, .additive],
                 writeMasks: [.all, []]),

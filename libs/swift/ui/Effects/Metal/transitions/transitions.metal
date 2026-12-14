@@ -21,13 +21,13 @@ struct Cleared_image {
 
 template <typename Image>
 struct Layer_sources {
-    SwiftUI::Layer layer;
     float4 bounds;
-    Image destination;
     const device float* samples;
-    uint count;
     uint2 grid;
+    SwiftUI::Layer layer;
+    uint count;
     Pair_pixel_format format;
+    Image destination;
 
     auto from(const float2 uv) const -> float4 { return format.decode(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw))); }
 
@@ -207,7 +207,7 @@ template <auto& Step, bool Bounded = true>
     const int colors) {
     const shader_paired_transition_uniforms uniforms = load_uniforms<shader_paired_transition_uniforms>(ptr, size);
     const Pair_pixel_format format(colors >= 4 ? swiftui_display_encoding(palette[0], palette[1]) : 3U);
-    const Layer_sources<Cleared_image> sources{layer, bounds, {}, values, uint(count), uniforms.field_size, format};
+    const Layer_sources<Cleared_image> sources{bounds, values, uniforms.field_size, layer, uint(count), format, {}};
     return paired_layer<Step, Bounded>(position, uniforms, sources, palette, colors >= 4);
 }
 
@@ -224,7 +224,7 @@ template <auto& Step, bool Bounded = true>
     const metal::texture2d<half> destination) {
     const shader_paired_transition_uniforms uniforms = load_uniforms<shader_paired_transition_uniforms>(ptr, size);
     const Pair_pixel_format format(colors >= 4 ? swiftui_display_encoding(palette[0], palette[1]) : 3U);
-    const Layer_sources<metal::texture2d<half>> sources{layer, bounds, destination, values, uint(count), uniforms.field_size, format};
+    const Layer_sources<metal::texture2d<half>> sources{bounds, values, uniforms.field_size, layer, uint(count), format, destination};
     return paired_layer<Step, Bounded>(position, uniforms, sources, palette, colors >= 4);
 }
 
