@@ -94,7 +94,7 @@ public static class Conversions {
     public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull
         => value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
 
-    public static Fin<Type> Identified(Type type) => Attribute.IsDefined(type, typeof(GuidAttribute)) ? type : Fault.Of(RhinoReason.Unqualified, type);
+    public static Fin<Type> Identified(Type type) => Attribute.IsDefined(type, typeof(GuidAttribute)) ? type : Fault.Of(RhinoReason.Missing, (typeof(GuidAttribute), type));
 
     // --- [VALUES]
 

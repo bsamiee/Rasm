@@ -31,6 +31,8 @@ public sealed partial class Progress {
 public abstract partial record Loading<T> where T : notnull {
     public Option<T> Held => Switch(pending: static _ => Option<T>.None, ready: static ready => Some(ready.Value), failed: static _ => Option<T>.None);
 
+    public Option<Error> Failure => Switch(pending: static _ => Option<Error>.None, ready: static _ => Option<Error>.None, failed: static failed => Some(failed.Error));
+
     public sealed record Pending(Option<Progress> Work) : Loading<T> {
         public Option<string> Stage { get; init; }
     }
@@ -50,7 +52,7 @@ public sealed class WorkProgress<T>(Atom<Loading<T>> work, long total) : IProgre
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Notices {
+public static partial class Showing {
 
     // --- [PROGRESS]
 
@@ -115,7 +117,7 @@ public static class Notices {
     public static IO<Rhino.Runtime.Notifications.Notification> Post(Action<Rhino.Runtime.Notifications.Notification> write, Option<IconResource> icon = default, Option<View.Panel> reveal = default)
         => from raised in use(
             IO.lift(() => ExecuteAssemblyProtectedCode(() => {
-                Rhino.Runtime.Notifications.Notification created = new([typeof(Notices).Assembly]);
+                Rhino.Runtime.Notifications.Notification created = new([typeof(Showing).Assembly]);
                 write(created);
                 Notifications.Add(created);
                 return created;
@@ -139,10 +141,10 @@ public static class Notices {
     public static IO<Unit> Tray(Command<Invoke>.Menu menu, RowScope scope)
         => from tray in use(() => new TrayIndicator { Title = menu.Appearance.Text })
            from themed in menu.Appearance.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => tray.Image = frames)).As()
-           from popup in CommandRows.Menu(menu.Groups, scope)
+           from popup in CommandHost.Open(menu.Groups, scope).Bind(static host => host.Menu)
            from assigned in IO.lift(() => { tray.Menu = popup; })
-           from activated in menu.Primary.Traverse(primary => CommandRows.Press(primary, scope).Bind(press =>
-               Subscriptions.On<EventArgs>(h => tray.Activated += h, h => tray.Activated -= h).Attach(_ => press))).As()
+           from activated in menu.Primary.Traverse(primary => CommandHost.Open([[primary]], scope).Bind(host =>
+               Subscriptions.On<EventArgs>(h => tray.Activated += h, h => tray.Activated -= h).Attach(_ => host.Press))).As()
            from shown in IO.lift(tray.Show)
            select unit;
 }

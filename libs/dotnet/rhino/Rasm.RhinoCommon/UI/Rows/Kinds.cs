@@ -33,7 +33,7 @@ public sealed record RowLine(Option<string> Caption, Control Value);
 public sealed record RowCells(Control Value, IO<Unit> Show) {
     public Option<Control> Pick { get; init; }
     public Seq<RowLine> Lines { get; init; }
-    public Seq<Seq<Command<Invoke>>> Menu { get; init; }
+    public Option<CommandHost> Menu { get; init; }
 }
 
 internal sealed record RealizedRow(RowCells Cells, Func<Row, IO<Unit>> Restate);
@@ -71,7 +71,7 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
 
     static IO<RowCells> IRow<GroupRow>.Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-           let stored = scope.Settings.Map(node => Preference.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
+           let stored = scope.Settings.Map(node => Preference.Setting(node, "Expanded", first.Expanded, hidden: true))
            from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
            from table in RowTable.Made(latest.Map(static current => current.Rows), scope)
            from header in use(() => new Label { Text = label.Local, VerticalAlignment = VerticalAlignment.Center })
@@ -82,16 +82,18 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
                    held.Dispose();
                })
            let filled = when(IO.lift(() => expander.Expanded), table.Show).As()
-           from toggled in Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
-               .Attach(_ => filled >> stored.Traverse(held => IO.lift(() => expander.Expanded).Bind(held.Write)).As().Map(unit))
+           from toggled in Subscriptions.On<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
+               .Within(_ => filled >> stored.Traverse(held => IO.lift(() => expander.Expanded).Bind(held.Write)).As().Map(unit))
            select new RowCells(expander, filled);
 }
 
-public sealed record CommandRow(Command<Invoke> Command) : IRow<CommandRow> {
+public sealed record CommandRow(Seq<Seq<Command<Invoke>>> Groups) : IRow<CommandRow> {
+    public CommandRow(Command<Invoke> command) : this([[command]]) { }
+
     public RowShape Shape { get; init; } = RowShape.Unlabeled;
 
     static IO<RowCells> IRow<CommandRow>.Realize(IO<CommandRow> latest, LocalizeStringPair label, RowScope scope)
-        => from first in latest
-           from button in CommandControl.Button(first.Command, IconSlot.PanelButton, scope)
-           select new RowCells(button.Control, button.Refresh);
+        => from host in CommandHost.Open(latest.Map(static current => current.Groups), scope)
+           from buttons in host.Buttons(IconSlot.PanelButton)
+           select new RowCells(buttons, host.Refresh);
 }

@@ -1,8 +1,9 @@
+using System.Runtime.CompilerServices;
+using Eto.Drawing;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
-using Eto.Drawing;
 using Rasm.RhinoCommon.UI.Inputs;
 using Rhino;
 using Rhino.Display;
@@ -16,32 +17,37 @@ namespace Rasm.RhinoCommon.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record Answer<T> where T : notnull {
+    public sealed record Given(T Value) : Answer<T>;
+
+    public sealed record Suppressed : Answer<T>;
+}
+
 [SmartEnum]
 public sealed partial class FileBrowse {
     public static readonly FileBrowse OpenFile = new(static (title, current, types, _) =>
-        HostDialogs.Ask(() => new OpenFileDialog { Title = title.Local, FileName = current, Filter = Filter(types) } switch {
-            var dialog => (dialog.ShowOpenDialog(), dialog.FileName),
-        }));
+        IO.lift(() => new OpenFileDialog { Title = title.Local, FileName = current, Filter = Filter(types) })
+            .Bind(static dialog => Showing.Ask(() => (dialog.ShowOpenDialog(), dialog.FileName))));
 
     public static readonly FileBrowse SaveFile = new(static (title, current, types, _) =>
-        HostDialogs.Ask(() => new SaveFileDialog { Title = title.Local, FileName = current, Filter = Filter(types), DefaultExt = Conversions.Unset(types.Head.Bind(static row => row.Extensions.Head)) } switch {
-            var dialog => (dialog.ShowSaveDialog(), dialog.FileName),
-        }));
+        IO.lift(() => new SaveFileDialog { Title = title.Local, FileName = current, Filter = Filter(types), DefaultExt = Conversions.Unset(types.Head.Bind(static row => row.Extensions.Head)) })
+            .Bind(static dialog => Showing.Ask(() => (dialog.ShowSaveDialog(), dialog.FileName))));
 
     public static readonly FileBrowse SelectFolder = new(static (title, current, _, document) =>
         use(() => new Eto.Forms.SelectFolderDialog { Title = title.Local })
             .Bind(dialog => IO.lift(() => Conversions.Present(current).Iter(path => dialog.Directory = path))
-                >> HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(document)) is Eto.Forms.DialogResult.Ok, dialog.Directory))).Bracket());
+                >> Showing.Ask(() => (dialog.ShowDialog(Showing.Parent(document)) is Eto.Forms.DialogResult.Ok, dialog.Directory))).Bracket());
 
     [UseDelegateFromConstructor]
     public partial IO<string> Asked(LocalizeStringPair title, string current, Seq<FileTypeRow> types, Option<RhinoDoc> document);
 
-    private static string Filter(Seq<FileTypeRow> types) => HostDialogs.Filter(types.Map(static row => (row.Description, row.Extensions)));
+    private static string Filter(Seq<FileTypeRow> types) => Showing.Filter(types.Map(static row => (row.Description, row.Extensions)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class HostDialogs {
+public static partial class Showing {
 
     // --- [ASKS]
 
@@ -50,7 +56,7 @@ public static class HostDialogs {
 
     public static IO<T> Ask<T>(Func<Option<T>> show) => s_attended >> IO.lift(() => show().ToFin(Errors.Cancelled));
 
-    public static IO<T> Ask<T>(Func<(bool Accepted, T Answer)> show) => Ask(() => show() switch { var (accepted, answer) => Conversions.Present(accepted, answer) });
+    public static IO<T> Ask<T>(Func<(bool Accepted, T Answer)> show) => Ask(() => Some(show())).Bind(static held => held.Accepted ? IO.pure(held.Answer) : IO.fail<T>(Errors.Cancelled));
 
     internal static Eto.Forms.Window Parent(Option<RhinoDoc> doc)
         => doc.Bind(static held => Optional(RhinoEtoApp.MainWindowForDocument(held))).IfNone(static () => RhinoEtoApp.MainWindow);
@@ -107,9 +113,9 @@ public static class HostDialogs {
     // --- [COLORS]
 
     public static IO<Color4f> ShowColorDialog(RhinoDoc doc, Color4f initial, bool allowAlpha, Option<NamedColorList> palette, Option<Func<Color4f, IO<Unit>>> preview)
-        => Ask(() => initial switch {
-            var color => (Dialogs.ShowColorDialog(RhinoEtoApp.MainWindowForDocument(doc), ref color, allowAlpha, palette.ValueUnsafe(), preview.Map(static deliver => (Dialogs.OnColorChangedEvent)(shown => Session.Start(deliver(shown)))).ValueUnsafe()), color),
-        });
+        => IO.lift(() => new StrongBox<Color4f>(initial)).Bind(color => Ask(() => (
+            Dialogs.ShowColorDialog(RhinoEtoApp.MainWindowForDocument(doc), ref color.Value, allowAlpha, palette.ValueUnsafe(), preview.Map(static deliver => (Dialogs.OnColorChangedEvent)(shown => Session.Start(deliver(shown)))).ValueUnsafe()),
+            color.Value)));
 
     public static IO<ColorListEntry> ShowColorList(Option<RhinoDoc> doc, ColorList colors, Color initial, bool allowAlpha)
         => use(() => new ColorListDialog { ColorList = colors, Color = initial, AllowAlpha = allowAlpha })
@@ -118,9 +124,13 @@ public static class HostDialogs {
     // --- [TABLES]
 
     public static IO<(ComponentRef<Layer> Layer, bool MadeCurrent)> ShowSelectLayerDialog(RhinoDoc doc, ComponentRef<Layer> initial, LocalizeStringPair title, bool showNewLayerButton, Option<bool> setCurrent)
-        => Document.Tables.Rows.Find(doc.Layers, initial).Bind(start => Ask(() => (start.Index, setCurrent.Exists(identity)) switch {
-            var (index, current) => (Dialogs.ShowSelectLayerDialog(ref index, title.Local, showNewLayerButton, setCurrent.IsSome, ref current), (Layer: (ComponentRef<Layer>)index, MadeCurrent: current)),
-        }));
+        => from start in Document.Tables.Rows.Find(doc.Layers, initial)
+           from layer in IO.lift(() => new StrongBox<int>(start.Index))
+           from current in IO.lift(() => new StrongBox<bool>(setCurrent.IfNone(noneValue: false)))
+           from chosen in Ask(() => (
+               Dialogs.ShowSelectLayerDialog(ref layer.Value, title.Local, showNewLayerButton, setCurrent.IsSome, ref current.Value),
+               (Layer: (ComponentRef<Layer>)layer.Value, MadeCurrent: current.Value)))
+           select chosen;
 
     public static IO<Seq<ComponentRef<Layer>>> ShowSelectMultipleLayersDialog(RhinoDoc doc, Seq<ComponentRef<Layer>> defaults, LocalizeStringPair title, bool showNewLayerButton)
         => Indices(doc, defaults).Bind(indices => Ask(() => (
@@ -132,7 +142,8 @@ public static class HostDialogs {
 
     public static IO<LinetypeRef> ShowSelectLinetypeDialog(RhinoDoc doc, LinetypeRef initial, bool displayByLayer)
         => initial.Resolve(doc)
-            .Bind(start => Ask(() => start switch { var index => (Dialogs.ShowSelectLinetypeDialog(ref index, displayByLayer), index) }))
+            .Map(static start => new StrongBox<int>(start))
+            .Bind(linetype => Ask(() => (Dialogs.ShowSelectLinetypeDialog(ref linetype.Value, displayByLayer), linetype.Value)))
             .Bind(static chosen => IO.lift(Conversions.Required(LinetypeRef.FromHost(chosen))));
 
     private static IO<Seq<int>> Indices(RhinoDoc doc, Seq<ComponentRef<Layer>> layers)
@@ -141,19 +152,20 @@ public static class HostDialogs {
     // --- [FILES]
 
     public static IO<Seq<string>> ShowOpenFileDialog(Func<OpenFileDialog> make)
-        => Ask(() => make() switch { var dialog => (dialog.ShowOpenDialog(), toSeq(dialog.FileNames)) });
+        => IO.lift(make).Bind(static dialog => Ask(() => (dialog.ShowOpenDialog(), toSeq(dialog.FileNames))));
 
     internal static string Filter(Seq<(string Description, Seq<string> Extensions)> rows)
         => string.Join('|', rows.Map(static row => $"{row.Description}|{string.Join(';', row.Extensions.Map(static extension => $"*{extension}"))}"));
 
     // --- [SUPPRESSION]
 
-    public static IO<Option<T>> Suppressing<T>(Preference<bool> shows, Func<Eto.Forms.CheckBox, IO<T>> show)
-        => shows.Read.Bind(showing => Conversions.Present(showing, show).Traverse(ask =>
-            (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
-             from answer in ask(box)
-             from kept in when(box.Checked is true, shows.Write(value: false)).As()
-             select answer).Bracket()).As());
+    public static IO<Answer<T>> Suppressing<T>(Preference<bool> shows, Func<Eto.Forms.CheckBox, IO<T>> show) where T : notnull
+        => shows.Read.Bind(showing => showing
+            ? (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
+               from answer in show(box)
+               from kept in when(box.Checked is true, shows.Write(value: false)).As()
+               select (Answer<T>)new Answer<T>.Given(answer)).Bracket()
+            : IO.pure<Answer<T>>(new Answer<T>.Suppressed()));
 
     public static IO<Unit> ResetMessageBoxes(ViewCatalog views)
         => Products.Each(views.Listed<View.Dialog>().Choose(static dialog => dialog.Suppression).Map(static shows => shows.Write(value: true))).Map(unit);

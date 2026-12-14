@@ -26,7 +26,7 @@ public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(doc
         },
         Visible = new RowRule(static _ => IO.pure(value: true)) {
             Changes = static scope => [
-                new HostEvent<Unit>(nameof(ProbePanel), _ =>
+                new HostEvent<Unit>(nameof(ProbePanel), (_, _) =>
                     from doc in scope.DocumentIO
                     from attached in IO.lift(() => Record(doc, "listening;"))
                     from release in Products.Released(() => Record(doc, "released;"))

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Reflection;
 using Eto.Forms;
 using Rasm.RhinoCommon.Persistence;
+using Rasm.Traversals;
 using Rhino.Resources;
 using Rhino.Runtime;
 using Rhino.UI;
@@ -45,7 +46,8 @@ public sealed partial class IconSlot {
         => Native.Filter(_ => owner.IsNone).IfNone(() =>
             from extent in Extent
             from scale in IO.lift(() => owner.Bind(static control => Optional(control.ParentWindow)).IfNone(static () => RhinoEtoApp.MainWindow).LogicalPixelSize)
-            select Eto.Drawing.Size.Ceiling(new Eto.Drawing.Size(extent, extent) * scale) switch { var device => new Size(device.Width, device.Height) });
+            let side = (int)MathF.Ceiling(extent * scale)
+            select new Size(side, side));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +60,7 @@ public static class Icons {
         => slot.Extent.Bind(extent => Found(icon, static assembly => assembly.EtoAssets().Icons, new Eto.Drawing.Size(extent, extent)));
 
     internal static IO<HashMap<IconResource, Eto.Drawing.Icon>> Frames(Seq<IconResource> icons, IconSlot slot)
-        => toSeq(toHashSet(icons)).TraverseM(icon => Frames(icon, slot).Map(frames => (icon, frames))).As().Map(static framed => toHashMap(framed));
+        => toSeq(toHashSet(icons)).MapM(icon => Frames(icon, slot).Map(frames => (icon, frames))).Map(static framed => toHashMap(framed));
 
     public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write)
         => HostTheme.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));

@@ -24,24 +24,27 @@ internal sealed class AppKitPlatform : IHostPlatform {
             Observed(NSNotificationCenter.DefaultCenter, NSApplication.DidChangeScreenParametersNotification),
             Observed(NSWorkspace.SharedWorkspace.NotificationCenter, NSWorkspace.DisplayOptionsDidChangeNotification)).Signal;
 
-    public HostEvent<Unit> ColorsPicked { get; } =
+    public bool PicksPreview => Mouse.IsAnyButtonPressed(MouseButtons.Primary);
+
+    public HostEvent<Unit> Picked(ColorPicker picker)
+        => Subscriptions.Merged(Subscriptions.On<MouseEventArgs>(h => picker.MouseUp += h, h => picker.MouseUp -= h).Signal, s_panelLeft);
+
+    private static readonly HostEvent<Unit> s_panelLeft =
         Subscriptions.Merged(
             Observed(NSNotificationCenter.DefaultCenter, NSWindow.WillCloseNotification),
             Observed(NSNotificationCenter.DefaultCenter, NSWindow.DidResignKeyNotification)).Choose(static raised => Conversions.Present(raised.Object is NSColorPanel, unit));
 
     private static HostEvent<NSNotification> Observed(NSNotificationCenter center, NSString name)
-        => new(name, deliver => use(() => center.AddObserver(name, raised => Session.Start(deliver(raised), name))).Map(unit));
+        => new(name, (_, deliver) => use(() => center.AddObserver(name, Subscriptions.Guarded(deliver, name))).Map(unit));
 
     // --- [ACCESSIBILITY]
 
     public IO<AccessibilityDisplay> Accessibility
-        => IO.lift(static () => NSWorkspace.SharedWorkspace switch {
-            var workspace => new AccessibilityDisplay(
-                workspace.AccessibilityDisplayShouldIncreaseContrast,
-                workspace.AccessibilityDisplayShouldDifferentiateWithoutColor,
-                workspace.AccessibilityDisplayShouldReduceTransparency,
-                workspace.AccessibilityDisplayShouldReduceMotion),
-        });
+        => IO.lift(static () => NSWorkspace.SharedWorkspace).Map(static workspace => new AccessibilityDisplay(
+            workspace.AccessibilityDisplayShouldIncreaseContrast,
+            workspace.AccessibilityDisplayShouldDifferentiateWithoutColor,
+            workspace.AccessibilityDisplayShouldReduceTransparency,
+            workspace.AccessibilityDisplayShouldReduceMotion));
 
     // --- [FONTS]
 

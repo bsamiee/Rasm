@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Document.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -32,25 +33,35 @@ public sealed record ConstructionPlaneRestore(StateName Name, ViewportSet Viewpo
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-public static class ConstructionPlanes {
+public sealed class ConstructionPlanes : NamedTable {
 
     // --- [ROWS]
 
-    public static NamedTable Table { get; } = new(nameof(ConstructionPlanes), StringComparer.OrdinalIgnoreCase) {
-        Entries = static doc => IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Map(Entry).Strict()),
-        Rename = NamedTable.Renaming(Renamed),
-        Delete = static (doc, entry) => Written(doc, entry.Name, None, nameof(NamedTable.Delete)),
-        Hold = static (doc, viewport) => Held(doc, new ViewportSet.One(ViewportTarget.Of(viewport))),
-        TransformEntry = Some(Transform),
-        Import = Some(Import),
-        Archive = Some<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>>(static (doc, entries, archive) =>
-            entries.TraverseM(entry => Found(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)))).As().Map(unit)),
-        Current = Some(Current),
-    };
+    private ConstructionPlanes() : base(StringComparer.OrdinalIgnoreCase) { }
+
+    public static ConstructionPlanes Table { get; } = new();
+
+    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Map(Entry).Strict());
+
+    protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name) => Reversible(doc, entry, name, Renamed);
+
+    protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Written(doc, entry.Name, None);
+
+    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Held(doc, new ViewportSet.One(ViewportTarget.Of(viewport)));
+
+    protected internal override Option<Func<RhinoDoc, NamedEntry, Transform, IO<NamedWrite>>> TransformEntry => Some(Transformed);
+
+    protected internal override Option<Func<RhinoDoc, InputPath, Option<Seq<StateName>>, IO<NamedWrite>>> Import => Some(Merged);
+
+    protected internal override Option<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>> Archive
+        => Some<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>>(static (doc, entries, archive) =>
+            entries.MapM(entry => Found(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)))).Map(unit));
+
+    public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
 
     private static NamedEntry Entry(ConstructionPlane plane) => new(Table, plane.Name, None);
 
-    private static IO<Option<NamedEntry>> Current(RhinoDoc doc, Guid viewport)
+    private static IO<Option<NamedEntry>> Shown(RhinoDoc doc, Guid viewport)
         => from plane in Viewports.With(doc, new ViewportTarget.Id(viewport), static row => IO.lift(() => row.Viewport.ConstructionPlane()))
            from tolerances in Tolerances.Read(doc, Space.Model)
            select Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(Entry);
@@ -111,19 +122,19 @@ public static class ConstructionPlanes {
 
     // --- [EXCHANGE]
 
-    private static IO<NamedWrite> Transform(RhinoDoc doc, NamedEntry entry, Transform xform)
-        => Found(doc, entry.Name).Bind(stored => Moved(stored, xform)).Bind(moved => Written(doc, moved.Name, moved));
+    private static IO<NamedWrite> Transformed(RhinoDoc doc, NamedEntry entry, Transform xform)
+        => Found(doc, entry.Name).Bind(plane => Move(plane, xform) >> Written(doc, plane.Name, plane, nameof(NamedChange.Transform)));
 
-    private static IO<NamedWrite> Import(RhinoDoc doc, InputPath path, Option<Seq<StateName>> names)
+    private static IO<NamedWrite> Merged(RhinoDoc doc, InputPath path, Option<Seq<StateName>> names)
         => Table.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
-            (plane, scaling) => Moved(plane, scaling).Bind(moved => Written(doc, moved.Name, moved)));
+            (plane, scaling) => Move(plane, scaling) >> Written(doc, plane.Name, plane, nameof(NamedChange.Import)));
 
-    internal static IO<ConstructionPlane> Moved(ConstructionPlane plane, Transform xform)
-        => from dilation in IO.lift(() => NamedTable.Dilation(xform))
+    internal static IO<Unit> Move(ConstructionPlane plane, Transform xform)
+        => from dilation in IO.lift(() => Dilation(xform))
            from moved in IO.lift(() => {
                Plane staged = plane.Plane;
                return Fault.Unless(staged.Transform(xform), RhinoReason.Declined, xform).Map(_ => staged);
            })
            from scaled in IO.lift(() => { (plane.Plane, plane.GridSpacing, plane.SnapSpacing) = (moved, plane.GridSpacing * dilation, plane.SnapSpacing * dilation); })
-           select plane;
+           select scaled;
 }

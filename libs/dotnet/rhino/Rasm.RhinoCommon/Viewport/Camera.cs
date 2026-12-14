@@ -5,7 +5,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
-using UnitsNet;
 
 namespace Rasm.RhinoCommon.Viewport;
 
@@ -15,9 +14,9 @@ namespace Rasm.RhinoCommon.Viewport;
 public abstract partial record CameraLens {
     public sealed record Parallel(double Extent) : CameraLens;
 
-    public sealed record Perspective(Angle Angle) : CameraLens;
+    public sealed record Perspective(double Radians) : CameraLens;
 
-    public sealed record TwoPoint(Angle Angle, Vector3d Up) : CameraLens;
+    public sealed record TwoPoint(double Radians, Vector3d Up) : CameraLens;
 
     internal Option<T> Paired<T>(CameraLens other, Func<Parallel, Parallel, T> parallel, Func<Perspective, Perspective, T> perspective, Func<TwoPoint, TwoPoint, T> twoPoint)
         => Switch(
@@ -30,22 +29,16 @@ public abstract partial record CameraLens {
         => Paired<Func<double, CameraLens>>(
                 to,
                 parallel: static (near, far) => progress => new Parallel(double.Lerp(near.Extent, far.Extent, progress)),
-                perspective: static (near, far) => {
-                    Func<double, Angle> turned = Turned(near.Angle, far.Angle);
-                    return progress => new Perspective(turned(progress));
-                },
-                twoPoint: static (near, far) => {
-                    Func<double, Angle> turned = Turned(near.Angle, far.Angle);
-                    _ = Transform.Rotation(near.Up, far.Up, Point3d.Origin).GetQuaternion(out Quaternion tilt);
-                    Func<double, Quaternion> tilted = Shortest(Quaternion.Identity, tilt);
-                    return progress => new TwoPoint(turned(progress), tilted(progress).Rotate(near.Up));
+                perspective: static (near, far) => progress => new Perspective(double.Lerp(near.Radians, far.Radians, progress)),
+                twoPoint: static (near, far) => Turned(near.Up, far.Up) switch {
+                    var turned => progress => new TwoPoint(double.Lerp(near.Radians, far.Radians, progress), turned(progress)),
                 })
             .IfNone(() => progress => progress > 0d ? to : this);
 
-    private static Func<double, Angle> Turned(Angle from, Angle to) {
-        (double start, double end) = (from.Radians.ToDouble(), to.Radians.ToDouble());
-        return progress => Angle.FromRadians(Quantities.Exact(double.Lerp(start, end, progress)));
-    }
+    private static Func<double, Vector3d> Turned(Vector3d from, Vector3d to)
+        => Transform.Rotation(from, to, Point3d.Origin).GetQuaternion(out Quaternion turn)
+            ? Shortest(Quaternion.Identity, turn) switch { var part => progress => part(progress).Rotate(from) }
+            : progress => progress > 0d ? to : from;
 
     internal static Func<double, Quaternion> Shortest(Quaternion from, Quaternion to)
         => ((from.Conjugate * to).A < 0d ? to * -1d : to) switch { var near => progress => Quaternion.Slerp(from, near, progress) };
@@ -61,8 +54,8 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         && Lens.Paired(
                 other.Lens,
                 parallel: (near, far) => Math.Abs(near.Extent - far.Extent) <= tolerances.Absolute,
-                perspective: (near, far) => near.Angle.Equals(far.Angle, Angle.FromRadians(Quantities.Exact(tolerances.Angle))),
-                twoPoint: (near, far) => near.Angle.Equals(far.Angle, Angle.FromRadians(Quantities.Exact(tolerances.Angle))) && near.Up.IsParallelTo(far.Up, tolerances.Angle) is 1)
+                perspective: (near, far) => Math.Abs(near.Radians - far.Radians) <= tolerances.Angle,
+                twoPoint: (near, far) => Math.Abs(near.Radians - far.Radians) <= tolerances.Angle && near.Up.IsParallelTo(far.Up, tolerances.Angle) is 1)
             .IfNone(noneValue: false);
 
     // --- [INTERPOLATION]
@@ -72,7 +65,7 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         Func<double, Quaternion> turn = CameraLens.Shortest(Quaternion.Rotation(Plane.WorldXY, Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame));
         Func<double, CameraLens> lens = Lens.Toward(to.Lens);
         return progress => Fault.Unless(turn(progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress).Map(_ => {
-            Plane aimed = turned with { Origin = Target + (progress * (to.Target - Target)) };
+            Plane aimed = turned with { Origin = Target + progress * (to.Target - Target) };
             return new CameraPose(aimed with { Origin = aimed.PointAt(double.Lerp(near.X, far.X, progress), double.Lerp(near.Y, far.Y, progress), double.Lerp(near.Z, far.Z, progress)) }, aimed.Origin, lens(progress));
         });
     }
@@ -95,9 +88,7 @@ public static class Cameras {
            from lens in camera.IsParallelProjection
                ? Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
                    .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom))))
-               : Angle.FromRadians(Quantities.Exact(camera.CameraAngle)) switch {
-                   var angle => camera.IsTwoPointPerspectiveProjection ? (CameraLens)new CameraLens.TwoPoint(angle, camera.CameraUp) : new CameraLens.Perspective(angle),
-               }
+               : camera.IsTwoPointPerspectiveProjection ? (CameraLens)new CameraLens.TwoPoint(camera.CameraAngle, camera.CameraUp) : new CameraLens.Perspective(camera.CameraAngle)
            select new CameraPose(frame, camera.TargetPoint, lens);
 
     public static IO<CameraPose> Read(RhinoViewport viewport)
@@ -120,10 +111,10 @@ public static class Cameras {
                        select framed,
                    perspective: static (state, perspective) =>
                        Fault.Unless(state.Camera.ChangeToPerspectiveProjection(state.Distance, symmetricFrustum: true, state.Camera.Camera35mmLensLength), RhinoReason.Declined, perspective)
-                           .Map(_ => state.Camera.CameraAngle = perspective.Angle.Radians.ToDouble()).Map(static _ => unit),
+                           .Map(_ => state.Camera.CameraAngle = perspective.Radians).Map(static _ => unit),
                    twoPoint: static (state, twoPoint) =>
                        Fault.Unless(state.Camera.ChangeToTwoPointPerspectiveProjection(state.Distance, twoPoint.Up, state.Camera.Camera35mmLensLength), RhinoReason.Declined, twoPoint)
-                           .Map(_ => state.Camera.CameraAngle = twoPoint.Angle.Radians.ToDouble()).Map(static _ => unit))
+                           .Map(_ => state.Camera.CameraAngle = twoPoint.Radians).Map(static _ => unit))
                from located in Fault.Unless(camera.SetCameraLocation(pose.Frame.Origin), RhinoReason.Declined, pose.Frame.Origin)
                    .Map(_ => camera.TargetPoint = pose.Target)
                select unit;

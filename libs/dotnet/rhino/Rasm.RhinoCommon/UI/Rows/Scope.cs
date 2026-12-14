@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Persistence;
@@ -59,33 +60,37 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
 
     public static ControlRows Fixed(Seq<Row> rows) => new(_ => IO.pure(rows)) { Fill = rows.Exists(static row => row.Shape.Fills) };
 
-    public static ControlRows Stored<TState>(string owner, Func<RowScope, Preference<TState>> store, TState @default, Func<TState, Func<TState, IO<Unit>>, Seq<Row>> rows)
-        where TState : notnull
-        => fun((RowScope scope) => ValueBinding.Of(owner, @default, store(scope))) switch {
-            var binding => new ControlRows(scope =>
-                from bound in IO.lift(() => new BindingGroup(Seq(binding(scope))))
-                from shown in scope.Shown(bound)
-                from value in IO.lift(shown.Recalled(owner, @default))
-                select rows(value, next => scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit))) {
-                Signals = scope => IO.pure(Seq(store(scope).Signal)),
-                Bound = Some(binding),
-            },
+    public static ControlRows Stored<TState>(string owner, Func<RowScope, Preference<TState>> store, TState @default, Func<TState, RowValue<TState>, Seq<Row>> rows)
+        where TState : notnull {
+        ValueBinding Binding(RowScope scope) => ValueBinding.Of(owner, @default, store(scope));
+        return new(scope =>
+            from bound in IO.lift(() => new BindingGroup([Binding(scope)]))
+            let read = scope.Read(bound).Bind(values => IO.lift(values.Recalled(owner, @default)))
+            from value in read
+            select rows(value, new RowValue<TState>([new RowTarget<TState>(
+                read.Map(Some),
+                next => scope.Preview(bound, ValueSet.Fields(owner, next)),
+                (restore, next) => restore >> scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit)) { Shown = IO.pure(Some(value)) }]))) {
+            Signals = scope => IO.pure(Seq(store(scope).Signal)),
+            Bound = Some(Binding),
         };
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Listeners<T> {
-    private readonly Atom<HashMap<object, Func<T, IO<Unit>>>> _registered = Atom(HashMap<object, Func<T, IO<Unit>>>());
+    private event Func<T, IO<Unit>>? Heard;
 
     public IO<Unit> Listen(Func<T, IO<Unit>> heard)
-        => from key in IO.lift(static () => new object())
-           from added in _registered.SwapIO(held => held.Add(key, heard))
-           from removal in Products.Released(() => _registered.Swap(held => held.Remove(key)))
-           select unit;
+        => use(() => {
+            Heard += heard;
+            return heard;
+        }, held => Heard -= held).Map(unit);
 
     public IO<Unit> Raise(T value)
-        => _registered.ValueIO.Bind(held => held.IsEmpty ? IO.pure(unit) : Products.Each(held.Values.ToSeq().Map(heard => heard(value))).Map(unit));
+        => IO.lift(() => toSeq(Heard?.GetInvocationList() ?? []).Map(heard => ((Func<T, IO<Unit>>)heard)(value)).Strict())
+            .Bind(static raised => Products.Each(raised)).Map(unit);
 }
 
 public sealed record RowScope {
@@ -104,7 +109,7 @@ public sealed record RowScope {
 
     private Atom<CommitMode> Moded { get; }
     private Listeners<Seq<EntryKey>> Changes { get; } = new();
-    private Atom<bool> Visible { get; init; } = Atom(value: true);
+    private Ref<bool> Visible { get; init; } = Ref(value: true);
     private Listeners<bool> Visibilities { get; init; } = new();
 
     // --- [OPENING]
@@ -114,7 +119,9 @@ public sealed record RowScope {
     internal RowScope Nested(SettingsNode settings, Option<HistoryBinding> history, Option<Preference<HashSet<EntryKey>>> locks)
         => Separated(Visible.Value) with { Settings = Some(settings), History = history, Locks = locks };
 
-    internal RowScope Separated(bool visible) => this with { Visible = Atom(visible), Visibilities = new Listeners<bool>() };
+    internal RowScope Within(string name, int index) => this with { Settings = Settings.Map(node => node.Child(index is 0 ? name : string.Create(CultureInfo.InvariantCulture, $"{name}-{index}"))) };
+
+    internal RowScope Separated(bool visible) => this with { Visible = Ref(visible), Visibilities = new Listeners<bool>() };
 
     public IO<CommitMode> Mode => Moded.ValueIO;
 
@@ -122,7 +129,7 @@ public sealed record RowScope {
 
     internal IO<bool> Visibility => Visible.ValueIO;
 
-    internal IO<Unit> Shown(bool visible) => Visibility.Bind(prior => unless(prior == visible, writeIO(Visible, visible).Bind(Visibilities.Raise)).As());
+    internal IO<Unit> Shown(bool visible) => Visible.Exchange(_ => visible).Bind(prior => unless(prior == visible, Visibilities.Raise(visible)).As());
 
     internal IO<Unit> OnVisibility(Func<bool, IO<Unit>> heard) => Visibilities.Listen(heard) >> Visibility.Bind(heard);
 
@@ -133,7 +140,7 @@ public sealed record RowScope {
     public IO<Unit> Listen(Func<Seq<EntryKey>, IO<Unit>> heard) => Changes.Listen(heard);
 
     internal HostEvent<T> Listened<T>(Func<RowScope, IO<T>> read, [CallerArgumentExpression(nameof(read))] string label = "")
-        => new(label, deliver => Listen(_ => read(this).Bind(deliver)));
+        => new(label, (_, deliver) => Listen(_ => read(this).Bind(value => IO.lift(() => deliver(value)))));
 
     // --- [STORES]
 
@@ -168,15 +175,13 @@ public sealed record RowScope {
     public IO<HashSet<EntryKey>> Locked
         => Locks.Match(Some: static store => store.Read, None: static () => IO.pure(HashSet<EntryKey>()));
 
-    public IO<Unit> Lock(Seq<EntryKey> keys, bool locked)
-        => Locks.Match(
-            Some: store =>
-                from held in Locked
-                let next = locked ? held.Union(keys) : held.Except(keys)
-                from written in store.Write(next)
-                from changed in Changed(keys)
-                select unit,
-            None: static () => IO.pure(unit));
+    public IO<Unit> Lock(Func<HashSet<EntryKey>, HashSet<EntryKey>> change)
+        => from store in IO.lift(() => Conversions.Required(Locks))
+           from held in store.Read
+           let next = change(held)
+           from written in store.Write(next)
+           from changed in Changed(toSeq(held.SymmetricExcept(next)))
+           select unit;
 
     // --- [COMMITS]
 
@@ -198,7 +203,15 @@ public sealed record RowScope {
            from changed in Changed(toSeq(diff.Changes.Keys))
            select diff;
 
-    public IO<ValueSet> Shown(BindingGroup bound)
+    internal IO<IO<Unit>> Preview(BindingGroup bound, ValueSet incoming)
+        => Mode.Bind(mode => mode.Drafts
+            ? IO.pure(unitIO)
+            : from locks in Locked
+              from before in bound.Capture
+              from applied in bound.Apply(incoming, locks)
+              select bound.Apply(before, []).Map(unit));
+
+    public IO<ValueSet> Read(BindingGroup bound)
         => from captured in bound.Capture
            from edits in Edits
            select edits.Entries.IsEmpty ? captured : Owned(bound, edits).Over(captured, []);

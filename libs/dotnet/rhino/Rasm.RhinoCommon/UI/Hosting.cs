@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.UI.Rows;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
@@ -78,7 +79,7 @@ internal sealed class ViewBody {
         => from scope in IO.env
            from hidden in nested.Shown(visible: false)
            from content in ViewOps.Realize(row.Children, nested)
-           from clicks in actions.TraverseM(action => CommandRows.Press(action, nested)).As()
+           from clicks in actions.MapM(action => CommandHost.Open([[action]], nested).Map(static host => host.Press))
            from built in use(IO.lift(() => new ViewBody(row, content, nested, enclosing, bindings, clicks, listening, scope)), static body => body.Scope.Shown(visible: false))
            from visibility in enclosing.OnVisibility(_ => built.Evaluated)
            select built;
@@ -156,7 +157,7 @@ internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Fr
 
     internal static IO<(ViewBody Body, Control Frame)> Styled(IO<(ViewBody Body, Control Frame)> opened)
         => from held in opened
-           from styled in IO.lift(() => { held.Frame.UseRhinoStyle(); })
+           from styled in IO.lift(held.Frame.UseRhinoStyle)
            select held;
 
     // --- [CALLBACKS]
@@ -165,11 +166,6 @@ internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Fr
         => Session.Run(visible
             ? Realizing.Bind(static held => held.Body.Shown(visible: true))
             : Current.Traverse(static body => body.Shown(visible: false)).As().Map(static _ => unit));
-
-    internal bool Activated(bool active) {
-        Shown(active);
-        return true;
-    }
 
     internal Unit Reread() => Session.Run(Current.Traverse(static body => body.Reread).As());
 
@@ -185,7 +181,7 @@ internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Fr
                 from bindings in ViewOps.Tree(row, scope)
                 let fields = bindings.Keys().Map(static key => (Caption: EntryKey.Name(key.Path), Key: key))
                 let pass =
-                    scope.Shown(bindings).Bind(shown => Getters.Choice(doc, new GetterRequest<GetOption, bool>(row.Caption) {
+                    scope.Read(bindings).Bind(shown => Getters.Choice(doc, new GetterRequest<GetOption, bool>(row.Caption) {
                         Accept = new() { Nothing = Some(new NothingEntry<bool>(None, IO.pure(value: true))) },
                         Options =
                             from field in fields
@@ -197,7 +193,7 @@ internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Fr
                                 _ => Getters.Text(
                                     doc,
                                     new EntryRequest<GetString, string, bool>(field.Caption) { Default = text },
-                                    literal: true,
+                                    TextEntry.Literal,
                                     entered => scope.Commit(bindings, new ValueSet(HashMap((field.Key, entered.Value)))).Map(value: false))),
                     }))
                 from ended in pass.RepeatUntil(static ended => ended)
@@ -227,6 +223,25 @@ public class HostFrame : Panel {
         Conversions.Present(disposing, Hosted).Iter(static held => held.Dispose());
         base.Dispose(disposing);
     }
+}
+
+internal sealed class PageFrame(Func<IO<(ViewBody Body, Control Frame)>> realize) : IDisposable {
+    private readonly Lazy<HostFrame> _frame = new(() => new HostFrame(() => HostedView.Styled(realize())));
+
+    internal HostFrame Control => _frame.Value;
+
+    private Option<HostFrame> Opened => _frame.IsValueCreated ? Some(_frame.Value) : None;
+
+    internal bool Activated(bool active) {
+        (active ? Some(_frame.Value) : Opened).Iter(frame => frame.Hosted.Shown(active));
+        return true;
+    }
+
+    internal Unit Reread() => Opened.Iter(static frame => frame.Hosted.Reread());
+
+    internal bool Run(Func<ViewBody, IO<Unit>> step) => Opened.ForAll(frame => frame.Hosted.Run(step));
+
+    public void Dispose() => Opened.Iter(static frame => frame.Dispose());
 }
 
 internal sealed class HostedWindow : Form {
@@ -272,10 +287,10 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, View.Panel>, IPan
 
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly View.Page _row;
-    private readonly Option<RhinoDoc> _document;
+    private readonly PageFrame _frame;
 
     internal DefinedOptionsPage(View.Page row, Option<RhinoDoc> document) : base(row.Caption) {
-        (_row, _document) = (row, document);
+        (_row, _frame) = (row, new PageFrame(() => HostedView.Opened(row, document, row.Commit, Some(Marking))));
         (NavigationTextIsBold, NavigationTextColor) = (row.NavigationBold, Conversions.Unset(row.NavigationColor));
     }
 
@@ -287,26 +302,25 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
                 None: () => IO.lift(Image? () => Session.PlugIn.Icon(pixels)))),
             failed: null);
 
-    public override HostFrame PageControl
-        => field ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(_row, _document, _row.Commit, Some(Marking))));
+    public override HostFrame PageControl => _frame.Control;
 
     public override bool ShowApplyButton => _row.Commit.Drafts;
 
     public override bool ShowDefaultsButton => _row.Store.IsSome;
 
-    public override bool OnActivate(bool active) => PageControl.Hosted.Activated(active);
+    public override bool OnActivate(bool active) => _frame.Activated(active);
 
     public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
 
-    public override bool OnApply() => PageControl.Hosted.Run(static body => body.Scope.Apply(body.Group));
+    public override bool OnApply() => _frame.Run(static body => body.Scope.Apply(body.Group));
 
-    public override void OnCancel() => PageControl.Hosted.Run(static body => body.Scope.Revert(body.Group));
+    public override void OnCancel() => _frame.Run(static body => body.Scope.Revert(body.Group));
 
-    public override void OnDefaults() => PageControl.Hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
+    public override void OnDefaults() => _frame.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
 
     public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_row, IO.pure(doc), new CommitMode.Immediate());
 
-    public void Dispose() => PageControl.Dispose();
+    public void Dispose() => _frame.Dispose();
 
     private IO<Unit> Marking(ViewBody body)
         => from listened in body.Scope.Listen(_ => Marked(body))
@@ -317,16 +331,22 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
         => from pending in body.Scope.Pending
            from shows in body.Scope.Holds(_row.Visible)
            from written in IO.lift(() => { Modified = pending; })
-           from removed in unless(shows, IO.lift(() => { RemovePage(); })).As()
+           from removed in unless(shows, IO.lift(RemovePage)).As()
            select unit;
 }
 
-internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPropertiesPage, IDisposable {
-    public override string EnglishPageTitle => row.Caption;
+internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
+    private readonly View.PropertiesPage _row;
+    private readonly PageFrame _frame;
 
-    public override string LocalPageTitle => row.Title.Local;
+    internal DefinedPropertiesPage(View.PropertiesPage row)
+        => (_row, _frame) = (row, new PageFrame(() => HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
 
-    public override PropertyPageType PageType => row.Subject.Switch(() => base.PageType, objects: static (fallback, held) => held.PageType.IfNone(fallback), viewport: static (_, _) => PropertyPageType.View);
+    public override string EnglishPageTitle => _row.Caption;
+
+    public override string LocalPageTitle => _row.Title.Local;
+
+    public override PropertyPageType PageType => _row.Subject.Switch(() => base.PageType, objects: static (fallback, held) => held.PageType.IfNone(fallback), viewport: static (_, _) => PropertyPageType.View);
 
     public override ObjectType SupportedTypes => Objects.Bind(static held => held.SupportedTypes).IfNone(() => base.SupportedTypes);
 
@@ -334,38 +354,37 @@ internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPro
 
     public override bool SupportsSubObjects => Objects.Bind(static held => held.SupportsSubObjects).IfNone(() => base.SupportsSubObjects);
 
-    public override int Index => row.Index.IfNone(() => base.Index);
+    public override int Index => _row.Index.IfNone(() => base.Index);
 
     public override Icon? PageIcon(Size sizeInPixels)
-        => Session.Run(row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
+        => Session.Run(_row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
 
-    public override HostFrame PageControl
-        => field ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
+    public override HostFrame PageControl => _frame.Control;
 
-    private Option<PageSubject.Objects> Objects => row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
+    private Option<PageSubject.Objects> Objects => _row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
 
     public override bool ShouldDisplay(ObjectPropertiesPageEventArgs e)
         => Session.Run(
-                Fin<bool> () => row.Subject.Switch(
+                Fin<bool> () => _row.Subject.Switch(
                     (Args: e, Objects: (Func<ObjectPropertiesPageEventArgs, bool>)base.ShouldDisplay),
                     objects: static (state, _) => state.Objects(state.Args),
                     viewport: static (state, held) => Optional(state.Args.Viewport).Exists(port => held.ViewportTypes.Contains(port.ViewportType))),
                 failed: false)
-            && row.Visible.ForAll(rule => Session.Run(RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(rule.Holds), failed: false));
+            && _row.Visible.ForAll(rule => Session.Run(RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(rule.Holds), failed: false));
 
-    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => PageControl.Hosted.Reread();
+    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _frame.Reread();
 
-    public override bool OnActivate(bool active) => PageControl.Hosted.Activated(active);
+    public override bool OnActivate(bool active) => _frame.Activated(active);
 
-    public override void OnHelp() => Session.Run(HelpTopic.Shown(row.Help));
+    public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
 
-    public void Dispose() => PageControl.Dispose();
+    public void Dispose() => _frame.Dispose();
 
     public override Result RunScript(ObjectPropertiesPageEventArgs e)
-        => HostedView.Scripted(row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
+        => HostedView.Scripted(_row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
 
     private Option<Func<ViewBody, IO<Unit>>> Refreshing
-        => row.Subject.Switch(
+        => _row.Subject.Switch(
             this,
             objects: static (page, _) => Some<Func<ViewBody, IO<Unit>>>(body =>
                 from attached in Subscriptions.Merged(body.Scope.Document.ToSeq()
@@ -396,7 +415,9 @@ internal static class ViewOps {
 
     public static IO<Control> Realize(Seq<Child> children, RowScope scope)
         => from stack in Containers.Frame(static () => new RhinoNestedStackLayout(Orientation.Vertical, RhinoLayout.SpacingType.Panel))
-           from parts in Runs(children).TraverseM(run => Part(run, scope)).As()
+           from parts in toSeq(Runs(children).IndexBy(static run => run.Lead.Name)).MapM(held => Part(held.item, held.item.Lead.Name.Match(
+               Some: name => scope.Within(name, held.index),
+               None: () => scope)))
            from configured in IO.lift(() => {
                stack.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                parts.Iter(part => stack.Items.Add(new StackLayoutItem(part.Body, part.Fill)));
@@ -416,8 +437,8 @@ internal static class ViewOps {
             .Map(body => (Body: body, Fill: run.Run.Exists(static child => child.Fill)));
 
     private static ControlRows Joined(Seq<ControlRows> runs)
-        => new(scope => runs.TraverseM(rows => rows.Read(scope)).As().Map(static rows => rows.Flatten())) {
-            Signals = scope => runs.TraverseM(rows => rows.Signals(scope)).As().Map(static signals => signals.Flatten()),
+        => new(scope => runs.MapM(rows => rows.Read(scope)).Map(static rows => rows.Flatten())) {
+            Signals = scope => runs.MapM(rows => rows.Signals(scope)).Map(static signals => signals.Flatten()),
             Fill = runs.Exists(static rows => rows.Fill),
         };
 
@@ -441,7 +462,7 @@ internal static class ViewOps {
     // --- [HANDLERS]
 
     public static IO<Unit> Handled<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Action<TArgs> react, [CallerArgumentExpression(nameof(add))] string label = "")
-        => use<EventHandler<TArgs>>(() => {
+        => use(() => {
             EventHandler<TArgs> handler = (_, args) => Session.Run(Fin<Unit> () => fun(react)(args), unit, label);
             add(handler);
             return handler;

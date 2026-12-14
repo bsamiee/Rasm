@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.UI.Styling;
 using Rhino;
 using Rhino.Commands;
@@ -23,11 +24,11 @@ public sealed partial class WindowLayout {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class HostPanels {
+public static partial class Showing {
 
     // --- [PLACEMENT]
 
-    public static IO<Unit> Show(View.Panel row, Panels.FloatPanelMode mode)
+    public static IO<Unit> Show(View.Panel row, Panels.FloatPanelMode mode = Panels.FloatPanelMode.Show)
         => row.Placement.Switch(
             (Panel: row.Identity.GUID, Mode: mode),
             last: static (at, _) => Docked(at.Panel, at.Mode, IO.pure(Option<Guid>.None)),
@@ -49,6 +50,14 @@ public static class HostPanels {
 
     public static IO<Unit> Icon(View.Panel row, IconResource icon)
         => Icons.DrawingIcon(icon, IconSlot.PanelTab).Bind(drawn => IO.lift(() => Panels.ChangePanelIcon(row.Identity, drawn)));
+
+    // --- [TOOLBARS]
+
+    public static IO<Seq<ToolbarGroup>> Groups(Guid file)
+        => IO.lift(() => Toolbars.OpenGroups(file).ToFin(Fault.Of(RhinoReason.Missing, file)));
+
+    public static Preference<bool> Sidebar { get; } =
+        Preference.Property(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
 
     // --- [EVENTS]
 

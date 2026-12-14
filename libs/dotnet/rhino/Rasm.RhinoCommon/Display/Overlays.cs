@@ -279,7 +279,7 @@ public sealed class RenderState {
     public static Action<DisplayPipeline> Around(Seq<RenderState> states, Action<DisplayPipeline> draw) {
         (Option<FrameState> Frame, Action<DisplayPipeline> Body) plan = states.FoldBack(
             (Frame: Option<FrameState>.None, Body: draw),
-            static (next, state) => state._kind.Match<(Option<FrameState>, Action<DisplayPipeline>)>(
+            static (next, state) => state._kind.Match(
                 Left: frame => frame.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place)
                     && next.Frame.Exists(static inner => inner.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth))
                     ? (Some(frame), WithinFrame(next.Frame, next.Body))

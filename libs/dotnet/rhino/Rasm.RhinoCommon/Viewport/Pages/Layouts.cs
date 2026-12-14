@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Document.Units;
 using NodaTime.Text;
 using Rasm.RhinoCommon.Persistence;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -67,11 +68,11 @@ public static class Layouts {
 
     public static IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, TitleSource> sources, HashMap<TitleField, string> entries)
         => from block in IO.lift(TitleBlock.Validated(toSeq(sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
-           from written in toSeq(sources.Filter((field, _) => entries.ContainsKey(field)).AsIterable()).TraverseM(entry =>
+           from written in toSeq(sources.Filter((field, _) => entries.ContainsKey(field)).AsIterable()).MapM(entry =>
                Stored(doc, page, entry.Value, block.Values.Find(entry.Key).Map(static value => value.Switch(
                    text: static text => text.Value,
                    revision: static revision => revision.Index.ToString(),
-                   date: static date => LocalDatePattern.Iso.Format(date.Day))))).As()
+                   date: static date => LocalDatePattern.Iso.Format(date.Day)))))
            select unit;
 
     private static IO<Unit> Stored(RhinoDoc doc, RhinoPageView page, TitleSource source, Option<string> text)
@@ -143,7 +144,7 @@ public static class Layouts {
     public static IO<Unit> Number(RhinoDoc doc, NamingStandard grammar, HashMap<TitleField, TitleSource> sources)
         => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
            let positions = toHashMap(StandardName.Positions(Numbered(pages, grammar)).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
-           from written in pages.TraverseM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber), sources)).As()
+           from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber), sources))
            select unit;
 
     public static IO<Unit> NumberFollowsPages(NamingStandard grammar, HashMap<TitleField, TitleSource> sources)
@@ -163,7 +164,7 @@ public static class Layouts {
         => Seq(
                 (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
                 (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
-            .TraverseM(entry => sources.Find(entry.Field).Traverse(source => Stored(doc, page, source, entry.Text)).As()).As()
+            .MapM(entry => sources.Find(entry.Field).Traverse(source => Stored(doc, page, source, entry.Text)).As())
             .Map(unit);
 
     // --- [FRAMES]
@@ -174,7 +175,7 @@ public static class Layouts {
         => from layer in Rows.Find(doc.Layers, style.Layer)
            from lettering in Rows.Find(doc.DimStyles, style.Lettering)
            let marks = Marks(doc, style, lettering, sheet)
-           let name = $"{FrameKey} {ContentKeys.Of<FrameStyle>(stream => marks.Fold(stream.Integer(layer.Index), static (held, mark) => mark.Fields(held))).Id:N}"
+           let name = $"{FrameKey} {ContentKeys.Of(FrameKey, stream => marks.Fold(stream.Integer(layer.Index), static (held, mark) => mark.Fields(held))).Id:N}"
            from definition in Defined(doc, name, layer.Index, marks)
            from present in new ObjectTarget.Lookup(objects => objects.FindByUserString(FrameKey, "*", caseSensitive: true, searchGeometry: false, searchAttributes: true,
                    new ObjectEnumeratorSettings { SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true }))
@@ -195,7 +196,7 @@ public static class Layouts {
     private static IO<int> Defined(RhinoDoc doc, string name, int layer, Seq<DrawnMark> marks)
         => Optional(doc.InstanceDefinitions.Find(name)).Match(
             Some: static held => IO.pure(held.Index),
-            None: marks.TraverseM(static mark => IO.lift(mark.Shape).Bind(static made => use(() => made))).As().Bind(shapes => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, shapes.Map(static shape => new GeometryPair(shape, None)), (geometry, attributes) => IO.lift(() => {
+            None: marks.MapM(static mark => IO.lift(mark.Shape).Bind(static made => use(() => made))).Bind(shapes => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, shapes.Map(static shape => new GeometryPair(shape, None)), (geometry, attributes) => IO.lift(() => {
                 attributes.Zip(marks).Iter(row => {
                     row.First.LayerIndex = layer;
                     row.Second.PlotWeight.Iter(stroke => (row.First.PlotWeightSource, row.First.PlotWeight) = (ObjectPlotWeightSource.PlotWeightFromObject, stroke));

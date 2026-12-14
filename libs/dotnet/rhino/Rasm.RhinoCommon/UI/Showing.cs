@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.UI;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Showing {
+public static partial class Showing {
 
     // --- [WINDOWS]
 
@@ -35,7 +35,7 @@ public static class Showing {
                window.UseRhinoStyle();
                window.ClientSize = Size.Ceiling(held.Frame.GetPreferredSize());
                window.Row.Configure.Iter(configure => configure(window));
-               window.Location = Eto.Drawing.Point.Round((PointF)main.Bounds.Center - ((SizeF)window.Size / 2f));
+               window.Location = Eto.Drawing.Point.Round((PointF)main.Bounds.Center - (SizeF)window.Size / 2f);
                window.LocalizeAndRestore(window.Row.Identity);
            })
            from edges in ViewOps.Loaded(window, held.Body.Showing)
@@ -43,13 +43,13 @@ public static class Showing {
 
     // --- [DIALOGS]
 
-    public static IO<Option<Unit>> ShowSemiModal(View.Dialog row, RhinoDoc doc)
+    public static IO<Answer<Unit>> Show(View.Dialog row, RhinoDoc doc)
         => row.Suppression.Match(
-            Some: shows => HostDialogs.Suppressing(shows, box => Presented(row, doc, Some(box))),
-            None: () => Presented(row, doc, None).Map(Some));
+            Some: shows => Suppressing(shows, box => Presented(row, doc, Some(box))),
+            None: () => Presented(row, doc, None).Map(static Answer<Unit> (accepted) => new Answer<Unit>.Given(accepted)));
 
     private static IO<Unit> Presented(View.Dialog row, RhinoDoc doc, Option<CheckBox> box)
-        => (from attended in HostDialogs.s_attended
+        => (from attended in s_attended
             from dialog in use(static () => new CommandDialog())
             from body in ViewBody.Open(row, Some(doc), new CommitMode.Deferred(ValueSet.Of([])), None)
             let apply = body.Scope.Apply(body.Group)

@@ -22,14 +22,14 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     [SupportedOSPlatform("macos")]
     internal static IO<HashMap<Guid, HashMap<Guid, Guid>>> DisplayMaterialRefs(RhinoDoc doc, Seq<Guid> ids)
-        => IO.lift(() => DocumentRows.Read<rasm_rhino_override, rasm_rhino_override>(ids, identity, context => ReadOverrides(doc, ids, context)))
+        => IO.lift(() => NativeRows.Read<rasm_rhino_override, rasm_rhino_override>(ids, identity, context => ReadOverrides(doc, ids, context)))
             .Map(static rows => rows.Fold(HashMap<Guid, HashMap<Guid, Guid>>(), static (held, row) =>
                 held.AddOrUpdate(row.object_id, held.Find(row.object_id).IfNone(HashMap<Guid, Guid>()).AddOrUpdate(row.viewport, row.material)))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadOverrides(RhinoDoc doc, Seq<Guid> ids, nint context) {
         fixed (Guid* held = ids.AsSpan())
-            return NativeMethods.rasm_rhino_document_overrides_read(doc.RuntimeSerialNumber, held, (nuint)ids.Count, (void*)context, &DocumentRows.Delivered);
+            return NativeMethods.rasm_rhino_document_overrides_read(doc.RuntimeSerialNumber, held, (nuint)ids.Count, (void*)context, &NativeRows.Delivered);
     }
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode)
@@ -62,7 +62,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
             from planned in Products.Each(objects.Map(found => Planned(found, slots, current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))))
             let writes = toHashMap(planned.Somes().Map(static row => (row.Id, row)))
             let apply = AttributeEdits.Modify(doc, objects, found =>
-                writes.Find(found.Id).Map(static row => Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write).ToSeq(), quiet: true)
+                writes.Find(found.Id).Map(static row => Step.Write<ObjectAttributes>(staged => Written(staged, row))).ToSeq(), quiet: true)
             from written in writes.IsEmpty ? IO.pure(Seq<Guid>())
                 : doc.UndoRecordingIsActive ? Commits.WithinRedraw(doc, redraw, apply)
                 : Commits.Commit(doc, "Apply display mode rules", redraw, apply).Map(static result => result.Value)
@@ -102,7 +102,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
                 watcher.AddRhinoObject += h;
                 watcher.UndeleteRhinoObject += h;
             }).Documents(static args => args.TheObject?.Document), static args => Optional(args.TheObject)),
-            Touches(Subscriptions.Inline<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
+            Touches(Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
                 .Documents(static args => args.Document is { UndoActive: false, RedoActive: false } doc ? doc : null), static args => Optional(args.RhinoObject)),
             Touches(Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h)
                 .Documents(static args => args.Document), static _ => Option<RhinoObject>.None),

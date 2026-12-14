@@ -2,7 +2,9 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.UI.Rows;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino.UI.Controls;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.UI;
 
@@ -12,7 +14,7 @@ public sealed record TabRow(string Caption, IterableNE<Child> Body) {
     public Option<IconResource> Icon { get; init; }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record ContainerRow {
     public sealed record Split(string Name, IterableNE<Child> First, IterableNE<Child> Second) : ContainerRow {
         public double Position { get; init; } = 0.5d;
@@ -59,8 +61,8 @@ internal static class Containers {
 
     private static IO<Control> Split(ContainerRow.Split split, RowScope scope)
         => from splitter in use(() => new Splitter { ID = split.Name, FixedPanel = SplitterFixedPanel.None, SplitterWidth = RhinoLayout.SplitterWidth })
-           let stored = Preference.Setting(SettingsNode.Current.Child("splitter-positions"), split.Name, split.Position, hidden: true)
-           from position in stored.Read
+           let stored = scope.Settings.Map(node => Preference.Setting(node, "Position", split.Position, hidden: true))
+           from position in stored.Map(static held => held.Read).IfNone(IO.pure(split.Position))
            from first in ViewOps.Realize(toSeq(split.First), scope)
            from second in ViewOps.Realize(toSeq(split.Second), scope)
            from configured in IO.lift(() => {
@@ -68,16 +70,17 @@ internal static class Containers {
                (splitter.Panel1, splitter.Panel2, splitter.RelativePosition) = (first, second, position);
            })
            from attached in Subscriptions.On<EventArgs>(h => splitter.PositionChangeCompleted += h, h => splitter.PositionChangeCompleted -= h)
-               .Attach(_ => IO.lift(() => splitter.RelativePosition).Bind(stored.Write))
+               .Attach(_ => stored.Traverse(held => IO.lift(() => splitter.RelativePosition).Bind(held.Write)).As().Map(static _ => unit))
            select (Control)splitter;
 
     // --- [TABS]
 
     private static IO<Control> Tabs(ContainerRow.Tabs tabs, RowScope scope)
         => from control in use(static () => new TabControl())
-           from pages in toSeq(tabs.Pages).TraverseM(page =>
+           from pages in toSeq(tabs.Pages.IndexBy(static page => page.Caption)).MapM(held =>
                from tab in use(static () => new TabPage())
-               let paged = scope.Separated(visible: false)
+               let page = held.item
+               let paged = scope.Within(page.Caption, held.index).Separated(visible: false)
                from body in ViewOps.Realize(toSeq(page.Body), paged)
                from placed in IO.lift(() => {
                    (tab.Text, tab.Content) = (LocalText.Of(page.Caption).Local, body);
@@ -85,8 +88,8 @@ internal static class Containers {
                })
                from themed in page.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, control, frames => tab.Image = frames)).As()
                from sections in paged.OnVisibility(visible => SectionHolder.HolderVisible(body, visible))
-               select (Tab: tab, Scope: paged)).As()
-           let shown = scope.Visibility.Bind(visible => Products.Each(pages.Map(page => page.Scope.Shown(visible && ReferenceEquals(page.Tab, control.SelectedPage))))).Map(unit)
+               select (Tab: tab, Scope: paged))
+           let shown = scope.Visibility.Bind(visible => Products.Each(pages.Map(page => page.Scope.Shown(visible && ReferenceEquals(page.Tab, control.SelectedPage)))).Map(static _ => unit))
            from enclosing in scope.OnVisibility(_ => shown)
            from selected in Subscriptions.On<EventArgs>(h => control.SelectedIndexChanged += h, h => control.SelectedIndexChanged -= h).Attach(_ => shown)
            select (Control)control;
@@ -95,7 +98,7 @@ internal static class Containers {
 
     private static IO<Control> Tiles(ContainerRow.Tiles tiles, RowScope scope)
         => from row in use(static () => new TopRowButtonLayout { ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
-           from cells in toSeq(tiles.Cells).TraverseM(command => CommandControl.Button(command, IconSlot.PanelButton, scope)).As()
-           from configured in IO.lift(() => cells.Iter(cell => row.Items.Add(cell.Control)))
+           from cells in toSeq(tiles.Cells).MapM(command => CommandHost.Open([[command]], scope).Bind(static host => host.Buttons(IconSlot.PanelButton)))
+           from configured in IO.lift(() => cells.Iter(cell => row.Items.Add(cell)))
            select (Control)row;
 }

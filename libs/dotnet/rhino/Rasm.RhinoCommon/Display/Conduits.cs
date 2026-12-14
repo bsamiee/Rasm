@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -31,12 +32,12 @@ public sealed record ConduitChannel {
     public static ConduitChannel ZoomExtents(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box) => Conduit(_ => new ZoomExtentsConduit(box));
 
     public static ConduitChannel Culling(Func<CullObjectEventArgs, bool> culled)
-        => Conduit(definition => new CullingConduit(args => definition.Scope.AcceptsSelection(args.RhinoObject) && culled(args)));
+        => Conduit(definition => new CullingConduit(definition.Scope.Selection is ObjectSelection.Unselected ? args => definition.Scope.AcceptsSelection(args.RhinoObject) && culled(args) : culled));
 
     public static ConduitChannel PreDrawObjects(Action<DrawEventArgs> draw) => Conduit(_ => new PreDrawObjectsConduit(draw));
 
     public static ConduitChannel PreDrawObject(Func<DrawObjectEventArgs, bool> drawn)
-        => Conduit(definition => new PreDrawObjectConduit(args => !definition.Scope.AcceptsSelection(args.RhinoObject) || drawn(args)));
+        => Conduit(definition => new PreDrawObjectConduit(definition.Scope.Selection is ObjectSelection.Unselected ? args => !definition.Scope.AcceptsSelection(args.RhinoObject) || drawn(args) : drawn));
 
     public static ConduitChannel PostDrawObjects(Action<DrawEventArgs> draw) => Conduit(_ => new PostDrawObjectsConduit(draw));
 
@@ -49,28 +50,39 @@ public sealed record ConduitChannel {
     // --- [EVENTS]
 
     public static ConduitChannel PreDrawTransparentObjects(Action<DrawEventArgs> draw)
-        => Event(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h, static args => args.Viewport, static _ => null, draw);
+        => new() {
+            Attach = (_, shows) => Event<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h,
+                shows is null ? draw : args => Conversions.Present(shows(args.Viewport), args).Iter(draw)),
+        };
 
     public static ConduitChannel PostDrawObject(Action<DrawObjectEventArgs> draw)
-        => Event(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h, static args => args.Viewport, static args => args.RhinoObject, draw);
+        => new() {
+            Attach = (definition, shows) => {
+                FrozenSet<Guid> ids = definition.Scope.Objects.ToFrozenSet();
+                Action<DrawObjectEventArgs> scoped = definition.Scope == new ObjectScope() ? draw : args => Conversions.Present(args.RhinoObject is not { } drawn || definition.Scope.Holds(drawn, ids), args).Iter(draw);
+                return shows is null
+                    ? Drawn(scoped)
+                    : new FrameScope(shows) switch {
+                        var frame => Event<DrawEventArgs>(static h => DisplayPipeline.PreDrawObjects += h, static h => DisplayPipeline.PreDrawObjects -= h, frame.Open)
+                            .Bind(_ => Drawn(args => Conversions.Present(frame.Shows(args.Viewport), args).Iter(scoped))),
+                    };
+            },
+        };
+
+    private static IO<Option<DisplayConduit>> Drawn(Action<DrawObjectEventArgs> draw)
+        => Event(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h, draw);
 
     public static ConduitChannel InitFrameBuffer(Action<InitFrameBufferEventArgs> draw)
-        => Event(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, static _ => null, static _ => null, draw);
+        => new() { Attach = (_, _) => Event(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, draw) };
 
     private static ConduitChannel Conduit(Func<ConduitDefinition, DisplayConduit> made) => new() { Attach = (definition, _) => IO.lift(() => Some(made(definition))) };
 
-    private static ConduitChannel Event<TArgs>(
-        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, RhinoViewport?> viewport, Func<TArgs, RhinoObject?> drawn, Action<TArgs> draw)
-        => new() {
-            Attach = (definition, shows) => use(() => {
-                FrozenSet<Guid> ids = definition.Scope.Objects.ToFrozenSet();
-                bool scoped = definition.Scope != new ObjectScope();
-                EventHandler<TArgs> handler = (_, args) =>
-                    ((shows is null || viewport(args) is not { } port || shows(port)) && (!scoped || drawn(args) is not { } obj || definition.Scope.Holds(obj, ids)) ? draw : static _ => { })(args);
-                add(handler);
-                return handler;
-            }, remove).Map(static _ => Option<DisplayConduit>.None),
-        };
+    private static IO<Option<DisplayConduit>> Event<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Action<TArgs> draw)
+        => use(() => {
+            EventHandler<TArgs> handler = (_, args) => draw(args);
+            add(handler);
+            return handler;
+        }, remove).Map(static _ => Option<DisplayConduit>.None);
 
     // --- [LISTS]
 
@@ -143,6 +155,18 @@ public sealed record ConduitDefinition(Seq<ConduitChannel> Channels) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+file sealed class FrameScope(Func<RhinoViewport, bool> shows) {
+    private (Guid Viewport, bool Shown) _drawing;
+
+    public void Open(DrawEventArgs args) => _drawing = (args.Viewport.Id, shows(args.Viewport));
+
+    public bool Shows(RhinoViewport viewport) {
+        Guid id = viewport.Id;
+        _drawing = _drawing.Viewport == id ? _drawing : (id, shows(viewport));
+        return _drawing.Shown;
+    }
+}
+
 file sealed class BoundingBoxConduit(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box) : DisplayConduit {
     protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => box(e).Iter(e.IncludeBoundingBox);
 }
@@ -183,7 +207,8 @@ file sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : Di
         int stride = size.Width * 4;
         int length = stride * size.Height;
         _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length, pinned: true) : _frame;
-        (length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(_frame, 0), stride, length) ? read : static (_, _) => { })(size, _frame.AsSpan(0, length));
+        Conversions.Present(length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(_frame, 0), stride, length), size)
+            .Iter(copied => read(copied, _frame.AsSpan(0, length)));
     }
 
     protected override void OnEnable(bool enable) => _frame = enable ? _frame : [];
@@ -197,7 +222,7 @@ public static class Conduits {
            from shown in IO.lift(static () => Atom(FrozenSet<Guid>.Empty))
            from hosts in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
            from styles in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           from made in definition.Channels.TraverseM(channel => channel.Attach(definition, Shows(definition, shown))).As()
+           from made in definition.Channels.MapM(channel => channel.Attach(definition, Shows(definition, shown)))
            let conduits = made.Somes().Map(conduit => Filtered(conduit, definition)).Strict()
            from released in Products.Released(() => conduits.Iter(static conduit => conduit.Enabled = false))
            let styled = definition.Looks.Traverse(looks => Products.Replace(styles, Styled(definition, looks, shown))).As().Map(unit)
@@ -206,7 +231,9 @@ public static class Conduits {
            from watched in definition.Binding.Switch(
                refresh,
                everywhere: static (_, _) => IO.pure(unit),
-               bound: static (updated, bound) => ViewsChanged(bound.Document).Attach(_ => updated))
+               bound: (updated, bound) => ViewsChanged(bound.Document).Attach(_ => Resolved(bound)
+                   .Map(ports => !shown.Value.SetEquals(ports.Map(static port => port.Id))).Bracket().OnUiThread()
+                   .Bind(moved => when(moved, updated).As())))
            from changed in definition.Looks.Traverse(looks =>
                Subscriptions.Changed(looks).Attach(_ => restyled)
                >> SelectionChanged(definition.Binding).Attach(_ =>
@@ -268,8 +295,7 @@ public static class Conduits {
                     ? static (conduit, viewport) => conduit.ExclusiveBind(viewport)
                     : static (conduit, viewport) => conduit.Bind(viewport);
                 return Products.Replace(state.Hosts,
-                    from resolved in toSeq(bound.Sets).TraverseM(set => Viewports.Resolve(bound.Document, set)).As().Map(static sets => sets.Flatten())
-                    let ports = toSeq(resolved.Map(static row => (row.Viewport.Id, row.Viewport)).DistinctBy(static row => row.Id)).Strict()
+                    from ports in Resolved(bound)
                     let ids = ports.Map(static row => row.Id).Strict()
                     from native in Hosted(state.Definition, ids)
                     from marked in state.Shown.SwapIO(_ => ids.ToFrozenSet())
@@ -281,6 +307,10 @@ public static class Conduits {
                     }))
                     select unit);
             });
+
+    private static IO<Seq<(Guid Id, RhinoViewport Viewport)>> Resolved(ConduitBinding.Bound bound)
+        => toSeq(bound.Sets).MapM(set => Viewports.Resolve(bound.Document, set))
+            .Map(static sets => toSeq(sets.Flatten().Map(static row => (row.Viewport.Id, row.Viewport)).DistinctBy(static row => row.Id)).Strict());
 
     // --- [NATIVE]
 
@@ -298,7 +328,7 @@ public static class Conduits {
 
     private static IO<Unit> Attached(ConduitDefinition definition, Seq<Guid> ports, Seq<(ShownWidget? List, ConduitDefinition Settings, Seq<ObjectLook> Looks)> hosts)
         => hosts.IsEmpty || (definition.Binding is ConduitBinding.Bound && ports.IsEmpty) ? unitIO
-            : OperatingSystem.IsMacOS() ? hosts.TraverseM(host => Attached(host.List, host.Settings, host.Looks, ports)).As().Map(unit)
+            : OperatingSystem.IsMacOS() ? hosts.MapM(host => Attached(host.List, host.Settings, host.Looks, ports)).Map(unit)
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(ConduitDefinition)));
 
     [SupportedOSPlatform("macos")]

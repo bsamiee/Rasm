@@ -20,7 +20,7 @@ public abstract partial record EntryForm {
     public sealed record Secret : EntryForm;
 }
 
-public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<string>, IO<Unit>> Edited) : IRow<EntryRow> {
+public sealed record EntryRow(RowValue<string> Value, EntryForm Form) : IRow<EntryRow> {
     public Option<FileBrowse> Browse { get; init; }
     public Seq<FileTypeRow> Types { get; init; }
 
@@ -28,6 +28,7 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
 
     static IO<RowCells> IRow<EntryRow>.Realize(IO<EntryRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
+           from editor in RowEditor<string>.Open(latest.Map(static row => row.Value))
            from entry in first.Form.Switch(
                singleLine: static _ =>
                    from box in use(static () => new TextBox())
@@ -51,23 +52,25 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
                    static (held, handler) => held.TextChanged -= handler),
                static field => field.HasFocus,
                Some(Entries.Committing(entry.Field)),
-               edit => latest.Bind(row => row.Edited(edit)))
-           let shown = latest.Bind(row => show(row.Value))
-           let commit = fun((string path) => latest.Bind(row => row.Edited(new Edit<string>.Changed(Applies: true, path))))
-           from escaped in Entries.Cancelling(entry.Field).Attach(_ => latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown)
+               editor.Edited)
+           let shown = editor.Shown.Bind(show)
+           let commit = fun((Option<string> path) => path.Traverse(chosen => editor.Edited(new Edit<string>.Changed(Applies: true, chosen)) >> shown).As().Map(static _ => unit))
+           from escaped in Entries.Cancelling(entry.Field).Within(_ => editor.Edited(new Edit<string>.Cancel()) >> shown)
            from picked in first.Browse.Traverse(browse =>
-               from button in CommandControl.Button(
+               from host in CommandHost.Open([[
                    new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
                        new Invoke.Effect(held =>
                            from current in IO.lift(() => entry.Field.Text)
                            from row in latest
                            from path in browse.Asked(label, current, row.Types, held.Document).Map(static chosen => Some(chosen)) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
-                           from committed in path.Traverse(commit).As()
+                           from committed in commit(path)
                            select unit)),
-                   IconSlot.Small, scope)
-               from dropped in DataTransfer.Drops(entry.Field, latest.Map(static row => row.Types), commit)
-               select button.Control).As()
-           select new RowCells(entry.Shown, shown) { Pick = picked };
+               ]], scope)
+               from button in host.Buttons(IconSlot.Small)
+               from dropped in DataTransfer.Drops(entry.Field, latest.Map(static row => row.Types), files => commit(files.Head))
+               select button).As()
+           from following in editor.Following(shown)
+           select new RowCells(entry.Shown, shown >> following) { Pick = picked };
 }
 
 internal sealed record Entry(Control Shown, TextControl Field, Func<string> Read, Action<Option<string>> Write);
@@ -77,13 +80,13 @@ internal sealed record Entry(Control Shown, TextControl Field, Func<string> Read
 internal static class Entries {
     internal static HostEvent<Unit> Committing(TextControl field)
         => Subscriptions.Merged(
-            Subscriptions.Inline<EventArgs>(h => field.LostFocus += h, h => field.LostFocus -= h).Signal,
+            Subscriptions.On<EventArgs>(h => field.LostFocus += h, h => field.LostFocus -= h).Signal,
             Pressed(field, field is TextArea { AcceptsReturn: true } ? Application.Instance.CommonModifier | Keys.Enter : Keys.Enter));
 
     internal static HostEvent<Unit> Cancelling(TextControl field) => Pressed(field, Keys.Escape);
 
     private static HostEvent<Unit> Pressed(TextControl field, Keys keys)
-        => Subscriptions.Inline<EventHandler<KeyEventArgs>, KeyEventArgs>(
+        => Subscriptions.On<EventHandler<KeyEventArgs>, KeyEventArgs>(
                 h => field.KeyDown += h, h => field.KeyDown -= h, raise => (sender, args) => (args.KeyData == keys ? raise : null)?.Invoke(sender, args))
             .Choose(static args => {
                 args.Handled = true;

@@ -34,6 +34,8 @@ public sealed class Surface<TState> : Drawable where TState : notnull {
     }
 }
 
+internal sealed record SurfaceHandles(Func<PointF, Option<int>> Nearest, Func<Option<int>, IO<Unit>> Pick, Func<PointF, IO<Unit>> Add, IO<Unit> Remove);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Surfaces {
@@ -48,13 +50,17 @@ public static class Surfaces {
     // --- [DRAGS]
 
     public static IO<Unit> Dragged<T>(Control surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited) where T : notnull
+        => Dragged(surface, at, edited, static _ => unitIO);
+
+    private static IO<Unit> Dragged<T>(Control surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited, Func<MouseEventArgs, IO<Unit>> pressed) where T : notnull
         => from drag in atomIO(Option<(PointF From, bool Moved)>.None)
            let captured = IO.lift(() => surface.IsMouseCaptured)
            let freed = IO.lift(surface.ReleaseMouseCapture)
            from loaded in ViewOps.Loaded(surface, Products.Released(when(captured, freed).As()))
-           from pressed in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args =>
+           from down in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args =>
                from focused in IO.lift(surface.Focus)
                from begun in when(IO.lift(() => args.Buttons is MouseButtons.Primary && surface.CaptureMouse()), IO.lift(() => ignore(drag.Swap(_ => Some((args.Location, Moved: false)))))).As()
+               from hit in pressed(args)
                select unit)
            from moved in ViewOps.Admitted<MouseEventArgs>(h => surface.MouseMove += h, h => surface.MouseMove -= h,
                    args => surface.IsMouseCaptured && drag.Value.Exists(held => held.Moved || held.From != args.Location))
@@ -80,16 +86,16 @@ public static class Surfaces {
             .Min<Seq, (float Distance, int Index)>()
             .Map(static near => near.Index);
 
-    internal static IO<Unit> Handled(Control surface, Func<PointF, Option<int>> nearest, Func<Option<int>, IO<Unit>> pick, Func<PointF, IO<Unit>> add, IO<Unit> remove, IO<Unit> shown)
-        => from pressed in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args =>
-               from near in IO.lift(() => nearest(args.Location))
+    internal static IO<Unit> Edited<T>(Control surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited, SurfaceHandles handles, IO<Unit> shown) where T : notnull
+        => from dragged in Dragged(surface, at, edit => edited(edit) >> shown, args =>
+               from near in IO.lift(() => handles.Nearest(args.Location))
                let primary = args.Buttons is MouseButtons.Primary
-               from picked in when(IO.lift(() => primary || !surface.IsMouseCaptured), pick(near)).As()
-               from added in when(primary && near.IsNone, add(args.Location)).As()
+               from picked in when(IO.lift(() => primary || !surface.IsMouseCaptured), handles.Pick(near)).As()
+               from added in when(primary && near.IsNone, handles.Add(args.Location)).As()
                from redrawn in shown
                select unit)
-           from keyed in Subscriptions.Inline<KeyEventArgs>(h => surface.KeyDown += h, h => surface.KeyDown -= h).Attach(args =>
-               when(args.Key is Keys.Delete or Keys.Backspace, remove >> IO.lift(() => { args.Handled = true; }) >> shown).As())
+           from keyed in Subscriptions.On<KeyEventArgs>(h => surface.KeyDown += h, h => surface.KeyDown -= h).Within(args =>
+               when(args.Key is Keys.Delete or Keys.Backspace, handles.Remove >> IO.lift(() => { args.Handled = true; }) >> shown).As())
            select unit;
 
     // --- [FRAMES]

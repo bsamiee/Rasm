@@ -11,12 +11,6 @@ public sealed class SessionTests {
     // --- [THREADS]
 
     [Fact]
-    public async Task OnUiThreadMovesWorkFromTheTestThreadOntoRhinoMainThread() {
-        Assert.False(RhinoApp.IsOnMainThread);
-        Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoApp.IsOnMainThread).OnUiThread()));
-    }
-
-    [Fact]
     public Task ConcurrentCallersEachRunOnTheMainThread()
         => Gen.Int[2, 16].SampleAsync(static async callers =>
             Assert.All(

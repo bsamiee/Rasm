@@ -130,7 +130,7 @@ public static class Viewports {
     // --- [SIGNALS]
 
     public static readonly DocumentEvent<DrawEventArgs> ProjectionChanged =
-        Subscriptions.Inline<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h)
+        Subscriptions.On<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h)
             .DistinctUntilChanged(static args => (Document: Conversions.Serial(args.RhinoDoc), Viewport: args.Viewport.Id), static args => args.Viewport.ChangeCounter)
             .Documents(static args => args.RhinoDoc);
 

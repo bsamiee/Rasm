@@ -13,7 +13,7 @@ public static class HostTheme {
     private static readonly Listeners<Unit> s_listeners = new();
     private static readonly Ref<Option<Owned<Unit>>> s_source = Ref(Option<Owned<Unit>>.None);
 
-    public static HostEvent<Unit> Changed { get; } = new(nameof(HostTheme), static deliver => Sourced >> s_listeners.Listen(deliver));
+    public static HostEvent<Unit> Changed { get; } = new(nameof(HostTheme), static (_, deliver) => Sourced >> s_listeners.Listen(value => IO.lift(() => deliver(value))));
 
     private static IO<Unit> Sourced
         => ViewOps.Toggled(s_source, shown: true,

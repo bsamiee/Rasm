@@ -29,19 +29,13 @@ public abstract partial record Thumbnail {
                 open: hatching.Lines.Map(static line => Seq(line.From, line.To))),
             solid: static (at, _) => at.Graphics.FillRectangle(at.Color, at.Bounds));
 
-    internal IO<Unit> Release => IO.lift(() => Switch(
-        raster: static raster => raster.Pixels.Dispose(),
-        linework: static _ => { },
-        hatching: static _ => { },
-        solid: static _ => { }));
-
     internal static RectangleF Fitted(SizeF content, RectangleF bounds)
         => RectangleF.FromCenter(bounds.Center, content * Some(float.Min(bounds.Width / content.Width, bounds.Height / content.Height)).Filter(float.IsFinite).IfNone(1f));
 
     private static void Plotted(Graphics graphics, RectangleF bounds, Color color, SizeF extent, Seq<Seq<Vector2>> closed, Seq<Seq<Vector2>> open) {
         RectangleF frame = Fitted(extent, bounds);
         float scale = float.Max(frame.Width, frame.Height) / float.Max(float.Max(extent.Width, extent.Height), float.Epsilon);
-        Func<Seq<Vector2>, IEnumerable<PointF>> placed = points => points.Map(point => new PointF(frame.X + (point.X * scale), frame.Bottom - (point.Y * scale)));
+        Func<Seq<Vector2>, IEnumerable<PointF>> placed = points => points.Map(point => new PointF(frame.X + point.X * scale, frame.Bottom - point.Y * scale));
         using Pen pen = new(color);
         closed.Filter(static points => points.Count > 1).Iter(points => graphics.DrawPolygon(pen, [.. placed(points)]));
         open.Filter(static points => points.Count > 1).Iter(points => graphics.DrawLines(pen, placed(points)));
@@ -84,14 +78,14 @@ public sealed record ImageRow(ReadoutSource<Loading<Bitmap>> Image) : IRow<Image
                (made, content) => held.SwapIO(state => state with { Image = content }).Bind(_ => Shown(made, scroll, readout, held)), scope)
            let shown = Shown(view, scroll, readout, held)
            let groups = Seq(toSeq(ImageZoom.Items).Map(zoom => Zoomed(held, shown, zoom)))
-           from strip in CommandControl.Strip(groups, IconSlot.PanelButton, scope)
-           from keyed in CommandRows.Keyed(groups, scope)
-           from keys in Subscriptions.Inline<KeyEventArgs>(h => scroll.KeyDown += h, h => scroll.KeyDown -= h).Attach(args => CommandRows.Pressed(keyed, args))
+           from host in CommandHost.Open(groups, scope)
+           from strip in host.Buttons(IconSlot.PanelButton)
+           from keys in Subscriptions.On<KeyEventArgs>(h => scroll.KeyDown += h, h => scroll.KeyDown -= h).Within(host.Keyed)
            from sized in Subscriptions.On<EventArgs>(h => scroll.SizeChanged += h, h => scroll.SizeChanged -= h).Attach(_ => shown)
            from placed in IO.lift(() => { scroll.Content = view; })
-           from heading in Containers.Grid(new TableRow(strip.Control, new TableCell { ScaleWidth = true }, readout))
+           from heading in Containers.Grid(new TableRow(strip, new TableCell { ScaleWidth = true }, readout))
            from body in Containers.Stacked(RhinoLayout.SpacingType.Table, new StackLayoutItem(heading), new StackLayoutItem(scroll, expand: true))
-           select new RowCells(body, shown.Bind(_ => strip.Refresh)) { Menu = groups };
+           select new RowCells(body, shown.Bind(_ => host.Refresh)) { Menu = Some(host) };
 
     private static IO<Unit> Shown(ImageView view, Scrollable scroll, Label readout, Atom<(Loading<Bitmap> Image, ImageZoom Zoom)> held)
         => from state in held.ValueIO
@@ -131,18 +125,18 @@ public sealed record TileRow(ReadoutSource<Loading<Bitmap>> Image, Func<RowScope
            select new RowCells(view, IO.pure(unit));
 }
 
-public sealed record PreviewRow(Thumbnail Thumbnail, Size Extent) : IRow<PreviewRow> {
+public sealed record PreviewRow<TKey>(TKey Key, IO<Thumbnail> Read, Size Extent) : IRow<PreviewRow<TKey>> where TKey : notnull {
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    static IO<RowCells> IRow<PreviewRow>.Realize(IO<PreviewRow> latest, LocalizeStringPair label, RowScope scope)
-        => from first in latest
-           from view in Surfaces.Of(first.Thumbnail, static (graphics, bounds, thumbnail, zone) => thumbnail.Paint(graphics, bounds, zone.Text.Enabled))
-           from released in use(IO.pure(view), static held => held.State.Release)
+    static IO<RowCells> IRow<PreviewRow<TKey>>.Realize(IO<PreviewRow<TKey>> latest, LocalizeStringPair label, RowScope scope)
+        => from environment in IO.env
+           from view in Surfaces.Of(Option<Thumbnail>.None, static (graphics, bounds, held, zone) => held.Iter(thumbnail => thumbnail.Paint(graphics, bounds, zone.Text.Enabled)))
+           from read in IO.lift(static () => Ref(Option<Owned<TKey>>.None))
            select new RowCells(view,
                from current in latest
-               let prior = view.State
-               from shown in view.Show(current.Thumbnail)
-               from dropped in unless(ReferenceEquals(prior, current.Thumbnail), prior.Release).As()
+               from held in read.ValueIO
+               from shown in unless(held.Exists(prior => EqualityComparer<TKey>.Default.Equals(prior.Value, current.Key)),
+                   Products.Replace(read, current.Read.Bind(thumbnail => view.Show(Some(thumbnail))).Map(_ => current.Key)).Scoped(environment).Map(unit)).As()
                from sized in unless(view.Size == current.Extent, IO.lift(() => { view.Size = current.Extent; })).As()
                select unit);
 }

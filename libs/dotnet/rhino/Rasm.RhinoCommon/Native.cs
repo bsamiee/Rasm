@@ -66,9 +66,30 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
         => IO.lift(() => Invoke(entry, answer)).OnUiThread();
 }
 
+internal static unsafe class NativeRows {
+    internal static Fin<Seq<T>> Read<TRow, T>(object subject, Func<TRow, T> raised, Func<nint, rasm_rhino_status> entry) where TRow : unmanaged {
+        StrongBox<Fin<Seq<T>>> result = new(Fault.Of(RhinoReason.Missing, subject));
+        using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
+            result.Value = Try.lift(() => toSeq(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)).ToArray()).Map(raised).Strict()).Run());
+        return entry(GCHandle<Action<nint, nuint>>.ToIntPtr(retained)).ToFin(subject, unit).Bind(_ => result.Value!);
+    }
+
+    internal static void Deliver(void* context, void* rows, nuint count) => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target((nint)rows, count);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    internal static void Delivered(void* context, void* rows, nuint count) => Deliver(context, rows, count);
+
+    internal static string Text(rasm_rhino_document_text value) => value.count is 0 ? "" : new((char*)value.units, 0, checked((int)value.count));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class Native {
+
+    // --- [AVAILABILITY]
+
+    [SupportedOSPlatformGuard("macos")]
+    public static bool Available => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
 
     // --- [STATUS]
 
@@ -145,7 +166,8 @@ internal static unsafe class Native {
     [SupportedOSPlatform("macos")]
     private static rasm_rhino_status Added(rasm_rhino_session* session, rasm_rhino_handle* handle, Entry<rasm_rhino_handle> add) {
         Fin<rasm_rhino_status> added = Try.lift(() => add(session, handle)).Run();
-        _ = handle->pool is 0 || added.Exists(static status => status is rasm_rhino_status.done) ? rasm_rhino_status.done : NativeMethods.rasm_rhino_release(session, *handle);
+        Conversions.Present(handle->pool is not 0 && !added.Exists(static status => status is rasm_rhino_status.done), *handle)
+            .Iter(refused => NativeMethods.rasm_rhino_release(session, refused));
         return added.ThrowIfFail();
     }
 
@@ -156,7 +178,7 @@ internal static unsafe class Native {
             try {
                 return register(session, (void*)GCHandle<object>.ToIntPtr(held), handle);
             } finally {
-                _ = handle->pool is 0 ? Freed(held) : unit;
+                Conversions.Present(handle->pool is 0, held).Iter(static unused => Freed(unused));
             }
         });
 

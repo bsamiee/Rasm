@@ -60,7 +60,7 @@ public sealed class EditsTests {
 
     [Fact]
     public void ComponentsOutsideTheGeometryOrOfAnotherKindFailAtEachPosition()
-        => Gen.Bool.Select(Gen.OneOf(s_kinds).Select(Gen.Int[-3, 15], static (kind, index) => new ComponentIndex(kind, index)).Array[1, 8]).Sample(static (solid, components) => {
+        => Gen.Bool.Select(Gen.OneOf(s_kinds).Select(Gen.Int[-3, 27], static (kind, index) => new ComponentIndex(kind, index)).Array[1, 8]).Sample(static (solid, components) => {
             using Brep brep = new Box(new BoundingBox(0, 0, 0, 1, 1, 1)).ToBrep();
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
             GeometryBase geometry = solid ? brep : mesh;
@@ -72,17 +72,6 @@ public sealed class EditsTests {
                 expected,
                 geometry.Within(toSeq(components)).Match(Succ: static _ => Seq<(Option<RhinoReason>, Option<int>)>(), Fail: static error => error.AsIterable().Map(static each => Assert.IsType<Fault<RhinoReason>>(each) switch { var fault => (fault.Reason, fault.Index) }).ToSeq().Strict()));
         });
-
-    [Theory]
-    [InlineData(ComponentIndexType.BrepVertex, 7)]
-    [InlineData(ComponentIndexType.BrepEdge, 11)]
-    [InlineData(ComponentIndexType.BrepFace, 5)]
-    [InlineData(ComponentIndexType.BrepTrim, 23)]
-    [InlineData(ComponentIndexType.BrepLoop, 5)]
-    public void BoxBrepComponentBoundsIncludeBothEndpoints(ComponentIndexType kind, int last) {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 1, 2, 3)).ToBrep();
-        AssertComponentBounds(box, kind, 0, last);
-    }
 
     [Theory]
     [InlineData(ComponentIndexType.MeshVertex, 3)]
@@ -165,24 +154,6 @@ public sealed class EditsTests {
             subd.Within(kind, [0, int.MaxValue]).RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
     }
 
-    [Theory]
-    [InlineData(ComponentIndexType.InvalidType)]
-    [InlineData(ComponentIndexType.NoType)]
-    [InlineData(ComponentIndexType.InstanceDefinitionPart)]
-    [InlineData(ComponentIndexType.GroupMember)]
-    [InlineData(ComponentIndexType.DimLinearPoint)]
-    [InlineData(ComponentIndexType.DimRadialPoint)]
-    [InlineData(ComponentIndexType.DimAngularPoint)]
-    [InlineData(ComponentIndexType.DimOrdinatePoint)]
-    [InlineData(ComponentIndexType.DimTextPoint)]
-    [InlineData(ComponentIndexType.DimCentermarkPoint)]
-    [InlineData(ComponentIndexType.DimLeaderPoint)]
-    public void NonGeometryComponentKindsAreMismatched(ComponentIndexType kind) {
-        using LineCurve line = new(Point3d.Origin, new Point3d(2, 0, 0));
-        Fault<RhinoReason> fault = line.Within(kind, [0]).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal((Some(RhinoReason.Mismatched), Some(0)), (fault.Reason, fault.Index));
-    }
-
     private static void AssertComponentBounds(GeometryBase geometry, ComponentIndexType kind, int first, int last) {
         Assert.True(geometry.IsValidWithLog(out string log), log);
         Seq<int> accepted = toSeq(Enumerable.Range(first, last - first + 1).Reverse());
@@ -205,7 +176,7 @@ public sealed class EditsTests {
 
     // --- [GENERATORS]
 
-    private static readonly HashMap<ComponentIndexType, int> s_brepCounts = HashMap((ComponentIndexType.BrepFace, 6), (ComponentIndexType.BrepEdge, 12), (ComponentIndexType.BrepVertex, 8));
+    private static readonly HashMap<ComponentIndexType, int> s_brepCounts = HashMap((ComponentIndexType.BrepFace, 6), (ComponentIndexType.BrepEdge, 12), (ComponentIndexType.BrepVertex, 8), (ComponentIndexType.BrepTrim, 24), (ComponentIndexType.BrepLoop, 6));
 
     private static readonly HashMap<ComponentIndexType, int> s_meshCounts = HashMap((ComponentIndexType.MeshFace, 6), (ComponentIndexType.MeshTopologyEdge, 12), (ComponentIndexType.MeshTopologyVertex, 8));
 

@@ -61,7 +61,7 @@ public sealed class SessionEventsAndReadModelTests {
     private sealed class ProbeEvents {
         private event EventHandler<ProbeEventArgs>? Raised;
 
-        public HostEvent<ProbeEventArgs> Source => Subscriptions.Inline<ProbeEventArgs>(handler => Raised += handler, handler => Raised -= handler);
+        public HostEvent<ProbeEventArgs> Source => Subscriptions.On<ProbeEventArgs>(handler => Raised += handler, handler => Raised -= handler);
 
         public IO<Unit> Emit((string Key, int Mark) row) => IO.lift(() => Raised?.Invoke(this, new ProbeEventArgs(row)));
     }
@@ -74,7 +74,7 @@ public sealed class SessionEventsAndReadModelTests {
         Seq<(string Key, int Mark)> events = [
             ("a", 1), ("b", 1), ("a", 1), ("a", 2), ("b", 1), ("a", 1), ("b", 2),
         ];
-        await RhinoHost.RunAsync(RhinoHost.Bound(source.Attach(row => atomicIO(() => delivered.Swap(held => held.Add(row.Value))).Map(unit))
+        await RhinoHost.RunAsync(RhinoHost.Bound(source.Observe(row => atomic(() => delivered.Swap(held => held.Add(row.Value))))
             .Bind(_ => events.TraverseM(input.Emit).As()).Bracket()));
         Assert.Equal([("a", 1), ("b", 1), ("a", 2), ("a", 1), ("b", 2)], delivered.Value);
         await RhinoHost.RunAsync(input.Emit(("a", 77)));
@@ -116,10 +116,10 @@ public sealed class SessionEventsAndReadModelTests {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task SharedReadModelCoalescesMarksRefreshesWhileAnyWatcherRemainsAndDefersWhileHidden() {
-        Atom<Option<Func<Option<uint>, IO<Unit>>>> emit = Atom(Option<Func<Option<uint>, IO<Unit>>>.None);
+        Atom<Option<Action<Option<uint>>>> emit = Atom(Option<Action<Option<uint>>>.None);
         Atom<int> value = Atom(3);
         Atom<int> reads = Atom(0);
-        HostEvent<Option<uint>> marks = new("Test marks", deliver => IO.lift(() => emit.Swap(_ => Some(deliver))).Map(unit));
+        HostEvent<Option<uint>> marks = new("Test marks", (_, deliver) => IO.lift(() => emit.Swap(_ => Some(deliver))).Map(unit));
         ReadModel<int> model = new([marks], _ => IO.lift(() => {
             reads.Swap(static count => count + 1);
             return value.Value;
@@ -145,6 +145,22 @@ public sealed class SessionEventsAndReadModelTests {
         Assert.Equal((3, 1, 17, 17, 29, 3, true), result);
     }
 
-    private static IO<Unit> Marked(Func<Option<uint>, IO<Unit>> post, uint serial, int count)
-        => Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post)).OnUiThread().Bind(static _ => RhinoHost.IdleTurn);
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ChangeDeliveredWhileTheFirstReadRunsIsReadAgain() {
+        Atom<int> value = Atom(3);
+        Atom<Option<Action<Option<uint>>>> emit = Atom(Option<Action<Option<uint>>>.None);
+        ReadModel<int> model = new(
+            [new("Test marks", (_, deliver) => IO.lift(() => emit.Swap(_ => Some(deliver))).Map(unit))],
+            doc => from held in value.ValueIO
+                   from changed in when(held is 3, value.SwapIO(static _ => 17)
+                       .Bind(_ => IO.lift(emit.Value.ToFin(Error.New("The marks source has no subscriber."))))
+                       .Bind(post => Marked(post, doc.RuntimeSerialNumber, 1))).As()
+                   select held);
+
+        Assert.Equal(17, await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc => model.Watch(doc).Map(static live => live.Value)))));
+    }
+
+    private static IO<Unit> Marked(Action<Option<uint>> post, uint serial, int count)
+        => IO.lift(() => toSeq(Enumerable.Repeat(Some(serial), count)).Iter(post)).OnUiThread().Bind(static _ => RhinoHost.IdleTurn);
 }

@@ -1,6 +1,7 @@
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -51,7 +52,7 @@ internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, 
 
     internal float Dots(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * Dpi);
 
-    internal IO<Unit> Draw(Seq<PageMark> marks) => marks.TraverseM(mark => mark.Draw(this)).As().Map(unit);
+    internal IO<Unit> Draw(Seq<PageMark> marks) => marks.MapM(mark => mark.Draw(this)).Map(unit);
 }
 
 public sealed record PageMark {
@@ -96,14 +97,14 @@ public static class Outputs {
     // --- [PAGES]
 
     private static IO<TValue> Planned<TSource, T, TValue>(RhinoDoc doc, IterableNE<TSource> sources, Func<RhinoDoc, TSource, IO<Seq<T>>> plan, Func<Seq<T>, IO<TValue>> body)
-        => toSeq(sources).TraverseM(source => plan(doc, source)).As().Map(static planned => planned.Flatten()).Bind(body).Bracket();
+        => toSeq(sources).MapM(source => plan(doc, source)).Map(static planned => planned.Flatten()).Bind(body).Bracket();
 
     private static IO<Seq<PrintedPage>> Pages(RhinoDoc doc, PageSource source)
         => source.Switch(
             doc,
             viewSet: static (document, views) =>
                 Viewports.Resolve(document, views.Set).Bind(rows => rows.Filter(row => views.Kind.ForAll(kind => row.Viewport.ViewportType == kind))
-                    .TraverseM(row => Page(document, row, ViewCaptures.Settings(row, views.Request))).As()),
+                    .MapM(row => Page(document, row, ViewCaptures.Settings(row, views.Request)))),
             named: static (document, named) =>
                 from row in Viewports.Resolve(document, named.Viewport)
                 from index in NamedViews.Find(document, named.Name)
@@ -171,11 +172,11 @@ public static class Outputs {
 
     private static IO<FilePdf> Composed(RhinoDoc doc, IterableNE<PdfSource> sources, PageText text, bool layers)
         => from pdf in Products.Of(static () => FilePdf.Create())
-           from added in toSeq(sources).TraverseM(source => source.Switch(
+           from added in toSeq(sources).MapM(source => source.Switch(
                (Doc: doc, Pdf: pdf, Text: text, Layers: layers),
                captured: static (state, captured) => Pages(state.Doc, captured.Source).Bind(pages =>
-                   pages.TraverseM(page => Added(state.Pdf, page, state.Text, state.Layers, captured.Marks)).As().Map(unit)).Bracket(),
-               blank: static (state, blank) => Blank(state.Doc, state.Pdf, blank))).As()
+                   pages.MapM(page => Added(state.Pdf, page, state.Text, state.Layers, captured.Marks)).Map(unit)).Bracket(),
+               blank: static (state, blank) => Blank(state.Doc, state.Pdf, blank)))
            select pdf;
 
     // --- [TARGETS]
@@ -187,8 +188,8 @@ public static class Outputs {
     private static IO<Seq<(OutputName Name, OutputPath Path)>> Written<T>(RhinoDoc doc, Seq<IO<T>> planned, FileExtension extension, FileOutput output, Func<T, Stream, IO<Unit>> encode)
         => from names in IO.lift(() => Names(planned.Count, extension, output))
            from rows in Destinations.Resolve(doc, output.Folder, output.Stem, output.Overwrite, output.Convention, names)
-           from written in planned.Zip(rows).TraverseM(pair => pair.First.Bind(value =>
-               FilePublication.Write(pair.Second.Path, output.Overwrite, stream => encode(value, stream))).Bracket()).As()
+           from written in planned.Zip(rows).MapM(pair => pair.First.Bind(value =>
+               FilePublication.Write(pair.Second.Path, output.Overwrite, stream => encode(value, stream))).Bracket())
            select rows;
 
     public static IO<Seq<(OutputName Name, OutputPath Path)>> ToPdf(RhinoDoc doc, IterableNE<PdfSource> sources, PageText text, bool layers, FileOutput output)
@@ -199,7 +200,7 @@ public static class Outputs {
 
     public static IO<Unit> ToPrinter(RhinoDoc doc, IterableNE<PageSource> sources, PageText text, string printer, int copies)
         => Planned(doc, sources, Pages, pages =>
-            pages.TraverseM(page => page.Decorated(text)).As().Bind(settings =>
+            pages.MapM(page => page.Decorated(text)).Bind(settings =>
                 Products.Accepted(() => ViewCapture.SendToPrinter(printer, [.. settings], copies))));
 
     public static IO<Seq<(OutputName Name, OutputPath Path)>> ToRasters(

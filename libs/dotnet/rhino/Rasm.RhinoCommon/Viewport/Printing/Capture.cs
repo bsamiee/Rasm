@@ -2,6 +2,8 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Document.Tables;
+using Rasm.RhinoCommon.Objects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 
@@ -62,19 +64,22 @@ public static class ViewCaptures {
     // --- [SCOPES]
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
-        => (from selected in ObjectTarget.Selection(doc)
-            from rows in Viewports.Resolve(doc, views)
-            from scopes in IO.lift(() =>
-                (rows.Bind(static row => Seq(
-                        Scope(row.Viewport.ConstructionGridVisible, value => IO.lift(() => { row.Viewport.ConstructionGridVisible = value; })),
-                        Scope(row.Viewport.ConstructionAxesVisible, value => IO.lift(() => { row.Viewport.ConstructionAxesVisible = value; })),
-                        Scope(row.Viewport.WorldAxesVisible, value => IO.lift(() => { row.Viewport.WorldAxesVisible = value; }))))
-                    + toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber))
-                        .Map(static page => Scope(Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail)))
-                    + Seq((Clear: IO.lift(() => ignore(doc.Objects.UnselectAll())), Restore: ObjectTarget.Reselected(doc, selected)))).Strict())
-            from value in Products.Each(scopes.Map(static scope => scope.Clear)).Bind(_ => body)
-                .Finally(Products.Each(scopes.Map(static scope => scope.Restore)).Map(unit))
-            select value).Bracket();
+        => Viewports.Resolve(doc, views).Bind(rows =>
+                (from bare in rows.MapM(row => Off(doc, row.Viewport))
+                 from inactive in toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber)).MapM(page =>
+                     SharedSetting<Option<Guid>>.Hold(doc, page.RuntimeSerialNumber, () => Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail), None))
+                 from selected in DocumentSelection.Read(doc)
+                 from unselected in SharedSetting<DocumentSelection>.Hold(doc, nameof(DocumentSelection), () => selected, held => held.Restore(doc), new DocumentSelection())
+                 from value in body
+                 select value).Bracket())
+            .Bracket();
 
-    private static (IO<Unit> Clear, IO<Unit> Restore) Scope<T>(T held, Func<T, IO<Unit>> write) where T : struct => (write(default), write(held));
+    private static IO<Unit> Off(RhinoDoc doc, RhinoViewport viewport)
+        => from grid in Off(doc, (viewport.Id, nameof(viewport.ConstructionGridVisible)), () => viewport.ConstructionGridVisible, visible => viewport.ConstructionGridVisible = visible)
+           from axes in Off(doc, (viewport.Id, nameof(viewport.ConstructionAxesVisible)), () => viewport.ConstructionAxesVisible, visible => viewport.ConstructionAxesVisible = visible)
+           from world in Off(doc, (viewport.Id, nameof(viewport.WorldAxesVisible)), () => viewport.WorldAxesVisible, visible => viewport.WorldAxesVisible = visible)
+           select unit;
+
+    private static IO<Unit> Off(RhinoDoc doc, object key, Func<bool> read, Action<bool> write)
+        => SharedSetting<bool>.Hold(doc, key, read, value => IO.lift(() => write(value)), value: false);
 }

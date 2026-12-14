@@ -13,12 +13,7 @@ public static class ContentKeys {
 
     // --- [KEYS]
 
-    public static UInt128 Of<TOwner>(Func<XxHash128, XxHash128> fields)
-        => fields(new XxHash128().Bytes(Owner<TOwner>.s_name)).GetCurrentHashAsUInt128();
-
-    private static class Owner<TOwner> {
-        internal static readonly byte[] s_name = Encoding.UTF8.GetBytes(typeof(TOwner).ToString());
-    }
+    public static UInt128 Of(string scope, Func<XxHash128, XxHash128> fields) => fields(new XxHash128().Text(scope)).GetCurrentHashAsUInt128();
 
     extension(UInt128 value) {
         public Guid Id {
@@ -59,6 +54,6 @@ public static class ContentKeys {
 
         public XxHash128 Number(double value) => accumulator.Integer(BitConverter.DoubleToInt64Bits(double.IsNaN(value) ? double.NaN : value is 0d ? 0d : value));
 
-        public XxHash128 Rows<T>(Seq<T> rows, Func<XxHash128, T, XxHash128> row) => rows.Fold(accumulator.Integer(rows.Count), row);
+        public XxHash128 Rows<T>(Seq<T> rows, Func<XxHash128, T, XxHash128> row) => rows.AsEnumerable().Aggregate(accumulator.Integer(rows.Count), row);
     }
 }

@@ -56,23 +56,23 @@ public static class Session {
 
     // --- [LIFECYCLE]
 
-    public static IO<Unit> Bind(PlugIn plugIn, Type definition) => Open(plugIn, definition);
+    public static IO<Unit> Bind(PlugIn plugIn, Type definition, Seq<string> instrumentation = default) => Open(plugIn, definition, instrumentation);
 
-    public static IO<Unit> Bind(Skin skin, Type definition) => Open(skin, definition);
+    public static IO<Unit> Bind(Skin skin, Type definition, Seq<string> instrumentation = default) => Open(skin, definition, instrumentation);
 
     public static IO<Unit> Close
         => (from state in s_state.SwapIO(static state => (None, state.Current))
             from closed in state.Closing.Traverse(Release).As()
             select unit).Uninterruptible();
 
-    private static IO<Unit> Open(Either<Skin, PlugIn> host, Type category)
+    private static IO<Unit> Open(Either<Skin, PlugIn> host, Type category, Seq<string> instrumentation)
         => from threading in Threading
            from name in IO.lift(Conversions.Required(category.Assembly.GetName().Name))
            from native in IO.lift<Fin<NativeSession>>(() => NativeSession.Open(host)).OnUiThread()
            from fresh in IO.lift(() => (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None), Logging: EnvIO.New(token: CancellationToken.None)) switch {
                var held => new Bound(
                    host, category.Assembly, held.Activities,
-                   new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
+                   new(() => RunSafe(Composed(threading, host, category, held.Activities, instrumentation).Scoped(held.Logging), CancellationToken.None)),
                    held.Scope, held.Logging, threading.CreateCollection(), native),
            })
            from state in s_state.SwapIO(state => state.Current.IsSome ? state : (fresh, None))
@@ -90,7 +90,7 @@ public static class Session {
             | @catch(error => IO.lift(() => bound.Logger.Value.IfSucc(logger => logger.Failed(error, nameof(Close)))) >> IO.fail<Unit>(error)))
         .Finally(IO.lift(bound.Logging.Dispose));
 
-    private static IO<ILogger> Composed(JoinableTaskContext threading, Either<Skin, PlugIn> host, Type category, ActivitySource activities)
+    private static IO<ILogger> Composed(JoinableTaskContext threading, Either<Skin, PlugIn> host, Type category, ActivitySource activities, Seq<string> instrumentation)
         => from settings in use(() => new ConfigurationRoot([
             new PersistentSettingsConfigurationProvider(() => host.Match(Left: static skin => skin.Settings, Right: static plugIn => plugIn.Settings)),
             new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(activities.Name), "")),
@@ -102,12 +102,12 @@ public static class Session {
            from reloaded in host.Match(Left: static _ => SettingsNode.Application, Right: static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id))).Saved
                .Attach(_ => IO.lift(settings.Reload).OnUiThread())
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
-               .WithTracing(tracing => tracing.AddSource(activities.Name, ConfiguredExporterExtensions.LibraryScope))
+               .WithTracing(tracing => tracing.AddSource([activities.Name, .. instrumentation]))
                .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? SignalExporter.Known : [], resource => resource
                    .AddService(activities.Name, serviceVersion: activities.Version)
                    .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
                .Services
-               .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(activities.Name, ConfiguredExporterExtensions.LibraryScope))
+               .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter([activities.Name, .. instrumentation]))
                .AddSingleton<IConfiguration>(configuration)
                .AddLogging(builder => builder.AddProvider(new CommandWindowLoggerProvider(threading)).AddJsonLines(settings, activities.Name, Optional(activities.Version), [activities.Name]))))
            select sdk.GetLoggerFactory().CreateLogger(category);
@@ -178,6 +178,18 @@ public static class Session {
 
         public IO<T> Scoped() => IO.liftVAsync(_ => effect.RunAsync(Scope));
     }
+
+    internal static IO<Unit> Waited(AsyncAutoResetEvent signal, [CallerMemberName] string member = "")
+        => from threading in Threading
+           from free in IO.lift(() => Fault.Unless(!threading.IsMainThreadBlocked(), RhinoReason.Unavailable, member))
+           from signalled in IO.liftAsync(environment => signal.WaitAsync(environment.Token).ToUnit())
+           select unit;
+
+    internal static IO<Task<Fin<T>>> Detached<T>(IO<T> effect, CancellationToken token)
+        => Threading.Map(threading => {
+            using JoinableTaskContext.RevertRelevance relevance = threading.SuppressRelevance();
+            return Task.Run(() => RunSafe(effect, token), token);
+        });
 
     private static async ValueTask<T> SwitchedAsync<T>(IO<T> effect, EnvIO environment) {
         JoinableTaskContext threading = await Threading.RunAsync(environment).ConfigureAwait(false);

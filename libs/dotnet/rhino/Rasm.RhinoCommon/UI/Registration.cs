@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Rows;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 using Rhino.UI;
@@ -39,7 +40,7 @@ internal static class ViewRegistration {
     internal static IO<Option<OptionsDialogPage>> Tree(View.Page row, RowScope scope)
         => scope.Holds(row.Visible).Bind(shown => shown
             ? from built in IO.lift(() => new DefinedOptionsPage(row, scope.Document))
-              from children in row.SubPages.TraverseM(sub => Tree(sub, scope)).As()
+              from children in row.SubPages.MapM(sub => Tree(sub, scope))
               from added in IO.lift(() => built.Children.AddRange(children.Somes()))
               select Some<OptionsDialogPage>(built)
             : IO.pure(Option<OptionsDialogPage>.None));

@@ -106,16 +106,6 @@ public static class Products {
                 effect.Match(value => (state.Fails, state.Succs.Add(value)), error => (state.Fails.Add(error), state.Succs))).As())
             .Bind(static fold => fold.Bind(static state => state.Fails.IsEmpty ? IO.pure(state.Succs) : IO.fail<Seq<T>>(Error.Many(state.Fails))));
 
-    [OverloadResolutionPriority(1)]
-    public static IO<Seq<T>> Each<T>(in Seq<IO<T>> effects) where T : IDisposable => Handed(effects, static effect => Acquired(effect));
-
-    public static IO<Seq<Seq<T>>> Each<T>(Seq<IO<Seq<T>>> effects) where T : IDisposable => Handed(effects, static effect => Acquired(effect));
-
-    public static IO<Seq<Option<T>>> Each<T>(Seq<IO<Option<T>>> effects) where T : IDisposable => Handed(effects, static effect => Acquired(effect));
-
-    private static IO<Seq<T>> Handed<T>(Seq<IO<T>> effects, Func<IO<T>, IO<T>> acquired)
-        => IO.env.Bind(environment => Each(effects.Map(effect => acquired(effect.Scoped(environment)))).BracketFail());
-
     // --- [RELEASES]
 
     public static IO<Unit> Released(Action release) => Released(IO.lift(release));
@@ -191,6 +181,15 @@ public static class Products {
 
     public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
         => Acquired(IO.lift(() => Conversions.Required(make(), member: member, line: line))).Bind(to).BracketFail();
+
+    public static IO<Seq<T>> Transfer<T>(Seq<IO<T>> products) where T : IDisposable => Transferred(products, static product => Acquired(product));
+
+    public static IO<Seq<Option<T>>> Transfer<T>(Seq<IO<Option<T>>> products) where T : IDisposable => Transferred(products, static product => Acquired(product));
+
+    public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> products) where T : IDisposable => Transferred(products, static product => Acquired(product));
+
+    private static IO<Seq<T>> Transferred<T>(Seq<IO<T>> products, Func<IO<T>, IO<T>> acquired)
+        => IO.env.Bind(environment => Each(products.Map(product => acquired(product.Scoped(environment)))).BracketFail());
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 

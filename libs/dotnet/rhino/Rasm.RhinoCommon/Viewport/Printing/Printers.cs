@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Document.Units;
 using Rhino;
@@ -37,8 +36,10 @@ public static class Printers {
     // --- [CUSTOM_PAGES]
 
     public static IO<T> WithCustomPages<T>(Seq<PrintedPageDefinition> pages, IO<T> write)
-        => (from prior in IO.lift(FilePdf.GetCustomPages)
-            from added in Products.Changed<IEnumerable<PrintedPageDefinition>>(() => prior, FilePdf.SetCustomPages, [.. prior, .. pages])
-            from written in write
-            select written).Bracket();
+        => Products.Acquired(
+            IO.lift(() => FilePdf.SetCustomPages([.. FilePdf.GetCustomPages(), .. pages])).OnUiThread(),
+            _ => IO.lift(() => FilePdf.SetCustomPages(FilePdf.GetCustomPages().GroupBy(Stated).SelectMany(held => held.Skip(pages.Filter(page => Stated(page) == held.Key).Count)))).OnUiThread())
+            .Bind(_ => write).Bracket();
+
+    private static (string Description, double Width, double Height, UnitSystem Units) Stated(PrintedPageDefinition page) => (Conversions.Unset(Optional(page.Description)), page.Width, page.Height, page.Units);
 }

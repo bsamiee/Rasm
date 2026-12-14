@@ -29,10 +29,8 @@ public sealed class MetalTests(Fixtures fixtures) {
             using Mesh far = Colored(new Interval(-4, 4), new Interval(-4, 4), 0, Color.Blue);
             BoundingBox bounds = new(new Point3d(-5, -5, -1), new Point3d(5, 5, 3));
             Assert.True(port.ZoomBoundingBox(bounds));
-            EventHandler<CalculateBoundingBoxEventArgs> include = (_, args) => {
-                if (args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
-                    args.IncludeBoundingBox(bounds);
-            };
+            EventHandler<CalculateBoundingBoxEventArgs> include = (_, args) =>
+                Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args).Iter(held => held.IncludeBoundingBox(bounds));
             DisplayPipeline.CalculateBoundingBox += include;
             try {
                 Rectangle region = new(70, 25, 120, 110);
@@ -61,9 +59,7 @@ public sealed class MetalTests(Fixtures fixtures) {
 
     private static ((Color Top, Color Left, Color Bottom) Colors, (float Top, float Left, float Bottom, float Min, float Max) Depths) Capture(RhinoDoc doc, RhinoView view, Mesh near, Mesh far, Rectangle region, Size pixels) {
         Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
-        EventHandler<DrawEventArgs> draw = (_, args) => {
-            if (args.RhinoDoc?.RuntimeSerialNumber != doc.RuntimeSerialNumber || args.Display.FrameSize != pixels)
-                return;
+        EventHandler<DrawEventArgs> draw = (_, raised) => Conversions.Present(raised.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && raised.Display.FrameSize == pixels, raised).Iter(args => {
             using IMTLCommandQueue queue = Session.RunSafe(Frame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue), CancellationToken.None).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
             args.Display.PushDepthTesting(enable: false);
             args.Display.PushDepthWriting(enable: false);
@@ -80,7 +76,7 @@ public sealed class MetalTests(Fixtures fixtures) {
             using RhinoViewport viewport = args.Viewport;
             Rectangle sampled = Samples(viewport);
             samples.Swap(_ => Some(sampled));
-        };
+        });
         DisplayPipeline.PostDrawObjects += draw;
         try {
             return Session.RunSafe(Frame.CaptureDepth(view, pixels, captured => IO.lift(() => {

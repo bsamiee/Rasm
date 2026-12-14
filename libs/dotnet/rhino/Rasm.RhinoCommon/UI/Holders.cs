@@ -169,7 +169,8 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
     internal static IO<SectionHolder> Disclose(ContainerRow.Disclosure disclosure, RowScope scope)
         => from stack in use(static () => new SectionHolder(None), Detached)
            let row = new View.Section { Identity = typeof(SectionHolder), Caption = disclosure.Caption, Children = toSeq(disclosure.Body) }
-           from added in IO.lift(() => stack.Add(new DefinedSection(row, UUIDNext.Uuid.NewNameBased(Session.PlugIn.Id, disclosure.Caption), disclosure.Expanded, _ => ViewBody.Disclosed(row, scope))))
+           let id = UUIDNext.Uuid.NewNameBased(Session.PlugIn.Id, scope.Settings.Match(Some: static node => string.Join('/', node.Path), None: () => disclosure.Caption))
+           from added in IO.lift(() => stack.Add(new DefinedSection(row, id, disclosure.Expanded, _ => ViewBody.Disclosed(row, scope))))
            select stack;
 
     private static void Detached(SectionHolder stack) {

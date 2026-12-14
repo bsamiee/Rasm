@@ -249,13 +249,7 @@ public static class Toolbars {
 
     // --- [HOST_FILES]
 
-    public static IO<Seq<ToolbarGroup>> Groups(Guid file)
-        => IO.lift(() => OpenGroups(file).ToFin(Fault.Of(RhinoReason.Missing, file)));
-
-    private static Option<Seq<ToolbarGroup>> OpenGroups(Guid file)
+    internal static Option<Seq<ToolbarGroup>> OpenGroups(Guid file)
         => Conversions.Rows(RhinoApp.ToolbarFiles).Find(open => open.Id == file)
             .Map(static open => Conversions.Rows(toSeq(Range(0, open.GroupCount)).Map(open.GetGroup)));
-
-    public static Preference<bool> Sidebar { get; } =
-        Preference.Property(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
 }

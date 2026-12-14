@@ -1,12 +1,16 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rasm.Traversals;
+using Rhino.FileIO;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Step<T>(Func<T, IO<T>> Run, object Subject) where T : class;
+public sealed record Step<T>(Func<T, IO<T>> Run, object Subject) where T : class {
+    public Option<Func<T, bool>> Holds { get; init; }
+}
 
 public sealed record Stage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchanged, Func<T, T, IO<T>> Commit) where T : class;
 
@@ -23,6 +27,13 @@ public static class Step {
         => Derived<T>(target => Products.Of(() => call(target), member, line), member, line);
 
     public static Step<T> Derived<T>(Func<T, IO<T>> run, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class => new(run, (member, line));
+
+    public static Step<T> Set<T, TValue>(
+        Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => Write<T>(target => IO.lift(() => write(target, value)), member, line) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
+
+    public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => Derived<T>(target => write(target).Map(_ => target), member, line);
 
     public static Step<T> Count<T>(Func<T, long> call, Func<long, bool> accepts, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => Derived<T>(target => IO.lift(() => call(target) switch { var count => Fault.Unless(accepts(count), RhinoReason.Declined, count).Map(_ => target) }), member, line);
@@ -89,10 +100,9 @@ public static class Stage {
 
     public static Stage<T> Geometry<T>() where T : GeometryBase
         => new(
-            Copy: static live => Products.Copied(live, copy => ignore((Copy: copy, Live: live) switch {
-                (SubD edited, SubD original) => edited.CopyEvaluationCache(in original),
-                _ => false,
-            })),
+            Copy: static live => Products.Copied(live, copy => Optional(copy as SubD)
+                .Bind(edited => Optional(live as SubD).Map(original => (Edited: edited, Original: original)))
+                .Iter(static pair => pair.Edited.CopyEvaluationCache(in pair.Original))),
             Unchanged: ReferenceEquals,
             Commit: static (_, staged) =>
                 IO.lift(() => Optional(staged as SubD).Iter(static subd => {
@@ -135,17 +145,33 @@ public static class Edits {
 
     // --- [APPLICATION]
 
+    internal static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds.Exists(holds => holds(live)));
+
+    internal static IO<T> Changed<T>(Stage<T> stage, T live, Seq<Step<T>> steps) where T : class
+        => IO.lift(() => Held(live, steps)).Bind(held => held
+            ? IO.pure(live)
+            : Apply(stage with { Unchanged = (prior, staged) => steps.ForAll(step => step.Holds.ForAll(holds => holds(prior))) && stage.Unchanged(prior, staged) }, live, steps));
+
+    internal static Func<T, T, bool> Archived<T>(Func<T, T> copy) where T : CommonObject
+        => (live, staged) => {
+            using T untouched = copy(live);
+            return untouched.ToJSON(s_archive) is { } archived && string.Equals(archived, staged.ToJSON(s_archive), StringComparison.Ordinal);
+        };
+
+    private static readonly SerializationOptions s_archive = new();
+
     public static IO<T> Apply<T>(Stage<T> stage, T live, Seq<Step<T>> steps) where T : class
         => Staged(stage, live, staged => steps.Map(static (step, index) => (Step: step, Index: index))
             .FoldM((Current: staged, Versions: Seq(staged)), (edit, entry) =>
-                from next in Retained(live, Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [], IO.pure(edit.Current).Bind(entry.Step.Run))
+                from next in Retained(live, Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [],
+                        IO.lift(() => entry.Step.Holds.Exists(holds => holds(edit.Current))).Bind(held => held ? IO.pure(edit.Current) : entry.Step.Run(edit.Current)))
                     | @catch(static error => !error.Is(Errors.Cancelled), error => IO.fail<T>(Indexed(error, entry.Step.Subject, entry.Index))))
-                select (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next))).As()
+                select (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next)))
             .Map(static edited => (edited.Current, edited.Versions, unit)))
             .Map(static edited => edited.Value);
 
-    internal static IO<(T Value, TResult Result)> Apply<T, TResult>(T live, Func<T, IO<TResult>> edit) where T : GeometryBase
-        => Staged(Stage.Geometry<T>(), live, staged => edit(staged).Map(result => (staged, Seq(staged), result)));
+    internal static IO<(T Value, TResult Result)> Apply<T, TResult>(Stage<T> stage, T live, Func<T, IO<TResult>> edit) where T : class
+        => Staged(stage, live, staged => edit(staged).Map(result => (staged, Seq(staged), result)));
 
     private static IO<(T Value, TResult Result)> Staged<T, TResult>(Stage<T> stage, T live, Func<T, IO<(T Current, Seq<T> Versions, TResult Result)>> edit) where T : class
         => (from staged in Retained(live, Products.OnGeometry(live is GeometryBase source ? [source] : [], IO.pure(live).Bind(stage.Copy)))

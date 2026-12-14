@@ -12,7 +12,7 @@ public static class DataTransfer {
     // --- [CLIPBOARD]
 
     public static IO<Unit> Copy(BindingGroup bound, Option<IterableNE<EntryKey>> keys, RowScope scope)
-        => scope.Shown(bound).Bind(values => IO.lift(() => { Clipboard.Instance.Text = values.Scoped(keys).Text(); }));
+        => scope.Read(bound).Bind(values => IO.lift(() => { Clipboard.Instance.Text = values.Scoped(keys).Text(); }));
 
     public static IO<ValueDiff> Paste(BindingGroup bound, Option<IterableNE<EntryKey>> keys, RowScope scope)
         => from text in IO.lift(static () => Conversions.Required(Clipboard.Instance.Text))
@@ -33,21 +33,23 @@ public static class DataTransfer {
 
     // --- [DROPS]
 
-    public static IO<Unit> Drops(Control target, IO<Seq<FileTypeRow>> accepted, Func<string, IO<Unit>> commit)
+    public static IO<Unit> Drops(Control target, IO<Seq<FileTypeRow>> accepted, Func<Seq<string>, IO<Unit>> commit)
         => from allowed in Products.Changed(() => target.AllowDrop, held => target.AllowDrop = held, value: true)
            from effect in atomIO(DragEffects.None)
-           from entered in Subscriptions.Inline<DragEventArgs>(h => target.DragEnter += h, h => target.DragEnter -= h).Attach(args =>
+           from entered in Subscriptions.On<DragEventArgs>(h => target.DragEnter += h, h => target.DragEnter -= h).Within(args =>
                from rows in accepted
-               from chosen in IO.lift(() => effect.Swap(_ => Accepted(args.Data, rows).IsSome ? DragEffects.Copy : DragEffects.None))
+               from chosen in IO.lift(() => effect.Swap(_ => Admitted(Dropped(args.Data), rows).IsEmpty ? DragEffects.None : DragEffects.Copy))
                from shown in IO.lift(() => { args.Effects = chosen; })
                select unit)
            from hovered in ViewOps.Handled<DragEventArgs>(h => target.DragOver += h, h => target.DragOver -= h, args => args.Effects = effect.Value)
            from dropped in Subscriptions.On<DragEventArgs>(h => target.DragDrop += h, h => target.DragDrop -= h)
-               .Attach(args => accepted.Bind(rows => Accepted(args.Data, rows).Traverse(commit).As()).Map(unit))
+               .Attach(args => IO.lift(() => Dropped(args.Data)).Bind(files => accepted.Map(rows => Admitted(files, rows)))
+                   .Bind(files => unless(files.IsEmpty, commit(files)).As()))
            select unit;
 
-    private static Option<string> Accepted(DataObject data, Seq<FileTypeRow> accepted)
-        => Optional(data.Uris)
-            .Bind(static uris => uris is [{ IsFile: true } only] ? Some(only.LocalPath) : Option<string>.None)
-            .Filter(path => accepted.Exists(row => row.Accepts(path)));
+    private static Seq<string> Dropped(DataObject data)
+        => toSeq(data.Uris ?? []).Filter(static uri => uri.IsFile).Map(static uri => uri.LocalPath).Strict();
+
+    private static Seq<string> Admitted(Seq<string> files, Seq<FileTypeRow> accepted)
+        => files.Filter(file => accepted.Exists(row => row.Accepts(file))).Strict();
 }

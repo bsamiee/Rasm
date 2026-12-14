@@ -162,6 +162,11 @@ public sealed partial class Child {
     internal bool Fill
         => Switch(control: static row => row.Fill, holder: static _ => true, container: static row => row.Map(split: true, tabs: true, disclosure: false, tiles: false));
 
+    internal Option<string> Name
+        => IsContainer
+            ? AsContainer.SwitchPartially(@default: static _ => Option<string>.None, split: static split => Some(split.Name), disclosure: static disclosure => Some(disclosure.Caption))
+            : None;
+
     internal Seq<ControlRows> Controls
         => Descendants.Choose(static child => child.IsControl ? Some(child.AsControl) : None);
 
@@ -197,7 +202,7 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
                    Subscriptions.On<NotificationEventArgs>(static h => Application.Instance.NotificationActivated += h, static h => Application.Instance.NotificationActivated -= h)
                        .Attach(static args => IO.lift(() =>
                                parseGuid(args.UserData).Bind(static id => Current.Listed<View.Panel>().Find(held => held.Identity.GUID == id)))
-                           .Bind(static found => found.Traverse(static panel => HostPanels.Show(panel, Panels.FloatPanelMode.Show)).As()).Map(unit))).As(),
+                           .Bind(static found => found.Traverse(static panel => Showing.Show(panel)).As()).Map(unit))).As(),
                Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
            select unit;
 

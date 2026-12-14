@@ -1,6 +1,7 @@
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Document.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -87,9 +88,9 @@ public static class Details {
                Quantities.As(scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits), doc.ModelUnits, 1d, doc.PageUnits))).As()
            from locked in IO.lift(() => change.ProjectionLocked.Iter(value => found.Geometry.IsProjectionLocked = value))
            from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Products.Accepted(found.Object.CommitChanges)).As()
-           from layered in change.Layers.Traverse(layers => toSeq(layers.AsIterable()).TraverseM(row => Rows.Edit(doc, Layers.Kind, new ComponentRef<Layer>.ById(row.Key), [
-               Rows.Set<Layer, bool>(layer => layer.PerViewportIsVisible(detailId), (layer, visible) => layer.SetPerViewportVisible(detailId, visible), row.Value)])).As()).As()
-           from named in change.Name.Traverse(name => Objects.AttributeEdits.Modify(doc, [found.Object], _ => [Rows.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, held) => attributes.Name = held, name).Write], quiet: true)).As()
+           from layered in change.Layers.Traverse(layers => toSeq(layers.AsIterable()).MapM(row => Layers.Table.Edit(doc, new ComponentRef<Layer>.ById(row.Key), [
+               Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(detailId), (layer, visible) => layer.SetPerViewportVisible(detailId, visible), row.Value)]))).As()
+           from named in change.Name.Traverse(name => Objects.AttributeEdits.Modify(doc, [found.Object], _ => [Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, held) => attributes.Name = held, name)], quiet: true)).As()
            select unit;
 
     // --- [ARRANGEMENT]
@@ -106,7 +107,7 @@ public static class Details {
 
     public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows)
         => rows.Map((row, r) => row.Map((item, c) => (Item: item, Cell: new BoundingBox(
-            region.PointAt((double)c / row.Count, 1d - ((r + 1d) / rows.Count), 0d), region.PointAt((c + 1d) / row.Count, 1d - ((double)r / rows.Count), 1d))))).Flatten();
+            region.PointAt((double)c / row.Count, 1d - (r + 1d) / rows.Count, 0d), region.PointAt((c + 1d) / row.Count, 1d - (double)r / rows.Count, 1d))))).Flatten();
 
     public static Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, Arrangement arrangement, HashMap<Guid, BoundingBox> frames)
         => arrangement.Switch((Region: region, Frames: frames),
@@ -117,7 +118,7 @@ public static class Details {
 
     public static IO<Seq<Guid>> Arrange(RhinoDoc doc, BoundingBox region, Arrangement arrangement)
         => from ids in IO.lift(Conversions.Unique(arrangement.Details, identity))
-           from found in ids.TraverseM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id)).As().Map(static rows => toHashMap(rows.Map(static row => (row.Object.Id, row))))
+           from found in ids.MapM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id)).Map(static rows => toHashMap(rows.Map(static row => (row.Object.Id, row))))
            from moved in IO.lift(() => Products.Each(
                Offsets(region, arrangement, found.Map(static row => row.Geometry.GetBoundingBox(accurate: true))).Filter(static row => !row.Offset.IsZero), (row, index) =>
                    Fault.Unless(doc.Objects.Transform(found[row.Id].Object, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, row.Id, index).Map(_ => row.Id)))

@@ -10,7 +10,9 @@ internal interface IHostPlatform {
 
     public HostEvent<Unit> Changed { get; }
 
-    public HostEvent<Unit> ColorsPicked { get; }
+    public bool PicksPreview { get; }
+
+    public HostEvent<Unit> Picked(ColorPicker picker);
 
     public IO<AccessibilityDisplay> Accessibility { get; }
 

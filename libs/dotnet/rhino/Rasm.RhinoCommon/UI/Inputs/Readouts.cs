@@ -57,7 +57,13 @@ public sealed record ProgressRow<TValue>(ReadoutSource<Loading<TValue>> Source) 
 
     static IO<RowCells> IRow<ProgressRow<TValue>>.Realize(IO<ProgressRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-           from live in first.Source.Live(use(static () => new ProgressBar { MinValue = 0 }), Indicated, scope)
+           from bar in use(static () => new ProgressBar { MinValue = 0 })
+           from note in use(static () => new Label { Wrap = WrapMode.Word, VerticalAlignment = VerticalAlignment.Center })
+           from live in first.Source.Live(Containers.Frame(() => new Panel { Content = bar }), (frame, work) =>
+               Indicated(bar, work) >> IO.lift(() => {
+                   note.Text = Conversions.Unset(work.Failure.Map(static error => error.Message));
+                   frame.Content = work.Failure.IsSome ? note : bar;
+               }), scope)
            select new RowCells(live, IO.pure(unit));
 
     internal static IO<Unit> Indicated(ProgressBar bar, Loading<TValue> work)
@@ -80,46 +86,56 @@ public sealed record ComputedRow<TRequest, TValue>(TRequest Request, Func<TReque
     static IO<RowCells> IRow<ComputedRow<TRequest, TValue>>.Realize(IO<ComputedRow<TRequest, TValue>> latest, LocalizeStringPair label, RowScope scope)
         => Products.Serialized(run =>
         from owned in IO.env
-        from held in IO.lift(static () => Ref(Option<(TRequest Request, Guid Run, Loading<TValue> Content)>.None))
-        from body in IO.lift(static () => Ref(Option<Owned<Control>>.None))
-        from working in IO.lift(static () => Ref(Option<Owned<ForkIO<Unit>>>.None))
         from frame in Containers.Frame(static () => new Panel())
+        from state in IO.lift(() => new Computation(
+            Ref(Option<(TRequest Request, Guid Run, Loading<TValue> Content)>.None), Ref(Option<Owned<Control>>.None), Ref(Option<Owned<ForkIO<Unit>>>.None), frame))
+        from retried in IO.lift(static () => new Listeners<Unit>())
         let shown =
             from row in latest
-            from current in atomicIO(() => held.Value)
-            from control in Products.Replace(body, Placed(current.Map(static state => state.Content).IfNone(new Loading<TValue>.Pending(None)), row.Shown)).Scoped(owned)
+            from current in atomicIO(() => state.Held.Value)
+            from control in Products.Replace(state.Body, Placed(current.Map(static held => held.Content).IfNone(new Loading<TValue>.Pending(None)), row.Shown, retried.Raise(unit), scope)).Scoped(owned)
             from placed in IO.lift(() => { frame.Content = control; })
             select unit
         from received in Mailboxes.Idle<Guid, Loading<TValue>>(arrived => run(
-            atomicIO(() => held.Swap(prior => prior.Map(state => arrived.Find(state.Run).Map(content => state with { Content = content }).IfNone(state))))
+            atomicIO(() => state.Held.Swap(prior => prior.Map(held => arrived.Find(held.Run).Map(content => held with { Content = content }).IfNone(held))))
                 .Bind(_ => shown)))
-        select (new RowCells(frame, run(
-            from row in latest
-            from fresh in atomicIO(() => !held.Value.Exists(current => EqualityComparer<TRequest>.Default.Equals(current.Request, row.Request)))
-            let forking = when(fresh,
-                from id in IO.lift(Guid.NewGuid)
-                from pending in atomicIO(() => held.Value = Some((row.Request, id, (Loading<TValue>)new Loading<TValue>.Pending(None))))
-                from stopped in (IO.lift(() => { frame.Content = null; }) >> Products.Clear(body).Scoped(owned))
-                    .Finally(Products.Clear(working).Scoped(owned))
-                let worker = Products.Forked(
-                    (Products.Acquired(row.Compute(row.Request), row.Release).Map(static value => (Loading<TValue>)new Loading<TValue>.Ready(value))
-                        | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(ComputedRow<,>))).Map(_ => (Loading<TValue>)new Loading<TValue>.Failed(error))))
-                    .Bind(content => received(id, content)))
-                from started in Products.Replace(working, worker).Scoped(owned)
-                from drawn in shown
-                select unit).As()
-            from forked in forking
-            select unit)),
-            (atomicIO(() => { held.Value = None; }) >> IO.lift(() => { frame.Content = null; }) >> Products.Clear(body))
-                .Finally(Products.Clear(working))));
+        let request = latest.Bind(row => row.Requested(state, received, shown, owned))
+        from again in retried.Listen(_ => run(state.Forgotten >> request))
+        select (new RowCells(frame, run(request)), (state.Forgotten >> state.Blanked).Finally(Products.Clear(state.Working))));
 
-    private static IO<Control> Placed(Loading<TValue> content, Func<TValue, IO<Control>> shown)
+    private IO<Unit> Requested(Computation state, Func<Guid, Loading<TValue>, IO<Unit>> received, IO<Unit> shown, EnvIO owned)
+        => unless(atomicIO(() => state.Held.Value.Exists(held => EqualityComparer<TRequest>.Default.Equals(held.Request, Request))), Started(state, received).Scoped(owned) >> shown).As();
+
+    private IO<Unit> Started(Computation state, Func<Guid, Loading<TValue>, IO<Unit>> received)
+        => from id in IO.lift(Guid.NewGuid)
+           from pending in atomicIO(() => state.Held.Value = Some((Request, id, (Loading<TValue>)new Loading<TValue>.Pending(None))))
+           from stopped in state.Blanked.Finally(Products.Clear(state.Working))
+           from started in Products.Replace(state.Working, Products.Forked(Computed.Bind(content => received(id, content))))
+           select unit;
+
+    private IO<Loading<TValue>> Computed
+        => +(Products.Acquired(Compute(Request), Release).Map(static Loading<TValue> (value) => new Loading<TValue>.Ready(value))
+            | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(ComputedRow<,>))).Map(Loading<TValue> (_) => new Loading<TValue>.Failed(error))));
+
+    private static IO<Control> Placed(Loading<TValue> content, Func<TValue, IO<Control>> shown, IO<Unit> retry, RowScope scope)
         => content.Switch(
-            shown,
+            (Shown: shown, Retry: retry, Scope: scope),
             pending: static (_, pending) =>
                 from bar in use(static () => new ProgressBar())
                 from ranged in ProgressRow<TValue>.Indicated(bar, pending)
                 select (Control)bar,
-            ready: static (held, ready) => held(ready.Value),
-            failed: static (_, _) => use(static () => new Panel()).Map(static panel => (Control)panel));
+            ready: static (held, ready) => held.Shown(ready.Value),
+            failed: static (held, failed) =>
+                from note in use(() => new Label { Text = failed.Error.Message, Wrap = WrapMode.Word, VerticalAlignment = VerticalAlignment.Center })
+                from host in CommandHost.Open([[new Command<Invoke>.Run(new CommandAppearance("computed-retry", "Retry"), new Invoke.Effect(_ => held.Retry))]], held.Scope)
+                from button in host.Buttons(IconSlot.Small)
+                from line in Containers.Grid(new TableRow(new TableCell(note, scaleWidth: true), button))
+                select line);
+
+    private sealed record Computation(
+        Ref<Option<(TRequest Request, Guid Run, Loading<TValue> Content)>> Held, Ref<Option<Owned<Control>>> Body, Ref<Option<Owned<ForkIO<Unit>>>> Working, Panel Frame) {
+        public IO<Unit> Forgotten => atomicIO(() => { Held.Value = None; });
+
+        public IO<Unit> Blanked => IO.lift(() => { Frame.Content = null; }) >> Products.Clear(Body);
+    }
 }
