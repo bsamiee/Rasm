@@ -121,6 +121,8 @@ CheckOptions:
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
     # clang-format owns enum commas. Counting a separator after an empty {} as its trailing comma removes required syntax.
     readability-trailing-comma.SingleLineCommaPolicy: Ignore
+    # C's `&&` and `||` yield `int`, which `static_assert` in a shared header converts
+    readability-implicit-bool-conversion.AllowLogicalOperatorConversion: true
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
     readability-identifier-length.IgnoredVariableNames: '^_$'
