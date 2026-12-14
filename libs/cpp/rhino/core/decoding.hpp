@@ -2,6 +2,7 @@
 
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
+#include <magic_enum/magic_enum_switch.hpp>
 
 #include <algorithm>
 #include <array>
@@ -150,6 +151,15 @@ template <typename Enumeration>
     requires std::is_enum_v<Enumeration>
 constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumeration, Refusal> {
     return magic_enum::enum_contains(value) ? std::expected<Enumeration, Refusal>{value} : std::unexpected{Refusal::invalid};
+}
+
+template <typename Enumeration, typename Cases>
+    requires std::is_enum_v<Enumeration>
+constexpr auto visit_enumerator(Enumeration value, Cases cases) {
+    return [&]<std::size_t... Index, typename Result = std::common_type_t<std::invoke_result_t<Cases&, magic_enum::enum_constant<magic_enum::enum_value<Enumeration, Index>()>>...>>(
+               std::index_sequence<Index...>) -> Result {
+        return magic_enum::enum_switch(cases, value, Result{std::unexpect, Refusal::invalid});
+    }(std::make_index_sequence<magic_enum::enum_count<Enumeration>()>{});
 }
 
 // --- [FLAG_SETS]

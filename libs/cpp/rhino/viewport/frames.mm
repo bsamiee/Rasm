@@ -187,7 +187,8 @@ auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::e
                         engine.PushColorWriting(writes);
                         pushed.color_write = true;
                     });
-                    std::ranges::for_each(change.depth == Depth_buffer::unchanged ? std::nullopt : borrowed(&engine), &CRhinoDisplayEngine::ClearDepthBuffer);
+                    std::ranges::for_each(
+                        std::views::single(change.depth) | std::views::filter(std::bind_front(std::not_equal_to{}, Depth_buffer::unchanged)), [&](Depth_buffer) { engine.ClearDepthBuffer(); });
                 });
         }).or_else([&](Refusal reason) {
               return restore(pipeline, pushed).and_then([reason] -> std::expected<void, Refusal> { return std::unexpected{reason}; });

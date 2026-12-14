@@ -156,7 +156,7 @@ protected:
 
     template <std::invocable Make>
     auto deliver(rasm_rhino_event_kind kind, Make make, Delivery mode = Delivery::posted) const -> void {
-        std::ranges::for_each(covers(kind) ? std::optional{kind} : std::nullopt, [&](rasm_rhino_event_kind raised) {
+        std::ranges::for_each(std::views::single(kind) | std::views::filter(std::bind_front(&Watcher::covers, this)), [&](rasm_rhino_event_kind raised) {
             contain([&] {
                 const Protected_region region;
                 const auto listeners = receiving(raised);
@@ -166,7 +166,7 @@ protected:
         });
     }
 
-    auto ask(rasm_rhino_event_kind kind, std::span<std::int32_t> layers, const Event& event) const -> bool;
+    auto ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> layers, const Event& event) const -> std::optional<std::vector<std::int32_t>>;
 
 private:
     friend class State;
@@ -203,10 +203,10 @@ private:
 
     static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void;
 
-    Watch watch_;
     std::atomic<std::uint64_t> kinds_{0U};
-    Unfair_lock gate_;
     std::shared_ptr<const Listeners> listeners_{};
+    Unfair_lock gate_;
+    Watch watch_;
 };
 
 template <typename Sdk>

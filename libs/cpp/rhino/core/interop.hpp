@@ -144,6 +144,19 @@ inline auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
     return transcoded<2U>(ON_ConvertUTF32ToUTF16, transcoded<1U>(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
 }
 
+// --- [PIXELS]
+
+inline auto pixel_rows(CRhinoDib& dib [[clang::lifetimebound]]) {
+    return require(dib.IncreaseColorDepth(32) && dib.IsAllocated(), Refusal::declined).transform([&dib] {
+        const std::size_t scan{dib.ScanWidth()};
+        const auto height = static_cast<std::size_t>(dib.Height());
+        const auto bytes = std::views::counted(dib.FindDIBBits(), static_cast<std::ptrdiff_t>(scan * height));
+        return std::views::indices(height) | std::views::transform([bytes, scan, height, width = static_cast<std::size_t>(dib.Width()) * sizeof(std::uint32_t)](std::size_t row) {
+            return bytes.subspan((height - 1U - row) * scan, width);
+        });
+    });
+}
+
 // --- [SCALARS]
 
 inline auto valid(double value) noexcept -> std::expected<double, Refusal> {

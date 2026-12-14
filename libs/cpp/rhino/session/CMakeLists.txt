@@ -30,7 +30,7 @@ target_link_libraries(
     PRIVATE ${subsystems} rasm-rhino-abi rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
 target_precompile_headers(rasm-rhino-objects REUSE_FROM rasm-rhino-core)
-target_link_options(rasm-rhino-objects INTERFACE "SHELL:-framework AppKit")
+target_link_options(rasm-rhino-objects INTERFACE "SHELL:-framework Accelerate" "SHELL:-framework AppKit")
 
 # --- [PUBLIC_C_ABI] ---------------------------------------------------------------------
 

@@ -105,158 +105,113 @@ auto expand_edges(ON_SubD& subd, const ON_SimpleArray<ON_SubDEdgePtr>& edges, co
     });
 }
 
-constexpr Correspondence symmetries{
-    Row{
-        .encoded = rasm_rhino_subd_symmetry_kind_reflect,
-        .decoded = +[](const rasm_rhino_subd_symmetry& args, ON_Symmetry::Coordinates coordinates) static -> std::expected<ON_Symmetry, Refusal> {
-            return plane_of(args.mirror).transform([&](const ON_Plane& plane) { return ON_Symmetry::CreateReflectSymmetry(plane.plane_equation, coordinates); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_symmetry_kind_rotate,
-        .decoded = +[](const rasm_rhino_subd_symmetry& args, ON_Symmetry::Coordinates coordinates) static -> std::expected<ON_Symmetry, Refusal> {
-            return line_of(args.axis).transform([&](ON_Line axis) { return ON_Symmetry::CreateRotateSymmetry(axis, args.rotations, coordinates); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_symmetry_kind_reflect_and_rotate,
-        .decoded = +[](const rasm_rhino_subd_symmetry& args, ON_Symmetry::Coordinates coordinates) static -> std::expected<ON_Symmetry, Refusal> {
-            return build_from([&](const ON_Plane& plane, ON_Line axis) { return ON_Symmetry::CreateReflectAndRotateSymmetry(plane.plane_equation, axis, args.rotations, coordinates); },
-                plane_of(args.mirror),
-                line_of(args.axis));
-        },
-    },
-};
+auto symmetry_of(const rasm_rhino_subd_symmetry& args) -> std::expected<ON_Symmetry, Refusal> {
+    const auto coordinates = args.world ? ON_Symmetry::Coordinates::World : ON_Symmetry::Coordinates::Object;
+    return visit_enumerator(args.kind,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_subd_symmetry_kind_reflect>) -> std::expected<ON_Symmetry, Refusal> {
+                return plane_of(args.mirror).transform([&](const ON_Plane& plane) { return ON_Symmetry::CreateReflectSymmetry(plane.plane_equation, coordinates); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_symmetry_kind_rotate>) -> std::expected<ON_Symmetry, Refusal> {
+                return line_of(args.axis).transform([&](ON_Line axis) { return ON_Symmetry::CreateRotateSymmetry(axis, args.rotations, coordinates); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_symmetry_kind_reflect_and_rotate>) -> std::expected<ON_Symmetry, Refusal> {
+                return build_from([&](const ON_Plane& plane, ON_Line axis) { return ON_Symmetry::CreateReflectAndRotateSymmetry(plane.plane_equation, axis, args.rotations, coordinates); },
+                    plane_of(args.mirror),
+                    line_of(args.axis));
+            },
+        });
+}
 
-static_assert(symmetries.rows.size() == magic_enum::enum_count<rasm_rhino_subd_symmetry_kind>());
-
-constexpr Correspondence edits{
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_patch,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return build_from(
-                [&](const ON_SimpleArray<ON_SubDEdgePtr>& edges, ON_SubD::PatchStyle style, ON_SubDEdgeTag tag) {
-                    return require(style != ON_SubD::PatchStyle::Unset && std::ranges::all_of(rows, boundary_edge), Refusal::invalid).and_then([&] {
-                        return require(subd.AutoMultiPatch(style, tag, edges, false) > 0, Refusal::declined);
-                    });
-                },
-                edges_of(rows),
-                enumerator_of(static_cast<ON_SubD::PatchStyle>(params.patch.style)),
-                enumerator_of(static_cast<ON_SubDEdgeTag>(params.patch.edge_tag)));
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_bridge,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return join_edges(
-                rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.AutoBridge(tag, first.Array(), second.Array(), first.UnsignedCount(), false); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_weld,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            const auto location = params.join.weld_location;
-            return require(location >= 0.0 && location <= 1.0, Refusal::out_of_range).and_then([&] {
-                return join_edges(rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.CombineBoundaryEdgeChains(first, second, location, tag); });
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_extrude,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            const auto& [transform, boundary_edges, permit_non_manifold, _] = params.extrusion;
-            return require(!rows.empty(), Refusal::invalid).and_then([&] { return check(std::bit_cast<ON_Xform>(transform)); }).and_then([&](const ON_Xform& by) {
-                return require(subd.ExtrudeComponents(by, rows.data(), rows.size(), boundary_edges, permit_non_manifold) > 0, Refusal::declined);
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_expand,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return edges_of(rows).and_then([&](const ON_SimpleArray<ON_SubDEdgePtr>& edges) { return expand_edges(subd, edges, params.expansion); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_separate,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters&, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return require(!rows.empty() && std::ranges::all_of(rows, [](ON_SubDComponentPtr row) static { return row.Edge() != nullptr && row.Edge()->FaceCount() == 2U; }), Refusal::invalid)
-                .and_then([&] { return simple_array_of(rows); })
-                .and_then([&](const ON_SimpleArray<ON_SubDComponentPtr>& edges) { return require(subd.SeparateInteriorEdges(edges, nullptr) > 0, Refusal::declined); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_merge,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr>) static -> std::expected<void, Refusal> {
-            const auto& [distance, aspect, angle, boundaries, crease, smooth, _] = params.merge;
-            return require(ON_IS_VALID(distance) && distance >= 0.0 && ON_IS_VALID(aspect) && aspect >= 0.0 && angle >= 0.0 && angle <= (ON_PI / 2.0), Refusal::out_of_range).and_then([&] {
-                return require(subd.MergeColinearEdges(boundaries, crease, smooth, distance, aspect, std::sin(angle)) > 0, Refusal::declined);
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_split_edge,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            const auto at = std::bit_cast<ON_3dPoint>(params.split_point);
-            return require(at.IsValid() || at == ON_3dPoint::UnsetPoint, Refusal::invalid).and_then([&] { return single_edge(rows); }).and_then([&](ON_SubDEdgePtr edge) {
-                return require(subd.SplitEdge(edge, at, 1U).IsNotNull(), Refusal::declined);
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_spin_edge,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return single_edge(rows).and_then([&](ON_SubDEdgePtr edge) { return require(subd.SpinEdge(edge, params.clockwise).IsNotNull(), Refusal::declined); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_split_face,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return present(rows.size() == 1U ? rows.front().Face() : nullptr, Refusal::invalid).and_then([&](ON_SubDFace& face) {
-                const auto [from, to] = params.split_face;
-                return require(from < face.EdgeCount() && to < face.EdgeCount() && from != to, Refusal::out_of_range).and_then([&] {
-                    return require(subd.SplitFace(&face, from, to) != nullptr, Refusal::declined);
+auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<const ON_SubDComponentPtr> rows) -> std::expected<void, Refusal> {
+    const auto& params = edit.parameters;
+    return visit_enumerator(edit.kind,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_patch>) -> std::expected<void, Refusal> {
+                return build_from(
+                    [&](const ON_SimpleArray<ON_SubDEdgePtr>& edges, ON_SubD::PatchStyle style, ON_SubDEdgeTag tag) {
+                        return require(style != ON_SubD::PatchStyle::Unset && std::ranges::all_of(rows, boundary_edge), Refusal::invalid).and_then([&] {
+                            return require(subd.AutoMultiPatch(style, tag, edges, false) > 0, Refusal::declined);
+                        });
+                    },
+                    edges_of(rows),
+                    enumerator_of(static_cast<ON_SubD::PatchStyle>(params.patch.style)),
+                    enumerator_of(static_cast<ON_SubDEdgeTag>(params.patch.edge_tag)));
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_bridge>) -> std::expected<void, Refusal> {
+                return join_edges(
+                    rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.AutoBridge(tag, first.Array(), second.Array(), first.UnsignedCount(), false); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_weld>) -> std::expected<void, Refusal> {
+                const auto location = params.join.weld_location;
+                return require(location >= 0.0 && location <= 1.0, Refusal::out_of_range).and_then([&] {
+                    return join_edges(rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.CombineBoundaryEdgeChains(first, second, location, tag); });
                 });
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_symmetry,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr>) static -> std::expected<void, Refusal> {
-            const auto& args = params.symmetry;
-            return symmetries.decode(args.kind)
-                .and_then([&](auto make) { return make(args, args.world ? ON_Symmetry::Coordinates::World : ON_Symmetry::Coordinates::Object); })
-                .and_then([&](const ON_Symmetry& symmetry) { return require(symmetry.IsSet(), Refusal::invalid).and_then([&] { return require(subd.MakeSymmetric(symmetry), Refusal::declined); }); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_subd_edit_kind_follow_symmetry,
-        .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return require(std::ranges::all_of(rows, [](ON_SubDComponentPtr row) static { return row.Vertex() != nullptr; }), Refusal::invalid)
-                .and_then([&] { return simple_array_of(rows, &ON_SubDComponentPtr::ComponentId); })
-                .and_then([&](const ON_SimpleArray<unsigned int>& vertices) { return require(subd.UpdateSymmetry(vertices, params.permit_topology_change), Refusal::declined); });
-        },
-    },
-};
-
-static_assert(edits.rows.size() == magic_enum::enum_count<rasm_rhino_subd_edit_kind>());
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_extrude>) -> std::expected<void, Refusal> {
+                const auto& [transform, boundary_edges, permit_non_manifold, _] = params.extrusion;
+                return require(!rows.empty(), Refusal::invalid).and_then([&] { return check(std::bit_cast<ON_Xform>(transform)); }).and_then([&](const ON_Xform& by) {
+                    return require(subd.ExtrudeComponents(by, rows.data(), rows.size(), boundary_edges, permit_non_manifold) > 0, Refusal::declined);
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_expand>) -> std::expected<void, Refusal> {
+                return edges_of(rows).and_then([&](const ON_SimpleArray<ON_SubDEdgePtr>& edges) { return expand_edges(subd, edges, params.expansion); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_separate>) -> std::expected<void, Refusal> {
+                return require(!rows.empty() && std::ranges::all_of(rows, [](ON_SubDComponentPtr row) static { return row.Edge() != nullptr && row.Edge()->FaceCount() == 2U; }), Refusal::invalid)
+                    .and_then([&] { return simple_array_of(rows); })
+                    .and_then([&](const ON_SimpleArray<ON_SubDComponentPtr>& edges) { return require(subd.SeparateInteriorEdges(edges, nullptr) > 0, Refusal::declined); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_merge>) -> std::expected<void, Refusal> {
+                const auto& [distance, aspect, angle, boundaries, crease, smooth, _] = params.merge;
+                return require(ON_IS_VALID(distance) && distance >= 0.0 && ON_IS_VALID(aspect) && aspect >= 0.0 && angle >= 0.0 && angle <= (ON_PI / 2.0), Refusal::out_of_range).and_then([&] {
+                    return require(subd.MergeColinearEdges(boundaries, crease, smooth, distance, aspect, std::sin(angle)) > 0, Refusal::declined);
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_split_edge>) -> std::expected<void, Refusal> {
+                const auto at = std::bit_cast<ON_3dPoint>(params.split_point);
+                return require(at.IsValid() || at == ON_3dPoint::UnsetPoint, Refusal::invalid).and_then([&] { return single_edge(rows); }).and_then([&](ON_SubDEdgePtr edge) {
+                    return require(subd.SplitEdge(edge, at, 1U).IsNotNull(), Refusal::declined);
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_spin_edge>) -> std::expected<void, Refusal> {
+                return single_edge(rows).and_then([&](ON_SubDEdgePtr edge) { return require(subd.SpinEdge(edge, params.clockwise).IsNotNull(), Refusal::declined); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_split_face>) -> std::expected<void, Refusal> {
+                return present(rows.size() == 1U ? rows.front().Face() : nullptr, Refusal::invalid).and_then([&](ON_SubDFace& face) {
+                    const auto [from, to] = params.split_face;
+                    return require(from < face.EdgeCount() && to < face.EdgeCount() && from != to, Refusal::out_of_range).and_then([&] {
+                        return require(subd.SplitFace(&face, from, to) != nullptr, Refusal::declined);
+                    });
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_symmetry>) -> std::expected<void, Refusal> {
+                return symmetry_of(params.symmetry).and_then([&](const ON_Symmetry& symmetry) {
+                    return require(symmetry.IsSet(), Refusal::invalid).and_then([&] { return require(subd.MakeSymmetric(symmetry), Refusal::declined); });
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_follow_symmetry>) -> std::expected<void, Refusal> {
+                return require(std::ranges::all_of(rows, [](ON_SubDComponentPtr row) static { return row.Vertex() != nullptr; }), Refusal::invalid)
+                    .and_then([&] { return simple_array_of(rows, &ON_SubDComponentPtr::ComponentId); })
+                    .and_then([&](const ON_SimpleArray<unsigned int>& vertices) { return require(subd.UpdateSymmetry(vertices, params.permit_topology_change), Refusal::declined); });
+            },
+        });
+}
 
 auto edit_topology(ON_SubD& subd, const rasm_rhino_subd_edit& request, std::span<const rasm_rhino_subd_component> rows, ON_SimpleArray<int>& components) -> std::expected<void, Refusal> {
-    return build_from(
-        [&](auto edit, const std::vector<ON_SubDComponentPtr>& selected) {
-            ankerl::unordered_dense::set<std::uint64_t> prior;
-            prior.reserve(std::size_t{subd.VertexCount()} + subd.EdgeCount() + subd.FaceCount());
-            visit_components(subd, [&](ON_COMPONENT_INDEX index) { prior.insert(component_key(index)); });
-            return edit(subd, request.parameters, selected).transform([&] {
-                ON_SimpleArray<int> added;
-                visit_components(subd, [&](ON_COMPONENT_INDEX index) {
-                    const std::array encoded{static_cast<int>(index.m_type), index.m_index};
-                    added.Append(prior.contains(component_key(index)) ? 0 : static_cast<int>(encoded.size()), encoded.data());
-                });
-                components = std::move(added);
+    return decode_each(rows, [&](rasm_rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
+        ankerl::unordered_dense::set<std::uint64_t> prior;
+        prior.reserve(std::size_t{subd.VertexCount()} + subd.EdgeCount() + subd.FaceCount());
+        visit_components(subd, [&](ON_COMPONENT_INDEX index) { prior.insert(component_key(index)); });
+        return perform_edit(subd, request, selected).transform([&] {
+            ON_SimpleArray<int> added;
+            visit_components(subd, [&](ON_COMPONENT_INDEX index) {
+                const std::array encoded{static_cast<int>(index.m_type), index.m_index};
+                added.Append(prior.contains(component_key(index)) ? 0 : static_cast<int>(encoded.size()), encoded.data());
             });
-        },
-        edits.decode(request.kind),
-        decode_each(rows, [&](rasm_rhino_subd_component row) { return component_of(subd, row); }));
+            components = std::move(added);
+        });
+    });
 }
 
 // --- [PATCHES] -------------------------------------------------------------------------

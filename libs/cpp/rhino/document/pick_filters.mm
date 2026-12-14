@@ -103,8 +103,8 @@ public:
 
     auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && open_->load(std::memory_order_acquire); }
 
-    auto allows(const CRhinoPickContext& context, std::optional<const CRhinoObject&> object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
-        return !enabled() || (object && passes(context, *object) && accepts(context, *object, ignore_selection, ignore_locking, ignore_visibility));
+    auto allows(const CRhinoPickContext& context, std::optional<const CRhinoObject&> object, rasm_rhino_pick_flags flags) const -> bool {
+        return !enabled() || (object && passes(context, *object) && accepts(context, *object, flags));
     }
 
 private:
@@ -117,14 +117,8 @@ private:
                && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!getter_ || matches_attributes());
     }
 
-    auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
+    auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, rasm_rhino_pick_flags flags) const -> bool {
         std::uint32_t accepted{};
-        const auto bit = [](bool on, rasm_rhino_pick_flags value) static -> std::uint32_t { return on ? std::to_underlying(value) : 0U; };
-        const auto flags = bit(context.m_bSubSelect, rasm_rhino_pick_flags_sub_object_selection)
-                           | bit(context.m_bPickGroups, rasm_rhino_pick_flags_pick_groups)
-                           | bit(ignore_selection, rasm_rhino_pick_flags_ignore_selection)
-                           | bit(ignore_locking, rasm_rhino_pick_flags_ignore_layer_locking)
-                           | bit(ignore_visibility, rasm_rhino_pick_flags_ignore_layer_visibility);
         return !registration_
                || (registration_
                        ->ask(rasm_rhino_pick_filter_event{
@@ -134,7 +128,7 @@ private:
                            .view = CRhinoView::RuntimeSerialNumber(context.m_view),
                            .style = std::to_underlying(context.m_pick_style),
                            .mode = std::to_underlying(context.m_pick_mode),
-                           .flags = static_cast<rasm_rhino_pick_flags>(flags),
+                           .flags = flags,
                        })
                        .has_value()
                    && accepted != 0U);
@@ -150,10 +144,6 @@ private:
 namespace {
 
 class Pick_dispatcher final : public CRhinoPickFilter {
-    struct Rules {
-        std::vector<std::weak_ptr<Defined_pick_filter>> filters;
-    };
-
 public:
     Pick_dispatcher() { Register(); }
 
@@ -161,7 +151,7 @@ public:
         -> std::expected<rasm_rhino_handle, Refusal> {
         return gate_.run([&] {
             auto next = retained_besides(filter);
-            next->filters.push_back(filter);
+            next->push_back(filter);
             return handles.add([&](rasm_rhino_handle) { return filter; }).transform([&](rasm_rhino_handle handle) {
                 filter->adopt();
                 publish(std::move(next));
@@ -175,36 +165,44 @@ public:
     }
 
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> bool override {
-        return attached_.load(std::memory_order_acquire) == 0U || judge(context, borrowed(object), ignore_selection, ignore_locking, ignore_visibility);
+        return attached_.load(std::memory_order_acquire) == 0U || judge(context, borrowed(object), flags_of(context, ignore_selection, ignore_locking, ignore_visibility));
     }
 
 private:
-    auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
+    static auto flags_of(const CRhinoPickContext& context, bool ignore_selection, bool ignore_locking, bool ignore_visibility) noexcept -> rasm_rhino_pick_flags {
+        const auto bit = [](bool on, rasm_rhino_pick_flags value) static -> std::uint32_t { return on ? std::to_underlying(value) : 0U; };
+        return static_cast<rasm_rhino_pick_flags>(bit(context.m_bSubSelect, rasm_rhino_pick_flags_sub_object_selection)
+                                                  | bit(context.m_bPickGroups, rasm_rhino_pick_flags_pick_groups)
+                                                  | bit(ignore_selection, rasm_rhino_pick_flags_ignore_selection)
+                                                  | bit(ignore_locking, rasm_rhino_pick_flags_ignore_layer_locking)
+                                                  | bit(ignore_visibility, rasm_rhino_pick_flags_ignore_layer_visibility));
+    }
+
+    auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, rasm_rhino_pick_flags flags) const -> bool {
         const Protected_region region;
         return contain(false, [&] {
-            const auto rules = gate_.run([this] { return current_; });
-            return std::ranges::all_of(rules->filters, [&](const auto& entry) {
+            const auto filters = gate_.run([this] { return current_; });
+            return std::ranges::all_of(*filters, [&](const auto& entry) {
                 const auto filter = entry.lock();
-                return !filter || filter->allows(context, candidate, ignore_selection, ignore_locking, ignore_visibility);
+                return !filter || filter->allows(context, candidate, flags);
             });
         });
     }
 
-    auto retained_besides(const std::shared_ptr<Defined_pick_filter>& excluded) const -> std::shared_ptr<Rules> {
-        auto next = std::make_shared<Rules>();
-        next->filters.reserve(current_->filters.size() + 1U);
-        std::ranges::copy_if(
-            current_->filters, std::back_inserter(next->filters), [&excluded](const auto& entry) { return !entry.expired() && (entry.owner_before(excluded) || excluded.owner_before(entry)); });
+    auto retained_besides(const std::shared_ptr<Defined_pick_filter>& excluded) const -> std::shared_ptr<std::vector<std::weak_ptr<Defined_pick_filter>>> {
+        auto next = std::make_shared<std::vector<std::weak_ptr<Defined_pick_filter>>>();
+        next->reserve(current_->size() + 1U);
+        std::ranges::copy_if(*current_, std::back_inserter(*next), [&excluded](const auto& entry) { return !entry.expired() && (entry.owner_before(excluded) || excluded.owner_before(entry)); });
         return next;
     }
 
-    auto publish(std::shared_ptr<const Rules> next) noexcept -> void {
+    auto publish(std::shared_ptr<const std::vector<std::weak_ptr<Defined_pick_filter>>> next) noexcept -> void {
         current_ = std::move(next);
-        attached_.store(current_->filters.size(), std::memory_order_release);
+        attached_.store(current_->size(), std::memory_order_release);
     }
 
     Unfair_lock gate_;
-    std::shared_ptr<const Rules> current_{std::make_shared<const Rules>()};
+    std::shared_ptr<const std::vector<std::weak_ptr<Defined_pick_filter>>> current_{std::make_shared<const std::vector<std::weak_ptr<Defined_pick_filter>>>()};
     std::atomic<std::size_t> attached_{};
 };
 

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -32,8 +33,8 @@ struct Protected_region::Retirements {
 
     auto enqueue(std::shared_ptr<Retire_node>& object) noexcept -> void {
         gate_.run([&] noexcept {
-            Retire_node& node = *object;
-            std::ranges::for_each(node.held_ ? std::nullopt : borrowed(&node), [&](Retire_node& added) {
+            const auto unqueued = [](const Retire_node& node) static { return node.held_ == nullptr; };
+            std::ranges::for_each(std::views::single(std::ref(*object)) | std::views::filter(unqueued), [&](Retire_node& added) {
                 added.held_.swap(object);
                 Retire_node*& next = tail_ == nullptr ? head_ : tail_->next_;
                 next = &added;
@@ -81,19 +82,18 @@ auto Protected_region::prepare() -> std::expected<void, Refusal> {
             CFRunLoopSourceContext context{};
             context.perform = [](void* _Nullable) noexcept { drain(); };
             auto* const created = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
-            std::ranges::for_each(created == nullptr ? std::nullopt : std::optional{created}, [](CFRunLoopSourceRef added) static {
-                CFRunLoopAddSource(CFRunLoopGetMain(), added, kCFRunLoopCommonModes);
-                source.store(added, std::memory_order_seq_cst);
+            return require(created != nullptr, Refusal::out_of_memory).transform([created] {
+                CFRunLoopAddSource(CFRunLoopGetMain(), created, kCFRunLoopCommonModes);
+                source.store(created, std::memory_order_seq_cst);
             });
-            return created != nullptr;
         };
-        return require(source.load(std::memory_order_seq_cst) != nullptr || install(), Refusal::out_of_memory).transform([] static { std::ranges::for_each(ready(), signal); });
+        return (source.load(std::memory_order_seq_cst) == nullptr ? install() : std::expected<void, Refusal>{}).transform([] static { std::ranges::for_each(ready(), signal); });
     });
 }
 
 auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
-    const bool defer = active() || pthread_main_np() == 0;
-    std::ranges::for_each(defer && object ? borrowed(&object) : std::nullopt, [](std::shared_ptr<Retire_node>& held) {
+    const auto deferred = [](const std::shared_ptr<Retire_node>& held) static { return held != nullptr && (active() || pthread_main_np() == 0); };
+    std::ranges::for_each(std::views::single(std::ref(object)) | std::views::filter(deferred), [](std::shared_ptr<Retire_node>& held) {
         const Protected_region region;
         pending.enqueue(held);
     });

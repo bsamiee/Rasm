@@ -12,6 +12,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <memory_resource>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -100,9 +101,9 @@ private:
         const auto rest = run.subspan(batches * lanes);
         std::ranges::for_each(std::views::indices(batches), [&](std::size_t batch) {
             const auto points = run.subspan(batch * lanes).template first<lanes>();
-            [&]<std::size_t... lane>(std::index_sequence<lane...>) {
-                const auto [x, y, z] = place(std::array{simd_double8{points[lane].x...}, simd_double8{points[lane].y...}, simd_double8{points[lane].z...}});
-                ((points[lane] = std::bit_cast<ON_3dPoint>(std::array{x[lane], y[lane], z[lane]})), ...);
+            [&]<std::size_t... Index>(std::index_sequence<Index...>) {
+                const auto [xs, ys, zs] = place(std::array{simd_double8{points[Index].x...}, simd_double8{points[Index].y...}, simd_double8{points[Index].z...}});
+                ((points[Index] = std::bit_cast<ON_3dPoint>(std::array{xs[Index], ys[Index], zs[Index]})), ...);
             }(std::make_index_sequence<lanes>{});
         });
         std::ranges::transform(rest, rest.begin(), [this](ON_3dPoint point) { return MorphPoint(point); });
@@ -110,13 +111,13 @@ private:
 
     template <typename Lane>
     auto place(const std::array<Lane, 3>& world) const -> std::array<Lane, 3> {
-        const auto& [x, y, z] = world;
-        const auto& [u, v, w, _] = world_to_unit;
-        const auto unit = [&](const std::array<double, 4>& row) { return row[0] * x + row[1] * y + row[2] * z + row[3]; };
-        return blend(counts[2], unit(w), [&](int layer) {
-            return blend(counts[1], unit(v), [&](int line) {
+        const auto& [xs, ys, zs] = world;
+        const auto& [to_u, to_v, to_w, _] = world_to_unit;
+        const auto unit = [&](const std::array<double, 4>& row) { return row[0] * xs + row[1] * ys + row[2] * zs + row[3]; };
+        return blend(counts[2], unit(to_w), [&](int layer) {
+            return blend(counts[1], unit(to_v), [&](int line) {
                 const auto cv = std::span{weighted}.subspan(static_cast<std::size_t>(counts[0]) * static_cast<std::size_t>(layer * counts[1] + line));
-                return blend(counts[0], unit(u), [&](int step) -> const ON_3dPoint& { return cv[static_cast<std::size_t>(step)]; });
+                return blend(counts[0], unit(to_u), [&](int step) -> const ON_3dPoint& { return cv[static_cast<std::size_t>(step)]; });
             });
         });
     }
@@ -132,11 +133,11 @@ private:
 
         const Lane rest = 1.0 - at;
         const auto [sum_x, sum_y, sum_z, _] = std::ranges::fold_left(std::views::indices(count), Partial{.x = {}, .y = {}, .z = {}, .power = Lane{} + 1.0}, [&](const Partial& held, int index) {
-            const auto& [x, y, z] = weighted_at(index);
+            const auto& [weighted_x, weighted_y, weighted_z] = weighted_at(index);
             return Partial{
-                .x = simd_muladd(held.x, rest, held.power * x),
-                .y = simd_muladd(held.y, rest, held.power * y),
-                .z = simd_muladd(held.z, rest, held.power * z),
+                .x = simd_muladd(held.x, rest, held.power * weighted_x),
+                .y = simd_muladd(held.y, rest, held.power * weighted_y),
+                .z = simd_muladd(held.z, rest, held.power * weighted_z),
                 .power = held.power * at,
             };
         });
@@ -171,18 +172,15 @@ struct Sequence_morph final : Batched_morph {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto valid_points(const auto& points) -> bool {
-    return std::transform_reduce(points.begin(), points.end(), true, std::bit_and<bool>{}, [](const auto& point) static {
-        const auto& [x, y, z] = point;
-        return ON_IS_VALID(x) && ON_IS_VALID(y) && ON_IS_VALID(z);
-    });
+    return std::transform_reduce(
+        points.begin(), points.end(), true, std::bit_and<bool>{}, [](const auto& point) static { return ON_IS_VALID(point.x) && ON_IS_VALID(point.y) && ON_IS_VALID(point.z); });
 }
 
 // --- [DEFINITIONS]
 
-auto bend(const rasm_rhino_morph_source& source) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
+auto bend(const rasm_rhino_morph_bend& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
     return build_from(
         [&](ON_Line spine, ON_3dPoint through) {
-            const auto& args = source.bend;
             auto morph = std::make_unique<CRhinoBendSpaceMorph>();
             morph->m_bStraightEnd = args.straight;
             morph->m_bSymmetric = args.symmetric;
@@ -191,12 +189,11 @@ auto bend(const rasm_rhino_morph_source& source) -> std::expected<std::unique_pt
                 return std::unique_ptr<ON_SpaceMorph>{std::move(morph)};
             });
         },
-        line_of(source.bend.spine),
-        point_of(source.bend.through));
+        line_of(args.spine),
+        point_of(args.through));
 }
 
-auto flow(const rasm_rhino_morph_source& source) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    const auto& args = source.flow;
+auto flow(const rasm_rhino_morph_flow& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
     const auto surface = decode_optional(borrowed(static_cast<const ON_Geometry*>(args.surface)), cast<ON_Surface>);
     return build_from(
         [&](const ON_Curve& from, const ON_Curve& to, std::optional<std::reference_wrapper<const ON_Surface>> on) {
@@ -215,15 +212,12 @@ auto flow(const rasm_rhino_morph_source& source) -> std::expected<std::unique_pt
         surface);
 }
 
-auto held_control(const rasm_rhino_morph_source& source) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    return geometry_of<ON_MorphControl>(source.control).and_then([](const ON_MorphControl& control) {
-        auto morph = std::make_unique<Control_morph>(control);
-        return require(morph->control.GetCageMorph(*morph), Refusal::invalid).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
-    });
+auto held_control(const ON_MorphControl& control) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
+    auto morph = std::make_unique<Control_morph>(control);
+    return require(morph->control.GetCageMorph(*morph), Refusal::invalid).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
 }
 
-auto lattice(const rasm_rhino_morph_source& source) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    const auto& args = source.lattice;
+auto lattice(const rasm_rhino_morph_lattice& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
     const auto counts = std::to_array(args.cv_count);
     const auto transform = std::bit_cast<ON_Xform>(args.world_to_unit);
     int value_count{};
@@ -239,24 +233,22 @@ auto lattice(const rasm_rhino_morph_source& source) -> std::expected<std::unique
         });
 }
 
-auto sequence(const rasm_rhino_morph_source& source) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    return elements_of(source.sequence.morphs, source.sequence.count)
+auto sequence(const rasm_rhino_morph_sequence& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
+    return elements_of(args.morphs, args.count)
         .and_then([](std::span<const void* const> parts) { return decode_each(parts, [](const void* raw) { return present(static_cast<const ON_SpaceMorph*>(raw), Refusal::invalid); }); })
         .transform([](std::vector<std::reference_wrapper<const ON_SpaceMorph>> parts) -> std::unique_ptr<ON_SpaceMorph> { return std::make_unique<Sequence_morph>(std::move(parts)); });
 }
 
-constexpr Correspondence definitions{
-    Row{.encoded = rasm_rhino_morph_kind_bend, .decoded = &bend},
-    Row{.encoded = rasm_rhino_morph_kind_flow, .decoded = &flow},
-    Row{.encoded = rasm_rhino_morph_kind_control, .decoded = &held_control},
-    Row{.encoded = rasm_rhino_morph_kind_lattice, .decoded = &lattice},
-    Row{.encoded = rasm_rhino_morph_kind_sequence, .decoded = &sequence},
-};
-
-static_assert(definitions.rows.size() == magic_enum::enum_count<rasm_rhino_morph_kind>());
-
 auto make(const rasm_rhino_morph_definition& definition) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    return definitions.decode(definition.kind).and_then([&](auto create) { return create(definition.source); });
+    const auto& source = definition.source;
+    return visit_enumerator(definition.kind,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_bend>) { return bend(source.bend); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_flow>) { return flow(source.flow); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_control>) { return geometry_of<ON_MorphControl>(source.control).and_then(held_control); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_lattice>) { return lattice(source.lattice); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_sequence>) { return sequence(source.sequence); },
+        });
 }
 
 // --- [SUBJECTS]
@@ -302,7 +294,9 @@ auto morph_geometry(const ON_SpaceMorph& source, rasm_rhino_morph_settings setti
 
 auto morph_points(const ON_SpaceMorph& morph, std::span<const rasm_rhino_point> input, std::span<rasm_rhino_point> output) -> std::expected<void, Refusal> {
     return require(valid_points(input), Refusal::invalid).and_then([&] {
-        std::vector<ON_3dPoint> points{std::from_range, input | std::views::transform(std::bit_cast<ON_3dPoint, rasm_rhino_point>)};
+        std::array<std::byte, 2U * lanes * sizeof(ON_3dPoint)> inline_points{};
+        std::pmr::monotonic_buffer_resource arena{inline_points.data(), inline_points.size()};
+        std::pmr::vector<ON_3dPoint> points{std::from_range, input | std::views::transform(std::bit_cast<ON_3dPoint, rasm_rhino_point>), &arena};
         morph_points(morph, points);
         return require(valid_points(points), Refusal::invalid).transform([&] { std::ranges::transform(points, output.begin(), std::bit_cast<rasm_rhino_point, ON_3dPoint>); });
     });

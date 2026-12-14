@@ -269,7 +269,7 @@ TEST_CASE("A reentrant detach releases the callback after ask returns from it an
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
     const auto registered = attach(*watcher, observed.callbacks());
     observed.registration = registered.get();
-    CHECK_FALSE(watcher->ask(rasm_rhino_event_kind_delete_layer_check, {}, {.value = 53U}));
+    CHECK_FALSE(watcher->ask(rasm_rhino_event_kind_delete_layer_check, {}, {.value = 53U}).has_value());
     CHECK(observed.steps == std::vector{Callback_step::entered, Callback_step::returning, Callback_step::released});
     CHECK_FALSE(watcher->interested(rasm_rhino_event_kind_delete_layer_check));
 }
@@ -278,10 +278,10 @@ TEST_CASE("An attached watcher answers only on the main thread", "[unit][concurr
     Observed_events observed;
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
     const auto registered = attach(*watcher, observed.callbacks());
-    REQUIRE(watcher->ask(rasm_rhino_event_kind_delete_layer_check, {}, {.value = 79U}));
+    REQUIRE(watcher->ask(rasm_rhino_event_kind_delete_layer_check, {}, {.value = 79U}).has_value());
     CHECK(observed.values == std::vector{79U});
     bool off_main{};
-    std::jthread worker{[&] { off_main = watcher->ask(rasm_rhino_event_kind_delete_layer_check, {}, {.value = 13U}); }};
+    std::jthread worker{[&] { off_main = watcher->ask(rasm_rhino_event_kind_delete_layer_check, {}, {.value = 13U}).has_value(); }};
     worker.join();
     CHECK_FALSE(off_main);
     CHECK(observed.values == std::vector{79U});
@@ -372,7 +372,7 @@ TEST_CASE("Concurrent delivery and main-thread detach cannot dispatch into a rep
         watcher->emit(rasm_rhino_event_kind_delete_layer_check, {.value = deliveries + 1U});
         queued.count_down();
         start.wait();
-        std::ranges::for_each(std::views::iota(0U, deliveries), [&](auto value) { watcher->emit(rasm_rhino_event_kind_delete_layer_check, {.value = value}); });
+        std::ranges::for_each(std::views::indices(deliveries), [&](auto value) { watcher->emit(rasm_rhino_event_kind_delete_layer_check, {.value = value}); });
     }};
     queued.wait();
     start.count_down();

@@ -79,31 +79,20 @@ auto laplacian(const ON_Mesh& mesh, std::span<const double> field) -> std::expec
         .and_then([&](ON_SimpleArray<double> computed) { return require(RhinoApplyTopologyLaplacianToScalar(mesh, computed), Refusal::declined).transform([&] { return std::move(computed); }); });
 }
 
-template <bool ByTopology>
-auto voronoi(const ON_Mesh& mesh, ON_SimpleArray<double>& values, double&) -> std::expected<void, Refusal> {
-    return require(mesh.QuadCount() == 0, Refusal::mismatched).and_then([&] { return require(MeshVoronoiAreas(mesh, values, ByTopology), Refusal::declined); });
+auto field_of(const ON_Mesh& mesh, rasm_rhino_mesh_field field, ON_SimpleArray<double>& values, double& total_angle_defect) -> std::expected<void, Refusal> {
+    const auto accepted = [](bool computed) static { return require(computed, Refusal::declined); };
+    const auto voronoi = [&](bool by_topology) { return require(mesh.QuadCount() == 0, Refusal::mismatched).and_then([&] { return accepted(MeshVoronoiAreas(mesh, values, by_topology)); }); };
+    return visit_enumerator(field,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_voronoi>) { return voronoi(false); },
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, values, &total_angle_defect)); },
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, values)); },
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, values)); },
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, values)); },
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_laplacian_mean>) { return accepted(RhinoLaplacianMeanMeshCurvature(mesh, values)); },
+        });
 }
-
-template <auto Compute>
-auto curvature(const ON_Mesh& mesh, ON_SimpleArray<double>& values, double&) -> std::expected<void, Refusal> {
-    return require(Compute(mesh, values), Refusal::declined);
-}
-
-auto gaussian(const ON_Mesh& mesh, ON_SimpleArray<double>& values, double& total_angle_defect) -> std::expected<void, Refusal> {
-    return require(RhinoDiscreteGaussianMeshCurvature(mesh, values, &total_angle_defect), Refusal::declined);
-}
-
-constexpr Correspondence fields{
-    Row{.encoded = rasm_rhino_mesh_field_voronoi, .decoded = &voronoi<false>},
-    Row{.encoded = rasm_rhino_mesh_field_topology_voronoi, .decoded = &voronoi<true>},
-    Row{.encoded = rasm_rhino_mesh_field_gaussian, .decoded = &gaussian},
-    Row{.encoded = rasm_rhino_mesh_field_gaussian_boundary, .decoded = &curvature<&RhinoDiscreteGaussianMeshCurvatureIncludingNaked>},
-    Row{.encoded = rasm_rhino_mesh_field_dihedral_mean, .decoded = &curvature<&RhinoDihedralMeanMeshCurvature>},
-    Row{.encoded = rasm_rhino_mesh_field_dihedral_mean_boundary, .decoded = &curvature<&RhinoDihedralMeanMeshCurvatureIncludingNaked>},
-    Row{.encoded = rasm_rhino_mesh_field_laplacian_mean, .decoded = &curvature<&RhinoLaplacianMeanMeshCurvature>},
-};
-
-static_assert(fields.rows.size() == magic_enum::enum_count<rasm_rhino_mesh_field>());
 
 }
 
@@ -154,7 +143,7 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_mesh_field_read(const void* mes
         [=](ON_SimpleArray<double>& out) {
             ON_SimpleArray<double> computed;
             double defect{};
-            return build_from([&](const ON_Mesh& source, auto compute) { return compute(source, computed, defect); }, geometry_of<ON_Mesh>(mesh), fields.decode(field)).transform([&] {
+            return geometry_of<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return field_of(source, field, computed, defect); }).transform([&] {
                 out = std::move(computed);
                 return defect;
             });

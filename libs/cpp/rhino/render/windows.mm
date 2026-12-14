@@ -1,3 +1,4 @@
+#include <Accelerate/Accelerate.h>
 #include <RhinoSdkRenderOverlays.h>
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 
@@ -125,22 +127,20 @@ auto transfer_channel(auto channel, std::optional<const rasm_rhino_pixel_buffer&
         buffer);
 }
 
-auto copy_overlay(const CRhinoDib& dib, std::span<std::uint8_t> pixels, std::size_t stride, std::size_t components) -> void {
-    struct Rows {
-        std::span<std::uint8_t> bytes;
-        std::size_t stride;
-        std::size_t components;
-        std::size_t last;
-    } rows{.bytes = pixels, .stride = stride, .components = components, .last = static_cast<std::size_t>(dib.Height()) - 1U};
-
-    dib.ProcessPixels(
-        [](const CRhinoDib::Pixel& pixel, void* context) static {
-            const auto& output = *static_cast<const Rows*>(context);
-            const std::array rgba{pixel.r, pixel.g, pixel.b, pixel.alpha};
-            const auto offset = ((output.last - static_cast<std::size_t>(pixel.y)) * output.stride) + (static_cast<std::size_t>(pixel.x) * output.components);
-            const auto _ = std::ranges::copy(std::span{rgba}.first(output.components), output.bytes.subspan(offset, output.components).begin());
-        },
-        &rows);
+auto copy_overlay(CRhinoDib& dib, std::span<std::uint8_t> pixels, std::size_t stride, bool coverage) -> std::expected<void, Refusal> {
+    constexpr std::array<std::uint8_t, 4> rgba_from_bgra{2U, 1U, 0U, 3U};
+    return pixel_rows(dib).and_then([&](auto rows) {
+        return require(std::ranges::all_of(std::views::zip(std::views::iota(0UZ), rows),
+                           [&](const auto& entry) {
+                               const auto [row, source] = entry;
+                               const vImage_Buffer read{.data = source.data(), .height = 1U, .width = source.size() / rgba_from_bgra.size(), .rowBytes = source.size()};
+                               const vImage_Buffer written{.data = pixels.subspan(row * stride).data(), .height = 1U, .width = read.width, .rowBytes = stride};
+                               return (coverage ? vImageExtractChannel_ARGB8888(&read, &written, rgba_from_bgra.front(), kvImageDoNotTile)
+                                                : vImagePermuteChannels_ARGB8888(&read, &written, rgba_from_bgra.data(), kvImageDoNotTile))
+                                      == kvImageNoError;
+                           }),
+            Refusal::failed);
+    });
 }
 
 auto overlay(const CRhinoDoc& doc,
@@ -154,15 +154,14 @@ auto overlay(const CRhinoDoc& doc,
     return build_from(
         [&](rasm_rhino_overlay_format selected, rasm_rhino_overlay_feature mask) {
             const bool coverage = selected == rasm_rhino_overlay_format_coverage;
-            const auto components = coverage ? 1U : 4U;
-            return layout(buffer, {width, height}, components).and_then([&](int stride) {
+            return layout(buffer, {width, height}, coverage ? 1U : 4U).and_then([&](int stride) {
                 CRhinoRenderOverlays overlays{doc};
                 CRhinoDib dib;
                 const auto flags = std::to_underlying(mask);
                 const auto read = coverage ? &CRhinoRenderOverlays::GetOverlayAsAlpha : &CRhinoRenderOverlays::GetOverlay;
                 return require(overlays.CreateOverlays(view, attributes, width, height, flags, true) && (overlays.*read)(dib, flags), Refusal::declined)
                     .and_then([&] { return require(dib.Width() == width && dib.Height() == height, Refusal::mismatched); })
-                    .transform([&] { copy_overlay(dib, pixels, static_cast<std::size_t>(stride), components); });
+                    .and_then([&] { return copy_overlay(dib, pixels, static_cast<std::size_t>(stride), coverage); });
             });
         },
         enumerator_of(format),

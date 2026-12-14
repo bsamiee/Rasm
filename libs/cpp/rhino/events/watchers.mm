@@ -129,10 +129,11 @@ private:
     };
 
     auto schedule_when(Phase previous) noexcept -> void {
-        const bool due = phase_ == previous && !pending_.empty() && (previous != Phase::blocked || !active_callback);
-        phase_ = due ? Phase::scheduled : phase_;
-        std::ranges::for_each(due ? borrowed(this) : std::nullopt,
-            [](Posted_events& posted) static { dispatch_async_f(dispatch_get_main_queue(), &posted, [](void* _Nullable context) static noexcept { static_cast<Posted_events*>(context)->drain(); }); });
+        const auto due = [previous](const Posted_events& posted) { return posted.phase_ == previous && !posted.pending_.empty() && (previous != Phase::blocked || !active_callback); };
+        std::ranges::for_each(std::views::single(std::ref(*this)) | std::views::filter(due), [](Posted_events& posted) static {
+            posted.phase_ = Phase::scheduled;
+            dispatch_async_f(dispatch_get_main_queue(), &posted, [](void* _Nullable context) static noexcept { static_cast<Posted_events*>(context)->drain(); });
+        });
     }
 
     auto drain() noexcept -> void {
@@ -172,23 +173,23 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm
     std::ranges::for_each(raised, [&](const rasm_rhino_event& encoded) { Posted_events::synchronous([&] { Posted_events::send(*listeners, encoded, Audience::observers); }); });
 }
 
-auto Watcher::ask(rasm_rhino_event_kind kind, std::span<std::int32_t> layers, const Event& event) const -> bool {
+auto Watcher::ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> layers, const Event& event) const -> std::optional<std::vector<std::int32_t>> {
     const auto held = on_rhino_main_thread() ? receiving(kind) : nullptr;
     const auto unchanged = [](std::int32_t original, std::int32_t offered) static { return offered == original ? original : -1; };
-    return borrowed(held.get())
-        .transform([&](const Listeners& listeners) {
-            return Posted_events::synchronous([&] {
-                std::vector<std::int32_t> staged(layers.size());
-                return std::ranges::fold_left(recipients(listeners, kind, Audience::all), false, [&](bool answered, const std::shared_ptr<Subscription>& row) {
-                    const bool accepted = contain(false, [&] {
-                        std::ranges::copy(layers, staged.begin());
-                        return row->ask(event.encode(kind, staged)).transform([&] { std::ranges::transform(layers, staged, layers.begin(), unchanged); }).has_value();
-                    });
-                    return answered || accepted;
+    return borrowed(held.get()).and_then([&](const Listeners& listeners) {
+        return Posted_events::synchronous([&] {
+            std::vector<std::int32_t> answer{std::from_range, layers};
+            std::vector<std::int32_t> staged(layers.size());
+            const bool answered = std::ranges::fold_left(recipients(listeners, kind, Audience::all), false, [&](bool prior, const std::shared_ptr<Subscription>& row) {
+                const bool accepted = contain(false, [&] {
+                    std::ranges::copy(answer, staged.begin());
+                    return row->ask(event.encode(kind, staged)).transform([&] { std::ranges::transform(answer, staged, answer.begin(), unchanged); }).has_value();
                 });
+                return prior || accepted;
             });
-        })
-        .value_or(false);
+            return answered ? std::optional{std::move(answer)} : std::nullopt;
+        });
+    });
 }
 
 State::State(const ON_UUID& product, std::uint32_t serial)
@@ -268,8 +269,8 @@ auto State::stage(const Watch& watch, const std::shared_ptr<Subscription>& subsc
 
 auto State::retire_idle_windows() noexcept -> void {
     const Protected_region region;
-    const auto idle = std::ranges::partition(
-        sources_, [](const std::shared_ptr<Source>& source) static { return ON_UuidIsNil(source->watcher->configuration().subject) || source->watcher->kinds_.load(std::memory_order_relaxed) != 0U; });
+    const auto idle = std::ranges::partition(sources_,
+        [this](const std::shared_ptr<Source>& source) { return staging_ || ON_UuidIsNil(source->watcher->configuration().subject) || source->watcher->kinds_.load(std::memory_order_relaxed) != 0U; });
     std::ranges::for_each(idle, [](const std::shared_ptr<Source>& source) static { Protected_region::end(source); });
     sources_.erase(idle.begin(), idle.end());
 }
@@ -280,7 +281,7 @@ auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, Re
         .transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
             subscription->release();
             std::ranges::for_each(sources_, [](const std::shared_ptr<Source>& source) static { source->watcher->drop_released(); });
-            std::ranges::for_each(staging_ ? std::nullopt : std::optional{this}, &State::retire_idle_windows);
+            retire_idle_windows();
         });
 }
 

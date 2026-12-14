@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <memory_resource>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -19,9 +21,9 @@ namespace rasm::rhino::document {
 class Text_arena {
 public:
     auto text_of(std::wstring_view text) -> rasm_rhino_document_text {
-        const std::pmr::polymorphic_allocator<> storage{&units_};
-        const std::span points{storage.allocate_object<ON__UINT32>(text.size()), text.size()};
-        const std::span units{storage.allocate_object<ON__UINT16>(text.size() * 2U), text.size() * 2U};
+        std::pmr::polymorphic_allocator<> storage{&units_};
+        const auto points = std::views::counted(storage.allocate_object<ON__UINT32>(text.size()), std::ssize(text));
+        const auto units = std::views::counted(storage.allocate_object<ON__UINT16>(text.size() * 2U), std::ssize(text) * 2);
         const auto encoded = transcode(ON_ConvertUTF32ToUTF16, transcode(ON_ConvertWideCharToUTF32, text, points), units);
         return {.units = encoded.data(), .count = encoded.size()};
     }

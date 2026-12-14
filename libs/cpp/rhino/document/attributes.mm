@@ -47,40 +47,24 @@ auto restage_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, st
     });
 }
 
-auto update_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
-    return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
+auto edit_decals(ON_3dmObjectAttributes& attributes, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
+    ON_DecalObjectAttributesWrapper decals{attributes};
+    return visit_enumerator(edit.operation,
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_update>) {
+                return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_transform>) {
+                return check(std::bit_cast<ON_Xform>(edit.transform)).and_then([&](const ON_Xform& by) {
+                    return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.ApplyTransformation(by); });
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_show>) { return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.SetIsVisible(edit.visible != 0U); }); },
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_order>) { return move_decal(decals, edit.crc, edit.position).transform([&] { return edit.crc; }); },
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_remove>) { return require(decals.RemoveDecal(edit.crc), Refusal::missing).transform([] static { return 0U; }); },
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_cull>) { return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; }); },
+        });
 }
-
-auto transform_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
-    return check(std::bit_cast<ON_Xform>(edit.transform)).and_then([&](const ON_Xform& by) { return restage_decal(decals, edit.crc, [&by](ON_Decal& staged) { staged.ApplyTransformation(by); }); });
-}
-
-auto show_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
-    return restage_decal(decals, edit.crc, [&edit](ON_Decal& staged) { staged.SetIsVisible(edit.visible != 0U); });
-}
-
-auto order_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
-    return move_decal(decals, edit.crc, edit.position).transform([&edit] { return edit.crc; });
-}
-
-auto remove_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
-    return require(decals.RemoveDecal(edit.crc), Refusal::missing).transform([] static { return 0U; });
-}
-
-auto cull_decals(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit&) -> std::expected<std::uint32_t, Refusal> {
-    return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; });
-}
-
-constexpr Correspondence decal_edits{
-    Row{.encoded = rasm_rhino_decal_operation_update, .decoded = &update_decal},
-    Row{.encoded = rasm_rhino_decal_operation_transform, .decoded = &transform_decal},
-    Row{.encoded = rasm_rhino_decal_operation_show, .decoded = &show_decal},
-    Row{.encoded = rasm_rhino_decal_operation_order, .decoded = &order_decal},
-    Row{.encoded = rasm_rhino_decal_operation_remove, .decoded = &remove_decal},
-    Row{.encoded = rasm_rhino_decal_operation_cull, .decoded = &cull_decals},
-};
-
-static_assert(decal_edits.rows.size() == magic_enum::enum_count<rasm_rhino_decal_operation>());
 
 auto remove_override(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> std::expected<void, Refusal> {
     auto& refs = attributes.m_dmref;
@@ -150,15 +134,7 @@ extern "C" rasm_rhino_status rasm_rhino_document_override_write(void* staged, ra
 extern "C" rasm_rhino_status rasm_rhino_document_attributes_edit(void* staged, const rasm_rhino_decal_edit* edit, uint32_t* crc) noexcept {
     return boundary(
         borrowed(crc),
-        [staged](const rasm_rhino_decal_edit& change) {
-            return build_from(
-                [&change](ON_3dmObjectAttributes& attributes, auto apply) {
-                    ON_DecalObjectAttributesWrapper decals{attributes};
-                    return apply(decals, change);
-                },
-                with_attributes(staged),
-                decal_edits.decode(change.operation));
-        },
+        [staged](const rasm_rhino_decal_edit& change) { return with_attributes(staged).and_then([&change](ON_3dmObjectAttributes& attributes) { return edit_decals(attributes, change); }); },
         borrowed(edit));
 }
 

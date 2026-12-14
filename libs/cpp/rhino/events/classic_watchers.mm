@@ -44,13 +44,12 @@ public:
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
         const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
         return contain(unchanged, [&] {
-            auto staged = layer_index_list | std::ranges::to<std::vector>();
-            const bool answered = ask(rasm_rhino_event_kind_delete_layer_check, staged, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
+            const auto answer = ask(rasm_rhino_event_kind_delete_layer_check, layer_index_list, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
             const auto replaced = [&] {
-                std::ranges::copy(staged, layer_index_list.begin());
+                std::ranges::copy(*answer, layer_index_list.begin());
                 return 2;
             };
-            return !answered ? unchanged() : std::ranges::all_of(staged, [](std::int32_t layer) static { return layer < 0; }) ? 0 : std::ranges::equal(staged, layer_index_list) ? 1 : replaced();
+            return !answer ? unchanged() : std::ranges::all_of(*answer, [](std::int32_t layer) static { return layer < 0; }) ? 0 : std::ranges::equal(*answer, layer_index_list) ? 1 : replaced();
         });
     }
 
