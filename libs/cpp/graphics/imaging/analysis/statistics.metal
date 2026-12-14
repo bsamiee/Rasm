@@ -105,15 +105,11 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     metal::texture2d<float, metal::access::read> colors [[texture(1)]],
     metal::texture2d<float, metal::access::read> means [[texture(2)]],
     constant rasm_metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]],
-    const uint index [[thread_index_in_threadgroup]],
-    const uint2 size [[threads_per_threadgroup]]) {
-    threadgroup float4 clusters[256];
-    const auto mean = cached_table(clusters, means, index, size.x * size.y);
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 color = colors.read(position);
     const auto distance = [&](const uint entry) {
-        const float4 center = mean(entry);
+        const float4 center = means.read(uint2(entry, 0U));
         return metal::select(INFINITY, metal::distance_squared(color.rgb, center.rgb), center.a > 0.0F);
     };
     const float label = nearest_entry(color.a > 0.0F ? means.get_width() : 0U, -1.0F, distance);

@@ -41,7 +41,7 @@
     const uint width = colors.get_width();
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
     const Noise_sample star = basis_sample(parameters.stars, float4(point * parameters.star_frequency, 0.0F, 0.0F), branch(field, 2U));
-    const float4 draw = white(4, star.site, branch(field, 4U));
+    const float4 draw = white(star.site, branch(field, 4U));
     const float steady =
         parameters.twinkle == 0.0F ? 1.0F : 1.0F - parameters.twinkle * basis_sample(parameters.glint, star.site + float4(0.0F, 0.0F, 0.0F, parameters.twinkle_phase), branch(field, 1U)).value;
     const float3 shine = draw.y * metal::saturate(1.0F - star.value * parameters.star_falloff) * steady * parameters.star_gain * ramp_sample(colors, 0U, parameters.star_colors, 0.0F, draw.x).rgb;

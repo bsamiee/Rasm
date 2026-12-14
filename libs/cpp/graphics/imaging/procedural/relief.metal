@@ -30,7 +30,7 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
     const float2 extent = float2(output.get_width(), output.get_height());
     const metal::float2x2 spin = rotation(parameters.direction + M_PI_2_F);
     const float2 at = spin * glass_cell(parameters.surface, position, extent) - float2(0.0F, parameters.fall * parameters.surface.time);
-    const float4 draw = white(2, float4(at, 0.0F, 0.0F), seeded(parameters.surface.seed));
+    const float4 draw = white(at, seeded(parameters.surface.seed));
     const float radius = 0.5F * parameters.size * (1.0F - parameters.variation * draw.w);
     const auto beaded = [&]() -> float4 {
         const float2 off = metal::fract(at) - 0.25F - 0.5F * draw.yz;
@@ -68,7 +68,7 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_frosted_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 cell = glass_cell(parameters.surface, position, extent);
-    output.write(glass_height(parameters.surface, extent, 0.5F + 0.5F * fbm(2, float4(cell, 0.0F, 0.0F), parameters.octaves, branch(seeded(parameters.surface.seed), 2U))), position);
+    output.write(glass_height(parameters.surface, extent, 0.5F + 0.5F * fbm(cell, parameters.octaves, branch(seeded(parameters.surface.seed), 2U))), position);
 }
 
 [[kernel]] void surface_tiny_lens(

@@ -221,7 +221,7 @@ public struct VectorSceneData: Hashable, Sendable {
             try graph.computePass(label: "VectorTileBins", usages: usages) { pass in
                 pass.setArgumentTable(table)
                 pass.setComputePipelineState(pipeline)
-                pass.dispatchThreads(grid, threadsPerThreadgroup: group)
+                pass.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
             }
         }
         _ = try await ticket.completion()

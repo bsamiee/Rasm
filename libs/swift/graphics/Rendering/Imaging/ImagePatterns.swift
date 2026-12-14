@@ -42,8 +42,8 @@ public enum ImageMosaic: Sendable {
 
     public static func voronoi(pitch: Float, randomness: Float = 1, distanceExponent: Float = 2, seed: SeedParameters = .init()) -> Self {
         let cells = NoiseSourceParameters(
-            scaleX: 1, scaleY: 1, driftX: 0, driftY: 0, evolution: 0, octaves: .init(detail: 0, roughness: 0.5, lacunarity: 2), distortion: 0, first: distanceExponent, second: randomness, third: 0,
-            basis: .voronoi, dimensions: 2, variant: VoronoiFeature.f1.rawValue, profile: .sine)
+            scaleX: 1, scaleY: 1, driftX: 0, driftY: 0, evolution: 0, octaves: .init(detail: 0, roughness: 0.5, lacunarity: 2), distortion: 0, dimensions: 2, basis: .voronoi, perlin: .init(),
+            voronoi: .init(feature: .f1, exponent: distanceExponent, randomness: randomness, smoothness: 0), gabor: .init(), magic: .init(), wave: .init())
         return .sites(MosaicSites(pitch: pitch, cells: cells, seed: seed))
     }
 
@@ -55,7 +55,7 @@ public enum ImageMosaic: Sendable {
             return [ImageGPU.kernel("cell_means", into: means, reading: [source]), ImageGPU.kernel("mosaic_cells", into: target, reading: [source, means])]
         case .sites(let settings):
             let cells = settings.cells
-            let validVoronoi = cells.basis != .voronoi || (cells.first.isFinite && cells.first > 0 && (0...1).contains(cells.second))
+            let validVoronoi = cells.basis != .voronoi || (cells.voronoi.exponent.isFinite && cells.voronoi.exponent > 0 && (0...1).contains(cells.voronoi.randomness))
             try RenderingError.require(settings.pitch.isFinite && settings.pitch > 0 && validVoronoi && (1...4).contains(cells.dimensions), .parameters)
             return [ImageGPU.kernel("mosaic_sites", into: target, reading: [source], buffers: [.value(settings)])]
         case .glyphs(let atlas, let glyphCount, let cell, let colors, let settings):

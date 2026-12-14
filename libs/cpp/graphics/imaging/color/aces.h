@@ -155,7 +155,7 @@ inline auto aces_toe(const float limit, const float shoulder, const float floor)
 
 template <bool Inverse>
 inline auto aces_chroma_compressed(const Aces_rendering parameters, const float2 jm, const float toned, const float2 scale) -> float {
-    const auto compressed = [=]() __attribute__((always_inline)) -> float {
+    const auto compressed = [&]() __attribute__((always_inline)) -> float {
         const float relative = toned / parameters.limit_j;
         const float remaining = metal::max(0.0F, 1.0F - relative);
         const float limit = metal::fast::powr(relative, 1.0F / parameters.gamma) * scale.x / scale.y;
@@ -218,7 +218,7 @@ template <bool Inverse>
 
 template <bool Inverse>
 inline auto aces_gamut_compressed(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 jmh, const float reach) -> float2 {
-    const auto compressed = [=]() __attribute__((always_inline)) -> float2 {
+    const auto compressed = [&]() __attribute__((always_inline)) -> float2 {
         const float4 hull = float4(aces_cusp(parameters, tables, jmh.z), reach);
         const float2 mapped = aces_mapped<Inverse>(parameters, jmh.xy, jmh.x, hull);
         return Inverse && jmh.x > metal::mix(hull.x, parameters.limit_j, aces_focus_gain_blend) ? aces_mapped<Inverse>(parameters, jmh.xy, mapped.x, hull) : mapped;

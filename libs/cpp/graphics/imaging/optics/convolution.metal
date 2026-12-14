@@ -14,21 +14,16 @@ constexpr constant uint convolution_tile_capacity = 16384U / sizeof(float4);
 
 template <typename Effect>
 inline auto gathered(const metal::texture2d<float, metal::access::read> input, const Convolution parameters, const int2 first, const uint2 span, const Effect effect) {
-    const auto direct = [&](const uint2 at) { return input.read(uint2(first) + at); };
-    const auto wrapped = [&](const uint2 at) { return texel(input, first + int2(at), parameters.across, parameters.down); };
+    const auto direct = [&](const uint y) { return [&, y](const uint x) { return input.read(uint2(first) + uint2(x, y)); }; };
+    const auto wrapped = [&](const uint y) { return [&, y](const uint x) { return texel(input, first + int2(uint2(x, y)), parameters.across, parameters.down); }; };
     return metal::simd_all(metal::all(first >= 0) && metal::all(first + int2(span) <= int2(texture_extent(input)))) ? effect(direct) : effect(wrapped);
-}
-
-inline auto stepped(const uint2 at, const uint2 first, const uint2 by, const uint2 end) -> uint2 {
-    return metal::select(at + uint2(by.x, 0U), uint2(first.x, at.y + by.y), bool2(at.x + by.x >= end.x));
 }
 
 template <typename Read, typename Sum, typename Add>
 inline auto swept(const Read read, const uint2 extent, const Sum initial, const Add add) -> Sum {
-    const auto swept_from = [&](const auto& self, const Sum sum, const uint2 at, const uint tap) -> Sum {
-        return at.y < extent.y ? self(self, add(sum, read(at), tap), stepped(at, uint2(0U), uint2(1U), extent), tap + 1U) : sum;
-    };
-    return swept_from(swept_from, initial, uint2(0U), 0U);
+    const auto row = [&](const auto& self, const Sum sum, const auto line, const uint2 tap) -> Sum { return tap.x < extent.x ? self(self, add(sum, line(tap.x), tap.y), line, tap + 1U) : sum; };
+    const auto rows = [&](const auto& self, const Sum sum, const uint y) -> Sum { return y < extent.y ? self(self, row(row, sum, read(y), uint2(0U, y * extent.x)), y + 1U) : sum; };
+    return rows(rows, initial, 0U);
 }
 
 template <typename Read>
@@ -55,14 +50,14 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     const uint2 span = size + extent - 1U;
     gathered(input, parameters, int2(position - local) + int2(parameters.origin_x, parameters.origin_y), span, [&](const auto read) {
         const auto filled = [&](const auto& self, const uint2 at) -> uint2 {
-            tile[at.y * span.x + at.x] = read(at);
-            const uint2 next = stepped(at, local, size, span);
+            tile[at.y * span.x + at.x] = read(at.y)(at.x);
+            const uint2 next = metal::select(at + uint2(size.x, 0U), uint2(local.x, at.y + size.y), bool2(at.x + size.x >= span.x));
             return next.y < span.y ? self(self, next) : next;
         };
         filled(filled, local);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return evaluate([tile, row = span.x, base = local.y * span.x + local.x](const uint2 at) { return tile[base + at.y * row + at.x]; }, extent);
+    return evaluate([&](const uint y) { return [tile, base = (local.y + y) * span.x + local.x](const uint x) { return tile[base + x]; }; }, extent);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

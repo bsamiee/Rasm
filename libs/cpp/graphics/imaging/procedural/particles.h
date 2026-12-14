@@ -53,8 +53,8 @@ typedef struct Dust_field {
 } Dust_field;
 
 static_assert(sizeof(Cell_parameters) == 56U && alignof(Cell_parameters) == 4U);
-static_assert(sizeof(Particle_layer) == 280U && alignof(Particle_layer) == 4U);
-static_assert(sizeof(Dust_field) == 288U && alignof(Dust_field) == 4U);
+static_assert(sizeof(Particle_layer) == 360U && alignof(Particle_layer) == 4U);
+static_assert(sizeof(Dust_field) == 368U && alignof(Dust_field) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

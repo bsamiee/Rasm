@@ -24,4 +24,4 @@ typedef struct Noise_layer {
     float extinction;
 } Noise_layer;
 
-static_assert(sizeof(Noise_layer) == 212U && alignof(Noise_layer) == 4U);
+static_assert(sizeof(Noise_layer) == 292U && alignof(Noise_layer) == 4U);

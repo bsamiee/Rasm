@@ -22,7 +22,7 @@ struct Mote_lattice {
 };
 
 struct Mote {
-    float4 point;
+    float3 point;
     float4 draw;
     float2 rest;
     float2 reach;
@@ -52,9 +52,9 @@ inline auto mote_at(constant Particle_layer& particles, const rasm_metal_table_t
     const uint2 streams = uint2(branch(field, 0U), branch(field, 1U));
     return [=, &particles, side = metal::min(extent.x, extent.y), unit = mote_reach(particles)](const float3 site) __attribute__((always_inline)) -> Mote {
         const auto [window, travel, slice] = mote_lattice(lattices, uint(site.z));
-        const float4 point = float4(site.xy - travel.xy, site.z, 0.0F);
-        const float4 position = white(4, point, streams.x);
-        const float4 draw = white(4, point, streams.y);
+        const float3 point = float3(site.xy - travel.xy, site.z);
+        const float4 position = white(point, streams.x);
+        const float4 draw = white(point, streams.y);
         const float depth = slice.y + slice.z * position.w;
         const float scale = metal::fast::powr(particles.depth, -depth);
         const float2 drawn = cell_draw(particles.cells, draw);
@@ -106,7 +106,7 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
         const float energy = particles.radiance * spectrum.a * mote.gain * M_PI_F * mote.core * mote.core;
         const float3 light = metal::select(float3(0.0F), spectrum.rgb * tint * energy / area, area != 0.0F);
         const float3 covered = mote_covered(particles, mote.optical, pixel - float4(point, point), quadrature);
-        const float4 spark = float4(mote.point.xyz, particles.twinkle_rate * (particles.time + delay));
+        const float4 spark = float4(mote.point, particles.twinkle_rate * (particles.time + delay));
         const float twinkle = particles.twinkle == 0.0F ? 1.0F : 1.0F - particles.twinkle * noise_sample(particles.glint, spark, glint).value;
         const float opacity = (covered.x + covered.y + covered.z) / 3.0F * mote.gain * coat.a;
         return metal::mix(folded, float4(coat.rgb, 1.0F), opacity) + float4(covered * light * twinkle, 0.0F);

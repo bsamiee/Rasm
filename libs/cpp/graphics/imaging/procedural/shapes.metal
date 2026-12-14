@@ -10,7 +10,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float { return 0.5F + 0.5F * gradient_noise(4, float4(2.0F * float3(cell) + 0.5F, parameters.clock), seeded(parameters.seed)); }
+inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float { return 0.5F + 0.5F * gradient_noise(float4(2.0F * float3(cell) + 0.5F, parameters.clock), seeded(parameters.seed)); }
 
 template <int Levels>
 inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const float2 start, const float2 direction, const float length) -> float2 {

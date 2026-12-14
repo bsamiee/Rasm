@@ -9,6 +9,7 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler nearest_clamp(metal::coord::pixel, metal::filter::nearest, metal::address::clamp_to_edge);
 constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_zero);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,7 +60,7 @@ inline auto spencer(const float degrees) -> float {
     const auto damped = [&](const int2 step) __attribute__((always_inline)) {
         const int2 reach = metal::abs(step);
         const int2 weight = 6 - reach * (reach + 3) / 2;
-        const float3 color = finer.sample(linear_clamp, center + float2(step)).rgb;
+        const float3 color = finer.sample(nearest_clamp, center + float2(step)).rgb;
         return float(weight.x * weight.y) / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))) * float4(color, 1.0F);
     };
     const auto resolved = [](const float4 sum) { return sum.a > 0.0F ? sum.rgb / sum.a : float3(0.0F); };

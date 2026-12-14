@@ -109,9 +109,11 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
         const auto weights = sector_weights(parameters.radius);
         const auto tap = [&](const int2 offset) -> float4 { return float4(clamped(source, int2(position) + offset).rgb, 1.0F); };
         const auto fold = [&](const auto& self, const metal::array<metal::float4x4, 4> state, const int3 at) -> float4 {
-            return at.y <= bottom
-                       ? self(self, at.x <= at.z ? gathered(state, weights(float2(at.xy) * axes), metal::float2x4(tap(at.xy), tap(-at.xy))) : state, at.x < at.z ? at + int3(1, 0, 0) : row(at.y + 1))
-                       : reduce_sectors(state, parameters.sharpness);
+            const float2 disk = float2(at.xy) * axes;
+            return at.y <= bottom ? self(self,
+                                        at.x <= at.z && metal::length_squared(disk) <= 1.0F ? gathered(state, weights(disk), metal::float2x4(tap(at.xy), tap(-at.xy))) : state,
+                                        at.x < at.z ? at + int3(1, 0, 0) : row(at.y + 1))
+                                  : reduce_sectors(state, parameters.sharpness);
         };
         const float4 total = fold(fold, gathered({}, weights(float2(0.0F)) * 0.5F, metal::float2x4(center, center)), int3(1, 0, row(0).z));
         return float4(total.rgb / total.w, pixel.a);

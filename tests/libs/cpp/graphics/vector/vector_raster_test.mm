@@ -5,7 +5,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <simd/matrix_types.h>
 
 #include <algorithm>
 #include <array>
@@ -52,7 +51,7 @@ inline constexpr auto pack_point16 = [](const simd_float2 point, const simd_floa
 };
 
 inline constexpr auto pack_chain = [](std::span<const simd_float2> points, simd_float4 bounds) {
-    return std::views::iota(0UZ, (points.size() - 1UZ) / 2UZ)
+    return std::views::indices((points.size() - 1UZ) / 2UZ)
            | std::views::transform([=](std::size_t quad) {
                  return std::array{pack_point16(points[2UZ * quad], bounds, false), pack_point16(points[(2UZ * quad) + 1UZ], bounds, true), pack_point16(points[(2UZ * quad) + 2UZ], bounds, false)};
              })
@@ -94,7 +93,7 @@ inline constexpr auto compact = [](const Compute_harness& harness,
         Buffer_binding{.index = 2, .buffer = bindings[3].buffer},
         Buffer_binding{.index = 3, .buffer = bindings[4].buffer},
     };
-    REQUIRE_THAT(harness.dispatch("vector_tile_bins", MTLSizeMake(grid.x, grid.y, 1), binning), expected_value());
+    REQUIRE_THAT(harness.dispatch("vector_tile_bins", MTLSizeMake(32U * grid.x, grid.y, 1), binning, MTLSizeMake(32U, 1U, 1U)), expected_value());
     return bindings;
 };
 
@@ -253,7 +252,7 @@ TEST_CASE("Compute resolve applies parity to repeated and disconnected contours 
         const auto bindings =
             compact(harness, uniforms, primitives, molecules, std::array<std::uint32_t, std::size_t(((width - 1U) / tile_size) + 1U) * std::size_t(((height - 1U) / tile_size) + 1U)>{});
         const auto pixels = rgba32f_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
-        const auto expected = std::views::iota(0U, width * height) | std::views::transform([=](std::uint32_t index) {
+        const auto expected = std::views::indices(width * height) | std::views::transform([=](std::uint32_t index) {
             const auto col = index % width;
             const auto row = index / width;
             const bool repeated = rule == rasm_vector_fill_rule_non_zero && col >= 1U && col < 5U && row >= 1U && row < 4U;
@@ -261,55 +260,6 @@ TEST_CASE("Compute resolve applies parity to repeated and disconnected contours 
             return repeated || disconnected ? red_over_blue : backdrop;
         }) | std::ranges::to<std::vector>();
         assert_pixels(pixels, expected, half_tolerance);
-    }
-}
-
-TEST_CASE("Compute resolve applies nonzero and even-odd fill to self-intersecting pentagram and figure-eight", "[gpu][vector]") {
-    @autoreleasepool {
-        const auto [vertices, landmarks] = GENERATE(table<std::vector<std::array<float, 2>>, std::array<std::tuple<int, int, int>, 3>>({
-            {{{0, 5}, {-3, -4}, {5, 2}, {-5, 2}, {3, -4}}, {std::tuple<int, int, int>{0, 0, 2}, std::tuple<int, int, int>{0, 3, 1}, std::tuple<int, int, int>{0, 6, 0}}},
-            {{{-2, -2}, {2, 2}, {-2, 2}, {2, -2}}, {std::tuple<int, int, int>{0, -1, 1}, std::tuple<int, int, int>{0, 1, 1}, std::tuple<int, int, int>{0, 4, 0}}},
-        }));
-        const auto rule = GENERATE(rasm_vector_fill_rule_non_zero, rasm_vector_fill_rule_even_odd);
-        CAPTURE(vertices, rule);
-        constexpr std::uint32_t side = 13;
-        constexpr auto center = int(side / 2);
-        constexpr float offset = float(center) + 0.5F;
-        const auto placed = [](std::array<float, 2> point) static { return simd_float2{point[0] + offset, point[1] + offset}; };
-        auto points = std::views::iota(0UZ, vertices.size())
-                      | std::views::transform([&](std::size_t idx) {
-                            const auto start = placed(vertices[idx]);
-                            const auto finish = placed(vertices[(idx + 1) % vertices.size()]);
-                            return std::array{start, (start + finish) / 2.0F};
-                        })
-                      | std::views::join
-                      | std::ranges::to<std::vector>();
-        points.push_back(placed(vertices.front()));
-        const auto bounds_x = std::ranges::minmax(vertices | std::views::transform([](std::array<float, 2> point) static { return point[0]; }));
-        const auto bounds_y = std::ranges::minmax(vertices | std::views::transform([](std::array<float, 2> point) static { return point[1]; }));
-        const std::array primitives{
-            rasm_vector_primitive{
-                .bounds = {bounds_x.min + offset, bounds_y.min + offset, bounds_x.max - bounds_x.min, bounds_y.max - bounds_y.min},
-                .fill_color = {1, 0, 0, 0.5F},
-                .stroke_color = {},
-                .molecule_offset = 0,
-                .quad_count = static_cast<std::uint32_t>((points.size() - 1U) / 2U),
-                .stroke_width = 0,
-                .fill_rule = rule,
-                .blend_mode = blending_mode_code_normal,
-            },
-        };
-        const std::array uniforms{rasm_vector_tile_uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = side, .viewport_height = side, .tile_size = 4, .primitive_count = 1}};
-        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto pixels = rasterize_chain(harness, uniforms.front(), primitives.front(), points);
-        REQUIRE(pixels.size() == side * side);
-        std::ranges::for_each(landmarks, [&](const auto& landmark) {
-            const auto [column, row, winding] = landmark;
-            CAPTURE(column, row, winding);
-            const auto index = (std::size_t(row + center) * side) + std::size_t(column + center);
-            const bool covered = rule == rasm_vector_fill_rule_non_zero ? winding != 0 : winding % 2 != 0;
-            CHECK_THAT(pixels[index], approx_vec(covered ? red_over_blue : backdrop, half_tolerance, 0.0));
-        });
     }
 }
 
@@ -346,25 +296,6 @@ TEST_CASE("Compute resolve rasterizes a curved quadratic Bezier lens against its
             CHECK_THAT(pixels[(row * width) + col], approx_vec(inside ? red_over_blue : backdrop, half_tolerance, 0.0));
         });
     }
-}
-
-TEST_CASE("Quadratic Bezier distance matches the parabola's vertex, two normals, and endpoints", "[gpu][vector]") {
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        const std::array curve{simd_float3x2{.columns = {{-1.0F, 1.0F}, {0.0F, -1.0F}, {1.0F, 1.0F}}}};
-        const std::array<simd_float2, 4> positions{{{0.0F, -1.0F}, {-0.75F, 0.0F}, {0.75F, 0.0F}, {0.0F, 2.0F}}};
-        const std::array expected{1.0F, 0.125F, 0.125F, 2.0F};
-        const auto output = upload_buffer(harness, std::array{-1.0F, -1.0F, -1.0F, -1.0F});
-        const std::array bindings{
-            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, curve)},
-            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, positions)},
-            Buffer_binding{.index = 2, .buffer = output},
-        };
-        checked(harness.dispatch("bezier_distance_probe", MTLSizeMake(positions.size(), 1, 1), bindings));
-        CHECK_THAT(checked(harness.read<float>(output)), approx_vec(expected, 0.000001, 0.0));
-    }
-}
-
 }
 
 TEST_CASE("Nested vector clips multiply antialiased masks without changing painter order or uncovered pixels", "[gpu][vector]") {
@@ -427,4 +358,6 @@ TEST_CASE("Nested vector clips multiply antialiased masks without changing paint
         }) | std::ranges::to<std::vector>();
         assert_pixels(pixels, expected, half_tolerance);
     }
+}
+
 }

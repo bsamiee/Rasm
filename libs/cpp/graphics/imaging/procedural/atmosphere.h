@@ -34,5 +34,5 @@ typedef struct Starfield_layer {
     float nebula_gain;
 } Starfield_layer;
 
-static_assert(sizeof(Fog_layer) == 204U && alignof(Fog_layer) == 4U);
-static_assert(sizeof(Starfield_layer) == 260U && alignof(Starfield_layer) == 4U);
+static_assert(sizeof(Fog_layer) == 244U && alignof(Fog_layer) == 4U);
+static_assert(sizeof(Starfield_layer) == 380U && alignof(Starfield_layer) == 4U);

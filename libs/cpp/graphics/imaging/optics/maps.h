@@ -199,7 +199,7 @@ static_assert(sizeof(Polar_map_parameters) == 32U && alignof(Polar_map_parameter
 static_assert(sizeof(Pose_shake_parameters) == 44U && alignof(Pose_shake_parameters) == 4U);
 static_assert(sizeof(Shaken_map_parameters) == 116U && alignof(Shaken_map_parameters) == 4U);
 static_assert(sizeof(Wave_parameters) == 68U && alignof(Wave_parameters) == 4U);
-static_assert(sizeof(Turbulence_parameters) == 84U && alignof(Turbulence_parameters) == 4U);
+static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parameters) == 4U);
 static_assert(sizeof(Surface_parameters) == 20U && alignof(Surface_parameters) == 4U);
 static_assert(sizeof(Surface_raindrops_parameters) == 52U && alignof(Surface_raindrops_parameters) == 4U);
 static_assert(sizeof(Surface_frosted_parameters) == 32U && alignof(Surface_frosted_parameters) == 4U);

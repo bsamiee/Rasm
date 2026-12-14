@@ -9,17 +9,9 @@
 
 #pragma METAL fp math_mode(relaxed)
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
-
-struct Traced {
-    float2 point;
-    float coverage;
-    Map_parameters map;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Draw>
 inline auto lanes(const Draw draw) -> float4 {
@@ -148,8 +140,8 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
     const auto shaken = [&] {
         const Shaken_map_parameters parameters = parameters_of<Shaken_map_parameters>(record);
         const uint field = seeded(parameters.shake.seed);
-        const float4 time = float4(parameters.time * parameters.shake.rate, 0.0F, 0.0F, 0.0F);
-        const float4 channels = lanes([&](const uint lane) __attribute__((always_inline)) { return fbm(1, time, parameters.shake.octaves, branch(field, lane)); });
+        const float time = parameters.time * parameters.shake.rate;
+        const float4 channels = lanes([&](const uint lane) __attribute__((always_inline)) { return fbm(time, parameters.shake.octaves, branch(field, lane)); });
         const float2 pivot = 0.5F * source;
         const float2 moved = transform(parameters.motion) * float3(at.xy, 1.0F);
         const float2 steadied = rotation(parameters.shake.rotation * channels.z) * (moved - float2(parameters.shake.amplitude) * side * channels.xy - pivot);
@@ -166,9 +158,9 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
                                                           : at;
 }
 
-inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source) -> Traced {
-    const auto resolved = [](const float3 sample, const Map_parameters map) { return Traced{sample.xy, sample.z, map}; };
-    const auto followed = [&](const auto& self, const device uchar* const record, const float3 at) -> Traced {
+template <typename Finish>
+inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source, const Finish finish) -> float4 {
+    const auto followed = [&](const auto& self, const device uchar* const record, const float3 at) -> float4 {
         const Map_parameters map = parameters_of<Map_parameters>(record);
         const device uchar* const next = next_record(record);
         const float2 size = next < end ? output : source;
@@ -180,9 +172,9 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
             return float3(across.x, down.x, moved.z * across.y * down.y);
         };
         const float3 sample = valid ? bounded_point() : float3(at.xy, 0.0F);
-        return valid && next < end ? self(self, next, sample) : resolved(sample, map);
+        return valid && next < end ? self(self, next, sample) : finish(sample, map);
     };
-    return first < end ? followed(followed, first, float3(pixel, 1.0F)) : Traced{pixel, 0.0F, {}};
+    return first < end ? followed(followed, first, float3(pixel, 1.0F)) : finish(float3(pixel, 0.0F), Map_parameters{});
 }
 
 }
@@ -201,10 +193,10 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
     const float2 source = float2(texture_extent(input));
     const auto weighed = [&](const device uchar* const record) -> metal::float2x4 {
         const float4 gains = float4(parameters_of<Warp_sample_parameters>(record).gains);
-        const auto contribution = [&] {
-            const Traced at = mapped(payload_after<Warp_sample_parameters>(record), next_record(record), pixel, destination, source);
-            return at.coverage > 0.0F ? at.coverage * sampled_associated(input, at.point, at.map.sampling, at.map.reach, at.map.across, at.map.down) : float4(0.0F);
+        const auto covered = [&](const float3 at, const Map_parameters map) -> float4 {
+            return at.z > 0.0F ? at.z * sampled_associated(input, at.xy, map.sampling, map.reach, map.across, map.down) : float4(0.0F);
         };
+        const auto contribution = [&] { return mapped(payload_after<Warp_sample_parameters>(record), next_record(record), pixel, destination, source, covered); };
         return metal::float2x4(metal::any(gains != 0.0F) ? metal::select(float4(0.0F), gains * contribution(), gains != 0.0F) : float4(0.0F), gains);
     };
     const auto resolved = [](const metal::float2x4 sums) {
@@ -225,8 +217,8 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
     const uint2 position = grid_position(within, origin);
     const float2 source = float2(parameters.width, parameters.height);
     const device uchar* const maps = step_after<St_map_parameters>(buffer);
-    const Traced at = mapped(maps + sizeof(rasm_metal_step_header), next_record(maps), float2(position) + 0.5F, float2(texture_extent(output)), source);
-    output.write(float4(at.point.x / source.x, 1.0F - at.point.y / source.y, at.coverage, at.coverage), position);
+    const auto coordinates = [&](const float3 at, const Map_parameters) -> float4 { return float4(at.x / source.x, 1.0F - at.y / source.y, at.zz); };
+    output.write(mapped(maps + sizeof(rasm_metal_step_header), next_record(maps), float2(position) + 0.5F, float2(texture_extent(output)), source, coordinates), position);
 }
 
 [[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Fitted_edges& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {

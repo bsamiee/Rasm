@@ -14,4 +14,4 @@ target_sources(rasm-vector-raster-tests PRIVATE FILE_SET generated_artifacts TYP
 target_compile_definitions(rasm-vector-raster-tests PRIVATE "RASM_TEST_METALLIB=\"${library}\"")
 target_link_libraries(rasm-vector-raster-tests PRIVATE rasm-vector-shaders rasm-test-metal rasm-test-catch2-main)
 add_dependencies(rasm-vector-raster-tests rasm-vector-raster-tests-metallib)
-rasm_test(rasm-vector-raster-tests TIMEOUT 60 LOCK rasm_gpu)
+rasm_test(rasm-vector-raster-tests GPU TIMEOUT 60)

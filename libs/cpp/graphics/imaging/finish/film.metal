@@ -19,21 +19,20 @@ inline auto marked(const float4 color, const float2 mark) -> float4 { return met
 
 inline auto scratches(const thread Damage_marks& marks, const uint field, const float2 offset, const float width) -> float2 {
     const float across = offset.x / width * marks.scratch_count;
-    const float4 site =
-        voronoi_sample(rasm_metal_voronoi_feature_code_f1, 2, float4(across, marks.scratch_drift, 0.0F, 0.0F), marks.site_octaves, marks.site_exponent, marks.site_randomness, 0.0F, branch(field, 0U))
-            .site;
+    const rasm_metal_voronoi_parameters cells{rasm_metal_voronoi_feature_code_f1, marks.site_exponent, marks.site_randomness, 0.0F};
+    const float4 site = voronoi_sample(float2(across, marks.scratch_drift), marks.site_octaves, cells, branch(field, 0U)).site;
     const float coverage = field_stroke(metal::abs(site.x - across) / marks.scratch_count * width, marks.scratch_width, 1.0F);
     return float2(coverage, unit_draws(int4(metal::floor(site)), branch(field, 1U)).x < marks.scratches.white ? coverage : 0.0F);
 }
 
 inline auto hairs(const thread Damage_marks& marks, const uint field, const float2 offset) -> float2 {
-    const float4 strand = float4(offset / marks.hair_length, 0.0F, 0.0F);
-    const float2 curl = marks.hair_curl * float2(fbm(2, strand, marks.strand_octaves, branch(field, 0U)), fbm(2, strand, marks.strand_octaves, branch(field, 1U)));
-    const Noise_sample edge = voronoi_sample(
-        rasm_metal_voronoi_feature_code_distance_to_edge, 3, float4(strand.xy + curl, marks.hair_drift, 0.0F), marks.site_octaves, marks.site_exponent, marks.site_randomness, 0.0F, branch(field, 2U));
+    const float2 strand = offset / marks.hair_length;
+    const float2 curl = marks.hair_curl * float2(fbm(strand, marks.strand_octaves, branch(field, 0U)), fbm(strand, marks.strand_octaves, branch(field, 1U)));
+    const rasm_metal_voronoi_parameters cells{rasm_metal_voronoi_feature_code_distance_to_edge, marks.site_exponent, marks.site_randomness, 0.0F};
+    const Noise_sample edge = voronoi_sample(float3(strand + curl, marks.hair_drift), marks.site_octaves, cells, branch(field, 2U));
     const float2 draw = unit_draws(int4(metal::floor(edge.site)), branch(field, 3U)).xy;
     const float coverage = draw.x < marks.hair_share
-                               ? field_stroke(edge.value * marks.hair_length, marks.hair_width, 1.0F) * metal::smoothstep(-0.1F, 0.1F, fbm(2, strand, marks.strand_octaves, branch(field, 4U)))
+                               ? field_stroke(edge.value * marks.hair_length, marks.hair_width, 1.0F) * metal::smoothstep(-0.1F, 0.1F, fbm(strand, marks.strand_octaves, branch(field, 4U)))
                                : 0.0F;
     return float2(coverage, draw.y < marks.hairs.white ? coverage : 0.0F);
 }
@@ -88,6 +87,6 @@ inline auto spots(const thread Spot_parameters& spot, const uint2 fields, const 
     constant Flicker_gain& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float4 color = frame.read(position);
-    const float gain = metal::exp2(parameters.depth * fbm(1, float4(parameters.position, 0.0F, 0.0F, 0.0F), parameters.octaves, seeded(parameters.seed)));
+    const float gain = metal::exp2(parameters.depth * fbm(parameters.position, parameters.octaves, seeded(parameters.seed)));
     output.write(float4(color.rgb * gain, color.a), position);
 }

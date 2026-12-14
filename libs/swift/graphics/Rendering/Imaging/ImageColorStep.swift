@@ -25,7 +25,7 @@ public struct ImageAcesTables: Sendable {
     public init(_ rendering: ACESRenderingParameters, on device: any MTLDevice) throws(RenderingError) {
         try RenderingError.require((1...12).contains(rendering.nominalLength), .parameters)
         self.rendering = rendering
-        texture = try ImageGPU.texture(on: device, width: 363, height: 3, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
+        texture = try ImageGPU.texture(on: device, width: 362, height: 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
         pass = ImageGPU.kernel("aces_rendering", into: texture, buffers: [.value(rendering)])
     }
 }
