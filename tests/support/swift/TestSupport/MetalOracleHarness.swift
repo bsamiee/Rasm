@@ -368,6 +368,7 @@ public final class MetalOracleHarness: Sendable {
 
         let options = MTL4PipelineOptions()
         options.shaderReflection = reflection
+        options.shaderValidation = .enabled
 
         let pipelineDescriptor = MTL4ComputePipelineDescriptor()
         pipelineDescriptor.computeFunctionDescriptor = functionDescriptor

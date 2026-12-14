@@ -54,6 +54,7 @@ const PackageManifest = Schema.fromJsonString(
 
 const decodeNxConfig = Schema.decodeEffect(NxConfig);
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
+const decodePnpmfile = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyString));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -62,10 +63,31 @@ const knip = () =>
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
         const tracked = (file: string) => run(['git', 'ls-files', '-z', '--', `:(glob)**/${file}`], { cwd: top }).pipe(Effect.map(({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)));
-        const [nxConfig, manifests, packages, hostings, tsconfigs] = yield* Effect.all([fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)), tracked(Mod.manifest), tracked('package.json'), tracked('hosting.config.ts'), tracked('tsconfig.json')], { concurrency: 'unbounded' });
+        const [nxConfig, manifests, packages, hostings, tsconfigs, vitestConfigs, corpora, pnpmfile] = yield* Effect.all(
+            [
+                fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
+                tracked(Mod.manifest),
+                tracked('package.json'),
+                tracked('hosting.config.ts'),
+                tracked('tsconfig.json'),
+                tracked('vitest.config.ts'),
+                tracked('fixtures/README.md'),
+                run(['pnpm', 'config', 'get', 'pnpmfile', '--json'], { cwd: top }).pipe(
+                    Effect.map(({ stdout }) => stdout),
+                    Effect.flatMap(decodePnpmfile),
+                ),
+            ],
+            { concurrency: 'unbounded' },
+        );
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
+        const benchmarkInputs = Record.fromEntries(
+            corpora
+                .map(dirname)
+                .filter((at) => roots.has(dirname(at)))
+                .map((at) => [dirname(at), { project: Array.make('**/*!', `!${relative(dirname(at), at)}/**`) }] as const),
+        );
         const plugins = manifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => roots.has(root));
         const entries = yield* Effect.forEach(plugins, (root) =>
             Effect.gen(function* () {
@@ -118,6 +140,7 @@ const knip = () =>
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
             oxlint: { config: optionOf('oxlintConfig') },
+            pnpm: { entry: [pnpmfile] },
             stylelint: { config: optionOf('stylelintConfig') },
             compilers: {
                 css: (text: string) =>
@@ -133,11 +156,11 @@ const knip = () =>
             wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
             workspaces: Record.union(
                 {
-                    '.': { entry: [], project: [] },
+                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [] },
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/premierepro', 'es5-shim'] },
                     'tests/support/typescript': { entry: ['bench/provider.config.ts', 'bench/browser-provider.ts'] },
                 },
-                Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]),
+                Record.union(Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]), benchmarkInputs, (discovered, project) => ({ ...discovered, ...project })),
                 (stated, derived) => ({ ...stated, ...derived }),
             ),
         } satisfies KnipConfiguration;

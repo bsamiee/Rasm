@@ -12,6 +12,7 @@ internal import SwiftUI
 internal import Synchronization
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 
 @testable internal import WindowServer
 
@@ -202,7 +203,7 @@ private final class TestCaptureState: Sendable {
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
-    @Test func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
+    @Test(.metal4) func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
         let transparent = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 16, height: 16, gamut: .sRGB), red: 0, green: 0, blue: 0, alpha: 0)
         let visible = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 16, height: 16, gamut: .sRGB), red: 0.2, green: 0.6, blue: 0.9)
 
@@ -306,7 +307,7 @@ private final class TestCaptureState: Sendable {
         expectNoDifference(outcome, .failed(WindowServerError(.cancelled)))
     }
 
-    @Test func captureServiceCompositesChildSheetsOntoRootCanvas() async throws {
+    @Test(.metal4) func captureServiceCompositesChildSheetsOntoRootCanvas() async throws {
         let rootImage = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 200, height: 100, gamut: .sRGB), red: 1, green: 0, blue: 0)
         let childImage = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 50, height: 40, gamut: .sRGB), red: 0, green: 0, blue: 1)
 

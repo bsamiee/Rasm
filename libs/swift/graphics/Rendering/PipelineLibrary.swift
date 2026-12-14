@@ -61,6 +61,14 @@ public enum PipelineBlendMode: Hashable, Sendable {
     }
 }
 
+extension MTL4PipelineOptions {
+    package convenience init(reflection: MTL4ShaderReflection) {
+        self.init()
+        shaderReflection = reflection
+        shaderValidation = .enabled
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 let maximumColorAttachmentCount = 8
@@ -416,7 +424,7 @@ public actor PipelineLibrary {
         descriptor: sending MTL4PipelineDescriptor, label: String, reflection: MTL4ShaderReflection = [.bindingInfo, .bufferTypeInfo]
     ) async throws(RenderingError) -> any MTLRenderPipelineState {
         descriptor.label = descriptor.label ?? label
-        let options = descriptor.options ?? MTL4PipelineOptions()
+        let options = descriptor.options ?? MTL4PipelineOptions(reflection: [])
         options.shaderReflection.formUnion(reflection)
         descriptor.options = options
         return try await Self.compileRender(descriptor, label: label, compiler: archivingCompiler ?? compiler, archives: lookupArchives)
@@ -425,6 +433,7 @@ public actor PipelineLibrary {
     public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(RenderingError) -> any MTLRenderPipelineState {
         let label = descriptor.label ?? "SpecializedRenderPipeline"
         try RenderingError.require(basePipeline.device === device, .sameDevice)
+        descriptor.options = descriptor.options ?? MTL4PipelineOptions(reflection: [])
         let key = SpecializationKey(basePipeline: basePipeline, descriptor: descriptor)
         let activeCompiler = archivingCompiler ?? compiler
         return try await specializedRenderCache.value(for: key) { Self.startSpecializedRenderTask(compiler: activeCompiler, basePipeline: basePipeline, descriptor: descriptor, label: label) }.pipeline
@@ -450,9 +459,7 @@ public actor PipelineLibrary {
         case nil: pipelineDescriptor.computeFunctionDescriptor = stitched
         }
         pipelineDescriptor.supportIndirectCommandBuffers = supportIndirectCommandBuffers ? .enabled : .disabled
-        let options = MTL4PipelineOptions()
-        options.shaderReflection = reflection
-        pipelineDescriptor.options = options
+        pipelineDescriptor.options = MTL4PipelineOptions(reflection: reflection)
         let activeCompiler = archivingCompiler ?? compiler
         let taskOptions = Self.makeTaskOptions(archives: lookupArchives)
         return try await Self.compileCompute(compiler: activeCompiler, descriptor: pipelineDescriptor, taskOptions: taskOptions, label: resolvedLabel)
@@ -543,9 +550,7 @@ public actor PipelineLibrary {
         descriptor.label = key.functionName
         descriptor.computeFunctionDescriptor = makeFunctionDescriptor(library: library, name: key.functionName, constantValues: key.constants)
         descriptor.supportIndirectCommandBuffers = key.supportIndirectCommandBuffers ? .enabled : .disabled
-        let options = MTL4PipelineOptions()
-        options.shaderReflection = MTL4ShaderReflection(rawValue: key.reflectionRawValue)
-        descriptor.options = options
+        descriptor.options = MTL4PipelineOptions(reflection: MTL4ShaderReflection(rawValue: key.reflectionRawValue))
         return descriptor
     }
 
@@ -577,9 +582,7 @@ public actor PipelineLibrary {
         descriptor.rasterSampleCount = key.rasterSampleCount
         descriptor.supportIndirectCommandBuffers = key.supportIndirectCommandBuffers ? .enabled : .disabled
         descriptor.colorAttachmentMappingState = key.colorAttachmentMappingState
-        let options = MTL4PipelineOptions()
-        options.shaderReflection = MTL4ShaderReflection(rawValue: key.reflectionRawValue)
-        descriptor.options = options
+        descriptor.options = MTL4PipelineOptions(reflection: MTL4ShaderReflection(rawValue: key.reflectionRawValue))
 
         let attachments = try key.attachments.indices.map { index throws(RenderingError) in
             switch descriptor.colorAttachments[index] {
@@ -607,9 +610,7 @@ public actor PipelineLibrary {
         let descriptor = MTL4MachineLearningPipelineDescriptor()
         descriptor.label = key.functionName
         descriptor.machineLearningFunctionDescriptor = makeFunctionDescriptor(library: library, name: key.functionName, constantValues: nil)
-        let options = MTL4PipelineOptions()
-        options.shaderReflection = MTL4ShaderReflection(rawValue: key.reflectionRawValue)
-        descriptor.options = options
+        descriptor.options = MTL4PipelineOptions(reflection: MTL4ShaderReflection(rawValue: key.reflectionRawValue))
         let inputExtents = try key.inputDimensions.map { bufferIndex, dimensions throws(RenderingError) -> (Int, MTLTensorExtents) in
             switch bufferIndex >= 0 && dimensions.allSatisfy({ $0 > 0 }) ? MTLTensorExtents(dimensions) : nil {
             case let extents?: (bufferIndex, extents)

@@ -10,7 +10,7 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] __attribute__((swift_name("quarantineExtendedAttributeName()"))) static inline const char* _Nullable quarantine_xattr_name_get(void) {
+[[gnu::nothrow]] __attribute__((swift_name("quarantineExtendedAttributeName()"))) static inline const char* _Nullable quarantine_xattr_name_get() {
     [[clang::weak_import]] extern const char quarantine_xattr_name[] __asm__("__qtn_xattr_name");
     return quarantine_xattr_name;
 }

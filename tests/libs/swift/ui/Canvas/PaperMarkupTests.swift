@@ -7,6 +7,7 @@ import PaperKit
 import PencilKit
 import TestSupport
 import Testing
+import TestingSupport
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
@@ -19,8 +20,9 @@ struct PaperMarkupTests {
         return data as Data
     }
 
-    @Test("PaperMarkup preserves ink identity, geometry, rendering state, and pixels") func paperMarkupPreservesInkIdentityAndAppearance() async throws {
-        let bounds = CGRect(x: 0, y: 0, width: 48, height: 32)
+    private let bounds = CGRect(x: 0, y: 0, width: 48, height: 32)
+
+    private func ink() throws -> PKDrawing {
         let mask = NSBezierPath(rect: CGRect(x: 2, y: 0, width: 15, height: 24))
         mask.appendRect(CGRect(x: 24, y: 0, width: 15, height: 24))
         let ink = PKInk(.marker, color: .blue)
@@ -35,12 +37,25 @@ struct PaperMarkupTests {
                 renderState: .init(grainOffset: CGPoint(x: 2, y: 5)))
         }
 
-        let drawing = PKDrawing(strokes: strokes)
-        let source = try PKDrawing(data: drawing.dataRepresentation())
-        let expected = source.strokes
+        return try PKDrawing(data: PKDrawing(strokes: strokes).dataRepresentation())
+    }
+
+    @Test("PaperMarkup preserves rendered ink pixels", .metal4) func paperMarkupPreservesPixels() async throws {
+        let source = try ink()
         let reference = try pixels(of: source, in: bounds)
+        #expect(try pixels(of: PKDrawing(), in: bounds) != reference)
+        let paper = PaperMarkup(drawing: source, bounds: bounds)
+        let archived = try await paper.dataRepresentation()
+        try [paper, PaperMarkup(dataRepresentation: archived)].forEach { document in
+            let restored = try #require(PKDrawing(paperMarkup: document))
+            #expect(try pixels(of: restored, in: bounds) == reference)
+        }
+    }
+
+    @Test("PaperMarkup preserves ink identity, geometry and rendering state") func paperMarkupPreservesInkIdentityAndAppearance() async throws {
+        let source = try ink()
+        let expected = source.strokes
         let blank = PKDrawing()
-        #expect(try pixels(of: blank, in: bounds) != reference)
 
         let empty = try #require(PKDrawing(paperMarkup: PaperMarkup(drawing: blank, bounds: bounds)))
         #expect(empty.strokes.isEmpty)
@@ -54,11 +69,9 @@ struct PaperMarkupTests {
             let identity = preserved(\.id) && preserved(\.path.id)
             let geometry = preserved(\.transform) && preserved(\.mask?.cgPath) && preserved(\.maskedPathRanges)
             let rendering = preserved(\.renderGroupID) && preserved(\.renderState) && preserved(\.randomSeed)
-            let samePixels = try pixels(of: restored, in: bounds) == reference
             #expect(identity)
             #expect(geometry)
             #expect(rendering)
-            #expect(samePixels)
         }
 
         paper.backgroundColor = .black
@@ -67,7 +80,7 @@ struct PaperMarkupTests {
 
         paper.backgroundColor = nil
         paper.insertNewShape(configuration: ShapeConfiguration(type: .rectangle), frame: bounds)
-        expectNoDifference(paper.subelements.count, strokes.count + 1)
+        expectNoDifference(paper.subelements.count, expected.count + 1)
         let rejectsShapes = PKDrawing(paperMarkup: paper) == nil
         #expect(rejectsShapes)
     }

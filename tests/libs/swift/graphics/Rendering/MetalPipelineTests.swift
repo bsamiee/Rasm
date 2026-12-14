@@ -576,7 +576,9 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         try await pipelineLibrary.serializeArchive(to: archiveURL)
         #expect(FileManager.default.fileExists(atPath: archiveURL.path(percentEncoded: false)))
         switch ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] {
-        case "1": ()
+        case "1":
+            expectNoDifference(firstCompute.shaderValidation, .enabled)
+            expectNoDifference(specialized.shaderValidation, .enabled)
         default:
             let archiveReader = try PipelineLibrary(device: oracle.device, library: library)
             try await archiveReader.loadArchive(at: archiveURL)

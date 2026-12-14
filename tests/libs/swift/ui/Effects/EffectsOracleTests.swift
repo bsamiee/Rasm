@@ -173,7 +173,7 @@ internal import simd
         }
     }
 
-    @Test("SurfaceLumaSensor downsamples to maxAnalysisDimension and computes Rec.709 luminance on live Metal 4 GPU") func liveGPULumaSensor() async throws {
+    @Test("SurfaceLumaSensor downsamples to maxAnalysisDimension and computes Rec.709 luminance on live Metal 4 GPU", .metal4) func liveGPULumaSensor() async throws {
         let maybeClamped = SurfaceLumaSensor.analysisDimensions(width: 6016, height: 3384, limit: 256)
         let clamped = try #require(maybeClamped)
         let clampedOK = clamped.width == 256 && clamped.height == 144
@@ -210,7 +210,7 @@ internal import simd
         #expect(greenOK, "Green CGImage luminance: \(greenLuma)")
     }
 
-    @Test("Metal 4 luma reduction preserves alpha-weighted EDR across partial groups and 6K frames") func weightedEDRLuma() async throws {
+    @Test("Metal 4 luma reduction preserves alpha-weighted EDR across partial groups and 6K frames", .metal4) func weightedEDRLuma() async throws {
         let harness = try MetalOracleHarness()
         let sensor = try SurfaceLumaSensor(device: harness.device)
         let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
@@ -235,7 +235,7 @@ internal import simd
         #expect(edrMatches)
     }
 
-    @Test("ComputeEffect encodings execute cleanly with persistent ComputeEffectSession on FrameRing") func liveComputeEffectEncodings() async throws {
+    @Test("ComputeEffect encodings execute cleanly with persistent ComputeEffectSession on FrameRing", .metal4) func liveComputeEffectEncodings() async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "EffectsOracleTests.FrameRing")
         let session = ComputeEffectSession(device: harness.device)
@@ -300,7 +300,7 @@ internal import simd
         #expect(result.isExactWithinTolerance, "\(result)")
     }
 
-    @Test("LayerEffects EDT matches brute-force Euclidean distance for a concave mask with a hole") func layerEffectsSignedDistanceMatchesBruteForceForConcaveMaskWithHole() async throws {
+    @Test("LayerEffects EDT matches brute-force Euclidean distance for a concave mask with a hole", .metal4) func layerEffectsSignedDistanceMatchesBruteForceForConcaveMaskWithHole() async throws {
         let oracle = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device, bundle: EffectLibrary.bundle)
         let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)

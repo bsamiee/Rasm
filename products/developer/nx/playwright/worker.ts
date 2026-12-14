@@ -77,8 +77,9 @@ const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly entry: string; readonly outputPath?: string }) {
+    const require = createRequire(entry);
     const pwEntry = yield* Effect.try({
-        try: () => createRequire(entry).resolve('@playwright/test'),
+        try: () => require.resolve('@playwright/test'),
         catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package'),
     });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);

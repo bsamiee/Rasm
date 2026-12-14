@@ -21,7 +21,6 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
-        "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {

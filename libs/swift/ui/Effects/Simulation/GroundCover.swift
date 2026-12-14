@@ -41,6 +41,7 @@ public struct GroundCover: Sendable {
         fragment.library = library
         fragment.name = "ground_cover_ink"
         let descriptor = MTL4MeshRenderPipelineDescriptor()
+        descriptor.options = MTL4PipelineOptions(reflection: [])
         descriptor.meshFunctionDescriptor = mesh
         descriptor.fragmentFunctionDescriptor = fragment
         descriptor.colorAttachments[0]?.pixelFormat = pixelFormat

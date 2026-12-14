@@ -718,7 +718,7 @@ const plugin = Plugin({
                           const lock = join(built, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                           const flags = [isWorkspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
                           const cloned = relative(workspaceRoot, NxWorkspace.dataDirectory(workspaceRoot, 'xcode-packages', path));
-                          const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
+                          const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`, ...(released ? ['ENABLE_DEBUG_DYLIB=NO'] : [])] as const;
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
                           const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
 

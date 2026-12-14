@@ -160,7 +160,7 @@ Package, build, and test settings in force:
 |  [10]   | `project.xcproj` in place of `project.pbxproj` | App projects              | Project files `xcprojformatter` formats and Nx reads   |
 |  [11]   | `testInteropMode`                              | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
 |  [12]   | `testTimeoutsEnabled`                          | `Rasm-Package.xctestplan` | Time limits on every test                              |
-|  [13]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`   | `Rasm-Package.xctestplan` | Metal API and shader validation aborting on a fault    |
+|  [13]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`   | `Rasm-Package.xctestplan` | Metal API and Rasm shader checks abort on faults       |
 |  [14]   | Alpha analyzer checkers, `-analyzer-werror`    | `.config/metal.cfg`       | Every MSL analyzer finding fails the check             |
 
 Layering rules:

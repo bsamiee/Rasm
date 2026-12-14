@@ -9,7 +9,6 @@
     "devDependencies": {
         "@morev/stylelint-testing-library": "catalog:",
         "@types/node": "catalog:",
-        "effect": "catalog:",
         "stylelint": "catalog:",
         "stylelint-taraz": "workspace:*",
         "vitest": "catalog:"

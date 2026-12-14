@@ -7,12 +7,13 @@ import Rendering
 import SwiftUI
 import TestSupport
 import Testing
+import TestingSupport
 
 @testable import Effects
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("ClearGlass & PhysicalLiquidLens Optical Oracle Tests") struct RefractionOracleTests {
+@Suite("ClearGlass & PhysicalLiquidLens Optical Oracle Tests", .metal4) struct RefractionOracleTests {
     @Test("ClearGlass preserves exterior texels and bends/disperses interior") func clearGlassOpticalParity() async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "RefractionOracleTests.ClearGlass")

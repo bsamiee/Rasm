@@ -17,6 +17,10 @@
         "value": "1"
       },
       {
+        "key": "MTL_SHADER_VALIDATION_DEFAULT_STATE",
+        "value": "none"
+      },
+      {
         "key": "MTL_SHADER_VALIDATION_REPORT_TO_STDERR",
         "value": "1"
       },

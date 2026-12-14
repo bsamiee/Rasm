@@ -3603,9 +3603,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
@@ -4426,147 +4423,12 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/acrobat':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/acrobat
-      '@rasm/adobe-installation':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/platform/installation
-      '@rasm/aftereffects':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/aftereffects
-      '@rasm/automation-tools':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/ai/automation-tools
-      '@rasm/chat':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/messaging/chat
-      '@rasm/claude-harness':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/ai/claude-harness
-      '@rasm/cloudevents':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/messaging/cloudevents
-      '@rasm/color':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/graphics/color
-      '@rasm/darwin':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/macos/darwin
-      '@rasm/database':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/database
-      '@rasm/errors':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/errors
-      '@rasm/extendscript':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/platform/extendscript
-      '@rasm/format':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/format
-      '@rasm/harfbuzz':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/typography/harfbuzz
-      '@rasm/http':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/network/http
-      '@rasm/iconography':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/graphics/iconography
-      '@rasm/icu':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/typography/icu
-      '@rasm/illustrator':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/illustrator
-      '@rasm/indesign':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/indesign
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/macos/automation
-      '@rasm/mcp':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/ai/mcp
-      '@rasm/mediaencoder':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/mediaencoder
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/developer/nx
-      '@rasm/object-model':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/platform/object-model
-      '@rasm/object-storage':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/object-storage
-      '@rasm/pdf':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/documents/pdf
-      '@rasm/photoshop':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/photoshop
-      '@rasm/premierepro':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/applications/premierepro
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
-      '@rasm/quran':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/quran
-      '@rasm/rpc':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/network/rpc
-      '@rasm/schema-registry':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/messaging/schema-registry
-      '@rasm/search':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/search
-      '@rasm/shell':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/shell
-      '@rasm/ssh':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/network/ssh
-      '@rasm/telemetry':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/observability/telemetry
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../support/typescript
-      '@rasm/tui':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/tui
-      '@rasm/typography':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/typography/typesetting
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/adobe/platform/uxp
-      '@rasm/vector':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/graphics/vector
-      '@rasm/vite':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/developer/vite
-      '@rasm/web-extension':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/web/extension
-      '@rasm/web-hosting':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/web/hosting
-      '@rasm/web-media':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/web/media
-      '@rasm/web-ui':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/web/ui
-      '@rasm/webhooks':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/messaging/webhooks
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -6691,9 +6553,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
       stylelint:
         specifier: 'catalog:'
         version: 18.2.0(@types/css-tree@3.2.0)

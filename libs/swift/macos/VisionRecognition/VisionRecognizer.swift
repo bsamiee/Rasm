@@ -1,7 +1,9 @@
 public import CoreGraphics
+internal import CoreML
 internal import Encoding
 public import Foundation
 internal import ImageIO
+internal import Metal
 public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,6 +56,17 @@ extension RecognitionRequest {
             case (let matched, []): matched
             case (_, let unmatched): throw .init(.unsupportedLanguages(requested: unmatched, supported: supported))
             }
+        switch MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) {
+        case true: ()
+        default:
+            let cpu = request.supportedComputeStageDevices[.main]?.first { device in
+                switch device {
+                case .cpu: true
+                default: false
+                }
+            }
+            request.setComputeDevice(cpu, for: .main)
+        }
         request.selectLanguages(languages, detectsLanguage: options.automaticallyDetectsLanguage)
         request.regionOfInterest = options.regionOfInterest ?? request.regionOfInterest
         let classified = { (error: any Error) -> VisionRecognitionError.Reason in

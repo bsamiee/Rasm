@@ -63,7 +63,7 @@ internal import UniformTypeIdentifiers
         let dithered = sdr.applySubLSBDithering(to: normalized, bitDepth: 10)
         expectNoDifference(dithered.extent, overbright.extent)
 
-        let context = CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false])
+        let context = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: space, .cacheIntermediates: false])
         var rgba = SIMD4<Float>.zero
         unsafe context.render(normalized, toBitmap: &rgba, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space)
         let deltaR: Float = abs(rgba[0] - 3.0)
@@ -185,7 +185,7 @@ internal import UniformTypeIdentifiers
         let translucentColor = try #require(CIColor(red: 0.2, green: 0.8, blue: 0.4, alpha: 0.5, colorSpace: linearSpace))
         let translucent = CIImage(color: translucentColor).cropped(to: extent)
         let straightPalette = try #require(try ImagePalette.extract(from: translucent, count: 3))
-        let premultipliedContext = CIContext(options: [.workingColorSpace: linearSpace])
+        let premultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearSpace])
         let customPalette = try #require(try ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
         let straightMatches = abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03
         let customMatches = abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03
@@ -240,7 +240,7 @@ internal import UniformTypeIdentifiers
         let defaultURL = directory.appending(path: "premultiplied.png")
         let customURL = directory.appending(path: "unpremultiplied-context.png")
         let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-        let unpremultipliedContext = CIContext(options: [.workingColorSpace: linearP3, .outputPremultiplied: false])
+        let unpremultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearP3, .outputPremultiplied: false])
         try ImageStreamExporter.export(translucentRevision, to: defaultURL)
         try ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
         let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)

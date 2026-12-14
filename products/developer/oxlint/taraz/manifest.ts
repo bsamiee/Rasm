@@ -3,7 +3,8 @@ import { createRequire } from 'node:module';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const pkg: unknown = createRequire(import.meta.url)('#/package.json');
+const require = createRequire(import.meta.url);
+const pkg: unknown = require('#/package.json');
 ok(typeof pkg === 'object' && pkg !== null && 'name' in pkg && 'version' in pkg && 'repository' in pkg);
 const { name, version, repository } = pkg;
 ok(typeof name === 'string' && typeof version === 'string' && typeof repository === 'object' && repository !== null && 'url' in repository && 'directory' in repository);

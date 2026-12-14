@@ -169,14 +169,15 @@ public struct PixelContract: Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 enum ImagingContextCache {
-    static let displayP3: CIContext = {
-        let options: [CIContextOption: Any] =
-            CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3).map { space in [.workingColorSpace: space, .cacheIntermediates: false] } ?? [.cacheIntermediates: false]
-        return CIContext(options: options)
-    }()
-
+    private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
     static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false, .outputPremultiplied: false]) }
+    static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in context(space, premultiplied: false) }
+
+    private static func context(_ space: CGColorSpace?, premultiplied: Bool = true) -> CIContext {
+        let options: [CIContextOption: Any?] = [.workingColorSpace: space, .cacheIntermediates: false, .useSoftwareRenderer: software, .outputPremultiplied: premultiplied]
+        return CIContext(options: options.compactMapValues { $0 })
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

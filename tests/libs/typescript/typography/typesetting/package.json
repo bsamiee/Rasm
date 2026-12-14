@@ -3,9 +3,6 @@
     "private": true,
     "description": "@rasm/typography suites over WOFF2 and opentype patches, binary tables, names, bidi, scripts, breaks, shaping, kerning, and composition",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@fontsource-variable/google-sans-flex": "catalog:",
