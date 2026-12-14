@@ -26,10 +26,7 @@ internal enum ViewportSuite {
                 let output = try makeTexture(device: device, width: width, height: height, pixelFormat: .r32Float, usage: [.shaderRead, .shaderWrite])
                 let surface = ViewportSurfaces(worldPosition: pos, worldNormal: norm)
                 let opts = ViewportDaylight.RayOptions(normalBias: 0.01, maximumDistance: 50)
-                return WorkloadDescriptor(
-                    label: "Viewport.sunShadow", pixels: width * height, bytesPerFrame: width * height * 36, resourceBytes: pos.allocatedSize + norm.allocatedSize + output.allocatedSize,
-                    inspectedFunction: "viewport_sun_shadow", outputTexture: output, trackedAllocations: [pos, norm, output] + scene.dependencies
-                ) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Viewport.sunShadow", outputTexture: output, trackedAllocations: [pos, norm, output] + scene.dependencies) { frame, graph throws(RenderingError) in
                     let dir = frame == 0 ? SIMD3<Float>(0.4, 0.6, 0.7) : SIMD3<Float>(-0.4, 0.7, 0.6)
                     try daylight.sunShadow(surface, scene: scene, direction: dir, up: SIMD3(0, 1, 0), angularRadius: 0.02, options: opts, sequence: UInt32(frame), to: output, into: &graph)
                 }
@@ -48,11 +45,8 @@ internal enum ViewportSuite {
                 let output = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
                 let surface = ViewportSurfaces(worldPosition: pos, worldNormal: norm)
                 let opts = ViewportDaylight.RayOptions(normalBias: 0.01, maximumDistance: 50)
-                return WorkloadDescriptor(
-                    label: "Viewport.sunlight", pixels: width * height, bytesPerFrame: width * height * 44,
-                    resourceBytes: pos.allocatedSize + norm.allocatedSize + accum.allocatedSize + palette.allocatedSize + output.allocatedSize, inspectedFunction: "viewport_sunlight_hours",
-                    outputTexture: output, trackedAllocations: [pos, norm, accum, palette, output] + scene.dependencies
-                ) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, trackedAllocations: [pos, norm, accum, palette, output] + scene.dependencies) {
+                    frame, graph throws(RenderingError) in
                     let interval = ViewportDaylight.SunInterval(startDirection: frame == 0 ? SIMD3(0.5, 0.4, 0.7) : SIMD3(-0.5, 0.4, 0.7), endDirection: SIMD3(0.1, 0.8, 0.5), hours: 6)
                     try daylight.sunlight(surface, scene: scene, interval: interval, up: SIMD3(0, 1, 0), measure: .energy, options: opts, sequence: UInt32(frame), to: accum, into: &graph)
                     try daylight.mapDaylight(accum, positions: pos, statistic: .total, range: 0...6, palette: palette, to: output, into: &graph)
@@ -71,10 +65,8 @@ internal enum ViewportSuite {
                     let output = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
                     let surface = ViewportSurfaces(worldPosition: pos, worldNormal: norm)
                     let opts = ViewportDaylight.RayOptions(normalBias: 0.01, maximumDistance: 50)
-                    return WorkloadDescriptor(
-                        label: "Viewport.skyExposure", pixels: width * height, bytesPerFrame: width * height * 40, resourceBytes: pos.allocatedSize + norm.allocatedSize + output.allocatedSize,
-                        inspectedFunction: "viewport_sky_exposure", outputTexture: output, trackedAllocations: [pos, norm, output] + scene.dependencies
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Viewport.skyExposure", outputTexture: output, trackedAllocations: [pos, norm, output] + scene.dependencies) {
+                        frame, graph throws(RenderingError) in
                         try daylight.skyExposure(
                             surface, scene: scene, up: SIMD3(0, 1, 0), measure: .luminanceGradient(contrast: 0.6), options: opts, firstSample: UInt32(frame * rays), rays: rays, to: output,
                             into: &graph)
@@ -95,11 +87,8 @@ internal enum ViewportSuite {
                     let hidden = ViewportDrawing.HiddenStroke(
                         occlusion: pos, stroke: ViewportDrawing.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
                     let pencil = ViewportDrawing.Pencil(passes: 2, overshoot: 4, wobble: 1.2, pressure: 0.75, paperGrain: 0.2)
-                    return WorkloadDescriptor(
-                        label: "Viewport.draftingLines", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 24,
-                        resourceBytes: surfaces.resourceBytes + pos.allocatedSize + segments.buffer.allocatedSize, inspectedFunction: nil, outputTexture: surfaces.output,
-                        trackedAllocations: surfaces.allocations + [pos, segments.buffer]
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Viewport.draftingLines", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [pos, segments.buffer]) {
+                        frame, graph throws(RenderingError) in
                         try drawing.draftingLines(segments, camera: frame == 0 ? camA : camB, stroke: stroke, to: surfaces.output, into: &graph, hiddenStyle: hidden, pencilStyle: pencil, load: .clear)
                     }
                 }
@@ -116,10 +105,8 @@ internal enum ViewportSuite {
                     let camB = try defaultViewportCamera(width: width, height: height, shift: 0.1)
                     let plane = try defaultViewportPlane()
                     let section = ViewportDrawing.SectionMaterial(color: SIMD4(0.85, 0.35, 0.25, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), spacing: 8, angle: 0.785, hatchWidth: 1.5, cutWidth: 2)
-                    return WorkloadDescriptor(
-                        label: "Viewport.\(mode)", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 24, resourceBytes: surfaces.resourceBytes + pos.allocatedSize + mesh.buffer.allocatedSize,
-                        inspectedFunction: nil, outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [pos, mesh.buffer]
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Viewport.\(mode)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [pos, mesh.buffer]) {
+                        frame, graph throws(RenderingError) in
                         let cam = frame == 0 ? camA : camB
                         switch kind {
                         case 0:
@@ -143,11 +130,8 @@ internal enum ViewportSuite {
                     let pos = try worldPositionTexture(device: surfaces.device, width: width, height: height, frame: 0)
                     let camA = try defaultViewportCamera(width: width, height: height, shift: 0)
                     let camB = try defaultViewportCamera(width: width, height: height, shift: 0.08)
-                    return WorkloadDescriptor(
-                        label: "Viewport.splats", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 24,
-                        resourceBytes: surfaces.resourceBytes + pos.allocatedSize + splats.buffer.allocatedSize + harmonics.buffer.allocatedSize, inspectedFunction: "viewport_splat_keys",
-                        outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [pos, splats.buffer, harmonics.buffer]
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Viewport.splats", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [pos, splats.buffer, harmonics.buffer]) {
+                        frame, graph throws(RenderingError) in
                         try renderer.draw(
                             splats, harmonics: harmonics, degree: degree, camera: frame == 0 ? camA : camB, opaquePositions: pos, supportSigma: 3, minimumPixelVariance: 0.3, to: surfaces.output,
                             into: &graph, load: .clear)
@@ -155,12 +139,10 @@ internal enum ViewportSuite {
                 }
             }
 
-            let styleModes: [(name: String, fn: String, id: Int)] = [
-                ("printHatch", "viewport_surface_hatch", 0), ("printDots", "viewport_surface_dots", 1), ("referenceGrid", "viewport_reference_grid", 2), ("isolineBands", "viewport_isoline_band", 3),
-                ("materialCapture", "viewport_matcap_shade", 4), ("surfaceAngleMap", "viewport_surface_angle_map", 5), ("coolWarmShade", "viewport_cool_warm_shade", 6),
-                ("reflectionLines", "viewport_reflection_lines", 7)
+            let styleModes: [(name: String, id: Int)] = [
+                ("printHatch", 0), ("printDots", 1), ("referenceGrid", 2), ("isolineBands", 3), ("materialCapture", 4), ("surfaceAngleMap", 5), ("coolWarmShade", 6), ("reflectionLines", 7)
             ]
-            styleModes.forEach { name, fn, kind in
+            styleModes.forEach { name, kind in
                 registerMetalWorkload("ViewportSurfaceStyle.\(name)", tags: ["resolution": resolution]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(width: width, height: height)
                     let library = try EffectLibrary.pipelineLibrary(on: surfaces.device)
@@ -176,9 +158,7 @@ internal enum ViewportSuite {
                     let cam = try defaultViewportCamera(width: width, height: height)
                     let plane = try defaultViewportPlane()
                     return WorkloadDescriptor(
-                        label: "Viewport.\(name)", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 40,
-                        resourceBytes: surfaces.resourceBytes + posA.allocatedSize * 2 + normA.allocatedSize * 2 + scalarA.allocatedSize * 2 + sphere.allocatedSize + ramp.allocatedSize,
-                        inspectedFunction: fn, outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [posA, posB, normA, normB, scalarA, scalarB, sphere, ramp]
+                        label: "Viewport.\(name)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [posA, posB, normA, normB, scalarA, scalarB, sphere, ramp]
                     ) { frame, graph throws(RenderingError) in
                         let surf = ViewportSurfaces(worldPosition: frame == 0 ? posA : posB, worldNormal: frame == 0 ? normA : normB)
                         let shade = frame == 0 ? surfaces.naturalA : surfaces.naturalB
@@ -217,12 +197,10 @@ internal enum ViewportSuite {
                 }
             }
 
-            let visModes: [(name: String, fn: String, id: Int)] = [
-                ("ambientOcclusion", "viewport_ambient_occlusion", 0), ("cavityShade", "viewport_cavity_shade", 1), ("eyeDomeShade", "viewport_eye_dome_shade", 2),
-                ("contactShadow", "viewport_contact_shadow", 3), ("occludedGhost", "viewport_occluded_ghost", 4), ("resolveHistory", "viewport_history_resolve", 5),
-                ("groundReflection", "viewport_ground_reflection", 6)
+            let visModes: [(name: String, id: Int)] = [
+                ("ambientOcclusion", 0), ("cavityShade", 1), ("eyeDomeShade", 2), ("contactShadow", 3), ("occludedGhost", 4), ("resolveHistory", 5), ("groundReflection", 6)
             ]
-            visModes.forEach { name, fn, kind in
+            visModes.forEach { name, kind in
                 registerMetalWorkload("ViewportVisibility.\(name)", tags: ["resolution": resolution]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(width: width, height: height)
                     let library = try EffectLibrary.pipelineLibrary(on: surfaces.device)
@@ -237,9 +215,7 @@ internal enum ViewportSuite {
                     let prevCam = try defaultViewportCamera(width: width, height: height, shift: 0.03)
                     let plane = try defaultViewportPlane()
                     return WorkloadDescriptor(
-                        label: "Viewport.\(name)", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 44,
-                        resourceBytes: surfaces.resourceBytes + posA.allocatedSize * 2 + normA.allocatedSize * 2 + intermediate.allocatedSize + colorPyramid.allocatedSize, inspectedFunction: fn,
-                        outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [posA, posB, normA, normB, intermediate, colorPyramid]
+                        label: "Viewport.\(name)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [posA, posB, normA, normB, intermediate, colorPyramid]
                     ) { frame, graph throws(RenderingError) in
                         let pos = frame == 0 ? posA : posB
                         let norm = frame == 0 ? normA : normB

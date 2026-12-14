@@ -152,7 +152,7 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     const uint total = metal::simd_sum(kept);
     const uint rank = metal::simd_prefix_exclusive_sum(kept);
     const uint base = metal::simd_broadcast_first(metal::simd_is_first() && total != 0U ? metal::atomic_fetch_add_explicit(indirect + 1, total, metal::memory_order_relaxed) : 0U);
-    alive_indices[alive ? base + rank : count + id] = id;
+    static_cast<void>(alive ? (alive_indices[base + rank] = id) : id);
 }
 
 [[vertex]] auto particle_palette_vertex(const device shader_particle_state* const particles [[buffer(0)]],

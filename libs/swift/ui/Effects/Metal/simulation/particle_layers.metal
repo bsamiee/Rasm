@@ -67,7 +67,7 @@ static inline auto image_position_key(const float2 position) -> uint {
 }
 
 static inline auto image_luminance_key(const float4 color) -> uint {
-    const float luminance = rec709_luma(unpremultiply(color).rgb);
+    const float luminance = straight_luma(color);
     const uint word = as_type<uint>(metal::isfinite(luminance) ? luminance : 0.0F);
     const uint ordered = word ^ ((word & 0x80000000U) == 0U ? 0x80000000U : ~0U);
     return metal::max(1U, ordered >> 1U);

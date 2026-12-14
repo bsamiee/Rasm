@@ -238,7 +238,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
             _ = unsafe UnsafeMutableBufferPointer(start: particles, count: countValue).initialize(from: initial)
             let previous = try pool.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticlePrevious")
-            let liveIndices = try pool.makeBuffer(length: 2 * countValue * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Effects.ParticleLiveIndices")
+            let liveIndices = try pool.makeBuffer(length: countValue * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Effects.ParticleLiveIndices")
             return (current: current, previous: previous, liveIndices: liveIndices)
         }
         let selected = gravity ?? presetParameters.gravity

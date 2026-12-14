@@ -76,9 +76,9 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
     const float2 at = swiftui_normalized_uv(position, bounds) * scale;
     const float phase = uniforms.time * speed;
     const auto ridge = [](const Noise_sample first, const Noise_sample second) { return metal::saturate(second.value - first.value); };
-    const float level = uniforms.mode == 1U   ? cell_ranked(2, float4(at.x + phase * 0.2F, at.y, 0.0F, 0.0F), 2.0F, 1.0F, uniforms.seed, ridge)
+    const float level = uniforms.mode == 1U   ? cell_ranked(float2(at.x + phase * 0.2F, at.y), 2.0F, 1.0F, uniforms.seed, ridge)
                         : uniforms.mode == 2U ? 0.5F + 0.5F * metal::fast::sin((at.x + at.y) * M_PI_F + phase + 3.0F * gradient_noise(at, uniforms.seed))
-                                              : 0.5F + 0.5F * gradient_noise(3, float4(at, phase, 0.0F), uniforms.seed);
+                                              : 0.5F + 0.5F * gradient_noise(float3(at, phase), uniforms.seed);
     return veiled(current_color, metal::mix(secondary.rgb, primary.rgb, level), opacity);
 }
 

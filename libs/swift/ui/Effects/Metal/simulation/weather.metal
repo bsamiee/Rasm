@@ -70,7 +70,7 @@ static inline auto precipitation(const float3 p, const float4 wind_shutter, cons
     const float sky = metal::saturate(exposure.read(gid).r) * tint.a;
     const auto settled = [&] {
         const float up = safe_normalize(normals.read(gid).xyz).y;
-        const float warp = gradient_noise(3, float4(p.xyz * coverage.y, 0.0F), seed);
+        const float warp = gradient_noise(p.xyz * coverage.y, seed);
         const float h = metal::smoothstep(coverage.z - coverage.w, coverage.z + coverage.w, p.y + warp * coverage.w);
         return h * (1.0F - metal::smoothstep(coverage.x, coverage.x + 0.25F, 1.0F - up + warp * 0.2F));
     };

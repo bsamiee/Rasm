@@ -41,8 +41,6 @@ internal struct SharedSurfaces: Sendable {
     internal let output: any MTLTexture
     internal let secondary: any MTLTexture
 
-    internal var pixels: Int { width * height }
-    internal var resourceBytes: Int { naturalA.allocatedSize + naturalB.allocatedSize + output.allocatedSize + secondary.allocatedSize }
     internal var allocations: [any MTLAllocation] { [naturalA, naturalB, output, secondary] }
 }
 
@@ -329,12 +327,10 @@ internal func makeViewportAcceleration(renderer: Renderer) async throws(Renderin
     primDesc.geometryDescriptors = [tri]
     let blas = try await renderer.buildAccelerationStructure(primDesc, reading: [vertexBuffer])
 
-    var instance = MTLAccelerationStructureInstanceDescriptor()
-    instance.transformationMatrix = MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0)))
-    instance.options = .opaque
-    instance.mask = 0xFF
-    instance.accelerationStructureIndex = 0
-    let instanceBuffer = try makeBuffer([instance], device: device)
+    let instance = MTLAccelerationStructureInstanceDescriptor(
+        transformationMatrix: MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0))), options: .opaque,
+        mask: 0xFF, intersectionFunctionTableOffset: 0, accelerationStructureIndex: 0)
+    let instanceBuffer = try makeBuffer(withUnsafeBytes(of: instance) { bytes in unsafe Array(bytes) }, device: device)
     let instDesc = MTL4InstanceAccelerationStructureDescriptor()
     instDesc.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceBuffer.gpuAddress, length: UInt64(instanceBuffer.length))
     instDesc.instanceCount = 1
@@ -419,7 +415,7 @@ internal func sampleCGImage(width: Int = 64, height: Int = 64) throws(RenderingE
     let pixels = (0..<(width * height * 4)).map { index -> UInt8 in UInt8((index * 37 + 19) & 0xFF) }
     let provider = CGDataProvider(data: Data(pixels) as CFData)
     let made = provider.flatMap { source in
-        CGImage(
+        unsafe CGImage(
             width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }

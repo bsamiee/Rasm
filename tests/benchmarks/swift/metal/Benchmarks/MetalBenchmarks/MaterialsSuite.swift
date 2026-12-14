@@ -84,11 +84,8 @@ internal enum MaterialsSuite {
                     let vis = useVisibility ? try scalarR16Texture(device: surfaces.device, width: width, height: height, frame: 0) : nil
                     let sky0 = ClearSky(sun: simd_normalize(SIMD3(0.4, 0.35, 0.85)))
                     let sky1 = ClearSky(sun: simd_normalize(SIMD3(-0.3, 0.55, 0.78)))
-                    return WorkloadDescriptor(
-                        label: "Materials.clearSky", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 12, resourceBytes: surfaces.resourceBytes + (vis?.allocatedSize ?? 0),
-                        inspectedFunction: useVisibility ? "render_clear_sky_masked" : "render_clear_sky", outputTexture: surfaces.output,
-                        trackedAllocations: surfaces.allocations + (vis.map { [$0] } ?? [])
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Materials.clearSky", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + (vis.map { [$0] } ?? [])) {
+                        frame, graph throws(RenderingError) in
                         let sky = frame == 0 ? sky0 : sky1
                         let table = try sky.prepare(into: &graph)
                         try sky.encode(table, to: surfaces.output, into: &graph, visibility: vis)
@@ -100,10 +97,9 @@ internal enum MaterialsSuite {
                 registerMetalWorkload("CloudLayer.encode", tags: ["mode": mode, "steps": "\(steps)", "resolution": resolution]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(width: width, height: height)
                     let clouds = CloudLayer(sun: simd_normalize(SIMD3(0.4, 0.5, 0.75)), steps: steps, seed: 13)
-                    return WorkloadDescriptor(
-                        label: "Materials.clouds", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 16, resourceBytes: surfaces.resourceBytes,
-                        inspectedFunction: useHistory ? "render_cloud_layer_temporal" : "render_cloud_layer", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations
-                    ) { frame, graph throws(RenderingError) in try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, into: &graph, history: useHistory ? surfaces.naturalA : nil) }
+                    return WorkloadDescriptor(label: "Materials.clouds", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                        try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, into: &graph, history: useHistory ? surfaces.naturalA : nil)
+                    }
                 }
             }
 
@@ -112,24 +108,20 @@ internal enum MaterialsSuite {
                 let maskA = try signedDistanceMaskTexture(device: surfaces.device, width: width, height: height, frame: 0)
                 let maskB = try signedDistanceMaskTexture(device: surfaces.device, width: width, height: height, frame: 1)
                 let effect = LightingEffect.layerStylesSDF(.glowing)
-                return WorkloadDescriptor(
-                    label: "Materials.layerStyles", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 24, resourceBytes: surfaces.resourceBytes + maskA.allocatedSize + maskB.allocatedSize,
-                    inspectedFunction: "layer_effects_composite", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [maskA, maskB]
-                ) { frame, graph throws(RenderingError) in try effect.encode(source: frame == 0 ? maskA : maskB, destination: surfaces.output, context: .idle, budget: .full, into: &graph) }
+                return WorkloadDescriptor(label: "Materials.layerStyles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [maskA, maskB]) {
+                    frame, graph throws(RenderingError) in try effect.encode(source: frame == 0 ? maskA : maskB, destination: surfaces.output, context: .idle, budget: .full, into: &graph)
+                }
             }
 
             registerMetalWorkload("FlutedGlassEffect.encode", tags: ["resolution": resolution]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(width: width, height: height)
                 let effect = FlutedGlassEffect(pitch: 14, depth: 8, blur: 2)
-                return WorkloadDescriptor(
-                    label: "Materials.flutedGlass", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 16, resourceBytes: surfaces.resourceBytes, inspectedFunction: "finish_fluted_glass",
-                    outputTexture: surfaces.output, trackedAllocations: surfaces.allocations
-                ) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Materials.flutedGlass", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     try effect.encode(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: .idle, budget: .full, into: &graph)
                 }
             }
 
-            [("color", WorldTexture.Map.color, "finish_world_texture_color"), ("tangentNormal", WorldTexture.Map.tangentNormal, "finish_world_texture_normal")].forEach { mapTag, mapKind, function in
+            [("color", WorldTexture.Map.color), ("tangentNormal", WorldTexture.Map.tangentNormal)].forEach { mapTag, mapKind in
                 registerMetalWorkload("WorldTexture.encode", tags: ["map": mapTag, "resolution": resolution]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(width: width, height: height)
                     let posA = try worldPositionTexture(device: surfaces.device, width: width, height: height, frame: 0)
@@ -139,11 +131,8 @@ internal enum MaterialsSuite {
                     let ids = try objectIDTexture(device: surfaces.device, width: width, height: height, frame: 0)
                     let tile = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
                     let worldTex = WorldTexture(tileSize: 0.5, rotation: .degrees(15), sharpness: 4, variation: 0.8)
-                    return WorkloadDescriptor(
-                        label: "Materials.worldTexture", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 40,
-                        resourceBytes: surfaces.resourceBytes + posA.allocatedSize + posB.allocatedSize + normA.allocatedSize + normB.allocatedSize + ids.allocatedSize + tile.allocatedSize,
-                        inspectedFunction: function, outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [posA, posB, normA, normB, ids, tile]
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Materials.worldTexture", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [posA, posB, normA, normB, ids, tile]) {
+                        frame, graph throws(RenderingError) in
                         try worldTex.encode(image: tile, as: mapKind, positions: frame == 0 ? posA : posB, normals: frame == 0 ? normA : normB, objectIDs: ids, to: surfaces.output, into: &graph)
                     }
                 }
@@ -154,10 +143,8 @@ internal enum MaterialsSuite {
                 let heightA = try scalarR16Texture(device: surfaces.device, width: width, height: height, frame: 0)
                 let heightB = try scalarR16Texture(device: surfaces.device, width: width, height: height, frame: 1)
                 let effect = MaterialEffect(pattern: .lit(colorRelief: 0.35), lighting: materialLighting2)
-                return WorkloadDescriptor(
-                    label: "Materials.litField", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 20, resourceBytes: surfaces.resourceBytes + heightA.allocatedSize + heightB.allocatedSize,
-                    inspectedFunction: "finish_lit_field", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [heightA, heightB]
-                ) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Materials.litField", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [heightA, heightB]) {
+                    frame, graph throws(RenderingError) in
                     try effect.encode(base: frame == 0 ? surfaces.naturalA : surfaces.naturalB, geometry: frame == 0 ? heightA : heightB, geometryKind: .height, to: surfaces.output, into: &graph)
                 }
             }
@@ -167,10 +154,8 @@ internal enum MaterialsSuite {
                 let filmA = try motionTexture(device: surfaces.device, width: width, height: height, frame: 0)
                 let filmB = try motionTexture(device: surfaces.device, width: width, height: height, frame: 1)
                 let effect = MaterialEffect(pattern: .thinFilm(.init(thickness: 420, refractiveIndex: 1.5, substrateIndex: 2.2)), lighting: materialLighting2)
-                return WorkloadDescriptor(
-                    label: "Materials.filmMap", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 20, resourceBytes: surfaces.resourceBytes + filmA.allocatedSize + filmB.allocatedSize,
-                    inspectedFunction: "finish_film_map", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [filmA, filmB]
-                ) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Materials.filmMap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [filmA, filmB]) {
+                    frame, graph throws(RenderingError) in
                     try effect.encode(base: frame == 0 ? surfaces.naturalA : surfaces.naturalB, thicknessAndAngle: frame == 0 ? filmA : filmB, to: surfaces.output, into: &graph)
                 }
             }
@@ -179,35 +164,30 @@ internal enum MaterialsSuite {
         backdropRows.forEach { row in
             registerMetalWorkload("BackgroundEffect.encode", tags: ["pattern": row.label, "resolution": "1920x1080"]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(width: 1_920, height: 1_080)
-                return WorkloadDescriptor(
-                    label: "Backdrop.\(row.label)", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 8, resourceBytes: surfaces.resourceBytes, inspectedFunction: "generate_backdrop",
-                    outputTexture: surfaces.output, requireDistinctFrames: false, trackedAllocations: surfaces.allocations
-                ) { frame, graph throws(RenderingError) in try row.effect.encode(to: surfaces.output, into: &graph, context: EffectContext(time: Double(frame) * 0.75 + 0.5)) }
+                return WorkloadDescriptor(label: "Backdrop.\(row.label)", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) {
+                    frame, graph throws(RenderingError) in try row.effect.encode(to: surfaces.output, into: &graph, context: EffectContext(time: Double(frame) * 0.75 + 0.5))
+                }
             }
         }
 
         registerMetalWorkload("BackgroundEffect.girihRelief", tags: ["resolution": "1920x1080"]) { () async throws(RenderingError) in
             let surfaces = try sharedSurfaces(width: 1_920, height: 1_080)
             let girih = BackgroundEffect.girih(tiling: .hexagonal, size: 64, contactAngle: .degrees(30), width: 6, gap: 2, weave: 0.5, relief: 0.5, ground: .black, upper: .orange, lower: .blue)
-            return WorkloadDescriptor(
-                label: "Backdrop.girihRelief", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 8, resourceBytes: surfaces.resourceBytes, inspectedFunction: "generate_backdrop",
-                outputTexture: surfaces.output, requireDistinctFrames: false, trackedAllocations: surfaces.allocations
-            ) { _, graph throws(RenderingError) in try girih.encodeGirihRelief(to: surfaces.output, into: &graph) }
+            return WorkloadDescriptor(label: "Backdrop.girihRelief", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) { _, graph throws(RenderingError) in
+                try girih.encodeGirihRelief(to: surfaces.output, into: &graph)
+            }
         }
 
         materialRows.forEach { row in
-            [("planar", false, "finish_material_planar"), ("projected", true, "finish_material_projected")].forEach { mode, projected, function in
+            [("planar", false), ("projected", true)].forEach { mode, projected in
                 registerMetalWorkload("MaterialEffect.encode", tags: ["pattern": row.label, "mode": mode, "resolution": "1920x1080"]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(width: 1_920, height: 1_080)
                     let posA = projected ? try worldPositionTexture(device: surfaces.device, width: 1_920, height: 1_080, frame: 0) : nil
                     let posB = projected ? try worldPositionTexture(device: surfaces.device, width: 1_920, height: 1_080, frame: 1) : nil
                     let matA = MaterialEffect(pattern: row.pattern, lighting: materialLighting2, seed: 1)
                     let matB = MaterialEffect(pattern: row.pattern, lighting: materialLighting2, seed: 2)
-                    return WorkloadDescriptor(
-                        label: "Material.\(row.label)", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * (projected ? 24 : 8),
-                        resourceBytes: surfaces.resourceBytes + (posA?.allocatedSize ?? 0) + (posB?.allocatedSize ?? 0), inspectedFunction: function, outputTexture: surfaces.output,
-                        requireDistinctFrames: false, trackedAllocations: surfaces.allocations + [posA, posB].compactMap(\.self)
-                    ) { frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Material.\(row.label)", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [posA, posB].compactMap(\.self))
+                    { frame, graph throws(RenderingError) in
                         try (frame == 0 ? matA : matB).encode(to: surfaces.output, into: &graph, positions: frame == 0 ? posA : posB, context: EffectContext(time: Double(frame) * 0.5))
                     }
                 }

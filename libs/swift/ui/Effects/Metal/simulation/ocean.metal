@@ -23,6 +23,8 @@ constexpr constant float2 sixteenth_roots[sixteenth_turns] = {float2(1.0F, 0.0F)
 
 static constexpr auto ocean_lines(const uint size) -> uint { return size >= 512U ? 1U : size < 512U / size ? size : 512U / size; }
 
+static constexpr auto ocean_gain(const uint size) -> float { return float(size) / 16.0F; }
+
 static inline auto turned(const float2 phase, const float4 waves) -> float4 { return phase.x * waves + phase.y * float4(-waves.y, waves.x, -waves.w, waves.z); }
 
 template <typename Wave>
@@ -77,7 +79,7 @@ static inline auto ocean_wave(const uint2 index, const uint resolution, const fl
     return float2(frequency) * (2.0F * M_PI_F / size);
 }
 
-static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::fast::tanh(wave * depth)); }
+static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::tanh(wave * depth)); }
 
 static inline auto ocean_band(const uint cascade, const float wave, const float4 sizes) -> float {
     const float high_limit = 2.0F * M_PI_F * sizes.w / sizes[cascade];
@@ -100,7 +102,7 @@ static inline auto ocean_spectral_density(const float2 wave, const float wavelen
     const float windward = metal::saturate(metal::dot(wave / wavelength, safe_normalize(weather.xy)));
     const float direction = 0.05F + 0.95F * windward * windward * windward;
     const float kh = wavelength * weather.w;
-    const float tanh_kh = metal::fast::tanh(kh);
+    const float tanh_kh = metal::tanh(kh);
     const float domega = ocean_gravity * (tanh_kh + kh * (1.0F - tanh_kh * tanh_kh)) / (2.0F * omega);
     return spectrum * direction * domega * tanh_kh / wavelength;
 }
@@ -120,7 +122,7 @@ static inline auto ocean_spectral_density(const float2 wave, const float wavelen
         const float density = ocean_spectral_density(wave, k, words[1]);
         const float variance = density * band * (0.5F * M_PI_F) / (size * size);
         const float2 sample = normal_draws(int4(int2(pixel.xy), int(pixel.z), 0), seed).xy;
-        return sample * metal::fast::sqrt(variance);
+        return sample * (metal::fast::sqrt(variance) * ocean_gain(output.get_width()));
     };
     output.write(float4(k > 0.0F ? gaussian() : float2(0.0F), 0.0F, 0.0F), pixel.xy, pixel.z);
 }
@@ -166,7 +168,7 @@ template <uint Size>
     const uint3 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 lines[Size * ocean_lines(Size)];
     const auto read = [&](const uint row) { return input.read(uint2(element.y, row), element.z); };
-    const auto store = [&](const uint row, const float4 value) { output.write(value, uint2(element.y, row), element.z); };
+    const auto store = [&](const uint row, const float4 value) { output.write(value / ocean_gain(Size), uint2(element.y, row), element.z); };
     inverse_transform<Size, 1U>(local.x, lines + local.y * Size, read, store, metal::bool_constant<(Size <= 16U)>{});
 }
 
