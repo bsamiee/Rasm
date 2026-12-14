@@ -59,14 +59,13 @@ public sealed record Dialog(string Title, Seq<View> Content) {
     }
 }
 
-public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresentation> Presented, TextField Query, Func<Edit<Key>, IO<Unit>> Edited) where TItem : notnull {
-    public Option<Key> Active { get; init; }
+public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresentation> Presented, TextField Query, Func<Seq<Key>, Part.Choice> Choice) where TItem : notnull {
     public Func<TItem, Option<string>> Group { get; init; } = static _ => None;
     public Func<TItem, Option<View>> Preview { get; init; } = static _ => None;
     public Seq<Key> Recent { get; init; }
     public Option<IO<Unit>> Dismissed { get; init; }
 
-    public View.Layer Drawn(CultureInfo culture) {
+    public Func<HashSet<Key>, View.Layer> Drawn(CultureInfo culture) {
         Search query = Query.Search;
         Seq<(TItem Item, CommandPresentation Shown)> entries = Items.Map(item => (Item: item, Shown: Presented(item))).Strict();
         Seq<(TItem Item, CommandPresentation Shown)> recent = query.Terms.IsEmpty && !Recent.IsEmpty ? Recent.Choose(toHashMap(entries.Map(static entry => (entry.Shown.Key, entry))).Find).Strict() : [];
@@ -75,27 +74,24 @@ public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresent
             + toSeq(entries.Filter(entry => !recents.Contains(entry.Shown.Key) && query.Matches(entry.Shown.Caption, culture)).GroupBy(entry => Group(entry.Item)))
                 .Map(static group => (Heading: group.Key, Items: toSeq(group).Strict()));
         Seq<(TItem Item, CommandPresentation Shown)> found = groups.Bind(static group => group.Items).Strict();
-        Option<(TItem Item, CommandPresentation Shown)> current = found.Find(entry => Active == Some(entry.Shown.Key)) || found.Head;
-        Option<Key> active = current.Map(static entry => entry.Shown.Key);
-        View results = found.IsEmpty
-            ? new View.Box()
-            : new View.Scroll(PhysicalAxis.Vertical, new Part.Choice(found.Map(static entry => entry.Shown.Key), active, Edited).Drawn(
-                member => new View.Flex(PhysicalAxis.Vertical,
-                    groups.Map(group => (View)new View.Flex(PhysicalAxis.Vertical,
-                        group.Heading.Map(static title => (View)new View.Text([title]) { Role = StyleRole.Caption, MaxLines = 1 }).ToSeq()
-                        + group.Items.Map(entry => member(entry.Shown.Item([], None, query.Marked(entry.Shown.Caption, culture)), entry.Shown.Key))) {
-                        Width = Sizing.Grow.Unit,
-                        Accessible = new Accessible { Role = AccessRole.Group, Label = group.Heading },
-                    }).Intersperse(View.Divider(PhysicalAxis.Vertical))) {
-                    Width = Sizing.Grow.Unit,
-                    Accessible = new Accessible { Role = AccessRole.Menu },
-                })).Grown;
-        return new(new View.Flex(PhysicalAxis.Vertical, [
-            (Query with { Glyph = Query.Glyph | Some(StyleRole.Magnifier) }).Drawn,
-            current.Bind(entry => Preview(entry.Item)).Match(
-                Some: pane => new View.Choice(PhysicalAxis.Horizontal, [new View.Flex(PhysicalAxis.Horizontal, [results, pane]) { Width = Sizing.Grow.Unit }, results]).Grown,
-                None: () => results),
-        ]) {
+        Part.Choice choice = Choice(found.Map(static entry => entry.Shown.Key).Strict());
+        Option<(TItem Item, CommandPresentation Shown)> led = choice.Value.Lead.Bind(lead => found.Find(entry => entry.Shown.Key == lead));
+        Option<(TItem Item, CommandPresentation Shown)> current = led || found.Head;
+        Seq<(Key Key, Func<View> Face)> rows = groups.Map((group, index) =>
+            (group.Heading.Map(static title => (View)new View.Text([title]) { Role = StyleRole.Caption, MaxLines = 1, Align = new UnitPoint(Fraction.MinValue, Fraction.MaxValue), Accessible = new Accessible { Role = AccessRole.Heading } })
+                || (index > 0 ? Some(View.Divider(PhysicalAxis.Vertical) with { Align = UnitPoint.Center }) : None))
+                .Map(lead => (Key: (Key)new Key.Named($"group {group.Heading.IfNone("")}"), Face: (Func<View>)(() => lead))).ToSeq()
+            + group.Items.Map(entry => (entry.Shown.Key, Face: (Func<View>)(() => entry.Shown.Item([], None, query.Marked(entry.Shown.Caption, culture)))))).Flatten().Strict();
+        HashSet<Key> widest = toHashSet(Optional(found.Map(static entry => entry.Shown).AsEnumerable().MaxBy(static shown => shown.Caption.Length + shown.Shortcut.Map(static shortcut => shortcut.Spelled.Length).IfNone(0))).Map(static shown => shown.Key).ToSeq());
+        Func<HashSet<Key>, View.Lazy> listed = (led.IsSome ? choice : choice with { Value = new Selection.One(current.Map(static entry => entry.Shown.Key)) })
+            .Windowed(rows, static row => row.Key, static row => row.Face(), new Tracks([Sizing.Grow.Unit]), StyleRole.ListRow);
+        Func<HashSet<Key>, View> results = found.IsEmpty
+            ? static _ => new View.Box()
+            : realized => new View.Scroll(PhysicalAxis.Vertical, listed(realized.Union(widest)) with { Accessible = new Accessible { Role = AccessRole.Menu } }).Grown;
+        Func<View, View> beside = current.Bind(entry => Preview(entry.Item)).Match<Func<View, View>>(
+            Some: static pane => list => new View.Choice(PhysicalAxis.Horizontal, [new View.Flex(PhysicalAxis.Horizontal, [list, pane]) { Width = Sizing.Grow.Unit }, list]).Grown,
+            None: static () => identity);
+        return realized => new(new View.Flex(PhysicalAxis.Vertical, [(Query with { Glyph = Query.Glyph | Some(StyleRole.Magnifier) }).Drawn, beside(results(realized))]) {
             Role = StyleRole.Popover,
         }) {
             Anchor = None,

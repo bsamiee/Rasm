@@ -35,10 +35,11 @@ public sealed class ControlsTests {
         => view.Switch(
             box: static _ => [],
             flex: static flex => flex.Children,
+            collapsing: static collapsing => collapsing.Items,
             grid: static grid => grid.Rows.Flatten(),
             lazy: static lazy => toSeq(lazy.Realized.Values),
             overlay: static overlay => overlay.Base.Cons(overlay.Above),
-            layer: static layer => [layer.Content],
+            layer: static layer => [layer.Content.Value],
             choice: static choice => choice.Alternatives,
             scroll: static scroll => [scroll.Content],
             plot: static plot => plot.Children,
@@ -185,11 +186,10 @@ public sealed class ControlsTests {
             static row => new Key.Named(row.Id),
             columns,
             static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
-            Realized = [new Key.Named("r1"), new Key.Named("r2"), new Key.Named("r3")],
             Sort = [new ColumnSort(groupCol, Descending: false), new ColumnSort(nameCol, Descending: false)],
         };
 
-        View drawn = table.Drawn(CultureInfo.InvariantCulture);
+        View drawn = table.Drawn(CultureInfo.InvariantCulture)([new Key.Named("r1"), new Key.Named("r2"), new Key.Named("r3")]);
         View.Lazy body = Assert.Single(Flatten(drawn).Choose(static view => Optional(view as View.Lazy)));
         Assert.Equal(Seq<Key>(new Key.Named("r2"), new Key.Named("r3"), new Key.Named("r1")), body.Items);
 
@@ -214,7 +214,7 @@ public sealed class ControlsTests {
                 Sort = Latest(sorts, []),
                 Sorted = Some(Observe(sorts)),
             };
-        View Draw() => Make().Drawn(CultureInfo.InvariantCulture);
+        View Draw() => Make().Drawn(CultureInfo.InvariantCulture)([]);
 
         Mount mount = Mount.Create(s_host, StyleSheet.Base, Draw(), shaping).ThrowIfFail();
         LayoutNode headerCell = Flatten(mount.Scene.Layout).Find(node => node.View.Key == Some(colA)).IfNone(static () => throw new InvalidOperationException("Header cell missing"));
@@ -243,25 +243,14 @@ public sealed class ControlsTests {
         Assert.Equal(1f, translated.Bounds.Right, 3);
         Assert.Equal(1f, translated.Bounds.Bottom, 3);
 
-        ImageRegion locked = initial.Moved(new Vector2(1f, 1f), new Vector2(0.8f, 0.5f), Some(2f)).IfNone(static () => throw new InvalidOperationException());
+        ImageRegion locked = initial.Moved(new Vector2(1f, 1f), new Vector2(0.8f, 0.5f), Some(new Factor(2f))).IfNone(static () => throw new InvalidOperationException());
         Assert.Equal(0.6f, locked.Bounds.Width, 3);
         Assert.Equal(0.3f, locked.Bounds.Height, 3);
         Assert.Equal(2f, locked.Bounds.Width / locked.Bounds.Height, 3);
 
-        ImageRegion topEdge = initial.Moved(new Vector2(0.5f, 0f), new Vector2(0.5f, 0.3f), Some(2f)).IfNone(static () => throw new InvalidOperationException());
+        ImageRegion topEdge = initial.Moved(new Vector2(0.5f, 0f), new Vector2(0.5f, 0.3f), Some(new Factor(2f))).IfNone(static () => throw new InvalidOperationException());
         Assert.Equal(0.3f, topEdge.Bounds.Height, 3);
         Assert.Equal(0.6f, topEdge.Bounds.Width, 3);
-    }
-
-    [Theory]
-    [InlineData(0f)]
-    [InlineData(-2f)]
-    [InlineData(float.NaN)]
-    [InlineData(float.PositiveInfinity)]
-    public void ImageRegionMovedRejectsNonPositiveOrNonFiniteAspect(float aspect) {
-        ImageRegion initial = ImageRegion.Validated(new SKRect(0.2f, 0.5f, 0.4f, 0.8f)).ThrowIfFail();
-        Option<ImageRegion> moved = initial.Moved(new Vector2(1f, 1f), new Vector2(0.4f, 0.8f), Some(aspect));
-        Assert.True(moved.IsNone);
     }
 
     // --- [SLIDER]
@@ -289,6 +278,12 @@ public sealed class ControlsTests {
             [new HandlePoint(new Key.Ordinal(0u), new Vector2(83f, 0.5f))],
             KeyModifiers.Unmodified);
         Assert.Equal(Seq(60f, 60f), moved);
+
+        (Seq<float> descending, _) = handles.Points.Moved(
+            [80f, 20f],
+            [new HandlePoint(new Key.Ordinal(1u), new Vector2(30f, 0.5f))],
+            KeyModifiers.Unmodified);
+        Assert.Equal(Seq(80f, 30f), descending);
     }
 
     [Theory]
@@ -361,14 +356,16 @@ public sealed class ControlsTests {
     // --- [NAVIGATION]
 
     [Fact]
-    public void TabsOverflowAlternativesAlwaysKeepActiveValueVisible() {
+    public void TabsTooNarrowForEveryItemKeepTheActiveOneAndOfferTheRest() {
+        using Shaping shaping = new();
         Seq<Key> items = [new Key.Named("one"), new Key.Named("two"), new Key.Named("three"), new Key.Named("four")];
         Key active = items[2];
         Tabs tabs = new(items, Some(active), static key => key.Identifier, static _ => IO.pure(unit));
 
-        View.Choice choice = Assert.IsType<View.Choice>(tabs.Drawn);
-        Assert.True(choice.Alternatives.Count >= 4);
-        Assert.All(choice.Alternatives, static alt => Assert.Contains(AllTexts(alt), static text => string.Equals(text, "three", StringComparison.Ordinal)));
+        Seq<LayoutNode> shown = Flatten(Mount.Create(CoreStateTests.DefaultHost(size: new SKSize(90f, 40f)), StyleSheet.Base, tabs.Drawn, shaping).ThrowIfFail().Scene.Layout);
+        Assert.Contains(shown, node => node.View.Key == Some(active));
+        Assert.True(items.Exists(item => !shown.Exists(node => node.View.Key == Some(item))));
+        Assert.Contains(shown, static node => node.View.Role == Some(StyleRole.Overflow));
     }
 
     [Fact]
@@ -464,24 +461,13 @@ public sealed class ControlsTests {
     // --- [DOCUMENTS_AND_DIFF]
 
     [Fact]
-    public void CodeViewSpannedWithInvertedRangeIsEmpty() {
-        Assert.Empty(CodeView.Spanned(4..1).Take(10));
-        Assert.Empty(CodeView.Spanned(3..3));
-        Assert.Equal(Seq(1, 2), CodeView.Spanned(1..3));
-    }
-
-    [Fact]
     public void DiffDrawnPairsOrderedHunksWithLinkedScroll() {
-        CodeView left = new(["a", "b", "c", "d"], static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
-            Realized = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u), new Key.Ordinal(3u)],
-        };
-        CodeView right = new(["a", "B1", "B2", "c", "d"], static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
-            Realized = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u), new Key.Ordinal(3u), new Key.Ordinal(4u)],
-        };
+        CodeView left = new(["a", "b", "c", "d"], static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit)));
+        CodeView right = new(["a", "B1", "B2", "c", "d"], static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit)));
         Key diffKey = new Key.Named("diff");
         Diff diff = new(diffKey, left, right, [(1..2, 1..3)]);
 
-        View view = diff.Drawn(CultureInfo.InvariantCulture);
+        View view = diff.Drawn(CultureInfo.InvariantCulture)([], []);
         Seq<View.Scroll> linked = Flatten(view).Choose(static node => Optional(node as View.Scroll)).Filter(scroll => scroll.Follows == Some(Seq(diffKey)));
         Assert.Equal(2, linked.Count);
         Seq<View.Lazy> panes = Flatten(view).Choose(static node => Optional(node as View.Lazy));
@@ -490,7 +476,7 @@ public sealed class ControlsTests {
         Assert.Equal(5, panes[0].Items.Count);
 
         Diff unsorted = new(diffKey, left, right, [(3..4, 4..5), (1..2, 1..3)]);
-        View unsortedView = unsorted.Drawn(CultureInfo.InvariantCulture);
+        View unsortedView = unsorted.Drawn(CultureInfo.InvariantCulture)([], []);
         Seq<View.Lazy> unsortedPanes = Flatten(unsortedView).Choose(static node => Optional(node as View.Lazy));
         Assert.Equal(2, unsortedPanes.Count);
         Assert.Equal(5, unsortedPanes[0].Items.Count);

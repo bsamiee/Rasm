@@ -23,9 +23,10 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
 
     public View Drawn {
         get {
-            HashMap<Key, View> labeled = Faced(key => Labeled(key) + Edited.Map(edited => Part.Press.Dismiss(Part.Choice.Without(Items, edited)([key]))).ToSeq());
-            HashMap<Key, View> compact = Glyph.IsSome ? Faced(Iconic) : labeled;
-            View strip = new View.Choice(Axis, Strip(Items.Count, labeled).Cons(toSeq(Range(0, Items.Count)).Skip(Glyph.IsSome ? 0 : 1).Map(hidden => Strip(Items.Count - hidden, compact)))) {
+            Func<Key, Seq<View>> labeled = key => Labeled(key) + Edited.Map(edited => Part.Press.Dismiss(Part.Choice.Without(Items, edited)([key]))).ToSeq();
+            View strip = (Glyph.IsSome
+                ? new View.Choice(Axis, [Strip(labeled, tabs => new View.Flex(Axis, tabs)), Strip(Iconic, Collapsing)])
+                : Strip(labeled, Collapsing)) with {
                 Width = Axis.Map(horizontal: Sizing.Grow.Unit, vertical: Option<Sizing>.None),
                 Height = Axis.Map(horizontal: Option<Sizing>.None, vertical: Sizing.Grow.Unit),
             };
@@ -35,33 +36,26 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
         }
     }
 
-    // --- [OVERFLOW]
-
-    internal static Seq<View> Overflow(Seq<Key> hidden, Func<Seq<Key>, Part.Choice> choice, Func<Key, Seq<View>> row)
-        => hidden.IsEmpty ? [] : [
-            Picker.Dropdown(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Overflow, Align = UnitPoint.Center }]) { Role = StyleRole.Button }, choice(hidden).Drawn(hidden,
-                key => new View.Flex(PhysicalAxis.Horizontal, row(key)) { Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.MenuItem } },
-                static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Accessible = new Accessible { Role = AccessRole.Menu } })) with {
-                Key = s_folded,
-            },
-        ];
-
     // --- [STRIPS]
 
-    private View Strip(int count, HashMap<Key, View> faces) {
-        int lead = int.Max(count - 1, Value.Bind(key => Items.Position(key)).IfNone(0));
-        Seq<Key> shown = Items.Choose((index, key) => index < count - 1 || index == lead ? Some(key) : None).Strict();
-        return new Part.Choice(shown.Filter(Enabled).Strict(), Value, Selected) {
-            Reorder = count == Items.Count && Items.ForAll(Enabled) ? Edited : None,
+    private View Strip(Func<Key, Seq<View>> content, Func<Seq<View>, View> container)
+        => new Part.Choice(Items.Filter(Enabled).Strict(), Value, Selected) {
+            Reorder = Items.ForAll(Enabled) ? Edited : None,
             Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)),
-        }.Drawn(shown, key => faces[key], tabs => new View.Flex(Axis, tabs + Overflow(toSeq(Items.Except(shown)).Strict(), keys => new Part.Choice(keys.Filter(Enabled).Strict(), Value, Selected), Labeled)) {
+        }.Drawn(Items, key => new View.Flex(PhysicalAxis.Horizontal, content(key)) { Role = StyleRole.Tab, Accessible = new Accessible { Role = AccessRole.Tab, Label = Label(key) } }, tabs => container(tabs) with {
             Role = StyleRole.TabList,
             Accessible = new Accessible { Role = AccessRole.TabList, Orientation = Axis },
         });
-    }
 
-    private HashMap<Key, View> Faced(Func<Key, Seq<View>> content)
-        => toHashMap(Items.Map(key => (key, (View)new View.Flex(PhysicalAxis.Horizontal, content(key)) { Role = StyleRole.Tab, Accessible = new Accessible { Role = AccessRole.Tab, Label = Label(key) } })));
+    private View.Collapsing Collapsing(Seq<View> tabs)
+        => new(Axis, tabs, hidden => Overflow(hidden, new Part.Choice(hidden.Filter(Enabled).Strict(), Value, Selected), Labeled)) { Kept = toHashSet((Value.Filter(key => Items.Exists(item => item == key)) || Items.Head).ToSeq()) };
+
+    internal static View Overflow(Seq<Key> hidden, Part.Choice choice, Func<Key, Seq<View>> row)
+        => Picker.Dropdown(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Overflow, Align = UnitPoint.Center }]) { Role = StyleRole.Button }, () => choice.Drawn(hidden,
+            key => new View.Flex(PhysicalAxis.Horizontal, row(key)) { Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.MenuItem } },
+            static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Accessible = new Accessible { Role = AccessRole.Menu } })) with {
+            Key = s_folded,
+        };
 
     private Seq<View> Iconic(Key key) => Face.Map(face => Seq(face(key))).IfNone(() => Panel.Icon(Glyph.Map(glyph => glyph(key))));
 
@@ -72,10 +66,12 @@ public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, I
     private static readonly View s_separator = new View.Box { Role = StyleRole.Chevron, Align = UnitPoint.Center };
 
     public View Drawn
-        => new View.Choice(PhysicalAxis.Horizontal, toSeq(Range(0, int.Max(1, Path.Count - 1))).Map(hidden => (View)new View.Flex(PhysicalAxis.Horizontal,
-            Path.Take(1).Map(Segment) + Tabs.Overflow(Path.Choose((index, key) => index > 0 && index <= hidden ? Some(key) : None).Strict(),
-                keys => new Part.Choice(keys, None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO)),
-                key => [Face(key) with { Width = Sizing.Grow.Unit }]).Bind(static menu => Seq(menu, s_separator)) + Path.Skip(1 + hidden).Map(Segment)))) {
+        => new View.Collapsing(PhysicalAxis.Horizontal, Path.Map(Segment), hidden => new View.Flex(PhysicalAxis.Horizontal, [
+            Tabs.Overflow(hidden, new Part.Choice(hidden, None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO)), key => [Face(key) with { Width = Sizing.Grow.Unit }]),
+            s_separator,
+        ])) {
+            From = CollapseEnd.Start,
+            Kept = toHashSet(Seq(Path.Head, Path.Last).Somes()),
             States = [StyleState.Borderless],
         };
 

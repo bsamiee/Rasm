@@ -40,8 +40,10 @@ public abstract record Field {
 
     internal virtual Option<string> Readout(CultureInfo culture) => None;
 
-    private protected static Option<IO<Unit>> Sequenced<TField>(Seq<TField> fields) where TField : Field
-        => fields.Choose(static field => field.Reset).Fold(Option<IO<Unit>>.None, static (held, reset) => held.Map(run => run.Bind(_ => reset)) | Some(reset));
+    private protected static Option<IO<Unit>> Sequenced<TField>(Seq<TField> fields) where TField : Field {
+        Seq<IO<Unit>> resets = fields.Choose(static field => field.Reset).Strict();
+        return resets.IsEmpty ? None : Some(resets.Iter(static reset => reset).As());
+    }
 
     // --- [CASES]
 
@@ -105,10 +107,8 @@ public abstract record Field {
 
         public override View Drawn(CultureInfo culture) {
             bool scales = Linked.Exists(static linked => linked.Value == Some(value: true));
-            return new View.Flex(PhysicalAxis.Horizontal, Components.Map(Entry) + Linked.Map(linked => (linked with {
+            return new View.Flex(PhysicalAxis.Horizontal, Components.Map(Entry) + Linked.Map(linked => ((linked.Content.IsEmpty ? linked with { Kind = ToggleKind.Button, Content = [new View.Box { Role = StyleRole.Lock }] } : linked) with {
                 ReadOnly = linked.ReadOnly || ReadOnly,
-                Kind = linked.Content.IsEmpty ? ToggleKind.Button : linked.Kind,
-                Content = linked.Content.IsEmpty ? [new View.Box { Role = StyleRole.Lock }] : linked.Content,
             }).Drawn(culture)).ToSeq()) {
                 Width = Sizing.Grow.Unit,
             };
@@ -124,7 +124,7 @@ public abstract record Field {
         }
 
         internal override Option<string> Readout(CultureInfo culture)
-            => Components.Choose(component => component.Readout(culture)).Fold(Option<string>.None, static (held, said) => held.Map(text => $"{text} {said}") | Some(said));
+            => AutomationElement.Joined(Components.Choose(component => component.Readout(culture)).Strict());
 
         private IO<Unit> Scaled(int index, Edit<float> edit)
             => Components.Map((component, at) => component.ReadOnly ? Option<IO<Unit>>.None : at == index
@@ -132,7 +132,8 @@ public abstract record Field {
                     : edit.Value.Match(
                         Some: to => from start in Components[index].Value
                                     from held in component.Value
-                                    from scaled in Some((float)((double)held * to / start)).Filter(float.IsFinite)
+                                    let scaled = (float)((double)held * to / start)
+                                    where float.IsFinite(scaled)
                                     select component.Edited(Edit.Of(edit.Phase, float.Clamp(scaled, component.Domain.Low, component.Domain.High))),
                         None: () => Some(component.Edited(edit))))
                 .Somes()
@@ -154,8 +155,9 @@ public abstract record Field {
     public sealed record Choice(string Label, Option<Key> Value, Func<Edit<Key>, IO<Unit>> Edited, Seq<Key> Items, Func<Key, string> Named) : Bound<Key>(Label, Value, Edited) {
         public Option<Func<Key, View>> Face { get; init; }
         public Option<TextField> Filter { get; init; }
+        public Option<Windowing> Window { get; init; }
 
-        private protected override View Editor(CultureInfo culture) => new Picker(Items, Value, Named, Edited) { Face = Face, Filter = Filter, Rest = Rest }.Drawn(culture);
+        private protected override View Editor(CultureInfo culture) => new Picker(Items, Value, Named, Edited) { Face = Face, Filter = Filter, Rest = Rest, Window = Window }.Drawn(culture);
 
         private protected override Option<string> Spoken(Key value, CultureInfo culture) => Named(value);
     }
@@ -177,7 +179,7 @@ public abstract record Field {
         private protected override View Editor(CultureInfo culture) {
             View face = Faced(static colour => Swatch.Patch(colour));
             return (Value | Rest).Match(
-                Some: shown => Picker.Dropdown(face, new View.Flex(PhysicalAxis.Vertical, [new ColorPicker(shown, Edited) { Alpha = Alpha, Rest = Rest }.Drawn(culture)]) { Role = StyleRole.Popover }) with {
+                Some: shown => Picker.Dropdown(face, () => new View.Flex(PhysicalAxis.Vertical, [new ColorPicker(shown, Edited) { Alpha = Alpha, Rest = Rest }.Drawn(culture)]) { Role = StyleRole.Popover }) with {
                     Width = Sizing.Grow.Unit,
                 },
                 None: () => face);
@@ -289,7 +291,7 @@ public sealed record Inspector(Seq<Field> Fields) {
                     Width = Sizing.Grow.Unit,
                     Accessible = new Accessible { Help = group.Help },
                 },
-                Grid(group.ReadOnly ? group.Fields.Map(static field => field with { ReadOnly = true }) : group.Fields, query, culture),
+                () => Grid(group.ReadOnly ? group.Fields.Map(static field => field with { ReadOnly = true }) : group.Fields, query, culture),
                 group.Expanded) {
                 Edited = group.Edited,
             }.Drawn with {

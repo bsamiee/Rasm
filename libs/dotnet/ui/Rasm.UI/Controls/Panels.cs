@@ -56,8 +56,9 @@ public sealed record Panel(string Title, Seq<View> Body) {
             : s_signals.Find(states.Contains).Map(static signal => (View)new View.Box { Role = StyleRole.Status, States = [signal], Align = UnitPoint.Center });
 
     internal static View Scrolled(Seq<View> content)
-        => content.Head.Filter(only => content.Count is 1 && only.Height.Exists(static sizing => sizing.Stretches))
-            .IfNone(() => new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, content) { Width = Sizing.Grow.Unit }).Grown);
+        => content is [var only] && only.Height.Exists(static sizing => sizing.Stretches)
+            ? only
+            : new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, content) { Width = Sizing.Grow.Unit }).Grown;
 }
 
 public sealed record Section(string Title, Seq<View> Content) {
@@ -70,7 +71,7 @@ public sealed record Section(string Title, Seq<View> Content) {
     public View Drawn
         => new Disclosure(
             Panel.Header(Panel.Icon(Glyph), Title, None, Summary.Filter(_ => !Expanded).Map(static summary => (View)new View.Text([summary]) { Role = StyleRole.Caption, MaxLines = 1, Align = UnitPoint.Center }).ToSeq() + Actions),
-            new View.Flex(PhysicalAxis.Vertical, Content) { Width = Sizing.Grow.Unit },
+            () => new View.Flex(PhysicalAxis.Vertical, Content) { Width = Sizing.Grow.Unit },
             Expanded) {
             Edited = Edited,
         }.Drawn with {
@@ -100,7 +101,7 @@ public sealed record Card(string Title) {
         };
 }
 
-public sealed record Disclosure(View Header, View Content, bool Expanded) {
+public sealed record Disclosure(View Header, Func<View> Content, bool Expanded) {
     public Option<Func<Edit<bool>, IO<Unit>>> Edited { get; init; }
     public StyleRole Role { get; init; } = StyleRole.Header;
 
@@ -117,7 +118,7 @@ public sealed record Disclosure(View Header, View Content, bool Expanded) {
                 Width = Sizing.Grow.Unit,
                 Sticks = PhysicalAxis.Vertical,
             })
-            + (Expanded ? Seq(Content) : [])) {
+            + (Expanded ? Seq(Content()) : [])) {
             Width = Sizing.Grow.Unit,
         };
 
@@ -132,7 +133,7 @@ public sealed record Disclosure(View Header, View Content, bool Expanded) {
 public sealed record Split(PhysicalAxis Along, Seq<(View Content, Factor Weight)> Panes, Func<Edit<Seq<Factor>>, IO<Unit>> Edited) {
     public View Drawn {
         get {
-            double total = Panes.Fold(0d, static (sum, pane) => sum + (float)pane.Weight);
+            double total = Panes.Sum(static pane => (double)(float)pane.Weight);
             Seq<View> shared = Panes.Map(pane => {
                 Sizing share = new Sizing.Percent(new Fraction((float)((float)pane.Weight / total)));
                 return Along.Map(horizontal: pane.Content with { Width = share }, vertical: pane.Content with { Height = share });

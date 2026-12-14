@@ -52,20 +52,8 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     private static readonly Seq<View> s_gridlines = toSeq(PhysicalAxis.Items).Bind(static along => Seq<View>(
         new View.Mark(new Figure.Grid(along) { Major = false }) { Role = StyleRole.GridFine },
         new View.Mark(new Figure.Grid(along)) { Role = StyleRole.Grid }));
-    private static readonly Func<(Seq<(Key Key, Vector2 Size)> Nodes, Seq<(Key From, Key To)> Edges, PhysicalAxis Flow, Vector2 Row), HashMap<Key, Vector2>> s_centers =
-        memo<(Seq<(Key Key, Vector2 Size)> Nodes, Seq<(Key From, Key To)> Edges, PhysicalAxis Flow, Vector2 Row), HashMap<Key, Vector2>>(static graph => {
-            ILookup<Key, Key> targets = graph.Edges.ToLookup(static edge => edge.From, static edge => edge.To);
-            SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout = new(
-                graph.Nodes.Map(static node => node.Key).ToBidirectionalGraph(key => targets[key].Select(target => new SEquatableEdge<Key>(key, target)), allowParallelEdges: false),
-                graph.Nodes.ToDictionary(static node => node.Key, static node => new GraphShape.Size(node.Size.X, node.Size.Y)),
-                new SugiyamaLayoutParameters { Direction = graph.Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = graph.Flow.Of(graph.Row), SliceGap = graph.Row.Y }) {
-                Rand = new Random(0),
-            };
-            layout.Compute();
-            return toHashMap(toSeq(layout.VerticesPositions).Map(static held => (held.Key, new Vector2((float)held.Value.X, (float)held.Value.Y))));
-        });
 
-    public Option<Func<TNode, Vector2>> Position { get; init; }
+    public HashMap<Key, Vector2> Positions { get; init; }
     public Func<TNode, Seq<Port>> Inputs { get; init; } = static _ => [];
     public Func<TNode, Seq<Port>> Outputs { get; init; } = static _ => [];
     public Option<Func<TNode, View>> Face { get; init; }
@@ -87,18 +75,47 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     public Option<Interpolation> Curve { get; init; }
     public StyleRole Role { get; init; } = StyleRole.Well;
 
+    private Seq<Node> Noded => Nodes.Map(node => new Node(node, Key(node), Title(node), Inputs(node), Outputs(node))).Strict();
+
+    // --- [LAYOUT]
+
+    public HashMap<Key, Vector2> Layered => Laid(Noded);
+
+    private HashMap<Key, Vector2> Laid(Seq<Node> nodes) {
+        HashMap<Key, Vector2> sizes = toHashMap(nodes.Map(node => (node.Key, Size(node))));
+        ILookup<Key, Key> targets = Wires.Map(static wire => (From: wire.From.Node, To: wire.To.Node)).Filter(edge => edge.From != edge.To && sizes.ContainsKey(edge.From) && sizes.ContainsKey(edge.To)).Distinct()
+            .ToLookup(static edge => edge.From, static edge => edge.To);
+        SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout = new(
+            nodes.Map(static node => node.Key).ToBidirectionalGraph(key => targets[key].Select(target => new SEquatableEdge<Key>(key, target)), allowParallelEdges: false),
+            nodes.ToDictionary(static node => node.Key, node => new GraphShape.Size(Size(node).X, Size(node).Y)),
+            new SugiyamaLayoutParameters { Direction = Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = Flow.Of(Row), SliceGap = Row.Y }) {
+            Rand = new Random(0),
+        };
+        layout.Compute();
+        return toHashMap(from held in toSeq(layout.VerticesPositions)
+                         let size = sizes[held.Key]
+                         let corner = new Vector2((float)held.Value.X, (float)held.Value.Y) - size / 2f
+                         select (held.Key, new Vector2(Directed(PhysicalAxis.Horizontal, corner.X, size.X), Directed(PhysicalAxis.Vertical, corner.Y, size.Y))));
+    }
+
     // --- [DRAWING]
 
     public View Drawn {
         get {
-            Seq<Node> nodes = Nodes.Map(node => new Node(node, Key(node), Title(node), Inputs(node), Outputs(node))).Strict();
-            Seq<Key> keys = nodes.Map(static node => node.Key);
-            HashMap<Key, Vector2> positions = Position.Map(at => toHashMap(nodes.Map(node => (node.Key, at(node.Item))))).IfNone(() => Layered(nodes));
+            Seq<Node> nodes = Noded;
+            Seq<Key> keys = nodes.Map(static node => node.Key).Strict();
+            HashMap<Key, Vector2> positions = keys.ForAll(Positions.ContainsKey) ? Positions : Laid(nodes).AddOrUpdateRange(Positions.AsIterable());
+            Option<SKRect> near = from across in View.Dimension(PhysicalAxis.Horizontal)
+                                  from down in View.Dimension(PhysicalAxis.Vertical)
+                                  let seen = new SKRect(across.Domain.From, down.Domain.From, across.Domain.To, down.Domain.To).Standardized
+                                  select SKRect.Inflate(seen, seen.Width, seen.Height);
             Seq<(Node Node, SKRect Box, Seq<Slot> Slots)> placed = (from node in nodes
                                                                     let box = SKRect.Create(positions[node.Key], new SKSize(Size(node)))
                                                                     select (Node: node, Box: box, Slots: Slots(node, box).Strict())).Strict();
             Links links = new(toHashMap(placed.Bind(static held => held.Slots).Map(static slot => (slot.Socket, slot))), Wires.ToLookup(static wire => wire.To));
-            HashMap<Key, View.Pin> faces = toHashMap(placed.Map(held => (held.Node.Key, Faced(held.Node, held.Box, held.Slots, links, keys))));
+            HashMap<Key, View.Pin> faces = toHashMap(from held in placed
+                                                     let ports = held.Slots.Map(slot => (View)Ported(slot, links, keys)).Strict()
+                                                     select (held.Node.Key, Faced(held.Node, held.Box, near.ForAll(held.Box.IntersectsWithInclusive) ? Detailed(held.Node, ports) : new View.Overlay(new View.Box(), ports))));
             HashMap<Key, SKRect> boxes = toHashMap(placed.Map(static held => (held.Node.Key, held.Box)));
             Seq<(Group Group, SKRect Box)> groups = Groups.Choose(group => group.Framed(boxes, Row.Y).Map(box => (group, box))).Strict();
             Part.Viewport navigation = Navigation with {
@@ -152,18 +169,22 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
 
     // --- [FACES]
 
-    private View.Pin Faced(Node node, SKRect box, Seq<Slot> slots, Links links, Seq<Key> keys) {
+    private View.Pin Faced(Node node, SKRect box, View content) {
         HashSet<StyleState> marks = States(node.Item);
-        Seq<View> ports = slots.Map(slot => (View)Ported(slot, links, keys)).Strict();
-        return new View.Pin(box.Location, new View.Choice(PhysicalAxis.Vertical, [
-            new View.Overlay(Face.Map(face => face(node.Item)).IfNone(() => Labeled(node, marks, new Sizing.Percent(new Fraction(1f / Rows(node))))), ports),
-            new View.Overlay(new View.Flex(PhysicalAxis.Vertical, [Header(node, marks) with { Height = Sizing.Grow.Unit }]), ports),
-            new View.Box()])) {
+        return new View.Pin(box.Location, content) {
             Span = Size(node),
             Role = StyleRole.Card,
             States = Selection.Holds(node.Key) ? marks.TryAdd(StyleState.Selected) : marks,
             Accessible = new Accessible { Label = node.Title },
         };
+    }
+
+    private View.Choice Detailed(Node node, Seq<View> ports) {
+        HashSet<StyleState> marks = States(node.Item);
+        return new View.Choice(PhysicalAxis.Vertical, [
+            new View.Overlay(Face.Map(face => face(node.Item)).IfNone(() => Labeled(node, marks, new Sizing.Percent(new Fraction(1f / Rows(node))))), ports),
+            new View.Overlay(new View.Flex(PhysicalAxis.Vertical, [Header(node, marks) with { Height = Sizing.Grow.Unit }]), ports),
+            new View.Box()]);
     }
 
     private View.Flex Labeled(Node node, HashSet<StyleState> marks, Sizing share)
@@ -239,17 +260,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
            from port in path.Last
            select new Socket(node, port);
 
-    // --- [LAYOUT]
-
-    private HashMap<Key, Vector2> Layered(Seq<Node> nodes) {
-        HashSet<Key> known = toHashSet(nodes.Map(static node => node.Key));
-        Seq<(Key From, Key To)> edges = Wires.Map(static wire => (From: wire.From.Node, To: wire.To.Node)).Filter(edge => edge.From != edge.To && known.Contains(edge.From) && known.Contains(edge.To)).Distinct();
-        HashMap<Key, Vector2> centers = s_centers((nodes.Map(node => (node.Key, Size(node))).Strict(), edges, Flow, Row));
-        return toHashMap(from node in nodes
-                         let size = Size(node)
-                         let corner = centers[node.Key] - (size / 2f)
-                         select (node.Key, new Vector2(Directed(PhysicalAxis.Horizontal, corner.X, size.X), Directed(PhysicalAxis.Vertical, corner.Y, size.Y))));
-    }
+    // --- [GEOMETRY]
 
     private Seq<Slot> Slots(Node node, SKRect box)
         => from side in Seq((Ports: node.Inputs, Output: false), (Ports: node.Outputs, Output: true))

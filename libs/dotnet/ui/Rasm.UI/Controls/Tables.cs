@@ -42,7 +42,6 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     // --- [STATE]
 
-    public HashSet<Key> Realized { get; init; }
     public Seq<ColumnSort> Sort { get; init; }
     public Option<Func<Edit<Seq<ColumnSort>>, IO<Unit>>> Sorted { get; init; }
     public Option<Func<Edit<Seq<Column<TRow>>>, IO<Unit>>> Arranged { get; init; }
@@ -60,21 +59,22 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     // --- [DRAWING]
 
-    public View Drawn(CultureInfo culture) {
-        Seq<Column<TRow>> shown = toSeq(Columns.Filter(static column => !column.Hidden).OrderByDescending(static column => column.Pinned));
+    public Func<HashSet<Key>, View> Drawn(CultureInfo culture) {
+        Seq<Column<TRow>> shown = toSeq(Columns.Filter(static column => !column.Hidden).OrderByDescending(static column => column.Pinned)).Strict();
         Func<TRow, bool> kept = row => Filter.Terms.IsEmpty || shown.Exists(column => column.Text.Exists(text => Filter.Matches(text(row), culture)));
         Seq<Row<Either<IGrouping<Key, TRow>, TRow>>> rows = Flattened(shown, kept, culture);
         Func<Option<int>, View> number = CodeView.Numbers(Numbered ? rows.Filter(static row => row.Item.IsRight).Count : 0, culture);
         Func<Option<int>, Seq<View>> gutter = Numbered ? at => [number(at) with { Role = StyleRole.Gutter, Height = Sizing.Grow.Unit, Sticks = PhysicalAxis.Horizontal }] : static _ => [];
         Seq<TRow> totaled = Rows.Current.IfNone([]).Filter(kept);
+        Func<HashSet<Key>, View> body = Body(rows, shown, gutter, culture);
+        Seq<View> header = [Header(shown, gutter, culture), View.Divider(PhysicalAxis.Vertical)];
         Seq<View> footer = shown.Exists(static column => column.Footer.IsSome)
             ? [View.Divider(PhysicalAxis.Vertical), new View.Flex(PhysicalAxis.Horizontal, gutter(None) + shown.Map(column => Framed(column, column.Footer.Map(total => total(totaled)).IfNone(static () => new View.Box()), [], CellRole))) {
                 Role = StyleRole.ListRow,
                 Width = Sizing.Grow.Unit,
             }]
             : [];
-        return new View.Scroll(PhysicalAxis.Horizontal, new View.Flex(PhysicalAxis.Vertical,
-            Seq(Header(shown, gutter, culture), View.Divider(PhysicalAxis.Vertical), Rows.Drawn(_ => Body(rows, shown, gutter, culture))) + footer).Grown) {
+        return realized => new View.Scroll(PhysicalAxis.Horizontal, new View.Flex(PhysicalAxis.Vertical, header.Add(Rows.Drawn(_ => body(realized))) + footer).Grown) {
             States = [StyleState.Borderless],
         }.Grown;
     }
@@ -85,11 +85,12 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         Seq<Func<IOrderedEnumerable<TRow>, IOrderedEnumerable<TRow>>> orders = Sort.Choose(entry => shown.Find(column => column.Key == entry.Column).Bind(column =>
             column.Order.Map(order => Ordered(entry, static row => row, order))
             || column.Text.Map(text => Ordered(entry, row => culture.CompareInfo.GetSortKey(text(row), CompareOptions.NumericOrdering), SortKey.Compare)))).Strict();
+        Func<Either<IGrouping<Key, TRow>, TRow>, bool> opened = item => !Filter.Terms.IsEmpty || Open.Contains(Itemized(item));
         Seq<TRow> current = Sorted(Rows.Current.IfNone([]));
         return Row.Flatten(
             Group.Map(of => toSeq(current.GroupBy(of)).Map(static group => Either.Left<IGrouping<Key, TRow>, TRow>(group))).IfNone(() => current.Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row))),
-            item => item.Match(Left: static group => toSeq(group), Right: row => Children.Map(children => Sorted(children(row))).IfNone([])).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row)),
-            Itemized, item => !Filter.Terms.IsEmpty || Open.Contains(Itemized(item)), item => item.ToOption().Exists(kept));
+            item => item.Match(Left: static group => toSeq(group), Right: row => Children.Map(children => opened(item) ? Sorted(children(row)) : children(row)).IfNone([])).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row)),
+            Itemized, opened, item => item.ToOption().Exists(kept));
 
         Seq<TRow> Sorted(Seq<TRow> rows) => orders.IsEmpty ? rows : toSeq(orders.Fold(rows.OrderBy(static _ => 0), static (held, order) => order(held)));
 
@@ -99,8 +100,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     private Key Itemized(Either<IGrouping<Key, TRow>, TRow> item) => item.Match(Left: static group => group.Key, Right: Keyed);
 
-    private View Body(Seq<Row<Either<IGrouping<Key, TRow>, TRow>>> rows, Seq<Column<TRow>> shown, Func<Option<int>, Seq<View>> gutter, CultureInfo culture) {
-        HashMap<Key, int> numbers = Numbered ? toHashMap(rows.Filter(static row => row.Item.IsRight).Map(static (row, index) => (row.Key, Number: index + 1)).Filter(held => Realized.Contains(held.Key))) : [];
+    private Func<HashSet<Key>, View> Body(Seq<Row<Either<IGrouping<Key, TRow>, TRow>>> rows, Seq<Column<TRow>> shown, Func<Option<int>, Seq<View>> gutter, CultureInfo culture) {
+        HashMap<Key, int> numbers = Numbered ? toHashMap(rows.Filter(static row => row.Item.IsRight).Map(static (row, index) => (row.Key, index + 1))) : [];
         View Lined(Row<Either<IGrouping<Key, TRow>, TRow>> row) {
             Seq<View> lead = Children.IsSome || Group.IsSome ? row.Lead(Expanded.Map(expanded => expanded(Edit.Of(EditPhase.Commit, Open.SymmetricExcept([row.Key]))))) : [];
             View line = new View.Flex(PhysicalAxis.Horizontal, row.Item.Match(
@@ -124,7 +125,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             };
         }
 
-        return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, Lined, Realized) with {
+        Func<HashSet<Key>, View> listed = Row.Windowed(rows, Choice(rows.Map(static row => row.Key).Strict()), Lined, StyleRole.ListRow);
+        return realized => new View.Scroll(PhysicalAxis.Vertical, listed(realized) with {
             Width = Sizing.Grow.Unit,
             Lift = Moved.Map(static _ => Lift.Of(static keys => new Transfer.Keys(keys.Map(static key => Seq(key))))),
             Accessible = new Accessible { Role = Children.IsSome ? AccessRole.Tree : AccessRole.Grid },
@@ -167,7 +169,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
                 Some: sorted => sorted(edit.Map(next => Ranked(next, keys)).As()),
                 None: static () => IO.pure(unit))) {
                 Reorder = Arranged.Map(arranged => Arranging<Seq<Key>>(arranged, order => order.Choose(toHashMap(Columns.Map(static column => (column.Key, column))).Find) + Columns.Filter(static column => column.Hidden))),
-            }.Drawn(heads, Lined), [new View.Layer(Menu) { Trigger = new Trigger.Secondary() }]) { Width = Sizing.Grow.Unit }
+            }.Drawn(heads, Lined), [new View.Layer(new Lazy<View>(() => Menu)) { Trigger = new Trigger.Secondary() }]) { Width = Sizing.Grow.Unit }
             : Lined(heads);
     }
 

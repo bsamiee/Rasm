@@ -38,13 +38,12 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
     public Option<Folding> Folding { get; init; }
     public bool Wrap { get; init; }
     public bool Numbered { get; init; } = true;
-    public HashSet<Key> Realized { get; init; }
 
     private Seq<System.Range> Folds => Folding.Map(folding => folding.Ranges.Map(range => Clamped(range, Lines.Count))).IfNone([]);
 
     // --- [DRAWING]
 
-    public View Drawn(CultureInfo culture) {
+    public Func<HashSet<Key>, View> Drawn(CultureInfo culture) {
         HashSet<int> hidden = Folding.Map(folding => toHashSet(Folds.Filter(fold => folding.Closed.Contains(Points.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End)))).IfNone([]);
         return Drawn(culture, toSeq(Range(0, Lines.Count)).Filter(line => !hidden.Contains(line)).Map(static line => Some(line)), None);
     }
@@ -63,18 +62,17 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
 
     // --- [ROWS]
 
-    internal View Drawn(CultureInfo culture, Seq<Option<int>> shown, Option<Seq<Key>> follows) {
+    internal Func<HashSet<Key>, View> Drawn(CultureInfo culture, Seq<Option<int>> shown, Option<Seq<Key>> follows) {
         Seq<Row<Option<int>>> rows = shown.Map((line, index) => new Row<Option<int>>(line, Points.Keyed(line.IfNone(Lines.Count + index)), 0, None)).Strict();
         Part.Choice choice = Choice(rows.Map(static row => row.Key).Strict());
         ILookup<int, Decoration> marks = Decorations.ToLookup(static mark => mark.Line);
         HashSet<int> folds = toHashSet(Folds.Map(static fold => fold.Start.Value));
         bool glyphs = Decorations.Exists(static mark => mark.Glyph.IsSome);
         Func<Option<int>, View> number = Numbers(Lines.Count, culture);
-        View body = Row.Drawn(rows, _ => choice, Lined, Realized, Wrap) with {
-            Lift = Lift.Text(key => Lines.At(key)),
-        };
-        View vertical = new View.Scroll(PhysicalAxis.Vertical, body) { Follows = follows }.Grown;
-        return Wrap ? vertical : new View.Scroll(PhysicalAxis.Horizontal, vertical).Grown;
+        Func<HashSet<Key>, View> listed = Wrap ? Row.Wrapped(rows, choice, Lined, StyleRole.Line) : Row.Windowed(rows, choice, Lined, StyleRole.Line);
+        Lift lift = Lift.Text(key => Lines.At(key));
+        Func<HashSet<Key>, View> vertical = realized => new View.Scroll(PhysicalAxis.Vertical, listed(realized) with { Lift = lift }) { Follows = follows }.Grown;
+        return Wrap ? vertical : realized => new View.Scroll(PhysicalAxis.Horizontal, vertical(realized)).Grown;
 
         View Lined(Row<Option<int>> row) {
             Seq<Decoration> here = row.Item.ToSeq().Bind(line => toSeq(marks[line])).Strict();
@@ -93,7 +91,6 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
                 },
                 new View.Text(row.Item.Map(at => Lines[at]).Map(text => Find.Marked(text, Tokens(text), here.Choose(mark => mark.Range.Map(range => (Clamped(range, text.Length), mark.Role, mark.States))), culture)).IfNone([])) { MaxLines = Wrap ? None : Some(1), Width = Sizing.Grow.Unit },
             ]) {
-                Role = StyleRole.Line,
                 Width = Sizing.Grow.Unit,
                 States = toHashSet(here.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))),
                 Accessible = new Accessible { Help = helps.IsEmpty ? None : Some(string.Join('\n', helps)) },
@@ -103,7 +100,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
 }
 
 public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(System.Range Original, System.Range Modified)> Hunks) {
-    public View Drawn(CultureInfo culture) {
+    public Func<HashSet<Key>, HashSet<Key>, View> Drawn(CultureInfo culture) {
         (int originals, int modifieds) = (Original.Lines.Count, Modified.Lines.Count);
         Seq<(System.Range Original, System.Range Modified)> edges = toSeq(Hunks
             .Map(hunk => (Original: CodeView.Clamped(hunk.Original, originals), Modified: CodeView.Clamped(hunk.Modified, modifieds)))
@@ -114,11 +111,9 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         Seq<(Option<int> Left, Option<int> Right)> rows = toSeq(edges.Window(2, static pair =>
             Paired(pair[0].Original.End..pair[1].Original.Start, pair[0].Modified.End..pair[1].Modified.Start) + Paired(pair[1].Original, pair[1].Modified))).Flatten().Strict();
         Option<Seq<Key>> linked = Some(Seq(Key));
-        return new View.Flex(PhysicalAxis.Horizontal, [
-            Changed(Original, static hunk => hunk.Original, StyleState.Faulted).Drawn(culture, rows.Map(static row => row.Left), linked),
-            View.Divider(PhysicalAxis.Horizontal),
-            Changed(Modified, static hunk => hunk.Modified, StyleState.Success).Drawn(culture, rows.Map(static row => row.Right), linked),
-        ]) {
+        Func<HashSet<Key>, View> original = Changed(Original, static hunk => hunk.Original, StyleState.Faulted).Drawn(culture, rows.Map(static row => row.Left), linked);
+        Func<HashSet<Key>, View> modified = Changed(Modified, static hunk => hunk.Modified, StyleState.Success).Drawn(culture, rows.Map(static row => row.Right), linked);
+        return (left, right) => new View.Flex(PhysicalAxis.Horizontal, [original(left), View.Divider(PhysicalAxis.Horizontal), modified(right)]) {
             Key = Key,
         }.Grown;
 
@@ -132,18 +127,24 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         => side with { Decorations = side.Decorations + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Clamped(lines(hunk), side.Lines.Count))).Map(line => new Decoration(line) { States = [change] }) };
 }
 
-public sealed record Document(string Text) {
+public sealed record Document {
 
     // --- [STATE]
+
+    private static readonly MarkdownPipeline s_pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
+
+    private readonly MarkdownDocument _parsed;
+
+    public Document(string text) => (Text, _parsed) = (text, MarkdownParser.Parse(text, s_pipeline));
+
+    public string Text { get; }
 
     public Option<Func<Uri, IO<Unit>>> Followed { get; init; }
     public Func<Option<string>, string, Seq<Span>> Tokens { get; init; } = static (_, line) => [line];
 
     // --- [DRAWING]
 
-    private static readonly MarkdownPipeline s_pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
-
-    public View Drawn(CultureInfo culture) => Stacked(MarkdownParser.Parse(Text, s_pipeline), culture);
+    public View Drawn(CultureInfo culture) => Stacked(_parsed, culture);
 
     // --- [BLOCKS]
 

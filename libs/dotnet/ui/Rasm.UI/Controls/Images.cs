@@ -19,19 +19,17 @@ public sealed partial class ImageRegion {
 
     public SKRect Bounds { get; }
 
-    internal Option<ImageRegion> Moved(Vector2 anchor, Vector2 to, Option<float> aspect) {
+    internal Option<ImageRegion> Moved(Vector2 anchor, Vector2 to, Option<Factor> aspect) {
         Vector2 at = Vector2.Clamp(to, Vector2.Zero, Vector2.One);
         SKRect moved = anchor == new Vector2(0.5f)
-            ? SKRect.Create(float.Clamp(at.X - (Bounds.Width / 2f), 0f, 1f - Bounds.Width), float.Clamp(at.Y - (Bounds.Height / 2f), 0f, 1f - Bounds.Height), Bounds.Width, Bounds.Height)
+            ? SKRect.Create(float.Clamp(at.X - Bounds.Width / 2f, 0f, 1f - Bounds.Width), float.Clamp(at.Y - Bounds.Height / 2f, 0f, 1f - Bounds.Height), Bounds.Width, Bounds.Height)
             : new SKRect(anchor.X is 0f ? at.X : Bounds.Left, anchor.Y is 0f ? at.Y : Bounds.Top, anchor.X is 1f ? at.X : Bounds.Right, anchor.Y is 1f ? at.Y : Bounds.Bottom);
-        return from locked in aspect.Traverse(static wide => Factor.Validated(wide)).As().ToOption()
-               from held in Validated(locked.Map(static wide => (float)wide).Map(wide => anchor switch {
-                   { X: not 0.5f, Y: 0f } => moved with { Top = moved.Bottom - (MathF.Abs(moved.Width) / wide) },
-                   { X: not 0.5f } => moved with { Bottom = moved.Top + (MathF.Abs(moved.Width) / wide) },
-                   { Y: not 0.5f } => moved with { Right = moved.Left + (MathF.Abs(moved.Height) * wide) },
-                   _ => moved,
-               }).IfNone(moved).Standardized).ToOption()
-               select held;
+        return Validated(aspect.Map(static wide => (float)wide).Map(wide => anchor switch {
+            { X: not 0.5f, Y: 0f } => moved with { Top = moved.Bottom - MathF.Abs(moved.Width) / wide },
+            { X: not 0.5f } => moved with { Bottom = moved.Top + MathF.Abs(moved.Width) / wide },
+            { Y: not 0.5f } => moved with { Right = moved.Left + MathF.Abs(moved.Height) * wide },
+            _ => moved,
+        }).IfNone(moved).Standardized).ToOption();
     }
 
     public static Fin<ImageRegion> Validated(SKRect edges)
@@ -46,14 +44,16 @@ public abstract partial record ImageTool {
     internal abstract View Drawn(PlotPlane view, Vector2 extent);
 
     public sealed record Region(ImageRegion Value, Func<Edit<ImageRegion>, IO<Unit>> Edited) : ImageTool {
-        public Option<float> Aspect { get; init; }
+        public Option<Factor> Aspect { get; init; }
 
-        internal override View Drawn(PlotPlane view, Vector2 extent)
-            => new Handles<ImageRegion>(Value, Points.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
+        internal override View Drawn(PlotPlane view, Vector2 extent) {
+            Option<Factor> locked = Aspect.Bind(wide => Factor.Validated((float)wide * extent.Y / extent.X).ToOption());
+            return new Handles<ImageRegion>(Value, Points.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
                     held => Vector2.Lerp(new Vector2(held.Bounds.Left, held.Bounds.Top), new Vector2(held.Bounds.Right, held.Bounds.Bottom), anchor) * extent,
-                    to => held => held.Moved(anchor, to / extent, Aspect.Map(wide => wide * extent.Y / extent.X)).IfNone(held)))) with { Placed = static (_, _, _) => None },
+                    to => held => held.Moved(anchor, to / extent, locked).IfNone(held)))) with { Placed = static (_, _, _) => None },
                 Edited).Drawn(view, Figure.Region.Spanning(Value.Bounds.Left * extent.X, Value.Bounds.Right * extent.X, Value.Bounds.Top * extent.Y, Value.Bounds.Bottom * extent.Y)
                     .Map(static region => (View)new View.Mark(region) { Role = StyleRole.Ring }).ToSeq());
+        }
     }
 
     public sealed record Pick(Option<Vector2> At, Func<Edit<Option<Vector2>>, IO<Unit>> Edited) : ImageTool {
@@ -178,16 +178,17 @@ public sealed record TileCache<TItem> where TItem : notnull {
 
 public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Func<TItem, string> Label, TileCache<TItem> Tiles, Func<Seq<Key>, Part.Choice> Choice, float TileSide) where TItem : notnull {
     public Factor Aspect { get; init; } = Factor.Unit;
-    public HashSet<Key> Realized { get; init; }
     public bool Numbered { get; init; }
     public Func<TItem, Seq<View>> Overlay { get; init; } = static _ => [];
     public Option<Func<TItem, Option<string>>> File { get; init; }
     public Option<Func<Seq<string>, Option<Key>, Placement, IO<Unit>>> Dropped { get; init; }
 
-    public View.Scroll Drawn(CultureInfo culture) {
+    public Func<HashSet<Key>, View.Scroll> Drawn(CultureInfo culture) {
         Seq<(Key Key, (TItem Item, int Number) Entry)> entries = Items.Map((item, index) => (Key: Keyed(item), Entry: (Item: item, Number: index + 1))).Strict();
         Lazy<HashMap<Key, (TItem Item, int Number)>> keyed = new(() => toHashMap(entries));
-        return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key).Strict()).Drawn(entries, Faced, PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {
+        Func<HashSet<Key>, View.Lazy> listed = Choice(entries.Map(static entry => entry.Key).Strict())
+            .Windowed(entries, static entry => entry.Key, entry => Faced(entry.Key, entry.Entry), new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, StyleRole.ListRow);
+        return realized => new View.Scroll(PhysicalAxis.Vertical, (listed(realized) with {
             Extent = TileSide / (float)Aspect,
             Lift = File.Map(file => Lift.Of(keys => new Transfer.Files(keys.Choose(key => keyed.Value.Find(key)).Choose(entry => file(entry.Item))))),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Files>((files, target, placement) => dropped(files.Paths, target, placement))),
@@ -196,9 +197,9 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
             Height = Sizing.Grow.Unit,
         };
 
-        View Faced((TItem Item, int Number) entry) {
+        View Faced(Key key, (TItem Item, int Number) entry) {
             string label = Label(entry.Item);
-            return new View.Overlay(new ImageTile(Tiles.Shown(Keyed(entry.Item))).Drawn,
+            return new View.Overlay(new ImageTile(Tiles.Shown(key)).Drawn,
                 (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
                 + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
                 Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + entry.Number, KeyModifiers.Unmodified)) : None },
@@ -206,8 +207,8 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
         }
     }
 
-    public (TileCache<TItem> Cache, Seq<Tile<TItem>> Wanted, Seq<SKImage> Released) Requested(float scale)
+    public (TileCache<TItem> Cache, Seq<Tile<TItem>> Wanted, Seq<SKImage> Released) Requested(HashSet<Key> realized, float scale)
         => Tiles.Requested(
-            Items.Map(item => (Key: Keyed(item), Item: item)).Filter(entry => Realized.Contains(entry.Key)),
+            Items.Map(item => (Key: Keyed(item), Item: item)).Filter(entry => realized.Contains(entry.Key)),
             SKRectI.Ceiling(SKRect.Create(TileSide * scale, TileSide / (float)Aspect * scale)).Size);
 }

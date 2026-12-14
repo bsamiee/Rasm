@@ -20,7 +20,7 @@ public abstract record Part {
 
     internal virtual Option<Reply> Performed(Gesture gesture, HitTarget aim) => None;
 
-    internal virtual bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path;
+    internal virtual HashSet<Seq<Key>> Offers(LayoutNode owner) => [owner.Path];
 
     // --- [WATCHING]
 
@@ -97,13 +97,14 @@ public abstract record Part {
             return Drawn(member => container(shown.Map(key => member(disabled.Contains(key) ? item(key).WithState(StyleState.Disabled) : item(key), key))));
         }
 
-        public View.Lazy Drawn<T>(Seq<(Key Key, T Item)> items, Func<T, View> face, PhysicalAxis axis, Tracks across, HashSet<Key> realized) where T : notnull {
-            Seq<Key> keys = items.Map(static held => held.Key).Strict();
-            Choice listed = Items == keys ? this : this with { Items = toSeq(Items.Intersect(keys)).Strict() };
-            return new(axis, across, listed.Items) {
-                Realized = toHashMap(items.Filter(held => realized.Contains(held.Key)).Map(held => (held.Key, Member(face(held.Item), held.Key, None)))),
-                Part = listed,
-                Accessible = new Accessible { Role = Composite },
+        public Func<HashSet<Key>, View.Lazy> Windowed<T>(Seq<T> rows, Func<T, Key> keyed, Func<T, View> face, Tracks across, StyleRole role) where T : notnull {
+            Seq<Key> keys = rows.Map(keyed).Strict();
+            Choice listed = Items == keys ? this : this with { Items = toSeq(keys.Intersect(Items)).Strict() };
+            Option<HashSet<Key>> unlisted = listed.Items.Count == keys.Count ? None : Some(toHashSet(keys.Except(Items)));
+            HashMap<Key, T> held = toHashMap(keys.Zip(rows));
+            View.Lazy list = new(PhysicalAxis.Vertical, across, keys) { Rows = role, Part = listed, Accessible = new Accessible { Role = Composite } };
+            return realized => list with {
+                Realized = toHashMap(toSeq(realized).Choose(key => held.Find(key).Map(row => (key, unlisted.Exists(left => left.Contains(key)) ? face(row) : Member(face(row), key, None))))),
             };
         }
 
@@ -126,7 +127,7 @@ public abstract record Part {
 
         // --- [GESTURES]
 
-        internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || Under(owner, path).Exists(tile => tile.Layout.Path == path);
+        internal override HashSet<Seq<Key>> Offers(LayoutNode owner) => toHashSet(owner.Path.Cons(Tiles(owner).Map(static tile => tile.Layout.Path)));
 
         internal override Option<Seq<Key>> Revealed(LayoutNode layout) => Value.Lead.Filter(Selectable).Bind(lead => Paths(layout, [lead]).Head);
 
@@ -319,12 +320,11 @@ public abstract record Part {
         // --- [MOVES]
 
         private Option<Func<PlotPlane, Option<PlotPlane>>> Wheeled(PlotFrame frame, Gesture.Scroll scroll, RoleStyle style, bool notch)
-            => from along in Some(MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical)
-               let zooms = scroll.Modifiers.Primary || (notch && along == PhysicalAxis.Vertical && Free.Contains(along))
-               where zooms || Free.Contains(along)
-               select zooms
-                   ? Notched(frame, scroll.At, style.Metrics[Metric.Notch], -along.Of(scroll.Delta) / style.Metrics[Metric.Extent])
-                   : start => Panned(frame, start, scroll.At, scroll.At + (SKPoint)scroll.Delta);
+            => (Zooms: scroll.Modifiers.Primary || (notch && scroll.Along == PhysicalAxis.Vertical && Free.Contains(scroll.Along)), Pans: Free.Contains(scroll.Along)) switch {
+                (true, _) => Some(Notched(frame, scroll.At, style.Metrics[Metric.Notch], -scroll.Along.Of(scroll.Delta) / style.Metrics[Metric.Extent])),
+                (false, true) => Some<Func<PlotPlane, Option<PlotPlane>>>(start => Panned(frame, start, scroll.At, scroll.At + (SKPoint)scroll.Delta)),
+                _ => None,
+            };
 
         private Option<PlotPlane> Panned(PlotFrame frame, PlotPlane start, SKPoint from, SKPoint to)
             => frame.Delta(from, to).Bind(travel => start.Shifted(-Free.Fold(Vector2.Zero, (held, along) => along.With(held, along.Of(travel)))));
@@ -440,11 +440,19 @@ public abstract record Part {
                select reply;
 
         private Session<TextRange> Spanning(LayoutNode.Text text)
-            => new(text.Typeset.Text.Selected.IfNone(new TextRange(0)), [Receiver<TextRange>.Of(static range => range, edit => Some(Edited(edit)))], CursorShape.Text);
+            => new(text.Written.Selected.IfNone(new TextRange(0)), [Receiver<TextRange>.Of(static range => range, edit => Some(Edited(edit)))], CursorShape.Text);
 
         private static TextRange Whole(LayoutNode.Text text) => new(0, text.Typeset.Source.Length);
 
         private static int Caret(LayoutNode.Text text, SKPoint origin, SKPoint at)
             => text.Typeset.HitTest(new SKPoint(at.X - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex;
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Scrolls {
+    extension(Gesture.Scroll scroll) {
+        internal PhysicalAxis Along => MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
     }
 }

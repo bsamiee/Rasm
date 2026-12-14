@@ -20,29 +20,21 @@ public sealed record Row<TItem>(TItem Item, Key Key, int Depth, Option<bool> Ope
 
 public static class Row {
     public static Seq<Row<TItem>> Flatten<TItem>(Seq<TItem> roots, Func<TItem, Seq<TItem>> children, Func<TItem, Key> key, Func<TItem, bool> open, Func<TItem, bool> keep) where TItem : notnull {
-        return roots.Bind(root => Laid(root, 0)).Strict();
+        return roots.Bind(root => toSeq(SuperEnumerable.TraverseDepthFirst(Laid(root, 0), node => node.Opened ? children(node.Item).Map(item => Laid(item, node.Depth + 1)) : []))).Strict().Rev()
+            .Fold(Seq<Row<TItem>>(), (below, node) => {
+                bool holding = node.Opened ? below.Head.Exists(next => next.Depth > node.Depth) : SuperEnumerable.TraverseDepthFirst(node.Item, item => children(item)).Skip(1).Any(keep);
+                return holding || keep(node.Item) ? new Row<TItem>(node.Item, key(node.Item), node.Depth, holding ? Some(node.Opened) : None).Cons(below) : below;
+            });
 
-        Seq<Row<TItem>> Laid(TItem item, int depth) {
-            bool opened = open(item);
-            Seq<Row<TItem>> below = opened ? children(item).Bind(child => Laid(child, depth + 1)).Strict() : [];
-            bool holding = opened ? !below.IsEmpty : children(item).Exists(Holds);
-            return holding || keep(item) ? new Row<TItem>(item, key(item), depth, holding ? Some(opened) : None).Cons(below) : [];
-        }
-
-        bool Holds(TItem item) => keep(item) || children(item).Exists(Holds);
+        (TItem Item, int Depth, bool Opened) Laid(TItem item, int depth) => (item, depth, open(item));
     }
 
-    public static View Drawn<TItem>(Seq<Row<TItem>> rows, Func<Seq<Key>, Part.Choice> choice, Func<Row<TItem>, View> drawn, HashSet<Key> realized, bool wraps = false) where TItem : notnull {
-        Part.Choice chosen = choice(rows.Map(static row => row.Key).Strict());
-        View.Lazy lazy = chosen.Drawn(rows.Map(static row => (row.Key, row)), Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), wraps ? toHashSet(chosen.Items) : realized);
-        return wraps
-            ? new View.Flex(PhysicalAxis.Vertical, lazy.Items.Choose(lazy.Realized.Find).Map(face => face with { Role = face.Role | Some(lazy.Rows) })) { Width = Sizing.Grow.Unit, Part = lazy.Part, Accessible = lazy.Accessible }
-            : (from first in lazy.Items.Head
-               from face in lazy.Realized.Find(first) || rows.Find(row => row.Key == first).Map(Face)
-               from role in face.Role
-               select lazy with { Rows = role }).IfNone(lazy);
+    public static Func<HashSet<Key>, View> Windowed<TItem>(Seq<Row<TItem>> rows, Part.Choice choice, Func<Row<TItem>, View> face, StyleRole role) where TItem : notnull
+        => choice.Windowed(rows, static row => row.Key, row => face(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) }, new Tracks([Sizing.Grow.Unit]), role);
 
-        View Face(Row<TItem> row) => drawn(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) };
+    public static Func<HashSet<Key>, View> Wrapped<TItem>(Seq<Row<TItem>> rows, Part.Choice choice, Func<Row<TItem>, View> face, StyleRole role) where TItem : notnull {
+        View list = choice.Drawn(member => new View.Flex(PhysicalAxis.Vertical, rows.Map(row => member(face(row) with { Role = role, Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) }, row.Key))) { Width = Sizing.Grow.Unit });
+        return _ => list;
     }
 }
 
@@ -109,16 +101,16 @@ public sealed record ValueTree<TItem>(Seq<TItem> Roots, Func<TItem, Key> Keyed, 
     public Func<Edit<HashSet<Key>>, IO<Unit>> Toggled { get; init; } = static _ => IO.pure(unit);
     public Search Find { get; init; } = Search.Everything;
     public Option<Func<Seq<TItem>, string>> Path { get; init; }
-    public HashSet<Key> Realized { get; init; }
 
     public HashSet<Key> Opened(int depth)
         => toHashSet(Row.Flatten(Roots.Map(static root => (Item: root, Depth: 0)), node => node.Depth < depth ? Children(node.Item).Map(item => (Item: item, Depth: node.Depth + 1)) : [], node => Keyed(node.Item), static _ => true, static _ => true)
             .Filter(static row => row.Open.IsSome).Map(static row => row.Key));
 
-    public View Drawn(CultureInfo culture) {
-        Seq<Row<TItem>> rows = Row.Flatten(Roots, Children, Keyed, item => !Find.Terms.IsEmpty || Open.Contains(Keyed(item)), item => Find.Matches(Name(item), culture) || Find.Matches(Value(item), culture));
+    public Func<HashSet<Key>, View> Drawn(CultureInfo culture) {
+        Seq<Row<TItem>> rows = Row.Flatten(Roots, Children, Keyed, item => !Find.Terms.IsEmpty || Open.Contains(Keyed(item)), item => Find.Terms.IsEmpty || Find.Matches(Name(item), culture) || Find.Matches(Value(item), culture));
         Lazy<HashMap<Key, Seq<TItem>>> chains = new(() => toHashMap(rows.AsEnumerable().Zip(SuperEnumerable.Scan(rows, Seq<TItem>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item)).Skip(1), static (row, chain) => (row.Key, chain))));
-        return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, row => Face(row, culture), Realized) with {
+        Func<HashSet<Key>, View> listed = Row.Windowed(rows, Choice(rows.Map(static row => row.Key).Strict()), row => Face(row, culture), StyleRole.ListRow);
+        return realized => new View.Scroll(PhysicalAxis.Vertical, listed(realized) with {
             Lift = Lift.Text(key => chains.Value.Find(key).Bind(chain => Path.Map(path => path(chain)) || chain.Last.Map(Value))),
             Accessible = new Accessible { Role = AccessRole.Tree },
         }).Grown;
@@ -152,9 +144,8 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
     public bool Grouped { get; init; } = true;
     public bool Wrap { get; init; }
     public bool Follows { get; init; } = true;
-    public HashSet<Key> Realized { get; init; }
 
-    public View Drawn(CultureInfo culture) {
+    public Func<HashSet<Key>, View> Drawn(CultureInfo culture) {
         Search query = Search.Of(Filter);
         Func<TEntry, Option<string>> stamped = Stamp.Map(pattern => pattern.WithCulture(culture)).Match<Func<TEntry, Option<string>>>(
             Some: pattern => entry => Some(pattern.Format(Time(entry).InZone(Zone).TimeOfDay)),
@@ -164,11 +155,12 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
         Seq<(TEntry Entry, int Count)> runs = Grouped
             ? toSeq(kept.AsIterable().GroupAdjacent(entry => (Level(entry), Source(entry), Message(entry))).Select(static run => (Entry: run.First(), Count: run.Count())))
             : kept.Map(static entry => (Entry: entry, Count: 1));
-        Seq<Row<(TEntry Entry, int Count)>> rows = runs.Map(run => new Row<(TEntry Entry, int Count)>(run, Keyed(run.Entry), 0, None));
+        Seq<Row<(TEntry Entry, int Count)>> rows = runs.Map(run => new Row<(TEntry Entry, int Count)>(run, Keyed(run.Entry), 0, None)).Strict();
         Lazy<HashMap<Key, TEntry>> keyed = new(() => toHashMap(rows.Map(static row => (row.Key, row.Item.Entry))));
-        View listed = Row.Drawn(rows, Choice, row => Line(row.Item.Entry, row.Item.Count, stamped(row.Item.Entry), query, culture), Realized, Wrap) with {
-            Lift = Lift.Text(key => keyed.Value.Find(key).Map(entry => string.Join(' ', stamped(entry).ToSeq() + Source(entry).ToSeq() + Seq(Message(entry))))),
-        };
+        Part.Choice choice = Choice(rows.Map(static row => row.Key).Strict());
+        Func<Row<(TEntry Entry, int Count)>, View> face = row => Line(row.Item.Entry, row.Item.Count, stamped(row.Item.Entry), query, culture);
+        Func<HashSet<Key>, View> listed = Wrap ? Row.Wrapped(rows, choice, face, StyleRole.ListRow) : Row.Windowed(rows, choice, face, StyleRole.ListRow);
+        Lift lift = Lift.Text(key => keyed.Value.Find(key).Map(entry => string.Join(' ', stamped(entry).ToSeq() + Source(entry).ToSeq() + Seq(Message(entry)))));
         Seq<View> bar = Levels.Map(levels => toSeq(Entries.CountBy(Level).OrderBy(static group => group.Key)).Map(group => new Toggle(levels.Shown.Contains(group.Key),
             edit => levels.Edited(edit.Map(shown => shown ? levels.Shown.TryAdd(group.Key) : levels.Shown.Remove(group.Key)).As())) {
             Kind = ToggleKind.Button,
@@ -177,10 +169,9 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
                 new View.Text([levels.Named(group.Key)]),
                 new View.Text([group.Value.ToString(culture)]) { Role = StyleRole.Caption },
             ],
-        }.Drawn)).IfNone([]) + Filter.Map(static field => field.Drawn).ToSeq();
-        return new View.Flex(PhysicalAxis.Vertical,
-            (bar.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, bar) { Role = StyleRole.Toolbar, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Toolbar } }))
-            .Add(new View.Scroll(PhysicalAxis.Vertical, listed) { KeepsEnd = Follows }.Grown)).Grown;
+        }.Drawn).Strict()).IfNone([]) + Filter.Map(static field => field.Drawn).ToSeq();
+        Seq<View> above = bar.IsEmpty ? [] : [new View.Flex(PhysicalAxis.Horizontal, bar) { Role = StyleRole.Toolbar, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Toolbar } }];
+        return realized => new View.Flex(PhysicalAxis.Vertical, above.Add(new View.Scroll(PhysicalAxis.Vertical, listed(realized) with { Lift = lift }) { KeepsEnd = Follows }.Grown)).Grown;
     }
 
     private View.Flex Line(TEntry entry, int count, Option<string> stamp, Search query, CultureInfo culture) {
@@ -192,7 +183,6 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
             + Seq<View>(new View.Text(query.Marked(Message(entry), culture)) { MaxLines = Wrap ? None : Some(1), Width = Sizing.Grow.Unit })
             + Fields(entry).ToSeq().Map(static field => (View)new View.Flex(PhysicalAxis.Horizontal, [new View.Text([field.Key]) { Role = StyleRole.Caption }, new View.Text([field.Value]) { Role = StyleRole.Code }]) { Role = StyleRole.Chip })
             + (count > 1 ? Seq<View>(new View.Text([count.ToString(culture)]) { Role = StyleRole.Badge }) : [])) {
-            Role = StyleRole.ListRow,
             Width = Sizing.Grow.Unit,
             States = signal,
         };

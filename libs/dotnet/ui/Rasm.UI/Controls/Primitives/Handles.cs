@@ -62,11 +62,12 @@ public static class Points {
 
         Seq<(Key Key, TItem Item)> KeyedItems(TValue value) => items(value).Map(static (item, index) => (Keyed(index), item)).Strict();
 
-        Option<(TValue Value, HashMap<Key, Option<Key>> Renames)> Rebuilt(TValue value, Seq<(Key Key, TItem Item)> affected, Seq<(Key Key, TItem Item)> changed)
-            => from ordered in Some(comparer.Map(sorted => toSeq(changed.OrderBy(static held => held.Item, sorted))).IfNone(changed).Strict())
-               from edited in rebuilt(value, ordered.Map(static held => held.Item))
-               let renamed = toHashMap(ordered.Map(static (held, index) => (held.Key, Keyed(index))))
-               select (edited, toHashMap(affected.Map(held => (held.Key, renamed.Find(held.Key)))));
+        Option<(TValue Value, HashMap<Key, Option<Key>> Renames)> Rebuilt(TValue value, Seq<(Key Key, TItem Item)> affected, Seq<(Key Key, TItem Item)> changed) {
+            Seq<(Key Key, TItem Item)> ordered = comparer.Map(sorted => toSeq(changed.OrderBy(static held => held.Item, sorted))).IfNone(changed).Strict();
+            return from edited in rebuilt(value, ordered.Map(static held => held.Item))
+                   let renamed = toHashMap(ordered.Map(static (held, index) => (held.Key, Keyed(index))))
+                   select (edited, toHashMap(affected.Map(held => (held.Key, renamed.Find(held.Key)))));
+        }
     }
 
     public static Points<TValue> Indexed<TValue>(Lens<TValue, Seq<Vector2>> points, Option<Func<Vector2, Vector2>> made = default, Option<Comparison<Vector2>> order = default) where TValue : notnull
@@ -228,10 +229,14 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         Seq<HandlePoint> read = Points.Read(grasped).Strict();
         Seq<HandlePoint> resting = Rest.Map(Points.Read).IfNone([]).Strict();
         return Tracking(cursor, (origin, press) => {
-            bool fine = press.Modifiers.Primary;
             Option<TValue> spread = press.Scrolled.Y.CompareTo(0f) is 0 ? None : Points.Spread(grasped, key, press.Scrolled.Y / metrics[Metric.Extent]);
             State start = new(spread.IfNone(grasped), origin.Selection.Pressed(read.Map(static point => point.Key), key, press.Modifiers, press.Clicked));
             (Seq<HandlePoint> moving, Seq<HandlePoint> still) = (spread.IsSome ? Points.Read(start.Value) : read).Partition(point => start.Selection.Holds(key) ? start.Selection.Holds(point.Key) : point.Key == key);
+            return press.Dragged.IsSome ? Dragged(press, start, moving, still) : start;
+        });
+
+        State Dragged(Gesture.Press press, State start, Seq<HandlePoint> moving, Seq<HandlePoint> still) {
+            bool fine = press.Modifiers.Primary;
             Vector2 travel = (fine ? metrics[Metric.Fine] : 1f) * Gearing
                 .Map(gearing => dimensions.Fold(Vector2.Zero, (moved, free) => free.Along.With(moved, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along))))
                 .IfNone(() => frame.Delta(press.From, press.At).IfNone(Vector2.Zero));
@@ -240,10 +245,9 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                                        select point with { At = press.Modifiers.Shift == Snaps ? at : dimensions.Fold(at, (held, free) => frame.Stepped(held, free.Along, 0, spacing)) };
             Seq<Vector2> detents = (resting + still).Map(static point => point.At);
             Option<Vector2> detent = !fine && targets is [var only] ? frame.Nearest(only.At, detents, metrics[Metric.Reach]).Bind(index => detents.At(index)) : None;
-            return press.Dragged.IsNone ? start
-                : (Points.DraggedOut && !kept.Contains(press.At) ? Points.Removed(start.Value, [key]) : None).Map(start.Rebuilt)
-                    .IfNone(() => Moved(start, detent.Map(to => targets.Map(target => target with { At = to })).IfNone(targets), press.Modifiers) with { Detent = detent });
-        });
+            return (Points.DraggedOut && !kept.Contains(press.At) ? Points.Removed(start.Value, [key]) : None).Map(start.Rebuilt)
+                .IfNone(() => Moved(start, detent.Map(to => targets.Map(target => target with { At = to })).IfNone(targets), press.Modifiers) with { Detent = detent });
+        }
     }
 
     private State Moved(State start, Seq<HandlePoint> targets, KeyModifiers modifiers) => start.Rebuilt(Points.Moved(start.Value, targets, modifiers));
@@ -256,9 +260,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                    (Handles: this, Start: start, Point: point, Frame: frame, Dimensions: frame.Plane.Dimensions, Notch: Extent(aim, point.Key)),
                    @default: static (_, _) => Option<State>.None,
                    scroll: static (held, scroll) => {
-                       float leading = MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? scroll.Delta.X : scroll.Delta.Y;
                        Seq<(PhysicalAxis Along, int Count)> steps = held.Dimensions
-                           .Map(free => (free.Along, Count: (int)short.CreateSaturating((held.Dimensions.Count > 1 ? free.Along.Of(scroll.Delta) : leading) / held.Notch)))
+                           .Map(free => (free.Along, Count: (int)short.CreateSaturating((held.Dimensions.Count > 1 ? free.Along : scroll.Along).Of(scroll.Delta) / held.Notch)))
                            .Filter(static step => step.Count is not 0);
                        return Some(steps.IsEmpty ? held.Start
                            : held.Handles.Moved(held.Start, [held.Point with { At = steps.Fold(held.Point.At, (moved, step) => held.Frame.Stepped(moved, step.Along, step.Count, held.Notch)) }], scroll.Modifiers));
@@ -277,7 +280,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     internal override Option<Seq<Key>> Revealed(LayoutNode layout) => Selection.Lead.Map(lead => layout.Path.Add(s_layer).Add(lead));
 
-    internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || path.Init == owner.Path.Add(s_layer);
+    internal override HashSet<Seq<Key>> Offers(LayoutNode owner)
+        => toHashSet(owner.Path.Cons(owner.Children.Find(static child => child.View.Key == s_layer).Map(static layer => layer.Children.Map(static handle => handle.Path)).IfNone([])));
 
     private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(s_layer);
 

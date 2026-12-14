@@ -90,7 +90,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
            from plane in Plane.WithDomain(PhysicalAxis.Horizontal, span)
            select (View)new View.Plot(Plane, [
                new Brush(plane, edit => previewed(edit.Choose(static held => held.Dimension(PhysicalAxis.Horizontal)).Map(static axis => axis.Domain).As())).Drawn(Plane),
-        ]) {
+           ]) {
                Role = StyleRole.Lane,
                Width = Sizing.Grow.Unit,
            };
@@ -141,11 +141,14 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
 
     private View.Pin Clipped(Lane<TItem> lane, TItem item, Vector2 at) {
         Timing timing = Timed.Get(item);
-        return new View.Pin(at, Face.Map(face => face(item)).IfNone(static () => new View.Box())) {
+        HashSet<StyleState> states = lane.Muted ? [StyleState.Disabled] : [];
+        (float low, float high) = timing.Switch(clip: static clip => (clip.Span.Low, clip.Span.High), point: static point => (point.At, point.At));
+        (float margin, AxisRange shown) = (MathF.Abs(Plane.Axis.Domain.Span), Plane.Axis.Domain);
+        return new View.Pin(at, Face.Filter(_ => high >= shown.Low - margin && low <= shown.High + margin).Map(face => face(item)).IfNone(static () => new View.Box())) {
             Role = timing.Role,
             Span = timing.Switch(clip: static clip => Some(new Vector2(clip.Span.Span, (float)Fraction.MaxValue)), point: static _ => None),
             Align = UnitPoint.Center,
-            States = toHashSet(Seq(Some(StyleState.Selected).Filter(_ => Selection.Holds(Keyed(item))), Some(StyleState.Disabled).Filter(_ => lane.Muted)).Somes()),
+            States = Selection.Holds(Keyed(item)) ? states.TryAdd(StyleState.Selected) : states,
         };
     }
 

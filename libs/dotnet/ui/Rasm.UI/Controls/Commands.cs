@@ -136,8 +136,10 @@ public sealed record CommandHost<TGate, TInvoke>(
                             held.Content(menu.Presentation, shown)))
                     .IfNone(() => held.Host.MenuButton(menu.Presentation, state, menu.Groups, held.Content)));
 
-    internal View.Flex Row(Seq<Seq<View>> shown, Seq<Seq<Command<TGate, TInvoke>>> rest, Toolbar<TGate, TInvoke> toolbar)
-        => new(toolbar.Axis, (rest.IsEmpty ? shown : shown.Add(Seq(MenuButton(toolbar.Overflow, [], rest, toolbar.Content)))).Intersperse(Seq(View.Divider(toolbar.Axis))).Flatten()) {
+    internal View Bar(Toolbar<TGate, TInvoke> toolbar, Seq<Seq<View>> drawn)
+        => new View.Collapsing(toolbar.Axis,
+            drawn.Map((group, index) => new View.Flex(toolbar.Axis, index < drawn.Count - 1 ? group.Add(View.Divider(toolbar.Axis)) : group).Stretched(toolbar.Axis.Cross)),
+            hidden => MenuButton(toolbar.Overflow, [], hidden.Choose(key => toolbar.Groups.At(key)), toolbar.Content)) {
             Role = StyleRole.Toolbar,
             Accessible = new Accessible { Role = AccessRole.Toolbar },
         };
@@ -199,6 +201,5 @@ public sealed record Toolbar<TGate, TInvoke>(Seq<Seq<Command<TGate, TInvoke>>> G
     // --- [DRAWING]
 
     public IO<View> Drawn(CommandHost<TGate, TInvoke> host)
-        => Groups.TraverseM(group => group.TraverseM(command => host.Drawn(command, Content, Axis, None)).As()).As().Map(drawn =>
-            (View)new View.Choice(Axis, toSeq(Range(0, drawn.Count + 1)).Map(dropped => (View)host.Row(drawn.Take(drawn.Count - dropped), Groups.Skip(drawn.Count - dropped), this))));
+        => Groups.TraverseM(group => group.TraverseM(command => host.Drawn(command, Content, Axis, None)).As()).As().Map(drawn => host.Bar(this, drawn));
 }

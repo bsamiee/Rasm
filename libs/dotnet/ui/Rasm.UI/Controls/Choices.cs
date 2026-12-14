@@ -61,34 +61,32 @@ public sealed record Toggle(Check Value, Func<Edit<Check>, IO<Unit>> Edited) {
         };
 }
 
+public sealed record Windowing(HashSet<Key> Realized, Func<HashSet<Key>, IO<Unit>> Viewed);
+
 public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string> Text, Func<Edit<Key>, IO<Unit>> Edited) {
     public Option<Func<Key, View>> Face { get; init; }
     public Option<TextField> Filter { get; init; }
     public Option<Key> Rest { get; init; }
+    public Option<Windowing> Window { get; init; }
 
     public View Drawn(CultureInfo culture) {
         HashSet<StyleState> marks = Edit.Marked(Rest, Value);
-        Search query = Search.Of(Filter);
-        Part.Choice choosing = Choosing(Items);
+        Part.Choice choice = Choosing(Items);
         Option<Sizing> share = Items.IsEmpty ? None : Some<Sizing>(new Sizing.Percent(new Fraction(1f / Items.Count)));
-        View listed = new View.Flex(PhysicalAxis.Vertical, Filter.Map(static field => field.Drawn).ToSeq().Add(new View.Scroll(PhysicalAxis.Vertical,
-            Choosing(Items.Filter(key => query.Matches(Text(key), culture))).Drawn(
-                key => Faced(key, query, TextAlignment.Auto, culture) with { Width = Sizing.Grow.Unit },
-                static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Width = Sizing.Grow.Unit })))) { Role = StyleRole.Menu };
         View face = new View.Flex(PhysicalAxis.Horizontal, [
             Value.Map(key => Faced(key, Search.Everything, TextAlignment.Auto, culture)).IfNone(static () => new View.Box { Role = StyleRole.Checkmark, States = [StyleState.Mixed], Align = UnitPoint.Center }),
             new View.Box { Width = Sizing.Grow.Unit },
             new View.Box { Role = StyleRole.Chevron, States = [StyleState.Selected], Align = UnitPoint.Center },
         ]) { Role = StyleRole.Button, Width = Sizing.Grow.Unit, States = marks };
-        View dropdown = Dropdown(face, listed) with {
+        View dropdown = Dropdown(face, () => Listed(culture)) with {
             Width = Sizing.Grow.Unit,
-            Part = Some<Part>(choosing),
+            Part = Some<Part>(choice),
             Accessible = new Accessible { Value = Value.Map(key => (AccessValue)new AccessValue.Text(Text(key))) },
         };
         return Filter.IsSome
             ? dropdown
             : new View.Choice(PhysicalAxis.Horizontal, [
-                choosing.Drawn(
+                choice.Drawn(
                     key => new View.Flex(PhysicalAxis.Horizontal, [Faced(key, Search.Everything, TextAlignment.Center, culture) with { Width = Sizing.Grow.Unit }]) { Role = StyleRole.Button, Width = share },
                     static segments => new View.Flex(PhysicalAxis.Horizontal, segments) { Role = StyleRole.Segment }) with {
                     States = marks,
@@ -97,7 +95,18 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
             ]) { Width = Sizing.Grow.Unit };
     }
 
-    internal static View Dropdown(View face, View content) => new View.Overlay(face, [new View.Layer(content) { Trigger = new Trigger.Press() }]);
+    internal static View Dropdown(View face, Func<View> content) => new View.Overlay(face, [new View.Layer(new Lazy<View>(content)) { Trigger = new Trigger.Press() }]);
+
+    private View.Flex Listed(CultureInfo culture) {
+        Search query = Search.Of(Filter);
+        Seq<Key> found = Items.Filter(key => query.Matches(Text(key), culture)).Strict();
+        Part.Choice choice = Choosing(found);
+        Func<Key, View> face = key => Faced(key, query, TextAlignment.Auto, culture) with { Width = Sizing.Grow.Unit };
+        return new(PhysicalAxis.Vertical, Filter.Map(static field => field.Drawn).ToSeq().Add(new View.Scroll(PhysicalAxis.Vertical, Window.Match(
+            Some: window => (choice with { Viewed = Some(window.Viewed) }).Windowed(found, identity, face, new Tracks([Sizing.Grow.Unit]), StyleRole.ListRow)(
+                window.Realized.Union(Optional(found.AsEnumerable().MaxBy(key => Text(key).Length)).ToSeq())),
+            None: () => choice.Drawn(face, static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Width = Sizing.Grow.Unit }))))) { Role = StyleRole.Menu };
+    }
 
     private Part.Choice Choosing(Seq<Key> items) => new(items, Value, Edited) { Rest = Rest.Map(static rest => (Selection)new Selection.One(Some(rest))) };
 
@@ -137,9 +146,9 @@ public sealed record RangePicker(Axis Axis, Seq<Preset<AxisRange>> Presets, Func
             Role = StyleRole.Button,
             Width = Sizing.Grow.Unit,
         };
-        View listed = new Part.Choice(Presets.Map(static preset => preset.Key), chosen.Map(static preset => preset.Key), edit => Edited(Presets.Applied(edit)))
+        View Listed() => new Part.Choice(Presets.Map(static preset => preset.Key), chosen.Map(static preset => preset.Key), edit => Edited(Presets.Applied(edit)))
             .Drawn(Presets.Map(static preset => (View)new View.Text([preset.Label]) { MaxLines = 1, Width = Sizing.Grow.Unit }), static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Width = Sizing.Grow.Unit });
-        return new View.Flex(PhysicalAxis.Horizontal, [Shift(-1f, culture), Presets.IsEmpty ? face : Picker.Dropdown(face, listed) with { Width = Sizing.Grow.Unit }, Shift(1f, culture)]) {
+        return new View.Flex(PhysicalAxis.Horizontal, [Shift(-1f, culture), Presets.IsEmpty ? face : Picker.Dropdown(face, Listed) with { Width = Sizing.Grow.Unit }, Shift(1f, culture)]) {
             Role = StyleRole.Segment,
             Accessible = new Accessible { Role = AccessRole.Group, Label = Spoken(range, culture) },
         };

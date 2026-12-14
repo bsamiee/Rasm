@@ -88,7 +88,7 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
             Axis soft = Laid(SoftRange.IfNone(Domain));
             (float low, float high) = Value.Map(soft.Fraction).Fold((Low: 0f, High: 1f), static (span, at) => (float.Min(span.Low, at), float.Max(span.High, at)));
             return low < 0f || high > 1f
-                ? AxisRange.Validated(low < 0f ? Bounded(soft.Value((2f * low) - 1f)) : soft.Domain.From, high > 1f ? Bounded(soft.Value(2f * high)) : soft.Domain.To).Map(Laid)
+                ? AxisRange.Validated(low < 0f ? Bounded(soft.Value(2f * low - 1f)) : soft.Domain.From, high > 1f ? Bounded(soft.Value(2f * high)) : soft.Domain.To).Map(Laid)
                 : soft;
         }
     }
@@ -127,13 +127,16 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
         => new(values => Points.Numbered(values.Map(value => Along.With(new Vector2(0.5f), value))),
             (values, targets, _) => (targets.Fold(values, (held, target) => Moved(held, target.Key, Along.Of(target.At))), [])) {
             Placed = (values, at, nearest) => values.IsEmpty ? Some((Seq(Quantized(Along.Of(at))), Points.Keyed(0))) : nearest.Map(key => (Moved(values, key, Along.Of(at)), key)),
-            Incremented = (values, key, sign) => values.At(key).Map(value => Moved(values, key, value + (sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals))))),
+            Incremented = (values, key, sign) => values.At(key).Map(value => Moved(values, key, value + sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals)))),
         };
 
-    private Seq<float> Moved(Seq<float> values, Key key, float to)
-        => values.Map((value, at) => key == Points.Keyed(at)
-            ? float.Max(at > 0 ? values[at - 1] : Domain.Low, float.Min(values.At(at + 1).IfNone(Domain.High), Quantized(to)))
-            : value).Strict();
+    private Seq<float> Moved(Seq<float> values, Key key, float to) {
+        Seq<(float Value, int At)> thumbs = values.Map(static (value, at) => (Value: value, At: at)).Strict();
+        return thumbs.Map(thumb => key == Points.Keyed(thumb.At)
+            ? float.Max(thumbs.Filter(other => other.CompareTo(thumb) < 0).Fold(Domain.Low, static (low, other) => float.Max(low, other.Value)),
+                float.Min(thumbs.Filter(other => other.CompareTo(thumb) > 0).Fold(Domain.High, static (high, other) => float.Min(high, other.Value)), Quantized(to)))
+            : thumb.Value).Strict();
+    }
 
     private float Quantized(float shown) => Bounded(ValidStep.Map(step => MathF.Round(shown / step, MidpointRounding.ToEven) * step).IfNone(shown));
 
@@ -195,7 +198,7 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         double hue = double.IsNaN(read) ? 0d : read;
         double alpha = Value.Alpha.A;
         return new View.Flex(PhysicalAxis.Vertical,
-            Seq(new Handles<Unicolour>(Value, Points.Fixed([Lens<Unicolour, Vector2>.New(static held => held.Hsb switch { var read => new Vector2((float)read.S, (float)read.B) }, at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
+            Seq(new Handles<Unicolour>(Value, Points.Fixed([Lens<Unicolour, Vector2>.New(static held => new Vector2((float)held.Hsb.S, (float)held.Hsb.B), at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
                 Rest = Rest,
             }.Drawn(PlotPlane.Cartesian.Unit, [Swatch.Patch([Spread(new ColorValue.Fixed(Css.White), new ColorValue.Fixed(Colored(hue, 1d, 1d, 1d)), PhysicalAxis.Horizontal), s_shade])]) with {
                 Aspect = Factor.Unit,

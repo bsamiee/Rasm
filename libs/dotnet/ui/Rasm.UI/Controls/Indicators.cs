@@ -22,7 +22,7 @@ public sealed record Gauge(float Value, Axis Axis) {
     public Fraction Sweep { get; init; } = new(0.75f);
 
     public View Drawn(CultureInfo culture) {
-        float start = Top + ((float)Sweep / 2f);
+        float start = Top + (float)Sweep / 2f;
         View.Mark swept = s_band with { Role = StyleRole.Series, Series = new DataSeries(0) { Color = Color || Thresholds.Bind(axis => axis.Threshold(Value)) } };
         string spoken = Axis.Spoken(Value, culture);
         Seq<View> Marked(Func<float, float, View.Mark, Option<View>> placed)
@@ -52,7 +52,7 @@ public sealed record Gauge(float Value, Axis Axis) {
         => AxisRange.Validated(from, to).ToOption().Map(span => (View)(mark with { Figure = along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span }) }));
 
     internal static Option<View> Arc(float start, Fraction sweep, float from, float to, View.Mark mark)
-        => AxisRange.Validated(start - ((float)sweep * to), start - ((float)sweep * from)).ToOption().Map(span => (View)(mark with { Figure = new Figure.Region { First = span, Second = s_annulus } }));
+        => AxisRange.Validated(start - (float)sweep * to, start - (float)sweep * from).ToOption().Map(span => (View)(mark with { Figure = new Figure.Region { First = span, Second = s_annulus } }));
 
     private float Placed(float value) => float.Clamp(Axis.Fraction(value), 0f, 1f);
 }
