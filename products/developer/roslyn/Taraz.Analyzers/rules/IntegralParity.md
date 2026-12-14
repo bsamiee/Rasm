@@ -15,7 +15,7 @@ Parity test false for negative odd numbers, use the numeric predicate.
 
 ## [02]-[REFUSES]
 
-The remainder of a negative odd number is -1, so `row % 2 == 1` answers false for -3 and `row % 2 != 1` answers true. `int.IsOddInteger(row)` and `int.IsEvenInteger(row)` read the low bit.
+Negative odd numbers leave the remainder -1, so `row % 2 == 1` answers false for -3 and `row % 2 != 1` answers true. `int.IsOddInteger(row)` and `int.IsEvenInteger(row)` read the low bit.
 
 Comparisons with 0 are right for every sign and stay silent, as do unsigned operands, `Length` and `Count`, divisors other than a literal `2`, lifted arithmetic, and expression trees.
 

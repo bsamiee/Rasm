@@ -1,6 +1,6 @@
 # [TRZ3040]
 
-Outcome of a call dropped while its `out` value is read, test the outcome.
+Outcome of a call dropped while its `out` object is dereferenced, test the outcome.
 
 ## [01]-[RULE]
 
@@ -15,14 +15,14 @@ Outcome of a call dropped while its `out` value is read, test the outcome.
 
 ## [02]-[REFUSES]
 
-Calls used as a statement or assigned to `_` that return `bool` and write an `out` argument a later expression reads.
+Calls used as a statement or assigned to `_` that return `bool` and write an `out` object whose member a later expression reads, where the declaring assembly has no nullable annotations and the compiler stays silent.
 
-`Try` methods state in their name that the argument holds a default after a failure, and `TryFormat` into a buffer of known size cannot fail, so both stay silent.
+Value arguments stay silent, as a `bool` beside one often states where the value came from (a fallback tolerance, an attached pin) and the value holds either way.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` answers whether it worked and the answer is dropped, so `{1}` is read after a failure too, test the answer first
+`{0}` answers whether it worked and the answer is dropped, so `{1}` is null and dereferenced after a failure, test the answer first
 ```

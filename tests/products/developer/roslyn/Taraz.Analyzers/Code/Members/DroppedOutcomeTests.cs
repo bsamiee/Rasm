@@ -8,44 +8,42 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 public sealed class DroppedOutcomeTests : CSharpAnalyzerVerifier<DroppedOutcomeRule> {
     [Fact]
-    public Task RequiresAReadOfTheUntestedResult() => VerifyAnalyzerAsync(
+    public Task ReportsAnObjectReadAfterTheDroppedAnswer() => VerifyAnalyzerAsync(
         """
-        using System;
-        using System.Collections.Generic;
+        #nullable disable
+        internal sealed class Node { internal string Label => ""; }
 
-        internal sealed class Curve {
-            internal bool Locate(double length, out double parameter) => (parameter = length) > 0d;
-            internal bool Frames(out int count) => (count = 1) > 0;
+        internal sealed class Graph {
+            internal bool Find(int key, out Node node) => (node = key > 0 ? new Node() : null) is not null;
+            internal bool Scale(out double factor) => (factor = 1d) > 1d;
         }
 
         internal static class Sites {
-            internal static double Discarded(Curve curve) {
-                _ = {|TRZ3040:curve.Locate(1d, out double parameter)|};
-                return parameter;
+            internal static string Discarded(Graph graph) {
+                _ = {|TRZ3040:graph.Find(1, out Node node)|};
+                return node.Label;
             }
 
-            internal static double Stated(Curve curve) {
-                {|TRZ3040:curve.Locate(1d, out double parameter)|};
-                return parameter;
+            internal static string Stated(Graph graph) {
+                {|TRZ3040:graph.Find(1, out Node node)|};
+                return node.Label;
             }
 
-            internal static double Tested(Curve curve) => curve.Locate(1d, out double parameter) ? parameter : double.NaN;
+            internal static System.Func<object, int, string> Subscribed(Graph graph) => (_, key) => {
+                _ = {|TRZ3040:graph.Find(key, out Node node)|};
+                return node.Label;
+            };
 
-            internal static double Held(Curve curve) {
-                bool found = curve.Locate(1d, out double parameter);
-                return found ? parameter : 0d;
+            internal static string Tested(Graph graph) => graph.Find(1, out Node node) ? node.Label : "";
+
+            internal static Node Passed(Graph graph) {
+                graph.Find(1, out Node node);
+                return node;
             }
 
-            internal static void Unread(Curve curve) => curve.Frames(out _);
-
-            internal static int Counted(Dictionary<string, int> counts, string key) {
-                counts.TryGetValue(key, out int count);
-                return count + 1;
-            }
-
-            internal static int Written(double value, Span<char> text) {
-                _ = value.TryFormat(text, out int length);
-                return length;
+            internal static double Scaled(Graph graph) {
+                graph.Scale(out double factor);
+                return factor;
             }
         }
         """);

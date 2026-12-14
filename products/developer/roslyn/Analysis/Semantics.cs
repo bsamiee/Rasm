@@ -121,6 +121,10 @@ internal static class Semantics {
     internal static IOperation? Consumer(IOperation operation)
         => Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
 
+    internal static bool Discarded(IInvocationOperation call)
+        => Consumer(Chain<IOperation>(call, static held => Consumer(held) is IConditionalAccessOperation access && Stripped(access.WhenNotNull) == held ? access : null).Last())
+            is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation or IParameterReferenceOperation { Parameter.Name: "_" } };
+
     internal static bool CapturesText(IOperation expression, INamedTypeSymbol? caller)
         => caller is not null && Chain(expression, static held => held.Parent).Any(held => held.Parent switch {
             IArgumentOperation { Parameter: { } parameter, Parent: var call } => Captured(call, parameter.Name, caller),
@@ -145,7 +149,7 @@ internal static class Semantics {
             || CapturesText(operation, types.Resolved(typeof(CallerArgumentExpressionAttribute))));
 
     internal static IOperation Stripped(IOperation operation)
-        => Chain(operation, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null).Last();
+        => operation is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? Stripped(conversion.Operand) : operation;
 
     internal static IAnonymousFunctionOperation? Lambda(IOperation value) => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
 

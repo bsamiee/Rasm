@@ -121,12 +121,6 @@ internal static class Descriptors {
         "`{0}` and `{1}` store one outcome twice, store a `Fin<T>` or a union with one case per result state",
         "Store one result when a Boolean member copies another member's result case or decides whether it holds an error, and both members are fixed at initialization.");
 
-    internal static readonly DiagnosticDescriptor s_preludeShadow = Rule(
-        "TRZ1021", Categories.LanguageExt,
-        "Declaration hides a `Prelude` member, rename it",
-        "`{0}` hides `Prelude.{0}`, rename the declaration after what its value holds",
-        "Rename locals, parameters, range variables, and properties that hide an imported `LanguageExt.Prelude` member. Properties implementing an interface or overriding a base member keep their contract names.");
-
     internal static readonly DiagnosticDescriptor s_readThenSwap = Rule(
         "TRZ1022", Categories.LanguageExt,
         "Atom read before a separate write, read inside one transition",
@@ -415,9 +409,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_droppedOutcome = Rule(
         "TRZ3040", Categories.CSharp,
-        "Outcome of a call dropped while its `out` value is read, test the outcome",
-        "`{0}` answers whether it worked and the answer is dropped, so `{1}` is read after a failure too, test the answer first",
-        "A call returning `bool` beside an `out` argument leaves that argument at a default when it fails. Reading it without the answer turns the failure into an ordinary value.");
+        "Outcome of a call dropped while its `out` object is dereferenced, test the outcome",
+        "`{0}` answers whether it worked and the answer is dropped, so `{1}` is null and dereferenced after a failure, test the answer first",
+        "A call returning `bool` beside an `out` object of an assembly without nullable annotations leaves that object null when it fails, and no compiler warning names the member read that then throws.");
 
     internal static readonly DiagnosticDescriptor s_missingAccessorTarget = Rule(
         "TRZ3041", Categories.CSharp,

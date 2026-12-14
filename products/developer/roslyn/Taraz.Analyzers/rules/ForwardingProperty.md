@@ -17,6 +17,8 @@ Forwarding property, read member at its uses.
 
 Properties and indexers add behavior or implement a contract instead of returning another owner's accessible member unchanged, counted across every reader in the assembly.
 
+Properties other assemblies can read stay silent.
+
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:

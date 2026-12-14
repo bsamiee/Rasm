@@ -15,7 +15,9 @@ Fallible value unwrapped where its failure can be returned, bind it.
 
 ## [02]-[REFUSES]
 
-Unwraps that throw on failure (`ThrowIfFail`, `Run`, `RunUnsafe`, `IfFail` with a throwing handler) of a `Fallible` carrier, inside a function returning a result or effect, or inside a thunk whose consumer has an overload taking a function returning the carrier (`IO.lift`, `Try.lift`), turn an expected failure into an exception caught as `Exceptional`.
+Unwraps that throw on failure (`ThrowIfFail`, `Run`, `RunUnsafe`, `IfFail` with a throwing handler) of a `Fallible` carrier, inside a function returning a result or effect, or inside a thunk whose consumer has an overload taking a function returning the carrier (`IO.lift`, `Try.lift`), turn an expected failure into an exception caught as `Exceptional`. Getters of an instance property throw at every reader, and the property returns the carrier.
+
+Functions returning `Option` stay silent over a carrier holding an error, as `None` drops it, and constructors, `init` accessors, and static initializers have no result to return.
 
 ## [03]-[MESSAGE]
 

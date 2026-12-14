@@ -124,6 +124,12 @@ internal static class Descriptors {
         "Register one `{1}` on the same receiver per `{0}` during acquisition in a bracketed resource scope",
         "`IO.Finally` can omit its finalizer when the receiver is already failed and cancellation can skip evaluation. Register the counted Rhino release with resource acquisition.");
 
+    internal static readonly DiagnosticDescriptor s_droppedGeometry = Rule(
+        "TRZ2028", Categories.RhinoCommon,
+        "Geometry call's success dropped while its `out` value is read, test it",
+        "`{0}` returns false without computing `{1}`, test it before reading `{1}`",
+        "`Curve.ClosestPoint`, `Surface.FrameAt`, `Transform.GetQuaternion`, and every `Rhino.Geometry` call of their shape return false on failure and leave a zero or unset value in the `out` argument, which later arithmetic reads as a result.");
+
     internal static readonly DiagnosticDescriptor s_cachedInstance = Rule(
         "TRZ2201", Categories.Eto,
         "Cached Eto instance disposed, read it without a release",

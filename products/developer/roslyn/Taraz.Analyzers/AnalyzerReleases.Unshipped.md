@@ -33,4 +33,5 @@ TRZ3046 | Code.CSharp | Error | UnownedTemporaryRule
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
+TRZ1021 | Code.LanguageExt | Error | PreludeShadowRule
 TRZ3116 | Code.CSharp | Error | EscapeCharacterRule

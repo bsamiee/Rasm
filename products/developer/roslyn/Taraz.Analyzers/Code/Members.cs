@@ -282,21 +282,16 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
 }
 
 public sealed class DroppedOutcomeRule() : RuleSource(Descriptors.s_droppedOutcome) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        ImmutableArray<IMethodSymbol> formats = [.. types.Present("System.ISpanFormattable", "System.IUtf8SpanFormattable").SelectMany(static face => Members(face, "TryFormat"))];
-        return [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-            call is { TargetMethod: { ReturnType.SpecialType: SpecialType.System_Boolean } method }
-            && Consumer(call) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
-            && !method.Name.StartsWith("Try", StringComparison.Ordinal)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
+        => [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
+            call is { TargetMethod: { ReturnType.SpecialType: SpecialType.System_Boolean } method } && Discarded(call)
             && (from argument in call.Arguments
-                where argument.Parameter is { RefKind: RefKind.Out, Type: var type } && (type.IsValueType || type.NullableAnnotation is NullableAnnotation.None)
+                where argument.Parameter is { RefKind: RefKind.Out, Type: { IsReferenceType: true, NullableAnnotation: NullableAnnotation.None } }
                 let written = argument.Value is IDeclarationExpressionOperation declared ? declared.Expression : argument.Value
-                where Variable(written) is { } held && References(call, held).Any(read => read.Syntax.SpanStart >= call.Syntax.Span.End && !Written(read))
+                where Variable(written) is { } held && References(call, held).Any(read => read.Syntax.SpanStart >= call.Syntax.Span.End && read.Parent is IMemberReferenceOperation or IInvocationOperation)
                 select written).FirstOrDefault() is { } result
                 ? [Diagnostic.Create(Descriptors.s_droppedOutcome, call.Syntax.GetLocation(), Label(method), Variable(result)!.Name)]
                 : [])];
-    }
 }
 
 public sealed class MissingAccessorTargetRule() : RuleSource(Descriptors.s_missingAccessorTarget) {

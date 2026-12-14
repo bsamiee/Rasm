@@ -17,6 +17,8 @@ Catch-all arm over covered enum, delete the arm.
 
 Switch expressions over non-`[Flags]` enums with arms naming every member hold no catch-all arm.
 
+Arms that throw over a value cast from a number stay silent, as the number can match no member.
+
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:

@@ -25,4 +25,23 @@ public sealed class ThrownFailureInLiftTests : CSharpAnalyzerVerifier<ThrownFail
                 {|TRZ1023:found.IfNone(static () => throw new InvalidOperationException())|};
         }
         """);
+
+    [Fact]
+    public Task ReportsAComputedGetterButNotWhereTheErrorHasNoResultToEnter() => VerifyAnalyzerAsync(
+        """
+        using LanguageExt;
+
+        internal interface ISized { int Size { get; } }
+
+        internal sealed class Plan(Fin<int> length) : ISized {
+            internal int Length => {|#0:length.ThrowIfFail()|};
+
+            internal int Width { get; } = length.ThrowIfFail();
+
+            public int Size => length.ThrowIfFail();
+
+            internal static Option<int> Stated(Fin<Option<int>> value) => value.ThrowIfFail();
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
 }

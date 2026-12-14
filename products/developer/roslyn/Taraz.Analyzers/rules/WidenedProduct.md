@@ -15,7 +15,7 @@ Integer result widened after it overflowed, widen an operand.
 
 ## [02]-[REFUSES]
 
-Products of two variables and shifts by a variable whose result a conversion widens, explicit or implicit, and shifts of a narrower operand past the width of `int` (`bytes[0] << 24`). Cast one operand, and the operation runs at the wider type.
+Products of variables and shifts by a variable whose result a conversion widens, explicit or implicit, and shifts of a narrower operand past the width of `int` (`bytes[0] << 24`). Cast one operand, and the operation runs at the wider type.
 
 Products with a constant or `sizeof` operand stay silent, as do products of operands too narrow to overflow, and conversions to `double` or `decimal`, which round in place of cutting.
 

@@ -17,6 +17,8 @@ Type name stored as text, store the type.
 
 Records and errors hold a `Type` or value in place of a CLR type name, rendered where a person reads it, and a type converting implicitly from `string` holds text by design.
 
+Types another assembly declares stay silent, as their text member is not the caller's to change.
+
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:

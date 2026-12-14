@@ -107,13 +107,6 @@ internal sealed class RhinoReceivers(ControlFlow flow, ImmutableArray<ISymbol> c
             };
 }
 
-internal static class RhinoResults {
-    internal static bool Discarded(IInvocationOperation invocation)
-        => Chain<IOperation>(invocation, static value => Consumer(value) is IConditionalAccessOperation access && Stripped(access.WhenNotNull) == value
-                ? access : null).Last() is var result
-            && Consumer(result) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation };
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocument) {
@@ -207,7 +200,7 @@ public sealed class DisplayModeOverrideRule() : RuleSource(Descriptors.s_display
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => Members(HostTypes.For(compilation).ObjectAttributes, "SetDisplayModeOverride") is { IsEmpty: false } overrides
             ? [new Rule.Members<IInvocationOperation>([.. overrides], static (invocation, _) =>
-                !RhinoResults.Discarded(invocation)
+                !Discarded(invocation)
                     ? [Diagnostic.Create(Descriptors.s_displayModeOverride, invocation.Syntax.GetLocation(), invocation.Syntax)]
                     : [])]
             : [];
@@ -274,7 +267,7 @@ public sealed class DiscardedUndoSerialRule() : RuleSource(Descriptors.s_discard
         => Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
             is { IsEmpty: false } begins
             ? [new Rule.Members<IInvocationOperation>([.. begins], static (call, _) =>
-                RhinoResults.Discarded(call)
+                Discarded(call)
                     ? [Diagnostic.Create(Descriptors.s_discardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
                     : [])]
             : [];
@@ -330,7 +323,7 @@ public sealed class LoadProtectionBesideOutRule() : RuleSource(Descriptors.s_loa
         return Members(host.PlugInInfo, "IsLoadProtected").Concat(Members(host.PlugIn, "GetLoadProtection"))
             .Where(static method => method.Parameters is [.., { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }]).ToImmutableArray() is { IsEmpty: false } protections
             ? [new Rule.Members<IInvocationOperation>([.. protections], (call, analysis) =>
-                !RhinoResults.Discarded(call) && !Presence(call)
+                !Discarded(call) && !Presence(call)
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } silent && Held(silent.Value) is { } held
                 && Extent(call).Descendants().Any(read => read != silent.Value && Read(read) && Same(Held(read), held) && (read switch {
                     ILocalReferenceOperation { IsDeclaration: false } or IParameterReferenceOperation =>
@@ -608,6 +601,19 @@ public sealed class ForeignInstanceIndexRule() : RuleSource(Descriptors.s_foreig
             })]
             : [];
     }
+}
+
+public sealed class DroppedGeometryRule() : RuleSource(Descriptors.s_droppedGeometry) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
+        => HostTypes.For(compilation).Geometry is { } geometry ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
+            call is { TargetMethod: { ReturnType.SpecialType: SpecialType.System_Boolean } method } && Containers(method).Any(space => Same(space, geometry)) && Discarded(call)
+            && (from argument in call.Arguments
+                where argument.Parameter is { RefKind: RefKind.Out, Type: { IsValueType: true, SpecialType: not SpecialType.System_Boolean } }
+                let written = argument.Value is IDeclarationExpressionOperation declared ? declared.Expression : argument.Value
+                where Variable(written) is { } held && References(call, held).Any(read => read.Syntax.SpanStart >= call.Syntax.Span.End && !Written(read))
+                select Variable(written)).FirstOrDefault() is { } result
+                ? [Diagnostic.Create(Descriptors.s_droppedGeometry, call.Syntax.GetLocation(), Label(method), result.Name)]
+                : [])] : [];
 }
 
 public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel) {

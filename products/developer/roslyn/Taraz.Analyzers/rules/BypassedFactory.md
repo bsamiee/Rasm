@@ -17,7 +17,7 @@ Constructor open beside a factory that refuses its arguments, make the construct
 
 Static factories that test their parameters and return the type inside `Fin`, `Validation`, `Either`, or `Option`, when the constructor they call with those same parameters is as accessible as they are.
 
-A constructor less accessible than its factory, one that throws, and a factory that tests none of its parameters stay silent.
+Constructors less accessible than their factory, constructors that throw, and factories that test none of their parameters stay silent.
 
 ## [03]-[MESSAGE]
 

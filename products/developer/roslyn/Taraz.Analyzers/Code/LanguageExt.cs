@@ -713,44 +713,6 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
     }
 }
 
-public sealed class PreludeShadowRule() : RuleSource(Descriptors.s_preludeShadow) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
-        INamedTypeSymbol? prelude = LanguageExtTypes.For(compilation).Prelude;
-        ImmutableHashSet<string> values = [
-            with(StringComparer.Ordinal),
-            .. (prelude?.GetMembers() ?? []).Where(static member => member is IFieldSymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public } or IPropertySymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public }).Select(static member => member.Name),
-            .. Members(prelude, "identity").Select(static member => member.Name),
-        ];
-        return prelude is null ? [] : [new SyntaxRule([
-            SyntaxKind.VariableDeclarator, SyntaxKind.Parameter, SyntaxKind.SingleVariableDesignation, SyntaxKind.ForEachStatement, SyntaxKind.FromClause, SyntaxKind.LetClause,
-            SyntaxKind.JoinClause, SyntaxKind.JoinIntoClause, SyntaxKind.QueryContinuation, SyntaxKind.LocalFunctionStatement, SyntaxKind.PropertyDeclaration, SyntaxKind.CatchDeclaration,
-        ], (declared, node) => {
-            SyntaxToken name = declared switch {
-                VariableDeclaratorSyntax declarator => declarator.Identifier,
-                ParameterSyntax parameter => parameter.Identifier,
-                SingleVariableDesignationSyntax designation => designation.Identifier,
-                ForEachStatementSyntax each => each.Identifier,
-                FromClauseSyntax range => range.Identifier,
-                LetClauseSyntax range => range.Identifier,
-                JoinClauseSyntax range => range.Identifier,
-                JoinIntoClauseSyntax range => range.Identifier,
-                QueryContinuationSyntax range => range.Identifier,
-                LocalFunctionStatementSyntax local => local.Identifier,
-                PropertyDeclarationSyntax propertyName => propertyName.Identifier,
-                CatchDeclarationSyntax caught => caught.Identifier,
-                _ => default,
-            };
-            return values.Contains(name.ValueText)
-                && node.SemanticModel.GetImportScopes(declared.SpanStart, node.CancellationToken).SelectMany(static scope => scope.Imports).Any(import => Same(import.NamespaceOrType, prelude))
-                && !(declared is PropertyDeclarationSyntax property
-                    && node.SemanticModel.GetDeclaredSymbol(property, node.CancellationToken) is { } member
-                    && (member.IsOverride || Contracted(member)))
-                ? [Diagnostic.Create(Descriptors.s_preludeShadow, name.GetLocation(), name.ValueText)]
-                : [];
-        })];
-    }
-}
-
 public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
@@ -836,7 +798,7 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
                 : SymbolEqualityComparer.Default.Equals(call.Type, element)
                     && call.Arguments.Any(static argument => Lambda(argument.Value) is { } handler && Sole(handler.Body) is IThrowOperation);
         ITypeSymbol? Carried(IInvocationOperation call, INamedTypeSymbol carrier, CancellationToken token)
-            => Returning(call, token) is { } returned && (package.Result(returned) || package.Effect(returned))
+            => Returning(call, token) is { } returned && (package.Result(returned) || package.Effect(returned)) && (Same(carrier, package.Option) || !Same(returned, package.Option))
                 ? returned
                 : Ancestor<IAnonymousFunctionOperation>(call, static _ => true) is { } thunk && Sole(thunk.Body) == call
                     && Consumer(thunk) is IDelegateCreationOperation creation
@@ -904,11 +866,11 @@ public sealed class QuadraticTraversalRule() : RuleSource(Descriptors.s_quadrati
             Receiver(call) is { } items && Same(items.Type, package.Seq) && call.TargetMethod.TypeArguments.Any(type => Same(type, package.IOModule))
             && (Consumer(call) is { } narrowing && package.Narrowed(narrowing) is { } narrowed && Stripped(narrowed) == call ? narrowing : call) is var site
             && call.Arguments.LastOrDefault()?.Value is { } step
-            && (step.DescendantsAndSelf().OfType<IInvocationOperation>().Any(inner => Among(inner.TargetMethod, acquisitions)) ? []
-                : linear.Value.SelectMany(method => Edit.Bound(site, Edit.Call(items, method.Name, step))).Take(1).ToImmutableArray()) is var edits
+            && (step.DescendantsAndSelf().OfType<IInvocationOperation>().Any(inner => Among(inner.TargetMethod, acquisitions)) ? default
+                : linear.Value.Select(method => (method.Name, Edits: Edit.Bound(site, Edit.Call(items, method.Name, step)))).FirstOrDefault(static bound => !bound.Edits.IsEmpty)) is var (loop, edits)
                 ? [Edit.Report(
-                    Descriptors.s_quadraticTraversal, Named(call), edits, call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax,
-                    linear.Value.Select(static method => $"call `{method.Name}`").FirstOrDefault() ?? "await each step in one loop inside `IO.liftAsync`")]
+                    Descriptors.s_quadraticTraversal, Named(call), loop is null ? [] : edits, call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax,
+                    loop is null ? "await each step in one loop inside `IO.liftAsync`" : $"call `{loop}`")]
                 : [])];
 
         static IEnumerable<INamedTypeSymbol> Types(INamespaceSymbol space) => space.GetTypeMembers().Concat(space.GetNamespaceMembers().SelectMany(Types));

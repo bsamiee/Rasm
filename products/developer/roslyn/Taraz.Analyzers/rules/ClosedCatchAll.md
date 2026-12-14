@@ -17,7 +17,7 @@ Catch-all arm or conditional dispatch over a closed type, union, or smart enum, 
 
 Use generated `Switch` when a switch names a smart enum or generated union case and includes a catch-all arm. Use it for `is` or `as` chains that select different cases of the same value. Patterns still work for a single predicate or projection.
 
-C# `closed` types and `union` declarations have no generated `Switch`, and the compiler accepts a `_` or `var` arm after every case without a diagnostic. Delete the arm when every case has one, and write one arm per missing case otherwise. Arms that pass the whole value on and switches over several closed values at once stay silent.
+C# `closed` types and `union` declarations have no generated `Switch`, and the compiler accepts a `_` or `var` arm after every case without a diagnostic. Delete the arm when every case has one, and write one arm per missing case otherwise. Arms that pass the whole value on and switches over a tuple of closed values stay silent.
 
 Taraz recognizes renamed ad hoc union members and generic cases. Repeated reads of a generated member count as one value only when they refer to the same receiver.
 
