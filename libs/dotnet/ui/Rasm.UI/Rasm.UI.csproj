@@ -21,6 +21,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 

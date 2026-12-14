@@ -1,7 +1,4 @@
 using System.Runtime.CompilerServices;
-using Rasm.UI.Hosting;
-using Rasm.UI.Styling;
-using Rasm.UI.Typography;
 using SkiaSharp;
 
 namespace Rasm.UI.Rendering;
@@ -13,28 +10,26 @@ public static class Capture {
     // --- [TARGETS]
 
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
-    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = new();
+    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = new();
     private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
 
     internal static SKImageInfo Info(SKSize size, float scale, bool extended, SKImageInfo format)
-        => (extended ? new SKImageInfo(0, 0, SKColorType.RgbaF16, SKAlphaType.Premul, s_linear.GetOrAdd(format.ColorSpace ?? s_document.ColorSpace, static space => space.ToLinearGamma())) : format)
+        => (extended ? format.WithColorType(SKColorType.RgbaF16).WithAlphaType(SKAlphaType.Premul) : format)
+            .WithColorSpace(s_encoded.GetOrAdd(format.ColorSpace ?? s_document.ColorSpace, static space => space.GammaIsLinear ? space.ToSrgbGamma() : space))
             .WithSize(Pixels(size, scale));
 
     // --- [RASTER]
 
-    public static Fin<SKImage> Image(Host host, StyleSheet sheet, View node, float scale, Shaping shaping, SKImageInfo format)
-        => Mount.Create(host, sheet, node, shaping).Bind(mount => {
-            SKImageInfo info = Info(mount.Scene.Layout.Frame.Size, scale, mount.Scene.Extended, format);
-            Fin<SKImage> image = Optional(SKSurface.Create(info, s_scaled)).ToFin(Fault.Of(UIReason.Refused, info)).Bind(surface => {
-                using SKSurface owned = surface;
-                owned.Canvas.Scale(scale);
-                return Painted(owned.Canvas, mount, scale, format).Map(_ => owned.Snapshot());
-            });
-            mount.Scene.Outlines.Dispose();
-            return image;
+    public static Fin<SKImage> Image(Mount mount, float scale, SKImageInfo format) {
+        SKImageInfo info = Info(mount.Scene.Layout.Frame.Size, scale, mount.Scene.Extended, format);
+        return Optional(SKSurface.Create(info, s_scaled)).ToFin(Fault.Of(UIReason.Refused, info)).Bind(surface => {
+            using SKSurface owned = surface;
+            owned.Canvas.Scale(scale);
+            return Painted(owned.Canvas, mount, scale, format).Map(_ => owned.Snapshot());
         });
+    }
 
     // --- [DOCUMENTS]
 

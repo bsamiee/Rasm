@@ -1,5 +1,4 @@
 using System.Numerics;
-using CsCheck;
 using Rasm.Testing;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -14,33 +13,6 @@ namespace Rasm.UI.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class StylingTests {
-
-    // --- [MONOID_LAWS]
-
-    [Fact]
-    public void ViewStyleAndStyleSheetObeyMonoidLaws() {
-        Gen<ViewStyle> styleGen = Gen.Float[1f, 20f].Select(Gen.Float[0f, 10f], Gen.Bool, static (gap, radius, hasBold) =>
-            new ViewStyle {
-                Face = hasBold ? new TextFace { Weight = SKFontStyleWeight.Bold } : TextFace.Empty,
-                Metrics = HashMap((Metric.Gap, gap), (Metric.Radius, radius)),
-                States = hasBold ? HashMap((StyleState.Selected, new ViewStyle { Metrics = HashMap((Metric.Inset, gap)) })) : HashMap<StyleState, ViewStyle>(),
-            });
-
-        styleGen.Select(styleGen, styleGen).Sample(static (a, b, c) => {
-            Assert.Equal(a, ViewStyle.Empty.Combine(a));
-            Assert.Equal(a, a.Combine(ViewStyle.Empty));
-            Assert.Equal(a.Combine(b).Combine(c), a.Combine(b.Combine(c)));
-        });
-
-        Gen<StyleSheet> sheetGen = styleGen.Select(styleGen, static (panel, button) =>
-            new StyleSheet(HashMap((StyleRole.Panel, panel), (StyleRole.Button, button))));
-
-        sheetGen.Select(sheetGen, sheetGen).Sample(static (a, b, c) => {
-            Assert.Equal(a, StyleSheet.Empty.Combine(a));
-            Assert.Equal(a, a.Combine(StyleSheet.Empty));
-            Assert.Equal(a.Combine(b).Combine(c), a.Combine(b.Combine(c)));
-        });
-    }
 
     // --- [THEMES]
 

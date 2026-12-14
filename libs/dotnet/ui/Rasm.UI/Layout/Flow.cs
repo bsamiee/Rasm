@@ -2,19 +2,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
-using Rasm.UI.Media;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
-using Wacton.Unicolour;
 
 namespace Rasm.UI.Layout;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior, HashMap<Seq<Key>, float> Offsets, Shaping Shaping, CultureInfo Culture);
+internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior, HashMap<Seq<Key>, Option<SKPoint>> Opened, Shaping Shaping, CultureInfo Culture);
 
 internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, PhysicalAxis Along, float Start, float Space);
 
@@ -58,10 +56,11 @@ internal static partial class Layouts {
             Seq<(LayoutNode Layout, int Ordinal)> built = node.SwitchPartially(
                 @default: static held => Segments(held.Inner.ToSeq()),
                 flex: static flex => Segments(flex.Children),
+                collapsing: static collapsing => Collapsible(collapsing),
                 grid: static grid => Segments(grid.Rows.Flatten()),
                 lazy: static lazy => lazy.Items.Choose((index, key) => lazy.Realized.Find(key).Map(realized => (Segment: key, View: realized with { Role = realized.Role | Some(lazy.Rows) }, Ordinal: index))),
                 overlay: static overlay => Segments(overlay.Base.Cons(overlay.Above)),
-                layer: static layer => (layer.Modal ? Seq<(Key Segment, View View, int Ordinal)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim }, 0)) : []) + Segments([layer.Content]),
+                layer: layer => layer.Trigger.IsSome && !pass.Opened.ContainsKey(path) ? [] : (layer.Modal ? Seq<(Key Segment, View View, int Ordinal)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim }, 0)) : []) + Segments([layer.Content.Value]),
                 choice: static choice => Segments(choice.Alternatives),
                 scroll: static scroll => Segments([scroll.Content]).Add((new Key.Handle(), new View.Box { Key = new Key.Handle(), Role = StyleRole.Scrollbar }, 1)),
                 plot: static plot => Segments(plot.Children)).Map(member => {
@@ -71,12 +70,14 @@ internal static partial class Layouts {
             (Seq<(LayoutNode Layout, int Ordinal)> layers, Seq<(LayoutNode Layout, int Ordinal)> placed) = built.Partition(static member => member.Layout.View is View.Layer);
             Seq<LayoutNode> members = placed.Map(static member => member.Layout).Strict();
             LayoutNode layout = node.Written.Match(
-                Some: text => (LayoutNode)new LayoutNode.Text(new Paragraph(pass.Shaping, text, inner, Typesetting.Resolve(pass.Shaping, inner, inner.Enclosing), pass.Culture).At(float.PositiveInfinity)) {
-                    Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing,
+                Some: text => {
+                    (Passage passage, Inking inking) = Typesetting.Composed(pass.Shaping, inner, text, pass.Culture);
+                    Paragraph paragraph = prior.Bind(static held => held.TextNode).Map(static held => held.Typeset.Paragraph).Filter(held => held.Passage == passage).IfNone(() => new Paragraph(passage));
+                    return (LayoutNode)new LayoutNode.Text(text, paragraph.Natural, inking) { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing };
                 },
                 None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing }) with {
                 Members = members,
-                Children = members.Take(node.MapPartially(@default: members.Count, choice: 1)).Strict(),
+                Children = members.Take(node.SwitchPartially(members.Count, @default: static (count, _) => count, choice: static (_, _) => 1, collapsing: static (_, collapsing) => collapsing.Items.Count)).Strict(),
                 Ordinals = placed.Map(static member => member.Ordinal).Strict(),
                 Layers = layers.Map(static member => member.Layout).Strict(),
             };
@@ -104,7 +105,7 @@ internal static partial class Layouts {
         public float Widest(Seq<LayoutNode> children, PhysicalAxis along) => children.Map(child => Reach(child, along)).Max(0f);
 
         public float Boxed(LayoutNode layout, PhysicalAxis along, float measure) {
-            float boxed = (2f * layout.Inset) + (this == MinContent && layout.View is View.Grid or View.Lazy or View.Scroll or View.Plot or View.Image ? 0f : layout.Switch(
+            float boxed = 2f * layout.Inset + (this == MinContent && layout.View.Shrinks ? 0f : layout.Switch(
                 (Fit: this, Along: along, Measure: measure),
                 box: static (held, box) => box.View.SwitchPartially(
                     (held.Fit, Layout: box, held.Along, held.Measure),
@@ -114,6 +115,7 @@ internal static partial class Layouts {
                         (_, true) => Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, Gap(held.Layout)).Map(line => held.Fit.Widest(line, held.Along)),
                         _ => [held.Fit.Widest(held.Layout.Children, held.Along)],
                     }, Gap(held.Layout)),
+                    collapsing: static (held, collapsing) => Extent(held.Fit, held.Layout, collapsing, held.Along),
                     grid: static (held, grid) => Lattice.Of(held.Layout, grid).Extent(held.Along),
                     lazy: static (held, lazy) => Lattice.Of(held.Layout, lazy).Extent(held.Along),
                     overlay: static (held, _) => held.Fit.Widest(held.Layout.Children.Take(1), held.Along),
@@ -133,7 +135,7 @@ internal static partial class Layouts {
 
     private static float Least(LayoutNode layout) => layout.Sized(PhysicalAxis.Horizontal).Definite.IfNone(() => layout.Least.Value);
 
-    internal static float Summed(Seq<float> extents, float gap) => extents.Fold(0f, static (sum, extent) => sum + extent) + (gap * int.Max(0, extents.Count - 1));
+    internal static float Summed(Seq<float> extents, float gap) => extents.Fold(0f, static (sum, extent) => sum + extent) + gap * int.Max(0, extents.Count - 1);
 
     internal static float Basis(LayoutNode layout, PhysicalAxis along, float space) => Based(layout.Sized(along), along.Of(layout.Intrinsic), space);
 
@@ -163,14 +165,14 @@ internal static partial class Layouts {
             return along.Switch(
                 (Room: available, Layout: Arranged(available)),
                 horizontal: static held => Settled(Wrapped(held.Room, held.Layout)),
-                vertical: static held => held.Layout.Switch(box: static box => (LayoutNode)box, text: Seated));
+                vertical: static held => held.Layout.Switch(box: static box => box, text: Seated));
         });
 
     private static LayoutNode Settled(LayoutNode layout) => layout with { Intrinsic = new SKSize(layout.Intrinsic.Width, IntrinsicHeight(layout, layout.Frame.Width)) };
 
     private static LayoutNode Seated(LayoutNode.Text text) {
         SKRect box = text.ContentBox;
-        return text with { Origin = new SKPoint(box.Left, box.Top + (float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Typeset.Text.Align.Y)) };
+        return text with { Origin = new SKPoint(box.Left, box.Top + float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Written.Align.Y) };
     }
 
     private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout)
@@ -183,7 +185,7 @@ internal static partial class Layouts {
                     Typeset = available.Pass.Prior.Find(wrapped.Path)
                         .Bind(static held => held.TextNode)
                         .Map(static held => held.Typeset)
-                        .Filter(held => held.Width.CompareTo(available.Space) is 0 && held.Text.Equals(wrapped.Typeset.Text) && held.Style.Equals(wrapped.Typeset.Style))
+                        .Filter(held => held.Width.CompareTo(available.Space) is 0 && ReferenceEquals(held.Paragraph, wrapped.Typeset.Paragraph))
                         .IfNone(() => wrapped.Typeset.Paragraph.At(available.Space)),
                 });
 
@@ -208,7 +210,7 @@ internal static partial class Layouts {
 
     internal static LayoutNode Aligned(AvailableSpace available, LayoutNode child, float start, float space, float align) {
         float extent = Cross(child, available.Along, space);
-        return Placed(available.Pass, child, available.Along, start + ((space - extent) * align), extent);
+        return Placed(available.Pass, child, available.Along, start + (space - extent) * align, extent);
     }
 
     private static LayoutNode Arranged(AvailableSpace available)
@@ -216,6 +218,7 @@ internal static partial class Layouts {
             available,
             @default: static (held, _) => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member)).Strict()),
             flex: static (held, flex) => Flexed(held, flex),
+            collapsing: static (held, collapsing) => Collapsed(held, collapsing),
             grid: static (held, grid) => Shown(held.Layout, Lattice.Of(held.Layout, grid).Guttered(held)),
             lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
             overlay: static (held, _) => Shown(held.Layout, Overlaid(held)),
@@ -256,7 +259,7 @@ internal static partial class Layouts {
 
     private static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children) {
         float gap = Gap(available.Layout);
-        float space = available.Space - (gap * int.Max(0, children.Count - 1));
+        float space = available.Space - gap * int.Max(0, children.Count - 1);
         Seq<float> extents = Distribute(from child in children
                                         let sizing = child.Sized(available.Along)
                                         select (Sizing: sizing, Basis: Basis(child, available.Along, space),
@@ -308,7 +311,7 @@ internal static partial class Layouts {
 
     private static LayoutNode Anchored(LayoutPass pass, LayoutNode member, PhysicalAxis axis, SKRect box, float at, float align) {
         float extent = Cross(member, axis, axis.Of(box.Size));
-        return Placed(pass, member, axis, member.Sized(axis).Stretches ? axis.Of(box.Location) : at - (align * extent), extent);
+        return Placed(pass, member, axis, member.Sized(axis).Stretches ? axis.Of(box.Location) : at - align * extent, extent);
     }
 
     // --- [DISTRIBUTION]
@@ -339,6 +342,6 @@ internal static partial class Layouts {
                 var share when share <= item.Limit => (held.Free, share, true),
                 _ => (held.Free - item.Capacity, item.Limit, false),
             }).TakeUntil(static held => held.Done).Last().Scale;
-        return items.Map((item, index) => (float)double.Min(item.Sizing.Limits.Max, extents[index] + (scale * item.Sizing.GrowWeight))).Strict();
+        return items.Map((item, index) => (float)double.Min(item.Sizing.Limits.Max, extents[index] + scale * item.Sizing.GrowWeight)).Strict();
     }
 }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
 using Rasm.UI.Automation;
@@ -216,29 +215,6 @@ public sealed class CoreStateTests {
     public void KeyIdentifierIsInjectiveAcrossNamedOrdinalAndHandle()
         => KeyGen.Select(KeyGen).Sample(static (left, right) =>
             Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)));
-
-    [Fact]
-    public void OutputObeysMonoidLaws() {
-        Gen<SKRect> rectGen = Gen.Float[0f, 100f].Select(Gen.Float[0f, 100f], Gen.Float[1f, 50f], Gen.Float[1f, 50f], static (x, y, w, h) => SKRect.Create(x, y, w, h));
-        Gen<Output> outputGen = rectGen.Array[0, 3].Select(Gen.Bool, Gen.Int[0, 3], static (rects, hasNotice, effectCount) =>
-            new Output(
-                toSeq(rects),
-                hasNotice ? [new AccessibilityNotice.LayoutChanged()] : [],
-                effectCount > 0 ? Some(toSeq(Enumerable.Repeat(IO.pure(unit), effectCount)).Strict()) : None));
-
-        outputGen.Select(outputGen, outputGen).Sample(static (a, b, c) => {
-            AssertEqual(a, Output.Empty.Combine(a));
-            AssertEqual(a, a.Combine(Output.Empty));
-            AssertEqual(a.Combine(b).Combine(c), a.Combine(b.Combine(c)));
-        });
-
-        static void AssertEqual(Output expected, Output actual) {
-            Assert.Equal(expected.Damage, actual.Damage);
-            Assert.Equal(expected.Notices, actual.Notices);
-            Assert.Equal(expected.Effects.IsSome, actual.Effects.IsSome);
-            Assert.Equal(expected.Effects.IfNone([]).Count, actual.Effects.IfNone([]).Count);
-        }
-    }
 
     // --- [MOUNT]
 

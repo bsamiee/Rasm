@@ -8,7 +8,7 @@ namespace Rasm.UI.Layout;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Ruler(int Count, float Total, Func<int, (float Start, float Extent)> At) {
-    internal static Ruler Uniform(int count, float extent, float gap) => new(count, (count * extent) + (gap * int.Max(0, count - 1)), index => (index * (extent + gap), extent));
+    internal static Ruler Uniform(int count, float extent, float gap) => new(count, count * extent + gap * int.Max(0, count - 1), index => (index * (extent + gap), extent));
 
     internal static Ruler Of(Seq<float> extents, float gap) {
         Seq<(float Start, float Extent)> spans = toSeq(extents.Offsets(0f, (start, extent) => start + extent + gap, static (extent, start) => (Start: start, Extent: extent))).Strict();
@@ -79,12 +79,12 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             HashMap<int, float> widest = spans.Filter(static span => span.Span is 1).Map(span => (span.Index, Reach: Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along)))
                 .Fold(HashMap<int, float>(), static (held, span) => held.AddOrUpdate(span.Index, most => float.Max(most, span.Reach), span.Reach));
             HashMap<int, float> reached = along != Axis ? widest : spans.Filter(static span => span.Span > 1).Fold(widest, (held, span) => {
-                float rest = Layouts.Basis(span.Layout, along, float.PositiveInfinity) - (Gap * (span.Span - 1)) - Range(span.Index, span.Span - 1).Fold(0f, (sum, line) => sum + held.Find(line).IfNone(0f));
+                float rest = Layouts.Basis(span.Layout, along, float.PositiveInfinity) - Gap * (span.Span - 1) - Range(span.Index, span.Span - 1).Fold(0f, (sum, line) => sum + held.Find(line).IfNone(0f));
                 return held.AddOrUpdate(span.Index + span.Span - 1, extent => float.Max(extent, rest), float.Max(0f, rest));
             });
             return Ruler.Of(along == Axis
                 ? toSeq(Range(0, Count)).Map(line => reached.Find(line).IfNone(0f)).Strict()
-                : Sizing.Shared(Tracks, Tracks.Map((_, track) => widest.Find(track).IfNone(0f)), space - (Gap * int.Max(0, Tracks.Count - 1))), Gap);
+                : Sizing.Shared(Tracks, Tracks.Map((_, track) => widest.Find(track).IfNone(0f)), space - Gap * int.Max(0, Tracks.Count - 1)), Gap);
         });
 
     internal float Extent(PhysicalAxis along) {
@@ -126,7 +126,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             let perLine = lattice.Tracks.Count
             let definite = lattice.Definite
             let tracks = toSeq(Range(0, perLine)).Filter(track => definite.Map(ruler => ruler.At(track)).ForAll(held => held.Start + held.Extent >= across.From && held.Start <= across.To)).Strict()
-            select toSeq(from line in toSeq(Range(first, lattice.LineAt(step, lines.To) - first + 1)) from track in tracks select (line * perLine) + track).Choose(index => node.Items.At(index))).IfNone([]);
+            select toSeq(from line in toSeq(Range(first, lattice.LineAt(step, lines.To) - first + 1)) from track in tracks select line * perLine + track).Choose(index => node.Items.At(index))).IfNone([]);
 
     internal static Option<SKRect> Reserved(LayoutNode lazy, View.Lazy node, Key key)
         => from index in node.Items.Position(key)
@@ -134,12 +134,12 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
            from extent in lattice.Line
            let at = int.DivRem(index, lattice.Tracks.Count)
            let box = lazy.ContentBox
-           let span = node.Axis.Spanned(box, node.Axis.Of(box.Location) + (at.Quotient * (extent + lattice.Gap)), extent)
+           let span = node.Axis.Spanned(box, node.Axis.Of(box.Location) + at.Quotient * (extent + lattice.Gap), extent)
            select lattice.Definite.Map(ruler => ruler.At(at.Remainder)).Map(track => node.Axis.Cross.Spanned(span, node.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span);
 
     private static (float From, float To) Window(PhysicalAxis axis, LayoutNode lazy, SKRect frame, SKRect shown) {
         float offset = axis.Of(shown.Location - frame.Location) - axis.Of(lazy.ContentBox.Location);
         float viewport = axis.Of(shown.Size);
-        return (offset - viewport, offset + (2f * viewport));
+        return (offset - viewport, offset + 2f * viewport);
     }
 }

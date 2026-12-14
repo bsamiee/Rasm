@@ -17,7 +17,7 @@ public sealed partial class ImageFit {
 
     internal static SKMatrix Mapping(SKRect from, SKRect to)
         => (from.Width > 0f ? to.Width / from.Width : 0f, from.Height > 0f ? to.Height / from.Height : 0f) switch {
-            var (x, y) => SKMatrix.CreateScaleTranslation(x, y, to.Left - (from.Left * x), to.Top - (from.Top * y)),
+            var (x, y) => SKMatrix.CreateScaleTranslation(x, y, to.Left - from.Left * x, to.Top - from.Top * y),
         };
 }
 
@@ -91,7 +91,8 @@ public sealed record GlyphSource {
     private const double Flare = 0.05d;
 
     public bool Equals([NotNullWhen(true)] GlyphSource? other)
-        => ReferenceEquals(this, other) || (other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal) && (Dark.IsSome, Tinted) == (other.Dark.IsSome, other.Tinted) && Classes == other.Classes);
+        => ReferenceEquals(this, other) || (other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal) && Tinted == other.Tinted && Classes == other.Classes
+            && Same(Light, other.Light) && (from one in Dark from shade in other.Dark select Same(one, shade)).IfNone(Dark.IsNone && other.Dark.IsNone));
 
     public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Dark.IsSome, Tinted);
 
@@ -103,6 +104,8 @@ public sealed record GlyphSource {
     internal bool Shaded(SKColorF under) => Dark.IsSome && under.ToUnicolour().RelativeLuminance < s_crossover;
 
     internal SKData Shown(bool shaded) => shaded ? Dark.IfNone(Light) : Light;
+
+    private static bool Same(SKData one, SKData other) => ReferenceEquals(one, other) || one.AsSpan().SequenceEqual(other.AsSpan());
 
     private static Fin<SKData> Read(Assembly assembly, string resource)
         => Optional(assembly.GetManifestResourceStream(resource)).ToFin(Fault.Of(UIReason.Missing, resource)).Map(static stream => stream.Using(static held => SKData.Create(held)));

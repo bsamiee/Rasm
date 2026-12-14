@@ -19,25 +19,15 @@ public sealed record Mount {
 
     // --- [STATE]
 
-    private Mount(Host host, Scene scene) => (Host, Scene, Routing, Tree) = (host, scene, Routing.Idle, AutomationElement.Projected(scene));
+    private Mount(Host host, Scene scene) => (Host, Scene, Routing) = (host, scene, Routing.Idle);
 
     public Host Host { get; internal init; }
     public Output Output { get; internal init; } = Output.Empty;
-
-    public Seq<AutomationElement> Tree {
-        get;
-        internal init {
-            field = value;
-            (Elements, Stops) = (toHashMap(AutomationElement.Flattened(value).Map(static element => (element.Id, element))), Routing.Stops(value));
-        }
-    }
 
     internal Scene Scene { get; init; }
     internal Seq<Seq<Key>> Hover { get; init; }
     internal Option<Nearest> Nearest { get; init; }
     private HashMap<Seq<Key>, Option<SKPoint>> Opened { get; init; }
-    internal HashMap<Seq<Key>, AutomationElement> Elements { get; private init; }
-    internal Seq<Seq<AutomationElement>> Stops { get; private init; }
     internal Routing Routing { get; init; }
     internal Animations Animations { get; init; } = Animations.Idle;
     internal Timers Timers { get; init; } = Timers.Idle;
@@ -45,6 +35,12 @@ public sealed record Mount {
     internal NodaTime.Duration LastTick { get; init; }
 
     // --- [DERIVED]
+
+    public Seq<AutomationElement> Tree => Scene.Tree;
+
+    internal HashMap<Seq<Key>, AutomationElement> Elements => Scene.Elements;
+
+    internal Seq<Seq<AutomationElement>> Stops => Scene.Stops;
 
     public Option<Seq<Key>> Captured => Routing.Capture.Map(static capture => capture.Owner);
 
@@ -61,11 +57,11 @@ public sealed record Mount {
 
     public Option<string> Help
         => from path in Hover.Head
-           let above = path.Inits.Rev().Choose(Elements.Find)
+           let above = path.Inits.Rev().Choose(Scene.Index.Find).Map(static layout => layout.View.Accessible)
            from help in AutomationElement.Joined(Seq(
-                   above.Choose(static element => element.Accessible.Help).Head
-                   || Scene.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => text.Typeset.Text.Content)).Head),
-                   above.Choose(static element => element.Accessible.Shortcut).Head.Map(static shortcut => shortcut.Spelled))
+                   above.Choose(static described => described.Help).Head
+                   || Scene.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => text.Written.Content)).Head),
+                   above.Choose(static described => described.Shortcut).Head.Map(static shortcut => shortcut.Spelled))
                .Somes())
            select help;
 
@@ -114,7 +110,7 @@ public sealed record Mount {
             Host = host,
             Scene = sized.Scene,
             Animations = Animations.Restyled(Scene, styled.Scene, now),
-            Output = new Output(styled.Damage + sized.Damage + (Host.Visibility == host.Visibility ? [] : Focused.Bind(sized.Scene.Bounds).ToSeq()), [], None),
+            Output = Output.Empty with { Damage = styled.Damage + sized.Damage + (Host.Visibility == host.Visibility ? [] : Focused.Bind(sized.Scene.Bounds).ToSeq()) },
         };
     }
 
@@ -124,31 +120,16 @@ public sealed record Mount {
         Mount done = routed.Then(static next => next.Opening()).Then(next => next.Revealing(this)).Then(next => next.Pruning(this)).Then(next => next.Layering(this)).Then(next => next.Hovering(this))
             .Then(next => next.Nearing(this)).Then(next => next.Fragmenting(this)).Then(next => next.Watching(this)).Then(next => next.Tweening(this, now));
         Option<Vector2> detent = done.Routing.ActiveTrack.Bind(static track => track.Detent);
-        bool projected = done.Projected(this);
-        Seq<(Option<AutomationElement> From, AutomationElement To)> shown = projected ? toSeq(done.Elements.Values).Map(element => (From: Elements.Find(element.Id), To: element)).Strict() : [];
-        bool arranged = projected && (Elements.Count != done.Elements.Count || shown.Exists(static held => held.From.ForAll(from => from.Frame != held.To.Frame)));
         return done with {
             Output = done.Output with {
                 Damage = done.Scene.Sampled(done.Output.Damage + (done.Routing.Focus != Routing.Focus ? Seq(Focused, done.Focused).Somes().Choose(done.Scene.Bounds) : [])),
-                Notices = (from held in shown
-                           from was in held.From.ToSeq()
-                           from change in toSeq(ElementChange.Items)
-                           where change.Differs(was, held.To)
-                           select (AccessibilityNotice)new AccessibilityNotice.Changed(held.To.Id, change))
-                    + (arranged ? Seq<AccessibilityNotice>(new AccessibilityNotice.LayoutChanged()) : [])
-                    + shown.Choose(held =>
-                        from interrupts in held.To.Accessible.Interrupts
-                        where held.From.ForAll(was => was.Accessible.Label != held.To.Accessible.Label || was.Accessible.Value != held.To.Accessible.Value)
-                        from text in held.To.Accessible.Spoken(done.Host.Culture)
-                        select (AccessibilityNotice)new AccessibilityNotice.Announced(text, interrupts))
+                Notices = done.Output.Notices
                     + (done.Focused != Focused ? done.Focused.Map(static path => (AccessibilityNotice)new AccessibilityNotice.FocusChanged(path)).ToSeq() : [])
                     + (detent.IsSome && detent != Routing.ActiveTrack.Bind(static track => track.Detent) ? Seq<AccessibilityNotice>(new AccessibilityNotice.Detent()) : [])
-                    + done.Output.Notices,
+                    + AccessibilityNotice.Between(Scene, done.Scene, done.Host.Culture),
             },
         };
     }
-
-    private bool Projected(Mount prior) => !ReferenceEquals(prior.Scene, Scene) || !prior.Host.Culture.Equals(Host.Culture);
 
     private Mount Opening() {
         HashMap<Seq<Key>, Option<SKPoint>> opened = Opened.Filter((path, _) => Scene.Triggered.Exists(held => held.Layout.Path == path && (held.Delay.IsNone || Over(held) || (!held.Acts.IsEmpty && Focused.Exists(focus => held.Holds(focus) || held.Anchor.Exists(anchor => focus.StartsWith(anchor)))))));
@@ -158,7 +139,7 @@ public sealed record Mount {
     private Mount Reopened(HashMap<Seq<Key>, Option<SKPoint>> opened) => (this with { Opened = opened }).Applied(Scene.Opened(opened));
 
     private Mount Revealing(Mount prior)
-        => Some(prior).Filter(Projected).Map(held => Scene.Revealed(Some(held.Scene))).Map(revealed => (this with { Tree = AutomationElement.Projected(revealed.Scene) }).Applied(revealed)).IfNone(Unhandled);
+        => ReferenceEquals(prior.Scene, Scene) ? Unhandled : Applied(Scene.Revealed(Some(prior.Scene)));
 
     private Mount Pruning(Mount prior) {
         Option<PointerCapture> captured = Routing.Capture.Filter(held =>
@@ -169,7 +150,7 @@ public sealed record Mount {
             Routing = Routing with {
                 Capture = captured,
                 Latch = latched,
-                Focus = Routing.Focus.Map(focus => Followed(prior, focus)).Filter(followed => Elements.ContainsKey(followed.Element) && (Scene.Owner(followed.Element).IsSome || Scene.ScrollerAt(followed.Element).IsSome || !Scene.Anchoring(followed.Element).IsEmpty)),
+                Focus = Routing.Focus.Map(focus => Followed(prior, focus)).Filter(followed => AutomationElement.Presents(Scene, followed.Element) && (Scene.Owner(followed.Element).IsSome || Scene.ScrollerAt(followed.Element).IsSome || !Scene.Anchoring(followed.Element).IsEmpty)),
             },
         }).WithEffects(Routing.Capture.Filter(_ => captured.IsNone).Map(static held => held.Cancelled).IfNone([]) + Routing.Latch.Filter(_ => latched.IsNone).Map(static held => held.Cancelled).IfNone([]));
     }
@@ -177,7 +158,7 @@ public sealed record Mount {
     private Focus Followed(Mount prior, Focus focus)
         => (from owner in Scene.Owner(focus.Element)
             from lead in owner.Layout.Lead
-            where lead != focus.Element && Elements.ContainsKey(lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !prior.Elements.ContainsKey(lead))
+            where lead != focus.Element && AutomationElement.Presents(Scene, lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !AutomationElement.Presents(prior.Scene, lead))
             select focus with { Element = lead }).IfNone(focus);
 
     private Mount Layering(Mount prior) {
@@ -187,7 +168,7 @@ public sealed record Mount {
         Seq<PlacedLayer> opened = layers.Filter(held => !was.Contains(held.Layout.Path) && (held.Delay.IsNone || !Over(held)));
         Seq<Seq<Key>> closed = toSeq(was).Filter(path => !now.Contains(path));
         Option<Focus> entered = opened.Last.Bind(held => Focusing(Routing.Traversed(Stops.Filter(stop => stop.Exists(element => held.Holds(element.Id))), None, 1, cycles: false), traversed: false));
-        Option<Focus> returned = Focused.IsNone ? closed.Choose(Returns.Find).Filter(focus => Elements.ContainsKey(focus.Element)).Head : None;
+        Option<Focus> returned = Focused.IsNone ? closed.Choose(Returns.Find).Filter(focus => AutomationElement.Presents(Scene, focus.Element)).Head : None;
         Seq<PlacedLayer> left = layers.Filter(held => held.Dismisses && was.Contains(held.Layout.Path) && !held.Layer.Modal && prior.Focused.Exists(held.Holds) && Focused.Exists(focus => !held.Holds(focus)));
         return (this with { Returns = Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => (Routing.Focus | prior.Routing.Focus).Map(focus => (held.Layout.Path, focus)))) })
             .Refocused(entered | returned | Routing.Focus).Then(next => next.Closed(left));
@@ -206,7 +187,7 @@ public sealed record Mount {
             Nearest = ReferenceEquals(prior.Scene, Scene) && prior.Routing.Pointer == Routing.Pointer
                 ? Nearest.Filter(near => Scene.Index.Find(near.Plot).Exists(static layout => layout.View.Plotted.IsSome))
                 : from at in Routing.Pointer
-                  from layout in Scene.Pointing.Find(layout => !layout.Path.Inits.Exists(Scene.Inert.Contains) && Scene.Visible(layout.Path).Exists(shown => shown.Contains(at)))
+                  from layout in Scene.Pointing.Find(layout => !Scene.Inert(layout.Path) && Scene.Visible(layout.Path).Exists(shown => shown.Contains(at)))
                   from near in Scene.Nearest(layout.Path, at)
                   select near,
         }).Unhandled;
@@ -225,7 +206,7 @@ public sealed record Mount {
 
     private Mount Tweening(Mount prior, NodaTime.Duration now) {
         (Animations Animations, Seq<SKRect> Damage) faded = Animations.Pruned(Scene).Fading(prior.Scene, Scene, prior.Active(), Active(), now);
-        return this with { Animations = faded.Animations, Timers = Timers.Rearmed(Scene, Routing.Pointer, Pending, now), LastTick = now, Output = new Output(faded.Damage, [], None) };
+        return this with { Animations = faded.Animations, Timers = Timers.Rearmed(Scene, Routing.Pointer, Pending, now), LastTick = now, Output = Output.Empty with { Damage = faded.Damage } };
     }
 
     private Seq<IO<Unit>> Watched(Option<Mount> prior)
@@ -250,16 +231,16 @@ public sealed record Mount {
 
     internal Mount Handled => this with { Output = Output with { Effects = Some(Output.Effects.IfNone([])) } };
 
-    internal Mount WithEffects(Seq<IO<Unit>> effects) => this with { Output = new Output([], [], Some(effects).Filter(static held => !held.IsEmpty)) };
+    internal Mount WithEffects(Seq<IO<Unit>> effects) => this with { Output = Output.Empty with { Effects = Some(effects).Filter(static held => !held.IsEmpty) } };
 
-    internal Mount Applied(SceneChange change) => this with { Scene = change.Scene, Output = new Output(change.Damage, [], None) };
+    internal Mount Applied(SceneChange change) => this with { Scene = change.Scene, Output = Output.Empty with { Damage = change.Damage } };
 
     internal Mount Then(Func<Mount, Mount> next) {
         Mount after = next(Unhandled);
         return after with { Output = Output.Combine(after.Output) };
     }
 
-    internal Mount Otherwise(Func<Mount, Mount> next) => Output.Effects.IsSome ? this : Then(next);
+    internal Mount Then(Func<Mount, Option<Mount>> next) => Then(mount => next(mount).IfNone(mount));
 
     // --- [LAYERS]
 
@@ -288,9 +269,9 @@ public sealed record Mount {
     internal Mount Refocused(Option<Focus> next)
         => next.Map(static focus => focus.Element) == Focused ? Unhandled : (this with { Routing = Routing with { Focus = next } }).Unhandled;
 
-    internal Option<Seq<Key>> Element(Seq<Key> owner, Seq<Key> over) => over.Inits.Rev().TakeWhile(prefix => prefix.Count >= owner.Count).Find(Elements.ContainsKey)
+    internal Option<Seq<Key>> Element(Seq<Key> owner, Seq<Key> over) => over.Inits.Rev().TakeWhile(prefix => prefix.Count >= owner.Count).Find(prefix => AutomationElement.Presents(Scene, prefix))
         | Scene.Index.Find(owner).Bind(layout => (layout.Lead.ToSeq() + layout.Preorder.Map(static held => held.Path))
-            .Find(entry => Elements.ContainsKey(entry) && Scene.Owner(entry).Exists(held => held.Path == owner)));
+            .Find(entry => AutomationElement.Presents(Scene, entry) && Scene.Owner(entry).Exists(held => held.Path == owner)));
 
     // --- [LOOKUPS]
 
@@ -343,11 +324,9 @@ public sealed record Mount {
             .Concat(Routing.Focus.Filter(focus => Host.Visibility.HasKeyFocus && focus.Traversed).Map(static focus => new InteractionState(focus.Element, Interaction.Focused)).ToSeq()));
 }
 
-public sealed record Output(Seq<SKRect> Damage, Seq<AccessibilityNotice> Notices, Option<Seq<IO<Unit>>> Effects) : Monoid<Output> {
-    public static Output Empty { get; } = new([], [], None);
-
-    public Option<Lifted> Lifted { get; init; }
+public sealed record Output(Seq<SKRect> Damage, Seq<AccessibilityNotice> Notices, Option<Seq<IO<Unit>>> Effects, Option<Lifted> Lifted) : Monoid<Output> {
+    public static Output Empty { get; } = new([], [], None, None);
 
     public Output Combine(Output rhs)
-        => new(Damage + rhs.Damage, Notices + rhs.Notices, (Effects | rhs.Effects).Map(_ => Effects.IfNone([]) + rhs.Effects.IfNone([]))) { Lifted = Lifted | rhs.Lifted };
+        => new(Damage + rhs.Damage, Notices + rhs.Notices, (Effects | rhs.Effects).Map(_ => Effects.IfNone([]) + rhs.Effects.IfNone([])), Lifted | rhs.Lifted);
 }

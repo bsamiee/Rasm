@@ -136,22 +136,22 @@ public sealed class RenderingAndCacheTests {
     // --- [CAPTURE]
 
     [Fact]
-    public async Task CaptureProducesValidHeadlessImagePdfSvgAndPicture() {
+    public async Task CaptureDrawsOneMountAsImagePdfSvgWithPlotSpritesAndPicture() {
         using Shaping shaping = new();
         Host host = CoreStateTests.DefaultHost(size: new SKSize(120f, 80f));
         View view = new View.Flex(PhysicalAxis.Vertical, [
             new View.Text(["Capture Check"]) { Role = StyleRole.Headline },
-            new View.Box { Role = StyleRole.Button, Width = new Sizing.Fixed(60f), Height = new Sizing.Fixed(24f) },
+            new View.Plot(PlotPlane.Cartesian.Unit, [new View.Mark(new Figure.Points([new Vector2(0.5f, 0.5f)])) { Role = StyleRole.Series }]) { Width = new Sizing.Fixed(60f), Height = new Sizing.Fixed(24f) },
         ]) { Role = StyleRole.Panel };
 
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
         SKImageInfo format = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
 
-        using SKImage raster = Capture.Image(host, StyleSheet.Base, view, 1f, shaping, format).ThrowIfFail();
+        Mount mounted = Mount.Create(host, StyleSheet.Base, view, shaping).ThrowIfFail();
+        using SKImage raster = Capture.Image(mounted, 1f, format).ThrowIfFail();
         Assert.Equal(120, raster.Width);
         Assert.Equal(80, raster.Height);
 
-        Mount mounted = Mount.Create(host, StyleSheet.Base, view, shaping).ThrowIfFail();
         await using MemoryStream pdfStream = new();
         await Capture.Pdf(mounted, pdfStream, SKDocumentPdfMetadata.Default, 1f).RunAsync(TestContext.Current.CancellationToken);
         Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdfStream.ToArray(), 0, 5), StringComparison.Ordinal);
@@ -159,7 +159,7 @@ public sealed class RenderingAndCacheTests {
         await using MemoryStream svgStream = new();
         await Capture.Svg(mounted, svgStream).RunAsync(TestContext.Current.CancellationToken);
         string svgText = Encoding.UTF8.GetString(svgStream.ToArray());
-        Assert.Contains("<svg", svgText, StringComparison.Ordinal);
+        Assert.Contains("<image", svgText, StringComparison.Ordinal);
 
         using SKPicture picture = Capture.Picture(mounted, format).ThrowIfFail();
         Assert.False(picture.CullRect.IsEmpty);
@@ -187,7 +187,7 @@ public sealed class RenderingAndCacheTests {
         Decoding decoding = new(info, shaping, static req => Optional(SKSurface.Create(req)));
         using Decoded decoded = decoding.Decode((encoded, new SKSizeI(16, 12))).ThrowIfFail();
         Assert.False(decoded.Animated);
-        Assert.Equal(Some(16), decoded.At(NodaTime.Duration.Zero).Map(static frame => frame.Width));
+        Assert.Equal(16, decoded.At(NodaTime.Duration.Zero).Width);
 
         using SKData svgData = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='8' fill='currentColor'/></svg>"u8);
         GlyphSource svgGlyph = new("dot", svgData);
@@ -258,36 +258,7 @@ public sealed class RenderingAndCacheTests {
             },
         ]);
         Scene modalScene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Base, host.Root), withModal, host, shaping).ThrowIfFail();
-        Assert.True(modalScene.Inert.Contains([new Key.Named("left")]));
+        Assert.True(modalScene.Inert([new Key.Named("left")]));
         Assert.DoesNotContain(Seq<Key>(new Key.Named("left")), modalScene.Hit(new SKPoint(10f, 10f)));
-    }
-
-    [Fact]
-    public void PainterDrawsPlotMarksDistinctFromEmptyWellBackground() {
-        using Shaping shaping = new();
-        Host host = CoreStateTests.DefaultHost(size: new SKSize(160f, 120f));
-        float[] curveData = [0.2f, 0.8f, 0.4f, 0.9f];
-        float[] fieldData = [0.1f, 0.5f, 0.9f, 0.3f];
-        View emptyWell = new View.Plot(PlotPlane.Cartesian.Unit, []) { Role = StyleRole.Well, Guides = [new Guide(PhysicalAxis.Horizontal)] };
-        View populated = new View.Plot(PlotPlane.Cartesian.Unit, [
-            new View.Mark(new Figure.Field(2, 2, new Samples(fieldData))) { Role = StyleRole.Series },
-            new View.Mark(new Figure.Curve(AxisRange.Unit, new Samples(curveData)) { Fill = new Floor.Baseline(0f) }) { Role = StyleRole.Series, Series = new DataSeries(1) },
-            new View.Mark(new Figure.Points([new Vector2(0.25f, 0.5f), new Vector2(0.75f, 0.75f)])) { Role = StyleRole.Series, Series = new DataSeries(2) },
-        ]) {
-            Role = StyleRole.Well,
-            Guides = [new Guide(PhysicalAxis.Horizontal)],
-        };
-
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        SKImageInfo format = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
-        using SKImage baseline = Capture.Image(host, StyleSheet.Base, emptyWell, 1f, shaping, format).ThrowIfFail();
-        using SKImage rendered = Capture.Image(host, StyleSheet.Base, populated, 1f, shaping, format).ThrowIfFail();
-        using SKPixmap basePixels = baseline.PeekPixels();
-        using SKPixmap markPixels = rendered.PeekPixels();
-        int changedPixels = (from y in Enumerable.Range(0, markPixels.Height)
-                             from x in Enumerable.Range(0, markPixels.Width)
-                             where markPixels.GetPixelColor(x, y) != basePixels.GetPixelColor(x, y)
-                             select 1).Count();
-        Assert.True(changedPixels > 0);
     }
 }

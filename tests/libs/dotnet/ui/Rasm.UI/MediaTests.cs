@@ -59,8 +59,8 @@ public sealed class MediaTests {
 
         static SKColor ApplyFilter(Filter filter, SKColor source) {
             using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-            PaintTarget target = new(srgb, SKRect.Create(4f, 4f), static _ => None, static m => m.Default, static _ => None);
-            using SKImageFilter imageFilter = Filter.Chained([filter], target).IfNone(static () => throw new InvalidOperationException());
+            PaintTarget target = new(SKRect.Create(4f, 4f), static _ => None, static m => m.Default, static _ => None);
+            using SKImageFilter imageFilter = Filter.Chained([filter], target, SKRect.Create(4f, 4f)).IfNone(static () => throw new InvalidOperationException());
             using SKSurface surface = SKSurface.Create(new SKImageInfo(4, 4, SKColorType.Rgba8888, SKAlphaType.Premul, srgb));
             using SKPaint paint = new() { Color = source, ImageFilter = imageFilter };
             surface.Canvas.Clear(SKColors.Transparent);

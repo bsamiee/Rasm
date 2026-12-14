@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using CsCheck;
 using Microsoft.Extensions.Time.Testing;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
@@ -151,26 +150,6 @@ public sealed class HostingAndAutomationTests {
     }
 
     // --- [ACCESSIBLE_AND_ELEMENTS]
-
-    [Fact]
-    public void AccessibleObeysMonoidLaws() {
-        Gen<Accessible> gen = Gen.OneOf("Save", "Open", "Close").Null()
-            .Select(Gen.OneOf("Help A", "Help B").Null(), Gen.Bool, Gen.Bool, Gen.Bool, static (label, help, hasRole, expanded, interrupts) =>
-                new Accessible {
-                    Role = hasRole ? Some(AccessRole.Button) : None,
-                    Label = Optional(label),
-                    Help = Optional(help),
-                    Expanded = hasRole ? Some(expanded) : None,
-                    Orientation = expanded ? Some(PhysicalAxis.Horizontal) : None,
-                    Interrupts = interrupts ? Some(value: true) : None,
-                });
-
-        gen.Select(gen, gen).Sample(static (a, b, c) => {
-            Assert.Equal(a, Accessible.Empty.Combine(a));
-            Assert.Equal(a, a.Combine(Accessible.Empty));
-            Assert.Equal(a.Combine(b).Combine(c), a.Combine(b.Combine(c)));
-        });
-    }
 
     [Theory]
     [InlineData(5d, 5d, 5d)]

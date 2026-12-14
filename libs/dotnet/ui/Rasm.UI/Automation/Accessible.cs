@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using Rasm.UI.Input;
@@ -104,18 +105,23 @@ public sealed record ChartDescription(string Title, Seq<AxisDescription> Axes, S
 public sealed record Accessible : Monoid<Accessible> {
     public static Accessible Empty { get; } = new();
 
-    public Option<AccessRole> Role { get; init; }
-    public Option<string> Label { get; init; }
-    public Option<string> Help { get; init; }
-    public Option<Shortcut> Shortcut { get; init; }
-    public Option<AccessValue> Value { get; init; }
-    public Option<bool> Expanded { get; init; }
-    public Option<PhysicalAxis> Orientation { get; init; }
-    public Option<bool> Interrupts { get; init; }
-    public Option<ChartDescription> Chart { get; init; }
+    [SetsRequiredMembers]
+    public Accessible() { }
+
+    private Accessible(Unit _) { }
+
+    public required Option<AccessRole> Role { get; init; }
+    public required Option<string> Label { get; init; }
+    public required Option<string> Help { get; init; }
+    public required Option<Shortcut> Shortcut { get; init; }
+    public required Option<AccessValue> Value { get; init; }
+    public required Option<bool> Expanded { get; init; }
+    public required Option<PhysicalAxis> Orientation { get; init; }
+    public required Option<bool> Interrupts { get; init; }
+    public required Option<ChartDescription> Chart { get; init; }
 
     public Accessible Combine(Accessible rhs)
-        => new() {
+        => new(unit) {
             Role = Role | rhs.Role,
             Label = Label | rhs.Label,
             Help = Help | rhs.Help,

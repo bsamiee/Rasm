@@ -22,7 +22,7 @@ internal static class Pointers {
                 cancel: static held => held.Mount.Cancel());
 
         internal Mount Uncaptured()
-            => mount.Routing.Capture.Map(capture => mount with { Routing = mount.Routing with { Capture = None }, Output = new Output([], [], Some(capture.Cancelled)) }).IfNone(mount);
+            => mount.Routing.Capture.Map(capture => mount with { Routing = mount.Routing with { Capture = None }, Output = Output.Empty with { Effects = Some(capture.Cancelled) } }).IfNone(mount);
 
         internal Mount Tracked(PointerCapture.Part part, Reply reply)
             => mount.Replied(reply, track => mount.Routing with { Capture = track.Map(held => (PointerCapture)(part with { Track = held })) });
@@ -70,7 +70,7 @@ internal static class Pointers {
             => from part in mount.Routing.Part
                from lifting in part.Track.Lifted
                where !mount.Scene.Covers(press.At)
-               select mount with { Routing = mount.Routing with { Capture = None }, Output = new Output([], [], Some(part.Track.Released(press))) { Lifted = Some(new Lifted(lifting.Payload, press.At)) } };
+               select mount with { Routing = mount.Routing with { Capture = None }, Output = Output.Empty with { Effects = Some(part.Track.Released(press)), Lifted = Some(new Lifted(lifting.Payload, press.At)) } };
 
         private Mount Slid(PointerCapture.Handle handle, SKPoint at)
             => mount.Scene.ScrollerAt(handle.Owner).Map(scroller => mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => handle.Start + scroller.ThumbRatio * scroller.Axis.Of(at - handle.From)))).IfNone(mount).Handled;

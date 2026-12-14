@@ -164,8 +164,12 @@ public abstract partial record ColorRamp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Colors {
-    private static readonly SKColorFilter s_encoded = SKColorFilter.CreateLinearToSrgbGamma();
-    private static readonly SKColorFilter s_decoded = SKColorFilter.CreateSrgbToLinearGamma();
+    private static readonly SKRuntimeColorFilterBuilder s_tint = SKRuntimeEffect.BuildColorFilter("""
+        layout(color) uniform half4 tint;
+        half4 main(half4 drawn) {
+            return half4(tint.rgb, 1.0) * (tint.a * drawn.a);
+        }
+        """);
 
     extension(SKColorF color) {
         internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
@@ -173,6 +177,11 @@ internal static class Colors {
         internal double Contrast(SKColorF ground) {
             Unicolour opaque = ground.WithAlpha(1f).ToUnicolour();
             return color.ToUnicolour().Over(opaque).Contrast(opaque);
+        }
+
+        internal SKColorFilter Tinting() {
+            using SKRuntimeEffectUniforms uniforms = new(s_tint.Effect) { ["tint"] = color };
+            return s_tint.Effect.ToColorFilter(uniforms);
         }
     }
 
@@ -184,25 +193,10 @@ internal static class Colors {
 
         internal Unicolour Over(Unicolour ground) {
             double alpha = double.Lerp(ground.Alpha.A, 1d, colour.Alpha.A);
-            (double red, double green, double blue) = colour.Mix(ground, ColourSpace.Rgb, alpha > 0d ? 1d - (colour.Alpha.A / alpha) : 0d, premultiplyAlpha: false).Rgb.Tuple;
+            (double red, double green, double blue) = colour.Mix(ground, ColourSpace.Rgb, alpha > 0d ? 1d - colour.Alpha.A / alpha : 0d, premultiplyAlpha: false).Rgb.Tuple;
             return new(colour.Configuration, ColourSpace.Rgb, red, green, blue, alpha);
         }
 
         internal SKColorF Mapped(Configuration gamut) => colour.ConvertToConfiguration(gamut).MapToRgbGamut(GamutMap.OklchChromaReduction).ToSKColorF();
-    }
-
-    extension(SKColorSpace target) {
-        internal SKColorFilter ColorMatrix(ReadOnlySpan<float> srgb)
-            => target.GammaIsLinear
-                ? SKColorFilter.CreateColorMatrix(srgb).Using(static matrix => SKColorFilter.CreateCompose(matrix, s_encoded)).Using(static inner => SKColorFilter.CreateCompose(s_decoded, inner))
-                : SKColorFilter.CreateColorMatrix(srgb);
-
-        internal SKColorFilter Tinted(SKColorF color)
-            => target.ColorMatrix([
-                0f, 0f, 0f, 0f, color.Red,
-                0f, 0f, 0f, 0f, color.Green,
-                0f, 0f, 0f, 0f, color.Blue,
-                0f, 0f, 0f, color.Alpha, 0f,
-            ]);
     }
 }

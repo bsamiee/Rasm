@@ -20,7 +20,14 @@ public abstract partial record Material {
 
     internal virtual Material Opaque => this;
 
-    internal virtual Option<SKShader> Shader(PaintTarget target) => None;
+    internal abstract Option<SKShader> Shader(PaintTarget target);
+
+    private static SKShader Pictured(SKRect frame, Action<SKCanvas> draw) {
+        using SKPictureRecorder recorder = new();
+        draw(recorder.BeginRecording(frame));
+        using SKPicture picture = recorder.EndRecording();
+        return picture.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, SKFilterMode.Linear, SKMatrix.Identity, frame);
+    }
 
     private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
         => transform.Match(
@@ -37,7 +44,7 @@ public abstract partial record Material {
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
         internal override Option<SKShader> Shader(PaintTarget target)
-            => Ramp.Dense(target.Resolve, target.Space.GammaIsLinear ? ColourSpace.RgbLinear : ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
+            => Ramp.Dense(target.Resolve, ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
     }
 
     public sealed record Drawn : Material {
@@ -64,12 +71,25 @@ public abstract partial record Material {
 
         internal override Material Opaque => s_window;
 
+        internal override Option<SKShader> Shader(PaintTarget target) => Opaque.Shader(target);
+
         internal static float Band(float scale) => 1f / scale;
     }
 
-    public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material;
+    public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
+        internal SKPaint Lined(SKColorF color, Option<SKBlender> blend) {
+            using SKPathEffect lines = SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle)));
+            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.ValueUnsafe() };
+        }
 
-    public sealed record Skin(SKImage Source, SKRectI Center) : Material;
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => target.Resolve(Color).Map(color => Lined(color, None).Using(paint => Pictured(target.Frame, canvas => canvas.DrawRect(target.Frame, paint))));
+    }
+
+    public sealed record Skin(SKImage Source, SKRectI Center) : Material {
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => Pictured(target.Frame, canvas => canvas.DrawImageNinePatch(Source, Center, target.Frame, SKFilterMode.Linear));
+    }
 
     public sealed record Noise(float Frequency, int Octaves) : Material {
         public float Seed { get; init; }
@@ -105,7 +125,7 @@ public abstract partial record GradientShape {
 
     internal abstract SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions);
 
-    private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + (frame.Width * (float)at.X), frame.Top + (frame.Height * (float)at.Y));
+    private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + frame.Width * (float)at.X, frame.Top + frame.Height * (float)at.Y);
 
     private static float Reach(SKRect frame, SKPoint from)
         => float.Hypot(float.MaxMagnitude(from.X - frame.Left, frame.Right - from.X), float.MaxMagnitude(from.Y - frame.Top, frame.Bottom - from.Y));

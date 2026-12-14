@@ -90,7 +90,7 @@ internal static class Acts {
                where !read.IsEmpty
                select mount with {
                    Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))),
-                   Output = new Output([], [new AccessibilityNotice.Announced(mount.Host.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), Interrupts: false)], Some(Seq<IO<Unit>>())),
+                   Output = Output.Empty with { Notices = [new AccessibilityNotice.Announced(mount.Host.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), Interrupts: false)], Effects = Some(Seq<IO<Unit>>()) },
                };
     }
 }

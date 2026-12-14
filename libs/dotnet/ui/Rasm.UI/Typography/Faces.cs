@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using HarfBuzzSharp;
 using Rasm.UI.Controls.Primitives;
@@ -36,26 +37,31 @@ public sealed record TextFace : Monoid<TextFace> {
 
     public static TextFace Tabular { get; } = new() { Features = HashMap((Tag.Parse("tnum"), 1u)) };
 
-    public Option<string> Family { get; init; }
-    public Option<SKFontStyleWeight> Weight { get; init; }
-    public Option<SKFontStyleWidth> Width { get; init; }
-    public Option<bool> Italic { get; init; }
-    public HashMap<Tag, float> Variations { get; init; }
-    public Option<float> LetterSpacing { get; init; }
-    public Option<float> LineHeight { get; init; }
-    public Option<UnderlineStyle> Underline { get; init; }
-    public Option<StrikeThroughStyle> StrikeThrough { get; init; }
-    public Option<FontVariant> Variant { get; init; }
-    public HashMap<Tag, uint> Features { get; init; }
-    public HashMap<ushort, ColorValue> Palette { get; init; }
-    public Option<ColorValue> Background { get; init; }
-    public Option<Halo> Halo { get; init; }
-    public Option<float> Stroked { get; init; }
-    public Option<char> Replacement { get; init; }
-    public Option<TextDirection> Direction { get; init; }
+    [SetsRequiredMembers]
+    public TextFace() { }
+
+    private TextFace(Unit _) { }
+
+    public required Option<string> Family { get; init; }
+    public required Option<SKFontStyleWeight> Weight { get; init; }
+    public required Option<SKFontStyleWidth> Width { get; init; }
+    public required Option<bool> Italic { get; init; }
+    public required HashMap<Tag, float> Variations { get; init; }
+    public required Option<float> LetterSpacing { get; init; }
+    public required Option<float> LineHeight { get; init; }
+    public required Option<UnderlineStyle> Underline { get; init; }
+    public required Option<StrikeThroughStyle> StrikeThrough { get; init; }
+    public required Option<FontVariant> Variant { get; init; }
+    public required HashMap<Tag, uint> Features { get; init; }
+    public required HashMap<ushort, ColorValue> Palette { get; init; }
+    public required Option<ColorValue> Background { get; init; }
+    public required Option<Halo> Halo { get; init; }
+    public required Option<float> Stroked { get; init; }
+    public required Option<char> Replacement { get; init; }
+    public required Option<TextDirection> Direction { get; init; }
 
     public TextFace Combine(TextFace rhs)
-        => new() {
+        => new(unit) {
             Family = rhs.Family | Family,
             Weight = rhs.Weight | Weight,
             Width = rhs.Width | Width,
@@ -82,17 +88,14 @@ internal sealed record TextStyle : IStyle {
     public int FontWeight { get; init; }
     public SKFontStyleWidth FontWidth { get; init; }
     public bool FontItalic { get; init; }
-    public UnderlineStyle Underline { get; init; }
-    public StrikeThroughStyle StrikeThrough { get; init; }
     public float LineHeight { get; init; }
-    public SKColorF TextColor { get; init; }
-    public SKColorF BackgroundColor { get; init; }
-    public SKColorF HaloColor { get; init; }
-    SKColor IStyle.TextColor => (SKColor)TextColor;
-    SKColor IStyle.BackgroundColor => (SKColor)BackgroundColor;
-    SKColor IStyle.HaloColor => (SKColor)HaloColor;
-    public float HaloWidth { get; init; }
-    public float HaloBlur { get; init; }
+    UnderlineStyle IStyle.Underline => UnderlineStyle.None;
+    StrikeThroughStyle IStyle.StrikeThrough => StrikeThroughStyle.None;
+    SKColor IStyle.TextColor => SKColors.Transparent;
+    SKColor IStyle.BackgroundColor => SKColors.Transparent;
+    SKColor IStyle.HaloColor => SKColors.Transparent;
+    float IStyle.HaloWidth => 0f;
+    float IStyle.HaloBlur => 0f;
     public float LetterSpacing { get; init; }
     public FontVariant FontVariant => FontVariant.Normal;
     public TextDirection TextDirection { get; init; }
@@ -105,6 +108,14 @@ internal sealed record TextStyle : IStyle {
     public Option<SKTypeface> Fallback { get; init; }
     public Option<CultureInfo> Language { get; init; }
     public Option<float> Cell { get; init; }
-    public Option<float> Stroked { get; init; }
-    public Option<int> Span { get; init; }
+    public Option<int> Ordinal { get; init; }
+    public Option<int> Part { get; init; }
 }
+
+internal sealed record Ink(SKColorF Color, UnderlineStyle Underline, StrikeThroughStyle StrikeThrough, Option<SKColorF> Ground, Option<(SKColorF Color, float Width, float Blur)> Halo);
+
+internal sealed record Inking(Ink Plain, Seq<Ink> Spans, Option<float> Stroked, Option<(TextRange Range, SKColorF Color)> Selection) {
+    internal Ink Of(Typeset.Run run) => run.Style.Ordinal.Bind(index => Spans.At(index)).IfNone(Plain);
+}
+
+internal sealed record Passage(Shaping Shaping, CultureInfo Culture, TextStyle Style, Seq<(string Text, TextStyle Style)> Faces, TextAlignment Alignment, Option<int> MaxLines, Option<float> MaxHeight, Fraction Truncation);

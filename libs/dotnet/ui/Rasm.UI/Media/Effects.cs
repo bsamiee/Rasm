@@ -11,8 +11,8 @@ internal delegate SKRuntimeEffect? Compiler(string sksl, out string errors);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record PaintTarget(SKColorSpace Space, SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<Metric, float> Metric, Func<GlyphSource, Option<SKPicture>> Art) {
-    internal static readonly PaintTarget s_probe = new(SKColorSpace.CreateSrgb(), SKRect.Create(1f, 1f), static _ => None, static metric => metric.Default, static _ => None);
+internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<Metric, float> Metric, Func<GlyphSource, Option<SKPicture>> Art) {
+    internal static readonly PaintTarget s_probe = new(SKRect.Create(1f, 1f), static _ => None, static metric => metric.Default, static _ => None);
 
     internal Corners Corners { get; init; } = Corners.Square;
     internal float Clock { get; init; }
@@ -112,13 +112,13 @@ public sealed partial class FilterFunction {
     private static readonly Matrix4x4 s_midGray = Matrix4x4.CreateScale(0f) with { Translation = new Vector3(0.5f) };
     private static readonly Matrix4x4 s_negative = Matrix4x4.CreateScale(-1f) with { Translation = Vector3.One };
 
-    public static readonly FilterFunction Blur = new(3f, NonNegative, static (amount, input, _) => SKImageFilter.CreateBlur(amount, amount, input));
+    public static readonly FilterFunction Blur = new(3f, NonNegative, static (amount, input) => SKImageFilter.CreateBlur(amount, amount, input));
     public static readonly FilterFunction Grayscale = new(0f, NonNegative, Matrixed(static amount => Toward(s_luminance, amount)));
     public static readonly FilterFunction Saturate = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount)));
     public static readonly FilterFunction Brightness = new(0f, NonNegative, Matrixed(Matrix4x4.CreateScale));
     public static readonly FilterFunction Contrast = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_midGray, Matrix4x4.Identity, amount)));
     public static readonly FilterFunction HueRotate = new(0f, float.IsFinite, Matrixed(static amount => MathF.SinCos(float.DegreesToRadians(amount)) switch {
-        var (sin, cos) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + (s_hueRotation * sin),
+        var (sin, cos) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + s_hueRotation * sin,
     }));
     public static readonly FilterFunction Invert = new(0f, NonNegative, Matrixed(static amount => Toward(s_negative, amount)));
     public static readonly FilterFunction Sepia = new(0f, NonNegative, Matrixed(static amount => Toward(s_sepiaMatrix, amount)));
@@ -129,7 +129,7 @@ public sealed partial class FilterFunction {
     internal partial bool Accepts(float amount);
 
     [UseDelegateFromConstructor]
-    internal partial SKImageFilter Built(float amount, SKImageFilter? input, SKColorSpace target);
+    internal partial SKImageFilter Built(float amount, SKImageFilter? input);
 
     private static bool NonNegative(float amount) => amount is >= 0f and < float.PositiveInfinity;
 
@@ -137,10 +137,10 @@ public sealed partial class FilterFunction {
 
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(full, Matrix4x4.Identity, 1f - float.Min(amount, 1f));
 
-    private static Func<float, SKImageFilter?, SKColorSpace, SKImageFilter> Matrixed(Func<float, Matrix4x4> affine)
-        => (amount, input, target) => {
+    private static Func<float, SKImageFilter?, SKImageFilter> Matrixed(Func<float, Matrix4x4> affine)
+        => (amount, input) => {
             Matrix4x4 rows = affine(amount);
-            using SKColorFilter color = target.ColorMatrix([
+            using SKColorFilter color = SKColorFilter.CreateColorMatrix([
                 rows.M11, rows.M12, rows.M13, 0f, rows.M41,
                 rows.M21, rows.M22, rows.M23, 0f, rows.M42,
                 rows.M31, rows.M32, rows.M33, 0f, rows.M43,
@@ -157,18 +157,23 @@ public abstract partial record Filter {
 
     internal static float Outset(Seq<Filter> filters) => filters.Fold(0f, static (reach, filter) => reach + filter.Reach);
 
-    internal virtual float Reach => 0f;
+    internal abstract float Reach { get; }
 
     internal virtual PaintInputs Inputs => default;
 
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
-    internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target)
+    internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region)
         => filters.Fold(Option<SKImageFilter>.None, (input, filter) =>
             filter.Built(target, input.ValueUnsafe()).Map(built => {
                 input.Filter(held => !ReferenceEquals(held, built)).Iter(static held => held.Dispose());
                 return built;
-            }) | input);
+            }) | input).Map(chained => Bounded(chained, target.Frame) ? chained : chained.Using(flooding => SKImageFilter.CreateOffset(0f, 0f, flooding, region)));
+
+    private static bool Bounded(SKImageFilter filter, SKRect frame) {
+        using SKPaint paint = new() { ImageFilter = filter };
+        return paint.GetFastBounds(frame, out _);
+    }
 
     // --- [CASES]
 
@@ -182,7 +187,7 @@ public abstract partial record Filter {
 
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
 
-        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => Function.Built(Amount, input, target.Space);
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => Function.Built(Amount, input);
     }
 
     public sealed record Displace(Material Source, float Scale) : Filter {
@@ -198,6 +203,8 @@ public abstract partial record Filter {
     public sealed record Lit(SKPoint3 Direction, ColorValue Light, float SurfaceScale, float Strength) : Filter {
         public Option<float> Shine { get; init; }
 
+        internal override float Reach => 1f;
+
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => target.Resolve(Light).Map(light => Shine.Match(
                 Some: shine => SKImageFilter.CreateDistantLitSpecular(Direction, (SKColor)light, SurfaceScale, Strength, shine, input),
@@ -205,6 +212,8 @@ public abstract partial record Filter {
     }
 
     public sealed record Magnify(float Zoom, float Inset) : Filter {
+        internal override float Reach => 0f;
+
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => SKImageFilter.CreateMagnifier(target.Frame, Zoom, Inset, new SKSamplingOptions(SKFilterMode.Linear), input);
     }
@@ -231,6 +240,8 @@ public abstract partial record Filter {
 
         private Effect(RuntimeEffect effect) => _effect = effect;
 
+        internal override float Reach => 0f;
+
         internal override PaintInputs Inputs => _effect.Inputs;
 
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default)
@@ -242,6 +253,8 @@ public abstract partial record Filter {
     }
 
     public sealed record ColorFilter(SKColorFilter Source) : Filter {
+        internal override float Reach => 0f;
+
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => SKImageFilter.CreateColorFilter(Source, input);
     }
 }
@@ -252,16 +265,16 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     public float Spread { get; init; }
     public bool Inside { get; init; }
 
-    internal float Reach => MathF.Abs(float.MaxMagnitude(X, Y)) + (FilterFunction.Blur.Reach * Blur) + MathF.Abs(Spread);
+    internal float Reach => MathF.Abs(float.MaxMagnitude(X, Y)) + FilterFunction.Blur.Reach * Blur + MathF.Abs(Spread);
 
     internal static float Outset(Seq<Shadow> shadows) => shadows.Fold(0f, static (reach, shadow) => shadow.Inside ? reach : float.Max(reach, shadow.Reach));
 
-    internal SKImageFilter Filtered(SKColorF color, SKColorSpace target) {
+    internal SKImageFilter Filtered(SKColorF color) {
         using SKImageFilter? morphed = (Inside ? -Spread : Spread) switch { > 0f and var grown => SKImageFilter.CreateDilate(grown, grown), < 0f and var shrunk => SKImageFilter.CreateErode(-shrunk, -shrunk), _ => null };
         using SKImageFilter moved = SKImageFilter.CreateOffset(X, Y, morphed);
         using SKImageFilter blurred = SKImageFilter.CreateBlur(Blur, Blur, moved);
         using SKImageFilter? hollowed = Inside ? SKImageFilter.CreateBlendMode(SKBlendMode.DstOut, background: null, foreground: blurred) : null;
-        using SKColorFilter tinted = target.Tinted(color);
+        using SKColorFilter tinted = color.Tinting();
         return SKImageFilter.CreateColorFilter(tinted, hollowed ?? blurred);
     }
 }

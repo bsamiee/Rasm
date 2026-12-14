@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using IconPacks.Lucide;
 using Rasm.UI.Motion;
@@ -17,24 +18,29 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Material>(), Strokes = Seq<Stroke>() };
 
-    public Option<Seq<Material>> Fills { get; init; }
-    public Option<Seq<Stroke>> Strokes { get; init; }
-    public Option<ColorValue> Text { get; init; }
-    public TextFace Face { get; init; } = TextFace.Empty;
-    public Option<Seq<Shadow>> Shadows { get; init; }
-    public Option<Seq<Filter>> Filters { get; init; }
-    public Option<Seq<ColorValue>> Palette { get; init; }
-    public Option<ColorRamp> Scale { get; init; }
-    public Option<Shape> Shape { get; init; }
-    public HashMap<Interaction, ColorValue> StateLayers { get; init; }
-    public Option<SKBlender> Blend { get; init; }
-    public Option<TimingCurve> Transition { get; init; }
-    public HashMap<StyleState, ViewStyle> States { get; init; }
-    public HashMap<StyleRole, ViewStyle> Within { get; init; }
-    public HashMap<Metric, float> Metrics { get; init; }
+    [SetsRequiredMembers]
+    public ViewStyle() { }
+
+    private ViewStyle(Unit _) { }
+
+    public required Option<Seq<Material>> Fills { get; init; }
+    public required Option<Seq<Stroke>> Strokes { get; init; }
+    public required Option<ColorValue> Text { get; init; }
+    public required TextFace Face { get; init; } = TextFace.Empty;
+    public required Option<Seq<Shadow>> Shadows { get; init; }
+    public required Option<Seq<Filter>> Filters { get; init; }
+    public required Option<Seq<ColorValue>> Palette { get; init; }
+    public required Option<ColorRamp> Scale { get; init; }
+    public required Option<Shape> Shape { get; init; }
+    public required HashMap<Interaction, ColorValue> StateLayers { get; init; }
+    public required Option<SKBlender> Blend { get; init; }
+    public required Option<TimingCurve> Transition { get; init; }
+    public required HashMap<StyleState, ViewStyle> States { get; init; }
+    public required HashMap<StyleRole, ViewStyle> Within { get; init; }
+    public required HashMap<Metric, float> Metrics { get; init; }
 
     public ViewStyle Combine(ViewStyle rhs)
-        => new() {
+        => new(unit) {
             Fills = rhs.Fills | Fills,
             Strokes = rhs.Strokes | Strokes,
             Text = rhs.Text | Text,

@@ -1,3 +1,5 @@
+using System.Numerics;
+using MathNet.Numerics;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -19,7 +21,7 @@ internal sealed record FillContext(Painter.Pass Pass, LayoutNode Layout, Context
             inputs.Pointing ? Pass.PointerAt(Layout) : None);
 
     internal PaintTarget Target
-        => new(Pass.Cache.Space, Frame, Color, metric => Layout.Style.Metrics[metric], glyph => Pass.Cache.Art(Layout, glyph).Bind(static media => media.Still)) {
+        => new(Frame, Color, metric => Layout.Style.Metrics[metric], glyph => Pass.Cache.Art(Layout, glyph).Bind(static media => media.Still)) {
             Corners = Layout.Corners, Clock = Pass.Clock, Pointer = Pass.PointerAt(Layout),
         };
 }
@@ -52,43 +54,32 @@ internal static class Fills {
                     ? drawn.Shader(state.Target)
                     : drawn.Shader((state with { Frame = SKRect.Create(state.Frame.Size) }).Target).Bind(shader => state.Pass.Cache.Rastered(shader, state.Frame, state.Context.Scale)))
                 .Map(shader => Shaded(state, drawn, shader)),
-            hatch: static (state, hatch) => state.Color(hatch.Color).Map(color => {
-                using SKPathEffect lines = SKPathEffect.Create2DLine(hatch.Width, SKMatrix.CreateScale(hatch.Spacing, hatch.Spacing).PostConcat(SKMatrix.CreateRotationDegrees(hatch.Angle)));
-                return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = state.Blend.ValueUnsafe() };
-            }),
+            hatch: static (state, hatch) => state.Color(hatch.Color).Map(color => hatch.Lined(color, state.Blend)),
             skin: static (state, _) => Some(new SKPaint { IsAntialias = true, Blender = state.Blend.ValueUnsafe() }));
 
     // --- [GLASS]
 
-    private const string Edge = """
-        uniform float2 size;
-        uniform float4 corners;
-        uniform float smoothing;
-        float3 edge(float2 p) {
-            float2 c = p - (size * 0.5);
-            float r = c.x > 0.0 ? (c.y > 0.0 ? corners.z : corners.y) : (c.y > 0.0 ? corners.w : corners.x);
-            float2 q = abs(c) - (size * 0.5) + r;
-            float2 m = max(q, 0.0);
-            float k = 2.0 + (2.0 * smoothing);
-            float d = pow(pow(m.x, k) + pow(m.y, k), 1.0 / k) + min(max(q.x, q.y), 0.0) - r;
-            float2 g = (q.x > 0.0 && q.y > 0.0) ? pow(m, float2(k - 1.0)) : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
-            return float3(normalize(g) * sign(c), d);
-        }
-        """;
+    private const float Spread = 0.5f;
+    private const float Detail = 8f;
+    private static readonly float s_steepest = (float)SpecialFunctions.Erf(Spread / double.Sqrt(2d));
 
-    private static readonly SKRuntimeShaderBuilder s_matte = SKRuntimeEffect.BuildShader(Edge + """
+    private static readonly SKRuntimeShaderBuilder s_slope = SKRuntimeEffect.BuildShader("""
+        uniform shader coverage;
+        uniform float reach;
+        uniform float steepest;
         half4 main(float2 p) {
-            float3 e = edge(p);
-            float rim = max(max(max(corners.x, corners.y), max(corners.z, corners.w)), 1.0);
-            float2 shift = e.xy * (1.0 - smoothstep(0.0, rim, -e.z));
-            return half4(half2(0.5 - (0.5 * shift)), 0.5, 1.0);
+            float2 rise = float2(
+                coverage.eval(p + float2(reach, 0.0)).a - coverage.eval(p - float2(reach, 0.0)).a,
+                coverage.eval(p + float2(0.0, reach)).a - coverage.eval(p - float2(0.0, reach)).a);
+            return half4(half2(0.5 + (rise * 0.5 / steepest)), 0.5, 1.0);
         }
         """);
 
-    private static readonly SKRuntimeShaderBuilder s_rim = SKRuntimeEffect.BuildShader(Edge + """
+    private static readonly SKRuntimeShaderBuilder s_rim = SKRuntimeEffect.BuildShader("""
+        uniform shader slope;
         half4 main(float2 p) {
-            float2 n = edge(p).xy;
-            return half4(half(n.y * n.y), 0.0, 0.0, 1.0);
+            float2 rise = float2(slope.eval(p).rg) - 0.5;
+            return half4(half(rise.y * rise.y / max(dot(rise, rise), 1e-6)), 0.0, 0.0, 1.0);
         }
         """);
 
@@ -110,39 +101,49 @@ internal static class Fills {
         """);
 
     private static void Glass(SKCanvas canvas, FillContext held, Material.Glass glass, Outline shape) {
-        held.Pass.Cache.Brushes.GetOrAdd(held.Key(held.Context.Scale, default), () => Rimmed(held, glass)).Iter(paint => {
+        Option<Material.Image> slope = held.Pass.Cache.Slopes.GetOrAdd((shape, held.Context.Scale), () => Sloped(held, shape));
+        slope.Bind(map => held.Pass.Cache.Brushes.GetOrAdd(held.Key(held.Context.Scale, default), () => map.Shader(held.Target).Map(shader => shader.Using(lit => Rimmed(held, glass, lit))))).Iter(paint => {
             using SKAutoCanvasRestore outside = new(canvas);
             shape.Clip(canvas, SKClipOperation.Difference);
             held.Pass.Outlined(held.Layout, held.Frame, Material.Glass.Band(held.Context.Scale)).Iter(band => band.Draw(canvas, paint));
         });
-        Option<SKImageFilter> backdrop = held.Pass.Cache.Backdrops.GetOrAdd(held.Key(held.Context.Scale, glass.Inputs), () => Filter.Chained(glass.Backdrop + (
-            from refraction in glass.Refraction
-            from map in held.Pass.Cache.Mattes.GetOrAdd((held.Frame.Size, held.Layout.Corners, held.Layout.Smoothing, held.Context.Scale), () => Displacement(held))
-            select (Filter)new Filter.Displace(new Material.Image(map), refraction)).ToSeq(), held.Target));
+        Option<SKImageFilter> backdrop = held.Pass.Cache.Backdrops.GetOrAdd(held.Key(held.Context.Scale, glass.Inputs), () => Filter.Chained(
+            glass.Backdrop + (from refraction in glass.Refraction from map in slope select (Filter)new Filter.Displace(map, refraction)).ToSeq(), held.Target, held.Frame));
         shape.Clip(canvas, SKClipOperation.Intersect);
         canvas.SaveLayer(new SKCanvasSaveLayerRec { Backdrop = backdrop.ValueUnsafe(), Flags = held.Pass.Cache.Precision });
     }
 
-    private static SKShader Edged(SKRuntimeEffect effect, FillContext held, SKMatrix local) {
-        using SKRuntimeEffectUniforms uniforms = new(effect) { ["size"] = held.Frame.Size, ["corners"] = held.Layout.Corners.Radii, ["smoothing"] = held.Layout.Smoothing };
-        using SKRuntimeEffectChildren children = new(effect);
-        return effect.ToShader(uniforms, children, local);
+    private static Option<Material.Image> Sloped(FillContext held, Outline shape) {
+        Vector4 radii = held.Layout.Corners.Clockwise;
+        float sigma = float.Max(1f, float.Max(float.Max(radii.X, radii.Y), float.Max(radii.Z, radii.W))) / FilterFunction.Blur.Reach;
+        float density = float.Min(held.Context.Scale, Detail / sigma);
+        float margin = sigma + 2f / density;
+        SKSize size = new(held.Frame.Width + 2f * margin, held.Frame.Height + 2f * margin);
+        return held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
+            using SKImageFilter blur = SKImageFilter.CreateBlur(sigma, sigma);
+            using SKPaint covered = new() { IsAntialias = true, ImageFilter = blur };
+            canvas.Translate(margin - held.Frame.Left, margin - held.Frame.Top);
+            shape.Draw(canvas, covered);
+        }).Bind(coverage => coverage.Using(source => held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
+            using SKShader sampled = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateScale(1f / density, 1f / density));
+            using SKRuntimeEffectUniforms uniforms = new(s_slope.Effect) { ["reach"] = sigma * Spread, ["steepest"] = s_steepest };
+            using SKRuntimeEffectChildren children = new(s_slope.Effect) { ["coverage"] = sampled };
+            using SKShader shader = s_slope.Effect.ToShader(uniforms, children);
+            using SKPaint paint = new() { Shader = shader };
+            canvas.DrawRect(SKRect.Create(size), paint);
+        }))).Map(map => new Material.Image(map) { Transform = Matrix3x2.CreateScale(1f / density) * Matrix3x2.CreateTranslation(-margin, -margin) });
     }
 
-    private static Option<SKImage> Displacement(FillContext held) {
-        using SKShader shader = Edged(s_matte.Effect, held, SKMatrix.Identity);
-        using SKPaint paint = new() { Shader = shader };
-        return held.Pass.Cache.Rasterized(held.Frame.Size, held.Context.Scale, SKColorType.RgbaF16, canvas => canvas.DrawRect(SKRect.Create(held.Frame.Size), paint));
-    }
-
-    private static SKPaint Rimmed(FillContext held, Material.Glass glass) {
+    private static SKPaint Rimmed(FillContext held, Material.Glass glass, SKShader slope) {
         (SKPoint side, SKPoint end) = (glass.Clear, held.Layout.Style.States.Contains(StyleState.Dark)) switch {
             (false, false) => (new SKPoint(0.8266f, 1.2402f), new SKPoint(0.8822f, 1.1543f)),
             (false, true) => (new SKPoint(0.3867f, 0.4890f), new SKPoint(0.5761f, 0.7615f)),
             (true, false) => (new SKPoint(0.7731f, 1.3750f), new SKPoint(1f, 1f)),
             (true, true) => (new SKPoint(0.6434f, 1.1787f), new SKPoint(1f, 1f)),
         };
-        using SKShader shader = Edged(s_rim.Effect, held, SKMatrix.CreateTranslation(held.Frame.Left, held.Frame.Top));
+        using SKRuntimeEffectUniforms plain = new(s_rim.Effect);
+        using SKRuntimeEffectChildren children = new(s_rim.Effect) { ["slope"] = slope };
+        using SKShader shader = s_rim.Effect.ToShader(plain, children);
         using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = side, ["end"] = end };
         using SKBlender blender = s_lightness.Effect.ToBlender(curves);
         return new SKPaint { IsAntialias = true, Shader = shader, Blender = blender };

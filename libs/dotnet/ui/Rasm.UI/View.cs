@@ -62,7 +62,17 @@ public abstract partial record View {
 
     internal static View Divider(PhysicalAxis container) => new Box { Role = StyleRole.Divider, Accessible = new Accessible { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
-    internal bool AcceptsBackground => MapPartially(@default: true, mark: false, image: false);
+    internal bool AcceptsBackground
+        => Map(box: true, flex: true, collapsing: true, grid: true, lazy: true, overlay: true, layer: true, choice: true, scroll: true, plot: true, pin: true, mark: false, text: true, glyph: true, image: false, slot: true);
+
+    internal bool Covers
+        => Map(box: false, flex: false, collapsing: false, grid: false, lazy: false, overlay: false, layer: false, choice: false, scroll: false, plot: false, pin: false, mark: true, text: true, glyph: true, image: true, slot: true);
+
+    internal bool Shrinks
+        => Map(box: false, flex: false, collapsing: false, grid: true, lazy: true, overlay: false, layer: false, choice: false, scroll: true, plot: true, pin: false, mark: false, text: false, glyph: false, image: true, slot: false);
+
+    internal bool InheritsStates
+        => Role.IsNone || Map(box: false, flex: false, collapsing: false, grid: false, lazy: false, overlay: false, layer: false, choice: false, scroll: false, plot: false, pin: false, mark: false, text: true, glyph: true, image: false, slot: false);
 
     internal bool Animated => SwitchPartially(@default: static _ => false, glyph: static glyph => glyph.Art.Animated, image: static image => image.Source.Switch(still: static _ => false, encoded: static encoded => encoded.FrameCount > 1));
 
@@ -82,7 +92,7 @@ public abstract partial record View {
             slot: static _ => Some(Option<Text>.None));
 
     internal Option<View> Inner
-        => SwitchPartially(@default: static _ => None, overlay: static overlay => Some(overlay.Base), layer: static layer => Some(layer.Content), pin: static pin => Some(pin.Content));
+        => SwitchPartially(@default: static _ => None, overlay: static overlay => Some(overlay.Base), layer: static layer => layer.Trigger.IsNone ? Some(layer.Content.Value) : None, pin: static pin => Some(pin.Content));
 
     internal Option<PhysicalAxis> MainAxis
         => SwitchPartially(
@@ -90,6 +100,7 @@ public abstract partial record View {
             flex: static flex => Some(flex.Axis),
             lazy: static lazy => Some(lazy.Axis),
             choice: static choice => Some(choice.Axis),
+            collapsing: static collapsing => Some(collapsing.Axis),
             scroll: static scroll => Some(scroll.Axis));
 
     internal Option<PlotPlane> Plotted => SwitchPartially(@default: static _ => None, plot: static plot => Some(plot.Plane));
@@ -107,6 +118,11 @@ public abstract partial record View {
         public bool Wraps { get; init; }
     }
 
+    public sealed record Collapsing(PhysicalAxis Axis, Seq<View> Items, Func<Seq<Key>, View> Trigger) : View {
+        public CollapseEnd From { get; init; } = CollapseEnd.End;
+        public HashSet<Key> Kept { get; init; }
+    }
+
     public sealed record Grid(Tracks Columns, Seq<Seq<View>> Rows) : View;
 
     public sealed record Lazy(PhysicalAxis Axis, Tracks Across, Seq<Key> Items) : View {
@@ -117,7 +133,9 @@ public abstract partial record View {
 
     public sealed record Overlay(View Base, Seq<View> Above) : View;
 
-    public sealed record Layer(View Content) : View {
+    public sealed record Layer(Lazy<View> Content) : View {
+        public Layer(View content) : this(new Lazy<View>(content)) { }
+
         public Option<Seq<Key>> Anchor { get; init; } = Some(Seq<Key>());
         public UnitPoint Side { get; init; } = UnitPoint.Bottom;
         public float Gap { get; init; }

@@ -2,8 +2,17 @@ namespace Rasm.UI.Styling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class StyleRole {
+public sealed class StyleRole {
+
+    // --- [LINEAGE]
+
+    public StyleRole() => Lineage = [this];
+
+    public StyleRole(StyleRole origin) => Lineage = this.Cons(origin.Lineage);
+
+    internal Seq<StyleRole> Lineage { get; }
+
+    public bool Is(StyleRole role) => Lineage.Exists(held => ReferenceEquals(held, role));
 
     // --- [SURFACES]
 

@@ -25,11 +25,11 @@ internal sealed record RoleStyle {
     internal RoleStyle(Theme theme, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing) {
         (Role, Enclosing) = (role, enclosing);
         States = stated.Union(enclosing.Map(static held => held.States.Filter(static state => state.Inherited)).IfNone([])).Union(theme.States);
-        ViewStyle row = sheet.Styles.Find(role).IfNone(ViewStyle.Empty);
+        ViewStyle row = role.Lineage.Rev().Choose(sheet.Styles.Find).Fold(ViewStyle.Empty, static (held, over) => held.Combine(over));
         bool dims = enclosing.ForAll(static held => !held.Dimmed) && States.Contains(StyleState.Disabled)
-            && !row.States.ContainsKey(StyleState.Disabled) && !toSeq(Channel.Items).Exists(channel => theme.Chrome.ContainsKey(new Token(role, channel) { State = StyleState.Disabled }));
+            && !row.States.ContainsKey(StyleState.Disabled) && !role.Lineage.Exists(held => toSeq(Channel.Items).Exists(channel => theme.Chrome.ContainsKey(new Token(held, channel) { State = StyleState.Disabled })));
         Dimmed = dims || enclosing.Exists(static held => held.Dimmed);
-        Opacity = dims ? (theme.DisabledOpacity(static color => color.RgbLinear.Triplet), theme.DisabledOpacity(static color => color.Rgb.Triplet)) : (1f, 1f);
+        Opacity = dims ? theme.DisabledOpacity : 1f;
         Shown = Dimmed ? States.Remove(StyleState.Disabled) : States;
         Seq<StyleState> ranked = toSeq(StyleState.Items).Filter(Shown.Contains).Strict();
         Precedence = ranked.Rev().Map(static state => Some(state)).Add(None).Strict();
@@ -61,7 +61,7 @@ internal sealed record RoleStyle {
     internal TextFace Face { get; }
     internal TimingCurve Transition => Cascaded.Transition.IfNone(s_instant);
     internal bool Dimmed { get; }
-    internal (float Linear, float Encoded) Opacity { get; }
+    internal float Opacity { get; }
     internal float Overhang { get; }
     private bool UnderGlass { get; }
 
@@ -98,7 +98,7 @@ internal sealed record Cascade(Theme Theme, StyleSheet Sheet, RoleStyle Enclosin
     internal Cascade Entered(View node) {
         Cascade sheeted = node.Sheet.Styles.IsEmpty ? this : this with { Sheet = Sheet.Combine(node.Sheet) };
         return node.Role.IsNone && node.States.IsEmpty ? sheeted : sheeted._entered.GetOrAdd(
-            (node.Role, node.States, node.Role.IsNone || node is View.Text or View.Glyph, node.AcceptsBackground), static (key, held) => {
+            (node.Role, node.States, node.InheritsStates, node.AcceptsBackground), static (key, held) => {
                 RoleStyle style = held.Resolve(key.Role.IfNone(held.Enclosing.Role), key.Inherits ? key.States.Union(held.Enclosing.States) : key.States);
                 return held with {
                     Sheet = key.Role.Map(_ => style.Cascaded.Within).Filter(static within => !within.IsEmpty).Map(within => held.Sheet.Combine(new StyleSheet(within))).IfNone(held.Sheet),

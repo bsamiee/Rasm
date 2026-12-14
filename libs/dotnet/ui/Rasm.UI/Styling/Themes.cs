@@ -1,6 +1,6 @@
 using System.Numerics;
+using BitFaster.Caching.Lru;
 using MathNet.Numerics.RootFinding;
-using System.Collections.Concurrent;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -179,22 +179,21 @@ public sealed partial class Theme {
 
     // --- [DISABLED]
 
-    internal float DisabledOpacity(Func<Unicolour, ColourTriplet> channels) {
-        Vector3 ground = Channels(Token.Canvas);
-        Vector3 text = (Channels(Token.CanvasText) - ground) * Chrome[Token.CanvasText].Alpha;
-        float span = Vector3.Dot(text, text);
-        return span > 0f ? float.Clamp(Vector3.Dot(text, (Channels(Token.GrayText) - ground) * Chrome[Token.GrayText].Alpha) / span, 0f, 1f) : 1f;
+    internal float DisabledOpacity {
+        get {
+            Vector3 ground = Channels(Token.Canvas);
+            Vector3 text = (Channels(Token.CanvasText) - ground) * Chrome[Token.CanvasText].Alpha;
+            float span = Vector3.Dot(text, text);
+            return span > 0f ? float.Clamp(Vector3.Dot(text, (Channels(Token.GrayText) - ground) * Chrome[Token.GrayText].Alpha) / span, 0f, 1f) : 1f;
 
-        Vector3 Channels(Token token) {
-            (double first, double second, double third) = channels(Chrome[token].ToUnicolour()).Tuple;
-            return new((float)first, (float)second, (float)third);
+            Vector3 Channels(Token token) => Chrome[token] switch { var color => new(color.Red, color.Green, color.Blue) };
         }
     }
 
     // --- [COLORS]
 
     [IgnoreMember]
-    private readonly ConcurrentDictionary<Unicolour, SKColorF> _gamuted = new();
+    private readonly FastConcurrentLru<Unicolour, SKColorF> _gamuted = new(1024);
 
     private SKColorF Gamuted(Unicolour color) => _gamuted.GetOrAdd(color, static (held, gamut) => held.Mapped(gamut), Configuration);
 
@@ -219,7 +218,7 @@ public sealed partial class Theme {
         .Map(color => Faded(color, value.Alpha));
 
     private Option<SKColorF> RoleColor(ColorValue.Current current, RoleStyle style, Option<Interaction> interaction)
-        => current.State.Map(static state => Seq(Some(state))).IfNone(style.Precedence).Choose(state => Chrome.Find(new Token(style.Role, current.Channel) { State = state, Interaction = interaction })).Head;
+        => current.State.Map(static state => Seq(Some(state))).IfNone(style.Precedence).Choose(state => style.Role.Lineage.Choose(role => Chrome.Find(new Token(role, current.Channel) { State = state, Interaction = interaction })).Head).Head;
 
     private static SKColorF Faded(SKColorF color, Fraction alpha) => color.WithAlpha(color.Alpha * (float)alpha);
 
@@ -249,7 +248,7 @@ public sealed partial class Theme {
     private const double Accuracy = 1e-6;
 
     [IgnoreMember]
-    private readonly ConcurrentDictionary<(SKColorF Color, SKColorF Ground, double Ratio), SKColorF> _lifted = new();
+    private readonly FastConcurrentLru<(SKColorF Color, SKColorF Ground, double Ratio), SKColorF> _lifted = new(1024);
 
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone)
         => style.States.Contains(StyleState.Disabled) ? color : _lifted.GetOrAdd((color, under, tone.Floor(States)), Lift, Configuration);

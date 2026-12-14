@@ -33,7 +33,7 @@ internal static class LayerStack {
         float side = layer.Side.Of(axis);
         Seq<float> starts = side is 0f ? Seq(low - layer.Gap - extent, high + layer.Gap)
             : side is 1f ? Seq(high + layer.Gap, low - layer.Gap - extent)
-            : Seq(low + (layer.Align.Of(axis) * (high - low - extent)));
+            : Seq(low + layer.Align.Of(axis) * (high - low - extent));
         return (layer.Flips ? starts : starts.Take(1)).Find(start => start >= axis.Of(window.Location) && start + extent <= axis.End(window)).IfNone(starts[0]);
     }
 
@@ -43,18 +43,14 @@ internal static class LayerStack {
         ? toSeq(SuperEnumerable.TraverseDepthFirst(root, static held => held.Children.Filter(static child => child.Layered))).Bind(static layout => layout.Layers).Strict()
         : [];
 
-    internal static (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) Stacked(
-        LayoutPass pass, Seq<LayoutNode> declared, HashMap<Seq<Key>, Option<SKPoint>> opened, SKRect window, (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) stack)
+    internal static (Seq<LayoutNode> Laid, Placements Places) Stacked(LayoutPass pass, Seq<LayoutNode> declared, SKRect window, (Seq<LayoutNode> Laid, Placements Places) stack)
         => declared.Fold(stack, (held, layer) =>
             (from placed in PlacedLayer.Of(layer)
-             let opening = opened.Find(layer.Path)
+             let opening = pass.Opened.Find(layer.Path)
              where placed.Layer.Trigger.IsNone || opening.IsSome
-             from anchor in opening.Flatten().Map(static at => SKRect.Create(at, SKSize.Empty)) || placed.Anchor.Match(
-                 Some: path => from target in held.Index.Find(path) from place in held.Places.Find(path) select place.Transform.MapRect(Place.Absolute(target.Frame, place.Origin)),
-                 None: () => Some(window))
+             from anchor in opening.Flatten().Map(static at => SKRect.Create(at, SKSize.Empty)) || placed.Anchor.Match(Some: held.Places.Frame, None: () => Some(window))
              let laid = Laid(pass, layer, placed.Layer, anchor, window)
-             select Stacked(pass, Declared(laid), opened, window, (held.Laid.Add(laid), held.Index.AddOrUpdateRange(laid.Preorder.Map(static node => (node.Path, node))),
-                 Place.Placing(laid, Place.Root(laid, window), pass.Offsets, held.Places)))).IfNone(held));
+             select Stacked(pass, Declared(laid), window, (held.Laid.Add(laid), held.Places.Raised(laid)))).IfNone(held));
 
     private static LayoutNode Laid(LayoutPass pass, LayoutNode layer, View.Layer node, SKRect anchor, SKRect window) {
         SKSize size = Layouts.Preferred(pass, layer, window.Size);

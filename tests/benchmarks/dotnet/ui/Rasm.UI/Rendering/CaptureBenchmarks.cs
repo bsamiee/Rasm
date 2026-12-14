@@ -3,9 +3,7 @@ using System.Xml.Linq;
 using BenchmarkDotNet.Attributes;
 using Microsoft.IO;
 using Rasm.Benchmarking;
-using Rasm.UI.Hosting;
 using Rasm.UI.Rendering;
-using Rasm.UI.Styling;
 using SkiaSharp;
 
 namespace Rasm.UI.Benchmarks.Rendering;
@@ -16,8 +14,6 @@ namespace Rasm.UI.Benchmarks.Rendering;
 public class CaptureBenchmarks {
     private static readonly SKDocumentPdfMetadata s_pdf = new() { Creation = DateTime.UnixEpoch, Modified = DateTime.UnixEpoch };
     private readonly RecyclableMemoryStream _stream = ProceduralFixtures.Streams.GetStream();
-    private Host? _host;
-    private View? _view;
     private Mount? _mount;
     private (ulong Image, ulong Pdf, ulong Svg) _expected;
 
@@ -26,7 +22,7 @@ public class CaptureBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        (_host, _view, _mount) = (MountFixtures.Host(Rows, MountFixtures.Persian), MountFixtures.List(Rows, TextCorpus.MixedBidi), MountFixtures.Mounted(Rows, TextCorpus.MixedBidi));
+        _mount = MountFixtures.Mounted(Rows, TextCorpus.MixedBidi);
         _expected = Digests();
     }
 
@@ -49,7 +45,7 @@ public class CaptureBenchmarks {
     }
 
     private SKImage Captured()
-        => Capture.Image(ProceduralFixtures.Required(_host), StyleSheet.Base, ProceduralFixtures.Required(_view), scale: 1f, MountFixtures.Shaping, MountFixtures.Format).ThrowIfFail();
+        => Capture.Image(ProceduralFixtures.Required(_mount), scale: 1f, MountFixtures.Format).ThrowIfFail();
 
     private (ulong Image, ulong Pdf, ulong Svg) Digests() {
         using SKImage image = Captured();

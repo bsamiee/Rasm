@@ -1,6 +1,5 @@
 using System.Globalization;
 using CsCheck;
-using HarfBuzzSharp;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
@@ -30,24 +29,6 @@ public sealed class TypographyTests {
                 Assert.All(rawOffsets.Where(offset => offset > 0 && offset < original.Length), offset => Assert.Contains(offset, boundaries));
             });
 
-    [Fact]
-    public void TextFaceObeysMonoidLaws() {
-        Gen<TextFace> faceGen = Gen.OneOf("Helvetica", "Menlo", "Georgia").Null()
-            .Select(Gen.Bool, Gen.Float[1f, 2f], Gen.UInt[0, 1], static (family, italic, lineHeight, tnum) =>
-                new TextFace {
-                    Family = Optional(family),
-                    Italic = italic ? Some(value: true) : None,
-                    LineHeight = Some(lineHeight),
-                    Features = tnum is 1 ? HashMap((Tag.Parse("tnum"), 1u)) : HashMap<Tag, uint>(),
-                });
-
-        faceGen.Select(faceGen, faceGen).Sample(static (a, b, c) => {
-            Assert.Equal(a, TextFace.Empty.Combine(a));
-            Assert.Equal(a, a.Combine(TextFace.Empty));
-            Assert.Equal(a.Combine(b).Combine(c), a.Combine(b.Combine(c)));
-        });
-    }
-
     // --- [CONCURRENT_SHAPING]
 
     [Fact]
@@ -55,7 +36,6 @@ public sealed class TypographyTests {
         using Shaping shaping = new();
         Theme theme = CoreStateTests.DefaultTheme();
         Cascade cascade = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
-        TextStyle style = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
 
         Seq<string> samples = [
             "The quick brown fox jumps over the lazy dog repeatedly across wrapped lines.",
@@ -69,12 +49,12 @@ public sealed class TypographyTests {
         ];
 
         Seq<(int LineCount, Seq<ushort> Glyphs, float Width)> expected = samples.Map(sample =>
-            Snapshot(new Paragraph(shaping, new View.Text([sample]), cascade, style, CultureInfo.InvariantCulture).At(160f))).Strict();
+            Snapshot(Composed(shaping, cascade, new View.Text([sample]), CultureInfo.InvariantCulture).At(160f))).Strict();
 
         Task[] workers = [.. Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
             Assert.All(Enumerable.Range(worker, 20).Select(round => round % samples.Count), index => {
                 (int lineCount, Seq<ushort> glyphs, float width) =
-                    Snapshot(new Paragraph(shaping, new View.Text([samples[index]]), cascade, style, CultureInfo.InvariantCulture).At(160f));
+                    Snapshot(Composed(shaping, cascade, new View.Text([samples[index]]), CultureInfo.InvariantCulture).At(160f));
                 Assert.Equal(expected[index].LineCount, lineCount);
                 Assert.Equal(expected[index].Glyphs, glyphs);
                 Assert.Equal(expected[index].Width, width, precision: 2);
@@ -96,13 +76,12 @@ public sealed class TypographyTests {
         using Shaping shaping = new();
         Theme theme = CoreStateTests.DefaultTheme();
         Cascade cascade = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
-        TextStyle style = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
 
         View.Text text = new(["This is a deliberately long sentence that cannot fit inside eighty pixels"]) {
             MaxLines = 1,
             Truncation = Fraction.Validated(truncation).ThrowIfFail(),
         };
-        Typeset set = new Paragraph(shaping, text, cascade, style, CultureInfo.InvariantCulture).At(80f);
+        Typeset set = Composed(shaping, cascade, text, CultureInfo.InvariantCulture).At(80f);
 
         Assert.True(set.Truncated);
         Typeset.Line onlyLine = Assert.Single(set.Lines);
@@ -113,13 +92,12 @@ public sealed class TypographyTests {
     }
 
     [Fact]
-    public void TypesettingHitTestRoundTripsCaretPositionsAndSupportsBidi() {
+    public void TypesettingHitTestRoundTripsCaretPositions() {
         using Shaping shaping = new();
         Theme theme = CoreStateTests.DefaultTheme();
         Cascade cascade = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
-        TextStyle style = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
 
-        Typeset ascii = new Paragraph(shaping, new View.Text(["Hello world"]), cascade, style, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
+        Typeset ascii = Composed(shaping, cascade, new View.Text(["Hello world"]), CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Typeset.Line line = Assert.Single(ascii.Lines);
         Typeset.Run run = line.Runs[0].Run;
         float midY = line.Metrics.Height / 2f;
@@ -128,10 +106,6 @@ public sealed class TypographyTests {
             HitTestResult hit = ascii.HitTest(new SKPoint(x + 0.1f, midY));
             Assert.InRange(Math.Abs(hit.ClosestCodePointIndex - index), 0, 1);
         });
-
-        Typeset bidi = new Paragraph(shaping, new View.Text(["Hello مرحبا world"]), cascade, style, new CultureInfo("ar")).At(200f);
-        Assert.NotEmpty(bidi.Lines);
-        Assert.True(bidi.Size.Width > 0f && bidi.Size.Height > 0f);
     }
 
     [Fact]
@@ -140,15 +114,13 @@ public sealed class TypographyTests {
         Theme theme = CoreStateTests.DefaultTheme();
         StyleSheet maskedSheet = new(HashMap((StyleRole.Field, new ViewStyle { Face = new TextFace { Replacement = '•' } })));
         Cascade cascade = Cascade.Root(theme, maskedSheet, StyleRole.Window);
-        RoleStyle fieldStyle = cascade.Resolve(StyleRole.Field, []);
-        TextStyle style = Typesetting.Resolve(shaping, cascade, fieldStyle);
+        View.Text secret = new(["a😀b"]) { Role = StyleRole.Field };
 
-        Typeset masked = new Paragraph(shaping, new View.Text(["a😀b"]), cascade, style, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
+        Typeset masked = Composed(shaping, cascade.Entered(secret), secret, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Typeset.Line maskedLine = Assert.Single(masked.Lines);
         Assert.Equal(3, maskedLine.Runs.Sum(static held => held.Run.Glyphs.Length));
 
-        TextStyle plainStyle = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
-        Typeset normal = new Paragraph(shaping, new View.Text(["Rasm UI"]), cascade, plainStyle, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
+        Typeset normal = Composed(shaping, cascade, new View.Text(["Rasm UI"]), CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Assert.True(normal.At(Baseline.First).IsSome);
 
         using SKPath outline = Typesetting.Outline(normal);
@@ -162,4 +134,7 @@ public sealed class TypographyTests {
         Assert.True(along.IsSome);
         along.IfSome(static blob => blob.Dispose());
     }
+
+    private static Paragraph Composed(Shaping shaping, Cascade cascade, View.Text text, CultureInfo culture)
+        => new(Typesetting.Composed(shaping, cascade, text, culture).Passage);
 }

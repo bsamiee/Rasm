@@ -43,6 +43,9 @@ public sealed class SceneHost : IDisposable {
         internal Option<Mount> Current { get; init; }
         internal Option<Func<bool, IO<Unit>>> Running { get; init; }
         internal Option<SynchronizationContext> Context { get; init; }
+        internal HashMap<Option<Seq<Key>>, Raster> Rasters { get; init; }
+
+        internal Seq<Seq<Key>> Animated => toSeq(Rasters.Values).Bind(static held => held.Cache.Animated).Distinct();
 
         internal (Session Next, Option<Fin<Mount>> Moved) Stepped(Option<Fin<Mount>> moved) => (this with { Current = moved.Bind(static held => held.ToOption()) || Current }, moved);
     }
@@ -54,7 +57,6 @@ public sealed class SceneHost : IDisposable {
     private readonly Shaping _shaping;
     private readonly Lock _gate = new();
     private Session _session = new();
-    private HashMap<Option<Seq<Key>>, Raster> _rasters;
 
     public SceneHost(SceneBackend backend, TimeProvider clock, Seq<SKTypeface> embedded = default) {
         (_backend, _clock, _epoch) = (backend, clock, clock.GetTimestamp());
@@ -69,8 +71,6 @@ public sealed class SceneHost : IDisposable {
     public IO<NodaTime.Duration> Now => IO.lift(() => _clock.GetElapsedTime(_epoch).ToDuration());
 
     public Option<SKSize> Preferred(SKSize offered) => Current.Map(held => held.Scene.Preferred(offered));
-
-    private Seq<Seq<Key>> Animated => toSeq(_rasters.Values).Bind(static held => held.Cache.Animated).Distinct();
 
     // --- [SESSIONS]
 
@@ -106,7 +106,7 @@ public sealed class SceneHost : IDisposable {
             .Bind(stepped => stepped.Moved.Match(Some: moved => IO.lift(moved).Bind(mount => Emitted(stepped.Running, mount)), None: static () => IO.pure(value: false)));
 
     private IO<bool> Emitted(Option<Func<bool, IO<Unit>>> running, Mount mount)
-        => from damaged in IO.lift(() => Damaged(mount))
+        => from damaged in IO.lift(() => Stored(held => (Damaged(held, mount), unit)))
            from invalidated in mount.Output.Damage.IsEmpty ? IO.pure(unit) : _backend.Invalidated(mount.Output.Damage.Map(static rect => SKRectI.Ceiling(rect, outwards: true)).Distinct())
            from linked in Linked(running, mount)
            from context in IO.syncContext
@@ -118,24 +118,22 @@ public sealed class SceneHost : IDisposable {
            from lifted in (from held in mount.Output.Lifted from export in _backend.Lifted select held.Transfer.Bind(transfer => export(transfer, held.At))).IfNone(IO.pure(unit))
            select mount.Output.Effects.IsSome;
 
-    private Unit Damaged(Mount mount) {
-        (Iterable<(Option<Seq<Key>> Key, Raster Value)> kept, Iterable<(Option<Seq<Key>> Key, Raster Value)> gone) = _rasters.AsIterable().Partition(entry => entry.Key.ForAll(mount.Scene.Popups.Contains));
+    private static Session Damaged(Session held, Mount mount) {
+        (Iterable<(Option<Seq<Key>> Key, Raster Value)> kept, Iterable<(Option<Seq<Key>> Key, Raster Value)> gone) = held.Rasters.AsIterable().Partition(entry => entry.Key.ForAll(mount.Scene.Popups.ContainsKey));
         gone.Iter(static entry => entry.Value.Dispose());
-        _rasters = toHashMap(kept);
-        return toSeq(_rasters.Values).Iter(held => held.Damaged(mount.Output.Damage));
+        kept.Iter(entry => entry.Value.Damaged(mount.Output.Damage));
+        return held with { Rasters = toHashMap(kept) };
     }
 
     private IO<Unit> Linked(Option<Func<bool, IO<Unit>>> held, Mount mount)
-        => from animating in IO.lift(() => mount.Animating(Animated))
+        => from animating in IO.lift(() => mount.Animating(Volatile.Read(ref _session).Animated))
            from running in held.Match(
                Some: static run => IO.pure(Some(run)),
                None: () => animating || mount.Timers.Due.IsSome
-                   ? _backend.DisplayLinked(now => from animated in IO.lift(() => Animated)
-                                                   from applied in Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Tick(now, animated))))
-                                                   select unit).Map(started => Stored(current => {
-                                                       Option<Func<bool, IO<Unit>>> kept = current.Running || Some(started);
-                                                       return (current with { Running = kept }, kept);
-                                                   }))
+                   ? _backend.DisplayLinked(now => Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Tick(now, held.Animated)))).IgnoreF().As()).Map(started => Stored(current => {
+                       Option<Func<bool, IO<Unit>>> kept = current.Running || Some(started);
+                       return (current with { Running = kept }, kept);
+                   }))
                    : IO.pure(Option<Func<bool, IO<Unit>>>.None))
            from ran in running.Traverse(run => run(animating)).As()
            select unit;
@@ -151,28 +149,29 @@ public sealed class SceneHost : IDisposable {
     // --- [DRAWING]
 
     public IO<Option<SKSurface>> Paint(float scale, Option<Seq<Key>> popup = default)
-        => from held in IO.lift(() => Volatile.Read(ref _session))
-           from now in Now
-           from drawn in IO.lift((from current in held.Current
-                                  from frame in popup.Match(
-                                      Some: path => toSeq(current.Hosted.OfType<Hosted.Popup>()).Find(hosted => hosted.Path == path).Map(static hosted => hosted.Frame),
-                                      None: Some(SKRect.Create(current.Host.Size)))
-                                  let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
-                                  where info.Width > 0 && info.Height > 0
-                                  select (Mount: current, Origin: frame.Location, Info: info))
-               .Traverse(target => Rastered(popup, target.Info, scale, target.Origin).Bind(raster => raster.Drawn(target.Mount, popup, now))).As())
+        => from now in Now
+           from drawn in IO.lift(() => Stored(held => Drawn(held, popup, scale, now)))
+           from held in IO.lift(() => Volatile.Read(ref _session))
            from linked in held.Current.Traverse(current => Linked(held.Running, current)).As()
            select drawn;
 
-    private Fin<Raster> Rastered(Option<Seq<Key>> popup, SKImageInfo info, float scale, SKPoint origin) {
-        Option<Raster> prior = _rasters.Find(popup);
-        return prior.Filter(held => held.Fits(info, scale, origin)).Match(Some: static held => held, None: () => {
+    private (Session Next, Fin<Option<SKSurface>> Drawn) Drawn(Session held, Option<Seq<Key>> popup, float scale, NodaTime.Duration now)
+        => (from current in held.Current
+            from frame in popup.Match(
+                Some: path => toSeq(current.Hosted.OfType<Hosted.Popup>()).Find(hosted => hosted.Path == path).Map(static hosted => hosted.Frame),
+                None: Some(SKRect.Create(current.Host.Size)))
+            let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
+            where info.Width > 0 && info.Height > 0
+            select (Mount: current, Raster: Rastered(held.Rasters.Find(popup), info, scale, frame.Location))).Match(
+                Some: target => (held with { Rasters = target.Raster.Map(raster => held.Rasters.AddOrUpdate(popup, raster)).IfFail(held.Rasters.Remove(popup)) },
+                    target.Raster.Bind(raster => raster.Drawn(target.Mount, popup, now)).Map(Some)),
+                None: () => (held, Option<SKSurface>.None));
+
+    private Fin<Raster> Rastered(Option<Raster> prior, SKImageInfo info, float scale, SKPoint origin)
+        => prior.Filter(held => held.Fits(info, scale, origin)).Match(Some: static held => held, None: () => {
             prior.Iter(static held => held.Dispose());
-            Fin<Raster> made = _backend.Allocated(info).Map(surface => new Raster(surface, info, new PaintCache(info, surface.SurfaceProperties, _shaping, Optional(surface.Context)), scale, origin));
-            _rasters = made.Map(held => _rasters.AddOrUpdate(popup, held)).IfFail(_rasters.Remove(popup));
-            return made;
+            return _backend.Allocated(info).Map(surface => new Raster(surface, info, new PaintCache(info, surface.SurfaceProperties, _shaping, Optional(surface.Context)), scale, origin));
         });
-    }
 
     // --- [RELEASE]
 
@@ -189,9 +188,7 @@ public sealed class SceneHost : IDisposable {
             _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             mount.Scene.Outlines.Dispose();
         });
-        toSeq(_rasters.Values).Iter(static raster => raster.Dispose());
-        _rasters = [];
-        return unit;
+        return toSeq(held.Rasters.Values).Iter(static raster => raster.Dispose());
     }
 
     public void Dispose() {

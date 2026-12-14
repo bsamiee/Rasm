@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Rasm.UI.Automation;
 using Rasm.UI.Input;
 using Rasm.UI.Media;
@@ -35,7 +34,7 @@ public sealed partial class Blending {
 public sealed record Host(SKSize Size, Theme Theme, Visibility Visibility, StyleRole Root, CultureInfo Culture) {
     private readonly Option<bool> _cycles;
 
-    public bool Cycles { get => _cycles.IfNone(Root == StyleRole.Window); init => _cycles = value; }
+    public bool Cycles { get => _cycles.IfNone(Root.Is(StyleRole.Window)); init => _cycles = value; }
     public Blending Blending { get; init; } = Blending.Raster;
     public Factor Headroom { get; init; } = Factor.Unit;
 }
