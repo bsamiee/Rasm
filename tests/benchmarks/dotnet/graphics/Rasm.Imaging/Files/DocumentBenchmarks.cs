@@ -1,5 +1,6 @@
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
+using Rasm.Benchmarking;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
@@ -8,7 +9,7 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Files")]
+[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public class DocumentBenchmarks : ImageFileWriteBenchmarks {
     private const int Plates = 4;
 

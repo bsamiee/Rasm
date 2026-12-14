@@ -11,6 +11,7 @@ add_executable(
     main.mm
     checks.mm
     evaluation.mm
+    hosts.mm
     lists.mm
     picking.mm
 )

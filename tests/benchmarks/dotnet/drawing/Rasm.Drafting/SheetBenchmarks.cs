@@ -49,10 +49,7 @@ public class SheetBenchmarks {
     [Benchmark(OperationsPerInvoke = Probes)]
     public int Locate() {
         Sheet sheet = ProceduralFixtures.Required(_sheet);
-        int located = 0;
-        foreach ((UnitsNet.Length x, UnitsNet.Length y) in _probes.AsSpan())
-            located += sheet.Locate(x, y).Map(static zone => zone.Length).IfNone(0);
-        return located;
+        return _probes.Sum(probe => sheet.Locate(probe.X, probe.Y).Map(static zone => zone.Length).IfNone(0));
     }
 
     [Benchmark]

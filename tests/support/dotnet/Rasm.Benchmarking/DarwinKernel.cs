@@ -7,10 +7,24 @@ namespace Rasm.Benchmarking;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct PerfCounts(ulong Instructions, ulong Cycles) {
-    public static PerfCounts operator -(PerfCounts left, PerfCounts right) => new(left.Instructions - right.Instructions, left.Cycles - right.Cycles);
+internal readonly record struct PerfCounts(ulong Instructions, ulong Cycles, ulong Energy) {
+    public static PerfCounts operator -(PerfCounts left, PerfCounts right) => new(left.Instructions - right.Instructions, left.Cycles - right.Cycles, left.Energy - right.Energy);
 
-    public static PerfCounts operator +(PerfCounts left, PerfCounts right) => new(left.Instructions + right.Instructions, left.Cycles + right.Cycles);
+    public static PerfCounts operator +(PerfCounts left, PerfCounts right) => new(left.Instructions + right.Instructions, left.Cycles + right.Cycles, left.Energy + right.Energy);
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 40)]
+internal readonly struct ThreadUsage {
+    [FieldOffset(0)]
+    private readonly ulong _instructions;
+
+    [FieldOffset(8)]
+    private readonly ulong _cycles;
+
+    [FieldOffset(32)]
+    private readonly ulong _energy;
+
+    public PerfCounts Counts => new(_instructions, _cycles, _energy);
 }
 
 internal readonly record struct LevelCounts(PerfCounts Performance, PerfCounts Total) {
@@ -36,6 +50,12 @@ internal readonly struct RusageInfoV6 {
 
     [FieldOffset(328)]
     public readonly ulong PerformanceCycles;
+
+    [FieldOffset(336)]
+    public readonly ulong Energy;
+
+    [FieldOffset(344)]
+    public readonly ulong PerformanceEnergy;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -47,25 +67,26 @@ internal static partial class DarwinKernel {
     private const int MaximumPerfLevels = 8;
     private const string System = "libSystem.B.dylib";
     private const int RusageInfoV6Flavor = 6;
-    private const uint ThscCpiPerPerfLevel = 2;
+    private const uint ThscTimeEnergyCpiPerPerfLevel = 6;
+    private const uint QosClassUnspecified = 0;
     private const uint QosClassUserInteractive = 0x21;
 
     // --- [COUNTERS]
 
     public static Fin<LevelCounts> ThreadCounts() {
-        Span<PerfCounts> levels = stackalloc PerfCounts[MaximumPerfLevels];
+        Span<ThreadUsage> levels = stackalloc ThreadUsage[MaximumPerfLevels];
         levels.Clear();
-        return ThreadSelfCounts(ThscCpiPerPerfLevel, levels, (nuint)(levels.Length * Unsafe.SizeOf<PerfCounts>())) switch {
-            0 => new LevelCounts(levels[0], Total(levels)),
-            _ => Failed("thread_selfcounts(THSC_CPI_PER_PERF_LEVEL)"),
+        return ThreadSelfCounts(ThscTimeEnergyCpiPerPerfLevel, levels, (nuint)(levels.Length * Unsafe.SizeOf<ThreadUsage>())) switch {
+            0 => new LevelCounts(levels[0].Counts, Total(levels)),
+            _ => Failed("thread_selfcounts(THSC_TIME_ENERGY_CPI_PER_PERF_LEVEL)"),
         };
     }
 
     public static Fin<LevelCounts> ProcessCounts()
-        => Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles), new PerfCounts(info.Instructions, info.Cycles)));
+        => Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles, info.PerformanceEnergy), new PerfCounts(info.Instructions, info.Cycles, info.Energy)));
 
-    private static PerfCounts Total(ReadOnlySpan<PerfCounts> levels)
-        => levels is [var first, .. var rest] ? first + Total(rest) : default;
+    private static PerfCounts Total(ReadOnlySpan<ThreadUsage> levels)
+        => levels is [var first, .. var rest] ? first.Counts + Total(rest) : default;
 
     // --- [FOOTPRINT]
 
@@ -82,6 +103,7 @@ internal static partial class DarwinKernel {
     public static Fin<Unit> Interactive()
         => QosClassSelf() switch {
             QosClassUserInteractive => unit,
+            QosClassUnspecified when Thread.CurrentThread.Priority is ThreadPriority.Highest => unit,
             _ => PthreadSetQosClassSelf(QosClassUserInteractive, 0) switch {
                 0 => unit,
                 var status => Error.New(status, $"pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE) failed: {Marshal.GetPInvokeErrorMessage(status)}"),
@@ -108,7 +130,7 @@ internal static partial class DarwinKernel {
     private static partial int ProcResetFootprintInterval(int pid);
 
     [LibraryImport(System, EntryPoint = "thread_selfcounts", SetLastError = true)]
-    private static partial int ThreadSelfCounts(uint kind, Span<PerfCounts> destination, nuint size);
+    private static partial int ThreadSelfCounts(uint kind, Span<ThreadUsage> destination, nuint size);
 
     [LibraryImport(System, EntryPoint = "qos_class_self")]
     private static partial uint QosClassSelf();

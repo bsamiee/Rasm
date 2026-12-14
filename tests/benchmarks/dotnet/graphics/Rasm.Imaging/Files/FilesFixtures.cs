@@ -22,6 +22,13 @@ internal static class FilesFixtures {
     internal static PixelFrame Frame(PixelExtent extent, uint seed)
         => new(Point.Empty, extent, extent, block => ProceduralFixtures.CreateHdrPlate(extent.Width, extent.Height, seed).CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
 
+    internal static ImageFile Raster(RasterRegime format, PixelExtent extent)
+        => new ImageFile.Raster(Frame(extent, 331u), ImageFile.ReadEncoding, format is RasterRegime.Png8 or RasterRegime.Png16, format switch {
+            RasterRegime.Png8 or RasterRegime.Png16 => new RasterCodec.Png(format is RasterRegime.Png16),
+            RasterRegime.Jpeg420 or RasterRegime.Jpeg444 =>
+                RasterCodec.Jpeg.Validated(90, format is RasterRegime.Jpeg420 ? JpegColor.Ratio420 : JpegColor.Ratio444).ThrowIfFail(),
+        });
+
     internal static Seq<ExrLayer<PixelFrame>> Render(PixelExtent extent, int aovs)
         => s_aovs.Take(aovs).Map((aov, index) => new ExrLayer<PixelFrame>(aov.Name, Frame(extent, (uint)(301 + index)), aov.Channels)).Strict();
 }

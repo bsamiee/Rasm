@@ -67,12 +67,10 @@ inline auto zipf_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vect
     const auto ranked = shuffled_indices(count, lcg);
     auto cumulative = std::views::indices(count) | std::views::transform([](std::size_t rank) { return 1.0 / static_cast<double>(rank + 1U); }) | std::ranges::to<std::vector>();
     std::inclusive_scan(cumulative.begin(), cumulative.end(), cumulative.begin());
-    std::vector<std::size_t> drawn(count);
-    std::ranges::generate(drawn, [&] {
+    return std::views::indices(count) | std::views::transform([&](auto) {
         const auto rank = std::ranges::distance(cumulative.begin(), std::ranges::upper_bound(cumulative, lcg.next_unit() * cumulative.back()));
         return ranked[std::ranges::min(static_cast<std::size_t>(rank), count - 1U)];
-    });
-    return drawn;
+    }) | std::ranges::to<std::vector>();
 }
 
 inline constexpr std::array<std::vector<std::size_t> (*)(std::size_t), 3> access_orders{
@@ -104,6 +102,10 @@ auto find_stale(benchmark::State& state) -> void;
 auto find_cold(benchmark::State& state) -> void;
 
 auto add_remove(benchmark::State& state, Order order_kind) -> void;
+
+auto register_batch(benchmark::State& state, bool rollback) -> void;
+
+auto foreign(benchmark::State& state) -> void;
 
 auto entries(benchmark::State& state) -> void;
 

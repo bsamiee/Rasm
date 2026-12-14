@@ -3,6 +3,9 @@
 #include <benchmark/state.h>
 
 #include <cstdint>
+#include <utility>
+
+#include "rhino/interactive/hosts.h"
 
 namespace rasm::bench::interactive {
 
@@ -37,6 +40,18 @@ auto validate_list_rows(benchmark::State& state) -> void;
 
 auto set_list_values(benchmark::State& state) -> void;
 
-auto pick(benchmark::State& state, Projection projection) -> void;
+auto host_cycle(benchmark::State& state, rasm_rhino_host_kind kind) -> void;
+
+auto release(benchmark::State& state) -> void;
+
+auto lifecycle(benchmark::State& state) -> void;
+
+auto gumball(benchmark::State& state) -> void;
+
+auto guide(benchmark::State& state) -> void;
+
+auto pick(benchmark::State& state, std::pair<Projection, ON_PickType> query) -> void;
+
+auto draw(benchmark::State& state) -> void;
 
 }

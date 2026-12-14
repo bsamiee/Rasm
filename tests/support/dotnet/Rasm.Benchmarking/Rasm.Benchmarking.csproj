@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>BenchmarkDotNet profiles per host, validators, CPU counter, footprint, QoS, and Metal GPU diagnosers, and seeded fixtures for Rasm benchmarks</Description>
+        <Description>BenchmarkDotNet profiles, validators, runtime, CPU, footprint, QoS and GPU measurements, and seeded fixtures</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
@@ -14,6 +14,11 @@
     <ItemGroup Label="Benchmarking">
         <PackageReference Include="BenchmarkDotNet" />
         <PackageReference Include="BenchmarkDotNet.Annotations" />
+    </ItemGroup>
+
+    <ItemGroup Label="Runtime Diagnostics">
+        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
+        <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

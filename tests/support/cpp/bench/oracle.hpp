@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,11 +21,10 @@ inline constexpr std::uint64_t digest_seed = 0xCBF2'9CE4'8422'2325ULL;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto mix_u64(std::uint64_t state, std::uint64_t value) noexcept [[clang::nonallocating]] -> std::uint64_t {
-    std::uint64_t mixed = value + 0x9E37'79B9'7F4A'7C15ULL;
-    mixed = (mixed ^ (mixed >> 30U)) * 0xBF58'476D'1CE4'E5B9ULL;
-    mixed = (mixed ^ (mixed >> 27U)) * 0x94D0'49BB'1331'11EBULL;
-    mixed ^= mixed >> 31U;
-    return (state ^ mixed) * 0x0000'0100'0000'01B3ULL;
+    const auto seed = value + 0x9E37'79B9'7F4A'7C15ULL;
+    const auto first = (seed ^ (seed >> 30U)) * 0xBF58'476D'1CE4'E5B9ULL;
+    const auto second = (first ^ (first >> 27U)) * 0x94D0'49BB'1331'11EBULL;
+    return (state ^ second ^ (second >> 31U)) * 0x0000'0100'0000'01B3ULL;
 }
 
 constexpr auto mix_f64(std::uint64_t state, double value) noexcept [[clang::nonallocating]] -> std::uint64_t {
@@ -46,9 +46,8 @@ constexpr auto digest_doubles(std::span<const double> values, std::uint64_t seed
 }
 
 inline auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void {
-    if (!holds && !state.skipped()) {
-        state.SkipWithError(std::string{message});
-    }
+    const auto failure = holds || state.skipped() ? std::nullopt : std::optional{message};
+    std::ranges::for_each(failure, [&state](auto reason) { state.SkipWithError(std::string{reason}); });
 }
 
 }

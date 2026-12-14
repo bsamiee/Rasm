@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
@@ -20,9 +21,7 @@ public sealed class NativeMemoryDiagnoser() : CaseDiagnoser(nameof(NativeMemoryD
     public static NativeMemoryDiagnoser Default { get; } = new();
 
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
-        => OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
-            ? new(typeof(NativeMemoryHandler), benchmarkCase.Descriptor.HasCategory(StableFootprint) ? StableFootprint : null)
-            : default;
+        => new(typeof(NativeMemoryHandler), JsonSerializer.Serialize(benchmarkCase.Descriptor.HasCategory(StableFootprint), ReadingJson.Default.Boolean));
 
     private protected override IEnumerable<Metric> Metrics(CaseReading reading)
         => reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
@@ -46,10 +45,10 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private const long Kibibyte = 1_024L;
 
     private bool _stable;
-    private (Footprint Footprint, long CommittedHeap) _before;
+    private (Footprint Footprint, long CommittedHeap, long Live) _before;
     private CaseReading _reading = new();
 
-    public void Initialize(string? serializedConfig) => _stable = serializedConfig is NativeMemoryDiagnoser.StableFootprint;
+    public void Initialize(string? serializedConfig) => _stable = JsonSerializer.Deserialize(serializedConfig ?? throw new InvalidDataException(), ReadingJson.Default.Boolean);
 
     public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) {
         _ = signal switch {
@@ -66,7 +65,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private Unit Opened() {
         Settle();
-        _before = (from reset in Reset() from footprint in Sample() select (footprint, CommittedHeap())).ThrowIfFail();
+        _before = (from reset in Reset() from footprint in Sample() select (footprint, CommittedHeap(), GC.GetTotalMemory(forceFullCollection: false))).ThrowIfFail();
         return unit;
     }
 
@@ -75,7 +74,12 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
         (long retained, long peak) = Sample()
             .Map(after => (after.CurrentBytes - _before.Footprint.CurrentBytes - (CommittedHeap() - _before.CommittedHeap), after.IntervalPeakBytes - _before.Footprint.CurrentBytes))
             .ThrowIfFail();
-        _reading = new CaseReading().Total("footprint_growth_bytes", retained).Total("footprint_bytes", peak);
+        CaseReading heap = new CaseReading().Total("live_bytes", long.Max(0, GC.GetTotalMemory(forceFullCollection: false) - _before.Live));
+        _reading = (OperatingSystem.IsMacOS(), OperatingSystem.IsLinux()) switch {
+            (true, _) => heap.Total("footprint_growth_bytes", retained).Total("footprint_bytes", peak),
+            (_, true) => heap.Total("footprint_growth_bytes", retained).Total("footprint_bytes", peak).Total("resident_peak_bytes", peak + _before.Footprint.CurrentBytes),
+            _ => heap,
+        };
         return (_stable, retained) switch {
             (true, > 0L) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
                 $"Case in category {NativeMemoryDiagnoser.StableFootprint} retained {retained} native bytes across its actual stage.")),
@@ -95,11 +99,11 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private static Fin<Unit> Reset()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
-        : Try.lift(fun(static () => File.WriteAllText(ClearRefs, ResetPeak))).Run();
+        : OperatingSystem.IsLinux() ? Try.lift(fun(static () => File.WriteAllText(ClearRefs, ResetPeak))).Run() : unit;
 
     private static Fin<Footprint> Sample()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
-        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
+        : !OperatingSystem.IsLinux() ? new Footprint() : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
             >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
             >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
             _ => held,

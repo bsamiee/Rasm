@@ -2,7 +2,7 @@ import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Number, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,13 @@ const METRIC_NAMES = new Map([
     ['LockContentionCount', 'lock_contentions'],
     ['ExceptionFrequency', 'exceptions'],
 ]);
-const ITERATION_UNIT = /(?<unit>(?<=_)(?:ns|bytes)|^cycles)$/u;
+const ITERATIONS: Record.ReadonlyRecord<string, Pick<Suite['benchmarks'][number]['metrics'][string], 'unit' | 'budget' | 'sampling'>> = {
+    instructions: { budget: 'instructions', sampling: 'sampled' },
+    cycles: { unit: 'cycles', budget: 'latency', sampling: 'sampled' },
+    energy_nj: { unit: 'nJ', budget: 'latency', sampling: 'sampled' },
+    ...Struct.Record(['gc_pause_ns', 'jit_ns'], { unit: 'ns', budget: 'latency', sampling: 'context' } as const),
+    jit_methods: { budget: 'ceiling', sampling: 'context' },
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -62,7 +68,7 @@ const Companion = Schema.fromJsonString(
 
 const decodeBdnFullJson = (
     reports: readonly { readonly file: string; readonly text: string; readonly framework?: string; readonly companions?: readonly { readonly file: string; readonly text: string }[] }[],
-    options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean },
+    options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean; readonly required?: readonly string[] },
 ): Effect.Effect<Suite, NxError> =>
     Effect.forEach(
         reports,
@@ -89,7 +95,7 @@ const decodeBdnFullJson = (
                         .values()
                         .filter(Array.isArrayNonEmpty)
                         .toArray();
-                    const invalid = launches.some((launch) => new Set(launch.map(([, row]) => row.IterationIndex)).size !== launch.length || launch.some(([, { Operations, Nanoseconds }]) => Operations <= 0 || Nanoseconds < 0));
+                    const invalid = launches.some((launch) => new Set(launch.map(([, row]) => row.IterationIndex)).size !== launch.length || launch.some(([, { Operations, Nanoseconds }]) => Operations <= 0 || Nanoseconds <= 0));
                     const findings = [
                         ...taken.flatMap(({ error }) => Array.fromNullishOr(error)),
                         ...series.flatMap(([metric, samples]) => (samples.length === rows.length ? [] : [`${metric}: got ${samples.length}, expected ${rows.length} actual workload samples`])),
@@ -107,24 +113,41 @@ const decodeBdnFullJson = (
                               ...GENERATIONS.map((key, index) => [`gen${index}_collections`, { samples: Array.make(Memory[key] / Memory.TotalOperations), budget: 'ceiling', sampling: 'sampled' }] as const),
                           ]
                         : [];
-                    const metrics = (Metrics ?? []).flatMap(({ Value, Descriptor: { Id, Unit, TheGreaterTheBetter } }) =>
-                        MEMORY_METRICS.has(Id) ? [] : [[METRIC_NAMES.get(Id) ?? Id, { samples: Array.make(Value), ...(Unit !== 'Count' && { unit: Unit }), polarity: TheGreaterTheBetter ? 'higher' : 'lower', budget: Id === 'ExceptionFrequency' ? 'zero-tolerance' : 'ceiling', sampling: 'sampled' }] as const],
-                    );
+                    const metrics = (Metrics ?? [])
+                        .filter(({ Descriptor }) => !MEMORY_METRICS.has(Descriptor.Id))
+                        .map(({ Value, Descriptor: { Id, Unit, TheGreaterTheBetter } }) => {
+                            const metric = METRIC_NAMES.get(Id) ?? Id;
+                            const contract = metric === 'exceptions' ? ({ budget: 'zero-tolerance', sampling: 'exact' } as const) : ({ budget: 'ceiling', sampling: 'sampled' } as const);
+                            return [metric, { ...contract, samples: Array.make(Value), ...(Unit !== 'Count' && { unit: Unit === 'B' ? 'bytes' : Unit }), polarity: TheGreaterTheBetter ? 'higher' : 'lower' }] as const;
+                        });
                     const entries = [
                         ...memory,
                         ...metrics,
                         ...series.map(([metric, samples]) => {
-                            const unit = ITERATION_UNIT.exec(metric)?.groups?.['unit'];
-                            return [metric, { ...rounds(samples), ...(unit !== undefined && { unit }), budget: metric === 'instructions' ? 'instructions' : 'latency', sampling: 'sampled' }] as const;
+                            const contract = Record.get(ITERATIONS, metric).pipe(Option.getOrElse(() => ({ unit: metric.endsWith('_bytes') ? 'bytes' : 'ns', budget: 'latency', sampling: 'sampled' }) as const));
+                            return [metric, { ...rounds(samples), ...contract }] as const;
                         }),
                     ];
                     const repeated = Map.groupBy(entries, ([metric]) => metric)
                         .entries()
-                        .filter(([metric, same]) => same.length > 1 || metric === 'wall_ns')
+                        .filter(([metric, same]) => same.length > 1 || metric === 'wall_ns' || metric === 'throughput')
                         .map(([metric]) => metric)
                         .toArray();
                     yield* repeated.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `${name}: BenchmarkDotNet metric ids repeat: ${repeated.join(', ')}` }, file));
-                    return Array.isArrayNonEmpty(wall) && Statistics !== null ? { name, metrics: { wall_ns: { ...rounds(wall), unit: 'ns' }, ...Record.fromEntries(entries) } } : { name, metrics: {}, error: 'BenchmarkDotNet produced no successful Actual Workload measurements' };
+                    const present = new Set(entries.map(([metric]) => metric));
+                    const required = [...(options.required ?? []), ...(present.has('cycles') || present.has('instructions') ? ['cycles', 'instructions'] : [])];
+                    const missing = required.filter((metric) => !present.has(metric));
+                    yield* Array.isArrayNonEmpty(missing) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: `${name}: incomplete diagnoser readings`, findings: missing }, file)) : Effect.void;
+                    return Array.isArrayNonEmpty(wall) && Statistics !== null
+                        ? {
+                              name,
+                              metrics: {
+                                  wall_ns: { ...rounds(wall), unit: 'ns' },
+                                  throughput: { ...rounds(Array.map(wall, (ns) => 1e9 / ns)), unit: 'ops/s', polarity: 'higher', sampling: 'context' } as const,
+                                  ...Record.fromEntries(entries),
+                              },
+                          }
+                        : { name, metrics: {}, error: 'BenchmarkDotNet produced no successful Actual Workload measurements' };
                 }),
             );
             return {

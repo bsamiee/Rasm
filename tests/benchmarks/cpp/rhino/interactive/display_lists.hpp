@@ -1,10 +1,11 @@
 #pragma once
 
+#include <benchmark/state.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <expected>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -13,14 +14,11 @@
 #include <utility>
 #include <vector>
 
+#include "../runtime.hpp"
 #include "bench/deterministic_lcg.hpp"
-#include "rhino/core/callbacks.hpp"
+#include "bench/oracle.hpp"
 #include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/viewport/state.hpp"
 
 namespace rasm::bench::interactive {
 
@@ -38,6 +36,7 @@ struct Display_list {
     std::vector<rasm_rhino_operation> operations;
     std::vector<rasm_rhino_component> components;
     std::vector<double> values;
+    std::array<rasm_rhino_drag, 1> drags;
     std::array<rasm_rhino_format, 1> formats;
     std::array<rasm_rhino_font, 1> fonts;
     std::array<rasm_rhino_style, 1> styles;
@@ -48,6 +47,7 @@ struct Display_list {
         const auto bind = [&list](rasm_rhino_display_pool pool, const auto& rows) {
             std::span{list.pools}[std::to_underlying(pool)] = {.data = std::ranges::data(rows), .count = std::ranges::size(rows)};
         };
+        bind(rasm_rhino_display_pool_drags, drags);
         bind(rasm_rhino_display_pool_parts, parts);
         bind(rasm_rhino_display_pool_primitives, primitives);
         bind(rasm_rhino_display_pool_components, components);
@@ -144,7 +144,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                              .shown = scalar(1.0),
                              .repeat = scalar(1.0),
                              .repeat_rotation = {},
-                             .input = {},
+                             .input = {.choice = 0.0, .joins = {}, .places = {}, .drag = 0U, .component = 0U, .edit = 0U, .candidate_style = 0U, .onto = 0U, .kind = rasm_rhino_input_kind_hold},
                              .primitives = {.first = index, .count = 1U},
                              .motions = {},
                              .readout = {},
@@ -168,6 +168,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
         .operations = programs | std::views::join | std::ranges::to<std::vector>(),
         .components = std::vector<rasm_rhino_component>(components),
         .values = std::views::iota(0U, components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
+        .drags = {},
         .formats = {format},
         .fonts =
             {
@@ -183,18 +184,26 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     };
 }
 
-inline auto list_of(const Display_list& list, std::weak_ptr<rhino::scene::State> owner = {}, rasm_rhino_handle handle = {}) -> std::expected<std::shared_ptr<rhino::scene::List>, rhino::Refusal> {
-    const rhino::viewport::State images{1U};
-    return rhino::scene::validate_list_rows(images.images, list.spec(), std::nullopt).and_then(rhino::scene::prepare_list_parts).transform([&](rhino::scene::Rows rows) {
-        auto made = std::make_shared<rhino::scene::List>(rhino::Registration{rasm_rhino_display_callbacks{}}, std::move(owner), handle, std::make_shared<const rhino::scene::Rows>());
-        rhino::scene::define(*made, std::move(rows));
-        return made;
+inline auto callbacks_for(std::size_t& releases) -> rasm_rhino_display_callbacks {
+    return {.on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases};
+}
+
+inline auto with_list(benchmark::State& state, const Display_list& fixture, auto work) -> void {
+    std::size_t releases{};
+    const auto session = open_session();
+    const auto spec = fixture.spec();
+    rasm_rhino_handle handle{};
+    const bool added = session && rasm_rhino_display_list_add(session.get(), &spec, callbacks_for(releases), &handle) == rasm_rhino_status_done;
+    verify_oracle(state, added, "Rhino refused the display list");
+    std::ranges::for_each(added ? std::optional{handle} : std::nullopt, [&](auto list) {
+        work(session.get(), list);
+        verify_oracle(state, rasm_rhino_release(session.get(), list) == rasm_rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
     });
 }
 
-inline auto frame_view(unsigned int serial = 0U) -> rhino::scene::View {
-    const ON_Xform device = ON_Xform::TranslationTransformation(960.0, 540.0, 0.0) * ON_Xform::DiagonalTransformation(48.0, -48.0, 1.0);
-    return {.camera = ON_Xform::IdentityTransformation, .device = device, .local = device.Inverse(), .dpi = 1.0, .serial = serial};
+inline auto bounds_of(rasm_rhino_session* session, rasm_rhino_handle list) -> ON_BoundingBox {
+    rasm_rhino_bounding_box bounds{};
+    return rasm_rhino_display_list_bounds_read(session, list, &bounds) == rasm_rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
 }

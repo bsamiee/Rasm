@@ -1,7 +1,8 @@
-using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.UI.Plotting;
+using Rasm.UI.Rendering;
+using Rasm.UI.Styling;
 using SkiaSharp;
 
 namespace Rasm.UI.Benchmarks.Plotting;
@@ -19,10 +20,7 @@ public enum SamplesRegime {
 public class SamplesBenchmarks {
     private const float Columns = 1_920f;
     private const int SpikeEvery = 997;
-    private Samples? _samples;
-    private PlotFrame? _frame;
-    private AxisRange? _domain;
-    private Seq<(int Start, int End)> _runs = [];
+    private Mount? _mount;
     private ulong _expected;
 
     [Params(100_000, 10_000_000)]
@@ -40,18 +38,25 @@ public class SamplesBenchmarks {
         };
         Samples samples = new(values);
         AxisRange domain = AxisRange.Validated(0f, Values - 1).ThrowIfFail();
-        PlotFrame frame = new PlotPlane.Cartesian(new Axis.Linear(domain), new Axis.Linear(samples.Extent.IfNone(AxisRange.Unit))).In(SKRect.Create(Columns, 480f));
-        (_samples, _domain, _frame) = (samples, domain, frame);
-        _runs = samples.Runs(samples.Visible(frame, domain), None);
+        PlotPlane plane = new PlotPlane.Cartesian(new Axis.Linear(domain), new Axis.Linear(samples.Extent.IfNone(AxisRange.Unit)));
+        _mount = Mount.Create(MountFixtures.Host(20, MountFixtures.English) with { Size = new SKSize(Columns, 480f) }, StyleSheet.Base,
+            new View.Plot(plane, [new View.Mark(new Figure.Curve(domain, samples)) { Role = StyleRole.Series }]).Grown, MountFixtures.Shaping).ThrowIfFail();
         _expected = Digest();
     }
 
     [Benchmark]
-    public Seq<Seq<Vector2>> Decimated()
-        => ProceduralFixtures.Required(_samples).Decimated(ProceduralFixtures.Required(_frame), ProceduralFixtures.Required(_domain), Columns, _runs).Map(static run => run.Strict()).Strict();
+    public SKRect Picture() {
+        using SKPicture picture = Capture.Picture(ProceduralFixtures.Required(_mount), MountFixtures.Format).ThrowIfFail();
+        return picture.CullRect;
+    }
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Decimated), _expected, Digest());
+    public void Verify() => DigestValidator.RequireEqual(nameof(Picture), _expected, Digest());
 
-    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Decimated), DigestValidator.HashSpan([.. Decimated().Bind(static run => run)]));
+    private ulong Digest() {
+        DigestValidator.Require(nameof(Picture), !Picture().IsEmpty);
+        using SKPicture picture = Capture.Picture(ProceduralFixtures.Required(_mount), MountFixtures.Format).ThrowIfFail();
+        using SKData data = picture.Serialize();
+        return DigestValidator.RequireNonZeroDigest(nameof(Picture), DigestValidator.HashSpan(data.AsSpan()));
+    }
 }

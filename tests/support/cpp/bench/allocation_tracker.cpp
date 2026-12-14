@@ -1,37 +1,67 @@
 #include "bench/allocation_tracker.hpp"
 
-#include <benchmark/managers.h>
+#include <benchmark/benchmark_api.h>
 
 #ifdef __APPLE__
 #include <malloc/malloc.h>
 #endif
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 #include <algorithm>
-#include <cstddef>
+#include <array>
+#include <bit>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
 #include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
 
 #include "bench/interposer.h"
+#include "bench/runner.hpp"
 
 namespace rasm::bench {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto pass_key = "memory_pass";
+constexpr std::array event_names{"lock_contention", "objc_retain", "objc_release", "objc_autorelease", "objc_msg_send"};
+static_assert(event_names.size() == rasm_bench_event_count);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto clamp_metric(std::uint64_t value) noexcept -> std::int64_t {
-    return static_cast<std::int64_t>(std::ranges::min(value, static_cast<std::uint64_t>(benchmark::MemoryManager::TombstoneValue - 1)));
+constexpr auto metric(std::uint64_t bytes) noexcept -> std::int64_t {
+    return static_cast<std::int64_t>(std::ranges::min(bytes, static_cast<std::uint64_t>(benchmark::MemoryManager::TombstoneValue - 1)));
 }
 
-constexpr auto signed_delta(std::uint64_t after, std::uint64_t before) noexcept -> std::int64_t { return after >= before ? clamp_metric(after - before) : -clamp_metric(before - after); }
-
-auto heap_in_use() noexcept -> std::optional<std::size_t> {
+auto heap_in_use() noexcept -> std::optional<std::int64_t> {
 #ifdef __APPLE__
     malloc_statistics_t stats{};
     malloc_zone_statistics(nullptr, &stats);
-    return stats.size_in_use;
+    return metric(stats.size_in_use);
 #else
     return std::nullopt;
+#endif
+}
+
+auto site_of(const void* caller) -> std::string {
+    const auto pc = std::bit_cast<std::uintptr_t>(caller);
+#ifndef _WIN32
+    Dl_info info{};
+    const bool resolved = caller != nullptr && dladdr(caller, &info) != 0 && info.dli_fname != nullptr;
+    const auto image = resolved ? std::optional{info} : std::nullopt;
+    return image
+        .transform([pc](const Dl_info& found) { return std::format("{}+{:#x}", std::filesystem::path{found.dli_fname}.filename().string(), pc - std::bit_cast<std::uintptr_t>(found.dli_fbase)); })
+        .value_or(caller == nullptr ? "overflow" : std::format("{:#x}", pc));
+#else
+    return std::format("{:#x}", pc);
 #endif
 }
 
@@ -39,78 +69,104 @@ auto heap_in_use() noexcept -> std::optional<std::size_t> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-Allocation_tracker::Allocation_tracker() noexcept {
+Allocation_tracker::Allocation_tracker() {
 #if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+    installed = this;
     benchmark::RegisterMemoryManager(this);
 #endif
 }
 
-Allocation_tracker::~Allocation_tracker() noexcept { benchmark::RegisterMemoryManager(nullptr); }
-
-auto Allocation_tracker::current() noexcept -> std::optional<Allocation_tracker&> { return active == nullptr ? std::nullopt : std::optional<Allocation_tracker&>{*active}; }
-
-auto Allocation_tracker::restart() noexcept -> void {
-    heap_at_restart_ = heap_in_use();
-    rasm_bench_alloc_begin();
+Allocation_tracker::~Allocation_tracker() {
+    benchmark::RegisterMemoryManager(nullptr);
+    installed = nullptr;
 }
 
-auto Allocation_tracker::capture() noexcept -> void {
-    const rasm_bench_allocation_counts segment = rasm_bench_alloc_end();
-    const std::int64_t live_before = signed_delta(counts_.allocated_bytes, counts_.freed_bytes);
-    const std::int64_t segment_peak = live_before + clamp_metric(segment.peak_live_bytes);
-    const std::int64_t growth = heap_at_restart_.and_then([](std::size_t start) noexcept { return heap_in_use().transform([start](std::size_t now) noexcept { return signed_delta(now, start); }); })
-                                    .value_or(signed_delta(segment.alloc_bytes, segment.free_bytes));
-    counts_ = Counts{
-        .allocs = counts_.allocs + segment.alloc_count,
-        .allocated_bytes = counts_.allocated_bytes + segment.alloc_bytes,
-        .freed_bytes = counts_.freed_bytes + segment.free_bytes,
-        .peak_bytes = std::ranges::max(counts_.peak_bytes, static_cast<std::uint64_t>(std::ranges::max(segment_peak, std::int64_t{0}))),
-        .heap_growth = counts_.heap_growth + growth,
-    };
+auto Allocation_tracker::current() noexcept -> std::optional<Allocation_tracker&> {
+    return installed != nullptr && installed->measuring_ ? std::optional<Allocation_tracker&>{*installed} : std::nullopt;
+}
+
+auto Allocation_tracker::associate(benchmark::State& state) -> void {
+    const auto pass = installed != nullptr && !installed->measuring_ && state.thread_index() == 0 ? std::optional{installed->passes_.size()} : std::nullopt;
+    std::ranges::for_each(pass, [&](auto index) { state.counters.emplace(pass_key, static_cast<double>(index)); });
 }
 
 auto Allocation_tracker::Start() noexcept -> void {
+    measuring_ = true;
     counts_ = {};
-    window_ = Window::recording;
-    active = this;
-    restart();
+    retained_ = 0;
 }
 
 auto Allocation_tracker::begin_timed_window() noexcept -> void {
-    if (window_ == Window::recording || window_ == Window::captured) {
-        counts_ = {};
-        window_ = Window::recording;
-        restart();
-    }
+    baseline_ = heap_in_use();
+    recording_ = true;
+    rasm_bench_alloc_begin();
 }
 
 auto Allocation_tracker::pause_timed_window() noexcept -> void {
-    if (window_ == Window::recording) {
-        capture();
-        window_ = Window::paused;
-    }
+    const auto captured = std::exchange(recording_, false) ? std::optional{rasm_bench_alloc_end()} : std::nullopt;
+    std::ranges::for_each(captured, [this](const auto& counts) {
+        counts_ = counts;
+        retained_ += heap_in_use().and_then([this](auto now) { return baseline_.transform([now](auto start) { return now - start; }); }).value_or(0);
+    });
 }
 
 auto Allocation_tracker::resume_timed_window() noexcept -> void {
-    if (window_ == Window::paused) {
-        window_ = Window::recording;
-        restart();
-    }
+    baseline_ = heap_in_use();
+    recording_ = true;
+    rasm_bench_alloc_resume();
 }
 
-auto Allocation_tracker::end_timed_window() noexcept -> void {
+auto Allocation_tracker::Stop(Result& result) -> void {
     pause_timed_window();
-    window_ = window_ == Window::paused ? Window::captured : window_;
+    measuring_ = false;
+    result.num_allocs = metric(counts_.alloc_count);
+    result.total_allocated_bytes = metric(counts_.alloc_bytes);
+    result.max_bytes_used = metric(counts_.peak_live_bytes);
+    result.net_heap_growth = baseline_ ? retained_ : result.total_allocated_bytes - metric(counts_.free_bytes);
+    auto& counters = passes_.emplace_back();
+#ifdef __APPLE__
+    constexpr auto available = event_names.size();
+#elifdef __linux__
+    constexpr auto available = 1U;
+#else
+    constexpr auto available = 0U;
+#endif
+    std::ranges::for_each(std::views::indices(available), [&](auto index) { counters.emplace(event_names[index], static_cast<double>(std::span{counts_.events}[index])); });
+    rasm_bench_visit_sites(&counters, [](void* context, const void* caller, std::uint64_t count, std::uint64_t bytes) {
+        auto& sites = *static_cast<benchmark::UserCounters*>(context);
+        const auto site = site_of(caller);
+        sites[std::format("alloc_count@{}", site)].value += static_cast<double>(count);
+        sites[std::format("alloc_bytes@{}", site)].value += static_cast<double>(bytes);
+    });
 }
 
-auto Allocation_tracker::Stop(Result& result) noexcept -> void {
-    active = nullptr;
-    pause_timed_window();
-    window_ = Window::idle;
-    result.num_allocs = clamp_metric(counts_.allocs);
-    result.total_allocated_bytes = clamp_metric(counts_.allocated_bytes);
-    result.max_bytes_used = clamp_metric(counts_.peak_bytes);
-    result.net_heap_growth = counts_.heap_growth;
+auto Allocation_tracker::ReportRuns(const std::vector<Run>& runs) -> void {
+    const auto enrich = [this](Run run) {
+        const auto pass = run.counters.extract(pass_key);
+        const auto iterations = run.memory_result.memory_iterations;
+        const auto selected = run.run_type == Run::RT_Iteration && iterations > 0 && !pass.empty() ? std::optional{static_cast<std::size_t>(pass.mapped().value)} : std::nullopt;
+        std::ranges::for_each(selected, [&](auto index) {
+            run.counters.emplace("measured_iterations", static_cast<double>(iterations));
+            std::ranges::for_each(passes_.at(index), [&](const auto& item) { run.counters.emplace(item.first, item.second.value / static_cast<double>(iterations)); });
+            passes_.at(index).clear();
+        });
+        return run;
+    };
+    JSONReporter::ReportRuns(runs | std::views::transform(enrich) | std::ranges::to<std::vector>());
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+auto Allocation_tracker::run(int argc, char** argv) -> int {
+    const auto flags = std::views::counted(argv, argc) | std::views::transform([](const char* arg) { return std::string_view{arg}; });
+    const bool json = std::ranges::any_of(flags, [](auto flag) { return flag.starts_with("--benchmark_out="); })
+                      && std::ranges::none_of(flags, [](auto flag) { return flag.starts_with("--benchmark_out_format=") && flag != "--benchmark_out_format=json"; });
+    Allocation_tracker tracker;
+    register_benchmarks();
+    benchmark::Initialize(&argc, argv);
+    const bool accepted = !benchmark::ReportUnrecognizedArguments(argc, argv) && benchmark::RunSpecifiedBenchmarks(nullptr, json ? &tracker : nullptr) > 0U;
+    benchmark::Shutdown();
+    return accepted ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 }

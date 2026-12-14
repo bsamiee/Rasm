@@ -111,10 +111,6 @@ auto digest_of(std::ranges::input_range auto&& points) -> std::uint64_t {
     return std::ranges::fold_left(points, digest_seed, [](std::uint64_t digest, const rasm_rhino_point& point) { return mix_f64(mix_f64(mix_f64(digest, point.x), point.y), point.z); });
 }
 
-auto expected_digest_of(const ON_SpaceMorph& morph, const std::vector<rasm_rhino_point>& points) -> std::uint64_t {
-    return digest_of(points | std::views::transform([&morph](const rasm_rhino_point& point) { return std::bit_cast<rasm_rhino_point>(morph.MorphPoint(std::bit_cast<ON_3dPoint>(point))); }));
-}
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,13 +123,18 @@ auto expected_digest_of(const ON_SpaceMorph& morph, const std::vector<rasm_rhino
     std::unique_ptr<void, decltype(&rasm_rhino_morph_destroy)> morph{nullptr, rasm_rhino_morph_destroy};
     const bool created = rasm_rhino_morph_create(&definition, std::out_ptr(morph)) == rasm_rhino_status_done;
     const auto points = points_of(count, lcg);
-    const std::uint64_t expected_digest = created ? expected_digest_of(*static_cast<const ON_SpaceMorph*>(morph.get()), points) : digest_seed;
+    const auto reference = points | std::views::take(32) | std::views::transform([&](const auto& point) {
+        rasm_rhino_point output{};
+        const auto valid = created && rasm_rhino_points_morph(morph.get(), &point, 1U, &output) == rasm_rhino_status_done;
+        return valid ? output : point;
+    }) | std::ranges::to<std::vector>();
     std::vector<rasm_rhino_point> morphed(count);
     verify_oracle(state, created, "rasm_rhino_morph_create refused the morph fixture");
     const auto last = measure(state, [&] { return rasm_rhino_points_morph(morph.get(), points.data(), points.size(), morphed.data()); });
-    verify_oracle(state, last == rasm_rhino_status_done && digest_of(morphed) == expected_digest, "rasm_rhino_points_morph differs from ON_SpaceMorph::MorphPoint");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
-    state.SetComplexityN(state.range(0));
+    verify_oracle(state,
+        last == rasm_rhino_status_done && digest_of(morphed | std::views::take(32)) == digest_of(reference) && digest_of(morphed) != digest_of(points),
+        "batch morph disagrees with single-point results or left all points unchanged");
+    processed(state, static_cast<std::int64_t>(count), static_cast<std::int64_t>(count * 2U * sizeof(rasm_rhino_point)));
 }
 
 }

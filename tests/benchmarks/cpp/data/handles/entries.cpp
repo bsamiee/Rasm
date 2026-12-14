@@ -29,7 +29,8 @@ namespace rasm::bench::handles {
         return std::ranges::fold_left(pool->entries(), std::uint64_t{0U}, [](std::uint64_t sum, const auto& entry) noexcept { return sum + entry.value.get(); });
     });
     verify_oracle(state, last == payload_sum(std::span{order}.subspan(vacated.size())), "pool entries visited other payloads than its occupied slots hold");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(fixed_count - vacated.size()));
+    const auto entries = static_cast<std::int64_t>(fixed_count - vacated.size());
+    processed(state, entries, entries * static_cast<std::int64_t>(sizeof(std::uint64_t)));
 }
 
 }

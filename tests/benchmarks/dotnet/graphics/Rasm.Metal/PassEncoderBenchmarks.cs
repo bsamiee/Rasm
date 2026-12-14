@@ -7,7 +7,6 @@ using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Benchmarks;
 
@@ -21,7 +20,7 @@ public sealed record DispatchCase(string Name, Func<PixelPass, PixelPass> Pass, 
 
 [BenchmarkCategory("Metal", "PassEncoder")]
 public class PassEncoderBenchmarks : IDisposable {
-    private static readonly Measurement s_histogram = new Measurement.Scope(Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail());
+    private static readonly Scope.Histogram s_histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
 
     private FrameRing? _ring;
     private (PixelPass Pass, ulong Digest, ulong Allocated)? _rendered;
@@ -35,7 +34,7 @@ public class PassEncoderBenchmarks : IDisposable {
     public static IEnumerable<DispatchCase> Cases() => [
         new("inline-bytes", static input => Convolved(input, 31), static extent => extent, static (_, _) => true),
         new("transient-buffer", static input => Convolved(input, 33), static extent => extent, static (_, _) => true),
-        new("input-buffer", static input => new PixelPass.Measured(input, s_histogram), static extent => Statistics.Extent(s_histogram, extent),
+        new("input-buffer", static input => new PixelPass.Measured(input, new Measurement.Scope(s_histogram)), static _ => PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail(),
             static (frame, bins) => bins.Aggregate(Vector4.Zero, static (sum, bin) => sum + bin) == new Vector4(frame.Read.Width * frame.Read.Height)),
     ];
 

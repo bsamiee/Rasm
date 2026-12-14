@@ -3,113 +3,63 @@
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
-#include <atomic>
+#include <array>
 #include <cstdint>
-#include <expected>
-#include <memory>
 #include <ranges>
+#include <utility>
 #include <vector>
 
+#include "../runtime.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
-#include "rhino/events/watcher.hpp"
 
 namespace rasm::bench::events {
-
-namespace {
-
-using rhino::events::Subscription;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::uint32_t events_per_drain = 256U;
-constexpr double drain_timeout_seconds = 5.0;
-
-constexpr rhino::events::Watch watch{
-    .product = ON_UUID{.Data1 = 0x18327BA4U, .Data2 = 0x765U, .Data3 = 0x891U, .Data4 = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}},
-    .subject = {},
-    .headless = rasm_rhino_headless_flags_documents,
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Received {
-    std::uint64_t count{};
-    std::uint64_t sum{};
-};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Emitter final : public rhino::events::Watcher {
-public:
-    using Watcher::Watcher;
-
-    auto emit(std::uint32_t value) const -> void {
-        deliver(rasm_rhino_event_kind_delete_layer_check, [value] { return rhino::events::Event{.value = value}; });
-    }
-
-    auto enable() -> std::expected<void, rhino::Refusal> override { return {}; }
-
-    auto disable() -> void override {}
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto subscribed(rhino::events::Watcher& watcher, Received& received) -> std::shared_ptr<Subscription> {
-    const auto subscription = std::make_shared<Subscription>(rhino::events::bit_for(rasm_rhino_event_kind_delete_layer_check),
-        rasm_rhino_event_watcher_callbacks{
-            .on =
-                [](void* context, const rasm_rhino_event* event) static {
-                    auto& held = *static_cast<Received*>(context);
-                    held = Received{.count = held.count + 1U, .sum = held.sum + event->value};
-                    return rasm_rhino_status_done;
-                },
-            .released = [](void*) static {},
-            .context = &received,
-            .observe_inline = false,
-            .reserved = {},
-        },
-        std::make_shared<const std::atomic<bool>>(true));
-    watcher.subscribe(subscription);
-    subscription->adopt();
-    return subscription;
-}
-
-auto drain_main_queue() -> void {
-    dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void*) static noexcept { CFRunLoopStop(CFRunLoopGetMain()); });
-    static_cast<void>(CFRunLoopRunInMode(kCFRunLoopDefaultMode, drain_timeout_seconds, Boolean{0U}));
-}
-
-auto delivered(const std::vector<Received>& subscribers) -> Received {
-    return std::ranges::fold_left(subscribers, Received{}, [](Received total, const Received& each) { return Received{.count = total.count + each.count, .sum = total.sum + each.sum}; });
-}
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
-    const auto count = static_cast<std::uint64_t>(state.range(0));
-    std::vector<Received> subscribers(count);
-    const auto emitter = std::make_shared<Emitter>(watch);
-    const auto subscriptions = subscribers | std::views::transform([&emitter](Received& received) { return subscribed(*emitter, received); }) | std::ranges::to<std::vector>();
-    const auto run = [&] {
-        std::ranges::for_each(std::views::iota(0U, events_per_drain), [&emitter](std::uint32_t value) { emitter->emit(value); });
-        drain_main_queue();
-        return delivered(subscribers).count;
-    };
-    const std::uint64_t per_drain = events_per_drain * count;
-    const std::uint64_t expected_sum = std::uint64_t{events_per_drain} * (events_per_drain - 1U) / 2U * count;
-    verify_oracle(state, run() == per_drain, "Watcher delivery missed a subscriber before the main queue drained");
-    const std::uint64_t last = measure(state, run);
-    const auto drains = static_cast<std::uint64_t>(state.iterations()) + 1U;
-    verify_oracle(state, last == per_drain * drains && delivered(subscribers).sum == expected_sum * drains, "Watcher delivery count or payload differs from the emitted events");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(per_drain));
-    state.SetComplexityN(state.range(0));
-    std::ranges::for_each(subscriptions, &Subscription::release);
+    constexpr auto selection = rasm_rhino_event_kind_change_object_select_state;
+    constexpr auto mask = std::uint64_t{1} << std::to_underlying(selection);
+    constexpr auto headless = static_cast<rasm_rhino_headless_flags>(rasm_rhino_headless_flags_application | rasm_rhino_headless_flags_documents);
+    constexpr auto changes = 256U;
+    const auto count = static_cast<std::size_t>(state.range(0));
+    with_curves(state, 1U, [&](CRhinoDoc& document, auto, const auto& curves, const auto&) {
+        std::vector<std::uint64_t> received(count);
+        const auto session = open_session();
+        const bool watching = session && std::ranges::all_of(received, [&](auto& total) {
+            const rasm_rhino_event_watcher_callbacks callbacks{.on =
+                                                                   [](void* context, const rasm_rhino_event* event) {
+                                                                       *static_cast<std::uint64_t*>(context) += event->kind == selection ? event->number_count : 0U;
+                                                                       return rasm_rhino_status_done;
+                                                                   },
+                .released = [](void*) {},
+                .context = &total,
+                .observe_inline = false,
+                .reserved = {}};
+            rasm_rhino_handle subscription{};
+            return rasm_rhino_events_watcher_register(session.get(), mask, headless, {}, callbacks, &subscription) == rasm_rhino_status_done;
+        });
+        ON_SimpleArray<const CRhinoObject*> selected;
+        selected.Append(curves.front());
+        const ON_SimpleArray<const CRhinoObject*> cleared;
+        const auto drain = [&] {
+            std::ranges::for_each(std::views::indices(changes / 2U), [&](auto) {
+                document.SetSelectedObjects(selected, false);
+                document.SetSelectedObjects(cleared, false);
+            });
+            dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void*) noexcept { CFRunLoopStop(CFRunLoopGetMain()); });
+            return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
+        };
+        const auto complete = [&](auto runs) { return std::ranges::all_of(received, [&](auto total) { return total == runs * changes; }); };
+        verify_oracle(state, watching && drain() == kCFRunLoopRunStopped && complete(1U), "the document selection watcher missed the first batch");
+        const auto last = measure(state, drain);
+        verify_oracle(state, last == kCFRunLoopRunStopped && complete(static_cast<std::uint64_t>(state.iterations()) + 1U), "a subscriber missed an object selection notification");
+        const auto deliveries = state.range(0) * changes;
+        processed(state, deliveries, deliveries * static_cast<std::int64_t>(sizeof(rasm_rhino_event) + sizeof(std::uint32_t)));
+        state.SetComplexityN(state.range(0));
+    });
 }
 
 }

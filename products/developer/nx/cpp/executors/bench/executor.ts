@@ -1,10 +1,11 @@
+import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { env } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Schema } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Schema } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 import { decodeGoogleBenchmark } from '#/executors/bench/decode';
 
@@ -47,22 +48,26 @@ const runBench = executor(
             ),
         );
         const fs = yield* FileSystem.FileSystem;
+        const directory = join(root, project.data.root);
+        const files = (yield* fs.readDirectory(directory)).filter((name) => /\.(?:cpp|mm|h|hpp|metal)$/u.test(name)).toSorted();
+        const sources = yield* Effect.forEach(files, (name) => fs.readFileString(join(directory, name)).pipe(Effect.map((text) => [name, hash('sha256', text)])));
+        const workload = hash('sha256', Formatter.formatJson(sources));
         const outFolder = join(root, outputDir);
         yield* fs.makeDirectory(outFolder, { recursive: true });
         yield* Effect.forEach(
             executables,
             Effect.fnUntraced(function* (executable) {
                 const suite = basename(executable).replace(/\.exe$/iu, '');
-                const outFile = join(outFolder, `${suite}.json`);
                 const benchFlags = smoke ? ['--benchmark_dry_run=true'] : ['--benchmark_dry_run=false', `--benchmark_repetitions=${repetitions}`, '--benchmark_enable_random_interleaving=true', `--benchmark_min_warmup_time=${minWarmupTime}`];
                 const gate = yield* BenchGate.open({ root, ecosystem: 'cpp', suite, diagnostic: smoke, words, artifact: join(outFolder, `${suite}.suite.json`), ...gating });
-                yield* gate.measure(() =>
-                    fs.remove(outFile, { force: true }).pipe(
+                yield* gate.measure((index) => {
+                    const outFile = join(outFolder, `${suite}${index === 0 ? '' : `.${index}`}.json`);
+                    return fs.remove(outFile, { force: true }).pipe(
                         Effect.andThen(run([join(root, executable), ...words, ...benchFlags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, stdout: 'inherit', stderr: 'inherit' })),
                         Effect.andThen(fs.readFileString(outFile)),
-                        Effect.flatMap((text) => decodeGoogleBenchmark(text, suite, outFile)),
-                    ),
-                );
+                        Effect.flatMap((text) => decodeGoogleBenchmark(text, suite, outFile, workload, smoke ? 1 : repetitions)),
+                    );
+                });
             }),
             { discard: true },
         );

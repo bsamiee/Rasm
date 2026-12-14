@@ -21,13 +21,16 @@ public class InputEventBenchmarks {
     private InputEvent? _input;
     private ulong _expected;
 
+    [Params(40, 400)]
+    public int Rows { get; init; }
+
     [ParamsAllValues]
     public InputEventRegime Regime { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        Mount mount = MountFixtures.Mounted(400, TextCorpus.MixedBidi);
-        SKRect row = MountFixtures.Row(mount, 7u);
+        Mount mount = MountFixtures.Mounted(Rows, TextCorpus.MixedBidi);
+        SKRect row = MountFixtures.Row(mount, (uint)(Rows - 2));
         SKPoint at = new(row.MidX, row.MidY);
         (_mount, _input) = Regime switch {
             InputEventRegime.Hover => (mount, new InputEvent.Hover(Some(at))),

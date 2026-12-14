@@ -11,6 +11,8 @@ extern "C" {
 enum {
     perf_instructions,
     perf_cycles,
+    perf_branch_misses,
+    perf_cache_misses,
     perf_event_count,
 };
 
@@ -34,8 +36,8 @@ typedef struct perf_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] perf_window perf_group_open();
-[[gnu::nothrow]] void perf_group_enable(perf_window window, bool enabled);
+[[gnu::nothrow]] perf_window perf_group_open(uint32_t requested);
+[[gnu::nothrow]] bool perf_group_enable(perf_window window, bool enabled);
 [[gnu::nothrow]] perf_sample perf_group_sample(perf_window window);
 [[gnu::nothrow]] void perf_group_close(perf_window window);
 

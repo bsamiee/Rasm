@@ -115,8 +115,8 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
     verify_oracle(state,
         last == rasm_rhino_status_done && cage.cv_count[refined_axis] == side + 1 && deviation_of(fixture.cage, cage, points, knots) <= ON_SQRT_EPSILON * cage_extent,
         "rasm_rhino_cages_cage_refine changed the cage shape or inserted no control plane");
-    state.SetItemsProcessed(state.iterations() * side * side * side);
-    state.SetComplexityN(static_cast<benchmark::ComplexityN>(side) * side * side);
+    const auto vertices = static_cast<std::int64_t>(side) * side * side;
+    processed(state, vertices, vertices * static_cast<std::int64_t>(sizeof(rasm_rhino_point)));
 }
 
 }

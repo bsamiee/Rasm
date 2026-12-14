@@ -61,7 +61,7 @@ auto expected_glyphs(const ON_Mesh& mesh, const rasm_rhino_glyph_mesh_metrics& m
     rasm_rhino_glyph_mesh_metrics metrics{};
     const auto last = measure(state, [&] { return rasm_rhino_document_text_meshes_read(&ON_Font::Default, &text, text_height, tolerance, &mesh, &metrics); });
     verify_oracle(state, last == rasm_rhino_status_done && expected_glyphs(mesh, metrics, characters), "rasm_rhino_document_text_meshes_read mesh disagrees with its area metrics or text extent");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(characters));
+    processed(state, static_cast<std::int64_t>(characters), static_cast<std::int64_t>(characters * sizeof(wchar_t)));
 }
 
 }

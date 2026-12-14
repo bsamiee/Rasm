@@ -22,6 +22,13 @@
 #include <bit>
 #include <utility>
 #elifdef __linux__
+#include <sys/resource.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+
 #include "bench/pmu_linux.h"
 #endif
 
@@ -103,22 +110,20 @@ auto interval_footprint() noexcept -> std::optional<std::uint64_t> {
     return proc_pid_rusage(getpid(), RUSAGE_INFO_V6, buffer.data()) == 0 ? std::optional<std::uint64_t>{std::bit_cast<rusage_info_v6>(buffer).ri_interval_max_phys_footprint} : std::nullopt;
 }
 
-auto open_window() noexcept -> Pmu_window { return {.levels = perf_levels(), .start = {}, .total = {}}; }
+auto open_window(const benchmark::State&) noexcept -> Pmu_window { return {.levels = perf_levels(), .start = {}, .total = {}}; }
 
 auto publish(benchmark::State& state, const Pmu_window& window) -> void {
     const auto& [performance, total] = window.total;
     const double pcore = ratio(performance.cycles, total.cycles);
-    std::ranges::for_each(window.footprint_max,
-        [&state](std::uint64_t bytes) { state.counters["footprint_bytes"] = benchmark::Counter{static_cast<double>(bytes), benchmark::Counter::kAvgThreads, benchmark::Counter::kIs1024}; });
     verify_oracle(state, !window.sample_failed, "thread_selfcounts refused the calling thread");
-    if (total.cycles != 0U) {
+    std::ranges::for_each(total.cycles != 0U ? std::optional{pcore} : std::nullopt, [&](double fraction) {
         state.counters["instructions"] = benchmark::Counter{static_cast<double>(total.instructions), benchmark::Counter::kAvgIterations};
         state.counters["cycles"] = benchmark::Counter{static_cast<double>(total.cycles), benchmark::Counter::kAvgIterations};
         state.counters["energy_nj"] = benchmark::Counter{static_cast<double>(total.energy_nj), benchmark::Counter::kAvgIterations};
         state.counters["ipc"] = benchmark::Counter{ratio(total.instructions, total.cycles), benchmark::Counter::kAvgThreads};
         state.counters["p_ipc"] = benchmark::Counter{ratio(performance.instructions, performance.cycles), benchmark::Counter::kAvgThreads};
-        state.counters["p_core_ratio"] = benchmark::Counter{pcore, benchmark::Counter::kAvgThreads};
-    }
+        state.counters["p_core_ratio"] = benchmark::Counter{fraction, benchmark::Counter::kAvgThreads};
+    });
     verify_oracle(state, total.cycles <= spill_check_cycles || pcore >= minimum_pcore_ratio, "Apple silicon E-core spillover (p_core_ratio below 0.98)");
 }
 
@@ -126,42 +131,65 @@ auto publish(benchmark::State& state, const Pmu_window& window) -> void {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array event_names{"instructions", "cycles"};
+constexpr std::array event_names{"instructions", "cycles", "branch-misses", "cache-misses"};
 static_assert(event_names.size() == perf_event_count);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto opened(int descriptor) noexcept -> bool { return descriptor >= 0; }
+template <typename Value = std::uint64_t>
+auto read_meter(const std::filesystem::path& path) -> std::optional<Value> {
+    std::ifstream stream{path};
+    Value value{};
+    return stream >> value ? std::optional{value} : std::nullopt;
+}
 
-auto publish(benchmark::State& state, const perf_window& window) -> void {
-    const auto [reading, available] = perf_group_sample(window);
+auto interval_footprint() -> std::optional<std::uint64_t> {
+    std::ifstream rollup{"/proc/self/smaps_rollup"};
+    auto fields = std::views::istream<std::string>(rollup);
+    const auto key = std::ranges::find(fields, "Pss:");
+    std::uint64_t kib{};
+    return key != fields.end() && rollup >> kib ? std::optional{kib * 1024U} : std::nullopt;
+}
+
+auto open_window(const benchmark::State& state) -> Pmu_window {
+    auto missing = std::views::indices(event_names.size()) | std::views::filter([&](auto index) { return !state.counters.contains(event_names[index]); });
+    const auto requested = std::ranges::fold_left(missing, 0U, [](auto mask, auto index) { return mask | (1U << index); });
+    std::error_code error;
+    const auto packages = std::filesystem::directory_iterator{"/sys/class/powercap", error} | std::views::transform([](const auto& entry) {
+        const auto& path = entry.path();
+        const auto package = read_meter<std::string>(path / "name").value_or("").starts_with("package-");
+        const auto range = read_meter(path / "max_energy_range_uj");
+        return package && range && *range > 0U && read_meter(path / "energy_uj") ? std::optional{Energy_meter{.path = path / "energy_uj", .range = *range}} : std::nullopt;
+    }) | std::views::join | std::ranges::to<std::vector>();
+    return {.group = perf_group_open(requested), .packages = packages};
+}
+
+auto publish(benchmark::State& state, const Pmu_window& window) -> void {
+    const auto [reading, available] = perf_group_sample(window.group);
     const auto& [count, enabled, running, values] = reading;
-    const auto descriptors = std::span{window.descriptors};
-    const auto members = static_cast<std::size_t>(std::ranges::count_if(descriptors, opened));
-    verify_oracle(state, !available || (count == members && running > 0U), "perf_event_open counters were never scheduled on a PMU");
-    const auto counts = std::ranges::fold_left(std::views::zip(std::views::indices(descriptors.size()) | std::views::filter([descriptors](std::size_t event) { return opened(descriptors[event]); }),
-                                                   std::span{values}.first(available && running > 0U ? members : 0U)),
-        std::array<std::optional<std::uint64_t>, event_names.size()>{},
-        [](auto held, const auto& entry) {
-            const auto& [row, value] = entry;
-            held[row] = value;
-            return held;
-        });
-    const double scale = ratio(enabled, running);
-    std::ranges::for_each(std::views::zip(event_names, counts), [&state, scale](const auto& entry) {
-        const auto& [name, value] = entry;
-        std::ranges::for_each(
-            value, [&state, scale, name](std::uint64_t counted) { state.counters[name] = benchmark::Counter{static_cast<double>(counted) * scale, benchmark::Counter::kAvgIterations}; });
+    const auto descriptors = std::span{window.group.descriptors};
+    const auto opened = [descriptors](auto event) { return descriptors[event] >= 0; };
+    auto events = std::views::indices(descriptors.size()) | std::views::filter(opened);
+    const auto members = static_cast<std::size_t>(std::ranges::distance(events));
+    const bool valid = available && count == members && running > 0U;
+    verify_oracle(state, !window.sample_failed && (members == 0U || valid), "perf group could not be scheduled or read");
+    std::ranges::for_each(std::views::zip(events, std::span{values}.first(valid ? members : 0U)), [&](const auto& entry) {
+        const auto& [index, value] = entry;
+        state.counters[event_names[index]] = benchmark::Counter{static_cast<double>(value) * ratio(enabled, running), benchmark::Counter::kAvgIterations};
     });
-    const auto ipc = counts[perf_instructions].and_then([&counts](std::uint64_t instructions) {
-        return counts[perf_cycles].and_then([instructions](std::uint64_t cycles) { return cycles != 0U ? std::optional{ratio(instructions, cycles)} : std::nullopt; });
+    const auto ipc = valid && opened(perf_instructions) && opened(perf_cycles) && values[1] != 0U ? std::optional{ratio(values[0], values[1])} : std::nullopt;
+    std::ranges::for_each(ipc, [&](double value) { state.counters["ipc"] = value; });
+    const auto energy = std::ranges::fold_left(window.packages, std::optional<std::uint64_t>{0U}, [](auto sum, const auto& meter) {
+        return sum.and_then([&](auto accumulated) { return meter.microjoules.transform([&](auto value) { return accumulated + value; }); });
     });
-    std::ranges::for_each(ipc, [&state](double value) { state.counters["ipc"] = benchmark::Counter{value, benchmark::Counter::kAvgThreads}; });
+    verify_oracle(state, energy.has_value(), "powercap energy counter became unavailable");
+    std::ranges::for_each(window.packages.empty() ? std::nullopt : energy,
+        [&](auto value) { state.counters["energy_nj"] = benchmark::Counter{static_cast<double>(value) * 1000.0, benchmark::Counter::kAvgIterations}; });
 }
 
 #else
 
-constexpr auto open_window() noexcept -> Pmu_window { return {}; }
+constexpr auto open_window(const benchmark::State&) noexcept -> Pmu_window { return {}; }
 
 auto publish(benchmark::State&, const Pmu_window&) -> void {}
 
@@ -172,19 +200,14 @@ auto publish(benchmark::State&, const Pmu_window&) -> void {}
 // --- [SERVICES] ------------------------------------------------------------------------
 
 Pmu_scope::Pmu_scope(benchmark::State& state)
-    : state_{state},
-      thermal_{thermal_state()},
-#ifdef __linux__
-      window_{perf_group_open()},
-#else
-      window_{open_window()},
-#endif
-      allocations_{Allocation_tracker::current()} {
-    std::ranges::for_each(allocations_, &Allocation_tracker::begin_timed_window);
+    : state_{state}, thermal_{thermal_state()}, window_{open_window(state)} {
     resume();
+    allocations_ = Allocation_tracker::current();
+    std::ranges::for_each(allocations_, &Allocation_tracker::begin_timed_window);
 }
 
 auto Pmu_scope::pause() noexcept -> void {
+    std::ranges::for_each(allocations_, &Allocation_tracker::pause_timed_window);
 #ifdef __APPLE__
     const auto before = std::exchange(window_.start, std::nullopt);
     std::ranges::for_each(state_.skipped() ? std::nullopt : before, [this](const Cpi_levels& start) noexcept {
@@ -200,43 +223,59 @@ auto Pmu_scope::pause() noexcept -> void {
         });
     });
 #elifdef __linux__
-    perf_group_enable(window_, false);
+    window_.sample_failed |= !perf_group_enable(window_.group, false);
+    window_.footprint_max = window_.footprint_max.and_then([](auto peak) { return interval_footprint().transform([peak](auto bytes) { return std::ranges::max(peak, bytes); }); });
+    std::ranges::for_each(window_.packages, [](Energy_meter& meter) {
+        meter.microjoules = meter.microjoules.and_then(
+            [&](auto sum) { return meter.start.and_then([&](auto begin) { return read_meter(meter.path).transform([&](auto end) { return sum + (end + meter.range - begin) % meter.range; }); }); });
+    });
 #endif
-    std::ranges::for_each(allocations_, &Allocation_tracker::pause_timed_window);
 }
 
 auto Pmu_scope::resume() noexcept -> void {
-    if (state_.skipped()) {
-        return;
-    }
-    std::ranges::for_each(allocations_, &Allocation_tracker::resume_timed_window);
+    std::ranges::for_each(state_.skipped() ? std::nullopt : std::optional<Pmu_window&>{window_}, [&](auto& window) {
 #ifdef __APPLE__
-    if (!window_.start) {
-        const int reset = proc_reset_footprint_interval(getpid());
-        window_.footprint_max = reset == 0 ? window_.footprint_max : std::nullopt;
-        window_.start = sample_thread(window_.levels);
-        window_.sample_failed |= !window_.start.has_value();
-    }
+        window.footprint_max = proc_reset_footprint_interval(getpid()) == 0 ? window.footprint_max : std::nullopt;
+        window.start = sample_thread(window.levels);
+        window.sample_failed |= !window.start.has_value();
 #elifdef __linux__
-    perf_group_enable(window_, true);
+        std::ranges::for_each(window.packages, [](Energy_meter& meter) { meter.start = read_meter(meter.path); });
+        window.sample_failed |= !perf_group_enable(window.group, true);
+#else
+        static_cast<void>(window);
 #endif
+        std::ranges::for_each(allocations_, &Allocation_tracker::resume_timed_window);
+    });
 }
 
 auto Pmu_scope::finish() -> void {
     const auto completed = !state_.skipped() && state_.iterations() > 0 ? std::optional<benchmark::State&>{state_} : std::nullopt;
     std::ranges::for_each(completed, [this](benchmark::State&) { pause(); });
-    std::ranges::for_each(allocations_, &Allocation_tracker::end_timed_window);
+    std::ranges::for_each(allocations_, &Allocation_tracker::pause_timed_window);
     allocations_.reset();
     std::ranges::for_each(completed, [this](benchmark::State& state) {
+        Allocation_tracker::associate(state);
         publish(state, window_);
+#if defined(__APPLE__) || defined(__linux__)
+        std::ranges::for_each(window_.footprint_max,
+            [&state](auto bytes) { state.counters["footprint_bytes"] = benchmark::Counter{static_cast<double>(bytes), benchmark::Counter::kAvgThreads, benchmark::Counter::kIs1024}; });
+        rusage usage{};
+#ifdef __APPLE__
+        constexpr double unit = 1.0;
+#else
+        constexpr double unit = 1024.0;
+#endif
+        const auto peak = getrusage(RUSAGE_SELF, &usage) == 0 ? std::optional{static_cast<double>(usage.ru_maxrss) * unit} : std::nullopt;
+        std::ranges::for_each(peak, [&](double value) { state.counters["resident_peak_bytes"] = value; });
+#endif
         verify_thermal(state, thermal_);
     });
 }
 
 Pmu_scope::~Pmu_scope() noexcept {
-    std::ranges::for_each(allocations_, &Allocation_tracker::end_timed_window);
+    std::ranges::for_each(allocations_, &Allocation_tracker::pause_timed_window);
 #ifdef __linux__
-    perf_group_close(window_);
+    perf_group_close(window_.group);
 #endif
 }
 

@@ -1,6 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.UI.Rendering;
+using Rasm.UI.Hosting;
 using SkiaSharp;
 
 namespace Rasm.UI.Benchmarks.Rendering;
@@ -16,9 +16,8 @@ public enum PainterRegime {
 
 [BenchmarkCategory("Rendering")]
 public class PainterBenchmarks {
-    private EnvIO? _scope;
-    private SKSurface? _surface;
-    private Func<Fin<Unit>>? _paint;
+    private SceneHost? _scene;
+    private IO<SKSurface>? _redraw;
     private ulong _expected;
 
     [ParamsAllValues]
@@ -27,43 +26,36 @@ public class PainterBenchmarks {
     [Params(1f, 2f)]
     public float Scale { get; init; }
 
+    [Params(12, 40)]
+    public int Rows { get; init; }
+
     [GlobalSetup]
     public void Prepare() {
-        Mount mount = MountFixtures.Mounted(40, TextCorpus.MixedBidi);
-        SKMatrix transform = SKMatrix.CreateScale(Scale, Scale);
-        SKImageInfo info = Capture.Info(mount.Scene.Layout.Frame.Size, Scale, mount.Scene.Extended, MountFixtures.Format);
-        SKRectI damage = Damage switch {
-            PainterRegime.Frame => info.Rect,
-            PainterRegime.Region => SKRectI.Ceiling(transform.MapRect(MountFixtures.Row(mount, 7u)), outwards: true),
-        };
-        _scope = EnvIO.New(token: CancellationToken.None);
-        try {
-            (SKSurface surface, PaintCache cache, SKRegion region) = (
-                from canvas in use(() => SKSurface.Create(info))
-                from paints in use(() => new PaintCache(info, canvas.SurfaceProperties, MountFixtures.Shaping, None))
-                from damaged in use(() => new SKRegion(damage))
-                select (canvas, paints, damaged)).Run(_scope);
-            _surface = surface;
-            _paint = () => Painter.Paint(surface.Canvas, transform, cache, mount, region, NodaTime.Duration.Zero, None);
-            _expected = Digest();
-        } catch {
-            _scope.Dispose();
-            throw;
-        }
+        View original = MountFixtures.List(Rows, TextCorpus.MixedBidi);
+        View next = MountFixtures.List(Rows, TextCorpus.MixedBidi, Damage switch { PainterRegime.Frame => Rows, PainterRegime.Region => 1 });
+        SceneHost scene = MountFixtures.Opened(MountFixtures.Host(Rows, MountFixtures.Persian), original);
+        _scene = scene;
+        IO<SKSurface> Draw(View view) =>
+            from shown in scene.Show(view)
+            from surface in scene.Paint(Scale)
+            from raster in IO.lift(surface.ToFin(Error.New("Missing raster.")))
+            select raster;
+        _redraw = Draw(next).Bind(_ => Draw(original));
+        _expected = Digest();
     }
 
-    [Benchmark]
-    public Fin<Unit> Paint() => ProceduralFixtures.Required(_paint)();
+    [Benchmark(OperationsPerInvoke = 2)]
+    public SKSurface Redraw() => ProceduralFixtures.Required(_redraw).Run();
 
     [GlobalCleanup]
     public void Verify() {
-        using EnvIO scope = ProceduralFixtures.Required(_scope);
-        DigestValidator.RequireEqual(nameof(Paint), _expected, Digest());
+        using SceneHost scene = ProceduralFixtures.Required(_scene);
+        DigestValidator.RequireEqual(nameof(Redraw), _expected, Digest());
     }
 
     private ulong Digest() {
-        Paint().ThrowIfFail();
-        using SKPixmap pixels = ProceduralFixtures.Required(_surface).PeekPixels();
-        return MountFixtures.Digest(nameof(Paint), pixels);
+        using SKPixmap pixels = Redraw().PeekPixels();
+        DigestValidator.RequireEqual(nameof(Rows), (int)(ProceduralFixtures.Required(_scene).Current.Map(static mount => mount.Host.Size.Height).IfNone(0f) * Scale), pixels.Height);
+        return MountFixtures.Digest(nameof(Redraw), pixels);
     }
 }

@@ -8,13 +8,12 @@
 #include <magic_enum/magic_enum.hpp>
 #include <pthread/qos.h>
 
-#include <cstdlib>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
 
 #include "bench/allocation_tracker.hpp"
-#include "bench/runner.hpp"
 
 namespace rasm::bench {
 
@@ -36,13 +35,7 @@ auto power_source() -> std::string_view {
 
 }
 
-auto thermal_state() noexcept -> Thermal_state {
-    const NSProcessInfoThermalState state = Process::info.thermalState;
-    return state <= NSProcessInfoThermalStateNominal   ? Thermal_state::nominal
-           : state == NSProcessInfoThermalStateFair    ? Thermal_state::fair
-           : state == NSProcessInfoThermalStateSerious ? Thermal_state::serious
-                                                       : Thermal_state::critical;
-}
+auto thermal_state() noexcept -> Thermal_state { return static_cast<Thermal_state>(std::clamp(Process::info.thermalState, NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateCritical)); }
 
 }
 
@@ -57,14 +50,6 @@ auto main(int argc, char** const argv) -> int {
         benchmark::AddCustomContext("power_source", std::string{rasm::bench::power_source()});
         benchmark::AddCustomContext("low_power_mode", rasm::bench::Process::info.lowPowerModeEnabled ? "true" : "false");
         benchmark::AddCustomContext("compiler", __VERSION__);
-        const rasm::bench::Allocation_tracker allocations{};
-        rasm::bench::register_benchmarks();
-        benchmark::Initialize(&argc, argv);
-        const bool valid = !benchmark::ReportUnrecognizedArguments(argc, argv);
-        if (valid) {
-            benchmark::RunSpecifiedBenchmarks();
-        }
-        benchmark::Shutdown();
-        return valid ? EXIT_SUCCESS : EXIT_FAILURE;
+        return rasm::bench::Allocation_tracker::run(argc, argv);
     }
 }

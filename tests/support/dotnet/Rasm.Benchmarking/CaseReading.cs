@@ -6,6 +6,8 @@ namespace Rasm.Benchmarking;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record CaseReading {
+    public string? Benchmark { get; init; }
+
     public ImmutableSortedDictionary<string, double> Totals {
         get;
         init => field = value.WithComparers(StringComparer.Ordinal);
@@ -48,6 +50,7 @@ internal sealed record CaseReading {
 internal sealed record SampleEntry(ImmutableSortedDictionary<string, ImmutableArray<double>> Series, ImmutableSortedDictionary<string, double> Host, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(CaseReading))]
 [JsonSerializable(typeof(ImmutableSortedDictionary<string, SampleEntry>), TypeInfoPropertyName = "SampleFile")]
 internal sealed partial class ReadingJson : JsonSerializerContext;

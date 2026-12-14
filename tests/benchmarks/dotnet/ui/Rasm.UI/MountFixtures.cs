@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Benchmarking;
+using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
@@ -66,14 +67,30 @@ internal static class MountFixtures {
             static members => new View.Flex(PhysicalAxis.Vertical, members));
     }
 
+    internal static SceneHost Opened(Host host, View view) {
+        SceneHost scene = new(new SceneBackend(Format,
+            static info => Optional(SKSurface.Create(info)).ToFin(Error.New("Unable to allocate a raster surface.")),
+            static _ => IO.pure(unit), static _ => IO.pure<Func<bool, IO<Unit>>>(static _ => IO.pure(unit))), TimeProvider.System, [Typeface]);
+        try {
+            scene.Rehost(host, StyleSheet.Base).Bind(_ => scene.Show(view)).Run();
+            return scene;
+        } catch {
+            scene.Dispose();
+            throw;
+        }
+    }
+
+    private static Seq<AutomationElement> Elements(Seq<AutomationElement> tree)
+        => tree.Bind(static element => element.Cons(Elements(element.Children)));
+
     internal static SKRect Row(Mount mount, uint index)
-        => mount.Scene.Order.Find(layout => layout.View.Key == Some<Key>(new Key.Ordinal(index))).Bind(layout => mount.Scene.Bounds(layout.Path))
-            .IfNone(static () => throw new InvalidOperationException("Row is missing from the scene."));
+        => Elements(mount.Tree).Find(element => element.Id.Last == Some<Key>(new Key.Ordinal(index)))
+            .Map(static element => element.Frame).IfNone(static () => throw new InvalidOperationException("Missing accessible row."));
 
     // --- [ORACLES]
 
     internal static ulong Digest(string label, Mount mount)
-        => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan([.. mount.Scene.Order.Map(static layout => layout.Frame), .. mount.Output.Damage]));
+        => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan([.. Elements(mount.Tree).Map(static element => element.Frame), .. mount.Output.Damage]));
 
     internal static ulong Digest(string label, SKPixmap pixels) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(pixels.GetPixelSpan()));
 }

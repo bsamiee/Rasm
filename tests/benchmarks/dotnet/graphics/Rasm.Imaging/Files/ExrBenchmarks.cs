@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
+using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Quantization;
@@ -15,8 +16,11 @@ public sealed record ExrCase(ExrCompression Codec, OutputDepth Depth, int Aovs) 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Files")]
+[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public class ExrBenchmarks : ImageFileWriteBenchmarks {
+    [Params(360, 2_160)]
+    public int Lines { get; init; }
+
     [ParamsSource(nameof(Cases))]
     public ExrCase Case { get; init; } = Cases().First();
 
@@ -26,5 +30,5 @@ public class ExrBenchmarks : ImageFileWriteBenchmarks {
            select new ExrCase(codec.Item1, codec.Item2, aovs);
 
     private protected override ImageFile Built()
-        => new ImageFile.Exr(FilesFixtures.Render(FilesFixtures.Extent(lines: 2_160), Case.Aovs), Case.Depth, Case.Codec, Gamut.Acescg, Multipart: false);
+        => new ImageFile.Exr(FilesFixtures.Render(FilesFixtures.Extent(Lines), Case.Aovs), Case.Depth, Case.Codec, Gamut.Acescg, Multipart: false);
 }

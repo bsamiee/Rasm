@@ -24,6 +24,11 @@ const PROFILES = {
 } as const;
 const FULL_REPORT = '-report-full.json';
 const SAMPLE_MARKER = '-samples-';
+const RUNTIME = ['alloc_bytes', 'alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods'];
+const REQUIRED = {
+    trace: RUNTIME,
+    default: [...RUNTIME, 'live_bytes', ...(['linux', 'darwin'].includes(platform) ? ['footprint_bytes', 'footprint_growth_bytes'] : []), ...(platform === 'darwin' && arch === 'arm64' ? ['instructions', 'cycles'] : [])],
+};
 const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -112,15 +117,18 @@ const bench = Object.assign(
                         );
                     }),
                 );
-                const measured = yield* decodeBdnFullJson(reports.flat(), { ecosystem, suiteName, includeJob: profile === 'simd' });
-                yield* profile === 'trace'
-                    ? Effect.gen(function* () {
-                          const directory = join(output, label);
-                          const traces = yield* fs.glob('**/*.nettrace', { root: directory });
-                          const populated = yield* Effect.filter(traces, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
-                          yield* traces.length === measured.benchmarks.length && populated.length === traces.length ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty EventPipe traces, found ${populated.length} nonempty of ${traces.length}` }, directory));
-                      })
-                    : Effect.void;
+                const required = profile === 'default' || profile === 'trace' ? REQUIRED[profile] : [];
+                const measured = yield* decodeBdnFullJson(reports.flat(), { ecosystem, suiteName, includeJob: profile === 'simd', required });
+                yield* Effect.forEach(
+                    required.length === 0 ? [] : ['nettrace', 'runtime.json'],
+                    Effect.fnUntraced(function* (extension) {
+                        const directory = join(output, label);
+                        const files = yield* fs.glob(`**/*.${extension}`, { root: directory });
+                        const populated = yield* Effect.filter(files, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
+                        yield* files.length === measured.benchmarks.length && populated.length === files.length ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty *.${extension} files, found ${populated.length} nonempty of ${files.length}` }, directory));
+                    }),
+                    { discard: true },
+                );
                 return measured;
             });
             yield* build(root);

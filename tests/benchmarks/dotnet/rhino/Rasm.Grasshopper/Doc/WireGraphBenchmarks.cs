@@ -33,6 +33,21 @@ public class WireGraphBenchmarks {
     [Benchmark]
     public Seq<SEquatableEdge<Guid>> Redundant() => ProceduralFixtures.Required(_graph).Redundant();
 
+    [Benchmark]
+    public Option<Seq<SEquatableEdge<Guid>>> Path() {
+        Ladder ladder = ProceduralFixtures.Required(_ladder);
+        return ProceduralFixtures.Required(_graph).Path(ladder.Head.InstanceId, ladder.Chains[^1][^1].InstanceId);
+    }
+
+    [Benchmark]
+    public int Reach() {
+        Ladder ladder = ProceduralFixtures.Required(_ladder);
+        return Relationship.Outputs.Reach(ladder.Document, [ladder.Head.InstanceId], DocFixtures.Depth(Components) + 1, static _ => true).Count;
+    }
+
+    [Benchmark]
+    public string Dot() => ProceduralFixtures.Required(_graph).Dot();
+
     [GlobalCleanup]
     public void Verify() {
         try {
@@ -45,6 +60,8 @@ public class WireGraphBenchmarks {
     private Unit Checked() {
         Ladder ladder = ProceduralFixtures.Required(_ladder);
         WireGraph graph = Of();
+        DigestValidator.Require(nameof(Path), Path().Exists(path => path.Count == DocFixtures.Depth(Components)));
+        DigestValidator.Require(nameof(Reach), Reach() >= Components - 1 && Dot().Length > Components);
         Seq<Seq<Guid>> layers = ProceduralFixtures.Required(_graph).Layers();
         DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"wires-{Components}-graph"), graph.Graph.VertexCount == Components && graph.Graph.EdgeCount == DocFixtures.Wires(Components));
         DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"wires-{Components}-layers"), layers.Count == DocFixtures.Depth(Components) + 2

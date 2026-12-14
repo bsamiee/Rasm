@@ -1,27 +1,16 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
-#include <thread>
+#include <utility>
 
 #include "bench/interposer.h"
 
-#ifdef _WIN32
-#include <memory>
-#else
-#include <pthread.h>
-
-#include <functional>
-#ifdef __APPLE__
-#include <sys/_pthread/_pthread_key_t.h>
-#include <sys/_pthread/_pthread_once_t.h>
-#elif __has_include(<bits/pthreadtypes.h>)
-#include <bits/pthreadtypes.h>
-#endif
-#endif
 #if defined(_WIN32) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
 #include <malloc.h>
 
@@ -31,190 +20,157 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#if defined(__APPLE__) && defined(__aarch64__)
-constexpr std::size_t slot_alignment = 128U;
-#else
-constexpr std::size_t slot_alignment = 64U;
-#endif
-
-constexpr std::size_t claimable_slots = 512U;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct alignas(slot_alignment) Thread_slot {
-    std::atomic<std::uint64_t> alloc_count{};
-    std::atomic<std::uint64_t> alloc_bytes{};
-    std::atomic<std::uint64_t> free_bytes{};
-    std::atomic<std::uint32_t> writers{};
-    std::atomic<bool> claimed{};
+struct Site {
+    std::atomic<const void*> caller{};
+    std::atomic<std::uint64_t> count{};
+    std::atomic<std::uint64_t> bytes{};
+
+    auto claim(const void* address) noexcept -> bool {
+        const void* vacant{};
+        return caller.compare_exchange_strong(vacant, address, std::memory_order_relaxed) || vacant == address;
+    }
+
+    auto reset() noexcept -> void {
+        caller.store(nullptr, std::memory_order_relaxed);
+        count.store(0U, std::memory_order_relaxed);
+        bytes.store(0U, std::memory_order_relaxed);
+    }
 };
 
-static_assert(sizeof(Thread_slot) == slot_alignment);
-static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
+// --- [SERVICES] ------------------------------------------------------------------------
 
-class Ledger {
-public:
+struct Ledger {
+    static constexpr std::size_t capacity = 8192U;
     static Ledger process;
 
-    auto epoch() const noexcept -> std::uint64_t { return epoch_.load(std::memory_order_relaxed); }
+    std::array<Site, capacity + 1U> sites{};
+    std::array<std::atomic<std::uint64_t>, rasm_bench_event_count> events{};
+    std::atomic<std::uint64_t> epoch{};
+    std::atomic<std::uint64_t> writers{};
+    std::atomic<std::int64_t> live{};
+    std::atomic<std::uint64_t> freed{};
+    std::int64_t peak{};
+    std::uint64_t generation{};
 
-    auto record(std::uint64_t epoch, std::uint64_t allocs, std::uint64_t allocated, std::uint64_t freed) noexcept -> void;
-    auto begin() noexcept -> void;
-    auto end() noexcept -> rasm_bench_allocation_counts;
+    auto record(std::uint64_t ticket, auto update) noexcept -> void {
+        writers.fetch_add(1U);
+        const auto interval = ticket != 0U && ticket == epoch.load() ? std::optional{ticket} : std::nullopt;
+        std::ranges::for_each(interval, update);
+        const auto drained = writers.fetch_sub(1U) == 1U && epoch.load() == 0U ? std::optional{std::ref(writers)} : std::nullopt;
+        std::ranges::for_each(drained, [](auto active) { active.get().notify_all(); });
+    }
 
-private:
-    auto claim(this Ledger& self [[clang::lifetimebound]]) noexcept -> std::optional<Thread_slot&>;
-    auto thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept -> Thread_slot&;
-    auto stop() noexcept -> void;
-    auto totals() const noexcept -> rasm_bench_allocation_counts;
+    auto site(const void* address) noexcept -> Site& {
+        const auto hash = std::bit_cast<std::uintptr_t>(address) >> 2U;
+        const auto slots = std::views::indices(capacity) | std::views::transform([hash](std::size_t step) { return (hash + step) % capacity; });
+        const auto found = std::ranges::find_if(slots, [&](auto index) { return sites[index].claim(address); });
+        return sites[found == slots.end() ? capacity : *found];
+    }
 
-    std::array<Thread_slot, claimable_slots + 1U> slots_{};
-    std::atomic<std::uint64_t> epoch_{};
-    std::atomic<std::int64_t> live_bytes_{};
-    std::atomic<std::int64_t> peak_live_bytes_{};
-    std::uint64_t next_epoch_{};
-    rasm_bench_allocation_counts baseline_{};
-#ifndef _WIN32
-    pthread_once_t key_once_ = PTHREAD_ONCE_INIT;
-    pthread_key_t slot_key_{};
-    std::atomic<bool> key_ready_{};
-#endif
+    auto stop() noexcept -> void {
+        epoch.store(0U);
+        const auto pending = writers.load();
+        std::ranges::for_each(pending != 0U ? std::optional{pending} : std::nullopt, [this](auto count) {
+            writers.wait(count);
+            stop();
+        });
+    }
 };
 
 constinit Ledger Ledger::process{};
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<const void*>::is_always_lock_free);
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto release(Thread_slot& slot) noexcept -> void { slot.claimed.store(false, std::memory_order_release); }
+extern "C" std::uint64_t rasm_bench_tracking_epoch() noexcept { return Ledger::process.epoch.load(std::memory_order_acquire); }
 
-auto Ledger::claim(this Ledger& self [[clang::lifetimebound]]) noexcept -> std::optional<Thread_slot&> {
-    const auto claimable = std::span{self.slots_}.first(claimable_slots);
-    const auto found = std::ranges::find_if(claimable, [](Thread_slot& slot) static noexcept {
-        bool expected = false;
-        return slot.claimed.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed);
-    });
-    return found != claimable.end() ? std::optional<Thread_slot&>{*found} : std::nullopt;
-}
-
-auto Ledger::thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept -> Thread_slot& {
-    Thread_slot& fallback = self.slots_.back();
-#ifndef _WIN32
-    auto* const held = self.key_ready_.load(std::memory_order_acquire) ? static_cast<Thread_slot*>(pthread_getspecific(self.slot_key_)) : &fallback;
-    return held != nullptr
-               ? std::ref(*held)
-               : self.claim()
-                     .transform([&](Thread_slot& slot [[clang::lifetimebound]]) noexcept { return std::ref(pthread_setspecific(self.slot_key_, &slot) == 0 ? slot : (release(slot), fallback)); })
-                     .value_or(std::ref(fallback));
-#else
-    thread_local const std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release(*slot); })> held{
-        self.claim().transform([](Thread_slot& claimed) static noexcept { return &claimed; }).value_or(nullptr)};
-    return held ? *held : fallback;
-#endif
-}
-
-auto Ledger::record(std::uint64_t epoch, std::uint64_t allocs, std::uint64_t allocated, std::uint64_t freed) noexcept -> void {
-    if (epoch == 0U) {
-        return;
-    }
-    Thread_slot& slot = thread_slot();
-    slot.writers.fetch_add(1U, std::memory_order_seq_cst);
-    if (epoch == epoch_.load(std::memory_order_seq_cst)) {
-        slot.alloc_count.fetch_add(allocs, std::memory_order_relaxed);
-        slot.alloc_bytes.fetch_add(allocated, std::memory_order_relaxed);
-        slot.free_bytes.fetch_add(freed, std::memory_order_relaxed);
-        const std::int64_t delta = static_cast<std::int64_t>(allocated) - static_cast<std::int64_t>(freed);
-        const std::int64_t live = live_bytes_.fetch_add(delta, std::memory_order_relaxed) + delta;
-        std::int64_t peak = peak_live_bytes_.load(std::memory_order_relaxed);
-        while (live > peak && !peak_live_bytes_.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {
-        }
-    }
-    slot.writers.fetch_sub(1U, std::memory_order_seq_cst);
-}
-
-auto Ledger::stop() noexcept -> void {
-    epoch_.store(0U, std::memory_order_seq_cst);
-    std::ranges::for_each(slots_, [](const Thread_slot& slot) static noexcept {
-        while (slot.writers.load(std::memory_order_seq_cst) != 0U) {
-            std::this_thread::yield();
-        }
+extern "C" void rasm_bench_record_alloc(std::size_t bytes, std::uint64_t epoch, const void* caller) noexcept {
+    auto& ledger = Ledger::process;
+    ledger.record(epoch, [&](auto) {
+        auto& site = ledger.site(caller);
+        site.count.fetch_add(1U, std::memory_order_relaxed);
+        site.bytes.fetch_add(bytes, std::memory_order_relaxed);
+        const auto growth = static_cast<std::int64_t>(bytes);
+        const auto live = ledger.live.fetch_add(growth, std::memory_order_relaxed) + growth;
+        __atomic_fetch_max(&ledger.peak, live, __ATOMIC_RELAXED);
     });
 }
 
-auto Ledger::totals() const noexcept -> rasm_bench_allocation_counts {
-    return std::ranges::fold_left(slots_, rasm_bench_allocation_counts{}, [](const rasm_bench_allocation_counts& held, const Thread_slot& slot) static noexcept {
-        return rasm_bench_allocation_counts{
-            .alloc_count = held.alloc_count + slot.alloc_count.load(std::memory_order_relaxed),
-            .alloc_bytes = held.alloc_bytes + slot.alloc_bytes.load(std::memory_order_relaxed),
-            .free_bytes = held.free_bytes + slot.free_bytes.load(std::memory_order_relaxed),
-            .peak_live_bytes = 0U,
-        };
+extern "C" void rasm_bench_record_free(std::size_t bytes, std::uint64_t epoch, const void*) noexcept {
+    auto& ledger = Ledger::process;
+    ledger.record(epoch, [&](auto) {
+        ledger.live.fetch_sub(static_cast<std::int64_t>(bytes), std::memory_order_relaxed);
+        ledger.freed.fetch_add(bytes, std::memory_order_relaxed);
     });
 }
 
-auto Ledger::begin() noexcept -> void {
-    stop();
-#ifndef _WIN32
-    pthread_once(&key_once_, [] static noexcept {
-        process.key_ready_.store(pthread_key_create(&process.slot_key_, [](void* const slot) static noexcept { release(*static_cast<Thread_slot*>(slot)); }) == 0, std::memory_order_release);
-    });
-#endif
-    live_bytes_.store(0, std::memory_order_relaxed);
-    peak_live_bytes_.store(0, std::memory_order_relaxed);
-    baseline_ = totals();
-    epoch_.store(++next_epoch_, std::memory_order_seq_cst);
+extern "C" void rasm_bench_record_event(rasm_bench_event event, std::uint64_t epoch) noexcept {
+    Ledger::process.record(epoch, [event](auto) { Ledger::process.events[static_cast<std::size_t>(event)].fetch_add(1U, std::memory_order_relaxed); });
 }
 
-auto Ledger::end() noexcept -> rasm_bench_allocation_counts {
-    stop();
-    const rasm_bench_allocation_counts now = totals();
-    return {
-        .alloc_count = now.alloc_count - baseline_.alloc_count,
-        .alloc_bytes = now.alloc_bytes - baseline_.alloc_bytes,
-        .free_bytes = now.free_bytes - baseline_.free_bytes,
-        .peak_live_bytes = static_cast<std::uint64_t>(peak_live_bytes_.load(std::memory_order_relaxed)),
+extern "C" void rasm_bench_alloc_begin() noexcept {
+    auto& ledger = Ledger::process;
+    ledger.stop();
+    std::ranges::for_each(ledger.sites, &Site::reset);
+    std::ranges::for_each(ledger.events, [](auto& event) { event.store(0U, std::memory_order_relaxed); });
+    ledger.live.store(0, std::memory_order_relaxed);
+    ledger.freed.store(0U, std::memory_order_relaxed);
+    ledger.peak = 0;
+    rasm_bench_alloc_resume();
+}
+
+extern "C" void rasm_bench_alloc_resume() noexcept {
+    auto& ledger = Ledger::process;
+    ledger.epoch.store(++ledger.generation);
+}
+
+extern "C" auto rasm_bench_alloc_end() noexcept -> rasm_bench_allocation_counts {
+    auto& ledger = Ledger::process;
+    ledger.stop();
+    const auto sum = [](auto member) {
+        return std::ranges::fold_left(ledger.sites, std::uint64_t{}, [member](auto total, const Site& slot) { return total + (slot.*member).load(std::memory_order_relaxed); });
     };
+    return [&]<std::size_t... Index>(std::index_sequence<Index...>) {
+        return rasm_bench_allocation_counts{
+            .alloc_count = sum(&Site::count),
+            .alloc_bytes = sum(&Site::bytes),
+            .free_bytes = ledger.freed.load(),
+            .peak_live_bytes = static_cast<std::uint64_t>(ledger.peak),
+            .events = {ledger.events[Index].load()...},
+        };
+    }(std::make_index_sequence<rasm_bench_event_count>{});
 }
 
+extern "C" void rasm_bench_visit_sites(void* context, void (*visit)(void*, const void*, std::uint64_t, std::uint64_t)) {
+    const auto used = std::views::filter([](const Site& site) { return site.count.load() > 0U; });
+    std::ranges::for_each(Ledger::process.sites | used, [&](const Site& site) { visit(context, site.caller.load(), site.count.load(), site.bytes.load()); });
 }
 
 #if defined(_WIN32) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
-
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto allocate(std::size_t size, std::align_val_t alignment) noexcept -> void* {
-    const std::size_t request = std::ranges::max(size, std::size_t{1U});
-    const auto align = static_cast<std::size_t>(alignment);
-    return align != 0U ? _aligned_malloc(request, align) : std::malloc(request);
-}
-
-auto allocated_bytes(void* const block, std::align_val_t alignment) noexcept -> std::size_t {
-    return alignment != std::align_val_t{} ? _aligned_msize(block, static_cast<std::size_t>(alignment), 0U) : _msize(block);
-}
-
 template <auto Record>
-auto track_block(void* const block, std::align_val_t alignment) noexcept -> void {
-    const std::uint64_t epoch = block != nullptr ? rasm_bench_tracking_epoch() : 0U;
-    if (epoch != 0U) {
-        Record(allocated_bytes(block, alignment), epoch);
-    }
+auto track_block(void* block, std::align_val_t alignment) noexcept -> void {
+    const auto epoch = rasm_bench_tracking_epoch();
+    const auto active = epoch != 0U && block != nullptr ? std::optional{block} : std::nullopt;
+    std::ranges::for_each(
+        active, [=](void* held) { Record(alignment != std::align_val_t{} ? _aligned_msize(held, static_cast<std::size_t>(alignment), 0U) : _msize(held), epoch, __builtin_return_address(0)); });
 }
 
 auto new_block(std::size_t size, std::align_val_t alignment = {}) -> void* {
-    for (;;) {
-        if (void* const block = allocate(size, alignment)) {
-            track_block<rasm_bench_record_alloc>(block, alignment);
-            return block;
-        }
-        const std::new_handler handler = std::get_new_handler();
-        if (handler == nullptr) {
-            throw std::bad_alloc{};
-        }
-        handler();
-    }
+    const auto request = std::ranges::max(size, std::size_t{1U});
+    void* const block = alignment != std::align_val_t{} ? _aligned_malloc(request, static_cast<std::size_t>(alignment)) : std::malloc(request);
+    const auto retry = [&] {
+        const auto handler = std::get_new_handler();
+        handler != nullptr ? handler() : throw std::bad_alloc{};
+        return new_block(request, alignment);
+    };
+    track_block<rasm_bench_record_alloc>(block, alignment);
+    return block != nullptr ? block : retry();
 }
 
 auto delete_block(void* const pointer, std::align_val_t alignment = {}) noexcept -> void {
@@ -251,15 +207,3 @@ auto operator delete[](void* pointer, std::align_val_t alignment) noexcept -> vo
 auto operator delete[](void* pointer, std::size_t, std::align_val_t alignment) noexcept -> void { delete_block(pointer, alignment); }
 
 #endif
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extern "C" std::uint64_t rasm_bench_tracking_epoch() noexcept { return Ledger::process.epoch(); }
-
-extern "C" void rasm_bench_record_alloc(std::size_t bytes, std::uint64_t epoch) noexcept { Ledger::process.record(epoch, 1U, bytes, 0U); }
-
-extern "C" void rasm_bench_record_free(std::size_t bytes, std::uint64_t epoch) noexcept { Ledger::process.record(epoch, 0U, 0U, bytes); }
-
-extern "C" void rasm_bench_alloc_begin() noexcept { Ledger::process.begin(); }
-
-extern "C" rasm_bench_allocation_counts rasm_bench_alloc_end() noexcept { return Ledger::process.end(); }

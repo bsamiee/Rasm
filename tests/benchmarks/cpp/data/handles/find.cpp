@@ -35,7 +35,7 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
         return sum_found(pool, handles);
     });
     verify_oracle(state, last == expected_sum, refusal);
-    state.SetItemsProcessed(state.iterations() * std::ssize(handles));
+    processed(state, std::ssize(handles), static_cast<std::int64_t>(handles.size_bytes()));
 }
 
 }
@@ -47,7 +47,6 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
     const auto [pool, issued] = pool_of(count);
     const auto order = access_orders[std::to_underlying(order_kind)](count);
     find_all(state, *pool, handles_at(issued, order), payload_sum(order), "pool find sum differs from the payloads its fixture issued");
-    state.SetComplexityN(state.range(0));
 }
 
 [[gnu::aligned(128)]] auto find_stale(benchmark::State& state) -> void {
@@ -82,8 +81,17 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
         },
         [&evictor] noexcept { evictor.evict(); });
     verify_oracle(state, last == batch * payload_total(count), "pool find sum after eviction differs from the payloads its fixtures issued");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
-    state.SetComplexityN(state.range(0));
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle)));
+}
+
+[[gnu::aligned(128)]] auto foreign(benchmark::State& state) -> void {
+    const auto count = static_cast<std::size_t>(state.range(0));
+    const auto source = pool_of(count);
+    const data::handles::Pool<std::uint64_t> other{pool_serial + 1U};
+    const auto rejected =
+        measure(state, [&] { return std::ranges::count_if(source.handles, [&](auto handle) { return other.find(handle) == std::unexpected{data::handles::Handles_error::mismatched}; }); });
+    verify_oracle(state, rejected == std::ssize(source.handles), "a foreign handle bypassed pool identity");
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle)));
 }
 
 }

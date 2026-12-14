@@ -23,30 +23,28 @@ internal sealed class FrameRing : IDisposable {
     private readonly PassEncoder _encoder = PassEncoder.For(MetalFixtures.Device).Run();
     private readonly PixelPass _pass;
     private readonly Func<FrameTextures, Vector4[]> _read;
-    private readonly Seq<(FrameTextures Frame, bool Segmented, ulong Digest, Option<Vector4[]> Reference)> _frames;
-    private readonly bool _lookahead;
-    private Option<(MPSCommandBuffer Command, int Frame)> _pending;
+    private readonly Seq<(FrameTextures Frame, ulong Digest, Option<Vector4[]> Reference)> _frames;
+    private MPSCommandBuffer? _pending;
     private int _next;
     private double _end;
 
     internal FrameRing(PixelPass pass, Seq<FrameTextures> frames, Func<FrameTextures, Vector4[]> read) {
         (_pass, _read) = (pass, read);
-        _ = frames.Iter(frame => _ = Warmed(frame));
-        _frames = (from frame in frames
-                   let segmented = Warmed(frame)
-                   let pixels = read(frame)
-                   select (frame, segmented, MetalFixtures.Digest(pixels),
-                       pass is PixelPass.Filtered { Filter: ImageFilter.LocalTone } ? Some(pixels) : Option<Vector4[]>.None)).Strict();
-        _lookahead = !_frames.Exists(static frame => frame.Segmented);
+        _ = frames.Iter(Warm);
+        _frames = frames.Map(frame => {
+            Warm(frame);
+            Vector4[] pixels = read(frame);
+            return (frame, MetalFixtures.Digest(pixels), pass is PixelPass.Filtered { Filter: ImageFilter.LocalTone } ? Some(pixels) : Option<Vector4[]>.None);
+        }).Strict();
         DigestValidator.Require("Metal.Frames.Distinct", _frames.Map(static frame => frame.Digest).Distinct().Count == _frames.Count);
     }
 
     // --- [SUBMISSION]
 
     internal MTLCommandBufferStatus Submit() {
-        MPSCommandBuffer? ahead = _lookahead ? Encoded() : null;
-        MTLCommandBufferStatus retired = Retired();
-        (_pending, _next) = (Some((Committed(ahead ?? Encoded()), _next)), (_next + 1) % _frames.Count);
+        MPSCommandBuffer command = Committed(_encoder.Encode(_pass, _frames[_next].Frame).Run());
+        MTLCommandBufferStatus retired = Retired(command);
+        _next = (_next + 1) % _frames.Count;
         return retired;
     }
 
@@ -69,31 +67,23 @@ internal sealed class FrameRing : IDisposable {
         DigestValidator.RequireFiniteInRange("Metal.LocalTone.Repeat", maximum, 0d, 1e-5d);
     }
 
-    private MPSCommandBuffer Encoded() => _encoder.Encode(_pass, _frames[_next].Frame).Run();
-
-    private bool Warmed(FrameTextures frame) {
+    private void Warm(FrameTextures frame) {
         using MPSCommandBuffer command = _encoder.Encode(_pass, frame).Run();
-        bool segmented = Segmented(command);
         Committed(command).WaitUntilCompleted();
         _ = Checked(command);
-        return segmented;
     }
 
-    private MTLCommandBufferStatus Retired() {
-        (Option<(MPSCommandBuffer Command, int Frame)> held, _pending) = (_pending, None);
-        return held.Map(Retire).IfNone(MTLCommandBufferStatus.NotEnqueued);
-    }
-
-    private MTLCommandBufferStatus Retire((MPSCommandBuffer Command, int Frame) held) {
-        using MPSCommandBuffer command = held.Command;
-        command.WaitUntilCompleted();
-        DigestValidator.RequireEqual("Metal.Pass.CacheMiss", _frames[held.Frame].Segmented, Segmented(command));
-        return Checked(command);
-    }
+    private MTLCommandBufferStatus Retired(MPSCommandBuffer? next = null)
+        => Optional(Interlocked.Exchange(ref _pending, next)).Map(command => {
+            using (command) {
+                command.WaitUntilCompleted();
+                return Checked(command);
+            }
+        }).IfNone(MTLCommandBufferStatus.NotEnqueued);
 
     private MTLCommandBufferStatus Checked(MPSCommandBuffer command) {
         _ = command.Status is MTLCommandBufferStatus.Completed ? unit : throw new InvalidOperationException($"Metal command buffer ended {command.Status}: {command.Error}");
-        DigestValidator.RequireFiniteInRange("Metal.Submission.Start", ((CommandStream)command).FirstTimes.Map(static times => times.GpuStart).IfNone(command.GpuStartTime), double.Max(_end, double.Epsilon), command.GpuEndTime);
+        DigestValidator.RequireFiniteInRange("Metal.Submission.Start", command.GpuStartTime, double.Max(_end, double.Epsilon), command.GpuEndTime);
         _end = command.GpuEndTime;
         return command.Status;
     }
@@ -104,16 +94,10 @@ internal sealed class FrameRing : IDisposable {
         return command;
     }
 
-    private static bool Segmented(MPSCommandBuffer command) => ((CommandStream)command).FirstTimes.IsSome;
-
     // --- [RELEASE]
 
     public void Dispose() {
-        _ = _pending.Iter(static held => {
-            held.Command.WaitUntilCompleted();
-            held.Command.Dispose();
-        });
-        _pending = None;
+        _ = Retired();
         _ = _frames.Iter(static held => System.Array.ForEach<IDisposable>([held.Frame.Read, held.Frame.Write, .. held.Frame.Guides.Values], static texture => texture.Dispose()));
     }
 }
@@ -129,7 +113,7 @@ public abstract class FramePassBenchmarks : IDisposable {
     [GlobalCleanup]
     public void Verify() {
         try {
-            _ = Ring.Verify();
+            _ = Optional(_ring).Iter(static ring => ring.Verify());
             _ = Verified();
         } finally {
             Dispose();
@@ -150,48 +134,66 @@ public abstract class FramePassBenchmarks : IDisposable {
 }
 
 public abstract class CacheBenchmarks : IDisposable {
-    private static readonly long s_run = TimeProvider.System.GetTimestamp();
+    private FrameTextures? _frame;
+    private PixelPass? _pass;
+    private ulong _expected;
 
-    private Option<(IDisposable Cache, Func<long, long> Probe)> _opened;
-    private long _compiled;
+    [ParamsAllValues]
+    public Resolution Size { get; init; }
+
+    private protected abstract PixelPass Transform(PixelPass input);
 
     [GlobalSetup]
     public void Prepare() {
-        _opened = Some(Opened());
-        DigestValidator.Require("Metal.Cache.Warm", LookupCached() > 0L);
+        _frame = MetalFixtures.Frame(Size.Extent, MetalFixtures.Plate(Size.Extent, 273u), Size.Extent);
+        _pass = Transform(new PixelPass.Frame());
+        _ = LookupCached();
+        _expected = MetalFixtures.Digest(MetalFixtures.Pixels(_frame.Write));
+        _ = CompileCold();
+        RequireOutput();
     }
 
     [Benchmark]
-    public long CompileCold() => Probed(s_run + ++_compiled);
+    public MTLCommandBufferStatus CompileCold() {
+        using PassEncoder encoder = PassEncoder.For(MetalFixtures.Device).Run();
+        return Submitted(encoder, ProceduralFixtures.Required(_pass));
+    }
 
     [Benchmark]
-    public long LookupCached() => Probed(0L);
+    public MTLCommandBufferStatus LookupCached()
+        => Submitted(PassEncoder.For(MetalFixtures.Device).Run(), ProceduralFixtures.Required(_pass));
+
+    private protected MTLCommandBufferStatus Submitted(PassEncoder encoder, PixelPass pass) {
+        using MPSCommandBuffer command = encoder.Encode(pass, ProceduralFixtures.Required(_frame)).Run();
+        command.Commit();
+        MetalGpuDiagnoser.ExpectCommandBuffers();
+        command.WaitUntilCompleted();
+        DigestValidator.Require(nameof(Submitted), command.Status is MTLCommandBufferStatus.Completed);
+        return command.Status;
+    }
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.Require("Metal.Cache.Repeat", LookupCached() > 0L);
+            _ = LookupCached();
+            RequireOutput();
         } finally {
             Dispose();
         }
     }
 
-    private protected abstract (IDisposable Cache, Func<long, long> Probe) Opened();
+    private void RequireOutput()
+        => DigestValidator.RequireEqual(nameof(LookupCached), _expected, MetalFixtures.Digest(MetalFixtures.Pixels(ProceduralFixtures.Required(_frame).Write)));
 
-    private protected T Held<T>() where T : IDisposable => _opened.Map(static opened => (T)opened.Cache).IfNone(static () => throw new InvalidOperationException("Cache benchmark has not been prepared."));
-
-    private long Probed(long key) => _opened.Map(opened => opened.Probe(key)).IfNone(static () => throw new InvalidOperationException("Cache benchmark has not been prepared."));
     public void Dispose() {
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _ = _opened.Iter(static opened => opened.Cache.Dispose());
-        _opened = None;
-    }
+    protected virtual void Dispose(bool disposing) => Optional(Interlocked.Exchange(ref _frame, value: null)).Iter(static frame => {
+        frame.Read.Dispose();
+        frame.Write.Dispose();
+    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

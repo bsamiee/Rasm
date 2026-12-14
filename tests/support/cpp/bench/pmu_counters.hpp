@@ -6,6 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 #elifdef __linux__
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
 #include "bench/pmu_linux.h"
 #endif
 
@@ -37,7 +41,21 @@ struct Pmu_window {
     std::optional<std::uint64_t> footprint_max{0U};
     bool sample_failed{};
 };
-#elifndef __linux__
+#elifdef __linux__
+struct Energy_meter {
+    std::filesystem::path path;
+    std::uint64_t range;
+    std::optional<std::uint64_t> start{};
+    std::optional<std::uint64_t> microjoules{0U};
+};
+
+struct Pmu_window {
+    perf_window group;
+    std::vector<Energy_meter> packages;
+    std::optional<std::uint64_t> footprint_max{0U};
+    bool sample_failed{};
+};
+#else
 struct Pmu_window {};
 #endif
 
@@ -59,11 +77,7 @@ public:
 private:
     benchmark::State& state_;
     Thermal_state thermal_;
-#ifdef __linux__
-    perf_window window_;
-#else
     Pmu_window window_;
-#endif
     std::optional<Allocation_tracker&> allocations_;
 };
 

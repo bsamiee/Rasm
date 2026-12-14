@@ -1,6 +1,3 @@
-using System.Globalization;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
@@ -11,14 +8,9 @@ namespace Rasm.RhinoCommon.Benchmarks.Interop;
 
 [BenchmarkCategory("Interop", "macOS")]
 [SupportedOSPlatform("macos")]
-public unsafe class NativeBenchmarks {
-    private static readonly Func<StrongBox<int>, Fin<rasm_rhino_status>> s_counted = static received => {
-        received.Value++;
-        return rasm_rhino_status.done;
-    };
-    private readonly StrongBox<int> _received = new();
+public class NativeBenchmarks {
     private EnvIO? _scope;
-    private GCHandle<object> _context;
+    private IO<Seq<Unit>>? _calls;
 
     [Params(1, 1_000)]
     public int Events { get; init; }
@@ -27,30 +19,21 @@ public unsafe class NativeBenchmarks {
     public void Prepare() {
         _ = Grasshopper2BenchPlugIn.EnsureLoaded();
         _scope = EnvIO.New(token: CancellationToken.None);
-        _ = RhinoBenchHost.Run(Grasshopper2BenchPlugIn.BindNativeSession().OnUiThread().Scoped(_scope));
-        _context = new GCHandle<object>(_received);
-        _ = Delivered();
+        _ = RhinoBenchHost.Run((Grasshopper2BenchPlugIn.BindNativeSession()
+            >> NamedCallbacks.Register(nameof(NativeBenchmarks), static _ => IO.pure(unit))).OnUiThread().Scoped(_scope));
+        _calls = toSeq(Range(0, Events)).TraverseM(static _ => NamedCallbacks.Execute(nameof(NativeBenchmarks), NamedCallbacks.Handled)).As().OnUiThread();
+        DigestValidator.RequireEqual(nameof(Dispatch), Events, Dispatch());
     }
 
     [Benchmark]
-    public int Dispatch() {
-        nint context = GCHandle<object>.ToIntPtr(_context);
-        return Enumerable.Range(0, Events).Count(_ => Native.Dispatch((void*)context, s_counted) is rasm_rhino_status.done);
-    }
+    public int Dispatch() => RhinoBenchHost.Run(ProceduralFixtures.Required(_calls)).Count;
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            _ = Delivered();
+            DigestValidator.RequireEqual(nameof(Dispatch), Events, Dispatch());
         } finally {
-            _context.Dispose();
             _ = RhinoBenchHost.OnUiThread(() => _scope?.Dispose());
         }
-    }
-
-    private Unit Delivered() {
-        int before = _received.Value;
-        DigestValidator.Require(string.Create(CultureInfo.InvariantCulture, $"dispatch-{Events}"), Dispatch() == Events && _received.Value - before == Events);
-        return unit;
     }
 }

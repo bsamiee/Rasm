@@ -207,6 +207,8 @@
           "BenchmarkDotNet": "[0.16.0-nightly.20261213.708, 0.16.0-nightly.20261213.708]",
           "BenchmarkDotNet.Annotations": "[0.16.0-nightly.20261213.708, 0.16.0-nightly.20261213.708]",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "Microsoft.Diagnostics.NETCore.Client": "[0.2.750501, )",
+          "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.0.2, )",
           "Microsoft.IO.RecyclableMemoryStream": "[4.0.1, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"

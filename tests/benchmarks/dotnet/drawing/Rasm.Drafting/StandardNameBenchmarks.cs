@@ -43,10 +43,7 @@ public class StandardNameBenchmarks {
     [Benchmark(OperationsPerInvoke = Names)]
     public int From() {
         NamingStandard standard = ProceduralFixtures.Required(_standard);
-        int fields = 0;
-        foreach (string text in _texts.AsSpan())
-            fields += StandardName.From(standard, text).ThrowIfFail().Fields.Count;
-        return fields;
+        return _texts.Sum(text => StandardName.From(standard, text).ThrowIfFail().Fields.Count);
     }
 
     [GlobalCleanup]

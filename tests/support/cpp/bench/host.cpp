@@ -12,14 +12,14 @@
 
 #ifdef __linux__
 #include <algorithm>
-#include <array>
-#include <limits>
-#include <memory>
+#include <fstream>
+#include <optional>
+#include <ranges>
 #include <string>
+#include <vector>
 #endif
 
 #include "bench/allocation_tracker.hpp"
-#include "bench/runner.hpp"
 
 namespace rasm::bench {
 
@@ -49,13 +49,9 @@ auto report_failure(std::string_view message) noexcept -> int {
 
 #ifdef __linux__
 auto perf_event_paranoid() -> std::string {
-    const std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> input{std::fopen("/proc/sys/kernel/perf_event_paranoid", "r")};
-    std::array<char, std::numeric_limits<int>::digits10 + 3U> level{};
-    std::ranges::generate(level, [&] {
-        const int byte = input && std::feof(input.get()) == 0 && std::ferror(input.get()) == 0 ? std::fgetc(input.get()) : EOF;
-        return byte == EOF ? '\n' : static_cast<char>(byte);
-    });
-    return level.front() == '\n' ? "absent" : std::string{level.begin(), std::ranges::find(level, '\n')};
+    std::ifstream policy{"/proc/sys/kernel/perf_event_paranoid"};
+    int level{};
+    return policy >> level ? std::to_string(level) : "absent";
 }
 #endif
 
@@ -73,15 +69,16 @@ auto main(int argc, char** const argv) -> int {
             benchmark::AddCustomContext("perf_event_paranoid", rasm::bench::perf_event_paranoid());
 #endif
             benchmark::AddCustomContext("compiler", __VERSION__);
-            const rasm::bench::Allocation_tracker allocations{};
-            rasm::bench::register_benchmarks();
-            benchmark::Initialize(&argc, argv);
-            const bool valid = !benchmark::ReportUnrecognizedArguments(argc, argv);
-            if (valid) {
-                benchmark::RunSpecifiedBenchmarks();
-            }
-            benchmark::Shutdown();
-            return valid ? EXIT_SUCCESS : EXIT_FAILURE;
+#ifdef BENCHMARK_HAS_LIBPFM
+            char events[] = "--benchmark_perf_counters=instructions,cycles,branch-misses,cache-misses";
+            auto arguments = std::views::counted(argv, argc) | std::ranges::to<std::vector>();
+            const bool supplied = std::ranges::any_of(arguments, [](const char* flag) { return std::string_view{flag}.starts_with("--benchmark_perf_counters="); });
+            std::ranges::for_each(supplied ? std::nullopt : std::optional{std::ranges::data(events)}, [&](char* option) { arguments.push_back(option); });
+            arguments.push_back(nullptr);
+            return rasm::bench::Allocation_tracker::run(static_cast<int>(arguments.size() - 1U), arguments.data());
+#else
+            return rasm::bench::Allocation_tracker::run(argc, argv);
+#endif
         },
         rasm::bench::report_failure);
 }

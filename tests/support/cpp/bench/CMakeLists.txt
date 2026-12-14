@@ -19,7 +19,9 @@ if(APPLE)
     find_library(foundation_framework Foundation NO_CACHE REQUIRED)
     find_library(iokit_framework IOKit NO_CACHE REQUIRED)
 
+    find_library(objc_library objc NO_CACHE REQUIRED)
     add_library(rasm-bench-interposer SHARED interposer.cpp interposer_state.cpp)
+    target_link_libraries(rasm-bench-interposer PRIVATE "${objc_library}")
     target_sources(rasm-bench-interposer PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES interposer.h)
 
     target_sources(rasm-bench PRIVATE host.mm)
@@ -35,11 +37,19 @@ target_sources(
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     enable_language(C)
-    set_property(SOURCE pmu_linux.c PROPERTY COMPILE_DEFINITIONS _DEFAULT_SOURCE)
+    set_property(SOURCE pmu_linux.c interposer_linux.c PROPERTY COMPILE_DEFINITIONS _DEFAULT_SOURCE)
+    if(TARGET PFM::libpfm)
+        target_compile_definitions(rasm-bench PRIVATE BENCHMARK_HAS_LIBPFM)
+    endif()
     target_sources(rasm-bench PRIVATE pmu_linux.c PUBLIC FILE_SET HEADERS FILES pmu_linux.h)
     if(NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
         target_sources(rasm-bench PRIVATE interposer_linux.c)
-        # libc++ supplies every new and delete overload and calls these allocator entry points.
-        target_link_options(rasm-bench INTERFACE "LINKER:--wrap=malloc,--wrap=aligned_alloc,--wrap=free")
+        foreach(
+            symbol
+            IN
+            ITEMS malloc calloc realloc aligned_alloc posix_memalign free pthread_mutex_lock
+        )
+            target_link_options(rasm-bench INTERFACE "LINKER:--wrap=${symbol}")
+        endforeach()
     endif()
 endif()
