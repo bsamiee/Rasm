@@ -50,11 +50,12 @@ public sealed class BakeTests {
     public Task FileBakeKeepsOriginalSlotsWhenTheFileTableRefusesTheReplacement()
         => RhinoHost.RunAsync(IO.lift(static () => {
             using File3dm target = new();
-            using Light light = new() { LightStyle = LightStyle.WorldPoint, Location = Point3d.Origin };
-            Assert.True(TypeAssistantServer.Register(new LightAssistant()));
+            using NurbsCurve axis = new Line(Point3d.Origin, new Point3d(1, 0, 0)).ToNurbsCurve();
+            using MorphControl morph = new(axis, axis);
+            Assert.True(TypeAssistantServer.Register(new MorphAssistant()));
             Guid process = Guid.NewGuid();
             Seq<Guid> originals = Bakes.Reconcile(target, "span", process, Points(3, 7), StashOverwriteMode.Overwrite).Run();
-            Fin<Seq<Guid>> refused = Bakes.Reconcile(target, "span", process, Garden.TreeFromList([light]), StashOverwriteMode.Overwrite).RunSafe();
+            Fin<Seq<Guid>> refused = Bakes.Reconcile(target, "span", process, Garden.TreeFromList([morph]), StashOverwriteMode.Overwrite).RunSafe();
 
             Assert.True(Assert.IsType<Fin<Seq<Guid>>.Fail>(refused).Error.HasException<NotSupportedException>());
             Assert.Equal(2, target.Objects.Count);
@@ -124,12 +125,12 @@ public sealed class BakeTests {
 
     // --- [INPUTS]
 
-    private sealed class LightAssistant() : TypeAssistant<Light>("light") {
-        public override Light Copy(Light instance) => Assert.IsType<Light>(instance.Duplicate());
+    private sealed class MorphAssistant() : TypeAssistant<MorphControl>("morph") {
+        public override MorphControl Copy(MorphControl instance) => Assert.IsType<MorphControl>(instance.Duplicate());
 
-        public override string DescribePrimary(Pear<Light> pear) => Name;
+        public override string DescribePrimary(Pear<MorphControl> pear) => Name;
 
-        public override IEnumerable<GeometryBase> ToGeometry(Pear<Light> pear) => Optional(pear.Item).ToSeq();
+        public override IEnumerable<GeometryBase> ToGeometry(Pear<MorphControl> pear) => Optional(pear.Item).ToSeq();
     }
 
     private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
