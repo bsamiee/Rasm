@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Rows;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -43,7 +44,7 @@ public sealed class PlugInBody {
     internal PlugInBody(PlugIn host, Type defined, PlugInDefinition definition, Seq<View> kindViews, Func<Command, bool> register, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> license) {
         (_host, _assembly, _definition, _register, _license) = (host, defined.Assembly, definition, register, license);
         _catalog = new ViewCatalog(definition, definition.Views.Concat(in kindViews));
-        Session.RunSafe(Session.Bind(host, defined), CancellationToken.None).ThrowIfFail();
+        Session.RunSafe(Session.Bind(host, defined, definition.Instrumentation), CancellationToken.None).ThrowIfFail();
     }
 
     // --- [MEMBERS]
@@ -71,12 +72,12 @@ public sealed class PlugInBody {
             failed: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
-        => Session.Operation($"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}", _definition.Frames.TraverseM(frame => frame.Write(doc, archive, options)).As().Map(unit), unit);
+        => Session.Operation($"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}", _definition.Frames.MapM(frame => frame.Write(doc, archive, options)).Map(unit), unit);
 
     public void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options)
         => Session.Operation(
             $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Read)}",
-            IO.lift(() => options.OpenMode || options.NewMode).Bind(opened => when(opened, _definition.Frames.TraverseM(frame => frame.Read(doc, archive)).As().Map(unit)).As()),
+            IO.lift(() => options.OpenMode || options.NewMode).Bind(opened => when(opened, _definition.Frames.MapM(frame => frame.Read(doc, archive)).Map(unit)).As()),
             unit);
 
     public PlugInLoadTime LoadTime
@@ -102,13 +103,6 @@ public sealed class PlugInBody {
            from licensed in _definition.License.TraverseM(held => Licensing.Request(held, _license)).As()
            from dependencies in PlugInRegistry.LoadPlugIns(_definition.Dependencies)
            from views in ViewCatalog.Load(_catalog)
-           from rewrites in Documents.Saving
-               .Choose(static save => Conversions.Present(!save.Automatic && !save.Selected
-                   && (save.Destination is SaveDestination.Document
-                       || (!OperatingSystem.IsMacOSVersionAtLeast(27) && save.Destination is SaveDestination.Reported reported
-                           && string.Equals(Path.GetExtension(reported.Path), ".3dm", StringComparison.OrdinalIgnoreCase)
-                           && string.Equals(reported.Path, save.Document.Path, StringComparison.OrdinalIgnoreCase))), save.Document))
-               .Attach(ArchivableDictionaries.Rewrite)
            from following in EffectList.Following
            from endpoints in IO.lift(() => _definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
            from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
@@ -116,7 +110,7 @@ public sealed class PlugInBody {
            from scanned in IO.lift(() => new ScannedAssembly(_assembly))
            from rendering in Rendering(scanned)
            from objects in CustomObjects(scanned)
-           from loaded in _definition.Load.TraverseM(identity).As()
+           from loaded in _definition.Load.MapM(identity)
            select unit;
 
     private IO<Unit> Rendering(ScannedAssembly scanned)
@@ -152,9 +146,14 @@ public sealed class RenderBody {
     private readonly RenderPlugIn _host;
     private readonly RendererDefinition _definition;
     private readonly Guid[] _channels;
+    private readonly HashMap<Guid, string> _channelNames;
 
     internal RenderBody(RenderPlugIn host, RendererDefinition definition)
-        => (_host, _definition, _channels) = (host, definition, [.. definition.Engine.SupportedChannels]);
+        => (_host, _definition, _channels, _channelNames) = (
+            host,
+            definition,
+            [.. definition.Engine.SupportedChannels],
+            toHashMap(definition.Engine.RenderChannels.Choose(static channel => channel.Switch(standard: static _ => None, custom: static custom => Some((custom.ChannelId, custom.Name))))));
 
     // --- [RENDERING]
 
@@ -169,7 +168,7 @@ public sealed class RenderBody {
 
     public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _definition.Features.Contains(feature);
 
-    public void OnSetCurrent(bool current) => Session.Run(_definition.Engine.Current.Traverse(set => set(current)).As());
+    public void OnSetCurrent(bool current) => Session.Run(current ? _definition.Engine.Entered : _definition.Engine.Left);
 
     public Func<IEnumerable<FileType>, List<FileType>> SupportedOutputTypes
         => inherited => [.. _definition.Engine.OutputTypes(toSeq(inherited))];
@@ -184,8 +183,7 @@ public sealed class RenderBody {
     public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map<Guid?>(static channel => channel.Id).ValueUnsafe();
 
     public string CustomChannelName(Guid id)
-        => Conversions.Unset(_definition.Engine.RenderChannels.Choose(static channel => Optional(channel as RenderChannel.Custom))
-            .Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local));
+        => Conversions.Unset(_channelNames.Find(id).Map(static name => LocalText.Of(name).Local));
 
     public bool SupportsEditProperties => _definition.Engine.EditDecal.IsSome;
 
@@ -200,17 +198,21 @@ public sealed class RenderBody {
 
     public void InitializeDecalProperties(ICollection<NamedValue> properties) => _definition.Engine.DecalDefaults.Iter(properties.Add);
 
-    public bool EnableAssignMaterialButton => _definition.Engine.AssignMaterial.IsSome;
+    public bool EnableAssignMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Assign);
 
-    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => RenderEngine.Pressed(_definition.Engine.AssignMaterial, doc, material);
+    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Assign, doc, material);
 
-    public bool EnableEditMaterialButton => _definition.Engine.EditMaterial.IsSome;
+    public bool EnableEditMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Edit);
 
-    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => RenderEngine.Pressed(_definition.Engine.EditMaterial, doc, material);
+    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Edit, doc, material);
 
-    public bool EnableCreateMaterialButton => _definition.Engine.CreateMaterial.IsSome;
+    public bool EnableCreateMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Create);
 
-    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => RenderEngine.Pressed(_definition.Engine.CreateMaterial, doc, material);
+    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Create, doc, material);
+
+    private (bool Pressed, Material Material) Pressed(MaterialButton button, RhinoDoc doc, Material material)
+        => Session.Run(_definition.Engine.MaterialButtons.Find(button).Traverse(press => press(doc, material)).As(), Option<Material>.None)
+            .Match(Some: static held => (true, held), None: () => (false, material));
 
     public bool AllowChooseContent(RenderContent content) => _definition.Engine.Choosable(content);
 
@@ -226,7 +228,7 @@ public sealed class RenderBody {
 
     public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
         => Session.Run(IO.lift(() => _definition.SaveTypes.Iter(type => types.RegisterFileType(
-            Seq(type.Extension),
+            Seq(((string)type.Extension).TrimStart(FileExtension.Mark)),
             LocalText.Of(type.Description).Local,
             (fileName, includeAlpha, window) => Session.Run(type.Write(window, fileName, includeAlpha).Map(value: true), failed: false)))));
 

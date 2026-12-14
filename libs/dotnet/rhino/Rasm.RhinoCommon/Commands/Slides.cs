@@ -107,46 +107,42 @@ public static partial class Getters {
             from bounds in IO.lift(() => Conversions.Present(request.Geometry.GetBoundingBox(accurate: true)))
             let guide = new PointGuide {
                 Constraint = Some<DragConstraint>(new DragConstraint.OnGeometry(request.Geometry)),
-                Permits = new DragPermits { OffObject = true },
+                Permits = DragPermits.Standard | DragPermits.OffObject,
                 DrawBounds = bounds,
             }
-            from value in Sliding(doc, request, slider, preview, (color, draw), guide, scope, slid)
+            from value in Stages<EdgeSlide, T>(request.Slide, (slide, transitions) => Products.Clear(preview) >> Point(
+                doc,
+                Prompted(request, slide, transitions, chosen => slider.Slide<TGeometry>(chosen).Bind(geometry => slid(geometry, chosen)).Bind(transitions.Done)) with {
+                    Guide = guide,
+                    Handlers = [
+                        PointHandler.MouseMove(args => Conversions.Present(args.Point).Match(
+                            Some: point => Products.Replace(preview,
+                                Products.Acquired(slider.Track<TGeometry>(slide, point), static tracked => IO.lift(tracked.Geometry.Dispose))).Map(unit)
+                                | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason }
+                                    && reason == RhinoReason.Declined, _ => Products.Clear(preview)),
+                            None: () => Products.Clear(preview)).Scoped(scope)),
+                        PointHandler.DynamicDraw(args => IO.lift(() => preview.Value.Iter(shown => {
+                            args.Display.DrawPoint(shown.Value.At, color);
+                            draw(args.Display, shown.Value.Geometry, color);
+                        }))),
+                    ],
+                },
+                pick => slider.Track<TGeometry>(slide, pick.Pick.Point).Bind(tracked => slid(tracked.Geometry, tracked.Slide)).Bind(transitions.Done)))
             select value).Bracket();
 
-    [SupportedOSPlatform("macos27.0")]
-    private static IO<T> Sliding<TGeometry, T>(
-        RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, EdgeSlider slider, Ref<Option<Owned<EdgeTrack<TGeometry>>>> preview,
-        (Color Color, Action<DisplayPipeline, TGeometry, Color> Wires) draw, PointGuide guide, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
-        where TGeometry : GeometryBase {
-        EdgeSlide slide = request.Slide;
-        IO<T> Committed(EdgeSlide value) => slider.Slide<TGeometry>(value).Bind(geometry => slid(geometry, value));
-        IO<T> Repeated(EdgeSlide value) => Sliding(doc, request with { Slide = value }, slider, preview, draw, guide, scope, slid);
-        return Products.Clear(preview) >> Point(
-            doc,
-            new PointRequest<T>(request.Prompt) {
-                Accept = request.Accept with {
-                    Nothing = request.Accept.Nothing | Some(new NothingEntry<T>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), Committed(slide))),
-                    Number = request.Accept.Number | Some<NumberEntry<T>>(new NumberEntry<T>.Plain(Zero: true, amount => Committed(slide with { Amount = amount }))),
-                },
-                Options = request.Options + Seq(
-                    OptionSpec.Of("Direction", OptionType.Toggle(new LabelPair("Along", "Across")), slide.Across, across => Repeated(slide with { Across = across })),
-                    OptionSpec.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), slide.Absolute, absolute => Repeated(slide with { Absolute = absolute })),
-                    OptionSpec.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), slide.Smoothness, smoothness => Repeated(slide with { Smoothness = smoothness }))),
-                Configure = request.Configure,
-                Guide = guide,
-                Handlers = [
-                    PointHandler.MouseMove(args => Conversions.Present(args.Point).Match(
-                        Some: point => Products.Replace(preview,
-                            Products.Acquired(slider.Track<TGeometry>(slide, point), static tracked => IO.lift(tracked.Geometry.Dispose))).Map(unit)
-                            | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason }
-                                && reason == RhinoReason.Declined, _ => Products.Clear(preview)),
-                        None: () => Products.Clear(preview)).Scoped(scope)),
-                    PointHandler.DynamicDraw(args => IO.lift(() => preview.Value.Iter(shown => {
-                        args.Display.DrawPoint(shown.Value.At, draw.Color);
-                        draw.Wires(args.Display, shown.Value.Geometry, draw.Color);
-                    }))),
-                ],
+    private static PointRequest<StageStep<EdgeSlide, T>> Prompted<TGeometry, T>(
+        EdgeSlideRequest<TGeometry, T> request, EdgeSlide slide, StageTransitions<EdgeSlide, T> transitions, Func<EdgeSlide, IO<StageStep<EdgeSlide, T>>> committed) where TGeometry : GeometryBase
+        => new(request.Prompt) {
+            Accept = request.Accept.Bind(transitions.Done) with {
+                Nothing = request.Accept.Nothing.Map(entry => entry.Bind(transitions.Done))
+                    | Some(new NothingEntry<StageStep<EdgeSlide, T>>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), committed(slide))),
+                Number = request.Accept.Number.Map(entry => entry.Bind(transitions.Done))
+                    | Some<NumberEntry<StageStep<EdgeSlide, T>>>(new NumberEntry<StageStep<EdgeSlide, T>>.Plain(Zero: true, amount => committed(slide with { Amount = amount }))),
             },
-            pick => slider.Track<TGeometry>(slide, pick.Pick.Point).Bind(tracked => slid(tracked.Geometry, tracked.Slide)));
-    }
+            Options = request.Options.Map(option => option.Bind(transitions.Done)) + Seq(
+                OptionSpec.Of("Direction", OptionType.Toggle(new LabelPair("Along", "Across")), slide.Across, across => transitions.Replace(slide with { Across = across })),
+                OptionSpec.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), slide.Absolute, absolute => transitions.Replace(slide with { Absolute = absolute })),
+                OptionSpec.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), slide.Smoothness, smoothness => transitions.Replace(slide with { Smoothness = smoothness }))),
+            Configure = request.Configure,
+        };
 }

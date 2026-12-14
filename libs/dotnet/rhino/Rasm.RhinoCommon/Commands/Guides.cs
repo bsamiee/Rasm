@@ -1,19 +1,37 @@
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.Viewport;
-using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
-using UnitsNet;
-using UnitsNet.Units;
 
 namespace Rasm.RhinoCommon.Commands;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [GUIDES]
+[Flags]
+public enum DragPermits : uint {
+    None = 0U,
+    ObjectSnap = rasm_rhino_drag_flags.object_snap,
+    Ortho = rasm_rhino_drag_flags.ortho,
+    TrackingLine = rasm_rhino_drag_flags.tracking_line,
+    From = rasm_rhino_drag_flags.from,
+    Tab = rasm_rhino_drag_flags.tab,
+    CurveMarks = rasm_rhino_drag_flags.curve_marks,
+    OffObject = rasm_rhino_drag_flags.off_object,
+    Standard = ObjectSnap | Ortho | TrackingLine,
+}
+
+[Flags]
+public enum SmartTrackKind {
+    None = 0,
+    Ortho = 1,
+    Tangent = 1 << 1,
+    Perpendicular = 1 << 2,
+    ParallelThroughTangent = 1 << 3,
+    ParallelThroughPerpendicular = 1 << 4,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record DragConstraint {
@@ -44,37 +62,21 @@ public abstract partial record DragConstraint {
     public sealed record OnVirtualPlane(Plane Plane) : DragConstraint;
 }
 
-public sealed record DragPermits {
-    public bool ObjectSnap { get; init; } = true;
-    public bool Ortho { get; init; } = true;
-    public bool TrackingLine { get; init; } = true;
-    public bool From { get; init; }
-    public bool Tab { get; init; }
-    public bool CurveMarks { get; init; }
-    public bool OffObject { get; init; }
-    public int Elevator { get; init; }
-}
-
 public sealed record PointGuide {
     public Option<DragConstraint> Constraint { get; init; }
     public Option<ObjRef> BaseObject { get; init; }
     public Option<ObjRef> Excluded { get; init; }
     public Option<BoundingBox> DrawBounds { get; init; }
     public bool DrawsShadedMeshes { get; init; }
-    public DragPermits Permits { get; init; } = new();
+    public DragPermits Permits { get; init; } = DragPermits.Standard;
+    public int Elevator { get; init; }
 
     internal rasm_rhino_drag_flags Flags
-        => (Permits.ObjectSnap ? rasm_rhino_drag_flags.object_snap : default) |
-        (Permits.Ortho ? rasm_rhino_drag_flags.ortho : default) |
-        (Permits.TrackingLine ? rasm_rhino_drag_flags.tracking_line : default) |
-        (Permits.From ? rasm_rhino_drag_flags.from : default) |
-        (Permits.Tab ? rasm_rhino_drag_flags.tab : default) |
-        (Permits.CurveMarks ? rasm_rhino_drag_flags.curve_marks : default) |
-        (Permits.OffObject ? rasm_rhino_drag_flags.off_object : default) |
+        => (rasm_rhino_drag_flags)Permits |
         (DrawBounds.IsSome ? rasm_rhino_drag_flags.draw_bounds : default) |
         (DrawsShadedMeshes ? rasm_rhino_drag_flags.shaded_meshes : default) |
-        Constraint.Bind(static held => Optional(held as DragConstraint.OnConstructionPlane)).Fold(default(rasm_rhino_drag_flags), static (_, plane) =>
-            (plane.ThroughBase ? rasm_rhino_drag_flags.through_base : default) | (plane.ProjectsSnaps ? rasm_rhino_drag_flags.projects_snaps : default));
+        Constraint.Bind(static held => Optional(held as DragConstraint.OnConstructionPlane)).Map(static plane =>
+            (plane.ThroughBase ? rasm_rhino_drag_flags.through_base : default) | (plane.ProjectsSnaps ? rasm_rhino_drag_flags.projects_snaps : default)).IfNone(default(rasm_rhino_drag_flags));
 
     internal rasm_rhino_point_reference BaseReference
         => BaseObject.Map(static held => new rasm_rhino_point_reference {
@@ -122,7 +124,7 @@ public sealed record PointGuide {
                 @base = start.IfNone(default(Point3d)),
                 distance = distance.IfNone(0d),
                 flags = Flags,
-                elevator = Permits.Elevator,
+                elevator = Elevator,
                 has_base = start.IsSome,
                 has_distance = distance.IsSome,
             };
@@ -131,18 +133,6 @@ public sealed record PointGuide {
             GC.KeepAlive(geometry);
             return status;
         });
-}
-
-// --- [SNAPS]
-
-[Flags]
-public enum SmartTrackKind {
-    None = 0,
-    Ortho = 1,
-    Tangent = 1 << 1,
-    Perpendicular = 1 << 2,
-    ParallelThroughTangent = 1 << 3,
-    ParallelThroughPerpendicular = 1 << 4,
 }
 
 public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex Component);
@@ -198,51 +188,4 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     private static Option<SnapReference> Reference(rasm_rhino_point_reference value)
         => Conversions.Present(value.target.id)
             .Map(id => new SnapReference(value.target.document, id, new ComponentIndex((ComponentIndexType)value.component_kind, value.component_index)));
-}
-
-// --- [NUMBER_OPTIONS]
-
-public sealed class PointOption {
-    private readonly Func<GetPoint, IO<Unit>> _attach;
-
-    private PointOption(Func<GetPoint, IO<Unit>> attach) => _attach = attach;
-
-    internal IO<Unit> Attach(GetPoint getter) => _attach(getter);
-
-    [SupportedOSPlatform("macos27.0")]
-    public static IO<TResult> Distance<TResult>(
-        RhinoDoc document, string caption, UnitsNet.Length initial, Option<UnitsNet.Length> minimum, Option<UnitsNet.Length> maximum, Func<PointOption, IO<UnitsNet.Length>, IO<TResult>> body)
-        => IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
-            .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), minimum.Map(value => Quantities.As(value, documentUnit)), maximum.Map(value => Quantities.As(value, documentUnit)),
-                rasm_rhino_number_format.distance, (option, read) => body(option, read.Map(value => Quantities.From(value, documentUnit)))));
-
-    [SupportedOSPlatform("macos27.0")]
-    public static IO<TResult> Angle<TResult>(
-        string caption, Angle initial, AngleUnit unit, Option<Angle> minimum, Option<Angle> maximum, Func<PointOption, IO<Angle>, IO<TResult>> body) {
-        double Measured(Angle value) => value.As(unit).ToDouble();
-        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured),
-            unit switch { AngleUnit.Degree => rasm_rhino_number_format.degrees, AngleUnit.Radian => rasm_rhino_number_format.radians, _ => rasm_rhino_number_format.general },
-            (option, read) => body(option, read.Map(value => UnitsNet.Angle.From(Quantities.Exact(value), unit))));
-    }
-
-    [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<TResult> With<TResult>(
-        string caption, double initial, Option<double> minimum, Option<double> maximum, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body)
-        => from name in OptionType.Named(caption)
-           from value in IO.lift(() => {
-               double[] pinned = GC.AllocateArray<double>(1, pinned: true);
-               pinned[0] = initial;
-               return pinned;
-           })
-           from result in body(new PointOption(getter => Native.Call<int>(caption, (_, index) => {
-               fixed (double* held = value)
-               fixed (char* english = name.English, localized = name.Local) {
-                   rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
-                       (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, held,
-                       Conversions.Unset(minimum), Conversions.Unset(maximum), format, index);
-                   GC.KeepAlive(getter);
-                   return status;
-               }
-           }).Map(unit)), IO.lift(() => value[0]).OnUiThread())
-           select result;
 }

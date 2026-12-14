@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Render.Effects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -137,7 +138,7 @@ public sealed class RenderWindowScope {
            let custom = channels.Choose(static channel => Optional(channel as RenderChannel.Custom))
                .Filter(channel => requested.Contains(channel.Id) || initial.Exists(output => output.Id == channel.Id)).Strict()
            from added in OperatingSystem.IsMacOSVersionAtLeast(27)
-               ? custom.TraverseM(Add).As().Map(unit)
+               ? custom.MapM(Add).Map(unit)
                : IO.lift(() => Fault.Unless(custom.IsEmpty, RhinoReason.Unsupported, custom))
            select added;
 
@@ -156,18 +157,18 @@ public sealed class RenderWindowScope {
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel)
         => Use(window =>
-            (channel is RenderWindow.StandardChannels.RGBA ? Seq(channel) : Channels.Components(channel)).TraverseM(part => ReadStandard(window, part)).As().Bind(Channels.Widened));
+            (channel is RenderWindow.StandardChannels.RGBA ? Seq(channel) : Channels.Components(channel)).MapM(part => ReadStandard(window, part)).Bind(PixelLanes.Widened));
 
     [SupportedOSPlatform("macos")]
     public unsafe IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Rectangle region)
-        => Use(window => Channels.ReadBlock<byte>(channel, region, channel.PixelSize,
+        => Use(window => PixelBlocks.Read<byte>(channel, region, channel.PixelSize,
             (buffer, pixels) => NativeMethods.rasm_rhino_render_window_channel_read((void*)ConstPointer(window), channel.Id, buffer, pixels)));
 
     [SupportedOSPlatform("macos")]
     public unsafe IO<Unit> Write(RenderChannel channel, Rectangle region, ReadOnlyMemory<byte> pixels, int stride)
         => Use(window =>
             Fault.Unless(channel.PixelBytes > 0 && stride > 0, RhinoReason.OutOfRange, (channel, stride)).Bind(_ => Native.Invoke<Unit>(channel, (_, _) => {
-                rasm_rhino_pixel_buffer buffer = Channels.Buffer(region, channel.PixelBytes, stride, pixels.Length);
+                rasm_rhino_pixel_buffer buffer = PixelBlocks.Buffer(region, channel.PixelBytes, stride, pixels.Length);
                 fixed (byte* first = pixels.Span)
                     return NativeMethods.rasm_rhino_render_window_channel_write((void*)ConstPointer(window), channel.Id, &buffer, first);
             })));
@@ -198,7 +199,7 @@ public sealed class RenderWindowScope {
 
     [SupportedOSPlatform("macos")]
     public unsafe IO<Memory2D<byte>> RunEffects(PostEffectRun request)
-        => Use(window => Channels.ReadBlock<byte>(request, request.Region, request.Output.PixelBytes, (buffer, pixels) => {
+        => Use(window => PixelBlocks.Read<byte>(request, request.Region, request.Output.PixelBytes, (buffer, pixels) => {
             rasm_rhino_effect_run run = new() {
                 showing_channel = request.ShowingChannel,
                 output_channel = request.Output.Id,
@@ -212,7 +213,7 @@ public sealed class RenderWindowScope {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Memory2D<byte>> Overlays(RhinoDoc document, ViewInfo camera, Guid displayMode, Size extent, OverlayFeatures features, OverlayFormat format = OverlayFormat.Rgba)
-        => IO.lift(() => Channels.ReadBlock<byte>(features, new Rectangle(default, extent), format switch {
+        => IO.lift(() => PixelBlocks.Read<byte>(features, new Rectangle(default, extent), format switch {
             OverlayFormat.Rgba => 4,
             OverlayFormat.Coverage => 1,
         }, (buffer, pixels) => {

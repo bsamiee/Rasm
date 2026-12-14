@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Globalization;
 using Rasm.RhinoCommon.Document.Files;
 using Rhino;
 using Rhino.NodeInCode;
@@ -8,6 +10,15 @@ namespace Rasm.RhinoCommon.Commands;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scripts {
+
+    // --- [MACROS]
+
+    private static readonly SearchValues<char> s_unquotable = SearchValues.Create("\"\r\n\0");
+
+    public static Fin<string> Quoted(FormattableString macro)
+        => toSeq(macro.GetArguments()).Map(static value => $"{value}")
+            .Traverse(static value => Fault.Unless(value.Length > 0 && !value.AsSpan().ContainsAny(s_unquotable), RhinoReason.Unqualified, value).Map(_ => $"\"{value}\"")).As()
+            .Map(values => string.Format(CultureInfo.InvariantCulture, macro.Format, [.. values]));
 
     // --- [PYTHON]
 
@@ -21,9 +32,7 @@ public static class Scripts {
     // --- [RHINOCODE]
 
     public static IO<Unit> RunFile(RhinoDoc doc, InputPath path)
-        => Documents.RunScript(doc, $"""
-            _-ScriptEditor _Run "{path}"
-            """, echo: false, display: None);
+        => IO.lift(Quoted($"_-ScriptEditor _Run {path}")).Bind(macro => Documents.RunScript(doc, macro, echo: false, display: None));
 
     // --- [NODES]
 

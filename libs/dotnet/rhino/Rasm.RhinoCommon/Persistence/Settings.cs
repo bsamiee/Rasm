@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using System.Reflection;
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Rhino;
@@ -10,9 +10,25 @@ namespace Rasm.RhinoCommon.Persistence;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal delegate bool SettingRead<T>(PersistentSettings settings, string key, out T value);
+internal delegate bool SettingRead<T>(PersistentSettings settings, string key, out T? value);
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record SettingAccess<T>(SettingRead<T> Get, Option<SettingRead<T>> GetDefault, Action<PersistentSettings, string, T> Set, Action<PersistentSettings, string, T> SetDefault) where T : notnull {
+    public Option<T> Read(PersistentSettings settings, string key) => Held(Get, settings, key);
+
+    public Option<T> Default(PersistentSettings settings, string key) => GetDefault.Bind(read => Held(read, settings, key));
+
+    public PersistentSettings Register(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule, bool hidden) {
+        SetDefault(settings, key, fallback);
+        rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
+        Conversions.Present(hidden, key).Iter(settings.HideSettingFromUserInterface);
+        return settings;
+    }
+
+    private static Option<T> Held(SettingRead<T> read, PersistentSettings settings, string key)
+        => read(settings, key, out T? value) && value is not (null or string { Length: 0 }) ? Some(value) : None;
+}
 
 [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SettingsRoot {
@@ -66,7 +82,10 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     // --- [READS]
 
     public IO<Option<T>> Default<T>(string key) where T : notnull
-        => Existing.Bind(found => IO.lift(() => found.Bind(node => SettingOverloads<T>.Default(node, key))));
+        => from access in IO.lift(SettingAccess.Of<T>)
+           from found in Existing
+           from held in IO.lift(() => found.Bind(node => access.Default(node, key)))
+           select held;
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
         => Existing.Bind(static found => IO.lift(() => found.ToSeq()
@@ -86,9 +105,9 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     private HostEvent<PersistentSettingsSavedEventArgs> Saves
         => OwnedByRhino
             ? s_rhinoSaves
-            : new($"{Root}.{nameof(PlugIn.SettingsSaved)}", deliver =>
+            : new($"{Root}.{nameof(PlugIn.SettingsSaved)}", (delivery, deliver) =>
                 IO.lift(() => Root.Owner).Bind(found => found.Match(
-                    Some: plugIn => Subscriptions.On<PersistentSettingsSavedEventArgs>(h => plugIn.SettingsSaved += h, h => plugIn.SettingsSaved -= h).Attach(deliver),
+                    Some: plugIn => Subscriptions.On<PersistentSettingsSavedEventArgs>(h => plugIn.SettingsSaved += h, h => plugIn.SettingsSaved -= h).Raised(delivery, deliver),
                     None: static () => IO.pure(unit))));
 
     private static readonly HostEvent<PersistentSettingsSavedEventArgs> s_rhinoSaves =
@@ -107,58 +126,109 @@ internal sealed class PersistentSettingsConfigurationProvider(Func<PersistentSet
     public override void Load() => Data = new Dictionary<string, string?>(Rows(root(), []), StringComparer.OrdinalIgnoreCase);
 
     private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path)
-        => toSeq(settings.Keys).Choose(key => SettingOverloads<string>.Read(settings, key).Map(value => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)))
+        => toSeq(settings.Keys).Choose(key => Conversions.Present(settings.TryGetString(key, out string value) ? value : null).Map(held => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)held)))
             + toSeq(settings.ChildKeys).Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child))).Bind(row => Rows(row.Child, path.Add(row.Key)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class SettingOverloads<T> where T : notnull {
+internal static class SettingAccess {
+    private static readonly FrozenDictionary<Type, object> s_types = new Dictionary<Type, object> {
+        [typeof(bool)] = new SettingAccess<bool>(
+            static (settings, key, out value) => settings.TryGetBool(key, out value),
+            Some<SettingRead<bool>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetBool(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(byte)] = new SettingAccess<byte>(
+            static (settings, key, out value) => settings.TryGetByte(key, out value),
+            Some<SettingRead<byte>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetByte(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(char)] = new SettingAccess<char>(
+            static (settings, key, out value) => settings.TryGetChar(key, out value),
+            Some<SettingRead<char>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetChar(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(int)] = new SettingAccess<int>(
+            static (settings, key, out value) => settings.TryGetInteger(key, out value),
+            Some<SettingRead<int>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetInteger(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(uint)] = new SettingAccess<uint>(
+            static (settings, key, out value) => settings.TryGetUnsignedInteger(key, out value),
+            None,
+            static (settings, key, value) => settings.SetUnsignedInteger(key, value),
+            static (settings, key, value) => settings.GetUnsignedInteger(key, value)),
+        [typeof(double)] = new SettingAccess<double>(
+            static (settings, key, out value) => settings.TryGetDouble(key, out value),
+            Some<SettingRead<double>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetDouble(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(string)] = new SettingAccess<string>(
+            static (settings, key, out value) => settings.TryGetString(key, out value),
+            Some<SettingRead<string>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetString(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(string[])] = new SettingAccess<string[]>(
+            static (settings, key, out value) => settings.TryGetStringList(key, out value),
+            Some<SettingRead<string[]>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetStringList(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(KeyValuePair<string, string>[])] = new SettingAccess<KeyValuePair<string, string>[]>(
+            static (settings, key, out value) => settings.TryGetStringDictionary(key, out value),
+            None,
+            static (settings, key, value) => settings.SetStringDictionary(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(Guid)] = new SettingAccess<Guid>(
+            static (settings, key, out value) => settings.TryGetGuid(key, out value),
+            None,
+            static (settings, key, value) => settings.SetGuid(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(DateTime)] = new SettingAccess<DateTime>(
+            static (settings, key, out value) => settings.TryGetDate(key, out value),
+            Some<SettingRead<DateTime>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetDate(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(Color)] = new SettingAccess<Color>(
+            static (settings, key, out value) => settings.TryGetColor(key, out value),
+            Some<SettingRead<Color>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetColor(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(System.Drawing.Point)] = new SettingAccess<System.Drawing.Point>(
+            static (settings, key, out value) => settings.TryGetPoint(key, out value),
+            None,
+            static (settings, key, value) => settings.SetPoint(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(Point3d)] = new SettingAccess<Point3d>(
+            static (settings, key, out value) => settings.TryGetPoint3d(key, out value),
+            Some<SettingRead<Point3d>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetPoint3d(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(Size)] = new SettingAccess<Size>(
+            static (settings, key, out value) => settings.TryGetSize(key, out value),
+            Some<SettingRead<Size>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetSize(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+        [typeof(Rectangle)] = new SettingAccess<Rectangle>(
+            static (settings, key, out value) => settings.TryGetRectangle(key, out value),
+            Some<SettingRead<Rectangle>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
+            static (settings, key, value) => settings.SetRectangle(key, value),
+            static (settings, key, value) => settings.SetDefault(key, value)),
+    }.ToFrozenDictionary();
 
-    // --- [OVERLOADS]
+    public static Fin<SettingAccess<T>> Of<T>() where T : notnull
+        => s_types.TryGetValue(typeof(T), out object? access) && access is SettingAccess<T> typed ? typed : Fault.Of(RhinoReason.Unsupported, typeof(T));
 
-    private static readonly Option<SettingRead<T>> s_reader = Bound<SettingRead<T>>(static name =>
-        name is not (nameof(PersistentSettings.TryGetDefault) or nameof(PersistentSettings.TryGetSettingIsReadOnly) or nameof(PersistentSettings.TryGetSettingIsHiddenFromUserInterface)));
+    public static SettingAccess<T> Choice<T>() where T : struct, Enum
+        => new(
+            static (settings, key, out value) => settings.TryGetEnumValue(key, out value),
+            Some<SettingRead<T>>(Initial),
+            static (settings, key, value) => settings.SetEnumValue(key, value),
+            static (settings, key, value) => settings.GetEnumValue(key, value));
 
-    private static readonly Option<SettingRead<T>> s_defaultReader = Bound<SettingRead<T>>(static name => name is nameof(PersistentSettings.TryGetDefault));
-
-    private static readonly Option<Action<PersistentSettings, string, T>> s_writer =
-        Bound<Action<PersistentSettings, string, T>>(static name => name is not nameof(PersistentSettings.SetDefault));
-
-    private static readonly Option<Action<PersistentSettings, string, T>> s_defaultWriter =
-        Bound<Action<PersistentSettings, string, T>>(static name => name is nameof(PersistentSettings.SetDefault))
-        || Bound<Func<PersistentSettings, string, T, T>>(static _ => true)
-            .Map(static Action<PersistentSettings, string, T> (read) => (settings, key, fallback) => read(settings, key, fallback));
-
-    private static Option<TDelegate> Bound<TDelegate>(Func<string, bool> named) where TDelegate : Delegate
-        => from signature in Optional(typeof(TDelegate).GetMethod(nameof(Action.Invoke)))
-           from method in toSeq(typeof(PersistentSettings).GetMethods(BindingFlags.Public | BindingFlags.Instance))
-               .Filter(method => method.IsGenericMethodDefinition == typeof(T).IsEnum && named(method.Name))
-               .Map(static method => method.IsGenericMethodDefinition ? method.MakeGenericMethod(typeof(T)) : method)
-               .Find(method => method.ReturnType == signature.ReturnType && Types(method).Prepend(typeof(PersistentSettings)).SequenceEqual(Types(signature)))
-           select method.CreateDelegate<TDelegate>();
-
-    private static IEnumerable<Type> Types(MethodInfo method) => method.GetParameters().Select(static parameter => parameter.ParameterType);
-
-    // --- [VALUES]
-
-    internal static Fin<Unit> Supported => Fault.Unless(s_reader.IsSome && s_writer.IsSome, RhinoReason.Unsupported, typeof(T));
-
-    internal static Option<T> Read(PersistentSettings settings, string key) => s_reader.Bind(read => Present(read, settings, key));
-
-    internal static Option<T> Default(PersistentSettings settings, string key)
-        => typeof(T).IsEnum
-            ? Conversions.Present(settings.TryGetDefault(key, out int stored), stored).Map(static held => (T)Enum.ToObject(typeof(T), held))
-            : s_defaultReader.Bind(read => Present(read, settings, key));
-
-    internal static Unit Write(PersistentSettings settings, string key, T value) => s_writer.Iter(write => write(settings, key, value));
-
-    internal static Unit Register(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule, bool hidden) {
-        s_defaultWriter.Iter(write => write(settings, key, fallback));
-        rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
-        return Conversions.Present(hidden, key).Iter(settings.HideSettingFromUserInterface);
+    private static bool Initial<T>(PersistentSettings settings, string key, out T value) where T : struct, Enum {
+        bool found = settings.TryGetDefault(key, out int stored);
+        value = (T)Enum.ToObject(typeof(T), stored);
+        return found;
     }
-
-    private static Option<T> Present(SettingRead<T> read, PersistentSettings settings, string key)
-        => read(settings, key, out T value) && value is not (null or string { Length: 0 }) ? Some(value) : None;
 }

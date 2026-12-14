@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using NodaTime;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -181,7 +182,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
             from world in opened.Feed.World
             from started in Start(new RealtimeStart(opened.Session.Value.Target, doc, view, viewport, opened.Feed))
             select unit)
-        .Catch(error => Products.Each(Seq(IO.lift(Stop).Bind(static stop => stop), Closed)).Map(static _ => unit) >> IO.fail<Unit>(error)).As();
+        .Catch(error => Products.Each(Seq(IO.lift(Stop).Flatten(), Closed)).Map(static _ => unit) >> IO.fail<Unit>(error)).As();
 
     private IO<Unit> Attached
         => from hud in (
@@ -190,13 +191,13 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
                 let act = control.Act.Filter(_ => gesture.Acts)
                 where act.IsSome || Hud.IsSome
                 select (Control: control, Gesture: gesture, Act: act))
-            .TraverseM(row => row.Gesture.Of(row.Control)(this).Attach(_ =>
-                row.Act.TraverseM(Changed).As().Map(static _ => unit) >> Delivered(new HudEvent.Clicked(row.Control, row.Gesture)))).As()
+            .MapM(row => row.Gesture.Of(row.Control)(this).Attach(_ =>
+                row.Act.TraverseM(Changed).As().Map(static _ => unit) >> Delivered(new HudEvent.Clicked(row.Control, row.Gesture))))
            from passes in Subscriptions.On<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler).Attach(args => Edited(args.MaxPasses))
-           from settings in Settings.TraverseM(react => Subscriptions.Inline<DisplayPipelineSettingsChangedEventArgs>(
-               handler => OnDisplayPipelineSettingsChanged += handler, handler => OnDisplayPipelineSettingsChanged -= handler).Attach(args => react(args.Attributes))).As()
-           from framebuffer in Framebuffer.TraverseM(draw => Subscriptions.Inline<InitFramebufferEventArgs>(handler => OnInitFramebuffer += handler, handler => OnInitFramebuffer -= handler).Attach(args => draw(args.Pipeline))).As()
-           from middleground in Middleground.TraverseM(draw => Subscriptions.Inline<DrawMiddlegroundEventArgs>(handler => OnDrawMiddleground += handler, handler => OnDrawMiddleground -= handler).Attach(args => draw(args.Pipeline))).As()
+           from settings in Settings.TraverseM(react => Subscriptions.On<DisplayPipelineSettingsChangedEventArgs>(
+               handler => OnDisplayPipelineSettingsChanged += handler, handler => OnDisplayPipelineSettingsChanged -= handler).Within(args => react(args.Attributes))).As()
+           from framebuffer in Framebuffer.TraverseM(draw => Subscriptions.On<InitFramebufferEventArgs>(handler => OnInitFramebuffer += handler, handler => OnInitFramebuffer -= handler).Within(args => draw(args.Pipeline))).As()
+           from middleground in Middleground.TraverseM(draw => Subscriptions.On<DrawMiddlegroundEventArgs>(handler => OnDrawMiddleground += handler, handler => OnDrawMiddleground -= handler).Within(args => draw(args.Pipeline))).As()
            select unit;
 
     private IO<Unit> Closed => Products.Clear(_sessions).Scoped();

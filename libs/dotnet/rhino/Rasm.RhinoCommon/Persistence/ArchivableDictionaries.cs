@@ -1,14 +1,13 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
-using Rhino;
 using Rhino.Collections;
+using Rhino.DocObjects;
 using Rhino.Runtime;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -19,8 +18,6 @@ namespace Rasm.RhinoCommon.Persistence;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<ArchivableDictionary, Fin<Unit>>, IO<Unit>> Edit) {
-    public Option<RhinoDoc> Document { get; init; }
-
     public static DictionaryOwner Of<TOwner>(IO<TOwner> acquire, Option<Func<TOwner, IO<Unit>>> commit = default) where TOwner : CommonObject
         => new(
             acquire.Map(ArchivableDictionaries.Held),
@@ -31,8 +28,6 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
                 select edited);
 }
 
-public sealed record RecordUpgrade<T>(Func<ArchivableDictionary, Fin<T>> Read, Option<string> Earlier = default);
-
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record StoredRecord<T> {
     public Option<T> Present => Switch(decoded: static decoded => Some(decoded.Value), absent: static _ => Option<T>.None, newer: static _ => Option<T>.None);
@@ -42,7 +37,7 @@ public abstract partial record StoredRecord<T> {
     public sealed record Newer(ArchivableDictionary Raw) : StoredRecord<T>;
 }
 
-public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<ArchivableDictionary>> Encode, Func<ArchivableDictionary, Fin<T>> Decode, Option<RecordUpgrade<T>> Upgrade = default) {
+public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<ArchivableDictionary>> Encode, Func<ArchivableDictionary, Fin<T>> Decode) {
     public Fin<ArchivableDictionary> ToDictionary(T value)
         => Encode(value).Map(encoded => {
             (encoded.Name, encoded.Version) = (Name, Version);
@@ -57,11 +52,11 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
             newer: static (_, newer) => Some(newer.Raw));
 
     public Fin<StoredRecord<T>> FromDictionary(ArchivableDictionary stored)
-        => stored.Version > Version
-            ? new StoredRecord<T>.Newer(stored)
-            : (stored.Version == Version ? Some(Decode) : Upgrade.Filter(_ => stored.Version == Version - 1).Map(static upgrade => upgrade.Read)).Match(
-                Some: read => read(stored).Map(static StoredRecord<T> (value) => new StoredRecord<T>.Decoded(value)),
-                None: static () => new StoredRecord<T>.Absent());
+        => stored.Version.CompareTo(Version) switch {
+            0 => Decode(stored).Map(static StoredRecord<T> (value) => new StoredRecord<T>.Decoded(value)),
+            > 0 => new StoredRecord<T>.Newer(stored),
+            _ => new StoredRecord<T>.Absent(),
+        };
 
     public Error Refusal(ArchivableDictionary stored)
         => Fault.Of(RhinoReason.Unreadable, (Name, Stored: stored.Version, Current: Version));
@@ -143,15 +138,62 @@ public static class ArchivableDictionaries {
         => source.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key) : Fault.Of(RhinoReason.Missing, key);
 
     public static Fin<Unit> Set<T>(ArchivableDictionary target, string key, T value) where T : notnull
-        => Setter<T>.Set.Match(
-            Some: set => Fault.Unless(set(target, key, value), RhinoReason.Declined, key),
-            None: () => Fault.Of(RhinoReason.Mismatched, key));
+        => s_setters.TryGetValue(typeof(T), out Delegate? held) && held is Func<ArchivableDictionary, string, T, bool> set
+            ? Fault.Unless(set(target, key, value), RhinoReason.Declined, key)
+            : Fault.Of(RhinoReason.Mismatched, key);
 
-    private static class Setter<T> {
-        public static readonly Option<Func<ArchivableDictionary, string, T, bool>> Set =
-            Optional(typeof(ArchivableDictionary).GetMethod(nameof(ArchivableDictionary.Set), BindingFlags.Public | BindingFlags.Instance | BindingFlags.ExactBinding, [typeof(string), typeof(T)]))
-                .Map(static method => method.CreateDelegate<Func<ArchivableDictionary, string, T, bool>>());
-    }
+    private static readonly FrozenDictionary<Type, Delegate> s_setters = new[] {
+        Setter<bool>(static (target, key, value) => target.Set(key, value)),
+        Setter<byte>(static (target, key, value) => target.Set(key, value)),
+        Setter<sbyte>(static (target, key, value) => target.Set(key, value)),
+        Setter<short>(static (target, key, value) => target.Set(key, value)),
+        Setter<ushort>(static (target, key, value) => target.Set(key, value)),
+        Setter<int>(static (target, key, value) => target.Set(key, value)),
+        Setter<uint>(static (target, key, value) => target.Set(key, value)),
+        Setter<long>(static (target, key, value) => target.Set(key, value)),
+        Setter<float>(static (target, key, value) => target.Set(key, value)),
+        Setter<double>(static (target, key, value) => target.Set(key, value)),
+        Setter<Guid>(static (target, key, value) => target.Set(key, value)),
+        Setter<string>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<bool>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<byte>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<sbyte>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<short>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<int>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<float>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<double>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<Guid>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<string>>(static (target, key, value) => target.Set(key, value)),
+        Setter<Color>(static (target, key, value) => target.Set(key, value)),
+        Setter<System.Drawing.Point>(static (target, key, value) => target.Set(key, value)),
+        Setter<PointF>(static (target, key, value) => target.Set(key, value)),
+        Setter<Rectangle>(static (target, key, value) => target.Set(key, value)),
+        Setter<RectangleF>(static (target, key, value) => target.Set(key, value)),
+        Setter<Size>(static (target, key, value) => target.Set(key, value)),
+        Setter<SizeF>(static (target, key, value) => target.Set(key, value)),
+        Setter<System.Drawing.Font>(static (target, key, value) => target.Set(key, value)),
+        Setter<Rhino.Geometry.Interval>(static (target, key, value) => target.Set(key, value)),
+        Setter<Point2d>(static (target, key, value) => target.Set(key, value)),
+        Setter<Point3d>(static (target, key, value) => target.Set(key, value)),
+        Setter<Point4d>(static (target, key, value) => target.Set(key, value)),
+        Setter<Vector2d>(static (target, key, value) => target.Set(key, value)),
+        Setter<Vector3d>(static (target, key, value) => target.Set(key, value)),
+        Setter<BoundingBox>(static (target, key, value) => target.Set(key, value)),
+        Setter<Ray3d>(static (target, key, value) => target.Set(key, value)),
+        Setter<Transform>(static (target, key, value) => target.Set(key, value)),
+        Setter<Plane>(static (target, key, value) => target.Set(key, value)),
+        Setter<Line>(static (target, key, value) => target.Set(key, value)),
+        Setter<Point3f>(static (target, key, value) => target.Set(key, value)),
+        Setter<Vector3f>(static (target, key, value) => target.Set(key, value)),
+        Setter<ArchivableDictionary>(static (target, key, value) => target.Set(key, value)),
+        Setter<MeshingParameters>(static (target, key, value) => target.Set(key, value)),
+        Setter<GeometryBase>(static (target, key, value) => target.Set(key, value)),
+        Setter<ObjRef>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<ObjRef>>(static (target, key, value) => target.Set(key, value)),
+        Setter<IEnumerable<GeometryBase>>(static (target, key, value) => target.Set(key, value)),
+    }.ToFrozenDictionary();
+
+    private static KeyValuePair<Type, Delegate> Setter<T>(Func<ArchivableDictionary, string, T, bool> set) => new(typeof(T), set);
 
     // --- [USER_DICTIONARY]
 
@@ -169,46 +211,19 @@ public static class ArchivableDictionaries {
 
     public static IO<Option<T>> Read<T>(DictionaryOwner owner, DictionaryCodec<T> codec)
         => from source in owner.Read
-           from stored in IO.lift(Stored(source, codec))
-           from pending in owner.Document.Filter(_ => stored.Older).Traverse(doc => IO.lift(() => Rewrites(doc).AddOrUpdate((source, codec.Name), Rewritten(owner, codec)))).As()
-           select stored.Record.Present;
+           from stored in IO.lift(() => Find<ArchivableDictionary>(source, codec.Name))
+           from record in IO.lift(stored.Traverse(codec.FromDictionary).As())
+           select record.Bind(static held => held.Present);
 
     public static IO<Unit> Write<T>(DictionaryOwner owner, DictionaryCodec<T> codec, T value)
         => IO.lift(() => codec.ToDictionary(value)).Bind(record => owner.Edit(target =>
             from held in Find<ArchivableDictionary>(target, codec.Name)
             from current in held.Filter(stored => stored.Version > codec.Version).Match(Some: stored => Fin.Fail<Unit>(codec.Refusal(stored)), None: static () => unit)
             from set in Set(target, codec.Name, record)
-            select Earlier(codec).Iter(name => ignore(target.Remove(name)))));
+            select set));
 
     public static IO<Unit> Remove<T>(DictionaryOwner owner, DictionaryCodec<T> codec)
-        => owner.Edit(target => (Seq(codec.Name) + Earlier(codec).ToSeq()).Iter(name => ignore(target.Remove(name))));
-
-    internal static IO<Unit> Rewrite(RhinoDoc doc)
-        => from pending in IO.lift(() => Rewrites(doc).ToHashMap())
-           from written in Products.Each(toSeq(pending.AsIterable()).Map(row => row.Value.Bind(_ => IO.lift(() => Rewrites(doc).Remove(row.Key)))))
-           select unit;
-
-    private static Fin<(StoredRecord<T> Record, bool Older)> Stored<T>(ArchivableDictionary source, DictionaryCodec<T> codec)
-        => from current in Find<ArchivableDictionary>(source, codec.Name)
-           from held in current.IsSome ? current : Earlier(codec).Traverse(name => Find<ArchivableDictionary>(source, name)).As().Map(static earlier => earlier.Flatten())
-           from record in held.Match(Some: codec.FromDictionary, None: static () => new StoredRecord<T>.Absent())
-           select (record, held.Exists(stored => current.IsNone || stored.Version < codec.Version));
-
-    private static Option<string> Earlier<T>(DictionaryCodec<T> codec)
-        => codec.Upgrade.Bind(static upgrade => upgrade.Earlier);
-
-    private static IO<Unit> Rewritten<T>(DictionaryOwner owner, DictionaryCodec<T> codec)
-        => from source in owner.Read
-           from stored in IO.lift(Stored(source, codec))
-           from written in when(stored.Older, stored.Record.Switch(
-               (Owner: owner, Codec: codec),
-               decoded: static (state, decoded) => Write(state.Owner, state.Codec, decoded.Value),
-               absent: static (state, _) => Remove(state.Owner, state.Codec),
-               newer: static (_, _) => IO.pure(unit))).As()
-           select written;
-
-    private static AtomHashMap<(ArchivableDictionary Dictionary, string Name), IO<Unit>> Rewrites(RhinoDoc doc)
-        => doc.RuntimeData.GetValue(typeof(DictionaryOwner), static _ => AtomHashMap<(ArchivableDictionary Dictionary, string Name), IO<Unit>>());
+        => owner.Edit(target => ignore(target.Remove(codec.Name)));
 
     // --- [CODECS]
 
@@ -226,15 +241,14 @@ public static class ArchivableDictionaries {
     private static void Stated(JsonTypeInfo info)
         => toSeq(info.Properties).Filter(static property => property.Set is null && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property));
 
-    public static DictionaryCodec<T> Json<T>(string name, int version, Option<RecordUpgrade<T>> upgrade = default)
+    public static DictionaryCodec<T> Json<T>(string name, int version)
         => new(name, version,
             static value => Try.lift(() => {
                 ArchivableDictionary target = new();
                 target.Set(JsonKey, JsonSerializer.SerializeToUtf8Bytes(value, Options));
                 return target;
             }).Run(),
-            stored => Required<byte[]>(stored, JsonKey).Bind(bytes => Decoded(name, () => JsonSerializer.Deserialize<T>(bytes, Options))),
-            upgrade);
+            stored => Required<byte[]>(stored, JsonKey).Bind(bytes => Decoded(name, () => JsonSerializer.Deserialize<T>(bytes, Options))));
 
     public static Fin<T> Decoded<T>(string name, Func<T?> read)
         => Try.lift(read).Run()

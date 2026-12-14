@@ -86,14 +86,19 @@ public abstract class SelectionHost(CommandDefinition<CommandInput.Selection> de
 }
 
 public abstract class SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : SelCommandHost<CommandInput.Subobjects>(definition) {
-    private (uint Of, SelectionAnswer Answer) _last = (0u, new SelectionAnswer.Skipped());
+    private readonly Atom<(uint Of, SelectionAnswer Answer)> _last = Atom<(uint Of, SelectionAnswer Answer)>((0u, new SelectionAnswer.Skipped()));
 
-    protected sealed override bool SelFilter(RhinoObject rhObj) => (_last = (rhObj.RuntimeSerialNumber, Body.Definition.Input.Filter(rhObj))).Answer is SelectionAnswer.Whole;
+    protected sealed override bool SelFilter(RhinoObject rhObj) => _last.Swap(_ => (rhObj.RuntimeSerialNumber, Body.Definition.Input.Filter(rhObj))).Answer is SelectionAnswer.Whole;
 
-    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
-        Optional((_last.Of == rhObj.RuntimeSerialNumber ? _last.Answer : Body.Definition.Input.Filter(rhObj)) as SelectionAnswer.Subobjects).Iter(parts => indicesToSelect.AddRange(parts.Indices));
-        return indicesToSelect.Count > 0;
-    }
+    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect)
+        => (_last.Value is var last && last.Of == rhObj.RuntimeSerialNumber ? last.Answer : Body.Definition.Input.Filter(rhObj)).Switch(
+            indicesToSelect,
+            whole: static (_, _) => false,
+            subobjects: static (selected, parts) => {
+                selected.AddRange(parts.Indices);
+                return true;
+            },
+            skipped: static (_, _) => false);
 }
 
 public abstract class TransformationHost(CommandDefinition<CommandInput.Transformation> definition) : TransformCommand {

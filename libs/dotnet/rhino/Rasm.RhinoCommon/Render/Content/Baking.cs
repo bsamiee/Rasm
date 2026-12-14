@@ -7,6 +7,10 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum BakeSide { Back = 0, Front = 1 }
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record BakeSurface(RhinoObject Owner) {
@@ -29,7 +33,7 @@ public sealed record BakeSurface(RhinoObject Owner) {
     }
 }
 
-public sealed record TextureBake(BakeSurface Surface, Size Size, bool Front) {
+public sealed record TextureBake(BakeSurface Surface, Size Size, BakeSide Side) {
     public bool Asynchronous { get; init; }
     public bool AllowCancel { get; init; }
 }
@@ -62,7 +66,7 @@ public static class TextureBaking {
                         channel = (uint)channel,
                         width = bake.Size.Width,
                         height = bake.Size.Height,
-                        front = bake.Front,
+                        front = bake.Side is BakeSide.Front,
                         asynchronous = bake.Asynchronous,
                         allow_cancel = bake.AllowCancel,
                     };

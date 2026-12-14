@@ -22,16 +22,19 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 
     internal ValueHistory Swapped => new(Undone, Done);
 
-    private long Next => (Done + Undone).Fold(0L, static (next, entry) => Math.Max(next, entry.Serial + 1L));
+    private long Next => (Done + Undone).Map(static entry => entry.Serial + 1L).Max(0L);
 
     public ValueHistory Committed(ValueDiff diff, Instant at, HistoryLimits limits)
-        => diff.Changes.IsEmpty ? this : Done.Head
-            .Filter(head => Undone.IsEmpty && head.Diff.Changes.EqualsKeys(diff.Changes) && at >= head.At && at - head.At < limits.Window)
-            .Match(
-                Some: head => Seq(head with { Diff = head.Diff.Then(diff), At = at }).Filter(static entry => !entry.Diff.Changes.IsEmpty) + Done.Tail,
-                None: () => new HistoryEntry(Next, diff, at).Cons(Done)) switch {
-                    var done => new ValueHistory(done.Take(limits.Capacity), []),
-                };
+        => diff.Changes.IsEmpty
+            ? this
+            : new ValueHistory(
+                Done.Head
+                    .Filter(head => Undone.IsEmpty && head.Diff.Changes.EqualsKeys(diff.Changes) && at >= head.At && at - head.At < limits.Window)
+                    .Match(
+                        Some: head => Seq(head with { Diff = head.Diff.Then(diff), At = at }).Filter(static entry => !entry.Diff.Changes.IsEmpty) + Done.Tail,
+                        None: () => new HistoryEntry(Next, diff, at).Cons(Done))
+                    .Take(limits.Capacity),
+                []);
 
     public ValueHistory Undo(long serial)
         => Done.Head.Filter(entry => entry.Serial == serial).Match(Some: entry => new ValueHistory(Done.Tail, entry.Cons(Undone)), None: () => this);
@@ -116,7 +119,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     private IO<Unit> Updated(Func<ValueHistory, ValueHistory> step)
         => from histories in Scope.Histories
-           from swapped in histories.SwapIO(held => held.AddOrUpdate(Id, step(held.Find(Id).IfNone(ValueHistory.Initial))))
+           from swapped in histories.SwapIO(held => held.AddOrUpdate(Id, step, () => step(ValueHistory.Initial)))
            select unit;
 
     // --- [STEPS]

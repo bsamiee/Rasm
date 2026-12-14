@@ -9,8 +9,13 @@ namespace Rasm.RhinoCommon.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderSize(Option<Size> Size, bool Viewport) {
-    public bool Preset => !Viewport && Size.IsSome;
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record RenderSize {
+    public sealed record Viewport(Size Port) : RenderSize;
+
+    public sealed record Custom : RenderSize;
+
+    public sealed record Preset(Size Size) : RenderSize;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,15 +32,15 @@ public static class Framing {
     // --- [SIZES]
 
     public static Seq<RenderSize> Sizes(RhinoSettings settings, Size screenPort)
-        => [new(Some(screenPort), Viewport: true), new(None, Viewport: false), .. toSeq(settings.GetCustomRenderSizes()).Map(static size => new RenderSize(Some(size), Viewport: false))];
+        => [new RenderSize.Viewport(screenPort), new RenderSize.Custom(), .. toSeq(settings.GetCustomRenderSizes()).Map<RenderSize>(static size => new RenderSize.Preset(size))];
 
     public static IO<Unit> Choose(RenderSettingsSource.Section section, RenderSize size)
         => SectionModels.Write(section.Host, Provider.RhinoSettings, data =>
             use(Products.Of(data.GetRenderSettings)).Bind(settings => IO.lift(() => {
-                settings.UseViewportSize = size.Viewport;
-                size.Size.Iter(pixels => settings.ImageSize = pixels);
+                settings.UseViewportSize = size is RenderSize.Viewport;
+                size.Switch(settings, viewport: static (held, port) => held.ImageSize = port.Port, custom: static (_, _) => { }, preset: static (held, preset) => held.ImageSize = preset.Size);
                 data.SetRenderSettings(settings);
-                data.CustomImageSizeIsPreset = size.Preset;
+                data.CustomImageSizeIsPreset = size is RenderSize.Preset;
             })).Bracket());
 
     // --- [GUIDES]

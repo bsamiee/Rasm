@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Inputs;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Resources;
@@ -20,7 +21,7 @@ public sealed partial class SkinBody {
 
     // --- [STATE]
 
-    [RegularUnion]
+    [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
     private abstract partial record SkinLoad {
         public Option<int> Percent
             => Switch(
@@ -50,8 +51,8 @@ public sealed partial class SkinBody {
     internal SkinBody(Skin host, Type implementation, Func<SkinDefinition> definition, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument) {
         (_implementation, _definition, _hasBootSplash, _setBootSplashProgress, _dismissBootSplash, _openNewDocument) = (implementation, memo(definition), hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
         Session.RunSafe(
-            Session.Bind(host, implementation).Bind(static _ => Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
-                .Attach(static _ => Session.Close).Scoped()),
+            Session.Bind(host, implementation).Bind(static _ => Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
+                .Within(static _ => Session.Close).Scoped()),
             CancellationToken.None).ThrowIfFail();
     }
 
@@ -79,10 +80,10 @@ public sealed partial class SkinBody {
         => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(_definition.Value.PlugIns));
 
     public void OnBeginLoadPlugIn(string description)
-        => Session.Run(Advanced(current => current is SkinLoad.Loading loading ? loading with { Current = Some(description) } : current));
+        => Session.Run(Advanced(current => current.SwitchPartially<SkinLoad>(@default: static held => held, loading: loading => loading with { Current = Some(description) })));
 
     public void OnEndLoadPlugIn()
-        => Session.Run(Advanced(static current => current is SkinLoad.Loading loading ? loading with { Ended = loading.Ended + 1 } : current)
+        => Session.Run(Advanced(static current => current.SwitchPartially<SkinLoad>(@default: static held => held, loading: static loading => loading with { Ended = loading.Ended + 1 }))
             .Bind(next => IO.lift(() => next.Percent.Iter(_setBootSplashProgress))));
 
     public void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(_dismissBootSplash)));
@@ -167,7 +168,7 @@ public sealed partial class SkinBody {
                     Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm")))),
                     InitialDirectory = _definition.Value.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
                 })
-                from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(_openNewDocument(path)))).As()
+                from opened in paths.MapM(path => IO.lift(() => Conversions.Required(_openNewDocument(path))))
                 select unit));
 
     public void ShowChooseRecent()
@@ -207,7 +208,7 @@ public sealed partial class SkinBody {
 
     private static void Placed(Form window, Size client) {
         window.ClientSize = client;
-        window.Location = Eto.Drawing.Point.Round(Screen.PrimaryScreen.WorkingArea.Center - ((SizeF)window.Size / 2f));
+        window.Location = Eto.Drawing.Point.Round(Screen.PrimaryScreen.WorkingArea.Center - (SizeF)window.Size / 2f);
     }
 }
 

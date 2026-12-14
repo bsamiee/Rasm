@@ -6,13 +6,17 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Render.Views;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
 using Rhino.UI.Controls;
-using Rhino.UI.Controls.DataSource;
 
 namespace Rasm.RhinoCommon.Render.Effects;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum EffectStanding { Refused, Current, Behind }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,7 +80,7 @@ public static class EffectList {
         => RenderSettingsSource.Edit(source, scope => Edit(scope.Settings, [Tuned(typeof(TEffect).GUID, state)]));
 
     public static IO<Unit> Tune<TEffect, TState>(EtoPostEffectCollapsibleSection section, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
-        => SectionModels.Write(section, new ProviderId<IDisposable>(ProviderIds.RdkRenderingPostEffects), _ =>
+        => SectionModels.Write(section, Provider.PostEffects, _ =>
             Running(section, typeof(TEffect).GUID).Bind(listed => Products.Accepted(() => listed.SetParam(StateKey, Encoded(state)))));
 
     // --- [EDITS]
@@ -107,14 +111,13 @@ public static class EffectList {
 
     // --- [EXECUTION]
 
-    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)> s_running =
-        AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)>();
+    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)> s_running =
+        AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)>();
 
     internal static IO<Unit> Following
         => Documents.PropertiesChanged.Attach(static args => Synced(args.Document));
 
-    internal static Unit Held(PostEffect effect, Func<string, bool> holds, Func<string, bool> accepts)
-        => s_running.AddOrUpdate(effect.SerialNumber, (effect, holds, accepts));
+    internal static Unit Held(PostEffect effect, Func<string, EffectStanding> standing) => s_running.AddOrUpdate(effect.SerialNumber, (effect, standing));
 
     internal static Unit Released(PostEffect effect) => s_running.Remove(effect.SerialNumber);
 
@@ -122,20 +125,20 @@ public static class EffectList {
         => from running in IO.lift(static () => toSeq(s_running.Values).Strict())
            let effects = toHashSet(running.Map(static instance => instance.Effect.Id))
            from states in running.IsEmpty ? IO.pure(HashMap<Guid, string>()) : Stored(changed, effects)
-           let candidates = running.Choose(instance => states.Find(instance.Effect.Id).Filter(text => !instance.Holds(text) && instance.Accepts(text)).Map(text => (Instance: instance, Text: text))).Strict()
+           let candidates = running.Choose(instance => states.Find(instance.Effect.Id).Filter(text => instance.Standing(text) is EffectStanding.Behind).Map(text => (Instance: instance, Text: text))).Strict()
            from others in candidates.IsEmpty
                ? IO.pure(Seq<HashMap<Guid, string>>())
                : IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
                    .Bind(documents => Products.Each(documents.Filter(doc => doc.RuntimeSerialNumber != changed.RuntimeSerialNumber).Map(doc => Stored(doc, effects))))
            from synced in Products.Each(candidates
-               .Filter(row => !others.Exists(other => other.Find(row.Instance.Effect.Id).Exists(row.Instance.Holds)))
+               .Filter(row => !others.Exists(other => other.Find(row.Instance.Effect.Id).Exists(text => row.Instance.Standing(text) is EffectStanding.Current)))
                .Map(static row => Products.Accepted(() => row.Instance.Effect.SetParam(StateKey, row.Text))))
            select unit;
 
     private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, HashSet<Guid> effects)
         => RenderSettingsSource.Read(doc, scope => Within(scope.Settings, (_, held) =>
             held.Filter(data => effects.Contains(data.Id))
-                .TraverseM(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
+                .MapM(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored))))
                 .Map(static rows => toHashMap(rows.Somes()))));
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]

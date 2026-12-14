@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
@@ -5,36 +6,6 @@ using Rhino.DocObjects;
 using Rhino.PlugIns;
 
 namespace Rasm.RhinoCommon.Persistence;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record ApplicationSetting<T>(string Section, string Key) where T : notnull {
-
-    private SettingsNode Node => SettingsNode.Options.Child(Section);
-
-    public IO<Option<T>> Read
-        => from supported in IO.lift(SettingOverloads<T>.Supported)
-           from source in Node.Existing
-           select source.Bind(settings => SettingOverloads<T>.Read(settings, Key) || SettingOverloads<T>.Default(settings, Key));
-
-    public IO<Unit> Write(T value) => Preference.WriteSettings([Change(value)]);
-
-    public ApplicationSettingChange Change(T value)
-        => new((Section, Key),
-            from supported in IO.lift(SettingOverloads<T>.Supported)
-            from source in Node.Created
-            from writable in IO.lift(Fault.Unless(!(source.TryGetSettingIsReadOnly(Key, out bool locked) && locked), RhinoReason.Unwritable, Key))
-            select Conversions.Present(SettingOverloads<T>.Read(source, Key).ForAll(held => !Conversions.Same(held, value)),
-                IO.lift(() => SettingOverloads<T>.Write(source, Key, value))));
-}
-
-public sealed class ApplicationSettingChange {
-    internal ApplicationSettingChange((string Section, string Key) address, IO<Option<IO<Unit>>> prepare) => (Address, Prepare) = (address, prepare);
-
-    internal (string Section, string Key) Address { get; }
-
-    internal IO<Option<IO<Unit>>> Prepare { get; }
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -52,7 +23,7 @@ public sealed class Preference<T> {
     public IO<T> Read { get; }
 
     internal HostEvent<Unit> Signal
-        => _signal.IfNone(() => Subscriptions.Inline<EventHandler, EventArgs>(handler => Written += handler, handler => Written -= handler, static handler => handler.Invoke).Signal);
+        => _signal.IfNone(() => Subscriptions.On<EventHandler, EventArgs>(handler => Written += handler, handler => Written -= handler, static handler => handler.Invoke).Signal);
 
     public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from)
         => new(Read.Map(to), value => Write(from(value)), Some(Signal));
@@ -97,35 +68,53 @@ public static class Preference {
 
     // --- [SETTINGS]
 
-    public static Preference<T> Setting<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : notnull {
+    public static Preference<T> Setting<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : notnull
+        => Registered(node, key, SettingAccess.Of<T>(), fallback, rule, hidden);
+
+    public static Preference<T> Choice<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : struct, Enum
+        => Registered(node, key, SettingAccess.Choice<T>(), fallback, rule, hidden);
+
+    public static Preference<Option<T>> Stored<T>(SettingsNode node, string key, bool hidden = false) where T : notnull
+        => new(
+            from access in IO.lift(SettingAccess.Of<T>)
+            from found in node.Existing
+            from held in IO.lift(() => found.Bind(settings => access.Read(settings, key) || access.Default(settings, key)))
+            select held,
+            value =>
+                from access in IO.lift(SettingAccess.Of<T>)
+                from settings in node.Created
+                from written in Written(node, settings, key, () => value.Match(
+                    Some: held => {
+                        access.Set(settings, key, held);
+                        Conversions.Present(hidden, key).Iter(settings.HideSettingFromUserInterface);
+                    },
+                    None: () => settings.DeleteItem(key)))
+                select written,
+            Some(node.Saved));
+
+    private static Preference<T> Registered<T>(SettingsNode node, string key, Fin<SettingAccess<T>> found, T fallback, Option<Func<T, bool>> rule, bool hidden) where T : notnull {
         bool Holds(T value) => rule.ForAll(check => check(value));
-        Func<PersistentSettings, Unit> register = memoUnsafe((PersistentSettings settings) => SettingOverloads<T>.Register(settings, key, fallback, rule, hidden));
-        IO<PersistentSettings> registered =
-            from supported in IO.lift(SettingOverloads<T>.Supported)
+        ConditionalWeakTable<PersistentSettings, PersistentSettings> registered = [];
+        IO<(SettingAccess<T> Access, PersistentSettings Settings)> opened =
+            from access in IO.lift(found)
             from settings in node.Created
-            from known in IO.lift(() => register(settings))
-            select settings;
+            from known in IO.lift(() => registered.GetOrAdd(settings, held => access.Register(held, key, fallback, rule, hidden)))
+            select (access, known);
         return new(
-            registered.Map(settings => SettingOverloads<T>.Read(settings, key).Filter(Holds).IfNone(fallback)),
+            opened.Map(at => at.Access.Read(at.Settings, key).Filter(Holds).IfNone(fallback)),
             value =>
                 from valid in IO.lift(() => Fault.Unless(Holds(value), RhinoReason.Invalid, (key, value)))
-                from settings in registered
-                from writable in IO.lift(() => Fault.Unless(!(settings.TryGetSettingIsReadOnly(key, out bool locked) && locked), RhinoReason.Unwritable, key))
-                from written in IO.lift(() => SettingOverloads<T>.Write(settings, key, value))
-                from flushed in when(node.OwnedByRhino, IO.lift(static () => PlugIn.FlushSettingsSavedQueue())).As()
-                select unit,
+                from at in opened
+                from written in Written(node, at.Settings, key, () => at.Access.Set(at.Settings, key, value))
+                select written,
             Some(node.Saved));
     }
 
-    public static Preference<Option<string>> Setting(SettingsNode node, string key, bool hidden = false)
-        => Setting(node, key, Conversions.Unset(Option<string>.None), hidden: hidden).Map(static held => Conversions.Present(held), static held => Conversions.Unset(held));
-
-    public static IO<Unit> WriteSettings(Seq<ApplicationSettingChange> changes)
-        => (from writes in Products.Each(toSeq(changes.Reverse().DistinctBy(static change => change.Address).Reverse()).Map(static change => change.Prepare))
-            let pending = writes.Somes()
-            from committed in when(!pending.IsEmpty, Products.Each(pending).Map(unit)
-                .Finally(IO.lift(static () => PlugIn.FlushSettingsSavedQueue()))).As()
-            select unit).OnUiThread();
+    private static IO<Unit> Written(SettingsNode node, PersistentSettings settings, string key, Action write)
+        => from writable in IO.lift(() => Fault.Unless(!(settings.TryGetSettingIsReadOnly(key, out bool locked) && locked), RhinoReason.Unwritable, key))
+           from written in IO.lift(write)
+           from flushed in when(node.OwnedByRhino, IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnUiThread()).As()
+           select unit;
 
     // --- [DOCUMENTS]
 
@@ -152,21 +141,19 @@ public static class Preference {
                 (port, text) => Products.Accepted(() => port.SetUserString(key, Conversions.Unset(text))) >> IO.lift(() => { doc.Modified = true; })),
             key, fallback);
 
-    public static Preference<T> Object<T>(RhinoObject owner, string key, T fallback) where T : notnull
-        => (Doc: owner.Document, owner.Id) switch {
-            var (doc, id) => Encoded(
-                new(
-                    IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Map(found => Conversions.Present(found.Attributes.GetUserString(key)))),
-                    text =>
-                        (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)))
-                         from staged in use(() => found.Attributes.Duplicate())
-                         from strung in Products.Accepted(() => staged.SetUserString(key, Conversions.Unset(text)))
-                         from modified in Products.Accepted(() => doc.Objects.ModifyAttributes(found, staged, quiet: true))
-                         select unit).Bracket(),
-                    Some(Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
-                        .Choose(args => Conversions.Present(args.RhinoObject.Id == id && args.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit)))),
-                key, fallback),
-        };
+    public static Preference<T> Object<T>(RhinoDoc doc, Guid id, string key, T fallback) where T : notnull
+        => Encoded(
+            new(
+                IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Map(found => Conversions.Present(found.Attributes.GetUserString(key)))),
+                text =>
+                    (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)))
+                     from staged in use(() => found.Attributes.Duplicate())
+                     from strung in Products.Accepted(() => staged.SetUserString(key, Conversions.Unset(text)))
+                     from modified in Products.Accepted(() => doc.Objects.ModifyAttributes(found, staged, quiet: true))
+                     select unit).Bracket(),
+                Some(Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
+                    .Choose(args => Conversions.Present(args.RhinoObject.Id == id && args.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit)))),
+            key, fallback);
 
     private static Preference<T> Encoded<T>(Preference<Option<string>> text, string key, T fallback) where T : notnull
         => new(

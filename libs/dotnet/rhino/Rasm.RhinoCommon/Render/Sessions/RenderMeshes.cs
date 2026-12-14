@@ -61,7 +61,7 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
         (Option<RenderMeshes> Meshes, Flags Flags) answer = Session.Run(
             from previous in IO.lift(() => toSeq(previousPrimitives).Strict())
             from built in Build(request, doc, objectId, Conversions.Rows(ancestry), previous)
-            let hash = uint.CreateTruncating(ContentKeys.Of<DefinedMeshProvider>(stream => stream.Integer(previousPrimitives.Hash).Id(ProviderId).Integer(built.Inputs)))
+            let hash = uint.CreateTruncating(ContentKeys.Of("defined-mesh", stream => stream.Integer(previousPrimitives.Hash).Id(ProviderId).Integer(built.Inputs)))
             from meshes in Products.Transfer(() => new RenderMeshes(doc, objectId, ProviderId, hash, (uint)built.Flags), held => IO.lift(() => built.Instances.Iter(held.AddInstance)).Map(_ => held))
             select (Some(meshes), built.Flags),
             failed: (None, request.Flags));
@@ -71,11 +71,9 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
 
     public sealed override RenderMeshProviderProgress? Progress(RhinoDoc doc, Guid[] optional_objectIds)
         => Session.Run(
-            Progressing(doc, Conversions.Rows(optional_objectIds)).Map(found => found.Map(progress => {
-                progress.Text = LocalText.Of(progress.Text).Local;
-                progress.ProviderId = ProviderId;
-                return progress;
-            })),
+            from found in Progressing(doc, Conversions.Rows(optional_objectIds))
+            from stamped in IO.lift(() => found.Iter(progress => (progress.Text, progress.ProviderId) = (LocalText.Of(progress.Text).Local, ProviderId)))
+            select found,
             failed: Option<RenderMeshProviderProgress>.None).ValueUnsafe();
 
     public sealed override object? GetParameter(RhinoDoc doc, Guid objectId, string parameterName)

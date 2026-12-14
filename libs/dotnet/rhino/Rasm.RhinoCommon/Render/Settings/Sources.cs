@@ -17,8 +17,6 @@ public abstract partial record RenderSettingsSource {
 
     // --- [CASES]
 
-    public Option<RhinoDoc> Document => Switch(live: static live => Some(live.Doc), section: static section => Some(section.Doc), archive: static _ => None, detached: static _ => None);
-
     public sealed record Live(RhinoDoc Doc) : RenderSettingsSource;
 
     public sealed record Section(RhinoDoc Doc, ICollapsibleSection Host) : RenderSettingsSource;
@@ -78,7 +76,5 @@ public abstract partial record RenderSettingsSource {
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static scope => IO.lift(() => ArchivableDictionaries.Held(scope.Settings).Clone())),
-            edit => Edit(source, scope => IO.lift(() => edit(scope.Settings.UserDictionary)))) {
-            Document = source.Document,
-        };
+            edit => Edit(source, scope => IO.lift(() => edit(scope.Settings.UserDictionary))));
 }

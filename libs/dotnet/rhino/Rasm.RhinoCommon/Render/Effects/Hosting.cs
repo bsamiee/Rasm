@@ -7,6 +7,7 @@ using Metal;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.UI;
+using Rasm.Traversals;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
 
@@ -60,13 +61,20 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     private readonly Atom<TState> _held = Atom(TSelf.Definition.Default);
 
     protected DefinedEffect()
-        => EffectList.Held(this,
-            text => EffectList.Decoded<TState>(text).Exists(state => EqualityComparer<TState>.Default.Equals(state, _held.Value)),
-            text => TSelf.Definition.CanSynchronize(_held.Value) && EffectList.Decoded<TState>(text).Exists(TSelf.Definition.CanSynchronize));
+        => EffectList.Held(this, text => EffectList.Decoded<TState>(text).Map(stored => Standing(_held.Value, stored)).IfFail(EffectStanding.Refused));
+
+    private static EffectStanding Standing(TState held, TState stored)
+        => (EqualityComparer<TState>.Default.Equals(stored, held), TSelf.Definition.CanSynchronize(held) && TSelf.Definition.CanSynchronize(stored)) switch {
+            (true, _) => EffectStanding.Current,
+            (_, true) => EffectStanding.Behind,
+            _ => EffectStanding.Refused,
+        };
 
     // --- [EXECUTION]
 
-    private static readonly LanguageExt.Ref<Option<Guid>> s_refused = Ref(Option<Guid>.None);
+    private const int RefusedRenderings = 64;
+
+    private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
     public sealed override Guid[] RequiredChannels {
         get {
@@ -81,8 +89,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
         => Session.Run(
-            () => s_refused.Exchange(_ => Some(rendering)).Bind(prior => IO.lift(() =>
-                Fault.Unless(prior == Some(rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))).RunSafe(),
+            s_refused.Exchange(held => held.Exists(id => id == rendering) ? held : rendering.Cons(held.Take(RefusedRenderings - 1)).Strict()).Bind(prior => IO.lift(
+                Fault.Unless(prior.Exists(id => id == rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))),
             failed: false);
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
@@ -106,10 +114,10 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     [SupportedOSPlatform("macos")]
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read) where TChannel : RenderChannel
-        => toSeq(channels.DistinctBy(static channel => channel.Id)).TraverseM(channel =>
+        => toSeq(channels.DistinctBy(static channel => channel.Id)).MapM(channel =>
                 from opened in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel.Id)))
                 from held in opened.Traverse(guide => read(guide, channel)).As()
-                select held.Map(value => (channel.Id, value))).As()
+                select held.Map(value => (channel.Id, value)))
             .Map(static rows => toHashMap(rows.Somes()));
 
     [SupportedOSPlatform("macos")]
@@ -132,7 +140,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     public sealed override bool SetParam(string param, object v)
         => Session.Run(
             Optional(v as string).Filter(_ => string.Equals(param, EffectList.StateKey, StringComparison.Ordinal))
-                .Map(text => Changing(IO.lift(EffectList.Decoded<TState>(text))).Map(static _ => true))
+                .Map(text => Changing(IO.lift(() => EffectList.Decoded<TState>(text))).Map(static _ => true))
                 .IfNone(IO.pure(value: false)),
             failed: false);
 
@@ -141,7 +149,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     public sealed override bool ReadState(PostEffectState state)
         => Session.Run(
             Conversions.Present(state.TryGetValue(EffectList.StateKey, out string text), text)
-                .Traverse(stored => IO.lift(EffectList.Decoded<TState>(stored)).Bind(read => writeIO(_held, read))).As().Map(static _ => true),
+                .Traverse(stored => IO.lift(() => EffectList.Decoded<TState>(stored)).Bind(read => writeIO(_held, read))).As().Map(static _ => true),
             failed: false);
 
     public sealed override bool WriteState(ref PostEffectState state) {

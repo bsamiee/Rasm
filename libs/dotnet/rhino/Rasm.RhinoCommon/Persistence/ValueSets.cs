@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using CommunityToolkit.HighPerformance;
 
 namespace Rasm.RhinoCommon.Persistence;
 
@@ -10,6 +11,13 @@ namespace Rasm.RhinoCommon.Persistence;
 
 public sealed record EntryKey(string Owner, Seq<string> Path) {
     private const char Separator = '.';
+
+    public Seq<string> Path { get; init => field = value.Strict(); } = Path.Strict();
+
+    public bool Equals(EntryKey? other)
+        => other is not null && string.Equals(Owner, other.Owner, StringComparison.Ordinal) && Path.AsSpan().SequenceEqual(other.Path.AsSpan());
+
+    public override int GetHashCode() => HashCode.Combine(Owner, Path.AsSpan().GetDjb2HashCode());
 
     public static string TypeOwner(Guid type) => type.ToString("D", CultureInfo.InvariantCulture);
 

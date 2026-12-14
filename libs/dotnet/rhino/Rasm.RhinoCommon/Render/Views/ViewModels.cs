@@ -12,6 +12,7 @@ internal sealed class ProviderId<T>(Guid id) where T : class {
 
 internal static class Provider {
     public static readonly ProviderId<RhinoSettings> RhinoSettings = new(ProviderIds.RhinoSettings);
+    public static readonly ProviderId<IDisposable> PostEffects = new(ProviderIds.RdkRenderingPostEffects);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

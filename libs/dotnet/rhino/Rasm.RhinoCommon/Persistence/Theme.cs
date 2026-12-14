@@ -170,7 +170,7 @@ public sealed record RhinoTheme(string Name) {
 
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
-    private static readonly Memo<Preference<Option<string>>> s_stored = memo(static () => Preference.Setting(SettingsNode.Current, nameof(RhinoTheme), hidden: true));
+    private static readonly Memo<Preference<Option<string>>> s_stored = memo(static () => Preference.Stored<string>(SettingsNode.Current, nameof(RhinoTheme), hidden: true));
 
     public static Preference<Option<string>> Current { get; } =
         Preference.Of(IO.lift(static () => s_stored.Value).Bind(static stored => stored.Read), static name => IO.lift(static () => s_stored.Value).Bind(stored => stored.Write(name)));

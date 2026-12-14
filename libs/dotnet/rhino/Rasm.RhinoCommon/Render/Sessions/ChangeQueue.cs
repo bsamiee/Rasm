@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -84,7 +85,7 @@ public sealed class DefinedChangeFeed : ChangeQueue {
         => Collect(IO.lift(() => new SceneBatch { Transforms = new(toSeq(dynamicObjectTransforms).Map(static moved => (moved.MeshInstanceId, moved.Transform)), tryAdd: false) }));
 
     protected override void ApplyDynamicLightChanges(List<Rhino.Geometry.Light> dynamicLightChanges)
-        => Collect(toSeq(dynamicLightChanges).TraverseM(static lent => Products.Copied(lent)).As()
+        => Collect(toSeq(dynamicLightChanges).MapM(static lent => Products.Copied(lent))
             .Map(static copies => new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) }));
 
     protected override void ApplyRenderSettingsChanges(RenderSettings rs)
@@ -103,39 +104,39 @@ public sealed class DefinedChangeFeed : ChangeQueue {
     protected override void ApplyLightChanges(List<Rhino.Render.ChangeQueue.Light> lightChanges)
         => Collect(
             from view in Products.Acquired(Products.Maybe(GetQueueView))
-            from rows in toSeq(lightChanges).TraverseM(light => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
+            from rows in toSeq(lightChanges).MapM(light => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
                 ? IO.pure((light.Id, Option<SceneLight>.None))
                 : from data in Products.Of(() => light.Data)
                   from converted in IO.lift(() => view.Filter(_ => data.CoordinateSystem is CoordinateSystem.Camera).Iter(held => ConvertCameraBasedLightToWorld(this, light, held)))
                   from copy in Products.Copied(data)
-                  select (light.Id, Some(new SceneLight(copy, Conversions.Present(light.MaterialId))))).As()
+                  select (light.Id, Some(new SceneLight(copy, Conversions.Present(light.MaterialId)))))
             select new SceneBatch { Lights = new(rows, tryAdd: false) });
 
     protected override void ApplyMaterialChanges(List<Rhino.Render.ChangeQueue.Material> mats)
         => Collect(IO.lift(() => new SceneBatch { Materials = new(toSeq(mats).Map(static material => (material.MeshInstanceId, material.Id)), tryAdd: false) }));
 
     protected override void ApplyMeshChanges(Guid[] deleted, List<Rhino.Render.ChangeQueue.Mesh> added)
-        => Collect(toSeq(added).TraverseM(static source =>
-                from meshes in toSeq(source.GetMeshes()).TraverseM(static lent => Products.Copied(lent)).As()
-                from mappings in toSeq(source.Mappings).TraverseM(static channel => Products.Acquired(Products.Of(() => channel.Mapping)).Map(mapping => new ChannelMapping(channel.Channel, mapping) { Local = Some(channel.Local) })).As()
+        => Collect(toSeq(added).MapM(static source =>
+                from meshes in toSeq(source.GetMeshes()).MapM(static lent => Products.Copied(lent))
+                from mappings in toSeq(source.Mappings).MapM(static channel => Products.Acquired(Products.Of(() => channel.Mapping)).Map(mapping => new ChannelMapping(channel.Channel, mapping) { Local = Some(channel.Local) }))
                 from attributes in Products.Acquired(Products.Maybe(() => source.Attributes?.Duplicate()))
                 from original in Products.Acquired(Products.Acquired(Products.Maybe(() => source.Object))
                     .Bind(static held => held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Products.Of(lent.Duplicate)).As())
                     .Bracket())
-                select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original))).As()
+                select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original)))
             .Map(meshes => new SceneBatch { Meshes = Changed(deleted, meshes) }));
 
     protected override void ApplyMeshInstanceChanges(List<uint> deleted, List<MeshInstance> addedOrChanged)
-        => Collect(toSeq(addedOrChanged).TraverseM(static instance =>
+        => Collect(toSeq(addedOrChanged).MapM(static instance =>
                 from attributes in Products.Acquired(Products.Maybe(() => instance.ObjectAttributes))
-                from ancestry in toSeq(instance.Ancestry).TraverseM(static record =>
+                from ancestry in toSeq(instance.Ancestry).MapM(static record =>
                     Products.Acquired(Products.Maybe(() => record.ReferenceAttributes?.Duplicate())).Map(copied => new SceneAncestor(record.ReferenceId, record.DefinitionId, copied, record.Transform))
-                        .Finally(IO.lift(record.Dispose))).As()
+                        .Finally(IO.lift(record.Dispose)))
                 select (instance.InstanceId, new SceneInstance(
                     instance.MeshId, instance.MaterialId, instance.Transform, Conversions.Present(instance.RootId), Conversions.Present(instance.ParentId)) {
                     Attributes = attributes,
                     Ancestry = ancestry,
-                })).As()
+                }))
             .Map(instances => new SceneBatch { Instances = Changed(deleted, instances) }));
 
     protected override void ApplyGroundPlaneChanges(Rhino.Render.ChangeQueue.GroundPlane gp)
@@ -155,8 +156,8 @@ public sealed class DefinedChangeFeed : ChangeQueue {
     // --- [COPIES]
 
     private static IO<SceneBatch> Clipped(Guid[] deleted, List<ClippingPlane> changed)
-        => toSeq(changed).TraverseM(static plane => Products.Acquired(Products.Maybe(() => plane.Attributes?.Duplicate()))
-                .Map(attributes => (plane.Id, new SceneClip(plane.IsEnabled, plane.Plane, toSeq(plane.ViewIds), attributes)))).As()
+        => toSeq(changed).MapM(static plane => Products.Acquired(Products.Maybe(() => plane.Attributes?.Duplicate()))
+                .Map(attributes => (plane.Id, new SceneClip(plane.IsEnabled, plane.Plane, toSeq(plane.ViewIds), attributes))))
             .Map(clips => new SceneBatch { ClippingPlanes = Changed(deleted, clips) });
 
     private static HashMap<TKey, Option<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed)

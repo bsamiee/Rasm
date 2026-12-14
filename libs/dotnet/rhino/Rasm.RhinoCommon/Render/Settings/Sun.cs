@@ -154,12 +154,10 @@ public sealed partial class SunWindow {
 
     public AnimationProperties.CaptureTypes CaptureType => Step.HasTimeComponent ? AnimationProperties.CaptureTypes.DaySunStudy : AnimationProperties.CaptureTypes.SeasonalSunStudy;
 
-    public Seq<LocalDateTime> Frames {
-        get {
-            long step = Step.ToDuration().BclCompatibleTicks;
-            return toSeq(Enumerable.Range(0, int.CreateChecked(Period.Between(Start, End, PeriodUnits.Ticks).Ticks / step) + 1).Select(index => Start.PlusTicks(index * step)));
-        }
-    }
+    public Seq<LocalDateTime> Frames
+        => toSeq(Enumerable.Range(0, int.CreateChecked(Period.Between(Start, End, PeriodUnits.Ticks).Ticks / Stride) + 1).Select(index => Start.PlusTicks(index * Stride)));
+
+    private long Stride => Step.ToDuration().BclCompatibleTicks;
 
     // --- [WINDOWS]
 
@@ -198,14 +196,14 @@ public sealed partial class SunWindow {
             new LocalDateTime(held.EndYear, held.EndMonth, held.EndDay, held.EndHour, held.EndMinutes, held.EndSeconds),
             step).Map(Some);
 
-    public void Write(AnimationProperties properties) {
+    internal void Write(AnimationProperties properties) {
         (properties.StartYear, properties.StartMonth, properties.StartDay, properties.StartHour, properties.StartMinutes, properties.StartSeconds) =
             (Start.Year, Start.Month, Start.Day, Start.Hour, Start.Minute, Start.Second);
         (properties.EndYear, properties.EndMonth, properties.EndDay, properties.EndHour, properties.EndMinutes, properties.EndSeconds) =
             (End.Year, End.Month, End.Day, End.Hour, End.Minute, End.Second);
         properties.CaptureType = CaptureType;
-        (properties.MinutesBetweenFrames, properties.DaysBetweenFrames) = Step.HasTimeComponent
-            ? ((int)Step.ToDuration().TotalMinutes, properties.DaysBetweenFrames)
-            : (properties.MinutesBetweenFrames, (int)Step.ToDuration().TotalDays);
+        _ = Step.HasTimeComponent
+            ? properties.MinutesBetweenFrames = (int)Step.ToDuration().TotalMinutes
+            : properties.DaysBetweenFrames = (int)Step.ToDuration().TotalDays;
     }
 }

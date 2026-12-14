@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Document.Tables;
@@ -8,22 +7,29 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record ContentTable(
+    RenderContentKind Kind, Func<RenderContent, bool> Holds, Func<RhinoDoc, IEnumerable<RenderContent>> Rows, Func<RhinoDoc, RenderContent, bool> Add, Func<RhinoDoc, RenderContent, bool> Remove) {
+    public static ContentTable Of<T>(RenderContentKind kind, Func<RhinoDoc, IEnumerable<T>> rows, Func<RhinoDoc, T, bool> add, Func<RhinoDoc, T, bool> remove) where T : RenderContent
+        => new(kind, static content => content is T, rows, (doc, content) => add(doc, (T)content), (doc, content) => remove(doc, (T)content));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contents {
 
     // --- [KINDS]
 
-    internal static RenderContentKind KindOf(RenderContent content)
-        => ByKind(content, static _ => RenderContentKind.Material, static _ => RenderContentKind.Environment, static _ => RenderContentKind.Texture);
+    private static readonly Seq<ContentTable> s_tables = [
+        ContentTable.Of<RenderMaterial>(RenderContentKind.Material, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content), static (doc, content) => doc.RenderMaterials.Remove(content)),
+        ContentTable.Of<RenderEnvironment>(RenderContentKind.Environment, static doc => doc.RenderEnvironments, static (doc, content) => doc.RenderEnvironments.Add(content), static (doc, content) => doc.RenderEnvironments.Remove(content)),
+        ContentTable.Of<RenderTexture>(RenderContentKind.Texture, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content), static (doc, content) => doc.RenderTextures.Remove(content)),
+    ];
 
-    private static TResult ByKind<TResult>(RenderContent content, Func<RenderMaterial, TResult> material, Func<RenderEnvironment, TResult> environment, Func<RenderTexture, TResult> texture)
-        => content switch {
-            RenderMaterial found => material(found),
-            RenderEnvironment found => environment(found),
-            RenderTexture found => texture(found),
-            _ => throw new UnreachableException(),
-        };
+    internal static RenderContentKind KindOf(RenderContent content) => Of(content).Kind;
+
+    private static ContentTable Of(RenderContent content) => s_tables.AsEnumerable().First(table => table.Holds(content));
 
     // --- [ROWS]
 
@@ -31,18 +37,14 @@ public static class Contents {
         => IO.lift(() => toSeq(Listed(doc, kinds)).Strict());
 
     private static IEnumerable<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds)
-        => Seq<(RenderContentKind Kind, IEnumerable<RenderContent> Table)>(
-                (RenderContentKind.Material, doc.RenderMaterials), (RenderContentKind.Environment, doc.RenderEnvironments), (RenderContentKind.Texture, doc.RenderTextures))
-            .Where(row => kinds.HasFlag(row.Kind))
-            .SelectMany(static row => row.Table);
+        => s_tables.AsEnumerable().Where(table => kinds.HasFlag(table.Kind)).SelectMany(table => table.Rows(doc));
 
     public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ComponentRef<RenderContent> row, Seq<string> slots)
         => row.Switch(
                 (Doc: doc, Kinds: kinds),
                 byId: static (state, byId) => IO.lift(() => Optional(RenderContent.FromId(state.Doc, byId.Id)).Filter(found => state.Kinds.HasFlag(KindOf(found)))),
                 byIndex: static (state, byIndex) => IO.lift(() => Optional(Listed(state.Doc, state.Kinds).ElementAtOrDefault(byIndex.Index))),
-                byName: static (state, byName) => Rows(state.Doc, state.Kinds)
-                    .Map(rows => rows.Filter(content => string.Equals(content.Name, byName.Name, StringComparison.Ordinal)))
+                byName: static (state, byName) => IO.lift(() => toSeq(Listed(state.Doc, state.Kinds).Where(content => string.Equals(content.Name, byName.Name, StringComparison.Ordinal)).Take(2)).Strict())
                     .Bind(named => named.Count > 1
                         ? IO.fail<Option<RenderContent>>(Fault.Of(RhinoReason.Repeated, (state.Kinds, byName.Name)))
                         : IO.pure(named.Head)))
@@ -69,7 +71,7 @@ public static class Contents {
 
     public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents)
         => WithinTableChange(doc, Products.Each(contents.Map(content =>
-            Products.Accepted(() => ByKind(content, doc.RenderMaterials.Add, doc.RenderEnvironments.Add, doc.RenderTextures.Add))))).Map(unit);
+            Products.Accepted(() => Of(content).Add(doc, content))))).Map(unit);
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => (from rows in Rows(doc, kinds)
@@ -81,7 +83,7 @@ public static class Contents {
 
     private static IO<Guid> Removed(RhinoDoc doc, ContentUndoHelper undo, RenderContent content)
         => (from recorded in IO.lift(() => undo.ModifyContent(content))
-            from removed in use(Products.Accepted(() => ByKind(content, doc.RenderMaterials.Remove, doc.RenderEnvironments.Remove, doc.RenderTextures.Remove)).Map(_ => content))
+            from removed in use(Products.Accepted(() => Of(content).Remove(doc, content)).Map(_ => content))
             select removed.Id).Bracket();
 
     private static IO<T> WithinTableChange<T>(RhinoDoc doc, IO<T> body)

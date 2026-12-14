@@ -42,7 +42,7 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
     private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes) {
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * Size.Height * Size.Width));
         return Products.Each(planes, (plane, index) => Plane(file, plane, samples.Memory.Slice(index * Size.Height * Size.Width, Size.Height * Size.Width)))
-            .Bind(Channels.Widened);
+            .Bind(PixelLanes.Widened);
     }
 
     private Fin<(Memory2D<float> Native, int Width)> Plane(FileStream file, (Guid Id, long At) plane, Memory<float> samples) {
@@ -70,7 +70,7 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
             .Bracket();
 
     private static Fin<(XElement Xml, long Body)> Header(FileStream file) {
-        Span<byte> lead = stackalloc byte[StartMark.Length + (2 * sizeof(int))];
+        Span<byte> lead = stackalloc byte[StartMark.Length + 2 * sizeof(int)];
         file.ReadExactly(lead);
         (int version, int length) = (BinaryPrimitives.ReadInt32LittleEndian(lead[StartMark.Length..]), BinaryPrimitives.ReadInt32LittleEndian(lead[^sizeof(int)..]));
         return Ascii.Equals(lead[..StartMark.Length], StartMark) && version == Version && length >= 0 && length % sizeof(char) is 0

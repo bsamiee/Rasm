@@ -124,6 +124,18 @@ public static class Appearance {
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ResizerWidth")]
     private static extern int ResizerWidth([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer, Rhino.UI")] object? owner);
 
+    // --- [SECTIONS]
+
+    private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
+    private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
+    private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
+    private static readonly SettingsNode s_smartTrack = SettingsNode.Options.Child("SmartTrack");
+    private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
+    private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
+    private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
+
+    private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, key);
+
     // --- [SIGNALS]
 
     private static readonly HostEvent<Unit> s_tabIconSizeChanged =
@@ -166,91 +178,91 @@ public static class Appearance {
             static style => CommandMode($"_Style=_{style}"),
             Some(SettingsNode.Application.Saved));
 
-    public static Preference<bool> AutocompleteCommands { get; } = Preference.Setting(SettingsNode.Options.Child("Appearance"), "AutocompleteCommands", fallback: true);
+    public static Preference<bool> AutocompleteCommands { get; } = Preference.Setting(s_appearance, "AutocompleteCommands", fallback: true);
 
-    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Setting(SettingsNode.Options.Child("Appearance"), "FuzzyAutocomplete", fallback: true);
+    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Setting(s_appearance, "FuzzyAutocomplete", fallback: true);
 
     private static IO<Unit> CommandMode(string option)
         => Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
 
     // --- [GENERAL]
 
-    public static ApplicationSetting<bool> MouseOverHighlight { get; } = new("General", nameof(MouseOverHighlight));
-    public static ApplicationSetting<bool> MouseOverHighlightSubObjects { get; } = new("General", nameof(MouseOverHighlightSubObjects));
-    public static ApplicationSetting<bool> SilhouetteHighlighting { get; } = new("General", nameof(SilhouetteHighlighting));
-    public static ApplicationSetting<bool> ViewportXEdgesShow { get; } = new("General", nameof(ViewportXEdgesShow));
-    public static ApplicationSetting<bool> SelectedObjectCornersShow { get; } = new("General", nameof(SelectedObjectCornersShow));
-    public static ApplicationSetting<bool> HiddenLineEnabled { get; } = new("General", nameof(HiddenLineEnabled));
-    public static ApplicationSetting<bool> HiddenLinesShow { get; } = new("General", nameof(HiddenLinesShow));
-    public static ApplicationSetting<bool> DemoteRealtimeViewsToRenderedOnLoad { get; } = new("General", nameof(DemoteRealtimeViewsToRenderedOnLoad));
-    public static ApplicationSetting<int> ViewportXEdgeThickness { get; } = new("General", nameof(ViewportXEdgeThickness));
-    public static ApplicationSetting<int> ViewportXEdgeStyle { get; } = new("General", nameof(ViewportXEdgeStyle));
-    public static ApplicationSetting<int> SilhouetteThickness { get; } = new("General", nameof(SilhouetteThickness));
-    public static ApplicationSetting<int> SilhouetteMethod { get; } = new("General", nameof(SilhouetteMethod));
-    public static ApplicationSetting<int> SilhouetteHighlightOuterScale { get; } = new("General", nameof(SilhouetteHighlightOuterScale));
-    public static ApplicationSetting<int> SelectedObjectCornerThickness { get; } = new("General", nameof(SelectedObjectCornerThickness));
-    public static ApplicationSetting<int> HiddenLineMode { get; } = new("General", nameof(HiddenLineMode));
-    public static ApplicationSetting<double> ViewportXEdgeLength { get; } = new("General", nameof(ViewportXEdgeLength));
-    public static ApplicationSetting<double> ViewportXEdgeSensitivity { get; } = new("General", nameof(ViewportXEdgeSensitivity));
-    public static ApplicationSetting<double> SilhouetteHighlightInnerFactor { get; } = new("General", nameof(SilhouetteHighlightInnerFactor));
-    public static ApplicationSetting<double> SilhouetteHighlightInnerColorScale { get; } = new("General", nameof(SilhouetteHighlightInnerColorScale));
-    public static ApplicationSetting<double> SelectedObjectCornerLength { get; } = new("General", nameof(SelectedObjectCornerLength));
-    public static ApplicationSetting<double> HiddenLineColorMixingFactor { get; } = new("General", nameof(HiddenLineColorMixingFactor));
-    public static ApplicationSetting<double> HiddenLineThicknessScale { get; } = new("General", nameof(HiddenLineThicknessScale));
-    public static ApplicationSetting<System.Drawing.Color> SelectedObjectCornerColor { get; } = new("General", nameof(SelectedObjectCornerColor));
-    public static ApplicationSetting<System.Drawing.Color> HiddenLineColor { get; } = new("General", nameof(HiddenLineColor));
-    public static ApplicationSetting<bool> IncludeDisplayModesInViewMenu { get; } = new("General", "ContextMenu." + nameof(IncludeDisplayModesInViewMenu));
-    public static ApplicationSetting<bool> IncludeDisplayModesInObjectMenu { get; } = new("General", "ContextMenu." + nameof(IncludeDisplayModesInObjectMenu));
-    public static ApplicationSetting<bool> IncludeDisplayModesInGripMenu { get; } = new("General", "ContextMenu." + nameof(IncludeDisplayModesInGripMenu));
+    public static Preference<Option<bool>> MouseOverHighlight { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> MouseOverHighlightSubObjects { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> SilhouetteHighlighting { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> ViewportXEdgesShow { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> SelectedObjectCornersShow { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> HiddenLineEnabled { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> HiddenLinesShow { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> DemoteRealtimeViewsToRenderedOnLoad { get; } = Stored<bool>(s_general);
+    public static Preference<Option<int>> ViewportXEdgeThickness { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> ViewportXEdgeStyle { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SilhouetteThickness { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SilhouetteMethod { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SilhouetteHighlightOuterScale { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SelectedObjectCornerThickness { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> HiddenLineMode { get; } = Stored<int>(s_general);
+    public static Preference<Option<double>> ViewportXEdgeLength { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> ViewportXEdgeSensitivity { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> SilhouetteHighlightInnerFactor { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> SilhouetteHighlightInnerColorScale { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> SelectedObjectCornerLength { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> HiddenLineColorMixingFactor { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> HiddenLineThicknessScale { get; } = Stored<double>(s_general);
+    public static Preference<Option<System.Drawing.Color>> SelectedObjectCornerColor { get; } = Stored<System.Drawing.Color>(s_general);
+    public static Preference<Option<System.Drawing.Color>> HiddenLineColor { get; } = Stored<System.Drawing.Color>(s_general);
+    public static Preference<Option<bool>> IncludeDisplayModesInViewMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInViewMenu));
+    public static Preference<Option<bool>> IncludeDisplayModesInObjectMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInObjectMenu));
+    public static Preference<Option<bool>> IncludeDisplayModesInGripMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInGripMenu));
 
     // --- [MOUSE]
 
-    public static ApplicationSetting<bool> TransparentOccluders { get; } = new("Mouse", nameof(TransparentOccluders));
-    public static ApplicationSetting<bool> PickOccluded { get; } = new("Mouse", nameof(PickOccluded));
-    public static ApplicationSetting<bool> DragStartsWindowSelection { get; } = new("Mouse", nameof(DragStartsWindowSelection));
-    public static ApplicationSetting<bool> PickingIgnoresGrouping { get; } = new("Mouse", nameof(PickingIgnoresGrouping));
+    public static Preference<Option<bool>> TransparentOccluders { get; } = Stored<bool>(s_mouse);
+    public static Preference<Option<bool>> PickOccluded { get; } = Stored<bool>(s_mouse);
+    public static Preference<Option<bool>> DragStartsWindowSelection { get; } = Stored<bool>(s_mouse);
+    public static Preference<Option<bool>> PickingIgnoresGrouping { get; } = Stored<bool>(s_mouse);
 
     // --- [MODELING_AIDS]
 
-    public static ApplicationSetting<bool> ShowOrthoHashMarks { get; } = new("ModelAid", nameof(ShowOrthoHashMarks));
-    public static ApplicationSetting<bool> DominantOrtho { get; } = new("ModelAid", nameof(DominantOrtho));
-    public static ApplicationSetting<bool> OrthoUseZ { get; } = new("ModelAid", nameof(OrthoUseZ));
+    public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
+    public static Preference<Option<bool>> DominantOrtho { get; } = Stored<bool>(s_modelAid);
+    public static Preference<Option<bool>> OrthoUseZ { get; } = Stored<bool>(s_modelAid);
 
     // --- [SMART_TRACK]
 
-    public static ApplicationSetting<bool> AutoHideGuides { get; } = new("SmartTrack", nameof(AutoHideGuides));
+    public static Preference<Option<bool>> AutoHideGuides { get; } = Stored<bool>(s_smartTrack);
 
     // --- [VIEWPORT_APPEARANCE]
 
-    public static ApplicationSetting<int> DirectionArrowThickness { get; } = new("Appearance", nameof(DirectionArrowThickness));
+    public static Preference<Option<int>> DirectionArrowThickness { get; } = Stored<int>(s_appearance);
 
-    public static ApplicationSetting<System.Drawing.Color> DirectionArrowColorU { get; } = new("Appearance", nameof(DirectionArrowColorU));
-    public static ApplicationSetting<System.Drawing.Color> DirectionArrowColorV { get; } = new("Appearance", nameof(DirectionArrowColorV));
-    public static ApplicationSetting<System.Drawing.Color> DirectionArrowColorW { get; } = new("Appearance", nameof(DirectionArrowColorW));
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorU { get; } = Stored<System.Drawing.Color>(s_appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorV { get; } = Stored<System.Drawing.Color>(s_appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorW { get; } = Stored<System.Drawing.Color>(s_appearance);
 
-    public static ApplicationSetting<bool> ShowViewportBorder { get; } = new("Appearance", nameof(ShowViewportBorder));
-    public static ApplicationSetting<bool> ShowLayoutDropShadow { get; } = new("Appearance", nameof(ShowLayoutDropShadow));
+    public static Preference<Option<bool>> ShowViewportBorder { get; } = Stored<bool>(s_appearance);
+    public static Preference<Option<bool>> ShowLayoutDropShadow { get; } = Stored<bool>(s_appearance);
 
     // --- [GRAPHICS]
 
-    public static ApplicationSetting<double> WireThicknessScale { get; } = new("OpenGL", nameof(WireThicknessScale));
-    public static ApplicationSetting<double> SkylightShadowResolutionScale { get; } = new("OpenGL", nameof(SkylightShadowResolutionScale));
+    public static Preference<Option<double>> WireThicknessScale { get; } = Stored<double>(s_graphics);
+    public static Preference<Option<double>> SkylightShadowResolutionScale { get; } = Stored<double>(s_graphics);
 
-    public static ApplicationSetting<bool> AllowGpuProcedurals { get; } = new("OpenGL", nameof(AllowGpuProcedurals));
-    public static ApplicationSetting<bool> QuadBuffering { get; } = new("OpenGL", nameof(QuadBuffering));
+    public static Preference<Option<bool>> AllowGpuProcedurals { get; } = Stored<bool>(s_graphics);
+    public static Preference<Option<bool>> QuadBuffering { get; } = Stored<bool>(s_graphics);
 
     // --- [THEMES]
 
-    public static ApplicationSetting<int> ApplicationVisualTheme { get; } = new("Themes", nameof(ApplicationVisualTheme));
-    public static ApplicationSetting<int> CommandOptionsPresentationStyle { get; } = new("Themes", nameof(CommandOptionsPresentationStyle));
-    public static ApplicationSetting<int> LeftSidebarWidth { get; } = new("Themes", nameof(LeftSidebarWidth));
-    public static ApplicationSetting<int> RightSidebarWidth { get; } = new("Themes", nameof(RightSidebarWidth));
+    public static Preference<Option<int>> ApplicationVisualTheme { get; } = Stored<int>(s_themes);
+    public static Preference<Option<int>> CommandOptionsPresentationStyle { get; } = Stored<int>(s_themes);
+    public static Preference<Option<int>> LeftSidebarWidth { get; } = Stored<int>(s_themes);
+    public static Preference<Option<int>> RightSidebarWidth { get; } = Stored<int>(s_themes);
 
-    public static ApplicationSetting<bool> UseVibrancy { get; } = new("Themes", nameof(UseVibrancy));
-    public static ApplicationSetting<bool> LeftSidebarIsOpen { get; } = new("Themes", nameof(LeftSidebarIsOpen));
-    public static ApplicationSetting<bool> RightSidebarIsOpen { get; } = new("Themes", nameof(RightSidebarIsOpen));
+    public static Preference<Option<bool>> UseVibrancy { get; } = Stored<bool>(s_themes);
+    public static Preference<Option<bool>> LeftSidebarIsOpen { get; } = Stored<bool>(s_themes);
+    public static Preference<Option<bool>> RightSidebarIsOpen { get; } = Stored<bool>(s_themes);
 
-    public static ApplicationSetting<string> InspectorSidebarSections { get; } = new("Themes", nameof(InspectorSidebarSections));
+    public static Preference<Option<string>> InspectorSidebarSections { get; } = Stored<string>(s_themes);
 
     // --- [EDIT_DELAYS]
 
@@ -313,7 +325,7 @@ public static class Appearance {
     public static IO<IO<Unit>> IconSizes(int stripHeight, int glyph, int row)
         => from even in IO.lift(() => Fault.Unless(int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph)))
            from inset in Products.Scoped(static () => ItemPadding(owner: null).Height)
-           let tab = stripHeight - (2 * inset)
+           let tab = stripHeight - 2 * inset
            from restore in Preference.Swap(
                ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(tab), OSnapIconSize.Swap(tab), SelectionFilterIconSize.Swap(tab))
            select restore;
@@ -324,5 +336,5 @@ public static class Appearance {
            from sites in Products.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
            from chrome in Products.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
            let addend = promptRow.Match(Some: static at => at + 1, None: static () => 0)
-           select ((stack - chrome - addend) / pitch * pitch) + addend;
+           select (stack - chrome - addend) / pitch * pitch + addend;
 }

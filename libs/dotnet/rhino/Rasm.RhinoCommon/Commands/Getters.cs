@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Display;
@@ -42,9 +43,17 @@ public abstract partial record NumberEntry<T> {
     public bool Zero { get; }
     public sealed record Plain(bool Zero, Func<double, IO<T>> Then) : NumberEntry<T>(Zero);
     public sealed record Distance(bool Zero, Func<UnitsNet.Length, IO<T>> Then) : NumberEntry<T>(Zero);
+
+    internal NumberEntry<TOut> Bind<TOut>(Func<T, IO<TOut>> next)
+        => Switch<Func<T, IO<TOut>>, NumberEntry<TOut>>(
+            next,
+            plain: static (onward, plain) => new NumberEntry<TOut>.Plain(plain.Zero, value => plain.Then(value).Bind(onward)),
+            distance: static (onward, distance) => new NumberEntry<TOut>.Distance(distance.Zero, value => distance.Then(value).Bind(onward)));
 }
 
-public sealed record NothingEntry<T>(Option<string> Shown, IO<T> Then);
+public sealed record NothingEntry<T>(Option<string> Shown, IO<T> Then) {
+    internal NothingEntry<TOut> Bind<TOut>(Func<T, IO<TOut>> next) => new(Shown, Then.Bind(next));
+}
 
 public sealed record ColorEntry<T>(Option<Color> Default, Func<Color, IO<T>> Then);
 
@@ -63,6 +72,29 @@ public sealed record Accepts<T> {
     public Option<ChangedEntry<T>> Changed { get; init; }
     public Option<Func<object, IO<T>>> Message { get; init; }
     public Option<Func<Error, IO<T>>> Refused { get; init; }
+
+    internal Accepts<TOut> Bind<TOut>(Func<T, IO<TOut>> next)
+        => new() {
+            Nothing = Nothing.Map(entry => entry.Bind(next)),
+            Undo = Undo.Map(then => then.Bind(next)),
+            String = String.Map<Func<string, IO<TOut>>>(then => text => then(text).Bind(next)),
+            Color = Color.Map(entry => new ColorEntry<TOut>(entry.Default, color => entry.Then(color).Bind(next))),
+            Number = Number.Map(entry => entry.Bind(next)),
+            Point = Point.Map<Func<PointPick, IO<TOut>>>(then => pick => then(pick).Bind(next)),
+            Timeout = Timeout.Map(entry => new TimeoutEntry<TOut>(entry.Wait, entry.Then.Bind(next))),
+            Changed = Changed.Map(entry => new ChangedEntry<TOut>(entry.Signal, entry.Then.Bind(next))),
+            Message = Message.Map<Func<object, IO<TOut>>>(then => message => then(message).Bind(next)),
+            Refused = Refused.Map<Func<Error, IO<TOut>>>(then => error => then(error).Bind(next)),
+        };
+}
+
+[SmartEnum]
+public sealed partial class TextEntry {
+    public static readonly TextEntry Token = new(static getter => getter.Get());
+    public static readonly TextEntry Literal = new(static getter => getter.GetLiteralString());
+
+    [UseDelegateFromConstructor]
+    internal partial GetResult Get(GetString getter);
 }
 
 internal sealed record Route<T>(GetResult Result, IO<T> Then) {
@@ -116,8 +148,8 @@ public sealed class PointHandler {
     private static PointHandler On<TArgs>(
         Action<GetPoint, EventHandler<TArgs>> add, Action<GetPoint, EventHandler<TArgs>> remove, Func<GetPoint, TArgs, IO<Unit>> handle, PointHandlerFlags flags = PointHandlerFlags.None,
         [CallerArgumentExpression(nameof(add))] string label = "")
-        => new((getter, wake) => Subscriptions.Inline<TArgs>(handler => add(getter, handler), handler => remove(getter, handler), label)
-            .Attach(args => IO.lift(() => handle(getter, args)).Bind(identity).Catch(wake.Fail).As()), flags);
+        => new((getter, wake) => Subscriptions.On<TArgs>(handler => add(getter, handler), handler => remove(getter, handler), label)
+            .Within(args => IO.lift(() => handle(getter, args)).Bind(identity).Catch(wake.Fail).As()), flags);
 }
 
 public record GetterRequest<TGetter, T>(string Prompt) where TGetter : GetBaseClass {
@@ -243,8 +275,8 @@ public static partial class Getters {
             from wake in IO.lift(static () => new PromptWake())
             from prompted in IO.lift(() => getter.SetCommandPrompt(LocalText.Of(request.Prompt).Local))
             let accepted = Accepted(getter, request, doc, wake)
-            from enabled in accepted.TraverseM(static route => route.Enable).As()
-            from configured in request.Configure.TraverseM(configure => configure(getter)).As()
+            from enabled in accepted.MapM(static route => route.Enable)
+            from configured in request.Configure.MapM(configure => configure(getter))
             from result in CommandOptions.Using(getter, request.Options, chosen =>
                 Routed(own(getter) + accepted + Seq(new Route<T>(GetResult.Option, chosen)),
                     request.Accept.Changed.Traverse(change => change.Signal.Attach(_ => wake.Changed)).As().Bind(_ => get(getter, wake)).Bracket(),
@@ -338,8 +370,8 @@ public static partial class Getters {
                         request.Base.Iter(point => getter.SetBasePoint(point, showDistanceInStatusBar: true));
                         request.Distance.Iter(distance => getter.ConstrainDistanceFromBasePoint(distance));
                     }))
-                from options in request.NumberOptions.TraverseM(option => option.Attach(getter)).As()
-                from handlers in request.Handlers.TraverseM(handler => handler.Attach(getter, wake)).As()
+                from options in request.NumberOptions.MapM(option => option.Attach(getter))
+                from handlers in request.Handlers.MapM(handler => handler.Attach(getter, wake))
                 from result in IO.lift(() => {
                     getter.FullFrameRedrawDuringGet |= request.Flags.HasFlag(PointHandlerFlags.FullFrame);
                     request.SnapPoints.Iter(point => getter.AddSnapPoint(point));
@@ -394,8 +426,8 @@ public static partial class Getters {
             static () => new GetNumber(), doc, request, (getter, value) => getter.SetDefaultNumber(Quantities.As(value, space)), static getter => getter.Get(), GetResult.Number,
             getter => Quantities.From(getter.Number(), space), entered));
 
-    public static IO<T> Text<T>(RhinoDoc doc, EntryRequest<GetString, string, T> request, bool literal, Func<Entered<string>, IO<T>> entered)
-        => Entry(static () => new GetString(), doc, request, static (getter, value) => getter.SetDefaultString(value), getter => literal ? getter.GetLiteralString() : getter.Get(), GetResult.String,
+    public static IO<T> Text<T>(RhinoDoc doc, EntryRequest<GetString, string, T> request, TextEntry entry, Func<Entered<string>, IO<T>> entered)
+        => Entry(static () => new GetString(), doc, request, static (getter, value) => getter.SetDefaultString(value), entry.Get, GetResult.String,
             static getter => getter.StringResult(), entered);
 
     public static IO<T> Choice<T>(RhinoDoc doc, GetterRequest<GetOption, T> request)
@@ -432,6 +464,13 @@ public static partial class Getters {
 
     public static IO<TValue> Stages<TStage, TValue>(TStage entry, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt)
         => Monad.recur((Current: entry, Earlier: Seq<TStage>()), trail => StageStep<TStage, TValue>.Transition(trail, prompt)).As();
+
+    public static IO<TValue> Menu<TStage, TValue>(
+        RhinoDoc doc, string prompt, TStage entry, Func<TStage, StageTransitions<TStage, TValue>, Seq<OptionSpec<StageStep<TStage, TValue>>>> options, Func<TStage, TValue> finished)
+        => Stages<TStage, TValue>(entry, (stage, transitions) => Choice(doc, new GetterRequest<GetOption, StageStep<TStage, TValue>>(prompt) {
+            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<TStage, TValue>>(None, transitions.Done(finished(stage)))) },
+            Options = options(stage, transitions),
+        }));
 
     // --- [WAITING]
 

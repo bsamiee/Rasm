@@ -89,9 +89,7 @@ public static class Archives {
         => from rows in IO.lift(() => Seq<System.Collections.Generic.IEnumerable<ModelComponent>>(
                    archive.AllLayers, archive.AllMaterials, archive.AllLinetypes, archive.AllHatchPatterns, archive.AllDimStyles, archive.AllGroups, archive.AllInstanceDefinitions, archive.Objects)
                .SelectMany(static table => Conversions.Rows(table))
-               .Select(static row => (Identity: ComponentIdentity.Of(row), row.Index, row.IsSystemComponent, Links: Links(row))).ToArray())
-           from sources in IO.lift(() => toHashMap(Conversions.Rows(archive.AllInstanceDefinitions)
-               .Filter(static definition => definition.IsLinkedType).Map(static definition => (definition.Id, definition.SourceArchive))))
+               .Select(static row => (Identity: ComponentIdentity.Of(row), row.Index, row.IsSystemComponent, Links: Links(row), Source: Source(row))).ToArray())
            let vertices = rows.Where(static row => !row.IsSystemComponent).ToArray()
            let byId = vertices.ToLookup(static row => row.Identity.Id, static row => row.Identity)
            let byIndex = vertices.ToLookup(static row => (row.Identity.Type, row.Index), static row => row.Identity)
@@ -102,7 +100,7 @@ public static class Archives {
                        Right: id => byId[id].FirstOrDefault(found => found.Type == link.Kind.Target)))
                    select new ComponentRelation(source, target, link.Kind)).ToEither(link)).ToArray()).PartitionSequence()
            let edges = links.Rights.ToLookup(static edge => edge.Source)
-           select new ArchiveGraph(vertices.Select(static row => row.Identity).ToBidirectionalGraph(vertex => edges[vertex], allowParallelEdges: true), links.Lefts, sources);
+           select new ArchiveGraph(vertices.Select(static row => row.Identity).ToBidirectionalGraph(vertex => edges[vertex], allowParallelEdges: true), links.Lefts, toHashMap(toSeq(rows).Choose(static row => row.Source)));
 
     public static IO<Transform> Scaling(File3dm archive, RhinoDoc doc)
         => IO.lift(() => Conversions.Required(Conversions.Present(LengthUnit.Scale(archive.Settings.ModelUnits, doc.ModelUnits)).Filter(static scale => scale > 0d))
@@ -137,8 +135,8 @@ public static class Archives {
         => component switch {
             File3dmObject { Id: var id, Attributes: var held, Geometry: var geometry } => Seq(
                     Link(id, RelationKind.OnLayer, held.LayerIndex),
-                    Link(id, RelationKind.UsesMaterial, held.MaterialSource is ObjectMaterialSource.MaterialFromObject ? held.MaterialIndex : -1),
-                    Link(id, RelationKind.UsesLinetype, held.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? held.LinetypeIndex : -1),
+                    Link(id, RelationKind.UsesMaterial, Conversions.Present(held.MaterialSource is ObjectMaterialSource.MaterialFromObject, held.MaterialIndex).Bind(Conversions.Present)),
+                    Link(id, RelationKind.UsesLinetype, Conversions.Present(held.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject, held.LinetypeIndex).Bind(Conversions.Present)),
                     geometry switch {
                         Hatch hatch => Link(id, RelationKind.UsesHatchPattern, hatch.PatternIndex),
                         AnnotationBase annotation => Link(id, RelationKind.UsesDimensionStyle, annotation.DimensionStyleId),
@@ -153,7 +151,12 @@ public static class Archives {
             _ => [],
         };
 
-    private static Option<DanglingLink> Link(Guid source, RelationKind kind, int index) => Conversions.Present(index).Map(held => new DanglingLink(source, kind, held));
+    private static Option<(Guid Id, string Archive)> Source(ModelComponent component)
+        => component is InstanceDefinitionGeometry { IsLinkedType: true } definition ? Some((definition.Id, definition.SourceArchive)) : None;
+
+    private static Option<DanglingLink> Link(Guid source, RelationKind kind, int index) => Link(source, kind, Conversions.Present(index));
+
+    private static Option<DanglingLink> Link(Guid source, RelationKind kind, Option<int> index) => index.Map(held => new DanglingLink(source, kind, held));
 
     private static Option<DanglingLink> Link(Guid source, RelationKind kind, Guid id) => Conversions.Present(id).Map(held => new DanglingLink(source, kind, held));
 }

@@ -8,11 +8,22 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Render.Sessions;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class MaterialButton {
+    public static readonly MaterialButton Assign = new();
+    public static readonly MaterialButton Edit = new();
+    public static readonly MaterialButton Create = new();
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record RenderPause(IO<Unit> Hold, IO<Unit> Resume);
 
 public sealed record RenderWork(IO<Unit> Render) {
     public Option<Func<Guid, IO<bool>>> Ready { get; init; }
-    public Option<Func<bool, IO<Unit>>> Pause { get; init; }
+    public Option<RenderPause> Pause { get; init; }
 }
 
 public sealed record RenderEngine(
@@ -28,10 +39,9 @@ public sealed record RenderEngine(
     public Seq<SerializerRow> Serializers { get; init; }
     public Seq<NamedValue> DecalDefaults { get; init; }
     public Option<Func<Seq<NamedValue>, IO<Seq<NamedValue>>>> EditDecal { get; init; }
-    public Option<Func<RhinoDoc, Material, IO<Material>>> AssignMaterial { get; init; }
-    public Option<Func<RhinoDoc, Material, IO<Material>>> EditMaterial { get; init; }
-    public Option<Func<RhinoDoc, Material, IO<Material>>> CreateMaterial { get; init; }
-    public Option<Func<bool, IO<Unit>>> Current { get; init; }
+    public HashMap<MaterialButton, Func<RhinoDoc, Material, IO<Material>>> MaterialButtons { get; init; }
+    public IO<Unit> Entered { get; init; } = IO.pure(unit);
+    public IO<Unit> Left { get; init; } = IO.pure(unit);
     public Func<Seq<FileType>, Seq<FileType>> OutputTypes { get; init; } = identity;
     public Func<RenderContent, bool> Choosable { get; init; } = static _ => true;
 
@@ -43,10 +53,4 @@ public sealed record RenderEngine(
         => RenderChannels.Bind(static channel => channel.Switch(
             standard: static value => Effects.Channels.Components(value.Channel).Map(RenderWindow.ChannelId),
             custom: static value => Seq(value.Id))).Distinct();
-
-    // --- [MATERIALS]
-
-    internal static (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material)
-        => Session.Run(button.Traverse(press => press(doc, material)).As(), Option<Material>.None)
-            .Match(Some: static held => (true, held), None: () => (false, material));
 }

@@ -101,16 +101,16 @@ file sealed class BatchPipeline : RenderPipeline {
 
     public override bool SupportsPause() => _context.Work.Exists(static work => work.Pause.IsSome);
 
-    public override void PauseRendering() => Paused(paused: true);
+    public override void PauseRendering() => Paused(static pause => pause.Hold);
 
-    public override void ResumeRendering() => Paused(paused: false);
+    public override void ResumeRendering() => Paused(static pause => pause.Resume);
 
     protected override void Dispose(bool isDisposing)
         => Session.Run(Products.Each(isDisposing && _mode is RunMode.Scripted
             ? Seq(IO.lift(_context.Dispose), IO.lift(() => base.Dispose(isDisposing)))
             : Seq(IO.lift(() => base.Dispose(isDisposing)))));
 
-    private void Paused(bool paused) => Session.Run(_context.Work.Bind(static work => work.Pause).Traverse(pause => pause(paused)).As());
+    private void Paused(Func<RenderPause, IO<Unit>> change, [CallerMemberName] string member = "") => Session.Run(_context.Work.Bind(static work => work.Pause).Traverse(change).As(), member);
 
     private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "")
         => Session.Run(

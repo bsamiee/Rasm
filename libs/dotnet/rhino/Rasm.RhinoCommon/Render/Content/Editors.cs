@@ -22,6 +22,6 @@ public static class ContentEditors {
 
     // --- [BATCHES]
 
-    public static unsafe IO<T> Batch<T>(IO<T> work, bool showWaitCursor, int? expectedChanges = null)
-        => Native.Acquire((expectedChanges, showWaitCursor), (session, handle) => NativeMethods.rasm_rhino_content_pause_add(session, expectedChanges ?? -1, showWaitCursor, handle)).Bind(_ => work).Bracket();
+    public static unsafe IO<T> Batch<T>(IO<T> work, bool showWaitCursor, Option<int> expectedChanges = default)
+        => Native.Acquire((expectedChanges, showWaitCursor), (session, handle) => NativeMethods.rasm_rhino_content_pause_add(session, expectedChanges.IfNone(-1), showWaitCursor, handle)).Bind(_ => work).Bracket();
 }

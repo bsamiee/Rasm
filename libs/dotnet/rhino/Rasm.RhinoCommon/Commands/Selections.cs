@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -75,7 +76,7 @@ public static class Selections {
             row.Viewport,
             pointPick: static (viewport, pick) => (Style: PickStyle.PointPick, Transform: viewport.GetPickTransform(pick.Client), pick.Client.X, pick.Client.Y),
             rectanglePick: static (viewport, pick) => (Style: pick.Crossing ? PickStyle.CrossingPick : PickStyle.WindowPick,
-                Transform: viewport.GetPickTransform(pick.Client), X: pick.Client.X + (pick.Client.Width / 2d), Y: pick.Client.Y + (pick.Client.Height / 2d))))
+                Transform: viewport.GetPickTransform(pick.Client), X: pick.Client.X + pick.Client.Width / 2d, Y: pick.Client.Y + pick.Client.Height / 2d)))
            from frustum in IO.lift(() => (Found: row.Viewport.GetFrustumLine(frame.X, frame.Y, out Line worldLine), Line: worldLine))
            from line in IO.lift(Fault.Unless(frustum.Found, RhinoReason.Declined, (frame.X, frame.Y)).Map(_ => frustum.Line))
            from framed in IO.lift(() => {
@@ -103,7 +104,7 @@ public static class Selections {
         RhinoDoc doc, PickRequest request, Option<Func<ObjRef, int>> selection = default, GeometryAttributeFilter attributes = default)
         => Frustum(doc, request, context =>
             from picked in IO.lift(() => toSeq(doc.Objects.PickObjects(context)).Strict())
-            from references in picked.TraverseM(static reference => use(Products.Of(() => reference))).As()
+            from references in picked.MapM(static reference => use(Products.Of(() => reference)))
             from matching in attributes == default ? IO.pure(references) : Matching(references, attributes)
             from captured in Capture(matching, selection)
             select captured);
@@ -117,7 +118,7 @@ public static class Selections {
 
     private static IO<Seq<PickCapture>> Capture(Seq<ObjRef> references, Option<Func<ObjRef, int>> selection)
         => selection.TraverseM(call => IO.lift(() => Products.Each(references, (reference, index) =>
-            Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As().Bind(_ => references.TraverseM(PickCapture.Of).As());
+            Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As().Bind(_ => references.MapM(PickCapture.Of));
 
     // --- [FILTERS]
 

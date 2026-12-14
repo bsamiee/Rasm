@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Rasm.RhinoCommon.Persistence;
 using Rhino.Render;
 using Rhino.Runtime.InteropWrappers;
 
@@ -26,8 +27,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
                 GC.KeepAlive(content);
                 return status;
             })
-            from value in found.Traverse(_ => IO.lift(Fin<T> () =>
-                JsonSerializer.Deserialize(text.ToStringSafe(), Format) is { } value ? value : Fault.Of(RhinoReason.Invalid, Key))).As()
+            from value in found.Traverse(_ => IO.lift(() => ArchivableDictionaries.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(text.ToStringSafe(), Format)))).As()
             select value).Bracket();
 
     public unsafe IO<Unit> Write(RenderContent content, T value)

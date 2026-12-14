@@ -28,6 +28,7 @@ public sealed record PlugInDefinition {
     public Option<RuiFile> Toolbars { get; init; }
     public Option<DisplayModeSpec> Modes { get; init; }
     public Seq<RhinoTheme> Themes { get; init; }
+    public Seq<string> Instrumentation { get; init; }
     public Seq<IO<Unit>> Load { get; init; }
     public Seq<IO<Unit>> Grasshopper { get; init; }
     public Seq<ComputeEndpoint> Endpoints { get; init; }
@@ -47,7 +48,7 @@ public sealed record FileDefinition<TOptions> where TOptions : class {
     public required IterableNE<FileFormat<TOptions>> Formats { get; init; }
 }
 
-public sealed record SaveType(string Extension, string Description, Func<RenderWindow, string, bool, IO<Unit>> Write);
+public sealed record SaveType(FileExtension Extension, string Description, Func<RenderWindow, string, bool, IO<Unit>> Write);
 
 public sealed record RendererDefinition {
     public required PlugInDefinition PlugIn { get; init; }

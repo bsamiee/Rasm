@@ -1,9 +1,13 @@
 using System.Drawing;
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
+using Rhino.Runtime;
 using Rhino.UI;
 using SuperLinq;
 using UnitsNet;
@@ -26,6 +30,54 @@ public sealed record OptionType<T>(Func<GetBaseClass, LocalizeStringPair, T, IO<
 
 public sealed record OptionSpec<T>(string Caption, Func<GetBaseClass, LocalizeStringPair, IO<AddedOption<T>>> Add) {
     public bool Varies { get; init; }
+
+    internal OptionSpec<TOut> Bind<TOut>(Func<T, IO<TOut>> next)
+        => new(Caption, (getter, name) => Add(getter, name).Map(added => new AddedOption<TOut>(added.Index, option => added.Read(option).Bind(next)))) { Varies = Varies };
+}
+
+public sealed class PointOption {
+    private readonly Func<GetPoint, IO<Unit>> _attach;
+
+    private PointOption(Func<GetPoint, IO<Unit>> attach) => _attach = attach;
+
+    internal IO<Unit> Attach(GetPoint getter) => _attach(getter);
+
+    [SupportedOSPlatform("macos27.0")]
+    public static IO<TResult> Distance<TResult>(
+        RhinoDoc document, string caption, UnitsNet.Length initial, Option<UnitsNet.Length> minimum, Option<UnitsNet.Length> maximum, Func<PointOption, IO<UnitsNet.Length>, IO<TResult>> body)
+        => IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
+            .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), minimum.Map(value => Quantities.As(value, documentUnit)), maximum.Map(value => Quantities.As(value, documentUnit)),
+                rasm_rhino_number_format.distance, (option, read) => body(option, read.Map(value => Quantities.From(value, documentUnit)))));
+
+    [SupportedOSPlatform("macos27.0")]
+    public static IO<TResult> Angle<TResult>(
+        string caption, Angle initial, UnitsNet.Units.AngleUnit unit, Option<Angle> minimum, Option<Angle> maximum, Func<PointOption, IO<Angle>, IO<TResult>> body) {
+        double Measured(Angle value) => value.As(unit).ToDouble();
+        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured),
+            unit switch { UnitsNet.Units.AngleUnit.Degree => rasm_rhino_number_format.degrees, UnitsNet.Units.AngleUnit.Radian => rasm_rhino_number_format.radians, _ => rasm_rhino_number_format.general },
+            (option, read) => body(option, read.Map(value => UnitsNet.Angle.From(Quantities.Exact(value), unit))));
+    }
+
+    [SupportedOSPlatform("macos27.0")]
+    private static unsafe IO<TResult> With<TResult>(
+        string caption, double initial, Option<double> minimum, Option<double> maximum, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body)
+        => from name in OptionType.Named(caption)
+           from value in IO.lift(() => {
+               double[] pinned = GC.AllocateArray<double>(1, pinned: true);
+               pinned[0] = initial;
+               return pinned;
+           })
+           from result in body(new PointOption(getter => Native.Call<int>(caption, (_, index) => {
+               fixed (double* held = value)
+               fixed (char* english = name.English, localized = name.Local) {
+                   rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
+                       (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, held,
+                       Conversions.Unset(minimum), Conversions.Unset(maximum), format, index);
+                   GC.KeepAlive(getter);
+                   return status;
+               }
+           }).Map(unit)), IO.lift(() => value[0]).OnUiThread())
+           select result;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,7 +123,7 @@ public static class OptionType {
     public static OptionType<TItem> List<TItem>(Seq<TItem> items, Func<TItem, string> caption) where TItem : notnull
         => new((getter, name, initial) =>
             from current in IO.lift(() => Conversions.Required(Conversions.Present(items.IndexOf(initial)), subject: initial))
-            from values in items.TraverseM(item => Named(caption(item))).As()
+            from values in items.MapM(item => Named(caption(item)))
             from index in IO.lift(Indexed(getter.AddOptionList(name, values, current)))
             select new AddedOption<TItem>(index, option => IO.lift(() => Conversions.Required(items.At(option.CurrentListOptionIndex)))));
 
@@ -104,7 +156,7 @@ public static class OptionSpec {
 
 public static class CommandOptions {
     public static IO<TResult> Using<T, TResult>(GetBaseClass getter, Seq<OptionSpec<T>> options, Func<IO<T>, IO<TResult>> body)
-        => options.TraverseM(option => Register(getter, option)).As().Bind(added => body(Chosen(getter, toHashMap(added.Map(static row => (row.Index, row)))))).Bracket();
+        => options.MapM(option => Register(getter, option)).Bind(added => body(Chosen(getter, toHashMap(added.Map(static row => (row.Index, row)))))).Bracket();
 
     private static IO<AddedOption<T>> Register<T>(GetBaseClass getter, OptionSpec<T> option)
         => from name in OptionType.Named(option.Caption)
