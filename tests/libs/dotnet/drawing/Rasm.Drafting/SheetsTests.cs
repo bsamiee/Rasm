@@ -34,7 +34,7 @@ public sealed class SheetsTests {
         Expect.FailedReason(
             DraftingConvention.Validated(UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(10), rowsFromTop: true, columnsFromRight: false,
                 LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, "", static (_, _, _) => []),
-            DraftingReason.Repeated);
+            DraftingReason.NoEntries);
         Expect.FailedReason(
             DraftingConvention.Validated(UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(10), rowsFromTop: true, columnsFromRight: false,
                 LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, "ABA", static (_, _, _) => []),
@@ -89,6 +89,8 @@ public sealed class SheetsTests {
 
         Sheet isoA4 = new(SheetSize.Standard.A4, SheetOrientation.Portrait, DraftingConvention.Iso);
         Assert.False(isoA4.Zones.AllEdges);
+        Assert.Equal(isoA3, isoA4 with { Size = SheetSize.Standard.A3, Orientation = SheetOrientation.Landscape });
+        Assert.Equal(isoA3.Field, (isoA4 with { Size = SheetSize.Standard.A3, Orientation = SheetOrientation.Landscape }).Field);
 
         Sheet asmeB = new(SheetSize.Standard.AnsiB, SheetOrientation.Landscape, DraftingConvention.Asme);
         Assert.Equal(Some("A1"), asmeB.Locate(asmeB.Field.Right, asmeB.Field.Bottom));

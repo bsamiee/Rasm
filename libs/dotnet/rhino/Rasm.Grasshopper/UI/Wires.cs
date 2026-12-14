@@ -131,17 +131,24 @@ public static class Wires {
     // --- [HIGHLIGHTS]
 
     public static IO<Unit> Highlight(Canvas canvas, Func<Seq<WireEnds>> wires)
-        => Canvases.Painted(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h, (args, document) => wires()
-            .Choose(ends =>
-                from source in Optional(document.Objects.FindParameter(ends.Source))
-                from target in Optional(document.Objects.FindParameter(ends.Target))
-                from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
-                from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
-                select (Kind: WiresSkin.ResolveKind(source, target), Shape: WireShape.Create(outlet, inlet)))
-            .Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
-            .GroupBy(static wire => wire.Kind, static wire => wire.Shape).AsIterable()
-            .Iter(shapes => {
-                using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[shapes.Key].Outer.Width + 4f);
-                shapes.AsIterable().Iter(shape => shape.Draw(args.Graphics.Content, pen));
+        => IO.lift(static () => Atom(HashMap<WireEnds, WireShape>())).Bind(drawn =>
+            Canvases.Painted(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h, (args, document) => {
+                HashMap<WireEnds, WireShape> prior = drawn.Value;
+                Type kind = WireShape.ShapeType ?? typeof(WireShapeDefault);
+                Seq<(WireEnds Ends, WireKind Kind, WireShape Shape)> shown = wires().Distinct().Choose(ends =>
+                    from source in Optional(document.Objects.FindParameter(ends.Source))
+                    from target in Optional(document.Objects.FindParameter(ends.Target))
+                    from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
+                    from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
+                    select (ends, WiresSkin.ResolveKind(source, target), prior.Find(ends)
+                        .Filter(shape => shape.GetType() == kind && (shape.Source, shape.Target) == (outlet.Outlet, inlet.Inlet))
+                        .IfNone(() => WireShape.Create(outlet, inlet)))).Strict();
+                drawn.Swap(_ => toHashMap(shown.Map(static wire => (wire.Ends, wire.Shape))));
+                shown.Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
+                    .GroupBy(static wire => wire.Kind, static wire => wire.Shape).AsIterable()
+                    .Iter(shapes => {
+                        using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[shapes.Key].Outer.Width + 4f);
+                        shapes.AsIterable().Iter(shape => shape.Draw(args.Graphics.Content, pen));
+                    });
             }));
 }

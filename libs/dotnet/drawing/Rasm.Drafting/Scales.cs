@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using LanguageExt.ClassInstances;
 using MathNet.Numerics;
 using UnitsNet;
@@ -28,9 +29,9 @@ public sealed partial class DrawingScale {
     public override string ToString() => Terms switch { var (paper, model) => string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}") };
 }
 
-public sealed record ScaleSeries {
+public sealed partial record ScaleSeries {
     private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation)
-        => (Members, Notation, Named) = (members, notation, HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale>().TryAddRange(members.Choose(member => notation(member).Map(text => (text, member)))));
+        => (Members, Notation, Named) = (members, notation, HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale>().TryAddRange(members.Choose(member => notation(member).Map(text => (Compact(text), member)))));
 
     public Seq<DrawingScale> Members { get; }
 
@@ -47,9 +48,14 @@ public sealed record ScaleSeries {
         static _ => UnitsNet.Length.FromInches(1), static member => member.ToModel(UnitsNet.Length.FromInches(1)));
 
     public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation)
-        => Fault.Unless(!members.IsEmpty, DraftingReason.Repeated, members.Count).Map(_ => new ScaleSeries(toSeq(members.Distinct()), notation));
+        => Fault.Unless(!members.IsEmpty, DraftingReason.NoEntries, members.Count).Map(_ => new ScaleSeries(toSeq(members.Distinct()), notation));
 
-    public Option<DrawingScale> Read(string text) => Named.Find(text.Trim());
+    public Option<DrawingScale> Read(string text) => Named.Find(Compact(text));
+
+    private static string Compact(string text) => LooseSpace.Replace(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), "");
+
+    [GeneratedRegex(@"(?<!\d) | (?!\d)", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex LooseSpace { get; }
 
     public Option<DrawingScale> Nearest(double ratio, double tolerance)
         => Some(Members.Map(member => (Member: member, Error: double.Abs(double.Log(((QuantityValue)member).ToDouble() / ratio)))).MinBy(static entry => entry.Error))

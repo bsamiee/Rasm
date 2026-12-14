@@ -130,17 +130,17 @@ public static class Placements {
 
     public static IO<Unit> Nudging(Canvas canvas, IO<bool> enabled) {
         return use(IO.lift(static () => Ref(Option<Nudge>.None)), Ended).Bind(gesture =>
-            Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args =>
-               Direction(args.Key).Filter(_ => !args.Handled).Bind(direction => args.Modifiers switch {
-                   Keys.None => Some(direction),
-                   Keys.Shift => Some(direction * new SizeF(LayoutAxis.Horizontal.Gap(SnappingSettings.Current), LayoutAxis.Vertical.Gap(SnappingSettings.Current))),
-                   _ => None,
-               }).Match(
-                   Some: offset => when(IO.lift(() => gesture.Value.Exists(held => !ReferenceEquals(held.Document, canvas.Document))), Ended(gesture)).As()
-                       >> enabled.Bind(allowed => IO.lift(() => Move(gesture, args, offset, allowed))),
-                   None: static () => unitIO))
-            >> Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyUp += h, h => canvas.KeyUp -= h).Attach(args => when(Direction(args.Key).IsSome, Ended(gesture)).As())
-            >> Subscriptions.Inline<EventArgs>(h => canvas.LostFocus += h, h => canvas.LostFocus -= h).Attach(_ => Ended(gesture)));
+            Subscriptions.On<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Within(args =>
+                Direction(args.Key).Filter(_ => !args.Handled).Bind(direction => args.Modifiers switch {
+                    Keys.None => Some(direction),
+                    Keys.Shift => Some(direction * new SizeF(LayoutAxis.Horizontal.Gap(SnappingSettings.Current), LayoutAxis.Vertical.Gap(SnappingSettings.Current))),
+                    _ => None,
+                }).Match(
+                    Some: offset => when(IO.lift(() => gesture.Value.Exists(held => !ReferenceEquals(held.Document, canvas.Document))), Ended(gesture)).As()
+                        >> enabled.Bind(allowed => IO.lift(() => Move(gesture, args, offset, allowed))),
+                    None: static () => unitIO))
+            >> Subscriptions.On<KeyEventArgs>(h => canvas.KeyUp += h, h => canvas.KeyUp -= h).Within(args => when(Direction(args.Key).IsSome, Ended(gesture)).As())
+            >> Subscriptions.On<EventArgs>(h => canvas.LostFocus += h, h => canvas.LostFocus -= h).Within(_ => Ended(gesture)));
 
         void Move(Ref<Option<Nudge>> gesture, KeyEventArgs args, SizeF offset, bool allowed)
             => Optional(canvas.Document).Filter(_ => allowed && canvas.AllowedActions.AllowDrag)
@@ -212,7 +212,7 @@ public static class Placements {
                 })));
 
     private static Seq<IDocumentObject> Rows(Document document, Seq<IDocumentObject> items) {
-        LanguageExt.HashSet<Guid> movable = toHashSet((items + Traversals.Reached(items, members => members.Bind(member => Children(document, member))))
+        LanguageExt.HashSet<Guid> movable = toHashSet((items + Reachability.From(items, members => members.Bind(member => Children(document, member))))
             .Filter(member => Children(document, member).IsEmpty).Map(static member => member.InstanceId));
         return toSeq(document.Objects.Forwards).Filter(item => movable.Contains(item.InstanceId)).Strict();
     }

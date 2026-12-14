@@ -22,7 +22,7 @@ public static class Solutions {
         => (from source in use(static env => CancellationTokenSource.CreateLinkedTokenSource(env.Token))
             from token in cancelToken
             from fault in atomIO(Option<Error>.None)
-            from watched in Subscriptions.Observe<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h, args =>
+            from watched in Subscriptions.On<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h).Observe(args =>
                 fault.Swap(held => args.Solution.Token == source.Token ? Some(Error.New(args.Exception)) : held))
             from solution in document.State is DocumentState.Inert
                 ? IO.lift(() => document.Solution.StartWait(source, mode))
@@ -78,11 +78,20 @@ public static class DocumentFiles {
             static error => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>() || error.HasException<IOException>() || error.HasException<InvalidDataException>(),
             error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
-    private static IO<Seq<Document>> Roots(DocumentBag bag) => IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict());
+    private static IO<Option<Document>> Held(DocumentBag bag, string path)
+        => IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Find(root => Same(root.File.Path, path)));
+
+    private static bool Same(string? held, string path)
+        => string.Equals(held, path, StringComparison.Ordinal)
+            || (string.Equals(held, path, StringComparison.OrdinalIgnoreCase) && (File.Exists(held), File.Exists(path)) switch {
+                (true, true) => new FileInfo(path) is { Name: var name, Directory: { } folder }
+                    && !folder.EnumerateFiles().Where(file => string.Equals(file.Name, name, StringComparison.OrdinalIgnoreCase)).Skip(1).Any(),
+                var (first, second) => first == second,
+            });
 
     public static IO<Document> Open(DocumentBag bag, string path)
-        => from roots in Roots(bag)
-           from document in Load(path, trackFiles: true, blocking: roots)
+        => from held in Held(bag, path)
+           from document in held.Match(Some: IO.pure, None: () => Load(path, trackFiles: true))
            from pushed in IO.lift(() => ignore(bag.Push(document)))
            select document;
 
@@ -93,22 +102,18 @@ public static class DocumentFiles {
             .Strict());
 
     public static IO<Document> Recover(DocumentBag bag, SessionEntry entry)
-        => Roots(bag).Bind(roots => roots.Find(root => entry.Kind is SessionEntryKind.Named && string.Equals(root.File.Path, entry.OriginalPath, StringComparison.OrdinalIgnoreCase)).Match(
-            Some: static open => IO.pure(open),
-            None:
-                from changed in IO.lift(() => entry.Kind is SessionEntryKind.Named && entry.OriginalLastWriteUtc != default && File.Exists(entry.OriginalPath)
-                    && File.GetLastWriteTimeUtc(entry.OriginalPath) > entry.OriginalLastWriteUtc.AddSeconds(1))
-                let restoredPath = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null
-                from loaded in changed
-                    ? Load(entry.OriginalPath, trackFiles: true, blocking: roots)
-                    : Load(entry.AutoSavePath, blocking: roots).Bind(IO<Document> (recovered) => IO.lift(() => {
-                        recovered.File.Path = restoredPath;
-                        recovered.File.FileOverwriteWarning = null;
-                        recovered.Modify();
-                        return recovered;
-                    }))
-                from pushed in IO.lift(() => ignore(bag.Push(loaded)))
-                select loaded));
+        => from held in entry.Kind is SessionEntryKind.Named ? Held(bag, entry.OriginalPath) : IO.pure(Option<Document>.None)
+           from changed in IO.lift(() => entry.Kind is SessionEntryKind.Named && entry.OriginalLastWriteUtc != default && File.Exists(entry.OriginalPath)
+               && File.GetLastWriteTimeUtc(entry.OriginalPath) > entry.OriginalLastWriteUtc.AddSeconds(1))
+           from document in held.Match(Some: IO.pure, None: () => changed ? Load(entry.OriginalPath, trackFiles: true) : Load(entry.AutoSavePath).Bind(IO<Document> (Document recovered) =>
+               IO.lift(Document () => {
+                   recovered.File.Path = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null;
+                   recovered.File.FileOverwriteWarning = null;
+                   recovered.Modify();
+                   return recovered;
+               }).Catch(error => IO.lift(recovered.Close) >> IO.fail<Document>(error)).As()))
+           from pushed in unless(held.IsSome, IO.lift(() => ignore(bag.Push(document)))).As()
+           select document;
 
     // --- [NODES]
 

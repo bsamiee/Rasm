@@ -18,6 +18,7 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.UI;
 
@@ -37,14 +38,14 @@ public static class Canvases {
                restrict(actions);
                return actions;
            })
-           from allowed in s_actionProperties.TraverseM(property =>
-               Replaced(() => property.GetValue(canvas.AllowedActions), value => property.SetValue(canvas.AllowedActions, value), _ => property.GetValue(next))).As()
+           from allowed in s_actionProperties.MapM(property =>
+               Replaced(() => property.GetValue(canvas.AllowedActions), value => property.SetValue(canvas.AllowedActions, value), _ => property.GetValue(next)))
            from objects in Replaced(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, held => held && next.AllowObjectSelect)
            from wires in Replaced(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, held => held && next.AllowObjectSelect && next.AlloWireSelect)
            from groups in Replaced(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, held => held && next.AllowObjectSelect)
            from dragging in Replaced(
                () => canvas.ViewportDragging,
-                  value => Conversions.Present(ReferenceEquals(canvas.Document, document), canvas).Iter(held => held.ViewportDragging = value),
+               value => Conversions.Present(ReferenceEquals(canvas.Document, document), canvas).Iter(held => held.ViewportDragging = value),
                held => held && next.AllowDrag)
            from guard in use(IO.lift(() => {
                Interaction guard = new();
@@ -59,7 +60,7 @@ public static class Canvases {
            }),
                guard => IO.lift(() => canvas.PopFocus(guard)))
            from over in use(IO.lift(static () => Atom((Current: Option<IResponsive>.None, Left: Option<IResponsive>.None))), static over => IO.lift(() => Hover(over, None)))
-           from hovering in Subscriptions.Observe<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h, args => {
+           from hovering in Subscriptions.On<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Observe(args => {
                Option<IResponsive> target = args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard) ? ResponsiveAt(canvas, args.Location) : None;
                Hover(over, target);
                target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args)));
@@ -106,7 +107,7 @@ public static class Canvases {
                 (menu.EditCluster, next.AllowMakeObject && next.AllowDeleteObject))
             .Filter(static gate => !gate.Allowed).Map(static gate => gate.Item).Strict();
         return Products.Each(barred.Map(static item => Replaced(() => item.Shortcut, value => item.Shortcut = value, static _ => Keys.None))).Map(unit)
-            >> Subscriptions.Observe<EventArgs>(h => menu.Edit.Opening += h, h => menu.Edit.Opening -= h, _ => barred.Iter(static item => item.Enabled = false));
+            >> Subscriptions.On<EventArgs>(h => menu.Edit.Opening += h, h => menu.Edit.Opening -= h).Observe(_ => barred.Iter(static item => item.Enabled = false));
     }
 
     private static Response Gated(Canvas canvas) {
@@ -164,10 +165,10 @@ public static class Canvases {
 
     internal static IO<Unit> Painted(
         Action<EventHandler<CanvasPaintEventArgs>> add, Action<EventHandler<CanvasPaintEventArgs>> remove, Action<CanvasPaintEventArgs, Document> paint, [CallerArgumentExpression(nameof(add))] string label = "")
-        => Subscriptions.Observe(add, remove, args => Optional(args.Canvas.Document).Iter(document => {
+        => Subscriptions.On(add, remove, label).Observe(args => Optional(args.Canvas.Document).Iter(document => {
             using IDisposable projection = args.Graphics.ProjectionState();
             paint(args, document);
-        }), label);
+        }));
 
     // --- [VIEWING]
 

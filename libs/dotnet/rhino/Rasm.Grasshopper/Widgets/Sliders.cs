@@ -39,15 +39,18 @@ internal sealed class WidgetSliders : Responses, IResponsive {
 
     // --- [DRAWING]
 
-    public void Paint(Context context, Skin skin, RectangleF box) {
-        Seq<Row> prior = _rows;
-        _rows = Numbered.Map(held => Current(prior.Find(row => row.Knob.At == held.Knob.At), held.Knob, held.Number)).Strict();
-        float height = box.Height / int.Max(_rows.Count, 1);
-        _rows.AsIterable().Iter((row, index) => {
-            row.Slider.Bounds = new RectangleF(box.Left, box.Top + (index * height), box.Width, height);
+    public void Paint(Context context, Skin skin, RectangleF box)
+        => Arranged(box).Iter(row => {
             row.Slider.SlabThickness = skin.Shape.Thickness;
             row.Slider.Draw(context);
         });
+
+    private Seq<Row> Arranged(RectangleF box) {
+        HashMap<KnobAt, Row> prior = toHashMap(_rows.Map(static row => (row.Knob.At, row)));
+        _rows = Numbered.Map(held => Current(prior.Find(held.Knob.At), held.Knob, held.Number)).Strict();
+        float height = box.Height / int.Max(_rows.Count, 1);
+        _rows.AsIterable().Iter((row, index) => row.Slider.Bounds = new RectangleF(box.Left, box.Top + (index * height), box.Width, height));
+        return _rows;
     }
 
     private Row Current(Option<Row> prior, Knob knob, UiNumber number) {
@@ -61,7 +64,7 @@ internal sealed class WidgetSliders : Responses, IResponsive {
     // --- [RESPONSES]
 
     public override Response MouseDown(ResponseMouseArgs e)
-        => _rows.Find(row => row.Slider.Bounds.Contains(e.ContentLocation)).Match(
+        => Arranged(RegionBoundary).Find(row => row.Slider.Bounds.Contains(e.ContentLocation)).Match(
             Some: row => row.Slider.Responder.MouseDown(e) switch {
                 Response.Capture => Captured(row),
                 var response => response,

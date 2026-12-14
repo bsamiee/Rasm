@@ -18,7 +18,7 @@ public sealed class NamingTests {
         NameField badWidth = new("bad", FieldRole.Code, 3, Some(2), Required: true, "ABC");
 
         Expect.FailedReason(NamingStandard.Validated("  ", new NameLayout.Delimited('-'), [seqA]), DraftingReason.Blank);
-        Expect.FailedReason(NamingStandard.Validated("Empty", new NameLayout.Delimited('-'), []), DraftingReason.Repeated);
+        Expect.FailedReason(NamingStandard.Validated("Empty", new NameLayout.Delimited('-'), []), DraftingReason.NoEntries);
         Expect.FailedReason(NamingStandard.Validated("Dup", new NameLayout.Delimited('-'), [seqA, seqA]), DraftingReason.Repeated);
         Expect.FailedReason(NamingStandard.Validated("TwoSeq", new NameLayout.Delimited('-'), [seqA, seqB]), DraftingReason.Repeated);
         Expect.FailedReason(NamingStandard.Validated("BadWidth", new NameLayout.Delimited('-'), [badWidth]), DraftingReason.NameBroken);

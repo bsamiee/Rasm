@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Numerics;
 using Eto.Drawing;
 using Eto.Forms;
 using GraphShape.Algorithms;
@@ -38,7 +37,7 @@ public sealed class WireGraph {
         _ = graph.StronglyConnectedComponents(_component);
         _members = _component.ToLookup(static held => held.Value, static held => held.Key);
         HashMap<int, int> ranks = Enumerable.Range(0, _members.Count).Reverse().Aggregate(HashMap<int, int>(), (held, component) => held.Add(
-            component, Beside(component, graph.InEdges, static edge => edge.Source).Select(upstream => held[upstream] + 1).DefaultIfEmpty().Max()));
+            component, _members[component].SelectMany(graph.InEdges).Select(wire => _component[wire.Source]).Where(upstream => upstream != component).Select(upstream => held[upstream] + 1).DefaultIfEmpty().Max()));
         Ranks = _component.ToDictionary(static held => held.Key, held => ranks[held.Value]);
     }
 
@@ -62,16 +61,15 @@ public sealed class WireGraph {
                     select new WireEnds(source, parameter.InstanceId)).Strict()
             : [];
 
-    private IEnumerable<int> Beside(int component, Func<Guid, IEnumerable<SEquatableEdge<Guid>>> edges, Func<SEquatableEdge<Guid>, Guid> end)
-        => _members[component].SelectMany(edges).Select(edge => _component[end(edge)]).Where(other => other != component);
-
     // --- [QUERIES]
 
     public Seq<SEquatableEdge<Guid>> Redundant() {
-        Seq<(BigInteger Reached, BigInteger Detoured)> sets = toSeq(Enumerable.Range(0, _members.Count)).Fold(Seq<(BigInteger Reached, BigInteger Detoured)>(), (held, component) =>
-            held.Add(Beside(component, Graph.OutEdges, static edge => edge.Target).Aggregate((Reached: BigInteger.Zero, Detoured: BigInteger.Zero), (set, near) =>
-                (set.Reached | (BigInteger.One << near) | held[near].Reached, set.Detoured | held[near].Reached))));
-        return toSeq(Graph.Edges).Filter(edge => !(sets[_component[edge.Source]].Detoured >> _component[edge.Target]).IsEven).Strict();
+        Seq<(SEquatableEdge<Guid> Wire, SEquatableEdge<int> Between)> crossing = toSeq(Graph.Edges)
+            .Map(wire => (Wire: wire, Between: new SEquatableEdge<int>(_component[wire.Source], _component[wire.Target])))
+            .Filter(static edge => edge.Between.Source != edge.Between.Target).Strict();
+        BidirectionalGraph<int, SEquatableEdge<int>> reduced = crossing.Map(static edge => edge.Between)
+            .ToAdjacencyGraph<int, SEquatableEdge<int>>(allowParallelEdges: false).ComputeTransitiveReduction();
+        return crossing.Filter(edge => !reduced.ContainsEdge(edge.Between)).Map(static edge => edge.Wire).Strict();
     }
 
     public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream)
@@ -80,7 +78,10 @@ public sealed class WireGraph {
     public string Dot()
         => Graph.ToGraphviz(algorithm => {
             algorithm.GraphFormat.RankDirection = GraphvizRankDirection.LR;
-            algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = _connectivity.FindNodes([args.Vertex]).First().Description;
+            algorithm.FormatVertex += (_, args) => {
+                _ = _connectivity.Find(args.Vertex, out ConnectiveObject node);
+                args.VertexFormat.Label = node.Description;
+            };
         });
 
     // --- [LAYERS]
@@ -132,7 +133,7 @@ public sealed partial class Relationship {
 
     public Seq<IDocumentObject> Reach(Document document, Seq<Guid> roots, int depth, Func<IDocumentObject, bool> through) {
         Connectivity connectivity = document.Objects.Connectivity;
-        return Traversals.Reached(
+        return Reachability.From(
             Found(document, roots),
             members => Found(document, Next(document, connectivity, members.Map(static member => member.InstanceId))).Filter(through),
             depth).Strict();
@@ -153,8 +154,8 @@ public sealed partial class Relationship {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Traversals {
-    public static Seq<T> Reached<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull
+internal static class Reachability {
+    public static Seq<T> From<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull
         => toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (frontier, seen) => {
             Seq<T> found = next(frontier).Filter(node => !seen.Contains(node)).Distinct().Strict();
             return Conversions.Present(!found.IsEmpty, (found, found, seen.AddRange(found)));

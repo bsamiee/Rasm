@@ -8,15 +8,7 @@ namespace Rasm.Grasshopper.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct WidgetAddress(int Twig, int Item) {
-    public Option<T> Read<T>(Tree<T> tree) where T : notnull
-        => tree.PathCount is 0 ? None : tree.Twigs[int.Min(Twig, tree.PathCount - 1)] switch {
-            { LeafCount: 0 } => None,
-            var twig => int.Min(Item, twig.LeafCount - 1) switch {
-                var item => twig.NullAt(item) ? None : Some(twig.ItemAt(item)),
-            },
-        };
-}
+internal readonly record struct WidgetAddress(int Twig, int Item);
 
 public sealed class WidgetInput<TState> {
 
@@ -41,7 +33,12 @@ public sealed class WidgetInput<TState> {
     internal static WidgetInput<TState> Of<T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull
         => new(
             parameter,
-            (access, index, at, state) => (access.GetTree(index, out Tree<T> tree) ? at.Read(tree) : None).Match(Some: value => set(state, value), None: () => state),
+            (access, index, at, state) => (
+                from twig in access.GetTree(index, out Tree<T> tree) && tree.PathCount > 0 ? Some(tree.Twigs[int.Min(at.Twig, tree.PathCount - 1)]) : None
+                where twig.LeafCount > 0
+                let item = int.Min(at.Item, twig.LeafCount - 1)
+                where !twig.NullAt(item)
+                select twig.ItemAt(item)).Match(Some: value => set(state, value), None: () => state),
             (left, right) => EqualityComparer<T>.Default.Equals(get(left), get(right)),
             states => Conversions.Present(!states.IsEmpty, states).Iter(values => parameter.PersistentData = Stored(parameter.PersistentData, values.Map(get))));
 

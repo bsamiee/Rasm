@@ -73,7 +73,7 @@ public sealed record GrasshopperTheme(string Name) {
            select unit;
 
     private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write)
-        => from recorded in IO.lift(() => Preference.Setting(SettingsNode.Current.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
+        => from recorded in IO.lift(() => Preference.Stored<string>(SettingsNode.Current.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
            from prior in recorded.Read
            from present in IO.lift(() => Some(read(path))).Catch(
                static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
@@ -113,11 +113,11 @@ public sealed record GrasshopperTheme(string Name) {
            from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
            from restore in Preference.Swap([
                GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As())),
-            .. document.Bind(_ => Preview).Map(static preview => Preference.Property(
+               .. document.Bind(_ => Preview).Map(static preview => Preference.Property(
                     static () => ReferenceEquals(Defaults.UserDefault, Defaults.GrasshopperDefault) ? null : Defaults.UserDefault,
                     static guises => Defaults.UserDefault = guises)
                 .Swap(preview(Defaults.GrasshopperDefault))).ToSeq(),
-            .. Overrides])
+               .. Overrides])
            select restore;
 
     // --- [SIGNALS]
@@ -125,12 +125,12 @@ public sealed record GrasshopperTheme(string Name) {
     public static IO<Unit> Changed(Func<Skin, IO<Unit>> react)
         => from armed in IO.lift(static () => SkinServer.Lit)
            from followed in Subscriptions.Merged([
-                   Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
-                Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Signal,
-                GrasshopperPreferences.Changed(Settings.DarkMode),
-                GrasshopperPreferences.Changed(Settings.Animations),
-                .. Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(GrasshopperPreferences.Changed)])
-               .Attach(_ => IO.lift(static () => SkinServer.CurrentSkin).Bind(react))
+                   Subscriptions.On<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
+                   Subscriptions.On<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Signal,
+                   GrasshopperPreferences.Changed(Settings.DarkMode),
+                   GrasshopperPreferences.Changed(Settings.Animations),
+                   .. Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(GrasshopperPreferences.Changed)])
+               .Within(_ => IO.lift(static () => SkinServer.CurrentSkin).Bind(react))
            select unit;
 
     // --- [DERIVATION]

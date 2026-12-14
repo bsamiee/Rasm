@@ -42,8 +42,9 @@ public sealed record DraftingConvention {
         string zoneLetters, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> divisions, Option<UnitsNet.Length> topRightZonesUpTo = default, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> centering = default)
         => (Fault.Unless(Seq(binding, border).ForAll(Measured) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
                 DraftingReason.Measure, (binding, border, topRightZonesUpTo, centering)),
-         Fault.Unless(zoneLetters.Length > 0 && zoneLetters.ToHashSet().Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
-            .Apply((_, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
+         Fault.Unless(zoneLetters.Length > 0, DraftingReason.NoEntries, nameof(ZoneLetters)),
+         Fault.Unless(zoneLetters.ToHashSet().Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
+            .Apply((_, _, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
 
     private static Seq<UnitsNet.Length> Stepped(UnitsNet.Length origin, UnitsNet.Length pitch, int first, int last)
         => toSeq(Enumerable.Range(first, int.Max(0, last - first + 1))).Map(step => origin + (pitch * step));
@@ -124,28 +125,28 @@ public abstract partial record FrameMark {
     public sealed record Label(string Text, (UnitsNet.Length X, UnitsNet.Length Y) Center, UnitsNet.Length Height) : FrameMark;
 }
 
-public sealed record Sheet {
-    private static readonly Comparer<UnitsNet.Length> s_passed = Comparer<UnitsNet.Length>.Create(static (at, division) => division <= at ? 1 : -1);
+public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, DraftingConvention Convention) {
+    public (UnitsNet.Length Width, UnitsNet.Length Height) Extent => Orientation.Extent(Size);
 
-    public Sheet(SheetSize size, SheetOrientation orientation, DraftingConvention convention) {
-        (Size, Orientation, Convention, Extent) = (size, orientation, convention, orientation.Extent(size));
-        (UnitsNet.Length left, UnitsNet.Length bottom) = (UnitMath.Min(convention.Binding, Extent.Width), UnitMath.Min(convention.Border, Extent.Height));
-        Field = new(left, bottom, UnitMath.Max(left, Extent.Width - convention.Border), UnitMath.Max(bottom, Extent.Height - convention.Border));
-        Zones = new(
-            toSeq(convention.Divisions(Extent.Width, Field.Left, Field.Right).Order()).Strict(), toSeq(convention.Divisions(Extent.Height, Field.Bottom, Field.Top).Order()).Strict(),
-            convention, convention.TopRightZonesUpTo.ForAll(limit => size.Sides.Short > limit));
-    }
+    public PaperRectangle Field => Inset(Extent);
 
-    public SheetSize Size { get; }
-    public SheetOrientation Orientation { get; }
-    public DraftingConvention Convention { get; }
-    public (UnitsNet.Length Width, UnitsNet.Length Height) Extent { get; }
-    public PaperRectangle Field { get; }
-    public ZoneGrid Zones { get; }
+    public ZoneGrid Zones => Grid(Extent, Field);
+
+    private PaperRectangle Inset((UnitsNet.Length Width, UnitsNet.Length Height) extent)
+        => (Left: UnitMath.Min(Convention.Binding, extent.Width), Bottom: UnitMath.Min(Convention.Border, extent.Height)) switch {
+            var (left, bottom) => new(left, bottom, UnitMath.Max(left, extent.Width - Convention.Border), UnitMath.Max(bottom, extent.Height - Convention.Border)),
+        };
+
+    private ZoneGrid Grid((UnitsNet.Length Width, UnitsNet.Length Height) extent, PaperRectangle field)
+        => new(
+            toSeq(Convention.Divisions(extent.Width, field.Left, field.Right).Order()), toSeq(Convention.Divisions(extent.Height, field.Bottom, field.Top).Order()),
+            Convention, Convention.TopRightZonesUpTo.ForAll(limit => Size.Sides.Short > limit));
 
     public Seq<FrameMark> Frame {
         get {
-            ((UnitsNet.Length width, UnitsNet.Length height), PaperRectangle paper, ZoneGrid zones, UnitsNet.Length letter) = (Extent, Field, Zones, Convention.Lettering.ZoneHeight);
+            (UnitsNet.Length width, UnitsNet.Length height) = Extent;
+            PaperRectangle paper = Inset((width, height));
+            (ZoneGrid zones, UnitsNet.Length letter) = (Grid((width, height), paper), Convention.Lettering.ZoneHeight);
             Option<UnitsNet.Length> reach = Convention.Centering.Map(static centering => centering.Reach);
             Option<UnitsNet.Length> blocked = Convention.Centering.Map(centering => width / 2 < paper.Right - centering.TitleBlock ? centering.Reach : UnitsNet.Length.Zero);
             return Seq<FrameMark>(new FrameMark.Stroke(LineWeight.ExtraWide, [(paper.Left, paper.Bottom), (paper.Right, paper.Bottom), (paper.Right, paper.Top), (paper.Left, paper.Top), (paper.Left, paper.Bottom)]))
@@ -170,9 +171,11 @@ public sealed record Sheet {
            select (FrameMark)new FrameMark.Stroke(LineWeight.ExtraWide, [at(edge / 2, band.Outer), at(edge / 2, band.Inner < band.Outer ? band.Inner - inward : band.Inner + inward)]));
 
     public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
-        => x >= Field.Left && x <= Field.Right && y >= Field.Bottom && y <= Field.Top
-            ? Zones.Row(~Zones.Rows.AsSpan().BinarySearch(y, s_passed)) + Zones.Column(~Zones.Columns.AsSpan().BinarySearch(x, s_passed))
-            : None;
+        => (Field, Zones) switch {
+            var (field, zones) when x >= field.Left && x <= field.Right && y >= field.Bottom && y <= field.Top
+                => zones.Row(zones.Rows.Count(division => division <= y)) + zones.Column(zones.Columns.Count(division => division <= x)),
+            _ => None,
+        };
 
     public static Option<Sheet> Match(Seq<SheetSize> sizes, UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
         => (from size in sizes

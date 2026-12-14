@@ -31,12 +31,13 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     private readonly Action<Context, Skin, Shade, RectangleF> _paint;
     private readonly Option<IResponsive> _widget;
     private readonly object _modular;
+    private (SizeF Minimum, SizeF Maximum)? _range;
 
     public BodyAttributes(ModularComponent owner, Func<(SizeF Minimum, SizeF Maximum)> limits, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
         (_component, _limits, _paint, _widget) = (owner, limits, paint, widget);
         _modular = Create(owner);
         Responder.OnDrag(static () => Editor.Instance?.Canvas, point => {
-            (SizeF low, SizeF high) = Limits();
+            (SizeF low, SizeF high) = Range;
             PaddingF margins = Margins;
             ResizingFrame frame = new(Bounds, low + margins.Size, high + margins.Size, SnappingConstraints.CreateFromDocument(Owner.Document, Owner.InstanceId), SnappingSettings.Current);
             ResizeAction undo = new(Owner);
@@ -81,6 +82,8 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         }
     }
 
+    private (SizeF Minimum, SizeF Maximum) Range => _range ?? Limits();
+
     private (SizeF Minimum, SizeF Maximum) Limits() {
         int rows = int.Max(_component.ModularInputs.VisibleCount, _component.ModularOutputs.VisibleCount);
         (SizeF low, SizeF high) = _limits();
@@ -88,11 +91,12 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         return (minimum, SizeF.Max(minimum, high));
     }
 
-    private SizeF Limited(SizeF size) => Limits() switch { var (minimum, maximum) => SizeF.Max(minimum, SizeF.Min(size, maximum)) };
+    private SizeF Limited(SizeF size) => Range switch { var (minimum, maximum) => SizeF.Max(minimum, SizeF.Min(size, maximum)) };
 
     private PaddingF Margins => new(ContentBox.Left - Bounds.Left, ContentBox.Top - Bounds.Top, Bounds.Right - ContentBox.Right, Bounds.Bottom - ContentBox.Bottom);
 
     protected override void LayoutCentralBox(Font font) {
+        _range = Limits();
         ContentBox = RectangleF.FromCenter(Pivot, ((IResizableAttributes)this).Size);
         CentralBox = RectangleF.FromCenter(Pivot, ContentBox.Size + new SizeF(2f * StandardLayout.IconPadding, 2f * StandardLayout.IconPadding));
         _widget.Iter(held => held.Responder.RegionBoundary = ContentBox);
@@ -147,7 +151,7 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         => Bounds.Contains(point, 0.5f) ? ResizeCursor(point) : null;
 
     private Cursor? ResizeCursor(PointF point) {
-        (SizeF minimum, SizeF maximum) = Limits();
+        (SizeF minimum, SizeF maximum) = Range;
         SizeF margins = Margins.Size;
         return new ResizingFrame(Bounds, minimum + margins, maximum + margins).CursorAt(point, Drags.Bands(minimum, maximum));
     }

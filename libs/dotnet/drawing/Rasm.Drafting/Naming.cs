@@ -42,15 +42,19 @@ public sealed partial class FieldRole {
     [UseDelegateFromConstructor]
     public partial Option<int> Rank(ReadOnlySpan<char> value);
 
+    internal int Place => Items.TakeWhile(role => role != this).Count();
+
     public int Compare(ReadOnlySpan<char> left, ReadOnlySpan<char> right) => Rank(left).CompareTo(Rank(right)) is var order and not 0 ? order : left.SequenceCompareTo(right);
 }
 
 [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record NameLayout {
+    internal abstract (int Kind, char Symbol) Order { get; }
     internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
     internal abstract Option<Seq<System.Range>> Split(Seq<NameField> fields, string text);
 
     public sealed record Delimited(char Separator) : NameLayout {
+        internal override (int Kind, char Symbol) Order => (0, Separator);
         internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries)
             => string.Join(Separator, fields.Map(entries.Find).Somes());
         internal override Option<Seq<System.Range>> Split(Seq<NameField> fields, string text)
@@ -63,6 +67,7 @@ public abstract partial record NameLayout {
     }
 
     public sealed record Positional(char Pad) : NameLayout {
+        internal override (int Kind, char Symbol) Order => (1, Pad);
         internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries)
             => string.Concat(fields
                 .Map((field, index) => (Entry: entries.Find(field), Width: index == fields.Count - 1 ? 0 : field.MaxWidth.IfNone(0)))
@@ -142,17 +147,19 @@ public sealed record NamingStandard {
 
     public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields)
         => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, name),
-         Fault.Unless(!fields.IsEmpty && fields.Select(static field => field.Key).ToHashSet().Count == fields.Count && fields.Filter(static field => field.Role == FieldRole.Sequence).Count <= 1, DraftingReason.Repeated, fields.Map(static field => field.Key)),
+         Fault.Unless(!fields.IsEmpty, DraftingReason.NoEntries, name),
+         Fault.Unless(fields.Select(static field => field.Key).ToHashSet(StringComparer.Ordinal).Count == fields.Count && fields.Filter(static field => field.Role == FieldRole.Sequence).Count <= 1, DraftingReason.Repeated, fields.Map(static field => field.Key)),
          fields.Map(static (field, index) => Fault.Unless(field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth), DraftingReason.NameBroken, (field.MinWidth, field.MaxWidth), index)).Traverse(static held => held).As())
-            .Apply((_, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
+            .Apply((_, _, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
 
     internal int CompareTo(NamingStandard other)
-        => ReferenceEquals(this, other) ? 0 : Order.Zip(other.Order, StringComparer.Ordinal.Compare).FirstOrDefault(static order => order is not 0);
-
-    private IEnumerable<object> Order => [
-        Name, Layout.ToString(), Fields.Count, .. Fields.Bind(static held => Seq<object>(
-            held.Key, held.MinWidth, held.MaxWidth, held.Required, held.Characters, FieldRole.Items.TakeWhile(role => role != held.Role).Count())),
-    ];
+        => ReferenceEquals(this, other) ? 0
+        : string.CompareOrdinal(Name, other.Name) is var name and not 0 ? name
+        : (Layout.Order, Fields.Count).CompareTo((other.Layout.Order, other.Fields.Count)) is var shape and not 0 ? shape
+        : Fields.AsEnumerable().Zip(other.Fields, static (left, right) =>
+            string.CompareOrdinal(left.Key, right.Key) is var key and not 0 ? key
+            : (left.MinWidth, left.MaxWidth, left.Required, left.Role.Place).CompareTo((right.MinWidth, right.MaxWidth, right.Required, right.Role.Place)) is var bounds and not 0 ? bounds
+            : string.CompareOrdinal(left.Characters, right.Characters)).FirstOrDefault(static order => order is not 0);
 }
 
 public sealed record NameField(string Key, FieldRole Role, int MinWidth, Option<int> MaxWidth, bool Required, string Characters) {
@@ -169,7 +176,8 @@ public sealed record StandardName : IComparable<StandardName> {
     public Seq<(NameField Field, string Value)> Fields
         => Standard.Fields.Map((held, at) => (Field: held, Value: Text[_slots[at]])).Filter(static entry => entry.Value.Length > 0).Strict();
 
-    public Option<string> Find(NameField field) => Fields.Find(entry => entry.Field == field).Map(static entry => entry.Value);
+    public Option<string> Find(NameField field)
+        => Standard.Fields.AsSpan().IndexOf(field) is >= 0 and var at && Text[_slots[at]] is { Length: > 0 } value ? value : None;
 
     public Seq<StandardName> Path
         => Fields.Filter(static entry => !entry.Field.Required)

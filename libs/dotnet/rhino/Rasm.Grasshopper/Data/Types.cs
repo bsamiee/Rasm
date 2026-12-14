@@ -228,7 +228,8 @@ file static class KeyConversions<TValue, TKey, TError>
     [Merit(Merit.Direct)]
     [Explanation("Validates key as value")]
     public static void Inbound(TKey source, out TValue target)
-        => target = Validated(source).IfFail(static TValue (error) => throw ConversionRepository.CustomError(typeof(TKey), typeof(TValue), error.Message));
+        => target = Validated(source).IfFail(static TValue (error) => throw ConversionRepository.CustomError(
+            typeof(TKey), typeof(TValue), error.Message.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal)));
 
     // --- [OUTBOUND]
 

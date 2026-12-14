@@ -15,7 +15,8 @@ public sealed partial class DraftingReason : IFaultReason {
     public static readonly DraftingReason NumberTaken = new("duplicate sheet number");
     public static readonly DraftingReason Blank = new("blank name");
     public static readonly DraftingReason Measure = new("length negative or not finite");
-    public static readonly DraftingReason Repeated = new("empty or repeated entries");
+    public static readonly DraftingReason NoEntries = new("no entries");
+    public static readonly DraftingReason Repeated = new("repeated entries");
 
     public string Message { get; }
 }

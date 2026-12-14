@@ -20,19 +20,17 @@ namespace Rasm.Grasshopper.Tests.Widgets;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class WidgetProbe : Component<WidgetProbe>, IComponentDefinition<WidgetProbe> {
+internal sealed class WidgetProbe : DefinedComponent {
 
-    public WidgetProbe() { }
+    public WidgetProbe() : base(new Nomen("Widget Probe", "Reads a widget value at output coverage", "Tests", "Widgets")) { }
 
     public WidgetProbe(GrasshopperIO.IReader reader) : base(reader) { }
 
-    public static Nomen DeclaredNomen => new("Widget Probe", "Reads a widget value at output coverage", "Tests", "Widgets");
-
-    public static Func<IDataAccess, Fin<Unit>> Define(Ports<WidgetProbe> ports) {
-        Func<IDataAccess, Fin<double>> input = ports.Item(new NumberParameter("Input", "I", "Coverage", Access.Item));
+    protected override Func<IDataAccess, Fin<Unit>> Define(Ports ports) {
+        Func<IDataAccess, Fin<double>> input = ports.Input(Port.Item(new NumberParameter("Input", "I", "Coverage")));
         WidgetInput<double> values = ports.WidgetInput(new NumberParameter("Values", "V", "Widget tree", Access.Tree), static (double state) => state, static (_, value) => value);
         Func<IDataAccess, double, Fin<double>> widget = ports.Widget(static _ => Widget.Empty, static _ => WidgetPresence.Shown, values);
-        Func<IDataAccess, double, Unit> output = ports.Output(new NumberParameter("Read", "R", "Read widget value", Access.Item));
+        Func<IDataAccess, double, Unit> output = ports.Output(Port.Item(new NumberParameter("Read", "R", "Read widget value")));
         return access =>
             from fallback in input(access)
             from value in widget(access, fallback)

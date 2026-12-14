@@ -21,64 +21,50 @@ using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
+using GrasshopperIO;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.Traversals;
 using static UnitsNet.Length;
 
 namespace Rasm.Grasshopper.Components;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public interface IComponentDefinition<TSelf> where TSelf : Component<TSelf>, IComponentDefinition<TSelf> {
-    public static abstract Nomen DeclaredNomen { get; }
-
-    public static abstract Func<IDataAccess, Fin<Unit>> Define(Ports<TSelf> ports);
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record Modularity(string Category, Color Colour, bool Hidden);
-
-internal sealed record PortSide(Seq<IParameter> Saved, Action<IParameter, Requirement, Option<Modularity>> Add, Func<IParameter, int> IndexOf) {
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IoKey")]
-    internal static extern string VisibleKey(ModularList list);
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustomIoId, IPinCushion, IAnimatableObject
-    where TSelf : Component<TSelf>, IComponentDefinition<TSelf> {
+public abstract class DefinedComponent : ModularComponent, ICustomIoId, IPinCushion, IAnimatableObject {
 
     // --- [IDENTITY]
 
-    private Ports<TSelf>? _ports;
+    private Ports? _ports;
 
-    protected Component()
-        : base(TSelf.DeclaredNomen switch {
-            { Chapter: var chapter } nomen when string.IsNullOrWhiteSpace(chapter) => nomen.WithChapter(typeof(TSelf).Assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title),
-            var nomen => nomen,
-        }) { }
+    protected DefinedComponent(Nomen nomen) : base(nomen)
+        => Optional(GetType().Assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Filter(_ => string.IsNullOrWhiteSpace(nomen.Chapter)).Iter(title => Rename(this, nomen.WithChapter(title.Title)));
 
-    protected Component(GrasshopperIO.IReader reader) : base(reader) {
+    protected DefinedComponent(IReader reader) : base(reader) {
         AddOutputs(new OutputAdder(this));
         _ = _ports?.Restore(reader);
     }
 
-    public Guid CustomIoId => DataTypes.IoId(typeof(TSelf));
+    public Guid CustomIoId => DataTypes.IoId(GetType());
 
     public IEnumerable<Guid> SupportedPins => _ports?.SupportedPins ?? [];
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Nomen")]
+    private static extern void Rename(DocumentObject target, Nomen nomen);
+
     // --- [TOPOLOGY]
 
-    protected sealed override void AddInputs(ModularInputAdder inputs) => _ports = new Ports<TSelf>((TSelf)this);
+    protected abstract Func<IDataAccess, Fin<Unit>> Define(Ports ports);
+
+    protected sealed override void AddInputs(ModularInputAdder inputs) => _ports = new Ports(this, Define);
 
     protected sealed override void AddOutputs(ModularOutputAdder outputs) { }
 
-    public sealed override void VariableParameterMaintenance() => _ports ??= new Ports<TSelf>((TSelf)this);
+    public sealed override void VariableParameterMaintenance() => _ports ??= new Ports(this, Define);
 
     // --- [SOLUTION]
 
@@ -129,7 +115,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
         => Session.Run(
             from posed in (start, end) is (KnobState first, KnobState last)
                 ? first.Toward(last, totalFrames switch { > 1 => double.Clamp((double)currentFrame / (totalFrames - 1), 0d, 1d), _ => 0d }) switch {
-                    var values => Widgets.TraverseM(widget => widget.Posed(values)).As().Map(unit),
+                    var values => Widgets.MapM(widget => widget.Posed(values)).Map(unit),
                 }
                 : unitIO
             from knobs in Knob.All(Widgets)
@@ -142,247 +128,5 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
         base.AppendToInputPanel(panel);
         using IDisposable category = panel.BeginCategory(Nomen.Name);
         (_ports?.Rows ?? []).Choose(static row => row()).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
-    }
-}
-
-public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefinition<TSelf> {
-
-    // --- [STATE]
-
-    private readonly PortSide _inputs;
-    private readonly PortSide _outputs;
-    private Seq<IParameter> _restored;
-    private Seq<Func<TSelf, IO<Unit>>> _attachments;
-    private Option<EnvIO> _attachment;
-
-    internal Ports(TSelf owner) {
-        Owner = owner;
-        ModularInputAdder input = new(new InputAdder(owner));
-        ModularOutputAdder output = new(new OutputAdder(owner));
-        _inputs = new PortSide(
-            toSeq(owner.Parameters.Inputs).Strict(),
-            (parameter, requirement, modularity) => modularity.Match(
-                Some: placed => (placed.Hidden ? input.AddHidden : (Action<IParameter, string, Color, Requirement?>)input.Add)(parameter, placed.Category, placed.Colour, requirement),
-                None: () => input.RegularAdder.Add(parameter, requirement)),
-            owner.Parameters.IndexOfInput);
-        _outputs = new PortSide(
-            toSeq(owner.Parameters.Outputs).Strict(),
-            (parameter, _, modularity) => modularity.Match(
-                Some: placed => (placed.Hidden ? output.AddHidden : (Action<IParameter, string, Color>)output.Add)(parameter, placed.Category, placed.Colour),
-                None: () => output.RegularAdder.Add(parameter)),
-            owner.Parameters.IndexOfOutput);
-        _restored = _inputs.Saved + _outputs.Saved;
-        owner.DocumentChanged += (_, args) => {
-            _attachment.Iter(static scope => scope.Dispose());
-            _attachment = Optional(args.NewDocument).Filter(_ => !_attachments.IsEmpty).Map(static _ => EnvIO.New(token: CancellationToken.None));
-            _attachment.Iter(scope => Session.Run(IO.liftVAsync(_ => _attachments.TraverseM(acquire => acquire(owner)).As().RunAsync(scope))));
-        };
-        Solve = TSelf.Define(this);
-        _restored.Iter(orphan => {
-            owner.Parameters.RemoveInput(orphan, undo: null);
-            owner.Parameters.RemoveOutput(orphan, undo: null);
-        });
-        _restored = [];
-    }
-
-    public TSelf Owner { get; }
-
-    internal Func<IDataAccess, Fin<Unit>> Solve { get; }
-
-    internal System.Collections.Generic.HashSet<Guid> SupportedPins { get; } = [];
-
-    internal Seq<Func<Option<BarItem>>> Rows { get; private set; }
-
-    // --- [TOPOLOGY]
-
-    internal Unit Restore(GrasshopperIO.IReader reader)
-        => Seq((_inputs.Saved, List: Owner.ModularInputs), (_outputs.Saved, List: Owner.ModularOutputs)).Filter(side => reader.HasItem(PortSide.VisibleKey(side.List))).Iter(side =>
-            side.Saved.Zip(toSeq(reader.BooleanArray(PortSide.VisibleKey(side.List)))).Iter(saved => {
-                Action<int, ActionList?> toggle = saved.Second ? side.List.Show : side.List.Hide;
-                toggle(side.List.IndexOf(saved.First), null);
-            }));
-
-    // --- [INPUTS]
-
-    public Func<IDataAccess, Fin<T>> Item<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull
-        => Read(Input(parameter, Access.Item, Requirement.MustExist, initial, modularity), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
-
-    public Func<IDataAccess, Fin<T>> Item<T>(Parameter parameter) where T : notnull
-        => Read(Bound(parameter, _inputs, Access.Item, Requirement.MustExist, static held => held, None), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
-
-    public Func<IDataAccess, Fin<Pear<T>>> Pear<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull
-        => Read(Input(parameter, Access.Item, Requirement.MustExist, initial, modularity), static (access, at) => Present(access, at, access.GetPear(at, out Pear<T> pear), pear));
-
-    public Func<IDataAccess, Fin<Option<T>>> Maybe<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull
-        => Read<Option<T>>(Input(parameter, Access.Item, Requirement.MayBeMissing, initial, modularity), static (access, at) => Conversions.Present(access.GetItem(at, out T item), item));
-
-    public Func<IDataAccess, Fin<TEnum>> Choice<TEnum>(Parameter<int> parameter, TEnum initial, Option<Modularity> modularity = default) where TEnum : struct, Enum {
-        Parameter<int> bound = Input(parameter, Access.Item, Requirement.MustExist, Some(Convert.ToInt32(initial, CultureInfo.InvariantCulture)), modularity);
-        bound.Presets.AddEnum<TEnum>();
-        return Read(bound, static (access, at) => Present(access, at, access.GetItem(at, out TEnum choice), choice));
-    }
-
-    public Func<IDataAccess, Fin<Twig<T>>> Twig<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
-        => Read<Twig<T>>(Input(parameter, Access.Twig, parameter.Requirement, None, modularity), static (access, at) => access.GetTwig(at, out Twig<T> twig) ? twig : Garden.TwigEmpty<T>());
-
-    public Func<IDataAccess, Fin<Tree<T>>> Tree<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
-        => Read<Tree<T>>(Input(parameter, Access.Tree, parameter.Requirement, None, modularity), static (access, at) => access.GetTree(at, out Tree<T> tree) ? tree : Garden.TreeEmpty<T>());
-
-    public Func<IDataAccess, Fin<UnitsNet.Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
-        Func<IDataAccess, Fin<double>> read = Item(parameter, initial, modularity);
-        Func<IDataAccess, double> scale = Units(Rhino.UnitSystem.Meters);
-        return access => read(access).Map(value => FromMeters(Quantities.Exact(value / scale(access))));
-    }
-
-    private Func<IDataAccess, Fin<TOut>> Read<TOut>(IParameter bound, Func<IDataAccess, int, Fin<TOut>> get)
-        => access => get(access, _inputs.IndexOf(bound));
-
-    private Parameter<T> Input<T>(Parameter<T> declared, Access access, Requirement requirement, Option<T> initial, Option<Modularity> modularity) where T : notnull
-        => Bound(declared, _inputs, access, requirement, held => initial.Fold(held, static (seeded, value) => seeded.Set(value)), modularity.Filter(_ => requirement is Requirement.MayBeMissing || initial.IsSome));
-
-    private static Fin<T> Present<T>(IDataAccess access, int at, bool present, T value)
-        => present ? value : Fault.Of(RhinoReason.Missing, access.NameIn(at));
-
-    // --- [OUTPUTS]
-
-    public Func<IDataAccess, T, Unit> Output<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
-        => Write<T, T>(parameter, Access.Item, modularity, static (access, at, value) => access.SetItem(at, value));
-
-    public Func<IDataAccess, Pear<T>, Unit> OutputPear<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
-        => Write<T, Pear<T>>(parameter, Access.Item, modularity, static (access, at, pear) => access.SetPear(at, pear));
-
-    public Func<IDataAccess, Seq<T>, Unit> Outputs<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
-        => Write<T, Seq<T>>(parameter, Access.Twig, modularity, static (access, at, values) => access.SetTwig(at, values.ToArray()));
-
-    public Func<IDataAccess, Tree<T>, Unit> OutputTree<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
-        => Write<T, Tree<T>>(parameter, Access.Tree, modularity, static (access, at, tree) => access.SetTree(at, tree));
-
-    public Func<IDataAccess, UnitsNet.Length, Unit> OutputLength(Parameter<double> parameter, Option<Modularity> modularity = default) {
-        Func<IDataAccess, double, Unit> write = Output(parameter, modularity);
-        Func<IDataAccess, double> scale = Units(Rhino.UnitSystem.Meters);
-        return (access, length) => write(access, length.Meters.ToDouble() * scale(access));
-    }
-
-    private Func<IDataAccess, TValue, Unit> Write<T, TValue>(Parameter<T> declared, Access access, Option<Modularity> modularity, Action<IDataAccess, int, TValue> set) where T : notnull {
-        Parameter<T> bound = Bound(declared, _outputs, access, declared.Requirement, static held => held, modularity);
-        return fun((IDataAccess data, TValue value) => set(data, _outputs.IndexOf(bound), value));
-    }
-
-    // --- [BINDING]
-
-    private TParameter Bound<TParameter>(TParameter declared, PortSide side, Access access, Requirement requirement, Func<TParameter, IParameter> seeded, Option<Modularity> modularity)
-        where TParameter : AbstractParameter {
-        Seq<TParameter> candidates = toSeq(_restored.OfType<TParameter>()).Filter(held => held.GetType() == declared.GetType() && side.IndexOf(held) >= 0).Strict();
-        TParameter bound = (candidates.Find(held => string.Equals(held.UserName, declared.UserName, StringComparison.Ordinal))
-            || candidates.Find(held => string.Equals(held.Nomen.Name, declared.Nomen.Name, StringComparison.Ordinal))).IfNone(() => {
-                side.Add(seeded(declared), requirement, modularity);
-                return declared;
-            });
-        _restored = _restored.Filter(held => !ReferenceEquals(held, bound)).Strict();
-        bound.OverrideAccess(access);
-        bound.Requirement = requirement;
-        return bound;
-    }
-
-    // --- [WIDGETS]
-
-    internal Seq<IWidgetDisplay> Widgets { get; private set; }
-
-    public WidgetInput<TState> WidgetInput<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull
-        => WidgetInput<TState>.Of(Bound(parameter, _inputs, Access.Tree, Requirement.MayBeMissing, static held => held, new Modularity("Values", OpenColor.Gray6, Hidden: true)), get, set);
-
-    public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
-        Func<WidgetState<TState>, Widget> definition, Func<TState, WidgetPresence> presence, params Seq<WidgetInput<TState>> widgetInputs)
-        where TState : notnull {
-        WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, widgetInputs, _inputs.IndexOf);
-        Widgets = Widgets.Add(instances);
-        Attached(_ => instances.Attached);
-        ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(KnobState)));
-        return instances.Read;
-    }
-
-    public Unit Sliders() {
-        WidgetSliders sliders = new(IO.lift(() => Widgets).Bind(Knob.All));
-        return Body(sliders.Limits, (context, skin, _, box) => sliders.Paint(context, skin, box), Some<IResponsive>(sliders));
-    }
-
-    // --- [CONTEXT]
-
-    public Func<IDataAccess, double> Units(Rhino.UnitSystem basis) {
-        SupportedPins.Add(UnitSystemPin.Id);
-        return access => {
-            access.GetUnitScaling(basis, out double scale);
-            return scale;
-        };
-    }
-
-    public Func<IDataAccess, (double Absolute, double Relative, Angle Angular)> Tolerance() {
-        SupportedPins.UnionWith([AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id]);
-        return static access => {
-            access.GetTolerance(out double absolute, out double relative);
-            access.GetTolerance(out Angle angular);
-            return (absolute, relative, angular);
-        };
-    }
-
-    public Func<IDataAccess, Language> Language() {
-        SupportedPins.Add(LinguisticCulturePin.Id);
-        return static access => {
-            access.GetLanguage(out Language language);
-            return language;
-        };
-    }
-
-    // --- [SETTINGS]
-
-    public Func<T> Setting<T>(GrasshopperIO.Name key, T fallback, Nomen nomen, Seq<T> choices = default) where T : notnull {
-        Preference<T> preference = GrasshopperPreferences.Object(Owner, key, fallback, nomen);
-        Func<T> read = () => Session.Run(() => preference.Read.RunSafe(), fallback);
-        Seq<T> offered = choices.IsEmpty && typeof(T).IsEnum ? toSeq((T[])Enum.GetValues(typeof(T))) : choices;
-        Rows = Rows.Add(() => read() switch {
-            bool state => Some<BarItem>(new RadioToggle(icon: null, nomen, state, value => Written(preference, (T)(object)value))),
-            var current when !offered.IsEmpty => Some<BarItem>(Choice(preference, current, nomen, offered)),
-            var current => Typed(preference, current, nomen)
-                || Session.Run(IO.fail<Option<BarItem>>(Fault.Of(RhinoReason.Declined, typeof(T))), None),
-        });
-        return read;
-    }
-
-    private static DropDown<T> Choice<T>(Preference<T> preference, T current, Nomen nomen, Seq<T> choices) where T : notnull {
-        DropDown<T> choice = new(nomen, value => Written(preference, value));
-        choices.Iter(item => choice.AddOption(item, new Nomen(string.Create(CultureInfo.InvariantCulture, $"{item}"), nomen.Info)));
-        choice.SetValue(current);
-        return choice;
-    }
-
-    private static Option<BarItem> Typed<T>(Preference<T> preference, T current, Nomen nomen) where T : notnull
-        => Optional(TypeAssistantServer.Find<T>()).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
-            Pear<T> existing = Garden.Pear(current);
-            TextField field = new(icon: null, nomen, assistant.Format(current));
-            field.TextChanged += (_, text) => {
-                Result<T> parsed = assistant.Parse(constructor: null, text, existing);
-                field.Validator = _ => parsed.Success;
-                Conversions.Present(parsed.Success, parsed.Value).Iter(value => Written(preference, value));
-            };
-            return (BarItem)field;
-        });
-
-    private static Unit Written<T>(Preference<T> preference, T value) where T : notnull => Session.Run(preference.Write(value), unit);
-
-    // --- [ATTRIBUTES]
-
-    public Unit Body(Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget = default)
-        => Body(() => (minimum(), maximum()), paint, widget);
-
-    private Unit Body(Func<(SizeF Minimum, SizeF Maximum)> limits, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) {
-        Owner.OverrideAttributes(new BodyAttributes(Owner, limits, paint, widget));
-        return unit;
-    }
-
-    // --- [LIFECYCLE]
-
-    public Unit Attached(Func<TSelf, IO<Unit>> acquire) {
-        _attachments = _attachments.Add(acquire);
-        return unit;
     }
 }

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
@@ -32,17 +33,21 @@ public static class PluginShell {
                 .Bind(static id => InputPath.Of(PlugIn.PathFromId(id)))
                 .Bind(static path => PlugInRegistry.LoadPlugIn(path).RunSafe())
                 .Bind(_ => Session.RunSafe(
-                    Products.Each(IO.lift(() => PlugInRegistry.Types(assembly)
-                                .Filter(static type => type is { IsAbstract: false, IsVisible: false, ContainsGenericParameters: false }
-                                    && type.IsAssignableTo(typeof(IDocumentObject)) && type.GetConstructor(Type.EmptyTypes) is not null)
-                                .Filter(type => !Registered(type, host))
-                                .Strict())
-                            .Bind(static declined => IO.lift(Fault.Unless(declined.IsEmpty, RhinoReason.Declined, declined)))
-                            .Cons(definition.Grasshopper))
+                    Products.Each(IO.lift(() => {
+                        (Seq<Type> owned, Seq<Type> declined) = PlugInRegistry.Types(assembly)
+                            .Filter(static type => type is { IsAbstract: false, IsVisible: false, ContainsGenericParameters: false }
+                                && type.IsAssignableTo(typeof(IDocumentObject)) && type.GetConstructor(Type.EmptyTypes) is not null)
+                            .Partition(type => Registered(type, host));
+                        Objects(host) = [.. Objects(host) ?? [], .. owned];
+                        return Fault.Unless(declined.IsEmpty, RhinoReason.Declined, declined);
+                    }).Cons(definition.Grasshopper))
                         .Map(unit).BracketFail().Scoped(),
                     CancellationToken.None))
                 .ThrowIfFail(),
             Optional(AbstractIcon.FromResource(IconResource.Mark, assembly)).IfNone(() => StandardIcons.LetterDisc(host.Name)));
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_objects")]
+    private static extern ref Type[]? Objects(Plugin host);
 
     private static bool Registered(Type type, Plugin host)
         => GrasshopperIO.IO.ValidateIStorable(type, out _)

@@ -20,7 +20,7 @@ public static class GrasshopperPreferences {
     public static Preference<T> Setting<T>(Settings.Setting<T> setting)
         => Preference.Property(() => setting.Value, value => setting.Value = value, Some(Changed(setting)));
 
-    internal static HostEvent<Unit> Changed<T>(Settings.Setting<T> setting) => Subscriptions.Inline<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Signal;
+    internal static HostEvent<Unit> Changed<T>(Settings.Setting<T> setting) => Subscriptions.On<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Signal;
 
     // --- [OBJECTS]
 
@@ -40,8 +40,8 @@ public static class GrasshopperPreferences {
                          None: () => set)
                      select unit,
             Some(Subscriptions.Merged(
-                Subscriptions.Inline<KeyValueEventArgs>(h => owner.CustomValues.ValueChanged += h, h => owner.CustomValues.ValueChanged -= h),
-                Subscriptions.Inline<KeyValueEventArgs>(h => owner.CustomValues.ValueDeleted += h, h => owner.CustomValues.ValueDeleted -= h))
+                Subscriptions.On<KeyValueEventArgs>(h => owner.CustomValues.ValueChanged += h, h => owner.CustomValues.ValueChanged -= h),
+                Subscriptions.On<KeyValueEventArgs>(h => owner.CustomValues.ValueDeleted += h, h => owner.CustomValues.ValueDeleted -= h))
                 .Choose(args => Conversions.Present(StringComparer.InvariantCultureIgnoreCase.Equals(args.Key, name), unit))));
     }
 }

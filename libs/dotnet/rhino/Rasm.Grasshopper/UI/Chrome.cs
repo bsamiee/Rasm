@@ -9,6 +9,7 @@ using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.UI;
 
@@ -90,13 +91,13 @@ public static class Chrome {
                 return submenu;
             }, attached => host.Items.Remove(attached))
             let closed = fun(() => Updated(commands, static (command, _) => command.Enabled = true))
-            from opening in Subscriptions.Observe<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h, _ => Updated(commands, static (_, relay) => relay.UpdateCanExecute()))
-            from closing in Subscriptions.Observe<EventArgs>(h => menu.Closing += h, h => menu.Closing -= h, _ => closed())
+            from opening in Subscriptions.On<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Observe(_ => Updated(commands, static (_, relay) => relay.UpdateCanExecute()))
+            from closing in Subscriptions.On<EventArgs>(h => menu.Closing += h, h => menu.Closing -= h).Observe(_ => closed())
             from settled in IO.lift(closed)
             select unit)).As();
 
     public static IO<Unit> Context(Canvas canvas, Pick kind, Func<SelectionResult, Seq<Command>> rows)
-        => Subscriptions.Observe<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h, args => (
+        => Subscriptions.On<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h).Observe(args => (
             from document in Optional(canvas.Document)
             let pick = canvas.ResolvePick(canvas.Map(args.MouseEvent.Location, CoordinateSystem.Control, CoordinateSystem.Content), includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true)
             where pick.Kind == kind && (!canvas.AllowedActions.AllowObjectMenu || document.Objects.Find(pick.ObjectUnderPick) is null)
@@ -112,7 +113,7 @@ public static class Chrome {
             }));
 
     public static IO<Unit> Floating(FlexControl control, FloatingPosition position, Seq<Command> commands)
-        => commands.TraverseM(command => use(() => {
+        => commands.MapM(command => use(() => {
             Memo<Color> rest = memo(() => control.FloatingButtons[command.MenuText].Colour);
             control.FloatingButtons.Add(position, command.MenuText, command.ToolTip, click: (button, _) => {
                 Execute(command, control);
@@ -123,10 +124,10 @@ public static class Chrome {
             return command.MenuText;
 
             Unit Shaded(FloatingButton button, Color colour) => Optional(command as CheckCommand).Iter(toggle => button.ModifyColour(Refreshed(toggle) ? SystemColors.Highlight : colour));
-        }, name => control.FloatingButtons.Close(name))).As().Map(unit);
+        }, name => control.FloatingButtons.Close(name))).Map(unit);
 
     public static IO<Unit> Shortcuts(Canvas canvas, Seq<Command> commands)
-        => Subscriptions.Observe<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h, args =>
+        => Subscriptions.On<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Observe(args =>
             commands.Find(command => args is { Handled: false, KeyData: not Keys.None } && command.Shortcut == args.KeyData && (command.DelegatedCommand ?? command).CanExecute(canvas)).Iter(command => {
                 Execute(command, canvas);
                 args.Handled = true;

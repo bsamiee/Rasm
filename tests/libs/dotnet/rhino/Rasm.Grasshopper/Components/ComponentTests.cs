@@ -18,22 +18,20 @@ namespace Rasm.Grasshopper.Tests.Components;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class Subtraction : Component<Subtraction>, IComponentDefinition<Subtraction> {
+public sealed class Subtraction : DefinedComponent {
 
     // --- [CONSTRUCTION]
 
-    public Subtraction() { }
+    public Subtraction() : base(new Nomen("Subtraction", "First value less the second", "Maths", "Tests")) { }
 
     public Subtraction(GrasshopperIO.IReader reader) : base(reader) { }
 
     // --- [DEFINITION]
 
-    public static Nomen DeclaredNomen => new("Subtraction", "First value less the second", "Maths", "Tests");
-
-    public static Func<IDataAccess, Fin<Unit>> Define(Ports<Subtraction> ports) {
-        Func<IDataAccess, Fin<double>> minuend = ports.Item(new NumberParameter("Minuend", "A", "Value to subtract from", Access.Item));
-        Func<IDataAccess, Fin<double>> subtrahend = ports.Item(new NumberParameter("Subtrahend", "B", "Value to subtract", Access.Item));
-        Func<IDataAccess, double, Unit> difference = ports.Output(new NumberParameter("Subtraction", "D", "First value less the second", Access.Item));
+    protected override Func<IDataAccess, Fin<Unit>> Define(Ports ports) {
+        Func<IDataAccess, Fin<double>> minuend = ports.Input(Port.Item(new NumberParameter("Minuend", "A", "Value to subtract from")));
+        Func<IDataAccess, Fin<double>> subtrahend = ports.Input(Port.Item(new NumberParameter("Subtrahend", "B", "Value to subtract")));
+        Func<IDataAccess, double, Unit> difference = ports.Output(Port.Item(new NumberParameter("Subtraction", "D", "First value less the second")));
         return access =>
             from a in minuend(access)
             from b in subtrahend(access)

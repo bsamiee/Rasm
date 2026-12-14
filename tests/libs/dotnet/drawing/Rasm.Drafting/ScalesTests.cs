@@ -67,18 +67,20 @@ public sealed class ScalesTests {
             static pair => {
                 string notation = pair.Series.Notation(pair.Member).IfNone(static () => throw FailException.ForFailure("missing notation"));
                 Assert.Equal(Some(pair.Member), pair.Series.Read($"  {notation.ToUpperInvariant()}  "));
+                Assert.Equal(Some(pair.Member), pair.Series.Read(notation.Replace(" - ", "-", StringComparison.Ordinal).Replace(" = ", "=", StringComparison.Ordinal)));
             });
 
         Assert.True(ScaleSeries.Iso5455.Read("1:3").IsNone);
         DrawingScale quarterInchPerFoot = DrawingScale.Parse("1:48").ThrowIfFail();
         DrawingScale oneInchPerTwentyFeet = DrawingScale.Parse("1:240").ThrowIfFail();
         Assert.Equal(Some("1/4\" = 1' - 0\""), ScaleSeries.Architectural.Notation(quarterInchPerFoot));
+        Assert.True(ScaleSeries.Architectural.Read("11/2\" = 1'-0\"").IsNone);
         Assert.Equal(Some("1\" = 20' - 0\""), ScaleSeries.Engineering.Notation(oneInchPerTwentyFeet));
     }
 
     [Fact]
     public void ScaleSeriesValidatedRejectsEmptyAndDeduplicatesMembers() {
-        Expect.FailedReason(ScaleSeries.Validated([], static s => Some(s.ToString())), DraftingReason.Repeated);
+        Expect.FailedReason(ScaleSeries.Validated([], static s => Some(s.ToString())), DraftingReason.NoEntries);
         DrawingScale oneToTen = DrawingScale.Parse("1:10").ThrowIfFail();
         DrawingScale oneToTwenty = DrawingScale.Parse("1:20").ThrowIfFail();
         ScaleSeries series = ScaleSeries.Validated([oneToTwenty, oneToTen, oneToTwenty], static s => Some(s.ToString())).ThrowIfFail();

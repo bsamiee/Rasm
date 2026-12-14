@@ -11,6 +11,7 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Doc;
 
@@ -128,7 +129,7 @@ public static class DocumentEdits {
            from ends in IO.lift(() => (Sources: Ends(document, middle.Inputs), Targets: Ends(document, middle.Outputs)))
            from paired in IO.lift(Fault.Unless(!ends.Sources.IsEmpty && !ends.Targets.IsEmpty, RhinoReason.Invalid, middle.Nomen.Name))
            from wired in (from right in ends.Targets from left in ends.Sources select (Left: left, Right: right))
-               .TraverseM(link => Connect(link.Left, link.Right, actions, link.Left.Outputs.IndexOf(middle.InstanceId), link.Right.Inputs.IndexOf(middle.InstanceId))).As()
+               .MapM(link => Connect(link.Left, link.Right, actions, link.Left.Outputs.IndexOf(middle.InstanceId), link.Right.Inputs.IndexOf(middle.InstanceId)))
            from deleted in IO.lift(() => ignore(document.Methods.DeleteObjects([middle], wires: null, actions)))
            select unit;
 
@@ -146,7 +147,7 @@ public static class DocumentEdits {
 
     public static IO<Unit> Rename(IParameter start, Side side, string userName, ActionList actions)
         => from document in Located(start)
-           from members in IO.lift(() => start.Cons(Traversals.Reached(Seq(start), members => members
+           from members in IO.lift(() => start.Cons(Reachability.From(Seq(start), members => members
                .Filter(member => member == start || member.Kind is Kind.Floating)
                .Bind(member => Ends(document, side switch { Side.Input => member.Inputs, Side.Output => member.Outputs })))).Strict())
            from renamed in IO.lift(() => members.Iter(member => {
