@@ -118,7 +118,7 @@ const vitestConfig = {
                           ...(!nxDriven && !hasSetup && nx?.metadata?.vitestIsolate !== true && { pool: 'threads', isolate: false }),
                           ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/vitest', NX_CACHE_DIRECTORY: '.cache/nx/vitest/cache' } }),
                           ...(hasSetup && { globalSetup: [setup] }),
-                          ...((LONG.some(declares) || hasSetup || nx?.metadata?.vitestLong === true) && vitestConfig.long),
+                          ...((nxDriven || hasSetup || LONG.some(declares) || nx?.metadata?.vitestLong === true) && vitestConfig.long),
                       },
                   };
               })
