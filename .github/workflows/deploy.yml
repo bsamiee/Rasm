@@ -24,8 +24,6 @@ cache-mode: none
 
 permissions: {}
 
-env:
-
 defaults:
     run:
         shell: bash
