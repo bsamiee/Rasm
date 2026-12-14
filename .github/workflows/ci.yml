@@ -212,7 +212,7 @@ jobs:
                   find .cache -mindepth 1 -maxdepth 1 -exec du -sh {} + | jq -nRr -L .github 'include "ci"; cache_summary' >> "${GITHUB_STEP_SUMMARY}"
             - &reports
               name: Upload job reports
-              if: ${{ !cancelled() && (failure() || inputs.profile) }}
+              if: ${{ failure() || cancelled() || inputs.profile }}
               uses: actions/upload-artifact@v7.0.2
               with:
                   name: ${{ matrix.id }}-${{ github.run_attempt }}-reports
@@ -392,7 +392,7 @@ jobs:
                   key: ${{ steps.roslyn.outputs.cache-primary-key }}
             - *summary
             - name: Analyze .NET crash dumps
-              if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
+              if: ${{ (failure() || cancelled()) && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: find .artifacts/dotnet -type f -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
             - *reports
 
@@ -477,7 +477,7 @@ jobs:
             - *run-tasks
             - *summary
             - name: Upload Unreal reports
-              if: ${{ !cancelled() && (failure() || inputs.profile) }}
+              if: ${{ failure() || cancelled() || inputs.profile }}
               uses: actions/upload-artifact@v7.0.2
               with:
                   name: unreal-${{ matrix.engine }}-${{ github.run_attempt }}-reports
