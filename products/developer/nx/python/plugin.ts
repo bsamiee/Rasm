@@ -472,7 +472,7 @@ const plugin = Plugin({
                             )
                                 .filter((at) => at !== member.root && everyone.some((o) => o.root === at))
                                 .map(NxWorkspace.projectAt);
-                            const buildCmd = ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...Array.fromNullishOr(outputPath).flatMap((at) => ['--out-dir', posix.relative(root, at), '--clear', '--no-create-gitignore'])];
+                            const buildCmd = ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...Array.fromNullishOr(range).flatMap((spec) => ['--python', spec]), ...Array.fromNullishOr(outputPath).flatMap((at) => ['--out-dir', posix.relative(root, at), '--clear', '--no-create-gitignore'])];
                             const buildOutputs = outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((f) => NxWorkspace.fileset(folder, f)) : [NxWorkspace.fileset(outputPath)];
                             const checkInputs = Array.dedupe([...(owner ? workspaceManifestInputs : []), ...checked.flatMap(Struct.get('inputs'))]);
                             const checkHelp = Array.head(checked).pipe(

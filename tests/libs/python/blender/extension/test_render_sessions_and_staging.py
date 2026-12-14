@@ -51,6 +51,7 @@ class _TemporalSettings(render.FollowUpSettings):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@pytest.mark.blender_gpu
 def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered: Registered, camera_scene: bpy.types.Scene) -> None:
     """`StagedRender` captures compositor input, executes the CPU `prepared` stage on a tiny 8x8 render, and leaves authored entry groups, frame, and camera restored."""
     scene = camera_scene

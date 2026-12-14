@@ -8,8 +8,8 @@ import { Array, Cause, Effect, HashMap, Option, Record, Result, Schema, String, 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ProjectHost = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString) })) });
-const PackageHost = Schema.Struct({ nx: ProjectHost });
+const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const PackageSettings = Schema.Struct({ nx: ProjectSettings });
 const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
 const FilePatterns = Schema.Struct(Struct.Record(['include', 'exclude'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
@@ -128,10 +128,10 @@ const plugin = Plugin({
                                   ]);
                                   const hasMatches = ({ positive, exclude }: ReturnType<typeof toPatterns>) => HashMap.get(matched, exclude).pipe(Option.exists((found) => positive.some((pattern) => found.has(pattern))));
                                   const benched = benches.filter(hasMatches);
-                                  const host = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectHost), () => readJson(posix.join(root, 'package.json'), PackageHost).pipe(Option.map(Struct.get('nx')))).pipe(
-                                      Option.flatMapNullishOr(({ metadata }) => metadata?.host),
-                                      Option.getOrUndefined,
+                                  const { metadata: { host } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () => readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx')))).pipe(
+                                      Option.getOrElse((): typeof ProjectSettings.Type => ({})),
                                   );
+                                  const builtProjects = implicitDependencies.filter((name) => !name.startsWith('!'));
                                   const benchExecutor = decodeTarget(readDeclaredTargets(root)[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
                                   const benchmarkProviders = Array.dedupe(group.flatMap(providerFile));
                                   const providerCodegen = Array.dedupe(benchmarkProviders.flatMap((provider) => (providerImports.get(provider) ?? []).flatMap((dep) => (codegen in readDeclaredTargets(dep.root) ? [dep.name] : []))));
@@ -148,7 +148,7 @@ const plugin = Plugin({
                                                         executor: executor(providers.length > 0 ? 'browser' : 'test'),
                                                         options: step(testProjects),
                                                         cache: true,
-                                                        dependsOn: configInput.dependsOn,
+                                                        dependsOn: [...configInput.dependsOn, ...(builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [])],
                                                         inputs: Array.dedupe([
                                                             testRootInput,
                                                             ...sharedInputs,
