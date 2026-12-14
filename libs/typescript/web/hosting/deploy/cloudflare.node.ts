@@ -259,17 +259,19 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const internal = new Set(configs.map(Struct.get('name')));
     const qualifyInternal = (target: string) => (internal.has(target) ? qualify(target) : target);
     const entries = Record.map(buildOutput.workers, (entry) => {
-        const hasDomains = (entry.config.domains?.length ?? 0) > 0;
-        const workersDev = isProduction ? (entry.config.workersDev ?? !hasDomains) : hasDomains || entry.config.workersDev !== false;
+        const routed = Array.isArrayNonEmpty(entry.config.domains ?? []) || (entry.config.triggers ?? []).some((trigger) => trigger.type === 'fetch');
+        const workersDev = isProduction ? (entry.config.workersDev ?? !routed) : routed || entry.config.workersDev !== false;
+        const previewUrls = entry.config.previewUrls ?? workersDev;
         return {
             ...entry,
             workersDev,
+            previewUrls,
             script: new Worker(
                 qualify(entry.config.name),
                 {
                     accountId,
                     name: qualify(entry.config.name),
-                    subdomain: { enabled: workersDev, previewsEnabled: entry.config.previewUrls },
+                    subdomain: { enabled: workersDev, previewsEnabled: previewUrls },
                     observability: UndefinedOr.map(entry.config.observability, Struct.pick(['enabled', 'headSamplingRate', 'issues', 'logs', 'traces'])),
                     logpush: entry.config.logpush,
                     tailConsumers: entry.config.tailConsumers?.map(({ worker }) => ({ name: qualifyInternal(worker) })),
@@ -284,7 +286,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const workers = yield* Effect.all(
         Record.map(
             entries,
-            Effect.fnUntraced(function* ({ config, bundleDir, assetsDir, workersDev, script }, directory) {
+            Effect.fnUntraced(function* ({ config, bundleDir, assetsDir, workersDev, previewUrls, script }, directory) {
                 const workerName = qualify(config.name);
                 const stagedRoot = path.join(root, '.cloudflare', 'staged', environment, directory);
                 const staged = { modules: path.join(stagedRoot, 'modules'), assets: path.join(stagedRoot, 'assets') };
@@ -368,7 +370,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 );
                 const domains = (isProduction ? (config.domains ?? []) : []).map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : domain)).filter((domain) => domain.production || domain.previews === true);
                 const staticHosts = domains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
-                yield* directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && !workersDev && config.previewUrls !== true && staticHosts.length === 0 ? HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`) : Effect.void;
+                yield* directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && !workersDev && !previewUrls && staticHosts.length === 0 ? HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`) : Effect.void;
                 const address = script.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
                 const managed: Record.ReadonlyRecord<string, BindingSpec> =
                     directory === DEFAULT_WORKER_DIRECTORY_NAME
@@ -388,7 +390,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                                               type: 'self_hosted',
                                               destinations: output({
                                                   hosts: address.apply((url) => Array.dedupe([...staticHosts, ...Array.fromNullishOr(UndefinedOr.map(url, (href) => URL.parse(href)?.host))])),
-                                                  workerId: config.previewUrls === true ? script.id : undefined,
+                                                  workerId: previewUrls ? script.id : undefined,
                                               }).apply(({ hosts, workerId }) =>
                                                   Result.getOrThrow(
                                                       Result.liftPredicate([...hosts.map((host) => ({ type: 'public', uri: `${host}${Session.paths.signIn}` })), ...Array.fromNullishOr(workerId).map((id) => ({ type: 'preview_worker', workerId: id }))], Array.isArrayNonEmpty, () =>
