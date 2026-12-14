@@ -292,15 +292,14 @@ describe('benchmark gate', () => {
             Runtime(
                 BenchGate.open({
                     root: workspace.root,
+                    project: 'benchmarks/unit',
                     ecosystem: 'cpp',
                     suite: 'unit',
-                    baselinesDir: 'baselines',
-                    ledgerPath: 'ledger/decision.tsv',
                     artifact: join(workspace.root, 'suite.json'),
                     updateBaseline,
                 }).pipe(Effect.flatMap((gate) => gate.check(candidate))),
             );
-        const path = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'cpp', suite: 'unit', cpuCores: availableParallelism() });
+        const path = Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'cpp', suite: 'unit', cpuCores: availableParallelism() });
 
         await expect(check(measured(1000, 750))).rejects.toThrow(/run -c update/u);
 
@@ -309,7 +308,7 @@ describe('benchmark gate', () => {
 
         await expect(check(measured(1300, 100))).rejects.toThrow(/regressed:median-regression/u);
 
-        const ledger = readFileSync(join(workspace.root, 'ledger/decision.tsv'), 'utf-8');
+        const ledger = readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8');
         const decisions = await Runtime(Stream.make(ledger).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect));
         const artifact = await Runtime(Suite.read(join(workspace.root, 'suite.json')));
 
@@ -347,9 +346,9 @@ describe('benchmark gate', () => {
     it.for([
         { run: 'a partial run', options: { words: ['--filter=hot'] }, pattern: /not a partial one/u },
         { run: 'an update from a diagnostic run', options: { diagnostic: true, updateBaseline: true }, pattern: /diagnostic benchmark run/u },
-        { run: 'an update with no baseline folder', options: { baselinesDir: undefined, updateBaseline: true }, pattern: /baselinesDir for baseline updates/u },
+        { run: 'an update outside a benchmarks folder', options: { project: 'unit', updateBaseline: true }, pattern: /benchmarks folder holding the project/u },
     ])('refuses $run before measuring', async ({ options, pattern }, { workspace }) => {
-        await expect(Runtime(BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', baselinesDir: 'baselines', alpha: 0.05, ...options }))).rejects.toThrow(pattern);
+        await expect(Runtime(BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, ...options }))).rejects.toThrow(pattern);
     });
 
     it.for([
@@ -357,11 +356,11 @@ describe('benchmark gate', () => {
         { run: 'a skipped benchmark', benchmarks: [{ name: 'idle', metrics: {}, skipped: true }], pattern: /idle: benchmark was skipped/u },
         { run: 'no benchmark', benchmarks: [], pattern: /benchmark entries/u },
     ])('refuses a run with $run and records no baseline, a forced reset included', async ({ benchmarks, pattern }, { workspace }) => {
-        const opened = BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', baselinesDir: 'baselines', updateBaseline: true, forceBaselineReset: true, alpha: 0.05 }).pipe(Effect.flatMap(({ check }) => check(suiteOf(benchmarks))));
+        const opened = BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', updateBaseline: true, forceBaselineReset: true, alpha: 0.05 }).pipe(Effect.flatMap(({ check }) => check(suiteOf(benchmarks))));
 
         await expect(Runtime(opened)).rejects.toThrow(pattern);
 
-        expect(existsSync(join(workspace.root, 'baselines'))).toBe(false);
+        expect(existsSync(join(workspace.root, 'benchmarks/baselines'))).toBe(false);
     });
 
     it('alternates base and head in ABBA order in BenchGate.paired and evaluates paired rounds through gate.paired', async ({ workspace }) => {
@@ -378,7 +377,7 @@ describe('benchmark gate', () => {
         expect(paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds).toStrictEqual([[100], [101], [102], [103]]);
 
         const runPaired = (headValue: number) =>
-            Runtime(BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing([[1000]])), head: () => Effect.succeed(timing([[headValue]])), baseCommit: 'abc1234' }))));
+            Runtime(BenchGate.open({ root: workspace.root, project: 'unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing([[1000]])), head: () => Effect.succeed(timing([[headValue]])), baseCommit: 'abc1234' }))));
 
         await expect(runPaired(1000)).resolves.toBeUndefined();
         await expect(runPaired(1200)).rejects.toThrow(/regressed:median-regression/u);

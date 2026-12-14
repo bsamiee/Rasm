@@ -55,7 +55,7 @@ const bench = Object.assign(
             const suiteName = suite ?? node.name;
             yield* fs.makeDirectory(artifactsDir, { recursive: true });
             const output = yield* fs.makeTempDirectory({ directory: artifactsDir, prefix: 'run-' });
-            const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic: paired || profile !== 'default', words, artifact: join(output, 'suite.json'), ...gating });
+            const gate = yield* BenchGate.open({ root, project: node.data.root, ecosystem, suite: suiteName, diagnostic: paired || profile !== 'default', words, artifact: join(output, 'suite.json'), ...gating });
             const command = (at: string, framework: string) => {
                 const file = resolve(at, project);
                 return { argv: [file, '--configuration', configuration, '--framework', framework] as const, cwd: dirname(file) };

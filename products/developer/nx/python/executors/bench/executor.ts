@@ -41,7 +41,7 @@ const bench = executor(
         const outFile = join(outFolder, `${suiteName}.json`);
         const plugins = ['-p', 'no:randomly', ...(timeoutPlugin ? ['-p', 'timeout', '--timeout=0'] : ['-p', 'no:timeout']), '-p', 'benchmark', '--benchmark-storage', outFolder, ...(platform === 'win32' ? [] : ['-p', 'no:memray', '-p', 'pytest_memray.plugin'])];
         yield* mode === 'paired' && Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired timing requires complete benchmark coverage without forwarded arguments', findings: words }, suiteName)) : Effect.void;
-        const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: mode !== 'bench', words, artifact: join(outFolder, `${suiteName}.suite.json`), ...gating });
+        const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'python', suite: suiteName, diagnostic: mode !== 'bench', words, artifact: join(outFolder, `${suiteName}.suite.json`), ...gating });
         const runPytest = (workspaceRoot: string, jsonFile: string) => {
             const command = Array.appendAll(uvArgs, ['pytest', ...plugins, '-o', mode === 'memory' ? 'python_files=bench_*.py test_mem_*.py' : 'python_files=bench_*.py', ...MODE_ARGS[mode](jsonFile), ...targets, ...Array.fromNullishOr(cacheDir).flatMap((dir) => ['-o', `cache_dir=${resolve(workspaceRoot, dir)}`])]);
             return executor.Command.run({ command, cwd }, { root: workspaceRoot, cwd, dryRun, __unparsed__: words, env: { ...BENCHMARK_ENVIRONMENT, ...env } });

@@ -118,7 +118,7 @@ const bench = Object.assign(
             const openSuite = Effect.fnUntraced(function* ({ name, profile: targetProfile }: (typeof selected)[number]) {
                 const suite = `${project.name}-${name}`;
                 const folder = join(out, name);
-                return { name, targetProfile, suite, folder, gate: yield* BenchGate.open({ root, ecosystem: 'rust', suite, toolchain, diagnostic: profile === 'smoke' || profile === 'paired', words: __unparsed__, artifact: join(folder, 'suite.json'), ...gating }) };
+                return { name, targetProfile, suite, folder, gate: yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'rust', suite, toolchain, diagnostic: profile === 'smoke' || profile === 'paired', words: __unparsed__, artifact: join(folder, 'suite.json'), ...gating }) };
             });
             const suites = yield* Effect.forEach(selected, openSuite);
             yield* fs.remove(out, { recursive: true, force: true });

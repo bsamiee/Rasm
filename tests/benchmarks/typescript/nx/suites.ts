@@ -32,7 +32,6 @@ const CACHED = /instead of running the command for (?<count>\d+) out of \k<count
 const EDIT_SCRIPT = 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n${process.argv[3].replace("{nonce}", `${Date.now()}-${process.pid}`)}\n`)';
 const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
 const REMOTE_RTT_MS = 40;
-const HK_METRICS = ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions'];
 const BATCHED = {
     '@rasm/nx-typescript:check': { target: 'check', limit: 20 },
     '@rasm/nx-rust:cargo': { target: 'check', limit: 20 },
@@ -452,17 +451,12 @@ const suites = {
                 const laneEnv = { ...env, PATH: pathEntries, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
                 const hkArgv = ['hk', 'check', '--cd', context.workspace, '--format=json', '--no-progress', ...flags, ...files] as const;
                 const clearCache = yield* Effect.fromResult(CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir]));
-                const command = yield* Effect.fromResult(CommandLine.join(hkArgv));
                 const measureHk = Effect.fnUntraced(function* (name: string, { prepare, runs }: { readonly prepare?: string; readonly runs: number }) {
-                    const outFile = join(scratch, `${name.replaceAll(/[^\w.-]+/gu, '-')}.json`);
-                    const { stdout } = yield* run(
-                        ['hyperfine', '--shell=none', '--style=none', `--runs=${context.mode === 'smoke' || context.mode === 'profile' ? 1 : runs}`, `--metrics=${HK_METRICS.join(',')}`, `--output=${outFile}`, '--export-json=-', ...(prepare === undefined ? [] : [`--prepare=${prepare}`]), command],
-                        { cwd: context.workspace, env: laneEnv, extendEnv: false },
-                    );
-                    const processed = yield* Hyperfine.entries(stdout, name);
-                    const parsed = yield* fs.readFileString(outFile).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
+                    const output = join(scratch, `${name.replaceAll(/[^\w.-]+/gu, '-')}.json`);
+                    const processed = yield* Hyperfine.measure(hkArgv, { name, runs: context.mode === 'smoke' || context.mode === 'profile' ? 1 : runs, output, prepare, cwd: context.workspace, env: laneEnv });
+                    const parsed = yield* fs.readFileString(output).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
                     const ran = parsed.steps.filter(({ status }) => status !== 'skipped');
-                    const diagnosticCount = ran.reduce((sum, { diagnostics }) => sum + diagnostics.length, 0);
+                    const diagnosticCount = Number.sumAll(ran.map(({ diagnostics }) => diagnostics.length));
                     yield* parsed.status === 'passed' && diagnosticCount === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'hk check status', expected: 'passed with 0 diagnostics', actual: `${parsed.status} (${diagnosticCount} diagnostics)` }, name));
                     const failures = processed.flatMap(({ error }) => Array.fromNullishOr(error));
                     return {

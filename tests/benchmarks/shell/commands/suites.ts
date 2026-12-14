@@ -1,6 +1,6 @@
 import { join } from 'node:path';
+import { BenchmarkError } from '@rasm/benchmark/errors';
 import type { Suite } from '@rasm/benchmark/suite';
-import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
 import { CommandSession } from '@rasm/testing/bench/command';
 import { Array, Effect, FileSystem, Schema, String } from 'effect';
@@ -30,11 +30,13 @@ const Listed = Schema.Struct({ tools: Schema.NonEmptyArray(Schema.Struct({ name:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answered = <S extends Schema.Decoder<unknown>>(output: string, { id, schema, name }: { readonly id: number; readonly schema: S; readonly name: string }) =>
-    Schema.decodeEffect(Messages)(output.split('\n').filter(String.isNonEmpty)).pipe(
-        Effect.flatMap((messages) => Array.findFirst(messages, (message) => message.id === id).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)))),
-        Effect.flatMap(({ result }) => Schema.decodeUnknownEffect(schema)(result)),
-        Effect.mapError(NxError.from({ _tag: 'Undecodable' }, name)),
+const answered = <S extends Schema.Top & { readonly DecodingServices: never }>(output: string, { id, schema, name }: { readonly id: number; readonly schema: S; readonly name: string }) =>
+    BenchmarkError.decode(
+        Messages,
+        name,
+    )(output.split('\n').filter(String.isNonEmpty)).pipe(
+        Effect.flatMap((messages) => Array.findFirst(messages, (message) => message.id === id).pipe(Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `JSON-RPC response ${id}` }, name)))),
+        Effect.flatMap(({ result }) => BenchmarkError.decode(schema, name)(result)),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -48,7 +50,7 @@ const suites = {
         const interpreter = yield* run(['uv', 'python', 'find', '--script', guard], { cwd: context.workspace }).pipe(Effect.map(({ stdout }) => stdout.trim()));
         const version = yield* run(['uv', 'version', '--package', FOUNDRY.distribution, '--short'], { cwd: context.workspace }).pipe(Effect.map(({ stdout }) => stdout.trim()));
         const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
-        const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `${DERANG.crate} in cargo metadata` }, DERANG.crate)));
+        const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `${DERANG.crate} in cargo metadata` }, DERANG.crate)));
         yield* run(['cargo', 'build', '--profile', DERANG.profile, '--package', derang.name], { cwd: context.workspace });
         const commands = Array.fromIterable((yield* fs.readFileString(join(context.workspace, COMMANDS))).matchAll(COMMAND_ROW))
             .flatMap((hit) => Array.fromNullishOr(hit.groups?.['command']))
@@ -62,11 +64,11 @@ const suites = {
             runs: RUNS,
             oracle: (_: string, name: string) =>
                 fs.readFileString(join(session.scratch, 'scratch/.orchestrate_guard', `model_${invocation.conversationId}.json`)).pipe(
-                    Effect.flatMap(Schema.decodeEffect(GuardState)),
-                    Effect.mapError(NxError.from({ _tag: 'Missing', expected: `state file of conversation ${invocation.conversationId}` }, name)),
+                    Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: `state file of conversation ${invocation.conversationId}` }, name)),
+                    Effect.flatMap(BenchmarkError.decode(GuardState, name)),
                     Effect.filterOrFail(
                         ({ initial }) => initial === invocation.modelName,
-                        ({ initial }) => NxError.of({ _tag: 'Mismatch', field: 'initial model', expected: invocation.modelName, actual: initial }, name),
+                        ({ initial }) => BenchmarkError.of({ _tag: 'Mismatch', field: 'initial model', expected: invocation.modelName, actual: initial }, name),
                     ),
                     Effect.asVoid,
                 ),
@@ -81,7 +83,7 @@ const suites = {
                     Effect.succeed(output.trim()).pipe(
                         Effect.filterOrFail(
                             (actual) => actual === version,
-                            (actual) => NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, name),
+                            (actual) => BenchmarkError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, name),
                         ),
                         Effect.asVoid,
                     ),
@@ -95,8 +97,8 @@ const suites = {
                     Array.match(
                         commands.filter((command) => !output.includes(command)),
                         {
-                            onEmpty: () => (commands.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `rows of ${COMMANDS}` }, name))),
-                            onNonEmpty: (missing) => Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'commands', expected: commands.join(', '), actual: `missing ${missing.join(', ')}` }, name)),
+                            onEmpty: () => (commands.length > 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `rows of ${COMMANDS}` }, name))),
+                            onNonEmpty: (missing) => Effect.fail(BenchmarkError.of({ _tag: 'Mismatch', field: 'commands', expected: commands.join(', '), actual: `missing ${missing.join(', ')}` }, name)),
                         },
                     ),
             },
@@ -109,7 +111,7 @@ const suites = {
                     answered(output, { id: 1, schema: Initialized, name }).pipe(
                         Effect.filterOrFail(
                             ({ serverInfo }) => serverInfo.name === derang.name && serverInfo.version === derang.version,
-                            ({ serverInfo }) => NxError.of({ _tag: 'Mismatch', field: 'serverInfo', expected: `${derang.name} ${derang.version}`, actual: `${serverInfo.name} ${serverInfo.version}` }, name),
+                            ({ serverInfo }) => BenchmarkError.of({ _tag: 'Mismatch', field: 'serverInfo', expected: `${derang.name} ${derang.version}`, actual: `${serverInfo.name} ${serverInfo.version}` }, name),
                         ),
                         Effect.asVoid,
                     ),

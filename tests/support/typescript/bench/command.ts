@@ -1,19 +1,13 @@
 import { dirname, join } from 'node:path';
-import { env, platform } from 'node:process';
+import { env } from 'node:process';
 import { Hyperfine } from '@rasm/benchmark/hyperfine';
-import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Record } from 'effect';
-import { CommandLine } from 'effect/process';
+import { Array, Effect, FileSystem, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Row<E = unknown> = {
-    readonly name: string;
+type Flags = Parameters<typeof Hyperfine.measure>[1];
+type Row<E = unknown> = Pick<Flags, 'name' | 'runs' | 'setup' | 'prepare' | 'input'> & {
     readonly argv: readonly [string, ...string[]];
-    readonly runs: number;
-    readonly setup?: string;
-    readonly prepare?: string;
-    readonly input?: string;
     readonly profile?: Record.ReadonlyRecord<string, string>;
     readonly oracle: (output: string, name: string) => Effect.Effect<void, E, FileSystem.FileSystem>;
 };
@@ -21,17 +15,12 @@ type Row<E = unknown> = {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const KEPT = /^(?:PATH|HOME|USER|LANG|LC_ALL|UV_[A-Z_]+|CARGO_HOME|RUSTUP_HOME)$/u;
-const METRICS = {
-    darwin: ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions', 'cpu_cycles'],
-    linux: ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions', 'cpu_cycles', 'cache_misses', 'branch_misses'],
-} as const;
 const TIMED = { default: true, update: true, profile: false, smoke: false } as const;
 const WARMUP = 3;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const slug = (name: string): string => name.replaceAll(/[^\w.=-]+/gu, '-');
-const flag = (name: string, value: string | undefined): readonly string[] => Array.fromNullishOr(value).map((given) => `--${name}=${given}`);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -41,26 +30,20 @@ const CommandSession = {
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-commands-' });
         const timed = TIMED[mode];
         const fixed = { ...Record.filter(env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
-        const hyperfine = Effect.fnUntraced(function* <E>(row: Row<E>, words: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) {
-            const command = yield* Effect.fromResult(CommandLine.join(row.argv));
-            return yield* run(['hyperfine', '--shell=none', '--style=none', `--metrics=${METRICS[platform === 'darwin' ? 'darwin' : 'linux'].join(',')}`, ...flag('setup', row.setup), ...flag('prepare', row.prepare), ...flag('input', row.input), `--command-name=${row.name}`, '--export-json=-', ...words, command], {
-                env: { ...fixed, ...added },
-                extendEnv: false,
-                cwd: scratch,
-            });
-        });
+        const hyperfine = <E>(row: Row<E>, flags: Pick<Flags, 'runs' | 'warmup' | 'output'>, added: Record.ReadonlyRecord<string, string> = {}) =>
+            Hyperfine.measure(row.argv, { ...Struct.pick(row, ['name', 'setup', 'prepare', 'input']), ...flags, cwd: scratch, env: { ...fixed, ...added } });
         const traced = Effect.fnUntraced(function* <E>(row: Row<E>) {
             const output = join(scratch, 'oracle', `${slug(row.name)}.txt`);
             yield* fs.makeDirectory(dirname(output), { recursive: true });
-            yield* hyperfine(row, ['--runs=1', `--output=${output}`]);
+            yield* hyperfine(row, { runs: 1, output });
             yield* Effect.flatMap(fs.readFileString(output), (text) => row.oracle(text, row.name));
-            yield* mode === 'profile' && row.profile !== undefined ? fs.makeDirectory(profiles, { recursive: true }).pipe(Effect.andThen(hyperfine(row, ['--runs=1', `--output=${join(profiles, `${slug(row.name)}.txt`)}`], row.profile))) : Effect.void;
+            yield* mode === 'profile' && row.profile !== undefined ? fs.makeDirectory(profiles, { recursive: true }).pipe(Effect.andThen(hyperfine(row, { runs: 1, output: join(profiles, `${slug(row.name)}.txt`) }, row.profile))) : Effect.void;
         });
         return {
             scratch,
             measure: Effect.fnUntraced(function* <E>(rows: Array.NonEmptyReadonlyArray<Row<E>>) {
                 yield* Effect.forEach(rows, traced, { discard: true });
-                const measured = yield* Effect.forEach(rows, (row) => hyperfine(row, [`--runs=${timed ? row.runs : 1}`, `--warmup=${timed ? WARMUP : 0}`, '--output=null']).pipe(Effect.flatMap(({ stdout }) => Hyperfine.entries(stdout, row.name))));
+                const measured = yield* Effect.forEach(rows, (row) => hyperfine(row, timed ? { runs: row.runs, warmup: WARMUP } : { runs: 1 }));
                 return Array.flatten(measured);
             }),
         };

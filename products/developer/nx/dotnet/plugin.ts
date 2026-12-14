@@ -17,7 +17,6 @@ const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['formatTempDir', 'benchOutputPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Plugin.benchOptions,
         nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_]\w*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))),
     }),
 ) {}
@@ -381,8 +380,6 @@ const plugin = Plugin({
                                                                 suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
                                                             });
                                                             const row = Plugin.bench(context, {
-                                                                root: node.root,
-                                                                name: node.name,
                                                                 dependsOn: buildDependencies,
                                                                 inputs: readInputs(inputs, 'default', '^default', context.platformInput),
                                                                 options: {

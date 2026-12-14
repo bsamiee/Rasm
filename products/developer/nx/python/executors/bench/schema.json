@@ -81,16 +81,6 @@
             "description": "Ref whose merge base with HEAD a paired run measures as its base",
             "default": "origin/main"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
-        },
-        "ledgerPath": {
-            "type": "string",
-            "minLength": 1,
-            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
-        },
         "updateBaseline": {
             "type": "boolean",
             "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",

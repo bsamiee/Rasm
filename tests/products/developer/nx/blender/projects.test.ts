@@ -93,7 +93,7 @@ describe('@rasm/nx-blender project inference', () => {
             'tests/libs/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
         });
         const withoutSupport = await workspace.graph(blender);
-        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender_host', baselinesPath: 'tests/benchmarks/baselines', suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } } });
+        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender_host', suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } } });
 
         const probe = graph.nodes['rasm-extension-tests']?.data;
 
@@ -117,7 +117,7 @@ describe('@rasm/nx-blender project inference', () => {
             executor: '@rasm/nx-blender:test-host',
             parallelism: false,
             dependsOn: ['pack'],
-            options: { mode: 'bench', baselinesDir: 'tests/benchmarks/baselines' },
+            options: { mode: 'bench' },
             configurations: { update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, gpu: { gpuBackend: 'auto', debugCycles: true }, viewport: { mode: 'viewport', gpuBackend: 'auto' }, smoke: { smoke: true } },
         });
     });

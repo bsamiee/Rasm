@@ -57,7 +57,6 @@ const Pyproject = Schema.Struct({
 });
 const OptionsSchema = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
-    ...Plugin.benchOptions,
     hostedManifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     typeCheckFiles: Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)).pipe(Schema.optionalKey),
 });
@@ -542,8 +541,6 @@ const plugin = Plugin({
                             const benchTarget = planned.bench.pipe(
                                 Option.map((t) =>
                                     Plugin.bench(context, {
-                                        root: member.root,
-                                        name: member.name,
                                         inputs: Array.dedupe(t.inputs),
                                         options: { cwd: t.entry.cwd, uvArgs: t.prefix, targets: leaves.map((at) => NxWorkspace.relativize(t.entry.cwd, at)), cacheDir: cachePath('pytest'), ...benchTimeout, env: t.entry.env, outputDir: benchOut, suite: member.name },
                                         configurations: { paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, memory: { mode: 'memory' } },

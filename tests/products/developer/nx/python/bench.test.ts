@@ -15,7 +15,7 @@ import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BENCH_OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' } as const;
+const BENCH_OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,7 +69,6 @@ describe('@rasm/nx-python:bench executor', () => {
     test('runs smoke and memory checks, requires a committed count baseline for gated runs, honors env overrides, and refuses regressions and partial updates', { timeout: 120_000 }, async ({ workspace }) => {
         uv.lock(workspace, benchWorkspaceFiles());
         const graph = await workspace.graph(python, BENCH_OPTIONS);
-        const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
 
         const argsLog = join(workspace.root, 'uv-args.log');
         const envLog = join(workspace.root, 'uv-env.log');
@@ -120,8 +119,6 @@ describe('@rasm/nx-python:bench executor', () => {
         const ledger = readFileSync(join(workspace.root, 'tests/benchmarks/ledger/decision.tsv'), 'utf-8');
 
         expect({
-            baselinesDir: benchOptions.baselinesDir,
-            ledgerPath: benchOptions.ledgerPath,
             ledgerRecordedRejection: ledger.includes('revert\tzero-tolerance') && ledger.includes('revert\tmedian-regression'),
             smoke: smoke.success,
             memory: memory.success,
@@ -141,8 +138,6 @@ describe('@rasm/nx-python:bench executor', () => {
             defaultEnv,
             overriddenEnv,
         }).toStrictEqual({
-            baselinesDir: 'tests/benchmarks/baselines',
-            ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
             ledgerRecordedRejection: true,
             smoke: true,
             memory: true,

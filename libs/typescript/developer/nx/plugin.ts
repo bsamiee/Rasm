@@ -672,7 +672,6 @@ const Plugin = Object.assign(
         joinInputs,
         hasConfig,
         outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
-        benchOptions: { baselinesPath: Schema.optionalKey(Schema.NonEmptyString), ledgerPath: Schema.optionalKey(Schema.NonEmptyString) } as const,
         help: (command: string, ...args: readonly string[]) => ({ command, example: Array.match(args, { onEmpty: () => ({}), onNonEmpty: (held) => ({ args: [...held] }) }) }),
         config: Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
             spec: Pick<Parameters<typeof evaluate<S>>[0], 'worker' | 'reply' | 'task' | 'fresh'> &
@@ -688,15 +687,11 @@ const Plugin = Object.assign(
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
         bench: (
-            context: Pick<PluginContext<{ readonly baselinesPath?: string; readonly ledgerPath?: string }>, 'executor' | 'options' | 'resolveOutput'>,
-            spec: Described &
-                Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & { readonly root: string; readonly name?: string; readonly tool?: string; readonly baselinesDir?: string; readonly ledgerPath?: string; readonly options?: Record.ReadonlyRecord<string, unknown> },
+            context: Pick<PluginContext<unknown>, 'executor'>,
+            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> },
         ): TargetRow => {
-            const baselinesDir = UndefinedOr.match(context.options.baselinesPath, { onUndefined: () => spec.baselinesDir, onDefined: (p) => context.resolveOutput(p, spec.root, spec.name) });
-            const ledgerPath = UndefinedOr.match(context.options.ledgerPath, { onUndefined: () => spec.ledgerPath, onDefined: (p) => context.resolveOutput(p, spec.root, spec.name) });
-            const options = { ...(baselinesDir !== undefined && { baselinesDir }), ...(ledgerPath !== undefined && { ledgerPath }), ...spec.options };
             const configurations = { update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, ...spec.configurations };
-            const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options, configurations, metadata: describe(spec) };
+            const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, configurations, metadata: describe(spec) };
             return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), target };
         },
     },

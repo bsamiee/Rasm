@@ -183,7 +183,7 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 |  [02]   | `-c smoke`                           | 1 round under `BENCH_SMOKE=1`, each case once with its oracle   | Nothing     |
 |  [03]   | `-c update`                          | Count rounds recorded after ratchet checks against `HEAD`       | Baseline    |
 |  [04]   | `-c update --forceBaselineReset`     | Baseline update without the ratchet                             | Baseline    |
-|  [05]   | `nx bench <project> -c smoke -- <f>` | Filtered run, refused outside smoke while `baselinesDir` is set | Nothing     |
+|  [05]   | `nx bench <project> -c smoke -- <f>` | Filtered run, refused outside smoke under a `benchmarks` folder | Nothing     |
 |  [06]   | `-c paired`                          | Merge-base and head rounds alternating in fresh processes       | Ledger rows |
 
 Default runs compare the [04] counts by class and leave `wall_ns` to `-c paired`:
@@ -198,7 +198,7 @@ Raw samples reach the gate through one path:
 - `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
 - `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone
-- Harnesses outside Vitest decode hyperfine exports through `Hyperfine` into the same `Suite` and call `BenchGate.open(...).check`
+- Harnesses outside Vitest run hyperfine through `Hyperfine.measure` into the same `Suite` and call `BenchGate.open(...).check`
 
 Paired configuration:
 - `BenchGate.base` writes `git archive <base>` into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there

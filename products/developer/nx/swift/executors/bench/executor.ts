@@ -168,7 +168,7 @@ const bench = Object.assign(
             const buildCache = buildCachePath === undefined ? Array.empty<string>() : SwiftPackage.buildCacheArgs(true, resolve(root, buildCachePath));
             const fs = yield* FileSystem.FileSystem;
             const gate = (suite: string, host: { readonly gpu?: string | undefined; readonly toolchain?: string | undefined } = {}) =>
-                BenchGate.open({ root, ecosystem: 'swift', suite, ...host, diagnostic: mode !== 'bench', words, ...(outputDir !== undefined && { artifact: resolve(root, outputDir, `${suite}.json`) }), ...gating });
+                BenchGate.open({ root, project: project.data.root, ecosystem: 'swift', suite, ...host, diagnostic: mode !== 'bench', words, ...(outputDir !== undefined && { artifact: resolve(root, outputDir, `${suite}.json`) }), ...gating });
             const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
                 const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env({ BENCHMARK_MODE: environment }), stdin: 'inherit' });
                 const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
@@ -257,7 +257,7 @@ const bench = Object.assign(
                                             Array.getSomes,
                                         );
                                     const first = yield* counts(0);
-                                    const stored = gating.baselinesDir !== undefined;
+                                    const stored = Option.isSome(BenchGate.layout(project.data.root));
                                     const previews = stored && Array.isReadonlyArrayNonEmpty(first) ? yield* decodeRuns(first) : [];
                                     const rest = stored
                                         ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((s) => opened.required(s, 'stored'))], Number.Order), Function.identity).slice(1), counts)

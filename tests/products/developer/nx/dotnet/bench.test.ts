@@ -79,7 +79,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     'benchmarks/Rhino/Rhino.csproj': RHINO,
                 }),
             })
-            .graph(plugin, { baselinesPath: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
+            .graph(plugin);
 
         const hostOf = (name: string): unknown => graph.nodes[name]?.data.metadata?.['host'];
         const [coreOptions, metalOptions, rhinoOptions] = await Promise.all([
@@ -118,8 +118,6 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     configuration: 'Release',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Core',
-                    baselinesDir: 'benchmarks/baselines',
-                    ledgerPath: 'benchmarks/ledger/decision.tsv',
                 },
                 configs: ['analysis', 'paired', 'proxy', 'release', 'simd', 'smoke', 'trace', 'update', 'update-force'],
             },
@@ -130,8 +128,6 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     project: 'benchmarks/Metal/Metal.csproj',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Metal',
-                    baselinesDir: 'benchmarks/baselines',
-                    ledgerPath: 'benchmarks/ledger/decision.tsv',
                     benchHost: 'metal',
                 },
                 configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update', 'update-force'],
@@ -145,8 +141,6 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     suite: 'Rhino',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Rhino',
-                    baselinesDir: 'benchmarks/baselines',
-                    ledgerPath: 'benchmarks/ledger/decision.tsv',
                     benchHost: 'rhino',
                 },
                 configs: ['analysis', 'headless', 'interface', 'paired', 'proxy', 'smoke', 'trace', 'update', 'update-force'],
@@ -251,7 +245,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
                 [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }),
                 ...report({ [`${folder}/Rhino.csproj`]: RHINO }),
             })
-            .graph(plugin, { baselinesPath: 'baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
+            .graph(plugin);
         Workspace.prependPath(join(workspace.root, '.bin'), {
             dotnet: [
                 'if [ "$1" = "build" ]; then exit 0; fi',
@@ -270,7 +264,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         });
         vi.stubEnv('FIXTURE_HEAD', join(workspace.root, folder));
         vi.stubEnv('FIXTURE_ORDER', processOrder);
-        const baseline = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rhino', suite: 'Rhino', cpuCores: 16, platform, arch });
+        const baseline = Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'rhino', suite: 'Rhino', cpuCores: 16, platform, arch });
         return { runReport, processOrder, task: { graph, project: 'Rhino', target: 'bench' }, baseline, ledger: join(workspace.root, 'benchmarks/ledger/decision.tsv') };
     });
 

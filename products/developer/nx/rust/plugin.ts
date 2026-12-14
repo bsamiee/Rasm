@@ -123,7 +123,7 @@ const extractDependencies = (manifest: typeof CargoManifest.Type, root: string, 
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${MANIFEST}`,
-    options: Schema.Struct({ benchOutputPath: Schema.optionalKey(Schema.NonEmptyString), ...Plugin.benchOptions }),
+    options: Schema.Struct({ benchOutputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     technology: 'rust',
     versionActions: true,
     dependencies: true,
@@ -391,7 +391,7 @@ const plugin = Plugin({
                     onEmpty: () => [],
                     onNonEmpty: (targets) => [
                         durable
-                            ? Plugin.bench(context, { root, name: projectName, inputs: SOURCES, options: { cwd, package: name, targets, ...(preferred !== undefined && { profile: preferred }), outputDir: benchOutputDir }, configurations: benchConfigs })
+                            ? Plugin.bench(context, { inputs: SOURCES, options: { cwd, package: name, targets, ...(preferred !== undefined && { profile: preferred }), outputDir: benchOutputDir }, configurations: benchConfigs })
                             : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false }) },
                     ],
                 });

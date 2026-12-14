@@ -22,7 +22,6 @@ const UNBOUNDED = { concurrency: 'unbounded' } as const;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.NonEmptyString),
-        ...Plugin.benchOptions,
         hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
         hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))),
     }),
@@ -286,8 +285,6 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...when(benchmarking, (held) => {
                 const base = configured(held, ({ builtStep, member }) => ({ tree, presets: [builtStep], executables: member.executables, outputDir: outputAt(member.directory, 'bench', 'bench') }));
                 const row = Plugin.bench(context, {
-                    root,
-                    name,
                     options: base.options,
                     configurations: { ...base.configurations, paired: { paired: true }, smoke: { smoke: true } },
                     inputs: taskInputs(held),

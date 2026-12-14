@@ -21,7 +21,6 @@ const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString),
-        ...Plugin.benchOptions,
         outputPath: Plugin.outputPath,
         ...Record.map({ wheelStore: '.cache/blender/wheels', credential: 'BLENDER_EXTENSIONS_TOKEN' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         testSupport: Schema.optionalKey(NxWorkspace.Root),
@@ -101,7 +100,7 @@ const plugin = Plugin({
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
-            const suiteTargets = ({ dir, workspace, dependsOn, name }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly name: string }) =>
+            const suiteTargets = ({ dir, workspace, dependsOn }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) =>
                     Struct.keys(SUITES)
                         .filter((group) => matched(dir, PATTERNS).some((each) => posix.basename(each).startsWith(`${group}_`)))
@@ -113,12 +112,12 @@ const plugin = Plugin({
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             return group === 'bench'
-                                ? Plugin.bench(context, { root: dir, name, executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
+                                ? Plugin.bench(context, { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
                                 : { verb, target: { executor: executor('test-host'), cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration };
                         }),
                 );
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
-            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, workspace, dependsOn: [packTarget], name: projectName }));
+            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, workspace, dependsOn: [packTarget] }));
             const extraSuites = suiteDirs(file);
             const workspaceSources = owner === undefined ? roots.map((dir) => located(dir, Pyproject.file)) : [located(owner, 'uv.lock'), located(owner, Pyproject.file)];
             return {
@@ -188,7 +187,7 @@ const plugin = Plugin({
                         extraSuites
                             .flatMap((dir) => {
                                 const suiteName = nameOf(dir) ?? `${declared.id}-tests`;
-                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets({ dir, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }], name: suiteName }) }));
+                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets({ dir, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }] }) }));
                             })
                             .filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), targets }],

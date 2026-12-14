@@ -31,7 +31,7 @@
         "ecosystem": {
             "type": "string",
             "minLength": 1,
-            "description": "Ecosystem key under baselinesDir (typescript or metadata.host such as adobe)",
+            "description": "Ecosystem key under the baselines folder (typescript or metadata.host such as adobe)",
             "default": "typescript"
         },
         "rounds": {
@@ -40,16 +40,6 @@
             "exclusiveMinimum": 0,
             "description": "Number of fresh-process Vitest rounds merged into the sample distribution",
             "default": 3
-        },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
-        },
-        "ledgerPath": {
-            "type": "string",
-            "minLength": 1,
-            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
             "type": "boolean",

@@ -14,17 +14,13 @@
                 "hostedManifests": ["blender_manifest.toml"],
                 "outputPath": ".artifacts/uv/{projectName}",
                 "environmentPath": ".cache/uv/envs",
-                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}",
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
             }
         },
         {
             "plugin": "@rasm/nx-blender",
             "options": {
                 "outputPath": ".artifacts/blender/{projectName}",
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv",
                 "testSupport": "tests/support/python/blender_host",
                 "suites": {
                     "tests/benchmarks/python/blender/darkroom": { "manifest": "products/apps/blender/darkroom/blender_manifest.toml", "ui": true },
@@ -37,8 +33,6 @@
             "plugin": "@rasm/nx-swift",
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv",
                 "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] }
             }
         },
@@ -47,34 +41,18 @@
             "options": {
                 "includes": ["libs/cpp"],
                 "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
-                "checks": ["**/*.metal"],
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+                "checks": ["**/*.metal"]
             }
         },
-        {
-            "plugin": "@rasm/nx-rust",
-            "options": {
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
-            }
-        },
+        "@rasm/nx-rust",
         {
             "plugin": "@rasm/nx-cpp",
             "options": {
                 "outputPath": ".artifacts/cmake/projects/{projectName}",
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv",
                 "hostPackages": { "rhino_sdk_cpp": "rhino" }
             }
         },
-        {
-            "plugin": "@rasm/nx-dotnet",
-            "options": {
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
-            }
-        },
+        "@rasm/nx-dotnet",
         {
             "plugin": "@rasm/nx-rhino",
             "options": {
@@ -128,9 +106,7 @@
             "plugin": "@rasm/nx-vitest",
             "include": ["**/vitest.config.*"],
             "options": {
-                "outputPath": ".artifacts/vitest/{projectName}",
-                "baselinesPath": "tests/benchmarks/baselines",
-                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+                "outputPath": ".artifacts/vitest/{projectName}"
             }
         },
         {

@@ -37,6 +37,7 @@ const bench = executor(
                     (suite) =>
                         BenchGate.open({
                             root,
+                            project: project.data.root,
                             ecosystem: 'metal',
                             suite: suite.suite,
                             gpu,

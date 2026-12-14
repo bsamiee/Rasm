@@ -66,7 +66,7 @@ const testHost = executor(
         );
         const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => (benchmark ? '.artifacts/bench/blender' : path.join(tmpdir(), 'blender-tests'))), project.name, mode);
         yield* fs.makeDirectory(directory, { recursive: true });
-        const gate = yield* BenchGate.open({ root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, artifact: path.join(directory, 'suite.json'), ...floors, ...gating });
+        const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, artifact: path.join(directory, 'suite.json'), ...floors, ...gating });
         const session = Effect.fnUntraced(function* () {
             const artifacts = yield* timed ? fs.makeTempDirectoryScoped({ directory }) : fs.makeTempDirectory({ directory });
             yield* Console.log(`Blender test artifacts: ${artifacts}`);

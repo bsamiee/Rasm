@@ -124,15 +124,15 @@ def test_bench(benchmark, bench_probe) -> None:
             },
             folder,
         );
-        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines', hostedManifests: ['host_manifest.toml'] });
+        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', hostedManifests: ['host_manifest.toml'] });
         const benchTarget = graph.nodes['library']?.data.targets?.['bench'];
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
 
         const tested = await workspace.run({ graph, project: 'library', target: 'test' });
         const smoked = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
-        const timed = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
-        const { ecosystem, suite, host } = Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, benchOptions.outputDir, 'library.suite.json'), 'utf-8'));
+        const timed = await workspace.execute(bench, { graph, project: 'library', target: 'bench' });
+        const { suite } = Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, benchOptions.outputDir, 'library.suite.json'), 'utf-8'));
 
         expect({
             benchExecutor: benchTarget?.executor,
@@ -140,14 +140,13 @@ def test_bench(benchmark, bench_probe) -> None:
             benchParallelism: benchTarget?.parallelism,
             benchConfigs: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
             benchOutputDir: benchOptions.outputDir,
-            benchBaselinesDir: benchOptions.baselinesDir,
             retainsTimeoutConfig: benchOptions.timeoutPlugin,
             benchTags: graph.nodes['library']?.data.tags,
             hostedRoot: graph.nodes['hosted']?.data.root,
             hostedTargets: ['test' in hostedTargets, 'bench' in hostedTargets, 'check' in hostedTargets],
             testPassed: tested.success && tested.terminalOutput.includes('1 passed'),
             benchPassed: smoked.success && timed.success,
-            recordedBaseline: existsSync(Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem, suite, ...host })),
+            suite,
             artifactsWritten: [existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library')), existsSync(join(workspace.root, folder, '.benchmarks'))],
         }).toStrictEqual({
             benchExecutor: '@rasm/nx-python:bench',
@@ -155,14 +154,13 @@ def test_bench(benchmark, bench_probe) -> None:
             benchParallelism: false,
             benchConfigs: ['memory', 'paired', 'smoke', 'update', 'update-force'],
             benchOutputDir: '.artifacts/pytest-benchmark/library',
-            benchBaselinesDir: 'tests/benchmarks/baselines',
             retainsTimeoutConfig: true,
             benchTags: ['release'],
             hostedRoot: 'proj/hosted',
             hostedTargets: [false, false, true],
             testPassed: true,
             benchPassed: true,
-            recordedBaseline: true,
+            suite: 'library',
             artifactsWritten: [true, false],
         });
     });

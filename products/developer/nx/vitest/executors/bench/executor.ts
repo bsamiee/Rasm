@@ -19,7 +19,7 @@ const bench = executor(
         ...Struct.omit(run.options.fields, ['benchmark']),
         outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where benchmark JSON output is written' }),
         suiteArtifactsDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Dedicated directory of provider-written Suite JSON artifacts, cleared before each round and checked against measured task coverage' }),
-        ecosystem: executor.defaulted(Schema.NonEmptyString, 'typescript', 'Ecosystem key under baselinesDir (typescript or metadata.host such as adobe)'),
+        ecosystem: executor.defaulted(Schema.NonEmptyString, 'typescript', 'Ecosystem key under the baselines folder (typescript or metadata.host such as adobe)'),
         rounds: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 3, 'Number of fresh-process Vitest rounds merged into the sample distribution'),
         ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
         smoke: executor.defaulted(Schema.Boolean, false, 'Runs a single smoke round with BENCH_SMOKE=1 without baseline gating or updates'),
@@ -29,7 +29,7 @@ const bench = executor(
     }).annotate({ description: 'Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/benchmark statistical gating' }),
     function* ({ config, projects, attachmentsDir, outputDir, suiteArtifactsDir, ecosystem, rounds, smoke, paired, pairs, baseRef, __unparsed__, ...gating }, { root, project, targetName = 'bench' }) {
         const suiteName = NxWorkspace.slug(project.name);
-        const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic: smoke || paired, words: __unparsed__, ...(outputDir !== undefined && { artifact: join(root, outputDir, `${suiteName}.json`) }), ...gating });
+        const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem, suite: suiteName, diagnostic: smoke || paired, words: __unparsed__, ...(outputDir !== undefined && { artifact: join(root, outputDir, `${suiteName}.json`) }), ...gating });
         yield* paired && (smoke || Array.isReadonlyArrayNonEmpty(__unparsed__)) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired benchmarking requires the full measured suite' }, suiteName)) : Effect.void;
         const artifactDirectory = UndefinedOr.map(suiteArtifactsDir, (dir) => join(root, dir));
         yield* Effect.gen(function* () {

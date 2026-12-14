@@ -48,6 +48,7 @@
 
 ## [05]-[BASELINES]
 
+- Store count baselines under `baselines/` of the nearest `benchmarks` folder holding the project, and measure a project outside one ungated
 - Key count baselines by ecosystem, machine profile, toolchain, and complete suite. Store instrumentation metadata with samples
 - Preserve ISA feature identity for retired instructions when runtime dispatch selects code by CPU features
 - Store count series and fresh-process boundaries. Keep timing observations in artifacts for the paired run
@@ -56,6 +57,7 @@
 
 ## [06]-[LEDGER]
 
+- Append rows to `ledger/decision.tsv` of the `benchmarks` folder holding the project
 - Record head and comparison commits, comparison mode, case, metric, statistic, unit, number of observations, shift, interval, p, q, and decision
 - Leave probability fields empty for exact count comparisons. Leave unavailable intervals empty
 - Keep one row per test and preserve raw observations in the run artifact or count baseline

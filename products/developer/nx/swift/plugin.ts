@@ -58,7 +58,6 @@ const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath
 const SparkleOptions = Schema.Struct({ remote: Schema.NonEmptyString, credentials: Schema.String.pipe(Schema.Array, Schema.optionalKey), env: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) });
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Plugin.benchOptions,
         outputPath: Schema.optionalKey(Schema.NonEmptyString),
         exportOptions: Schema.optionalKey(Schema.NonEmptyString),
         targetInputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)).pipe(Schema.optionalKey),
@@ -487,8 +486,6 @@ const plugin = Plugin({
                                       const outputDir = UndefinedOr.map(options.outputPath, (tpl) => resolveOutput(tpl, target.at, target.name));
                                       const benchRow: TargetRow = gated
                                           ? Plugin.bench(context, {
-                                                root: target.at,
-                                                name: target.name,
                                                 technology: 'swift',
                                                 inputs: suiteInputs,
                                                 options: { packagePath: folder, target: target.name, ...(reader.buildCaching && { buildCachePath: casPath }), ...(outputDir !== undefined && { outputDir }) },

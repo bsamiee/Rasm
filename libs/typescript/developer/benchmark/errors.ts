@@ -6,6 +6,7 @@ import { Effect, FileSystem, Option, Schema } from 'effect';
 class BenchmarkError extends ReasonError.tagged<BenchmarkError>()('BenchmarkError', {
     Undecodable: { files: Schema.Array(Schema.String) },
     Missing: { expected: Schema.String, searched: Schema.String.pipe(Schema.Array, Schema.optionalKey) },
+    Mismatch: { field: Schema.optionalKey(Schema.String), expected: Schema.String, actual: Schema.String },
     Refused: { detail: Schema.String, findings: Schema.String.pipe(Schema.Array, Schema.optionalKey) },
 }) {
     static readonly decode =

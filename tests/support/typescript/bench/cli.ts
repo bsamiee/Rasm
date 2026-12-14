@@ -4,7 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import type { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
-import { Array, Effect, Option, Schema, Struct } from 'effect';
+import { Effect, Option, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { searchForWorkspaceRoot } from 'vite';
 
@@ -45,8 +45,7 @@ const BenchCli = {
         readonly host?: Partial<NonNullable<Suite['host']>>;
     }) => {
         const workspace = searchForWorkspaceRoot(project);
-        const start = relative(workspace, project).split(sep).join('/') || '.';
-        const hub = Array.findFirst([start, ...Array.unfold(start, (at) => Option.liftPredicate(posix.dirname(at), (parent) => parent !== at).pipe(Option.map((parent) => [parent, parent] as const)))], (at) => posix.basename(at) === 'benchmarks');
+        const root = relative(workspace, project).split(sep).join(posix.sep);
         return Command.make(
             name,
             {
@@ -62,14 +61,6 @@ const BenchCli = {
                 const paired = Option.isSome(baseRef);
                 yield* paired && (role.diagnostic || role.updateBaseline) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired --base-ref runs require a non-diagnostic mode without baseline updates' }, name)) : Effect.void;
                 const selectedSuites = suite === 'all' ? suites : [suite];
-                const baselinesDir = hub.pipe(
-                    Option.map((at) => posix.join(at, 'baselines')),
-                    Option.getOrUndefined,
-                );
-                const ledgerPath = hub.pipe(
-                    Option.map((at) => posix.join(at, 'ledger/decision.tsv')),
-                    Option.getOrUndefined,
-                );
                 const staged = yield* Option.match(baseRef, {
                     onNone: () => Effect.succeedNone,
                     onSome: (ref) => BenchGate.base({ root: workspace, ref, ...(install !== null && { install }) }).pipe(Effect.asSome),
@@ -88,11 +79,10 @@ const BenchCli = {
                     Effect.fnUntraced(function* (selected) {
                         const gate = yield* BenchGate.open({
                             root: workspace,
+                            project: root,
                             ecosystem,
                             suite: selected,
                             artifact: join(workspace, '.artifacts/bench', ecosystem, `${selected}.json`),
-                            ...(baselinesDir !== undefined && { baselinesDir }),
-                            ...(ledgerPath !== undefined && { ledgerPath }),
                             ...DEFAULT_THRESHOLDS,
                             ...thresholds,
                             diagnostic: role.diagnostic || paired,

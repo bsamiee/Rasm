@@ -43,7 +43,7 @@ describe('benchmark runs', () => {
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
-    it('resolves baseline, ledger, and host ecosystem options from plugin options and project metadata', async ({ workspace }) => {
+    it('resolves the host ecosystem option from project metadata', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
@@ -54,12 +54,12 @@ describe('benchmark runs', () => {
                 'benchmarks/host/vitest.config.ts': 'export default {};',
                 'benchmarks/host/sum.bench.ts': BENCHMARK_FILE,
             })
-            .graph(plugin, { baselinesPath: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
+            .graph(plugin);
 
         expect(graph.nodes['headless']?.data.tags ?? []).toStrictEqual([]);
         expect(graph.nodes['host']?.data.tags ?? []).toStrictEqual([]);
-        expect(graph.nodes['headless']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
-        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv', ecosystem: 'fixture' });
+        expect(graph.nodes['headless']?.data.targets?.['bench']?.options).not.toHaveProperty('ecosystem');
+        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'fixture' });
     });
 
     it('selects a package and preserves its benchmark identity under the shared configuration', async ({ workspace }) => {
@@ -122,9 +122,9 @@ describe('benchmark runs', () => {
         const graph = await workspace
             .write({
                 ...ROOT,
-                'libs/adobe-suite/package.json': '{"name":"adobe-suite","type":"module","nx":{"metadata":{"host":"adobe"}}}',
-                'libs/adobe-suite/vitest.config.ts': 'export default {};\n',
-                'libs/adobe-suite/kernel.bench.ts': [
+                'benchmarks/adobe-suite/package.json': '{"name":"adobe-suite","type":"module","nx":{"metadata":{"host":"adobe"}}}',
+                'benchmarks/adobe-suite/vitest.config.ts': 'export default {};\n',
+                'benchmarks/adobe-suite/kernel.bench.ts': [
                     "import { env } from 'node:process';",
                     "import { it } from 'vitest';",
                     "it('metered', ({ bench, task }) => {",
@@ -134,8 +134,8 @@ describe('benchmark runs', () => {
                     '});',
                 ].join('\n'),
             })
-            .graph(plugin, { baselinesPath: 'baselines', outputPath: '.artifacts/vitest/{projectName}', ledgerPath: 'ledger.tsv' });
-        const baselineHost = join(workspace.root, 'baselines/adobe', [platform, arch, availableParallelism()].join('-'));
+            .graph(plugin, { outputPath: '.artifacts/vitest/{projectName}' });
+        const baselineHost = join(workspace.root, 'benchmarks/baselines/adobe', [platform, arch, availableParallelism()].join('-'));
         const task = { graph, project: 'adobe-suite', target: 'bench' };
 
         expect(graph.nodes['adobe-suite']?.data.tags ?? []).toStrictEqual([]);
@@ -169,7 +169,7 @@ describe('benchmark runs', () => {
 
         await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
 
-        const ledger = await Stream.make(readFileSync(join(workspace.root, 'ledger.tsv'), 'utf-8')).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect, Effect.runPromise);
+        const ledger = await Stream.make(readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8')).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect, Effect.runPromise);
 
         expect(readFileSync(baselineFile, 'utf-8')).toBe(loosenedDisk);
         expect(ledger).toMatchObject([

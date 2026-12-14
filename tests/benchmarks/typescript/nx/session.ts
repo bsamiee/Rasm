@@ -29,7 +29,6 @@ const ROLE_METRICS = {
     daemon: 'daemon_wall_ns',
     'task-worker': 'task_worker_wall_ns',
 } as const;
-const METRICS = ['time_wall_clock', 'time_cpu', 'memory_peak_resident', 'instructions'];
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'] as const;
 const GIT_IDENTITY = {
     GIT_AUTHOR_NAME: 'rasm-bench',
@@ -89,8 +88,6 @@ const wallMsOf = (entries: readonly { readonly durationMs: number; readonly star
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const NxSession = {
-    stopDaemon: (workspace: string) => [execPath, resolveNx(workspace), 'reset', '--onlyDaemon'] as const,
-
     clone: Effect.fnUntraced(function* (workspace: string, { initGit = true }: { readonly initGit?: boolean } = {}) {
         const fs = yield* FileSystem.FileSystem;
         const destination = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }).pipe(Effect.flatMap((at) => fs.realPath(at)));
@@ -189,9 +186,15 @@ const NxSession = {
                 const output = join(directory, 'output.txt');
                 const tasksProfile = join(directory, 'tasks.json');
                 yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })));
-                const command = yield* Effect.fromResult(CommandLine.join([execPath, nxBin, ...args]));
-                const prepared = yield* Effect.forEach(Array.fromNullishOr(prepare), (words) => Effect.fromResult(CommandLine.join(words)));
-                const { stdout } = yield* run(['hyperfine', '--shell=none', '--style=none', `--runs=${mode === 'smoke' || mode === 'profile' ? 1 : runs}`, `--metrics=${METRICS.join(',')}`, `--output=${output}`, '--export-json=-', ...prepared.map((words) => `--prepare=${words}`), command], {
+                const prepared = yield* Option.fromUndefinedOr(prepare).pipe(
+                    Option.map((words) => Effect.fromResult(CommandLine.join(words))),
+                    Effect.transposeOption,
+                );
+                const processed = yield* Hyperfine.measure([execPath, nxBin, ...args], {
+                    name,
+                    runs: mode === 'smoke' || mode === 'profile' ? 1 : runs,
+                    output,
+                    prepare: Option.getOrUndefined(prepared),
                     cwd: workspace,
                     env: {
                         ...variables,
@@ -200,9 +203,7 @@ const NxSession = {
                         ...((mode === 'profile' || profileTasks) && { NX_PROFILE: tasksProfile }),
                         ...(mode === 'profile' && { NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--cpu-prof', `--cpu-prof-dir=${directory}`].join(' ') }),
                     },
-                    extendEnv: false,
                 });
-                const processed = yield* Hyperfine.entries(stdout, name);
                 const server = yield* NxWorkspace.read(join(variables.NX_WORKSPACE_DATA_DIRECTORY, 'd/server-process.json')).pipe(Effect.flatMap((text) => text.pipe(Option.map(Schema.decodeEffect(ServerProcess)), Effect.transposeOption)));
                 const resident = yield* server.pipe(
                     Option.map(({ processId }) =>

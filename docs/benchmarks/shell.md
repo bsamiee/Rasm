@@ -52,12 +52,12 @@ tests/benchmarks/shell/commands/   @rasm/bench-commands: published commands and 
 ├── cli.ts                         entry: shared bench CLI call with suites
 ├── suites.ts                      suite rows: argv, parameters, setup, prepare, oracle
 └── inputs/                        recorded protocol and hook messages
-tests/support/typescript/bench/command.ts             CommandSession: scratch folder, fixed env, hyperfine argv, oracle output
+tests/support/typescript/bench/command.ts             CommandSession: scratch folder, fixed env, oracle output
 ```
 
 Project shape follows the bench layout rule, one project per build unit a host or toolchain separates, with suites as the inner axis:
-- `Hyperfine`, which gate.md specifies, reads every hyperfine export of this project and of `@rasm/bench-nx`
-- `CommandSession` owns the process half: scratch folder, fixed environment with `extendEnv: false`, hyperfine argv, and oracle output files
+- `Hyperfine.measure` builds each hyperfine call here and in `@rasm/bench-nx` with named host metrics and `extendEnv: false`
+- `CommandSession` holds the scratch folder, fixed environment, and oracle output files
 - `cli.ts` calls `BenchCli` from `@rasm/testing/bench/cli`, so the project holds its suite table alone
 - Drivers stay TypeScript, as `BenchGate`, `Suite`, and `Policy` are TypeScript and Rasm manifests hold no `scripts` or `project.json`
 
@@ -153,7 +153,7 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 Default runs gate `instructions` and `resident_peak_bytes` as sampled counts, and Linux rows gate `cache_misses` and `branch_misses` the same way. `wall_ns`, `cpu_ns`, and `cycles` compare under `-c paired` alone. Rounds per side satisfy `2 / C(2r, r) < alpha / m` for m sampled series, and `BenchGate` computes r and the pair count from the first round, each timed run counting as one fresh-process round. Hyperfine rows take the gate's process floor and `minDeltaRatio`, and harnesses pass no thresholds.
 
 Raw samples reach the gate through one path:
-1. `hyperfine --export-json=-` writes schema version 2, which `Hyperfine.entries` decodes
+1. `hyperfine --export-json=-` writes schema version 2, which `Hyperfine.measure` decodes
 2. `Suite.merge` joins gate rounds into `rounds`, and a round whose metric set differs fails the suite
 3. `BenchGate.open({ ecosystem: 'shell', suite: <suite>, ... })` validates the `Suite` and calls the gate
 

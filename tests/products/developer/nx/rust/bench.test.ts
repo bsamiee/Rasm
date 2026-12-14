@@ -15,10 +15,11 @@ import { test } from '#/fixtures';
 
 const sources = {
     '.gitignore': '/target/\n/.artifacts/\n/node_modules/\n/.nx/\n/.cargo-home/\n',
-    'Cargo.toml':
+    'Cargo.toml': '[workspace]\nmembers = ["benchmarks/bench_fixture"]\nresolver = "3"\n',
+    'benchmarks/bench_fixture/Cargo.toml':
         '[package]\nname = "bench-fixture"\nedition = "2024"\npublish = false\nautobenches = false\n\n[lib]\nbench = false\n\n[package.metadata.nx]\nhost = "metal"\n\n[[bench]]\nname = "timing"\nharness = false\n\n[[bench]]\nname = "alloc"\nharness = false\n\n[[bench]]\nname = "counters"\nharness = false\n\n[[bench]]\nname = "paired"\nharness = false\n',
-    'src/lib.rs': '',
-    'benches/timing.rs': [
+    'benchmarks/bench_fixture/src/lib.rs': '',
+    'benchmarks/bench_fixture/benches/timing.rs': [
         'fn main() {',
         '    if std::env::args().any(|arg| arg == "--test") { return; }',
         '    let root = std::path::PathBuf::from(std::env::var("CRITERION_HOME").unwrap());',
@@ -28,7 +29,7 @@ const sources = {
         '    std::fs::write(folder.join("sample.json"), r#"{"iters":[2,4,8,16,32,64],"times":[20,40,80,160,320,640]}"#).unwrap();',
         '}',
     ].join('\n'),
-    'benches/alloc.rs': [
+    'benchmarks/bench_fixture/benches/alloc.rs': [
         'fn main() {',
         '    let args: Vec<String> = std::env::args().collect();',
         '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
@@ -37,7 +38,7 @@ const sources = {
         '    std::fs::write(path, output).unwrap();',
         '}',
     ].join('\n'),
-    'benches/counters.rs': [
+    'benchmarks/bench_fixture/benches/counters.rs': [
         'fn main() {',
         '    let args: Vec<String> = std::env::args().collect();',
         '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
@@ -47,7 +48,7 @@ const sources = {
         '    std::fs::write(path, output).unwrap();',
         '}',
     ].join('\n'),
-    'benches/paired.rs': [
+    'benchmarks/bench_fixture/benches/paired.rs': [
         'fn main() {',
         '    let args: Vec<String> = std::env::args().collect();',
         '    if args[1] == "list" { println!("kernel"); return; }',
@@ -76,7 +77,7 @@ describe('benchmark inference and execution', () => {
     test.afterEach(() => vi.unstubAllEnvs());
 
     test('isolates timing artifacts, explicitly records exact and sampled counts, and rejects retained bytes and instruction regressions', { timeout: 120_000 }, async ({ workspace }) => {
-        const graph = await workspace.write(sources).graph(rust, { baselinesPath: 'baselines', ledgerPath: 'ledger/decision.tsv' });
+        const graph = await workspace.write(sources).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const git = workspace.committed();
 
@@ -87,7 +88,7 @@ describe('benchmark inference and execution', () => {
                 bench: {
                     executor: '@rasm/nx-rust:bench',
                     parallelism: false,
-                    options: { baselinesDir: 'baselines', ledgerPath: 'ledger/decision.tsv', profile: 'timing' },
+                    options: { profile: 'timing' },
                     configurations: {
                         update: { updateBaseline: true },
                         'update-force': { updateBaseline: true, forceBaselineReset: true },
@@ -107,7 +108,7 @@ describe('benchmark inference and execution', () => {
             .trim();
         const output = Schema.decodeUnknownSync(Schema.Struct({ outputDir: Schema.String }))(graph.nodes['bench_fixture']?.data.targets?.['bench']?.options).outputDir;
         const timing = join(workspace.root, output, 'timing/timing/suite.json');
-        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}`, cpuCores: availableParallelism(), toolchain });
+        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}`, cpuCores: availableParallelism(), toolchain });
         const alloc = baseline('alloc');
         const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
         const smokeUpdated = existsSync(timing);
@@ -139,7 +140,7 @@ describe('benchmark inference and execution', () => {
             loosened: refused(/floor-guard rejected loosened benchmark baseline/u)(loosened),
             counterRegression: refused(/instructions/u)(counterRegression),
             unchanged: readFileSync(alloc, 'utf-8') === prior,
-            recorded: readFileSync(join(workspace.root, 'ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
+            recorded: readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
         }).toStrictEqual({
             smoke: true,
             smokeUpdated: false,
@@ -158,7 +159,7 @@ describe('benchmark inference and execution', () => {
     });
 
     test('builds the merge-base Tango binary and compares raw CSV samples against the head build', { timeout: 240_000 }, async ({ workspace }) => {
-        const graph = await workspace.write(sources).graph(rust, { ledgerPath: 'ledger/decision.tsv' });
+        const graph = await workspace.write(sources).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         workspace.committed();
         const task = { graph, project: 'bench_fixture', target: 'bench', configuration: 'paired' };

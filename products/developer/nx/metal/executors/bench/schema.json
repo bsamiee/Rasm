@@ -17,16 +17,6 @@
             "type": "boolean",
             "description": "Default from NX_DRY_RUN"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
-        },
-        "ledgerPath": {
-            "type": "string",
-            "minLength": 1,
-            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
-        },
         "updateBaseline": {
             "type": "boolean",
             "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",

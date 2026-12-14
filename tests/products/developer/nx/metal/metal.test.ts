@@ -72,8 +72,6 @@ describe('@rasm/nx-metal static analysis and AIR recursion checks', () => {
             headers: ['libs/cpp/graphics/shading/**/*.h'],
             checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'],
             productsDir: '.cache/swiftpm/Release',
-            baselinesPath: 'tests/benchmarks/baselines',
-            ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
         });
 
         const [effectsOptions, rootOptions, benchOptions] = await Promise.all([
@@ -99,14 +97,14 @@ describe('@rasm/nx-metal static analysis and AIR recursion checks', () => {
             effectsIncludes: effectsOptions.groups.flatMap(({ includes }) => includes),
             rootUnits: rootOptions.groups.flatMap(({ units }) => units),
             matchedEffectsInputs,
-            benchOptions: { productsDir: benchOptions.productsDir, baselinesDir: benchOptions.baselinesDir, ledgerPath: benchOptions.ledgerPath },
+            productsDir: benchOptions.productsDir,
         }).toStrictEqual({
             nodes: ['Effects', 'workspace-root'],
             effectsUnits: ['libs/cpp/graphics/vector/winding.metal', 'libs/swift/ui/Effects/Metal/demo.metal'],
             effectsIncludes: ['libs/swift/ui/Effects/Metal', 'libs/swift/graphics/ShaderLayout/include', 'libs/cpp/graphics/vector', 'libs/cpp/graphics/shading'],
             rootUnits: ['tests/shader.metal'],
             matchedEffectsInputs: ['libs/swift/ui/Effects/Metal/demo.metal', 'libs/swift/ui/Effects/Metal/surface.h', 'libs/swift/graphics/ShaderLayout/include/layout.h', 'libs/cpp/graphics/vector/winding.metal', 'libs/cpp/graphics/shading/primitives.h'],
-            benchOptions: { productsDir: '.cache/swiftpm/Release', baselinesDir: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' },
+            productsDir: '.cache/swiftpm/Release',
         });
     });
 

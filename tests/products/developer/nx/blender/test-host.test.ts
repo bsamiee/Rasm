@@ -21,8 +21,6 @@ const SETTINGS = {
     outputPath: '.artifacts/blender/{projectName}',
     testSupport: 'tests/support/python/blender_host',
     artifactsPath: '.artifacts/blender',
-    baselinesPath: 'tests/benchmarks/baselines',
-    ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
     suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } },
 };
 const BENCH_VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', ru_maxrss_bytes: 1_048_576, phys_footprint_bytes: 2_097_152, instructions: 500_000, pcore_ratio: 0.99 };

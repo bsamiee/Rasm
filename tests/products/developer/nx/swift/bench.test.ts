@@ -17,7 +17,6 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BENCH_OPTIONS = { baselinesPath: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' } as const;
 const PACKAGE = 'tests/benchmarks/swift';
 const COMPILER = 'swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)';
 const BENCHMARK_WORKSPACE = {
@@ -69,7 +68,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin, BENCH_OPTIONS);
+            .graph(swiftPlugin);
         const packaged = graph.nodes['swift-benchmarks']?.data;
         const suite = graph.nodes['CoreBenchmarks']?.data;
         const benchTarget = suite?.targets?.['bench'];
@@ -127,7 +126,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
             hasCoreSourceInput: true,
             hasCoreEdge: true,
             hasSuiteEdge: true,
-            gated: { packagePath: PACKAGE, target: 'CoreBenchmarks', baselinesDir: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' },
+            gated: { packagePath: PACKAGE, target: 'CoreBenchmarks' },
             update: { packagePath: PACKAGE, target: 'CoreBenchmarks', updateBaseline: true },
             smoke: { packagePath: PACKAGE, target: 'CoreBenchmarks', mode: 'smoke' },
             stacks: { packagePath: PACKAGE, target: 'CoreBenchmarks', mode: 'stacks' },
@@ -139,7 +138,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin, BENCH_OPTIONS);
+            .graph(swiftPlugin);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const samples = join(workspace.root, '.artifacts/swift/CoreBenchmarks/samples');
@@ -180,7 +179,7 @@ describe('@rasm/nx-swift:bench executor', () => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin, BENCH_OPTIONS);
+            .graph(swiftPlugin);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const argsLog = join(workspace.root, 'swift-args.log');
         Workspace.prependPath(join(workspace.root, '.bin'), {

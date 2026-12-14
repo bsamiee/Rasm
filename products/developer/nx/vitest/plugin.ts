@@ -35,7 +35,7 @@ const Reply = Schema.Struct({
 const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
-    options: Schema.Struct({ ...Plugin.benchOptions, ...Struct.Record(['outputPath', 'suiteArtifactsPath'], Schema.optionalKey(Schema.NonEmptyString)) }),
+    options: Schema.Struct(Struct.Record(['outputPath', 'suiteArtifactsPath'], Schema.optionalKey(Schema.NonEmptyString))),
     nodes: (_missed, context) => {
         const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
         const codegen = targetName('codegen');
@@ -166,7 +166,6 @@ const plugin = Plugin({
                                       ...(benched.length > 0 && !Option.exists(benchExecutor, (named) => named !== executor('bench'))
                                           ? [
                                                 Plugin.bench(context, {
-                                                    root,
                                                     technology: 'vitest',
                                                     help: `${exec()} vitest bench --help`,
                                                     dependsOn: [...configInput.dependsOn, ...(providerCodegen.length > 0 ? [{ projects: providerCodegen, target: codegen }] : [])],

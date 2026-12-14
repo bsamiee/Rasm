@@ -10,7 +10,6 @@ import { Metal } from '#/metal';
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Plugin.benchOptions,
         ...Struct.Record(['outputPath', 'productsDir'] as const, Schema.optionalKey(Schema.NonEmptyString)),
         ...Struct.Record(['manifests', 'includes', 'headers', 'checks'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
     }),
@@ -76,7 +75,6 @@ const plugin = Plugin({
                                   ...(projectRoot === ownerRoot && options.productsDir !== undefined
                                       ? [
                                             Plugin.bench(context, {
-                                                root: projectRoot,
                                                 tool: 'metal',
                                                 technology: 'metal',
                                                 description: 'Measures compiled Metal pipeline binary sizes via metal-tt and metal-objdump',
