@@ -46,39 +46,34 @@ public abstract partial record Interior {
         public static Fin<Planar> Validated(Curve curve, Plane plane)
             => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.IsClosed), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
                 .Apply((_, _) => new Planar(curve, plane)).As();
-
-        internal double Reach(Point3d point) => Proximity.Distance(Curve, Plane.ClosestPoint(point));
     }
 
     public PointContainment Contains(Tolerances tolerances, Point3d point)
-        => Switch(
-            (Point: point, Tolerance: tolerances.Absolute),
-            solid: static (at, solid) => Classified(at.Point, at.Tolerance, solid.Extent, solid.Brep.IsPointInside),
-            closed: static (at, closed) => Classified(at.Point, at.Tolerance, closed.Extent, closed.Mesh.IsPointInside),
-            planar: static (at, planar) => planar.Curve.Contains(at.Point, planar.Plane, at.Tolerance));
+        => Distance(tolerances, point) switch {
+            < 0d => PointContainment.Inside,
+            0d => PointContainment.Coincident,
+            > 0d => PointContainment.Outside,
+            double.NaN => PointContainment.Unset,
+        };
 
     public double Distance(Tolerances tolerances, Point3d point)
         => Switch(
             (Point: point, Tolerance: tolerances.Absolute),
-            solid: static (at, solid) => Signed(at.Point, at.Tolerance, Proximity.Distance(solid.Brep, at.Point), solid.Extent, solid.Brep.IsPointInside),
-            closed: static (at, closed) => Signed(at.Point, at.Tolerance, Proximity.Distance(closed.Mesh, at.Point), closed.Extent, closed.Mesh.IsPointInside),
+            solid: static (at, solid) => Signed(at.Point, at.Tolerance, solid.Brep.ClosestPoint(at.Point), solid.Extent, solid.Brep.IsPointInside),
+            closed: static (at, closed) => Signed(at.Point, at.Tolerance, closed.Mesh.ClosestPoint(at.Point), closed.Extent, closed.Mesh.IsPointInside),
             planar: static (at, planar) => planar.Curve.Contains(at.Point, planar.Plane, at.Tolerance) switch {
-                PointContainment.Inside => -planar.Reach(at.Point),
+                PointContainment.Inside => -Proximity.Distance(planar.Curve, planar.Plane.ClosestPoint(at.Point)),
                 PointContainment.Coincident => 0d,
-                PointContainment.Outside => planar.Reach(at.Point),
+                PointContainment.Outside => Proximity.Distance(planar.Curve, planar.Plane.ClosestPoint(at.Point)),
                 PointContainment.Unset => double.NaN,
             });
 
-    private static PointContainment Classified(Point3d point, double tolerance, BoundingBox extent, Func<Point3d, double, bool, bool> inside)
-        => extent.MinimumDistanceTo(point) > tolerance ? PointContainment.Outside
-        : inside(point, tolerance, true) ? PointContainment.Inside
-        : inside(point, tolerance, false) ? PointContainment.Coincident
-        : PointContainment.Outside;
-
-    private static double Signed(Point3d point, double tolerance, double reach, BoundingBox extent, Func<Point3d, double, bool, bool> inside)
-        => reach <= tolerance ? 0d
-        : extent.MinimumDistanceTo(point) <= tolerance && inside(point, tolerance, true) ? -reach
-        : reach;
+    private static double Signed(Point3d point, double tolerance, Point3d foot, BoundingBox extent, Func<Point3d, double, bool, bool> inside)
+        => Proximity.Reached(foot, point) switch {
+            var reach when reach <= tolerance => 0d,
+            var reach when extent.MinimumDistanceTo(point) <= tolerance && inside(point, tolerance, true) => -reach,
+            var reach => reach,
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -123,7 +118,7 @@ public static class Proximity {
             _ => double.NaN,
         };
 
-    private static double Reached(Point3d foot, Point3d query) => foot.IsValid ? foot.DistanceTo(query) : double.NaN;
+    internal static double Reached(Point3d foot, Point3d query) => foot.IsValid ? foot.DistanceTo(query) : double.NaN;
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Option<(Closest A, Closest B)>> Between(Mesh a, Mesh b, Option<double> limit, bool threaded = true)
@@ -147,5 +142,5 @@ public static class Proximity {
         => found.IsSome || limit.IsSome ? found : Fault.Of(RhinoReason.Missing, nameof(Nearest));
 
     private static Option<Closest> Within(Point3d query, Option<double> limit, Closest found)
-        => query.DistanceTo(found.Point) <= limit.IfNone(double.PositiveInfinity) ? found : None;
+        => Reached(found.Point, query) <= limit.IfNone(double.PositiveInfinity) ? found : None;
 }

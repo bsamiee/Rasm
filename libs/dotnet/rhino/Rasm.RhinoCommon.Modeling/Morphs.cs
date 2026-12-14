@@ -110,9 +110,9 @@ public static class Morphs {
 
     private static IO<Seq<T>> Moved<T>(Either<MorphControl, SpaceMorph> morph, Seq<T> targets, rasm_rhino_morph_settings settings) where T : GeometryBase
         => (from staged in targets.Map((target, index) => Staged(target, index, settings)).TraverseM(static stage => stage).As()
-            from applied in IO.lift(() => morph.Match(
-                Left: control => ControlApply(control, settings, staged),
-                Right: space => NativeAvailable && NativeGeometryMorph.CanBorrow(space)
+            from applied in morph.Match(
+                Left: control => Controlled(control, settings, staged),
+                Right: space => IO.lift(() => NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                     ? NativeApply(space, staged, settings)
                     : PointSpaceMorph.WithSettings(space, settings, configured =>
                         Products.Each(staged, (geometry, index) => configured.Apply(() => configured.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit))))
@@ -154,17 +154,11 @@ public static class Morphs {
                 : IO.lift(() => PointSpaceMorph.Mapped(space, points))
             select morphed).Bracket();
 
-    private static Fin<Unit> ControlApply(MorphControl control, rasm_rhino_morph_settings settings, Seq<GeometryBase> subjects) {
-        lock (control) {
-            (double, bool, bool) previous = (control.SpaceMorphTolerance, control.PreserveStructure, control.QuickPreview);
-            try {
-                (control.SpaceMorphTolerance, control.PreserveStructure, control.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
-                return Products.Each(subjects, (geometry, index) => Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit);
-            } finally {
-                (control.SpaceMorphTolerance, control.PreserveStructure, control.QuickPreview) = previous;
-            }
-        }
-    }
+    private static IO<Unit> Controlled(MorphControl control, rasm_rhino_morph_settings settings, Seq<GeometryBase> subjects)
+        => Products.Acquired(Products.Copied(control, held =>
+                (held.SpaceMorphTolerance, held.PreserveStructure, held.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview)))
+            .Bind(held => IO.lift(() => Products.Each(subjects, (geometry, index) => Fault.Unless(held.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit)))
+            .Bracket();
 
     // --- [MORPHERS]
 
@@ -232,7 +226,7 @@ public static class Morphs {
                     bend = new() {
                         spine = bend.Axis,
                         through = bend.Through,
-                        angle_degrees = Conversions.Unset(angle.Map(RhinoMath.ToDegrees)),
+                        angle_degrees = Conversions.Unset(angle.Map(double.RadiansToDegrees)),
                         straight = straight,
                         symmetric = bend.Symmetric,
                         non_attenuated = true,

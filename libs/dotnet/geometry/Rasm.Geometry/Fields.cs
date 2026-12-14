@@ -1,8 +1,26 @@
-using System.Diagnostics.CodeAnalysis;
-
 namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record Bounds {
+    private Bounds(Vector3D<double> min, Vector3D<double> max) => (Min, Max) = (min, max);
+    public Vector3D<double> Min { get; }
+    public Vector3D<double> Max { get; }
+
+    public Bounds Union(Bounds other) => new(Min.Lower(other.Min), Max.Upper(other.Max));
+    public Option<Bounds> Intersection(Bounds other) => Validated(Min.Upper(other.Min), Max.Lower(other.Max)).ToOption();
+    public Fin<Bounds> Inflated(double amount) => Validated(Min - new Vector3D<double>(amount, amount, amount), Max + new Vector3D<double>(amount, amount, amount));
+
+    public Fin<Bounds> Transformed(AffineMap map) {
+        (Vector3D<double> low, Vector3D<double> high) = Seq((Start: map.X * Min.X, End: map.X * Max.X), (Start: map.Y * Min.Y, End: map.Y * Max.Y), (Start: map.Z * Min.Z, End: map.Z * Max.Z))
+            .Fold((Low: map.Translation, High: map.Translation), static (swept, axis) => (swept.Low + axis.Start.Lower(axis.End), swept.High + axis.Start.Upper(axis.End)));
+        return Validated(low, high);
+    }
+
+    public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
+        => (Fault.Unless(min.IsFinite && max.IsFinite, GeometryReason.Range, (min, max)), Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryReason.Order, (min, max)))
+            .Apply((_, _) => new Bounds(min, max)).As();
+}
 
 [SmartEnum]
 public sealed partial class Combination {
@@ -31,12 +49,9 @@ public abstract partial record ScalarField {
 
     // --- [EVALUATION]
 
-    public Option<Bounds> Bounds => Bounded(static operand => operand.Bounds);
-    internal Option<Bounds> Enclosure => IsMetric ? Bounded(static operand => operand.Enclosure) : None;
+    public virtual Option<Bounds> Bounds => None;
     public virtual Option<double> Constant => None;
-    private protected virtual bool IsMetric => true;
     public abstract double Distance(Vector3D<double> point);
-    private protected virtual Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => None;
 
     private static Option<Bounds> Grown(Option<Bounds> bounds, Option<double> amount)
         => from held in bounds
@@ -62,7 +77,7 @@ public abstract partial record ScalarField {
         public Vector3D<double> Center { get; }
         public double Radius { get; }
         public override double Distance(Vector3D<double> point) => (point - Center).Norm - Radius;
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Grown(Geometry.Bounds.Validated(Center, Center).ToOption(), Radius);
+        public override Option<Bounds> Bounds => Grown(Geometry.Bounds.Validated(Center, Center).ToOption(), Radius);
 
         public static Fin<Ball> Validated(Vector3D<double> center, double radius)
             => (Fault.Unless(center.IsFinite, GeometryReason.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius))
@@ -75,13 +90,12 @@ public abstract partial record ScalarField {
             return reach.Upper(default).Norm + double.Min(double.Max(reach.X, double.Max(reach.Y, reach.Z)), 0d);
         }
 
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Extent;
+        public override Option<Bounds> Bounds => Extent;
     }
 
     public sealed record Measured(Func<Vector3D<double>, double> Sample, Option<Bounds> Extent) : ScalarField {
-        private protected override bool IsMetric => false;
         public override double Distance(Vector3D<double> point) => Sample(point);
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Extent;
+        public override Option<Bounds> Bounds => Extent;
     }
 
     public sealed record Level(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Field) : ScalarField {
@@ -107,38 +121,15 @@ public abstract partial record ScalarField {
 
     // --- [COMBINATORS]
 
-    public sealed record Combined : ScalarField {
-        private readonly ImmutableArray<ScalarField> _enclosed;
-        private readonly ImmutableArray<ScalarField> _open;
-        private readonly BoundsTree _tree;
-        public Combined(Seq<ScalarField> operands, Combination combination) {
-            (Operands, Combination) = (operands.Strict(), combination);
-            (Seq<(ScalarField Field, Option<Bounds> Bounds)> enclosed, Seq<(ScalarField Field, Option<Bounds> Bounds)> open) =
-                Operands.Map(operand => (Field: operand, Bounds: IsMetric ? operand.Enclosure : None)).Partition(static operand => operand.Bounds.IsSome);
-            _enclosed = [.. enclosed.Map(static operand => operand.Field)];
-            _open = [.. open.Map(static operand => operand.Field)];
-            _tree = new BoundsTree(enclosed.Choose(static operand => operand.Bounds));
-        }
-        public Seq<ScalarField> Operands { get; }
-        public Combination Combination { get; }
-        private protected override bool IsMetric => Combination == Combination.Union;
-        public override double Distance(Vector3D<double> point)
-            => _tree.Least(
-                point,
-                _open.Aggregate((Point: point, Combination, Met: Combination.Identity), static (state, operand) => state with { Met = state.Combination.Meet(state.Met, operand.Distance(state.Point)) }).Met,
-                new Enclosed(_enclosed));
-        public bool Equals([NotNullWhen(true)] Combined? other) => other is not null && Combination == other.Combination && Operands == other.Operands;
-        public override int GetHashCode() => HashCode.Combine(Operands, Combination);
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Combination.Bounded(Operands.Map(operand));
-
-        private readonly struct Enclosed(ImmutableArray<ScalarField> fields) : IBoundsMeasure {
-            public double At(int item, Vector3D<double> point) => fields[item].Distance(point);
-        }
+    public sealed record Combined(Seq<ScalarField> Operands, Combination Combination) : ScalarField {
+        public Seq<ScalarField> Operands { get; } = Operands.Strict();
+        public override Option<Bounds> Bounds => Combination.Bounded(Operands.Map(static operand => operand.Bounds));
+        public override double Distance(Vector3D<double> point) => Operands.AsSpan().Reduced(point, Combination.Identity, static (at, operand) => operand.Distance(at), Combination.Meet);
     }
 
     public sealed record Difference(ScalarField Body, ScalarField Cutter) : ScalarField {
         public override double Distance(Vector3D<double> point) => double.Max(Body.Distance(point), -Cutter.Distance(point));
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => operand(Body);
+        public override Option<Bounds> Bounds => Body.Bounds;
     }
 
     public sealed record Blend : ScalarField {
@@ -152,31 +143,29 @@ public abstract partial record ScalarField {
             return double.FusedMultiplyAdd(overlap, -0.25d * (overlap / Radius), double.Min(a, b));
         }
 
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Grown(Combination.Union.Bounded([operand(A), operand(B)]), Radius / 4d);
+        public override Option<Bounds> Bounds => Grown(Combination.Union.Bounded([A.Bounds, B.Bounds]), Radius / 4d);
 
         public static Fin<Blend> Validated(ScalarField a, ScalarField b, double radius) => Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius).Map(_ => new Blend(a, b, radius));
     }
 
     public sealed record Offset(ScalarField Field, ScalarField Amount) : ScalarField {
         public override double Distance(Vector3D<double> point) => Field.Distance(point) - Amount.Distance(point);
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Grown(operand(Field), Amount.Constant);
+        public override Option<Bounds> Bounds => Grown(Field.Bounds, Amount.Constant);
     }
 
     public sealed record Shell(ScalarField Field, ScalarField Thickness) : ScalarField {
         public override double Distance(Vector3D<double> point) => double.Abs(Field.Distance(point)) - (Thickness.Distance(point) / 2d);
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Grown(operand(Field), Thickness.Constant.Map(static thickness => thickness / 2d));
+        public override Option<Bounds> Bounds => Grown(Field.Bounds, Thickness.Constant.Map(static thickness => thickness / 2d));
     }
 
     public sealed record Moved : ScalarField {
-        private const double Rounding = 1e-12;
         private readonly AffineMap _inverse;
         private readonly double _scale;
         private Moved(ScalarField field, AffineMap map, double scale) => (Field, Map, _scale, _inverse) = (field, map, scale, map.Inverse());
         public ScalarField Field { get; }
         public AffineMap Map { get; }
-        private protected override bool IsMetric => Map.UniformScale(Rounding).IsSome;
         public override double Distance(Vector3D<double> point) => _scale * Field.Distance(_inverse.Apply(point));
-        private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => operand(Field).Bind(bounds => bounds.Transformed(Map).ToOption());
+        public override Option<Bounds> Bounds => Field.Bounds.Bind(bounds => bounds.Transformed(Map).ToOption());
 
         public static Fin<Moved> Of(ScalarField field, AffineMap map, double tolerance)
             => map.UniformScale(tolerance).ToFin(Fault.Of(GeometryReason.Distortion, map)).Map(scale => new Moved(field, map, scale));

@@ -89,8 +89,10 @@ public static class CurveConstruction {
             select chamfered);
 
     private static Fin<Unit> Reseated(Curve curve, double last, double share)
-        => CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), curve.GetLength(), share))
-            .Bind(seam => Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam));
+        => from whole in Conversions.Required(Some(curve.GetLength()).Filter(static length => length > 0d))
+           from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(curve.GetLength(new Interval(curve.Domain.T0, last)), whole, share))
+           from moved in Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam)
+           select moved;
 
     private static Fin<Seq<Interval>> Cuts(Curve curve, Seq<double> corners, double before, double after)
         => from reached in Fin.Succ(CurveEvaluation.Reached(curve, corners.Add(curve.Domain.T1)))

@@ -18,6 +18,14 @@ public sealed class SectionsProximityShapesSubDsTests {
         Assert.Equal(RhinoReason.Mismatched, fault.Reason);
     }
 
+    [Fact]
+    public void MeshFieldRejectsMissingTextureCoordinatesEvenWhenScalarCountMatches() {
+        using Mesh mesh = FieldTriangle();
+        mesh.TextureCoordinates.Clear();
+
+        Assert.Equal(RhinoReason.Mismatched, MeshField.Validated(mesh, [0d, 4d, 8d]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+    }
+
     [Theory]
     [InlineData(double.NaN, 0)]
     [InlineData(double.PositiveInfinity, 1)]

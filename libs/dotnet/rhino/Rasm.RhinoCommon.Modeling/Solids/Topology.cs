@@ -70,7 +70,7 @@ public static class SolidTopology {
         });
 
     private static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitManaged(Brep brep)
-        => Products.OnGeometry([brep], IO.lift(() => Adjacency.Dual.OfBrep(brep).ConnectedComponents()).Bind(components => components.Count < 2
+        => Products.OnGeometry([brep], IO.lift(() => TopologySource.Of(brep, Adjacency.Dual).ConnectedComponents()).Bind(components => components.Count < 2
             ? IO.pure(Seq<Grouped<Brep, ComponentIndex>>())
             : Products.Each(components.Map(faces => Products.Of(() => brep.DuplicateSubBrep(faces))))
                 .Map(pieces => pieces.Zip(components, static (piece, faces) => new Grouped<Brep, ComponentIndex>(piece,

@@ -231,15 +231,9 @@ public static class SubDs {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Unit> Show(RhinoDoc document, Guid subject, Option<SubD> preview)
-        => Native.Call<Unit>(subject, (_, _) => {
-            SubD? geometry = preview.ValueUnsafe();
-            try {
-                return NativeMethods.rasm_rhino_modeling_subd_shown_set(new() { document = document.RuntimeSerialNumber, id = subject },
-                    geometry is null ? null : (void*)Interop.NativeGeometryConstPointer(geometry));
-            } finally {
-                GC.KeepAlive(geometry);
-            }
-        });
+        => Native.WithGeometry(preview.ToSeq().Map(static GeometryBase (shown) => shown), () => Native.Invoke<Unit>(subject, (_, _) =>
+            NativeMethods.rasm_rhino_modeling_subd_shown_set(new() { document = document.RuntimeSerialNumber, id = subject },
+                preview.ValueUnsafe() is { } shown ? (void*)Interop.NativeGeometryConstPointer(shown) : null))).OnUiThread();
 
     // --- [CHAINS]
 

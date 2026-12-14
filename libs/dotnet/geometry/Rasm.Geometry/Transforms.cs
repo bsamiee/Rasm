@@ -46,13 +46,24 @@ public sealed record AffineMap {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+internal static class Spans {
+    extension<T>(ReadOnlySpan<T> items) {
+        internal R Reduced<S, R>(S state, R identity, Func<S, T, R> read, Func<R, R, R> join)
+            => items.Length switch {
+                0 => identity,
+                1 => read(state, items[0]),
+                int count => join(items[..(count / 2)].Reduced(state, identity, read, join), items[(count / 2)..].Reduced(state, identity, read, join)),
+            };
+    }
+}
+
 internal static class Vectors {
     extension(Vector3D<double> vector) {
         internal bool IsFinite => double.IsFinite(vector.X) && double.IsFinite(vector.Y) && double.IsFinite(vector.Z);
 
         internal bool IsNonZero => vector.X is not 0d || vector.Y is not 0d || vector.Z is not 0d;
 
-        private double Extent => double.Max(double.Abs(vector.X), double.Max(double.Abs(vector.Y), double.Abs(vector.Z)));
+        private double Extent => double.Abs(double.MaxMagnitude(vector.X, double.MaxMagnitude(vector.Y, vector.Z)));
 
         internal double Norm
             => vector.LengthSquared() switch {

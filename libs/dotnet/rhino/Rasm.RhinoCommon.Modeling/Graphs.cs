@@ -16,10 +16,10 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
         return toSeq(Graph.Vertices.GroupBy(vertex => component[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
     }
 
-    internal static TopologyGraph Of(IEnumerable<int> vertices, IEnumerable<TaggedUndirectedEdge<int, int>> edges, Func<TaggedUndirectedEdge<int, int>, double> weight) {
+    internal static TopologyGraph Of((IEnumerable<int> Vertices, IEnumerable<TaggedUndirectedEdge<int, int>> Edges) parts, Func<TaggedUndirectedEdge<int, int>, double> weight) {
         UndirectedGraph<int, TaggedUndirectedEdge<int, int>> graph = new(allowParallelEdges: true);
-        _ = graph.AddVertexRange(vertices);
-        _ = graph.AddEdgeRange(edges);
+        _ = graph.AddVertexRange(parts.Vertices);
+        _ = graph.AddEdgeRange(parts.Edges);
         return new(graph, memoUnsafe(weight));
     }
 
@@ -29,56 +29,10 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
         => meeting.Subsets(2).Select(pair => Edge(pair[0], pair[1], tag));
 }
 
-[SmartEnum]
+[SmartEnum(MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class Adjacency {
-    public static readonly Adjacency Primal = new(
-        static brep => TopologyGraph.Of(
-            Enumerable.Range(0, brep.Vertices.Count),
-            brep.Edges.Select(static edge => TopologyGraph.Edge(edge.StartVertex.VertexIndex, edge.EndVertex.VertexIndex, edge.EdgeIndex)),
-            edge => brep.Edges[edge.Tag].GetLength()),
-        static mesh => TopologyGraph.Of(
-            Enumerable.Range(0, mesh.TopologyVertices.Count),
-            Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => (Ends: mesh.TopologyEdges.GetTopologyVertices(edge), Tag: edge)).Select(static edge => TopologyGraph.Edge(edge.Ends.I, edge.Ends.J, edge.Tag)),
-            edge => mesh.TopologyEdges.EdgeLine(edge.Tag).Length),
-        static subd => TopologyGraph.Of(
-            subd.Vertices.Select(static vertex => (int)vertex.Id),
-            subd.Edges.Select(static edge => TopologyGraph.Edge((int)edge.RelativeVertexAt(0).Id, (int)edge.RelativeVertexAt(1).Id, (int)edge.Id)),
-            edge => subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length),
-        static network => TopologyGraph.Of(
-            Enumerable.Range(0, network.Joints),
-            network.Ends.Map(static (ends, curve) => TopologyGraph.Edge(ends.Start, ends.End, curve)),
-            edge => network.Curves[edge.Tag].GetLength()));
-
-    public static readonly Adjacency Dual = new(
-        static brep => TopologyGraph.Of(
-            Enumerable.Range(0, brep.Faces.Count),
-            brep.Edges.SelectMany(static edge => TopologyGraph.Across(edge.EdgeIndex, edge.AdjacentFaces())),
-            edge => brep.Edges[edge.Tag].GetLength()),
-        static mesh => TopologyGraph.Of(
-            Enumerable.Range(0, mesh.Faces.Count),
-            Enumerable.Range(0, mesh.TopologyEdges.Count).SelectMany(edge => TopologyGraph.Across(edge, mesh.TopologyEdges.GetConnectedFaces(edge))),
-            edge => mesh.TopologyEdges.EdgeLine(edge.Tag).Length),
-        static subd => TopologyGraph.Of(
-            subd.Faces.Select(static face => (int)face.Id),
-            subd.Edges.Where(static edge => edge.FaceCount is 2).Select(static edge => TopologyGraph.Edge((int)edge.FaceAt(0).Id, (int)edge.FaceAt(1).Id, (int)edge.Id)),
-            edge => subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length),
-        static network => TopologyGraph.Of(
-            Enumerable.Range(0, network.Curves.Count),
-            network.Ends.SelectMany(static (ends, curve) => Seq(ends.Start, ends.End).Distinct().Map(joint => (Joint: joint, Curve: curve)))
-                .GroupBy(static end => end.Joint, static end => end.Curve).SelectMany(static joint => TopologyGraph.Across(joint.Key, joint)),
-            edge => (network.Curves[edge.Source].GetLength() + network.Curves[edge.Target].GetLength()) / 2d));
-
-    [UseDelegateFromConstructor]
-    internal partial TopologyGraph OfBrep(Brep brep);
-
-    [UseDelegateFromConstructor]
-    internal partial TopologyGraph OfMesh(Mesh mesh);
-
-    [UseDelegateFromConstructor]
-    internal partial TopologyGraph OfSubD(SubD subd);
-
-    [UseDelegateFromConstructor]
-    internal partial TopologyGraph OfNetwork((Seq<Curve> Curves, Seq<(int Start, int End)> Ends, int Joints) network);
+    public static readonly Adjacency Primal = new();
+    public static readonly Adjacency Dual = new();
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -94,12 +48,63 @@ public abstract partial record TopologySource {
     public IO<TopologyGraph> Graph(Tolerances tolerances, Adjacency adjacency)
         => IO.lift(() => Switch(
             (Tolerances: tolerances, Adjacency: adjacency),
-            brepTopology: static (at, of) => at.Adjacency.OfBrep(of.Brep),
-            meshTopology: static (at, of) => at.Adjacency.OfMesh(of.Mesh),
-            subDTopology: static (at, of) => at.Adjacency.OfSubD(of.SubD),
-            curveNetwork: static (at, of) => at.Adjacency.OfNetwork(Joined(at.Tolerances, of.Curves))));
+            brepTopology: static (at, of) => Of(of.Brep, at.Adjacency),
+            meshTopology: static (at, of) => Of(of.Mesh, at.Adjacency),
+            subDTopology: static (at, of) => Of(of.SubD, at.Adjacency),
+            curveNetwork: static (at, of) => Of(of.Curves, Joined(at.Tolerances, of.Curves), at.Adjacency)));
 
-    private static (Seq<Curve> Curves, Seq<(int Start, int End)> Ends, int Joints) Joined(Tolerances tolerances, Seq<Curve> curves) {
+    internal static TopologyGraph Of(Brep brep, Adjacency adjacency)
+        => TopologyGraph.Of(
+            adjacency.Switch(
+                brep,
+                primal: static brep => (
+                    Enumerable.Range(0, brep.Vertices.Count),
+                    brep.Edges.Select(static edge => TopologyGraph.Edge(edge.StartVertex.VertexIndex, edge.EndVertex.VertexIndex, edge.EdgeIndex))),
+                dual: static brep => (
+                    Enumerable.Range(0, brep.Faces.Count),
+                    brep.Edges.SelectMany(static edge => TopologyGraph.Across(edge.EdgeIndex, edge.AdjacentFaces())))),
+            edge => Passable(brep.Edges[edge.Tag]));
+
+    private static TopologyGraph Of(Mesh mesh, Adjacency adjacency)
+        => TopologyGraph.Of(
+            adjacency.Switch(
+                mesh,
+                primal: static mesh => (
+                    Enumerable.Range(0, mesh.TopologyVertices.Count),
+                    Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => (Ends: mesh.TopologyEdges.GetTopologyVertices(edge), Tag: edge)).Select(static edge => TopologyGraph.Edge(edge.Ends.I, edge.Ends.J, edge.Tag))),
+                dual: static mesh => (
+                    Enumerable.Range(0, mesh.Faces.Count),
+                    Enumerable.Range(0, mesh.TopologyEdges.Count).SelectMany(edge => TopologyGraph.Across(edge, mesh.TopologyEdges.GetConnectedFaces(edge))))),
+            edge => mesh.TopologyEdges.EdgeLine(edge.Tag).Length);
+
+    private static TopologyGraph Of(SubD subd, Adjacency adjacency)
+        => TopologyGraph.Of(
+            adjacency.Switch(
+                subd,
+                primal: static subd => (
+                    subd.Vertices.Select(static vertex => (int)vertex.Id),
+                    subd.Edges.Select(static edge => TopologyGraph.Edge((int)edge.RelativeVertexAt(0).Id, (int)edge.RelativeVertexAt(1).Id, (int)edge.Id))),
+                dual: static subd => (
+                    subd.Faces.Select(static face => (int)face.Id),
+                    subd.Edges.Where(static edge => edge.FaceCount is 2).Select(static edge => TopologyGraph.Edge((int)edge.FaceAt(0).Id, (int)edge.FaceAt(1).Id, (int)edge.Id)))),
+            edge => subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length);
+
+    private static TopologyGraph Of(Seq<Curve> curves, (Seq<(int Start, int End)> Ends, int Joints) network, Adjacency adjacency) {
+        Func<int, double> length = memoUnsafe((int curve) => Passable(curves[curve]));
+        return adjacency.Switch(
+            (Curves: curves.Count, network.Ends, network.Joints, Length: length),
+            primal: static network => TopologyGraph.Of(
+                (Enumerable.Range(0, network.Joints), network.Ends.Map(static (ends, curve) => TopologyGraph.Edge(ends.Start, ends.End, curve))),
+                edge => network.Length(edge.Tag)),
+            dual: static network => TopologyGraph.Of(
+                (Enumerable.Range(0, network.Curves), network.Ends.SelectMany(static (ends, curve) => Seq(ends.Start, ends.End).Distinct().Map(joint => (Joint: joint, Curve: curve)))
+                    .GroupBy(static end => end.Joint, static end => end.Curve).SelectMany(static joint => TopologyGraph.Across(joint.Key, joint))),
+                edge => (network.Length(edge.Source) + network.Length(edge.Target)) / 2d));
+    }
+
+    private static double Passable(Curve curve) => curve.GetLength() is > 0d and var length ? length : double.PositiveInfinity;
+
+    private static (Seq<(int Start, int End)> Ends, int Joints) Joined(Tolerances tolerances, Seq<Curve> curves) {
         Seq<Point3d> ends = curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict();
         IEnumerable<int[]> found = RTree.Point3dClosestPoints(ends, ends, tolerances.Absolute);
         using IDisposable? tree = found as IDisposable;
@@ -108,6 +113,6 @@ public abstract partial record TopologySource {
         found.ForEach((neighbors, point) => neighbors.Where(other => other > point).ForEach(other => components.Union(point, other)));
         int[] roots = [.. Enumerable.Range(0, ends.Count).Select(components.FindSet)];
         Dictionary<int, int> labels = roots.Distinct().Index().ToDictionary(static root => root.Item, static root => root.Index);
-        return (curves, curves.Map((_, index) => (Start: labels[roots[2 * index]], End: labels[roots[(2 * index) + 1]])).Strict(), components.SetCount);
+        return (curves.Map((_, index) => (Start: labels[roots[2 * index]], End: labels[roots[(2 * index) + 1]])).Strict(), components.SetCount);
     }
 }

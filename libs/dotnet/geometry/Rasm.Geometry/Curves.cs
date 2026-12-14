@@ -1,6 +1,5 @@
 using System.Numerics;
 using MathNet.Numerics;
-using MathNet.Numerics.Integration;
 
 namespace Rasm.Geometry;
 
@@ -80,7 +79,7 @@ public abstract partial record AnalyticCurve {
         private Harmonic(Seq<HarmonicTerm> terms, Seq<double> joins) : base(joins) => Terms = terms;
         public Seq<HarmonicTerm> Terms { get; }
         public override Vector3D<double> At(double t)
-            => Terms.Fold((Sum: default(Vector3D<double>), Turn: t), static (state, term) => state with { Sum = state.Sum + term.At(state.Turn) }).Sum;
+            => Terms.AsSpan().Reduced(t, default(Vector3D<double>), static (turn, term) => term.At(turn), static (held, next) => held + next);
 
         public static Fin<Harmonic> Validated(Seq<HarmonicTerm> terms)
             => (terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0 && term.IsFinite, GeometryReason.Range, term, index)).Traverse(identity).As(),
@@ -113,39 +112,33 @@ public abstract partial record AnalyticCurve {
     }
 
     public sealed record Intrinsic : AnalyticCurve {
-        private const int MostTurns = 1 << 16;
-        private static readonly Seq<(double At, double Weight)> s_nodes = Sampled(new GaussLegendreRule(-1d, 1d, 10));
+        private const double MostTurns = 1 << 16;
         private readonly Polynomial _curvature;
         private readonly Polynomial _turning;
         private readonly Seq<Complex> _anchors;
+        private readonly double _first;
         private readonly double _step;
-        private readonly int _origin;
+        private readonly Complex _origin;
         public Intrinsic(Polynomial curvature, ParameterSpan length) : base(Seq(length.Start, length.End)) {
-            (_curvature, Length) = (Copied(curvature), length);
+            (_curvature, Length, _first) = (Copied(curvature), length, double.Min(length.Start, 0d));
             _turning = _curvature.Integrate();
-            (double before, double after) = (double.Max(-length.Start, 0d), double.Max(length.End, 0d));
-            double bend = Polynomial.Evaluate(double.Max(before, after), [.. _curvature.Coefficients.Select(double.Abs)]);
-            _step = (before + after) / double.Clamp(double.Ceiling(bend * (before + after) / double.Tau), 1d, MostTurns);
-            _origin = (int)double.Ceiling(before / _step);
-            _anchors = (toSeq(Anchored(_turning, -_step, _origin).Tail.Reverse()) + Anchored(_turning, _step, (int)double.Ceiling(after / _step))).Strict();
+            double reach = double.Max(length.End, 0d) - _first;
+            double bend = Polynomial.Evaluate(double.Max(-_first, length.End), [.. _curvature.Coefficients.Select(double.Abs)]);
+            int turns = (int)double.Clamp(double.Ceiling(bend * reach / double.Tau), 1d, MostTurns);
+            _step = reach / turns;
+            _anchors = toSeq(Enumerable.Range(0, turns)).Map(turn => Swept(_first + (_step * turn), _first + (_step * (turn + 1)))).Scan(Complex.Zero, static (sum, chord) => sum + chord).Strict();
+            _origin = Reached(0d);
         }
         public Polynomial Curvature => Copied(_curvature);
         public ParameterSpan Length { get; }
-        public override Vector3D<double> At(double t) {
-            int anchor = (int)double.Clamp(double.Round(t / _step, MidpointRounding.ToEven), -_origin, _anchors.Count - 1 - _origin);
-            return Planar(_anchors[_origin + anchor] + Swept(_turning, _step * anchor, t));
+        public override Vector3D<double> At(double t) => Planar(Reached(t) - _origin);
+
+        private Complex Reached(double t) {
+            int anchor = (int)double.Clamp(double.Round((t - _first) / _step), 0d, _anchors.Count - 1);
+            return _anchors[anchor] + Swept(_first + (_step * anchor), t);
         }
 
-        private static Seq<Complex> Anchored(Polynomial turning, double step, int count)
-            => toSeq(Enumerable.Range(0, count)).Map(panel => Swept(turning, step * panel, step * (panel + 1))).Scan(Complex.Zero, static (sum, chord) => sum + chord).Strict();
-
-        private static Complex Swept(Polynomial turning, double start, double end) {
-            double half = (end - start) / 2d;
-            return half * s_nodes.Fold((Sum: Complex.Zero, Turning: turning, Middle: start + half, Half: half), static (state, node) =>
-                state with { Sum = state.Sum + Complex.FromPolarCoordinates(node.Weight, state.Turning.Evaluate(state.Middle + (state.Half * node.At))) }).Sum;
-        }
-
-        private static Seq<(double At, double Weight)> Sampled(GaussLegendreRule rule) => toSeq(rule.Abscissas.Zip(rule.Weights).ToArray());
+        private Complex Swept(double start, double end) => ContourIntegrate.GaussKronrod(at => Complex.FromPolarCoordinates(1d, _turning.Evaluate(at)), start, end);
 
         private static Polynomial Copied(Polynomial source) => new(source.Coefficients.AsEnumerable()) { VariableName = source.VariableName };
     }

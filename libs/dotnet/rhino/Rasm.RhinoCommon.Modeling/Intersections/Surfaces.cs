@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Units;
@@ -36,7 +34,7 @@ public static class SurfaceIntersections {
                                                            Option<double> overlapTolerance = default, Option<double> fittingTolerance = default)
         => Native.WithGeometry([a, b], () => {
             using SimpleArrayCurvePointer curves = new();
-            Fin<rasm_rhino_surface_crossing[]> reported = DocumentRows.Read<rasm_rhino_surface_crossing[]>(a.ObjectType, context => {
+            Fin<Seq<rasm_rhino_surface_crossing>> reported = DocumentRows.Read<rasm_rhino_surface_crossing, rasm_rhino_surface_crossing>(a.ObjectType, identity, context => {
                 rasm_rhino_surface_intersection options = new() {
                     tolerance = tolerances.Absolute,
                     overlap = overlapTolerance.IfNone(0d),
@@ -45,20 +43,16 @@ public static class SurfaceIntersections {
                     b = onB.Map(static region => region.Lowered).IfNone(default(rasm_rhino_surface_limits)),
                 };
                 return NativeMethods.rasm_rhino_modeling_surfaces_intersect((void*)Interop.NativeGeometryConstPointer(a), (void*)Interop.NativeGeometryConstPointer(b),
-                    &options, (void*)context, &Receive, (void*)curves.NonConstPointer());
+                    &options, (void*)context, &DocumentRows.Delivered, (void*)curves.NonConstPointer());
             });
             Curve[] results = curves.ToNonConstArray();
             return reported.Match(
-                Succ: rows => Fin.Succ(toSeq(rows.Select(row => Raised(row, results))).Strict()),
+                Succ: rows => Fin.Succ(rows.Map(row => Raised(row, results)).Strict()),
                 Fail: error => {
                     toSeq(results).Iter(static curve => curve.Dispose());
                     return error;
                 });
         });
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void Receive(void* context, rasm_rhino_surface_crossing* rows, nuint count)
-        => DocumentRows.Receive(context, () => new ReadOnlySpan<rasm_rhino_surface_crossing>(rows, checked((int)count)).ToArray());
 
     private static SurfaceCrossing Raised(rasm_rhino_surface_crossing row, Curve[] curves)
         => row.kind switch {

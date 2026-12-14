@@ -26,17 +26,14 @@ public sealed record HermiteSpline {
         => (Fault.Unless(points.Count >= 2, GeometryReason.Count, points.Count),
             Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryReason.Range, (tension, continuity, bias)))
             .Apply((_, _) => {
-                ImmutableArray<Vector3D<double>> stations = [.. points];
-                int spans = closed ? stations.Length : stations.Length - 1;
                 (double before, double after) = ((1d - tension) * (1d + bias) / 6d, (1d - tension) * (1d - bias) / 6d);
                 (double sharp, double smooth) = (1d - continuity, 1d + continuity);
-                Vector3D<double> Chord(int span) => stations[(span + 1) % stations.Length] - stations[span];
-                return new HermiteSpline(toSeq(Enumerable.Range(0, spans).Select(span => {
-                    (Vector3D<double> start, Vector3D<double> end, Vector3D<double> chord) = (stations[span], stations[(span + 1) % stations.Length], Chord(span));
-                    (Vector3D<double> arriving, Vector3D<double> leaving) = closed
-                        ? (Chord((span + spans - 1) % spans), Chord((span + 1) % spans))
-                        : (Chord(int.Max(span - 1, 0)), Chord(int.Min(span + 1, spans - 1)));
-                    return new CubicBezier(start, start + (smooth * before * arriving) + (sharp * after * chord), end - (sharp * before * chord) - (smooth * after * leaving), end);
+                ImmutableArray<Vector3D<double>> path = closed
+                    ? [points[^1], .. points, points[0], points[1]]
+                    : [points[0] + (points[0] - points[1]), .. points, points[^1] + (points[^1] - points[^2])];
+                return new HermiteSpline(toSeq(Enumerable.Range(1, path.Length - 3).Select(at => {
+                    (Vector3D<double> start, Vector3D<double> end, Vector3D<double> chord) = (path[at], path[at + 1], path[at + 1] - path[at]);
+                    return new CubicBezier(start, start + (smooth * before * (start - path[at - 1])) + (sharp * after * chord), end - (sharp * before * chord) - (smooth * after * (path[at + 2] - end)), end);
                 }).ToArray()));
             }).As();
 }
@@ -153,9 +150,8 @@ internal sealed record BernsteinBasis(int Degree) {
 
     internal ReadOnlySpan<double> At(double at, Span<double> scratch) {
         Span<double> weights = scratch[..(Degree + 1)];
-        TensorPrimitives.Multiply(_powers.AsSpan(), Logarithm(at), weights);
+        TensorPrimitives.MultiplyAdd(_powers.AsSpan(), Logarithm(at), _binomials.AsSpan(), weights);
         TensorPrimitives.MultiplyAdd(_rests.AsSpan(), Logarithm(1d - at), weights, weights);
-        TensorPrimitives.Add(weights, _binomials.AsSpan(), weights);
         TensorPrimitives.Exp(weights, weights);
         TensorPrimitives.CopySign(weights, at switch { < 0d => _signs.AsSpan()[..weights.Length], > 1d => _signs.AsSpan().Slice(Degree & 1, weights.Length), _ => _positive.AsSpan() }, weights);
         return weights;

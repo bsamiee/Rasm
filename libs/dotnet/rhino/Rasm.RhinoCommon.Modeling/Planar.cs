@@ -166,7 +166,7 @@ public static class Planar {
 
     private static Fin<(Circle Circle, Point3d RadiusPoint)> Radius(Plane plane, LineString radius) {
         Line line = Segment(plane, radius);
-        return (Circle: new Circle(new Plane(line.From, plane.XAxis, plane.YAxis), line.Length), RadiusPoint: line.To);
+        return (Circle: new Circle(plane with { Origin = line.From }, line.Length), RadiusPoint: line.To);
     }
 
     private static Fin<(Polyline Boundary, Seq<Polyline> Holes)> Region(Plane plane, NetTopologySuite.Geometries.Geometry hull)
@@ -177,17 +177,14 @@ public static class Planar {
 
     private static Fin<PlanarEnclosure> Enclosure(Plane plane, NetTopologySuite.Geometries.Geometry enclosure)
         => enclosure switch {
-            Polygon { IsEmpty: false } rectangle => Framed(plane, rectangle.Shell.GetCoordinateN(0), rectangle.Shell.GetCoordinateN(1), rectangle.Shell.GetCoordinateN(3)),
+            Polygon { IsEmpty: false } rectangle => Framed(plane, rectangle.Shell),
             LineString { NumPoints: 2 } segment => new PlanarEnclosure.Segment(Segment(plane, segment)),
             NetTopologySuite.Geometries.Point { IsEmpty: false } point => new PlanarEnclosure.Single(World(plane, point.Coordinate)),
             _ => Fault.Of(enclosure.IsEmpty ? RhinoReason.Missing : RhinoReason.Mismatched, enclosure.GeometryType),
         };
 
-    private static PlanarEnclosure.Rectangle Framed(Plane plane, Coordinate corner, Coordinate along, Coordinate across) {
-        (double x, double y) = (along.X - corner.X, along.Y - corner.Y);
-        double width = along.Distance(corner);
-        double height = ((x * (across.Y - corner.Y)) - (y * (across.X - corner.X))) / width;
-        Plane frame = new(World(plane, corner), (x * plane.XAxis) + (y * plane.YAxis), (x * plane.YAxis) - (y * plane.XAxis));
-        return new PlanarEnclosure.Rectangle(new Rectangle3d(frame, new Interval(0d, width), new Interval(double.Min(0d, height), double.Max(0d, height))));
+    private static PlanarEnclosure.Rectangle Framed(Plane plane, LinearRing shell) {
+        (Point3d corner, Point3d along, Point3d opposite) = (World(plane, shell.GetCoordinateN(0)), World(plane, shell.GetCoordinateN(1)), World(plane, shell.GetCoordinateN(2)));
+        return new PlanarEnclosure.Rectangle(new Rectangle3d(new Plane(corner, along - corner, Vector3d.CrossProduct(plane.ZAxis, along - corner)), corner, opposite));
     }
 }

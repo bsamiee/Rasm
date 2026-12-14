@@ -45,7 +45,7 @@ public abstract partial record Alignment {
 
     private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop)
         => from frames in Whole(path.GetPerpendicularFrames(loop.Add(path.Domain.T1)), loop.Count + 1)
-           let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, new Plane(frames[0].Origin, frames[0].ZAxis))
+           let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, frames[0])
            let domain = path.Domain
            select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Spun(frame, residual * domain.NormalizedParameterAt(at[index]))).Strict();
 
@@ -188,7 +188,7 @@ public sealed record LawPlacement {
     private Plane Placed(Plane frame, double t) {
         double scale = Scale.At(t);
         Plane spun = Alignment.Spun(frame, Twist.At(t));
-        return new Plane { Origin = frame.Origin + (frame.XAxis * OffsetX.At(t)) + (frame.YAxis * OffsetY.At(t)), XAxis = scale * spun.XAxis, YAxis = scale * spun.YAxis, ZAxis = spun.ZAxis };
+        return new Plane { Origin = frame.PointAt(OffsetX.At(t), OffsetY.At(t)), XAxis = scale * spun.XAxis, YAxis = scale * spun.YAxis, ZAxis = spun.ZAxis };
     }
 
     private static Vector3d Carried(Plane basis, Plane placed, Vector3d vector)

@@ -1,8 +1,6 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.Geometry.Intersect;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling;
 
@@ -43,7 +41,7 @@ public sealed record MeshField {
     public Seq<double> Values { get; }
 
     public static Fin<MeshField> Validated(Mesh mesh, Seq<double> values)
-        => (Fault.Unless(values.Count == mesh.Vertices.Count, RhinoReason.Mismatched, (values.Count, mesh.Vertices.Count)),
+        => (Fault.Unless((values.Count, mesh.TextureCoordinates.Count) == (mesh.Vertices.Count, mesh.Vertices.Count), RhinoReason.Mismatched, (values.Count, mesh.TextureCoordinates.Count, mesh.Vertices.Count)),
          Products.Each(values, static (value, index) => Fault.Unless(double.IsFinite(value), RhinoReason.OutOfRange, value, index)))
             .Apply((_, _) => new MeshField(mesh, values)).As();
 }
@@ -72,43 +70,22 @@ public static class Sections {
     // --- [LEVELS]
 
     public static IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, MeshField field, Seq<double> levels)
-        => from contours in IO.lift(env => Contours(field, levels, env.Token))
-           from curves in Products.Each(contours.Map(lines =>
-               Products.Acquired(Products.Many(() => lines.Select(static line => line.ToPolylineCurve()), required: false))
-                   .Bind(pieces => Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)).Bracket()))
-           select levels.Zip(curves, static (level, joined) => (Level: level, Curves: joined)).Strict();
+        => (from lifted in Products.Acquired(Products.Of(field.Mesh.DuplicateMesh))
+            from written in IO.lift(() => Products.Each(toSeq(field.Mesh.TextureCoordinates).Zip(field.Values), (station, vertex) => Fault.Unless(
+                lifted.Vertices.SetVertex(vertex, station.First.X, station.First.Y, station.Second), RhinoReason.Declined, station.Second, vertex)))
+            from normals in IO.lift(lifted.RebuildNormals)
+            from cache in use(static () => new MeshIntersectionCache())
+            from curves in Products.Each(levels.Map((level, index) =>
+                from loops in IO.lift(() => Products.Each(
+                    Conversions.Rows(Intersection.MeshPlane(lifted, cache, [new Plane(new Point3d(0d, 0d, level), Vector3d.ZAxis)], tolerances.MeshIntersection)),
+                    (loop, _) => Grounded(tolerances, field.Mesh, lifted, loop, index)))
+                from joined in Products.Acquired(Products.Many(() => loops.Map(static loop => loop.ToPolylineCurve()), required: false))
+                    .Bind(pieces => Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)).Bracket()
+                select joined))
+            select levels.Zip(curves, static (level, joined) => (Level: level, Curves: joined)).Strict()).Bracket();
 
-    private static Seq<Polyline[]> Contours(MeshField field, Seq<double> levels, CancellationToken token) {
-        (Point3d[] points, int[] corners, double[] values) = (field.Mesh.Vertices.ToPoint3dArray(), field.Mesh.Faces.ToIntArray(asTriangles: true), [.. field.Values]);
-        return toSeq(levels.AsParallel().AsOrdered().WithCancellation(token).Select(level => {
-            ((int Above, int Below) Entry, (int Above, int Below) Exit)[] crossings = [.. Enumerable.Range(0, corners.Length / 3)
-                .Select(face => Crossing(corners[3 * face], corners[(3 * face) + 1], corners[(3 * face) + 2], values, level)).Where(static crossing => crossing is not null).Select(static crossing => crossing.GetValueOrDefault())];
-            return Chains(crossings).Select(chain => new Polyline(chain.Select(edge => Placed(edge, points, values, level)).DistinctUntilChanged()))
-                .Where(static line => line.Count > 1).ToArray();
-        }).ToArray());
-    }
-
-    private static ((int Above, int Below) Entry, (int Above, int Below) Exit)? Crossing(int a, int b, int c, ReadOnlySpan<double> values, double level)
-        => (values[a] >= level, values[b] >= level, values[c] >= level) switch {
-            (true, false, false) => ((a, c), (a, b)),
-            (false, true, false) => ((b, a), (b, c)),
-            (false, false, true) => ((c, b), (c, a)),
-            (true, true, false) => ((a, c), (b, c)),
-            (false, true, true) => ((b, a), (c, a)),
-            (true, false, true) => ((c, b), (a, b)),
-            (true, true, true) or (false, false, false) => null,
-        };
-
-    private static IEnumerable<IEnumerable<(int Above, int Below)>> Chains(((int Above, int Below) Entry, (int Above, int Below) Exit)[] crossings) {
-        Dictionary<(int, int), int> entered = crossings.Index().DistinctBy(static row => row.Item.Entry).ToDictionary(static row => row.Item.Entry, static row => row.Index);
-        Dictionary<int, int> next = crossings.Index().Where(row => entered.ContainsKey(row.Item.Exit)).DistinctBy(static row => row.Item.Exit).ToDictionary(static row => row.Index, row => entered[row.Item.Exit]);
-        System.Collections.Generic.HashSet<int> seen = [];
-        return Enumerable.Range(0, crossings.Length).Except(next.Values).Concat(Enumerable.Range(0, crossings.Length))
-            .Select(start => SuperEnumerable.Generate(start, at => next.GetValueOrDefault(at, -1)).TakeWhile(at => at >= 0 && seen.Add(at)).ToArray())
-            .Where(static chain => chain.Length > 0)
-            .Select(chain => chain.Select(at => crossings[at].Exit).Prepend(crossings[chain[0]].Entry));
-    }
-
-    private static Point3d Placed((int Above, int Below) edge, ReadOnlySpan<Point3d> points, ReadOnlySpan<double> values, double level)
-        => points[edge.Above] + ((level - values[edge.Above]) / (values[edge.Below] - values[edge.Above]) * (points[edge.Below] - points[edge.Above]));
+    private static Fin<Polyline> Grounded(Tolerances tolerances, Mesh source, Mesh lifted, Polyline loop, int index)
+        => Products.Each(toSeq(loop), (point, _) => Conversions.Required(lifted.ClosestMeshPoint(point, tolerances.MeshIntersection), index)
+                .Bind(found => Conversions.Required(Conversions.Present(source.PointAt(found)), index)))
+            .Map(static points => new Polyline(points));
 }

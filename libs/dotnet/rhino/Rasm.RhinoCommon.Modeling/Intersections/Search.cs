@@ -1,4 +1,4 @@
-using Rasm.Geometry;
+using System.Collections.Generic;
 using Rasm.RhinoCommon.Document.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
@@ -17,38 +17,33 @@ public static class Search {
     public static IO<Seq<(int A, int B)>> Overlaps(Sets<BoundingBox> boxes, double tolerance)
         => boxes.Switch(
             tolerance,
-            within: static (distance, within) => from items in IO.lift(() => Bounded(within.Items))
-                                                 from pairs in Paired(items, items, distance)
-                                                 select pairs.Filter(static pair => pair.B > pair.A).Strict(),
-            between: static (distance, between) => from a in IO.lift(() => Bounded(between.A))
-                                                   from b in IO.lift(() => Bounded(between.B))
-                                                   from pairs in Paired(a, b, distance)
-                                                   select pairs);
+            within: static (distance, within) => Planted(within.Items)
+                .Bind(tree => Collected(found => tree.SearchOverlaps(distance, found, tag: null), static found => (A: found.Id, B: found.IdB))),
+            between: static (distance, between) => from a in Planted(between.A)
+                                                   from b in Planted(between.B)
+                                                   from pairs in Collected(found => RTree.SearchOverlaps(a, b, distance, found), static found => (A: found.Id, B: found.IdB))
+                                                   select pairs).Bracket();
 
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> items, Seq<SearchRegion> queries)
-        => from bounds in IO.lift(() => Bounded(items))
-           from regions in IO.lift(() => Products.Each(queries, static (query, index) => query.Switch(
-               index,
-               boundingBox: static (at, box) => Bounded(box, at).Map(static region => (Region: region, Reach: 0d)),
-               sphere: static (at, sphere) => Bounded(new BoundingBox(sphere.Center, sphere.Center), at).Map(region => (Region: region, Reach: sphere.Radius)))))
-           from found in Found(bounds, regions)
-           select toSeq(found);
+        => Planted(items).Bind(tree => Products.Each(queries.Map(query => query.Switch(
+            tree,
+            boundingBox: static (held, box) => Collected(found => held.Search(box, found), static found => found.Id),
+            sphere: static (held, sphere) => Collected(found => held.Search(sphere, found), static found => found.Id))))).Bracket();
 
-    private static IO<Seq<(int A, int B)>> Paired(Seq<Bounds> a, Seq<Bounds> b, double distance)
-        => Found(b, a.Map(region => (Region: region, Reach: distance)).Strict())
-            .Map(static rows => toSeq(rows.SelectMany(static (found, index) => found.Map(other => (A: index, B: other)))).Strict());
+    private static IO<RTree> Planted(Seq<BoundingBox> boxes)
+        => from tree in use(static () => new RTree())
+           from planted in IO.lift(env => Products.Each(boxes, (box, index) => {
+               env.Token.ThrowIfCancellationRequested();
+               return Fault.Unless(tree.Insert(box, index), RhinoReason.Declined, box, index);
+           }))
+           select tree;
 
-    private static IO<Seq<int>[]> Found(Seq<Bounds> items, Seq<(Bounds Region, double Reach)> queries)
-        => IO.lift(env => {
-            BoundsTree tree = new(items);
-            Seq<int>[] found = new Seq<int>[queries.Count];
-            _ = Parallel.For(0, found.Length, new ParallelOptions { CancellationToken = env.Token }, index => found[index] = tree.Within(queries[index].Region, queries[index].Reach));
-            return found;
+    private static IO<Seq<T>> Collected<T>(Func<EventHandler<RTreeEventArgs>, bool> search, Func<RTreeEventArgs, T> row)
+        => IO.lift(() => {
+            List<T> rows = [];
+            _ = search((_, found) => rows.Add(row(found)));
+            return toSeq(rows).Strict();
         });
-
-    private static Fin<Seq<Bounds>> Bounded(Seq<BoundingBox> boxes) => Products.Each(boxes, Bounded);
-
-    private static Fin<Bounds> Bounded(BoundingBox box, int index) => box.IsValid ? box.ToBounds() : Fault.Of(RhinoReason.Invalid, box, index);
 
     // --- [CURVES]
 
