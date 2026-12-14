@@ -5,6 +5,7 @@ description: "Apply for AI image, video, music, voice, or SVG generation, edits,
 
 # [GENERATIVE_MEDIA]
 
+- Gemini API jobs run as `gslot exec <slot> -- gemini-api`, one slot's key project holding uploads, generations, and downloads of a job
 - Scripted images, cutouts, masks, upscales, and SVG layers use `gemini-api image` (`gemini-nano-banana-3`; `--background`, `--mask`, `--task`)
 - Technical CAD and architectural stills require geometric diffing (`magick compare`) before accepting any generative upscale
 - Trained character identity stills alone route to `higgsfield` (`text2image_soul_v2` or `soul_cinematic`)

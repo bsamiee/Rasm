@@ -185,7 +185,8 @@ Ownership, autogroups, and host hardening:
 - Linux `--stateful-filtering` drops unsolicited inbound forwarded packets on routers and exit nodes, test Docker or netfilter rules before toggling
 - `--shields-up` blocks incoming tailnet connections on roaming or untrusted hosts while preserving outbound tailnet access
 - Provision headless nodes via OAuth clients (`--client-secret=file:<path>`) or OAuth-minted auth keys (`--auth-key=file:<path>`), both tagged
-- Enroll servers with one role tag through Forge `tailnet-key`, personal devices untagged through device-provisioning consent
+- Enroll servers with one role tag through Forge `tailnet-key`, personal devices untagged through Tailscale's native login
+- `tscli set device routes --route <cidr>...` replaces a device's whole enabled route list, so each call names every route kept
 - Container nodes persist `TS_STATE_DIR` with `/dev/net/tun` and `NET_ADMIN`, reserving `TS_USERSPACE=true` for hosts lacking kernel TUN
 
 Declarative audit, validation, and policy preview:

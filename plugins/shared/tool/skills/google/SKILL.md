@@ -14,6 +14,7 @@ Google work runs through `gog` for every account and service, GAM for Workspace 
 ## [01]-[ACCOUNTS]
 
 Accounts route by flag, `gog auth list` naming each account and alias:
+- `gslot exec <slot> -- <command>` on Forge hosts sets the slot's `gcloud` configuration, `GOG_ACCOUNT`, `GOOGLE_SLOT`, and Gemini key for one command
 - No `-a` -> `GOG_ACCOUNT`, else the default `gog auth manage` sets, else the only stored token, else exit 2 with `missing --account`
 - `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
 - Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them

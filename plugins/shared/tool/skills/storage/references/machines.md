@@ -33,8 +33,7 @@ ssh <host> 'docker system df -v; docker ps -a --format "{{.Names}} {{.Status}}";
 ssh <host> 'lsof -nP +L1 -F pctsn' < /dev/null | jq -sRr '[split("\np")[] | split("\n") | {pid: (.[0] | ltrimstr("p")), cmd: .[1][1:]} + ("\n" + (.[2:] | join("\n")) | split("\nf")[1:][] | split("\n")[1:] | map({key: .[:1], value: .[1:]}) | from_entries) | select(.t == "REG" and (.s | tonumber) >= 1048576 and (.n | startswith("/memfd:") | not))][] | "\(.s) \(.pid) \(.cmd) \(.n)"'
 ssh <host> 'systemd-run --scope -q -p CPUWeight=idle timeout 900 du -xah -t <threshold> /' < /dev/null
 ssh <host> 'du -sh /nix/store /var/lib/systemd/coredump /var/log; coredumpctl list --no-pager' < /dev/null
-hostinger vps vm metrics <id> --date-from <from>T00:00:00Z --date-to <to>T00:00:00Z | jq -r '.disk_space.usage | to_entries | map(.key |= tonumber)
-    | group_by(.key | strftime("%F"))[] | max_by(.key) | "\(.key | todate) \(.value)"'
+hostinger vps vm metrics <id> --period 6months --jq '.points[] | "\(.timestamp | todate) \(.disk.used_max)"'
 ```
 
 Colima VMs take these reads. `COLIMA_HOME` names the folder of each set of VMs (`~/.colima` when unset), and `<engine>` below stands for `-H unix://<COLIMA_HOME>/<profile>/docker.sock`. That socket reaches a running VM under any `DOCKER_HOST`, while a `colima` or `colima-<profile>` context exists only under the template's `autoActivate`:
@@ -49,7 +48,7 @@ Readings decide what each number means:
 - Rows of `lsof +L1` name each process holding a deleted file's blocks, which `df` counts and no walk finds, freed when that process exits
 - `du -t` lists files and folders past the threshold in one walk, and a rerun on a listed folder with a lower threshold answers below the cut
 - Machine sizes come from `ssh <host> du`, as `rclone size` on its sftp remote runs far slower and counts symlinks as files
-- Hostinger disk metrics report day-end bytes by VM ID. On `nodiscard` mounts the metric can lag until the guest agent trims the disk
+- Hostinger metrics at `--period 6months` hold one point per day with average and peak disk bytes, which on `nodiscard` mounts lag until a trim
 - VM disks sit at `<home>/_lima/_disks/<instance>/datadisk`, a sparse file whose `allocated` bytes the `SKILL.md` [01] walk reports
 - Colima data disks mounted with online discard return blocks a prune frees to the Mac's `/System/Volumes/Data` baseline at once, with no `fstrim`
 - Discard proof: `colima ssh -p <profile> -- sh -c 'grep -x discard /proc/fs/ext4/$(basename $(findmnt -nvo SOURCE -T /var/lib/docker))/options'`

@@ -4,32 +4,14 @@ Covers remote Google Colab runtimes, kernels, file transfers, and loopback SSH t
 
 ## [01]-[AUTH]
 
-Default `--auth=oauth2` shares one macOS Keychain slot regardless of `HOME`, so multi-account work isolates ADC and session files per slot under `${XDG_STATE_HOME:-$HOME/.local/state}/colab/<slot>/`:
-
-```bash
-slot=<slot>
-quota_project=<quota-project>
-tmp=$(mktemp -d)
-CLOUDSDK_CONFIG="$tmp" gcloud auth application-default login \
-  --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
-CLOUDSDK_CONFIG="$tmp" gcloud auth application-default set-quota-project "$quota_project"
-install -d -m 700 "${XDG_STATE_HOME:-$HOME/.local/state}/colab/$slot"
-install -m 600 "$tmp/application_default_credentials.json" "${XDG_STATE_HOME:-$HOME/.local/state}/colab/$slot/adc.json"
-rm -rf "$tmp"
-```
-
-- Minting in a throwaway `CLOUDSDK_CONFIG` leaves default `~/.config/gcloud/application_default_credentials.json` untouched for Cloud SDK and Pulumi
+Default `--auth=oauth2` shares one macOS Keychain slot regardless of `HOME`, so Forge's `colab` wrapper keeps ADC and session files per slot under `${XDG_STATE_HOME:-$HOME/.local/state}/colab/<slot>/`:
+- `gslot colab-init <slot>` mints slot ADC in a throwaway `CLOUDSDK_CONFIG`, checks its account with `colab whoami`, and sets its quota project
+- Default `~/.config/gcloud/application_default_credentials.json` stays untouched for Cloud SDK and Pulumi
 - Each account requires Colab Terms of Service acceptance once in Chrome and `colaboratory.googleapis.com` enabled on its quota project
-- Invoke `colab` with isolated state, explicit session prefix `<slot>-<tier>-<job>`, and zero hidden retries:
-
-```bash
-COLAB_CLI_ASSIGN_RETRIES=0 COLAB_CLI_REQUEST_TIMEOUT=90 \
-GOOGLE_APPLICATION_CREDENTIALS="${XDG_STATE_HOME:-$HOME/.local/state}/colab/<slot>/adc.json" \
-  colab --auth=adc --config "${XDG_STATE_HOME:-$HOME/.local/state}/colab/<slot>/sessions.json" "$@"
-```
-
+- `GOOGLE_SLOT=<slot> colab` and `gslot exec <slot> -- colab` add `--auth=adc`, slot `--config`, and `-i ~/.config/ssh/id_ed25519.pub` on `ssh`
+- Wrapper defaults set zero assign retries and a 90 s request timeout, and explicit flags override each
+- Sessions take the name `<slot>-<tier>-<job>`
 - Select accounts explicitly via `colab usage` per slot; `HTTP 412` concurrency or `HTTP 503` capacity responses stop rather than cycling accounts
-- Hosts wrapping `colab` read `GOOGLE_SLOT` to supply `--auth=adc`, `--config`, `GOOGLE_APPLICATION_CREDENTIALS`, and `-i` automatically
 - Pass `--public-api` (`COLAB_CLI_PUBLIC_API=1`) to target `colaboratory.googleapis.com` when using the public API surface
 
 ## [02]-[HARDWARE]
@@ -59,10 +41,9 @@ Bind remote services strictly to `127.0.0.1` with bearer authentication and forw
 ```bash
 ssh -N -o ExitOnForwardFailure=yes -o ControlMaster=no -o ControlPath=none \
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-  -o ProxyCommand="GOOGLE_APPLICATION_CREDENTIALS=${XDG_STATE_HOME:-$HOME/.local/state}/colab/<slot>/adc.json colab --auth=adc --config ${XDG_STATE_HOME:-$HOME/.local/state}/colab/<slot>/sessions.json ssh --proxy-mode -i ~/.config/ssh/id_ed25519.pub -s <session>" \
+  -o ProxyCommand="GOOGLE_SLOT=<slot> colab ssh --proxy-mode -s <session>" \
   -L 127.0.0.1:<local-port>:127.0.0.1:<remote-port> root@colab
 ```
 
-- Pass `-i ~/.config/ssh/id_ed25519.pub` on hosts whose SSH public key lives outside `~/.ssh/`
 - Override `ControlMaster=no` and `ControlPath=none` on hosts whose global SSH config enables connection multiplexing
 - Keep consumer Colab runtimes free of NDA or client-confidential data; run confidential workloads locally or on Paid Tier API endpoints
