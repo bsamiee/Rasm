@@ -42,7 +42,7 @@ auto report(std::string_view message) noexcept -> int {
 }
 
 auto role_of(std::string_view library) -> Process {
-    library.empty() ? void() : benchmark::AddCustomContext("counting_environment", std::format(R"({{"{}":"{}"}})", RASM_BENCH_COUNTING_VARIABLE, library));
+    benchmark::AddCustomContext("counting_environment", library.empty() ? "{}" : std::format(R"({{"{}":"{}"}})", RASM_BENCH_COUNTING_VARIABLE, library));
     return {.counting = !library.empty() && rasm_bench_ledger_hooked(), .now = &std::chrono::steady_clock::now};
 }
 

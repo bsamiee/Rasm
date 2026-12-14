@@ -58,18 +58,23 @@ auto resize(auto... arguments) -> void* {
     [[clang::musttail]] return Function(arguments...);
 }
 
+auto wait_mutex(pthread_mutex_t* const mutex) -> int {
+    rasm_bench_contended();
+    return pthread_mutex_lock(mutex);
+}
+
 auto lock_mutex(pthread_mutex_t* const mutex) -> int {
     const int status = pthread_mutex_trylock(mutex);
-    status == EBUSY ? rasm_bench_contended() : void();
-    return status == EBUSY ? pthread_mutex_lock(mutex) : status;
+    return status == EBUSY ? wait_mutex(mutex) : status;
 }
 
-auto wait_unfair(os_unfair_lock_t lock) noexcept -> void {
+auto wait_unfair(os_unfair_lock_t lock) noexcept -> bool {
     rasm_bench_contended();
     os_unfair_lock_lock(lock);
+    return true;
 }
 
-auto lock_unfair(os_unfair_lock_t lock) noexcept -> void { os_unfair_lock_trylock(lock) ? void() : wait_unfair(lock); }
+auto lock_unfair(os_unfair_lock_t lock) noexcept -> void { static_cast<void>(os_unfair_lock_trylock(lock) || wait_unfair(lock)); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

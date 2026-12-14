@@ -28,5 +28,5 @@ utils:
 rule:
     kind: property_declaration, subscript_declaration
     not: { has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }
-    has: { kind: computed_property, has: { stopBy: end, any: [{ matches: built }, { matches: inferred }], all: [{ inside: { kind: source_file, stopBy: end, has: { stopBy: end, matches: observable } } }] } }
+    has: { kind: computed_property, has: { stopBy: end, kind: 'call_expression, navigation_expression', all: [{ any: [{ matches: built }, { matches: inferred }] }, { inside: { kind: source_file, stopBy: end, has: { stopBy: end, matches: observable } } }] } }
 message: 'Computed member builds a new untracked `@Observable` `$T` on every read, store one `$T` and update it in place when its source changes'

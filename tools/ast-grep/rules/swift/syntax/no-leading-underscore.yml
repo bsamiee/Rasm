@@ -2,7 +2,7 @@ language: swiftlang
 severity: error
 rule:
     any:
-        - { kind: 'class_declaration, protocol_declaration, typealias_declaration, enum_entry', has: { field: name, regex: '^_.+' } }
+        - { kind: 'class_declaration, protocol_declaration, typealias_declaration, enum_entry', has: { field: name, kind: 'type_identifier, simple_identifier', regex: '^_.+' } }
         - { kind: type_parameter, has: { kind: type_identifier, regex: '^_.+' } }
         - { kind: property_declaration, has: { field: name, kind: pattern, has: { stopBy: end, kind: simple_identifier, regex: '^_.+' } } }
         - { kind: parameter, any: [{ has: { field: external_name, regex: '^_.+' } }, { has: { field: name, regex: '^_.+' } }] }

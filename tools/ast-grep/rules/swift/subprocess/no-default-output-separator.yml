@@ -6,12 +6,16 @@ rule:
     kind: call_expression
     pattern: $READ
     all:
-        - has: { nthChild: 1, kind: navigation_expression, regex: '\.strings$' }
-        - has: { kind: call_suffix, has: { kind: value_arguments, not: { has: { kind: value_argument, has: { field: name, regex: '^separatedBy$' } } } } }
+        - has: { nthChild: 1, kind: navigation_expression, regex: '\.strings$', pattern: $STRINGS }
+        - has: { kind: call_suffix, has: { kind: value_arguments, pattern: $ARGUMENTS, not: { has: { kind: value_argument, has: { field: name, regex: '^separatedBy$' } } } } }
         - inside:
               stopBy: { kind: 'for_statement, statements, lambda_literal' }
               any:
                   - { kind: for_statement, has: { kind: statements, matches: decoding } }
                   - { kind: call_expression, has: { kind: call_suffix, has: { kind: lambda_literal, matches: decoding } } }
         - inside: { kind: source_file, stopBy: end, has: { kind: import_declaration, regex: '^import[\t-\r ]+Subprocess$' } }
+transform:
+    FILLED: { replace: { source: $ARGUMENTS, replace: '^\([\t-\r ]*([^\t-\r )])', by: '(separatedBy: .unicodeScalarSequence(["\n"]), $1' } }
+    SEPARATED: { replace: { source: $FILLED, replace: '^\([\t-\r ]*\)$', by: '(separatedBy: .unicodeScalarSequence(["\n"]))' } }
 message: '`$READ` splits decoded output at U+2028 and U+2029 besides newlines, pass `separatedBy: .unicodeScalarSequence(["\n"])` for newline-delimited records'
+fix: $STRINGS$SEPARATED

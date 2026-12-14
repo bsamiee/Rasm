@@ -107,7 +107,7 @@ private:
 Thread_meter::Thread_meter() {
     std::ranges::for_each(hardware_events, [this](const Hardware_event& event) {
         const int descriptor = open_event(event.id, events_.empty() ? -1 : events_.front().descriptor);
-        descriptor >= 0 ? events_.push_back({.quantity = event.quantity, .descriptor = descriptor}) : void();
+        events_.append_range(descriptor >= 0 ? std::optional{Event{.quantity = event.quantity, .descriptor = descriptor}} : std::nullopt);
     });
     std::error_code unlisted;
     packages_ = std::filesystem::directory_iterator{"/sys/class/powercap", unlisted}

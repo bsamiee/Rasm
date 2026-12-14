@@ -22,7 +22,7 @@ extern void system_free(void* _Nullable block) __asm__("__libc_free");
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static void* _Nullable allocated(void* _Nullable block) {
-    block != nullptr ? rasm_bench_allocated(malloc_usable_size(block)) : (void)0;
+    rasm_bench_moved(malloc_usable_size(block), 0U);
     return block;
 }
 
@@ -44,19 +44,23 @@ int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t siz
 void* _Nullable realloc(void* _Nullable block, size_t size) {
     const size_t previous = malloc_usable_size(block);
     void* const next = system_realloc(block, size);
-    next != nullptr || size == 0U ? rasm_bench_freed(previous) : (void)0;
-    return allocated(next);
+    rasm_bench_moved(malloc_usable_size(next), next != nullptr || size == 0U ? previous : 0U);
+    return next;
 }
 
 void free(void* _Nullable block) {
-    rasm_bench_freed(malloc_usable_size(block));
+    rasm_bench_moved(0U, malloc_usable_size(block));
     system_free(block);
+}
+
+static int wait_mutex(pthread_mutex_t* mutex) {
+    rasm_bench_contended();
+    return pthread_mutex_clocklock(mutex, CLOCK_MONOTONIC, &(const struct timespec){.tv_sec = INT32_MAX});
 }
 
 int pthread_mutex_lock(pthread_mutex_t* mutex) {
     const int status = pthread_mutex_trylock(mutex);
-    status == EBUSY ? rasm_bench_contended() : (void)0;
-    return status == EBUSY ? pthread_mutex_clocklock(mutex, CLOCK_MONOTONIC, &(const struct timespec){.tv_sec = INT32_MAX}) : status;
+    return status == EBUSY ? wait_mutex(mutex) : status;
 }
 
 #pragma clang assume_nonnull end

@@ -74,6 +74,43 @@ constexpr std::array published{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto timing_meter() -> Meter {
+    const auto read = thread_meter();
+    return {.start = read, .stop = read};
+}
+
+auto counting_meter(int threads) -> Meter {
+    const auto read = [threads] {
+        const auto ledger = rasm_bench_ledger_read();
+        return footprint()
+            .with(Quantity::alloc_count, ledger.alloc_count)
+            .with(Quantity::alloc_bytes, ledger.alloc_bytes)
+            .with(Quantity::live_bytes, ledger.live_bytes)
+            .with(Quantity::peak_bytes, ledger.peak_bytes)
+            .with(Quantity::lock_contention, ledger.lock_contention)
+            .with(Quantity::objc_retain, ledger.objc_retain)
+            .with(Quantity::objc_release, ledger.objc_release)
+            .with(Quantity::objc_autorelease, ledger.objc_autorelease)
+            .with(Quantity::objc_msg_send, ledger.objc_msg_send)
+            .with(Quantity::process_share, 1.0 / threads);
+    };
+    rasm_bench_ledger_clear();
+    return {
+        .start =
+            [read] {
+                reset_footprint();
+                const auto began = read();
+                rasm_bench_ledger_start();
+                return began;
+            },
+        .stop =
+            [read] {
+                rasm_bench_ledger_stop();
+                return read();
+            },
+    };
+}
+
 auto address_of(const rasm_bench_site& site) -> std::string {
     const auto address = std::bit_cast<std::uintptr_t>(site.caller);
 #ifndef _WIN32
@@ -102,41 +139,20 @@ auto call_sites(double iterations) -> std::string {
 constinit Process Measurement::process{};
 
 Measurement::Measurement(benchmark::State& state)
-    : state_{state}, meter_{thread_meter()}, counting_{process.counting && state.thread_index() == 0}, thermal_{thermal_state()}, overhead_{Reading::none()}, total_{Reading::none()} {
-    counting_ ? rasm_bench_ledger_clear() : void();
-    const auto first = sample();
-    overhead_ = overhead_.after(first, sample(), Reading::none());
+    : state_{state},
+      counting_{process.counting && state.thread_index() == 0},
+      meter_{counting_ ? counting_meter(state.threads()) : timing_meter()},
+      thermal_{thermal_state()},
+      overhead_{Reading::none()},
+      total_{Reading::none()} {
+    const auto first = meter_.start();
+    overhead_ = overhead_.after(first, meter_.stop(), Reading::none()).with(Quantity::iterations, 0.0);
     resume();
 }
 
-auto Measurement::sample() const -> Reading {
-    const auto counted = [this] {
-        const auto ledger = rasm_bench_ledger_read();
-        return footprint()
-            .with(Quantity::alloc_count, ledger.alloc_count)
-            .with(Quantity::alloc_bytes, ledger.alloc_bytes)
-            .with(Quantity::live_bytes, ledger.live_bytes)
-            .with(Quantity::peak_bytes, ledger.peak_bytes)
-            .with(Quantity::lock_contention, ledger.lock_contention)
-            .with(Quantity::objc_retain, ledger.objc_retain)
-            .with(Quantity::objc_release, ledger.objc_release)
-            .with(Quantity::objc_autorelease, ledger.objc_autorelease)
-            .with(Quantity::objc_msg_send, ledger.objc_msg_send)
-            .with(Quantity::process_share, 1.0 / state_.threads());
-    };
-    return (counting_ ? counted() : meter_()).with(Quantity::iterations, static_cast<double>(state_.iterations()));
-}
+auto Measurement::resume() -> void { began_ = meter_.start().with(Quantity::iterations, static_cast<double>(state_.iterations())); }
 
-auto Measurement::resume() -> void {
-    counting_ ? reset_footprint() : void();
-    began_ = sample();
-    counting_ ? rasm_bench_ledger_start() : void();
-}
-
-auto Measurement::pause() -> void {
-    counting_ ? rasm_bench_ledger_stop() : void();
-    total_ = total_.after(began_, sample(), overhead_);
-}
+auto Measurement::pause() -> void { total_ = total_.after(began_, meter_.stop().with(Quantity::iterations, static_cast<double>(state_.iterations())), overhead_); }
 
 auto Measurement::publish() -> void {
     constexpr double settled_cycles = 100'000.0;
@@ -153,9 +169,9 @@ auto Measurement::publish() -> void {
         Defect{.present = std::isfinite(began_[Quantity::cycles]) && !std::isfinite(total_[Quantity::cycles]), .reason = "the host stopped counting during the loop"},
         Defect{.present = !counting_ && thermal_state() != thermal_, .reason = "thermal state changed during the loop"},
     };
-    std::ranges::for_each(defects | std::views::filter(&Defect::present), [this](const Defect& defect) { state_.SetLabel(std::string{defect.reason}); });
-    state_.counters["invalid"] = std::ranges::any_of(defects, &Defect::present) ? 1.0 : 0.0;
-    counting_ ? state_.SetLabel(call_sites(total_[Quantity::iterations])) : void();
+    const auto present = defects | std::views::filter(&Defect::present) | std::views::transform(&Defect::reason) | std::ranges::to<std::vector<std::string>>();
+    std::ranges::for_each(counting_ ? std::vector{call_sites(total_[Quantity::iterations])} : present, [this](const std::string& note) { state_.SetLabel(note); });
+    state_.counters["invalid"] = present.empty() ? 0.0 : 1.0;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

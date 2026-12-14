@@ -6,7 +6,6 @@ vcpkg_from_github(
     REF 029abf3a1cd88e4c501ae34e14a89ac19757a444 # Preserves diagnostics when all runs in a complexity family fail
     SHA512 f756a2788399a63d0ee9bf3a42eb8f2c40a2765cb253c5095a2bd7498ca9e1e11961d8af499e0e5d0be9fa187e1189f197dda84888e8bfebc15cb94325827907
     HEAD_REF main
-    PATCHES memory-iterations.patch
 )
 
 # --- [BUILD] ----------------------------------------------------------------------------

@@ -12,10 +12,10 @@ rule:
         any:
             - has: { kind: inheritance_specifier }
             - has: { stopBy: { kind: class_body }, kind: 'attribute, ERROR', not: { has: { kind: user_type, regex: '^(available|frozen|usableFromInline|MainActor|preconcurrency)$' } } }
-            - has: { field: body, kind: class_body, has: { kind: 'property_declaration, function_declaration, subscript_declaration, init_declaration, deinit_declaration', not: { any: [{ matches: static }, { matches: unavailable }] } } }
     all:
         - has: { field: name, kind: type_identifier, pattern: $TYPE }
         - has: { field: body, kind: class_body, has: { kind: 'property_declaration, function_declaration, subscript_declaration', matches: static } }
+        - not: { has: { field: body, kind: class_body, has: { kind: 'property_declaration, function_declaration, subscript_declaration, init_declaration, deinit_declaration', not: { any: [{ matches: static }, { matches: unavailable }] } } } }
         - not: { has: { field: body, kind: class_body, has: { matches: static, has: { stopBy: { kind: 'class_declaration, protocol_declaration' }, regex: '^Self$', any: [{ kind: type_identifier }, { kind: simple_identifier, not: { matches: static-access } }] } } } }
         - not: { inside: { stopBy: end, kind: source_file, has: { stopBy: end, pattern: $TYPE, any: [{ kind: type_identifier, inside: { kind: user_type } }, { kind: simple_identifier, not: { matches: static-access } }] } } }
 rewriters:

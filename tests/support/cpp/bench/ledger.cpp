@@ -27,11 +27,9 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <functional>
 #include <ranges>
 
 #ifdef __APPLE__
@@ -63,7 +61,6 @@ struct Ledger {
     static Ledger process;
 
     std::array<Site, rasm_bench_site_capacity + 1U> sites{};
-    std::atomic<bool> active{};
     std::atomic<std::uint64_t> count{};
     std::atomic<std::uint64_t> bytes{};
     std::atomic<std::uint64_t> contention{};
@@ -71,26 +68,19 @@ struct Ledger {
     std::int64_t base{};
     std::int64_t peak{};
 
-    template <std::invocable Caller>
-    auto allocated(std::size_t size, Caller caller_of) noexcept -> void {
-        active.load(std::memory_order_acquire) ? record(size, std::invoke(caller_of)) : void();
-    }
-
-    auto freed(std::size_t size) noexcept -> void { live.fetch_sub(active.load(std::memory_order_acquire) ? static_cast<std::int64_t>(size) : 0, std::memory_order_relaxed); }
-
-private:
-    auto record(std::size_t size, const void* caller) noexcept -> void {
+    auto moved(std::size_t taken, std::size_t released, const void* caller) noexcept -> void {
         constexpr std::size_t capacity = rasm_bench_site_capacity;
-        const auto growth = static_cast<std::int64_t>(size);
-        count.fetch_add(1U, std::memory_order_relaxed);
-        bytes.fetch_add(size, std::memory_order_relaxed);
+        const auto blocks = taken == 0U ? 0U : 1U;
+        const auto growth = static_cast<std::int64_t>(taken) - static_cast<std::int64_t>(released);
+        count.fetch_add(blocks, std::memory_order_relaxed);
+        bytes.fetch_add(taken, std::memory_order_relaxed);
         __atomic_fetch_max(&peak, live.fetch_add(growth, std::memory_order_relaxed) + growth, __ATOMIC_RELAXED);
         const auto home = std::bit_cast<std::uintptr_t>(caller) >> 2U;
-        const auto probes = std::views::indices(capacity) | std::views::transform([home](std::size_t step) { return (home + step) % capacity; });
+        const auto probes = std::views::indices(caller == nullptr ? 0UZ : capacity) | std::views::transform([home](std::size_t step) { return (home + step) % capacity; });
         const auto found = std::ranges::find_if(probes, [&](std::size_t index) { return sites[index].claim(caller); });
-        auto& site = sites[caller == nullptr || found == probes.end() ? capacity : *found];
-        site.count.fetch_add(1U, std::memory_order_relaxed);
-        site.bytes.fetch_add(size, std::memory_order_relaxed);
+        auto& site = sites[found == probes.end() ? capacity : *found];
+        site.count.fetch_add(blocks, std::memory_order_relaxed);
+        site.bytes.fetch_add(taken, std::memory_order_relaxed);
     }
 };
 
@@ -136,21 +126,24 @@ auto image_of(std::uintptr_t symbol) noexcept -> Image {
     return {.begin = std::bit_cast<std::uintptr_t>(text), .size = size};
 }
 
-auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::uintptr_t, std::uintptr_t block, std::uint32_t) noexcept -> void {
-    constexpr auto allocates = 2U;
-    constexpr auto frees = 4U;
-    const auto size_of = [](std::uintptr_t address) static noexcept { return malloc_size(std::bit_cast<const void*>(address)); };
-    void* const frame = __builtin_frame_address(0);
-    const auto caller_of = [frame] {
-        std::array<void*, 16> frames{};
-        const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
-        const auto stack = std::span{frames}.first(static_cast<std::size_t>(depth));
-        const auto asking = std::ranges::find_if(stack, &Allocators::excludes, [](const void* address) static noexcept { return std::bit_cast<std::uintptr_t>(address); });
-        return asking == stack.end() ? nullptr : *asking;
-    };
-    (type & frees) != 0U ? Ledger::process.freed((type & allocates) != 0U ? std::bit_cast<std::size_t>(pthread_getspecific(Resize::previous)) : size_of(released)) : void();
-    (type & allocates) != 0U && block != 0U ? Ledger::process.allocated(size_of(block), caller_of) : void();
+auto asking(void* const frame) noexcept -> const void* {
+    std::array<void*, 16> frames{};
+    const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
+    const auto stack = std::span{frames}.first(static_cast<std::size_t>(depth));
+    const auto found = std::ranges::find_if(stack, &Allocators::excludes, [](const void* address) static noexcept { return std::bit_cast<std::uintptr_t>(address); });
+    return found == stack.end() ? nullptr : *found;
 }
+
+auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::uintptr_t, std::uintptr_t block, std::uint32_t) noexcept -> void {
+    const bool allocates = (type & 2U) != 0U;
+    const bool frees = (type & 4U) != 0U;
+    const auto size_of = [](std::uintptr_t address) static noexcept { return malloc_size(std::bit_cast<const void*>(address)); };
+    const auto taken = allocates ? size_of(block) : 0UZ;
+    const auto resized = block == 0U ? 0UZ : std::bit_cast<std::size_t>(pthread_getspecific(Resize::previous));
+    Ledger::process.moved(taken, !frees ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? nullptr : asking(__builtin_frame_address(0)));
+}
+
+auto unlogged(std::uint32_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uint32_t) noexcept -> void {}
 
 #elifdef __linux__
 
@@ -169,6 +162,30 @@ auto visit_frame(_Unwind_Context* context, void* asking) noexcept -> _Unwind_Rea
     *static_cast<const void**>(asking) = outside ? std::bit_cast<const void*>(frame) : nullptr;
     return outside ? _URC_END_OF_STACK : _URC_NO_REASON;
 }
+
+auto traced(std::size_t taken, std::size_t released, const void*) noexcept -> void {
+    const void* asking{};
+    static_cast<void>(taken == 0U ? _URC_NO_REASON : _Unwind_Backtrace(&visit_frame, &asking));
+    Ledger::process.moved(taken, released, asking);
+}
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto traced(std::size_t taken, std::size_t released, const void* caller) noexcept -> void { Ledger::process.moved(taken, released, caller); }
+
+#endif
+
+#ifndef __APPLE__
+
+auto untraced(std::size_t, std::size_t, const void*) noexcept -> void {}
+
+struct Hook {
+    static std::atomic<decltype(&untraced)> moved;
+};
+
+constinit std::atomic<decltype(&untraced)> Hook::moved{&untraced};
 
 #endif
 
@@ -189,20 +206,12 @@ extern "C" decltype(&logged) malloc_logger;
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-extern "C" void rasm_bench_contended() noexcept { Ledger::process.contention.fetch_add(Ledger::process.active.load(std::memory_order_acquire) ? 1U : 0U, std::memory_order_relaxed); }
+extern "C" void rasm_bench_contended() noexcept { Ledger::process.contention.fetch_add(1U, std::memory_order_relaxed); }
 
 #ifdef __APPLE__
 extern "C" void rasm_bench_resizing(std::size_t size) noexcept { static_cast<void>(pthread_setspecific(Resize::previous, std::bit_cast<const void*>(size))); }
 #elifdef __linux__
-extern "C" void rasm_bench_allocated(std::size_t size) noexcept {
-    Ledger::process.allocated(size, [] static noexcept {
-        const void* asking{};
-        static_cast<void>(_Unwind_Backtrace(&visit_frame, &asking));
-        return asking;
-    });
-}
-
-extern "C" void rasm_bench_freed(std::size_t size) noexcept { Ledger::process.freed(size); }
+extern "C" void rasm_bench_moved(std::size_t taken, std::size_t released) noexcept { Hook::moved.load(std::memory_order_acquire)(taken, released, nullptr); }
 #endif
 
 // --- [READING] -------------------------------------------------------------------------
@@ -229,14 +238,23 @@ extern "C" void rasm_bench_ledger_start() noexcept {
 #endif
 #ifdef __APPLE__
     static_cast<void>(Resize::previous != 0U || pthread_key_create(&Resize::previous, nullptr) != 0);
-    malloc_logger = &logged;
 #endif
     Ledger::process.base = Ledger::process.live.load(std::memory_order_relaxed);
     Ledger::process.peak = Ledger::process.base;
-    Ledger::process.active.store(true, std::memory_order_release);
+#ifdef __APPLE__
+    malloc_logger = &logged;
+#else
+    Hook::moved.store(&traced, std::memory_order_release);
+#endif
 }
 
-extern "C" void rasm_bench_ledger_stop() noexcept { Ledger::process.active.store(false, std::memory_order_release); }
+extern "C" void rasm_bench_ledger_stop() noexcept {
+#ifdef __APPLE__
+    malloc_logger = &unlogged;
+#else
+    Hook::moved.store(&untraced, std::memory_order_release);
+#endif
+}
 
 extern "C" auto rasm_bench_ledger_read() noexcept -> rasm_bench_reading {
     const auto total = [](const auto& counter) static noexcept { return static_cast<double>(counter.load(std::memory_order_relaxed)); };
@@ -287,12 +305,12 @@ auto new_block(std::size_t size, const void* caller, std::align_val_t alignment 
         handler != nullptr ? handler() : throw std::bad_alloc{};
         return new_block(request, caller, alignment);
     };
-    block != nullptr ? Ledger::process.allocated(size_of(block, alignment), [caller] { return caller; }) : void();
+    Hook::moved.load(std::memory_order_acquire)(size_of(block, alignment), 0U, caller);
     return block != nullptr ? block : retry();
 }
 
 auto delete_block(void* block, std::align_val_t alignment = {}) noexcept -> void {
-    Ledger::process.freed(size_of(block, alignment));
+    Hook::moved.load(std::memory_order_acquire)(0U, size_of(block, alignment), nullptr);
     alignment == std::align_val_t{} ? std::free(block) : _aligned_free(block);
 }
 

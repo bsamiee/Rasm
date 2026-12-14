@@ -8,7 +8,7 @@ import { Array, Effect, Formatter, Number, Record, Schema, Struct } from 'effect
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TIME_UNIT_NS = { ns: 1, us: 1e3, ms: 1e6, s: 1e9 } as const;
-const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations', 'memory_iterations']);
+const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations']);
 const CONDITIONS: Record.ReadonlyRecord<'thermal_state' | 'power_source' | 'low_power_mode', (value: string) => boolean> = {
     thermal_state: (value) => value !== 'nominal',
     power_source: (value) => value === 'battery',
@@ -34,7 +34,6 @@ const BenchmarkRow = Schema.Struct({
     run_type: Schema.optionalKey(Schema.Literals(['iteration', 'aggregate'])),
     label: Schema.optionalKey(Schema.String),
     time_unit: Schema.optionalKey(Schema.Literals(Struct.keys(TIME_UNIT_NS))),
-    memory_iterations: positive,
     repetitions: positive,
     repetition_index: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     invalid: Schema.optionalKey(Schema.Finite),
@@ -119,7 +118,7 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string,
                         repeats
                             .map((row) => (holds(row) ? row : Struct.pick(row, ['name', 'invalid'])))
                             .flatMap((row: (typeof repeats)[number]) => {
-                                const { name: run, time_unit: unit = 'ns', memory_iterations: operations } = row;
+                                const { name: run, time_unit: unit = 'ns' } = row;
                                 const native: Record.ReadonlyRecord<string, typeof Classification.Type & { readonly metric: string; readonly scale?: number }> = {
                                     cpu_time: { metric: 'cpu_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
                                     real_time: { metric: run.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
@@ -127,8 +126,8 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string,
                                     'cache-misses': { metric: 'cache_misses', budget: 'ceiling' },
                                     allocs_per_iter: { metric: 'alloc_count', budget: 'zero-tolerance' },
                                     max_bytes_used: { metric: 'peak_bytes', budget: 'ceiling', unit: 'bytes' },
-                                    total_allocated_bytes: operations === undefined ? { metric: 'total_allocated_bytes', sampling: 'context', unit: 'bytes' } : { metric: 'alloc_bytes', scale: 1 / operations, budget: 'ceiling', unit: 'bytes' },
-                                    net_heap_growth: operations === undefined ? { metric: 'net_heap_growth', sampling: 'context', unit: 'bytes' } : { metric: 'live_bytes', scale: 1 / operations, budget: 'zero-tolerance', unit: 'bytes' },
+                                    total_allocated_bytes: { metric: 'total_allocated_bytes', sampling: 'context', unit: 'bytes' },
+                                    net_heap_growth: { metric: 'net_heap_growth', sampling: 'context', unit: 'bytes' },
                                 };
                                 return Object.entries(row).flatMap(([field, value]) => {
                                     const { metric = field, scale = 1, ...own } = native[field] ?? {};

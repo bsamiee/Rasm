@@ -1,7 +1,6 @@
 language: swiftlang
 severity: error
 rule:
-    matches: { swift-labelled-call: { label: { regex: '^reflecting$' }, value: { regex: '' } } }
-    has: { nthChild: 1, regex: '^(Swift(\.|::))?Mirror(\.init)?$' }
+    all: [{ kind: call_expression, has: { nthChild: 1, regex: '^(Swift(\.|::))?Mirror(\.init)?$' } }, { matches: { swift-labelled-call: { label: { regex: '^reflecting$' }, value: { regex: '' } } } }]
     not: { inside: { kind: switch_statement, has: { kind: switch_entry, has: { stopBy: end, kind: equality_expression, regex: '\.displayStyle == \.tuple\b' } } } }
 message: '`Mirror(reflecting:)` performs runtime reflection dispatch and defeats compile-time type safety, use typed protocols, exhaustive switches, or SwiftSyntax macros instead, and `switch Mirror(reflecting:)` on a `.tuple` display style for tuples, which no protocol or macro opens'

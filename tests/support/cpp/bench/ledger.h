@@ -41,8 +41,7 @@ typedef struct rasm_bench_site {
 #ifdef __APPLE__
 [[gnu::nothrow]] void rasm_bench_resizing(size_t size);
 #elifdef __linux__
-[[gnu::nothrow]] void rasm_bench_allocated(size_t size);
-[[gnu::nothrow]] void rasm_bench_freed(size_t size);
+[[gnu::nothrow]] void rasm_bench_moved(size_t taken, size_t released);
 #endif
 
 // --- [READING] -------------------------------------------------------------------------

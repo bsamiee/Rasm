@@ -25,6 +25,11 @@ struct Process {
     std::chrono::steady_clock::time_point (*now)() noexcept;
 };
 
+struct Meter {
+    std::function<Reading()> start;
+    std::function<Reading()> stop;
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Measurement final {
@@ -53,13 +58,12 @@ public:
 
 private:
     auto publish() -> void;
-    auto sample() const -> Reading;
     auto pause() -> void;
     auto resume() -> void;
 
     benchmark::State& state_;
-    std::function<Reading()> meter_;
     bool counting_;
+    Meter meter_;
     std::string_view thermal_;
     Reading overhead_;
     Reading began_;

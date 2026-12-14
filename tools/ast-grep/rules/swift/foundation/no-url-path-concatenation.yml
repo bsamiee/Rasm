@@ -3,8 +3,8 @@ severity: error
 utils:
     url-path:
         all:
+            - { kind: call_expression, has: { nthChild: 1, kind: 'navigation_expression, additive_expression', regex: '\.path$' } }
             - matches: { swift-labelled-call: { label: { regex: '^percentEncoded$' }, value: { regex: '' } } }
-            - has: { nthChild: 1, kind: 'navigation_expression, additive_expression', regex: '\.path$' }
     joined-path:
         any:
             - { kind: additive_expression, has: { field: lhs, stopBy: end, matches: url-path } }

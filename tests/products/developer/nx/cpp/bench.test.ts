@@ -208,12 +208,12 @@ describe('google benchmark decoder', () => {
         });
     });
 
-    it('uses the allocator denominator from the report and keeps undivided totals out of count comparisons', async () => {
+    it('scales manual time to nanoseconds and keeps allocator totals out of count comparisons', async () => {
         const { suite } = await Effect.runPromise(
             decodeGoogleBenchmark(
                 Formatter.formatJson({
                     benchmarks: [
-                        { name: 'native/manual_time', real_time: 0.5, time_unit: 'ms', allocs_per_iter: 2, total_allocated_bytes: 256, net_heap_growth: -64, memory_iterations: 4 },
+                        { name: 'native/manual_time', real_time: 0.5, time_unit: 'ms', allocs_per_iter: 2, total_allocated_bytes: 256, net_heap_growth: -64 },
                         { name: 'unscaled', total_allocated_bytes: 500, net_heap_growth: 80 },
                     ],
                 }),
@@ -225,8 +225,6 @@ describe('google benchmark decoder', () => {
         const [native, aggregate] = suite.benchmarks.map(({ metrics }) => metrics);
 
         expect(native?.['gpu_ns']?.samples).toStrictEqual([500_000]);
-        expect(native?.['alloc_bytes']?.samples).toStrictEqual([64]);
-        expect(native?.['live_bytes']?.samples).toStrictEqual([-16]);
         expect(aggregate?.['total_allocated_bytes']?.sampling).toBe('context');
         expect(suite.forGate('stored').benchmarks.map(({ name }) => name)).toStrictEqual(['native/manual_time']);
     });
