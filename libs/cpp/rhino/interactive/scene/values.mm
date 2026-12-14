@@ -46,11 +46,15 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
         .and_then([&] { return require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), Refusal::invalid); })
         .transform([&] {
             const auto edit = list.editing.lock();
-            const auto moves = [&](std::uint32_t component, double target) {
+            const auto moves = [&](const auto& entry) {
+                const auto [component, target] = entry;
                 const Value& value = list.values[component];
                 return (!edit || !edit->components.contains(component)) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
             };
-            const auto move = [&](Value& value, double target) {
+            const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter(moves) | std::views::keys | std::ranges::to<std::vector>();
+            std::ranges::for_each(moved, [&](std::uint32_t component) {
+                Value& value = list.values[component];
+                const double target = values[component - first];
                 value = Value{
                     .current = transition.seconds > 0.0 ? value.current : target,
                     .initial = target,
@@ -59,16 +63,11 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                     .changed = now,
                     .transition = transition,
                 };
-                return std::optional{Clock::after(now, std::max(list.rows->longest_transition, transition.seconds))};
-            };
-            const auto settled =
-                std::ranges::fold_left(std::views::zip(std::views::iota(first), values), std::optional<Clock::time_point>{}, [&](std::optional<Clock::time_point> end, const auto& entry) {
-                    const auto [component, target] = entry;
-                    return moves(component, target) ? move(list.values[component], target) : end;
-                });
-            std::ranges::for_each(settled, [&list](Clock::time_point end) {
+            });
+            const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, transition.seconds))};
+            std::ranges::for_each(settled, [&list](Clock::time_point at) {
                 list.revision += 1U;
-                list.settled = std::max(list.settled, end);
+                list.settled = std::max(list.settled, at);
                 redraw(list);
             });
         });
@@ -107,6 +106,7 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
                 .stack = std::vector<double>(evaluation.stack.size()),
                 .placements = evaluation.placements,
                 .cell_inverses = evaluation.cell_inverses,
+                .tracks = decltype(Evaluation::tracks)(evaluation.tracks.size()),
                 .screen = evaluation.screen,
                 .revision = evaluation.revision,
                 .dpi = evaluation.dpi,
@@ -129,10 +129,14 @@ auto restore(List& list) noexcept -> void {
 auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
-    const std::span<const rasm_rhino_part> parts = list.rows->parts;
-    const std::array touched{list.interaction.held(), list.interaction.hovered, next.held(), next.hovered};
-    const auto regrouped = [&](std::uint32_t part) { return std::ranges::contains(touched | std::views::join, parts[part].group, [parts](std::uint32_t held) { return parts[held].group; }); };
-    std::ranges::for_each(indices_of(parts) | std::views::filter(regrouped), [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
+    const Rows& rows = *list.rows;
+    auto regrouped = std::array{list.interaction.held(), list.interaction.hovered, next.held(), next.hovered}
+                     | std::views::join
+                     | std::views::transform([&rows](std::uint32_t part) -> const std::vector<std::uint32_t>& { return rows.facts[rows.parts[part].group].members; })
+                     | std::views::join;
+    std::ranges::for_each(regrouped, [&](std::uint32_t part) {
+        std::ranges::for_each(change_of(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now), std::bind_front(record, std::ref(list), part));
+    });
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list);
 }

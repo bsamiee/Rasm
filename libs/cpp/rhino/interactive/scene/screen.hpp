@@ -39,7 +39,7 @@ inline constexpr Correspondence point_styles{
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
-auto add_candidates(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const ON_4iRect& port, Clock::time_point now) -> void;
+auto add_candidates(Evaluation& evaluation, std::span<const Reader> run, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const ON_4iRect& port, Clock::time_point now) -> void;
 
 auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void;
 

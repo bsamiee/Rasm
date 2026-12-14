@@ -38,6 +38,11 @@ struct Stated {
     int digits;
 };
 
+struct Angle_unit {
+    ON_DimStyle::angle_format format;
+    ON::AngleUnitSystem unit;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DOCUMENTS]
@@ -73,17 +78,6 @@ auto digits_of(double value, int deepest, double (&place)(int)) -> int {
 
 // --- [WRITING]
 
-auto texts_of(const Stated& stated, std::span<const double> values, std::invocable<double> auto write) -> std::vector<ON_wString> {
-    return values | std::views::transform([&, &suffix = text_of(stated.rows, stated.format.get().suffix)](double value) {
-        return (ON_IsValid(value) ? std::optional<ON_wString>{write(value)} : std::nullopt)
-            .transform([&suffix](ON_wString written) {
-                written += suffix;
-                return written;
-            })
-            .value_or(text_of(stated.rows, stated.format.get().unset));
-    }) | std::ranges::to<std::vector>();
-}
-
 auto decimal_of(const Stated& stated, int digits) {
     return [places = digits >= 0 ? digits : units_of(stated.document).DistanceDisplayPrecision(),
                zeros = digits >= 0 ? ON_DimStyle::suppress_zero::None : ON_DimStyle::suppress_zero::SuppressTrailing,
@@ -101,33 +95,36 @@ auto angle_text(ON_DimStyle& style, int resolution, double value) -> ON_wString 
     return text;
 }
 
-auto length_texts(const Stated& stated, std::span<const double> values) -> std::vector<ON_wString> {
+auto length_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
     ON_3dmUnitsAndTolerances units = units_of(stated.document);
     units.SetDistanceDisplayPrecision(stated.digits >= 0 ? stated.digits : units.DistanceDisplayPrecision());
-    const auto linear = [&units](double value) {
-        ON_wString text;
-        RhinoFormatNumber(value, units, text, true);
-        return text;
-    };
     const auto powered = [&] {
-        return texts_of(stated, values, [write = decimal_of(stated, units.DistanceDisplayPrecision()), power = power_of(stated.format.get().dimension, units.m_unit_system)](double value) {
-            return write(value) + power;
-        });
+        return [write = decimal_of(stated, units.DistanceDisplayPrecision()), power = power_of(stated.format.get().dimension, units.m_unit_system)](double value) { return write(value) + power; };
     };
-    return !stated.document ? texts_of(stated, values, decimal_of(stated, stated.digits)) : stated.format.get().dimension > 1 ? powered() : texts_of(stated, values, linear);
+    const auto linear = [&] {
+        return [units](double value) {
+            ON_wString text;
+            RhinoFormatNumber(value, units, text, true);
+            return text;
+        };
+    };
+    return !stated.document                    ? std::function<std::optional<ON_wString>(double)>{decimal_of(stated, stated.digits)}
+           : stated.format.get().dimension > 1 ? std::function<std::optional<ON_wString>(double)>{powered()}
+                                               : std::function<std::optional<ON_wString>(double)>{linear()};
 }
 
-auto angle_texts(const Stated& stated, std::span<const double> values) -> std::vector<ON_wString> {
-    ON_DimStyle style{dimstyle_of(stated.document)};
-    style.SetAngleFormat(ON_DimStyle::AngleFormatFromUnsigned(stated.format.get().angle));
-    return texts_of(stated, values, [&style, resolution = stated.digits >= 0 ? stated.digits : style.AngleResolution()](double value) { return angle_text(style, resolution, value); });
+auto angle_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
+    ON_DimStyle angled{dimstyle_of(stated.document)};
+    angled.SetAngleFormat(ON_DimStyle::AngleFormatFromUnsigned(stated.format.get().angle));
+    const int resolution = stated.digits >= 0 ? stated.digits : angled.AngleResolution();
+    return [style = std::move(angled), resolution](double value) mutable { return angle_text(style, resolution, value); };
 }
 
-auto number_texts(const Stated& stated, std::span<const double> values) -> std::vector<ON_wString> {
-    return texts_of(stated, values, [write = decimal_of(stated, stated.digits), factor = stated.format.get().factor](double value) { return write(value * factor); });
+auto number_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
+    return [write = decimal_of(stated, stated.digits), factor = stated.format.get().factor](double value) { return write(value * factor); };
 }
 
-auto split_texts(const Stated& stated, std::span<const double> values) -> std::vector<ON_wString> {
+auto split_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
     struct Split {
         std::wstring after;
         double rest;
@@ -135,42 +132,46 @@ auto split_texts(const Stated& stated, std::span<const double> values) -> std::v
     };
 
     const int places = std::clamp(stated.digits, 0, 15);
-    const double scale = std::pow(10.0, places);
-    const auto peel = [&](const Split& held, const rasm_rhino_piece& piece) {
-        const double unit = held.places > 0 ? scale : 1.0;
-        const double part = std::fmod(held.rest, piece.radix);
-        const double shown = std::round(part * unit) / unit;
-        const bool carries = shown >= piece.radix;
-        const int width = std::clamp(piece.padding, 0, 64) + (held.places > 0 ? held.places + 1 : 0);
-        return Split{
-            .after = std::format(L"{}{:0{}.{}f}{}", std::wstring_view{text_of(stated.rows, piece.separator)}, carries ? 0.0 : shown, width, held.places, held.after),
-            .rest = std::round((held.rest - part) / piece.radix) + (carries ? 1.0 : 0.0),
-            .places = 0,
+    return [stated, places, scale = std::pow(10.0, places)](double value) {
+        const auto peel = [&stated, scale](const Split& held, const rasm_rhino_piece& piece) {
+            const double unit = held.places > 0 ? scale : 1.0;
+            const double part = std::fmod(held.rest, piece.radix);
+            const double shown = std::round(part * unit) / unit;
+            const bool carries = shown >= piece.radix;
+            const int width = std::clamp(piece.padding, 0, 64) + (held.places > 0 ? held.places + 1 : 0);
+            return Split{
+                .after = std::format(L"{}{:0{}.{}f}{}", std::wstring_view{text_of(stated.rows, piece.separator)}, carries ? 0.0 : shown, width, held.places, held.after),
+                .rest = std::round((held.rest - part) / piece.radix) + (carries ? 1.0 : 0.0),
+                .places = 0,
+            };
         };
-    };
-    return texts_of(stated, values, [&](double value) {
         const double whole = std::round(std::fabs(value) * scale) / scale;
         const auto written = [&] {
             const Split leading = std::ranges::fold_left(slice(stated.rows.get().pieces, stated.format.get().pieces) | std::views::reverse, Split{.after = {}, .rest = whole, .places = places}, peel);
             return ON_wString{std::format(L"{:.{}f}{}", std::copysign(leading.rest, whole > 0.0 ? value : 1.0), leading.places, leading.after).c_str()};
         };
         return std::isfinite(whole) ? std::optional{written()} : std::nullopt;
-    });
+    };
 }
 
-auto item_texts(const Stated& stated, std::span<const double> values) -> std::vector<ON_wString> {
-    return texts_of(stated, values, [&, items = slice(stated.rows.get().texts, stated.format.get().items)](double value) {
+auto item_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
+    return [&rows = stated.rows.get(), items = slice(stated.rows.get().texts, stated.format.get().items)](double value) {
         const double index = std::round(value);
-        return index >= 0.0 && index < static_cast<double>(items.size()) ? std::optional{text_of(stated.rows, items[static_cast<std::size_t>(index)])} : std::nullopt;
-    });
+        return index >= 0.0 && index < static_cast<double>(items.size()) ? std::optional{text_of(rows, items[static_cast<std::size_t>(index)])} : std::nullopt;
+    };
 }
 
 // --- [READING]
 
 auto angle_unit_of(const rasm_rhino_format& format) -> ON::AngleUnitSystem {
-    constexpr std::array units{ON::AngleUnitSystem::Degrees, ON::AngleUnitSystem::Degrees, ON::AngleUnitSystem::Radians, ON::AngleUnitSystem::Gradians};
-    static_assert(units.size() == magic_enum::enum_count<ON_DimStyle::angle_format>());
-    return units[std::to_underlying(ON_DimStyle::AngleFormatFromUnsigned(format.angle))];
+    constexpr std::array units{
+        Angle_unit{.format = ON_DimStyle::angle_format::DecimalDegrees, .unit = ON::AngleUnitSystem::Degrees},
+        Angle_unit{.format = ON_DimStyle::angle_format::DegMinSec, .unit = ON::AngleUnitSystem::Degrees},
+        Angle_unit{.format = ON_DimStyle::angle_format::Radians, .unit = ON::AngleUnitSystem::Radians},
+        Angle_unit{.format = ON_DimStyle::angle_format::Grads, .unit = ON::AngleUnitSystem::Gradians},
+    };
+    static_assert(indexed(units, &Angle_unit::format));
+    return units[std::to_underlying(ON_DimStyle::AngleFormatFromUnsigned(format.angle))].unit;
 }
 
 auto without(ON_wString text, ON_wString tail) -> ON_wString {
@@ -254,29 +255,38 @@ auto item_value(const Stated& stated, const ON_wString& text, const ON_ParseSett
 // --- [KINDS]
 
 struct Kind {
-    auto (*write)(const Stated& stated, std::span<const double> values) -> std::vector<ON_wString>;
+    rasm_rhino_format_kind kind;
+    auto (*writer)(const Stated& stated) -> std::function<std::optional<ON_wString>(double)>;
     auto (*read)(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error>;
 };
 
 constexpr std::array kinds{
-    Kind{.write = &length_texts, .read = &length_value},
-    Kind{.write = &angle_texts, .read = &angle_value},
-    Kind{.write = &number_texts, .read = &factored_value},
-    Kind{.write = &split_texts, .read = &split_value},
-    Kind{.write = &item_texts, .read = &item_value},
+    Kind{.kind = rasm_rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
+    Kind{.kind = rasm_rhino_format_kind_angle, .writer = &angle_writer, .read = &angle_value},
+    Kind{.kind = rasm_rhino_format_kind_number, .writer = &number_writer, .read = &factored_value},
+    Kind{.kind = rasm_rhino_format_kind_split, .writer = &split_writer, .read = &split_value},
+    Kind{.kind = rasm_rhino_format_kind_item, .writer = &item_writer, .read = &item_value},
 };
 
-static_assert(kinds.size() == magic_enum::enum_count<rasm_rhino_format_kind>());
+static_assert(indexed(kinds, &Kind::kind));
+
+auto writer_of(const Stated& stated) {
+    return [write = kinds[stated.format.get().kind].writer(stated), &unset = text_of(stated.rows, stated.format.get().unset), &suffix = text_of(stated.rows, stated.format.get().suffix)](
+               double value) { return (ON_IsValid(value) ? write(value) : std::nullopt).transform([&suffix](const ON_wString& written) { return written + suffix; }).value_or(unset); };
+}
 
 // --- [DISPLACEMENTS]
+
+auto dragged_motions(const Reader& reader) -> std::span<const rasm_rhino_motion> {
+    const Rows& rows = reader.rows();
+    const auto pressed = reader.list().interaction.held().and_then([&rows, &reader](std::uint32_t held) { return rows.parts[held].group == reader.row().group ? std::optional{held} : std::nullopt; });
+    return drag_slice(rows, pressed, rows.motions, &rasm_rhino_drag::motions);
+}
 
 auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const List_snapshot& list = reader.list();
     const Rows& rows = reader.rows();
-    const std::span<const rasm_rhino_motion> motions = drag_slice(rows,
-        list.interaction.held().and_then([&rows, &reader](std::uint32_t pressed) { return rows.parts[pressed].group == reader.row().group ? std::optional{pressed} : std::nullopt; }),
-        rows.motions,
-        &rasm_rhino_drag::motions);
+    const std::span<const rasm_rhino_motion> motions = dragged_motions(reader);
     const auto turns = [](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_rotate && moves_plane(motion) && std::has_single_bit(motion.axes); };
     const auto written = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const rasm_rhino_motion& motion) {
         return indices_of(motion.components);
@@ -316,14 +326,9 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
 
 // --- [FORMATS]
 
-auto formatting_of(std::optional<const CRhinoDoc&> document) -> ON_SHA1_Hash {
+auto formatting_of(std::optional<const CRhinoDoc&> document) -> Formatting {
     const ON_3dmUnitsAndTolerances& units = units_of(document);
-    ON_SHA1 sha1;
-    sha1.AccumulateUnitSystem(units.m_unit_system);
-    sha1.AccumulateInteger32(std::to_underlying(units.DistanceDisplayMode()));
-    sha1.AccumulateInteger32(units.DistanceDisplayPrecision());
-    sha1.AccumulateSubHash(dimstyle_of(document).ContentHash());
-    return sha1.Hash();
+    return {.units = units.m_unit_system, .mode = units.DistanceDisplayMode(), .precision = units.DistanceDisplayPrecision(), .dimstyle = dimstyle_of(document).ContentHash()};
 }
 
 auto scale_of(const rasm_rhino_format& format) -> double {
@@ -331,7 +336,7 @@ auto scale_of(const rasm_rhino_format& format) -> double {
 }
 
 auto format(const Rows& rows, const rasm_rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    return kinds[format.kind].write({.rows = rows, .format = format, .document = document, .digits = format.digits}, std::array{value}).front();
+    return writer_of({.rows = rows, .format = format, .document = document, .digits = format.digits})(value);
 }
 
 auto parse(const Rows& rows, const rasm_rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error> {
@@ -351,22 +356,31 @@ auto graduation_digits(const rasm_rhino_format& stated, const rasm_rhino_graduat
     return stated.digits >= 0 || graduation.marks.count != 0U || stated.kind == rasm_rhino_format_kind_item ? stated.digits : digits_of(graduation.step * scale_of(stated), angular ? 6 : 7, place);
 }
 
-auto tick_labels_of(const Rows& rows, const rasm_rhino_graduation& graduation, std::span<const Major> majors, std::optional<const CRhinoDoc&> document) -> std::vector<ON_wString> {
+auto tick_writer_of(const Rows& rows, const rasm_rhino_graduation& graduation, std::optional<const CRhinoDoc&> document) -> std::function<ON_wString(const Major&)> {
     const rasm_rhino_format& stated = rows.formats[graduation.format];
     const double items = stated.items.count;
     const bool itemized = stated.kind == rasm_rhino_format_kind_item;
     const bool wraps = graduation.marks.count == 0U && stated.items.count > 0U;
-    const std::vector<double> values = majors | std::views::transform([&](const Major& major) {
-        return !itemized ? major.value : wraps ? major.index - (items * std::floor(major.index / items)) : major.index;
-    }) | std::ranges::to<std::vector>();
-    return kinds[stated.kind].write({.rows = rows, .format = stated, .document = document, .digits = graduation_digits(stated, graduation, units_of(document).DistanceDisplayMode())}, values);
-}
-
-auto tick_label_of(const Rows& rows, const rasm_rhino_graduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    return tick_labels_of(rows, graduation, std::array{Major{.value = value, .index = index}}, document).front();
+    return
+        [write = writer_of({.rows = rows, .format = stated, .document = document, .digits = graduation_digits(stated, graduation, units_of(document).DistanceDisplayMode())}), items, itemized, wraps](
+            const Major& major) {
+            return write(!itemized ? major.value : wraps ? major.index - (items * std::floor(major.index / items)) : major.index);
+        };
 }
 
 // --- [READOUTS]
+
+auto readout_digest_of(const Reader& reader, rasm_rhino_range readout) -> std::uint64_t {
+    const std::span<const rasm_rhino_readout_run> runs = slice(reader.rows().readout_runs, readout);
+    const bool displaced = std::ranges::contains(runs, rasm_rhino_readout_kind_displacement, &rasm_rhino_readout_run::kind);
+    auto components = (displaced ? dragged_motions(reader) : std::span<const rasm_rhino_motion>{})
+                      | std::views::transform([](const rasm_rhino_motion& motion) static { return indices_of(motion.components); })
+                      | std::views::join;
+    return std::ranges::fold_left(components, digest_of(reader, runs), [&reader](std::uint64_t digest, std::uint32_t component) {
+        const auto [from, to] = std::array{reader.list().values[component].initial, reader.value(component)};
+        return mixed(mixed(mixed(digest, component), std::bit_cast<std::uint64_t>(from)), std::bit_cast<std::uint64_t>(to));
+    });
+}
 
 auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const Rows& rows = reader.rows();

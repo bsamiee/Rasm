@@ -9,6 +9,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -85,9 +86,9 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
     auto values = std::views::zip_transform(value_of, indices_of(rows->values), rows->values) | std::ranges::to<std::vector>();
     auto changes = resized(live.changes);
     const double longest = rows->longest_transition;
-    const auto valued = std::ranges::fold_left(
-        values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, value.transition.seconds)); }), Clock::time_point{}, std::ranges::max);
-    const auto settled = std::ranges::fold_left(changes | std::views::transform([longest](const Change& change) { return Clock::after(change.at, longest); }), valued, std::ranges::max);
+    const auto latest = [](std::ranges::input_range auto times) static { return std::ranges::fold_left(times, Clock::time_point{}, std::ranges::max); };
+    const auto settled = std::max(latest(values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, value.transition.seconds)); })),
+        latest(changes | std::views::transform([longest](const Change& change) { return Clock::after(change.at, longest); })));
     return {
         .rows = rows,
         .values = std::move(values),
@@ -104,6 +105,22 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
                 .modifiers = live.interaction.modifiers,
             },
     };
+}
+
+auto adopt(List& list, List_snapshot next) -> void {
+    const Rows& rows = *next.rows;
+    std::erase_if(list.images, [&strings = rows.strings](const auto& held) {
+        const auto text = strings.find(held.first);
+        return text == strings.end() || held.second.text != text->second;
+    });
+    std::erase_if(list.evaluations, [&rows](const Evaluation& held) {
+        return held.placements.size() != rows.parts.size() || held.memos.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.tracks.size() != rows.rails.size()
+               || held.stack.size() < rows.stack;
+    });
+    std::ranges::for_each(list.evaluations, &Evaluation::forget);
+    static_cast<List_snapshot&>(list) = std::move(next);
+    const std::shared_ptr<const State> state = list.state.lock();
+    std::ranges::for_each(borrowed(state.get()), [&list](const State& held) { std::ranges::for_each(hosts_of(held, list.handle), [](const auto host) { host.value.get()->redefined(); }); });
 }
 
 auto decode(const State& state, const rasm_rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
@@ -135,29 +152,9 @@ auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& 
 // --- [LIFETIME]
 
 auto settle(List& list) -> void {
-    auto settled = borrowed(list.pending.get()).and_then([&list](const Rows& rows) { return keeps(list, rows) ? std::optional{successor_of(list, list.pending)} : std::nullopt; });
-    std::ranges::for_each(settled, [&list](List_snapshot& next) {
-        const Rows& rows = *next.rows;
-        std::erase_if(list.images, [&strings = rows.strings](const auto& held) {
-            const auto text = strings.find(held.first);
-            return text == strings.end() || held.second.text != text->second;
-        });
-        std::erase_if(list.evaluations, [&rows](const Evaluation& held) {
-            return held.placements.size() != rows.parts.size() || held.memos.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.stack.size() < rows.stack;
-        });
-        std::ranges::for_each(list.evaluations, [](Evaluation& held) {
-            std::ranges::fill(held.cell_inverses, ON_Xform::IdentityTransformation);
-            std::ranges::fill(held.readouts, std::nullopt);
-            held.candidates.clear();
-            held.bounds.reset();
-            held.frame.reset();
-            held.labeled_frame.reset();
-        });
-        static_cast<List_snapshot&>(list) = std::move(next);
-        list.pending.reset();
-        const std::shared_ptr<const State> state = list.state.lock();
-        std::ranges::for_each(borrowed(state.get()), [&list](const State& held) { std::ranges::for_each(hosts_of(held, list.handle), [](const auto host) { host.value.get()->redefined(); }); });
-    });
+    auto successor =
+        borrowed(list.pending.get()).and_then([&list](const Rows& next) { return keeps(list, next) ? std::optional{successor_of(list, std::exchange(list.pending, nullptr))} : std::nullopt; });
+    std::ranges::for_each(successor, [&list](List_snapshot& next) { adopt(list, std::move(next)); });
 }
 
 auto define(List& list, Rows rows) -> void {
@@ -174,7 +171,7 @@ auto access_of(const std::weak_ptr<State>& display, rasm_rhino_handle list) -> s
 
 auto add_list(State& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, Refusal> {
     return decode(state, spec, std::nullopt).and_then([&state, callbacks](Rows rows) {
-        state.extents = state.extents ? std::move(state.extents) : extents_of(state);
+        std::call_once(state.extended, [&state] { state.extents = extents_of(state); });
         return state.lists.add([&state, &rows, callbacks](rasm_rhino_handle added) -> std::expected<std::shared_ptr<List>, Refusal> {
             auto made = std::make_shared<List>(Registration{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
             define(*made, std::move(rows));

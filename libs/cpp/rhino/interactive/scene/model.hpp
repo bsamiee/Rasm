@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ankerl/unordered_dense.h>
+#include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -10,12 +11,14 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <flat_map>
 #include <flat_set>
 #include <functional>
 #include <mdspan>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -31,12 +34,19 @@
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
-#include "rhino/interactive/scene/pen.hpp"
 #include "rhino/viewport/state.hpp"
 
 namespace rasm::rhino::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Operand : std::uint8_t {
+    leaf,
+    component,
+    placed,
+    state,
+    binary,
+};
 
 enum class Program : std::uint8_t {
     unread,
@@ -49,6 +59,8 @@ enum class Program : std::uint8_t {
 inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rasm_rhino_place) / sizeof(rasm_rhino_scalar));
 
 inline constexpr std::uint32_t plane_components = 3U * coordinates;
+
+inline constexpr std::uint32_t pair = 2U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,11 +96,22 @@ struct Font {
 struct Part_facts {
     std::vector<std::uint32_t> reads;
     std::vector<std::uint32_t> writes;
+    std::vector<std::uint32_t> members{};
+    std::vector<std::uint32_t> points{};
+    std::vector<std::uint32_t> strokes{};
+    std::vector<std::uint32_t> repeated{};
     std::optional<const ON_Viewport&> projection;
     bool in_cell{};
     bool locked{};
     bool responsive{};
-    bool fixed{};
+
+    auto strokes_on(std::uint32_t copy) const -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
+};
+
+struct Refresh_rows {
+    std::vector<std::uint32_t> frames{};
+    std::vector<std::uint32_t> presences{};
+    std::vector<std::uint32_t> primitives{};
 };
 
 struct Rows {
@@ -120,11 +143,10 @@ struct Rows {
     std::vector<std::uint32_t> owners;
     std::vector<Program> programs{};
     std::vector<std::uint32_t> rulers{};
-    std::vector<std::uint32_t> built{};
-    std::vector<std::uint32_t> varying{};
-    std::vector<std::uint32_t> reporting{};
-    std::vector<std::uint32_t> order;
     std::vector<Part_facts> facts;
+    Refresh_rows defined{};
+    Refresh_rows valued{};
+    Refresh_rows viewed{};
     std::size_t stack{};
     double longest_transition{};
     double scale{};
@@ -236,7 +258,7 @@ struct List : Protected_region::Retire_node, List_snapshot {
 
     Registration<rasm_rhino_display_callbacks> registration;
     std::weak_ptr<State> state{};
-    std::vector<Evaluation> evaluations{};
+    std::deque<Evaluation> evaluations{};
     ankerl::unordered_dense::map<std::uint64_t, viewport::Svg> images{};
     std::shared_ptr<const Rows> pending{};
     std::weak_ptr<Active_edit> editing{};
@@ -258,8 +280,8 @@ struct State : std::enable_shared_from_this<State> {
     data::handles::Pool<std::shared_ptr<List>, rasm_rhino_handle, Refusal> lists;
     data::handles::Pool<std::shared_ptr<Host>, rasm_rhino_handle, Refusal> hosts;
     std::unique_ptr<CRhinoDisplayConduit> extents{};
+    std::once_flag extended{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
-    ankerl::unordered_dense::map<Pen_key, std::unique_ptr<CRhinoDisplayPen, Release_pen>, Pen_hash> pens{};
 };
 
 struct List_access {
@@ -283,6 +305,13 @@ inline auto Reader::value(std::uint32_t component) const noexcept [[clang::nonal
     const Value& stated = list().values[component];
     const std::span<const double> sampled = evaluation().components;
     return source_ == Source::initial ? stated.initial : sampled.empty() || evaluation().sampled_revision != list().revision ? stated.current : sampled[component];
+}
+
+// --- [TABLES]
+
+template <typename Row, std::size_t Count, typename Kind>
+consteval auto indexed(const std::array<Row, Count>& rows, Kind Row::* kind) -> bool {
+    return Count == magic_enum::enum_count<Kind>() && std::ranges::all_of(std::views::indices(Count), [&](std::size_t index) { return std::cmp_equal(std::to_underlying(rows[index].*kind), index); });
 }
 
 // --- [NUMBERS]
@@ -436,6 +465,13 @@ struct Scalar_walk {
 template <typename Visit>
 Scalar_walk(std::reference_wrapper<const Rows>, Visit) -> Scalar_walk<Visit>;
 
+inline auto digest_of(const Reader& reader, const auto&... nodes) -> std::uint64_t {
+    std::uint64_t digest = 0U;
+    const Scalar_walk walk{std::cref(reader.rows()), [&](const rasm_rhino_scalar& scalar) { digest = mixed(digest, std::bit_cast<std::uint64_t>(evaluate(reader, scalar))); }};
+    (walk(nodes), ...);
+    return digest;
+}
+
 // --- [TEXT]
 
 constexpr auto key_of(rasm_rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
@@ -446,6 +482,8 @@ inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> cons
     const Rows& rows = reader.rows();
     return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_dark) || rows.alternate == 0U ? style : style + rows.alternate];
 }
+
+inline auto lettering_of(const Reader& reader) -> const Lettering& { return reader.evaluation().refreshed->values.lettering; }
 
 // --- [HOSTS]
 
@@ -475,6 +513,8 @@ auto add_host(State& state, std::invocable<rasm_rhino_handle> auto make) -> std:
 }
 
 // --- [LISTS]
+
+auto operand_of(rasm_rhino_operation_kind kind) noexcept -> Operand;
 
 auto validate_list_rows(const decltype(viewport::State::images)& images, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
