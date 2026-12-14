@@ -1,6 +1,4 @@
-import "ci-matrix" as $matrix {search: "./"};
 import "nx" as $nx {search: "./.."};
-import "path-filters" as $filters {search: "./"};
 
 # --- [SECTIONS] -------------------------------------------------------------------------
 
@@ -41,60 +39,10 @@ def repository_url: "\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)";
 
 def comparison: "[`\($ENV.NX_BASE[:7])...\($ENV.NX_HEAD[:7])`](\(repository_url)/compare/\($ENV.NX_BASE)...\($ENV.NX_HEAD))";
 
-# --- [PLAN] -----------------------------------------------------------------------------
+# --- [TASKS] ----------------------------------------------------------------------------
 
 def disable_for($nx_plugins):
     [$nx::nx[0].plugins[] | (strings // .plugin) | select(startswith("@rasm/nx-")) | ltrimstr("@rasm/nx-")] | unique - ["workspace"] - $nx_plugins | join(",");
-
-def selection($id):
-    $nx::nx[0].sync.generatorOptions["@rasm/nx-workspace:path-filters"].filters[$id]
-    | {targets, configuration, require: .metadata};
-
-def plan($changed):
-    ($ENV.CI_RUNNERS | fromjson) as $runners
-    | ($ENV.GITHUB_EVENT_NAME == "workflow_dispatch"
-        or $changed == []
-        or any($changed[]; test("^(flake\\.(nix|lock)|nx\\.json|package\\.json|pnpm-(lock\\.yaml|workspace\\.yaml)|\\.github/|libs/typescript/developer/nx/|products/developer/nx/workspace/)"))) as $full
-    | {changed: ($changed | length), $full}
-    + ($matrix::matrix[0]
-        | .unreal |= map(select($ENV.GITHUB_REF == "refs/heads/main"))
-        | map_values(map(
-            . as {$id, $system, $nx_plugins}
-            | [$filters::filters[0][$id][] | sub("[*?\\[\\]{}()!\\\\].*$"; "")] as $paths
-            | [$changed[] | select(any(startswith($paths[]); .))] as $files
-            | select($paths != [] and ($full or $files != []))
-            | $runners[$system] + del(.nx_plugins) + {
-                platform: ({linux: "linux", darwin: "darwin", windows: "win32"}[$system | split("-")[1]] // error("Unsupported system \($system)")),
-                files: ($files | length),
-                disable_plugins: disable_for($nx_plugins),
-                projects: selection($id),
-                save_caches: [.save_caches[]? | select($ENV.GITHUB_EVENT_NAME == "push")]
-            })));
-
-def plan_outputs:
-    "base=\($ENV.NX_BASE)",
-    "head=\($ENV.NX_HEAD)",
-    (to_entries[] | select(.value | arrays | . != []) | "\(.key)=\(.value | tojson)");
-
-def plan_summary:
-    INDEX(.[] | arrays[]; .id) as $selected
-    | section("Jobs";
-        "\($selected | length) of \([$matrix::matrix[0][][]] | length) start",
-        (.changed | count("changed file")),
-        ($ENV.NX_BASE | select(. != "") | comparison),
-        (select(.full) | "shared files or a manual run select every job");
-      $matrix::matrix[0][][] | $selected[.id] as $job | {
-        job: .name,
-        starts: ($job != null),
-        files: $job.files,
-        system: [.system],
-        runner: ([$job.runner] | flatten),
-        shell: [.env],
-        targets: [selection(.id) | .configuration as $configuration | .targets[] | [., $configuration | values] | join(":")]
-      };
-      "No job is declared");
-
-# --- [TASKS] ----------------------------------------------------------------------------
 
 def qualified($selection):
     ($ENV.JOB_PLATFORM // error("Missing job platform")) as $platform
@@ -139,16 +87,17 @@ def runs($selection; $affected):
     | @sh;
 
 # Reads Nx run records, where a task two runs share counts once
-def task_summary:
+def task_summary($title):
     (map((.run.endTime | seconds) - (.run.startTime | seconds)) | add // 0) as $elapsed
     | [.[].tasks[]] | unique_by(.taskId)
     | map(. + {failed: (.status != 0), cached: (.cacheStatus != "cache-miss"), elapsed: ((.endTime | seconds) - (.startTime | seconds))})
     | map(select(.failed)) as $failed
-    | section("Tasks";
+    | section($title;
         "\(length) run",
         ($failed | length | select(. > 0) | "\(.) failed"),
         (map(select(.cached)) | length | select(. > 0) | "\(.) from cache"),
-        ($elapsed | select(. > 0) | duration);
+        ($elapsed | select(. > 0) | duration),
+        ($ENV.NX_BASE | values | select(. != "") | comparison);
         group_by(.target)[] | max_by(.elapsed) as $longest | {
             target: [.[0].target],
             tasks: length,
@@ -156,7 +105,7 @@ def task_summary:
             cached: (map(select(.cached)) | length),
             longest: "`\($longest.projectName)` \($longest.elapsed | duration)"
         };
-        "No task ran in this job"),
+        "No task ran"),
       ($failed | select(. != []) | "> [!CAUTION]", "> Failed: \(map([.taskId] | cell) | join(", "))", "");
 
 def engines($affected):
@@ -166,11 +115,11 @@ def engines($affected):
 
 def cache_summary:
     ($ENV.STEPS | fromjson | map_values(.outputs | select(."cache-primary-key")
-        | {state: ({"true": "Restored"}[."cache-hit"] // (."cache-matched-key" | values | select(. != "") | "Restored from an older key") // "Missed")})) as $restored
+        | {state: ({"true": "Restored"}[."cache-hit" // ""] // (."cache-matched-key" | values | select(. != "") | "Restored from an older key") // "Missed")})) as $restored
     | ([inputs / "\t" | {key: (.[1] | ltrimstr(".cache/")), value: {size: .[0]}}] | from_entries) as $sizes
     | section("Caches";
         "Nx remote cache \(($ENV | select(.NX_DISABLE_REMOTE_CACHE == "true" or .NX_SKIP_NX_CACHE == "true" or .NX_SELF_HOSTED_REMOTE_CACHE_SERVER == "") | "off")
-            // {"true": "read-only"}[$ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY] // "read and write")";
+            // {"true": "read-only"}[$ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY // ""] // "read and write")";
         $restored * $sizes | to_entries[] | {cache: [.key], state: .value.state, size: .value.size};
         "No cache is in use");
 

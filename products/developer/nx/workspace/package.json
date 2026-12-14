@@ -1,19 +1,15 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Nx plugin inferring the workspace root project with artifact cleanup, conformance checks, and GitHub Actions and flake upgrades, and writing path filters from the project graph",
+    "description": "Nx plugin inferring the workspace root project with artifact cleanup, conformance checks, and GitHub Actions and flake upgrades",
     "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts",
-        "generators.json",
-        "generators/*/schema.json"
+        "dist/plugin.js",
+        "dist/plugin.d.ts"
     ],
     "type": "module",
     "sideEffects": false,
     "exports": {
         ".": "./plugin.ts",
-        "./generators.json": "./generators.json",
-        "./generators/*/generator": "./generators/*/generator.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -29,6 +25,5 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
-    },
-    "generators": "./generators.json"
+    }
 }

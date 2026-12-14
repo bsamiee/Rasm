@@ -88,7 +88,10 @@ jobs:
               name: Prepare the release workspace
               run: dev-setup vcpkg pnpm
             - name: Configure Xcode CMake presets
-              run: nx run-many --targets=configure --configuration=xcode
+              uses: $/.github/actions/nx-run
+              with: &configure-runs
+                  title: CMake presets
+                  runs: "'Configure Xcode presets' nx run-many --targets=configure --configuration=xcode"
             - id: release
               name: ${{ case(inputs.dry-run, 'Preview versions and release notes', 'Version, tag, and select publish jobs') }}
               env:
@@ -161,7 +164,10 @@ jobs:
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
+              uses: $/.github/actions/nx-run
+              with:
+                  title: Attached archives
+                  runs: "'Attach archives' nx run-many --targets=attach --configuration=release --projects=${{ env.ATTACH }}"
             - id: google
               name: Exchange OIDC token for Chrome Web Store access
               if: ${{ env.PUBLISH != '' }}
@@ -179,7 +185,10 @@ jobs:
               env:
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
                   CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
-              run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
+              uses: $/.github/actions/nx-run
+              with:
+                  title: Published extensions
+                  runs: "'Publish extensions' nx run-many --targets=nx-release-publish --configuration=release --projects=${{ env.PUBLISH }}"
             - *reports
 
     # --- [PACKAGES]
@@ -214,7 +223,8 @@ jobs:
             - *prepare-release
             - name: Configure Xcode CMake presets
               if: ${{ fromJSON(needs.version.outputs.packages).cmake }}
-              run: nx run-many --targets=configure --configuration=xcode
+              uses: $/.github/actions/nx-run
+              with: *configure-runs
             - id: retained
               name: Find this dispatch's retained packages
               if: ${{ env.RETAINED_PACK != '' && github.run_attempt > 1 }}
@@ -251,15 +261,21 @@ jobs:
                   keychain-password: ${{ steps.development.outputs.keychain-password }}
                   p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
                   p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
-            - name: Build and archive retained packages
+            - name: Build retained packages
               if: &build-retained ${{ env.RETAINED_PACK != '' && steps.retained.outputs.status != 'found' }}
               env:
                   ASC_API_KEY_P8: &notary-key ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_P8, '') }}
                   ASC_API_KEY_ID: &notary-id ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_ID, '') }}
                   ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_ISSUER_ID, '') }}
+              uses: $/.github/actions/nx-run
+              with:
+                  title: Packed projects
+                  runs: "'Pack projects' nx run-many --targets=pack --configuration=release --projects=${{ env.RETAINED_PACK }}"
+            - name: Archive retained packages
+              if: *build-retained
+              env:
                   PACK_OUTPUTS: ${{ join(fromJSON(needs.version.outputs.packages).retained.outputs, ' ') }}
               run: |-
-                  nx run-many --targets=pack --configuration=release --projects="${RETAINED_PACK}"
                   shopt -s globstar dotglob failglob
                   # shellcheck disable=SC2086 # each output pattern expands as its own glob
                   tar -cf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}" ${PACK_OUTPUTS}
@@ -278,9 +294,12 @@ jobs:
                   ASC_API_KEY_P8: *notary-key
                   ASC_API_KEY_ID: *notary-id
                   ASC_API_ISSUER_ID: *notary-issuer
-              run: |-
-                  [[ -z "${ATTACH}" ]] || nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
-                  [[ -z "${RETAINED_ATTACH}" ]] || nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
+              uses: $/.github/actions/nx-run
+              with:
+                  title: Attached archives
+                  runs: |-
+                      'Attach archives' nx run-many --targets=attach --configuration=release --projects=${{ env.ATTACH }}
+                      'Attach retained archives' nx run-many --targets=attach --configuration=release --excludeTaskDependencies --projects=${{ env.RETAINED_ATTACH }}
             - id: nuget
               name: Exchange OIDC token for NuGet API key
               if: ${{ fromJSON(needs.version.outputs.packages).oidc.nuget }}
@@ -309,10 +328,13 @@ jobs:
                   RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
                   RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
                   CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.packages).credentials) }}
-              run: |-
-                  jq -n -L .github 'include "ci"; credentials'
-                  [[ -z "${PUBLISH}" ]] || nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
-                  [[ -z "${RETAINED_PUBLISH}" ]] || nx run-many --targets=nx-release-publish --configuration=release --projects="${RETAINED_PUBLISH}" --excludeTaskDependencies
+              uses: $/.github/actions/nx-run
+              with:
+                  title: Published packages
+                  runs: |-
+                      'Check registry credentials' jq -n -L .github 'include "ci"; credentials'
+                      'Publish packages' nx run-many --targets=nx-release-publish --configuration=release --projects=${{ env.PUBLISH }}
+                      'Publish retained packages' nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects=${{ env.RETAINED_PUBLISH }}
             - *reports
 
     # --- [UNREAL]

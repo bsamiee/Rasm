@@ -108,11 +108,9 @@ jobs:
               if: ${{ steps.cloud.outputs.projects != '' }}
               env:
                   NX_FORCE_REUSE_CACHED_GRAPH: 'true'
-                  PREVIEW: ${{ inputs.preview == true }}
-                  APPLY_INFRA: ${{ !inputs.preview && steps.cloud.outputs.infra == 'true' }}
-                  APPS: ${{ steps.cloud.outputs.apps }}
-                  PROJECTS: ${{ steps.cloud.outputs.projects }}
-              run: |-
-                  [[ "${PREVIEW}" != true ]] || exec nx run-many --targets=dry-run --projects="${PROJECTS}"
-                  [[ "${APPLY_INFRA}" != true ]] || nx deploy "${INFRA}"
-                  [[ -z "${APPS}" ]] || nx run-many --targets=deploy --projects="${APPS}"
+              uses: $/.github/actions/nx-run
+              with:
+                  runs: |-
+                      'Preview stacks' nx run-many --targets=dry-run --projects=${{ case(inputs.preview == true, steps.cloud.outputs.projects, '') }}
+                      'Apply infrastructure' nx run-many --targets=deploy --projects=${{ case(inputs.preview != true && steps.cloud.outputs.infra == 'true', env.INFRA, '') }}
+                      'Deploy apps' nx run-many --targets=deploy --projects=${{ case(inputs.preview != true, steps.cloud.outputs.apps, '') }}

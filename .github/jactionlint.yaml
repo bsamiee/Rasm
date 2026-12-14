@@ -29,6 +29,9 @@ ignores:
     - rule: secrets-outside-env
       file: .github/workflows/ci.yml
       reason: CI reads read-only task-cache and ci-cache tokens plus Rhino core-hour licensing on review branches, while Nix and ci-cache write credentials live inside the main-only cache environment
+    - rule: self-hosted-runner
+      job: unreal
+      reason: Job runs on main alone through its if condition, which the rule does not read
     - rule: unpinned-images
       job: unreal
       reason: Image tags are Unreal Engine versions from .uproject EngineAssociation and nx-unreal metadata.engines, which hold no digest

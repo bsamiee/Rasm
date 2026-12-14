@@ -1,0 +1,43 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Nx run
+description: Runs Nx commands under title lines and summarizes their tasks in one table, in place of the report Nx writes per command
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    runs:
+        description: Shell-quoted command per line after its quoted title. Lines ending in an empty --projects= are skipped
+        required: true
+    title:
+        description: Title of the summary table
+        default: Tasks
+    keep-going:
+        description: Run the remaining commands after one fails
+        default: 'false'
+
+# --- [STEPS] ----------------------------------------------------------------------------
+
+runs:
+    using: composite
+    steps:
+        # Nx overwrites .nx/cache/run.json on every command
+        - name: Run and summarize tasks
+          shell: bash
+          env:
+              NX_RUNS: ${{ inputs.runs }}
+              TITLE: ${{ inputs.title }}
+              KEEP_GOING: ${{ inputs.keep-going }}
+          run: |-
+              code=0 records=''
+              while IFS= read -r line; do
+                  [[ -n "${line}" && "${line}" != *--projects= ]] || continue
+                  eval "set -- ${line}"
+                  printf '\n\033[1;36m━━━ %s ━━━\033[0m\n\n' "$1"
+                  rm -f .nx/cache/run.json
+                  env -u GITHUB_STEP_SUMMARY "${@:2}" < /dev/null || code=$?
+                  [[ ! -f .nx/cache/run.json ]] || records+="$(< .nx/cache/run.json)"
+                  [[ "${code}" == 0 || "${KEEP_GOING}" == true ]] || break
+              done <<< "${NX_RUNS}"
+              jq -rs -L .github 'include "ci"; task_summary($ENV.TITLE)' <<< "${records}" >> "${GITHUB_STEP_SUMMARY}"
+              exit "${code}"

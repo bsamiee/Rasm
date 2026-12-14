@@ -1,9 +1,0 @@
-{
-    "generators": {
-        "path-filters": {
-            "implementation": "./dist/generators/path-filters/generator#generate",
-            "schema": "./generators/path-filters/schema.json",
-            "description": "Writes the files each named selection of projects depends on, as path filters a workflow reads before installing the workspace"
-        }
-    }
-}

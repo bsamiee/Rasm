@@ -180,17 +180,7 @@
     },
     "sync": {
         "applyChanges": true,
-        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces", "@rasm/nx-swift:package-schemes", "@rasm/nx-workspace:path-filters"],
-        "generatorOptions": {
-            "@rasm/nx-workspace:path-filters": {
-                "filters": {
-                    "browser-linux": { "targets": ["test", "build", "pack"], "metadata": { "technologies": ["playwright", "webdriverio", "webdriver"] } },
-                    "blender-linux": { "targets": ["test-host"], "metadata": { "host": ["blender"] } },
-                    "rhino-windows": { "targets": ["test-host"], "configuration": "headless", "metadata": { "host": ["rhino"] } },
-                    "unreal": { "targets": ["test", "build"], "metadata": { "technologies": ["unreal"] } }
-                }
-            }
-        }
+        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces", "@rasm/nx-swift:package-schemes"]
     },
     "release": {
         "groups": {

@@ -164,7 +164,7 @@ For Rust, `hk check` runs rustfmt on selected files. `nx check <crate>` runs Cli
 For Swift, `hk check` runs SwiftLint and swift-format on selected files. `nx run-many -p Rasm-Package -t check test` compiles the package and its suites, analyzes Metal, and runs the test plan. Use `nx affected -t build check test` to include affected apps and standalone packages.
 
 Root workspace commands:
-- `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, CI path filters, and tsconfig `references` (never `--skip-sync`)
+- `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> moves package, infrastructure, Forge, and GitHub Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release

@@ -2,18 +2,17 @@
 
 GitHub Actions workflows, runner setup, and cache boundaries.
 
-- Use [CI matrix](../.github/ci-matrix.json) for the runner, shell, caches, and Nx plugins of each CI job
-- Use [jq module](../.github/ci.jq) for job selection, task selection, and run summaries
+- Use [jq module](../.github/ci.jq) for task selection and run summaries
+- Use [Nx run action](../.github/actions/nx-run/action.yml) for every Nx command whose tasks a summary reports
 - Use [Release planning](../.github/release.ts) for tag routing, retries, and asset selection
 
 ## [01]-[CI]
 
 CI runs host suites on pull requests, pushes to `main`, and dispatches. Dispatch input `uncached` bypasses Nx task caches and `profile` uploads a trace.
 
-- CI compares a pull request with its merge base, and a push with the last successful CI run on `main`
-- Jobs start when a changed file matches their globs in `.github/path-filters.json`, and every job starts on a dispatch or a toolchain change
-- `nx sync` writes `.github/path-filters.json` from the projects, targets, and metadata `nx.json` states under `sync.generatorOptions`
-- Each job runs the affected targets of its filter and turns compiler and pytest errors into annotations
+- CI compares a pull request with its merge base, and a push with the last successful CI run on `main` or the first commit
+- Every job starts on every run, and Nx selects its affected tasks from the targets and project metadata in key `tasks` of its matrix row
+- Compiler and pytest errors become annotations
 - Unreal CI runs on `main` on a self-hosted container runner, with one job per engine version its affected projects declare
 
 ## [02]-[TOOLS]
@@ -62,7 +61,7 @@ Release versions and delivers projects tagged `release`.
 ## [07]-[REPORTS]
 
 - Every run writes its summary to `$GITHUB_STEP_SUMMARY` through def `section` in `.github/ci.jq`, a title line with totals over one table
-- CI lists jobs with the changed files that start them, then each job's task results by target, failed tasks, and cache states and sizes
+- Action `nx-run` reports task results by target with failed tasks, in place of the report Nx writes per command, and CI adds cache states and sizes
 - Deploy lists its stacks, and Release lists next versions on a dry run, released tags, and published assets
 - Failed or profiled CI jobs upload reports with available test results, crash diagnostics, project graph, and Nx task database
 - Use DuckDB `ATTACH '<file>' (TYPE sqlite)` to inspect the Nx task database

@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nx comparison base
-description: Sets NX_BASE and NX_HEAD to the changes since the calling workflow last passed, or since a pull request left its base branch
+description: Sets NX_BASE and NX_HEAD to the changes since the calling workflow last passed, since a pull request left its base branch, or since the first commit when no run passed
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
@@ -17,4 +17,4 @@ runs:
         - name: Set the commits Nx compares
           uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
           with:
-              fallback-sha: ${{ case(github.event.before != '' && !startsWith(github.event.before, '0000000'), github.event.before, steps.root.outputs.sha) }}
+              fallback-sha: ${{ steps.root.outputs.sha }}
