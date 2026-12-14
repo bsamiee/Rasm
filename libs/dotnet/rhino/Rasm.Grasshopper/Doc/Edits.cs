@@ -41,13 +41,11 @@ public static class DocumentEdits {
                  close(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
              from committed in close(record => {
                  document.Undo.Do(record);
-                 Seq<(IDocumentObject Target, Effects Response)> changed = toSeq(
-                     from entry in actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response)
-                     let target = document.Objects.Find(entry.Key)
-                     where target is not null
-                     select (target, entry.Value)).Strict();
-                 s_responses.Iter(row => changed.Filter(entry => entry.Response.HasFlag(row.Flag)).Iter(entry => row.Apply(entry.Target)));
-                 changed.Iter(static entry => Modified(entry.Target, entry.Response));
+                 toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
+                     .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
+                         s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
+                         Modified(target, entry.Value);
+                     }));
              })
              select value).Uninterruptible());
 

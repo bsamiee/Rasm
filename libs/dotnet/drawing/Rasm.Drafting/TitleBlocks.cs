@@ -37,7 +37,7 @@ public sealed partial class RevisionIndex {
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 
     public override string ToString()
-        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : Some((Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length], (rest - 1) / Alphabet.Symbols.Length))).Reverse());
+        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : int.DivRem(rest - 1, Alphabet.Symbols.Length) switch { var (next, letter) => Some((Alphabet.Symbols[letter], next)) }).Reverse());
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

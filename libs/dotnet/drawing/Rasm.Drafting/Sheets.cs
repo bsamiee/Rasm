@@ -42,13 +42,13 @@ public sealed record DraftingConvention {
         string zoneLetters, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> divisions, Option<UnitsNet.Length> topRightZonesUpTo = default, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> centering = default)
         => (Fault.Unless(Seq(binding, border).ForAll(Measured) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
                 DraftingReason.Measure, (binding, border, topRightZonesUpTo, centering)),
-         Fault.Unless(zoneLetters.Length > 0 && toHashSet(zoneLetters).Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
+         Fault.Unless(zoneLetters.Length > 0 && zoneLetters.ToHashSet().Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
             .Apply((_, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
 
     private static Seq<UnitsNet.Length> Stepped(UnitsNet.Length origin, UnitsNet.Length pitch, int first, int last)
         => toSeq(Enumerable.Range(first, int.Max(0, last - first + 1))).Map(step => origin + (pitch * step));
 
-    internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && length >= UnitsNet.Length.Zero;
+    internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && !QuantityValue.IsNegative(length.Value);
 }
 
 [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -114,7 +114,7 @@ public sealed record PaperRectangle(UnitsNet.Length Left, UnitsNet.Length Bottom
 
 public sealed record ZoneGrid(Seq<UnitsNet.Length> Columns, Seq<UnitsNet.Length> Rows, DraftingConvention Convention, bool AllEdges) {
     public string Column(int index) => (Convention.ColumnsFromRight ? Columns.Count + 1 - index : index + 1).ToString(CultureInfo.InvariantCulture);
-    public string Row(int index) => (Convention.ZoneLetters, Convention.RowsFromTop ? Rows.Count - index : index) switch { var (letters, row) => new(letters[row % letters.Length], (row / letters.Length) + 1) };
+    public string Row(int index) => int.DivRem(Convention.RowsFromTop ? Rows.Count - index : index, Convention.ZoneLetters.Length) switch { var (cycle, letter) => new(Convention.ZoneLetters[letter], cycle + 1) };
 }
 
 [RegularUnion]

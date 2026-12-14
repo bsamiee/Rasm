@@ -265,7 +265,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Options": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, 11.0.0)",
-          "Microsoft.Extensions.Primitives": "[10.0.15, 11.0.0)",
           "NLog": "[6.2.2, )",
           "NLog.Extensions.Logging": "[6.3.0, )",
           "NLog.Targets.AtomicFile": "[6.2.2, )",

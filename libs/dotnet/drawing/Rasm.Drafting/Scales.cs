@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using LanguageExt.ClassInstances;
 using MathNet.Numerics;
 using UnitsNet;
 

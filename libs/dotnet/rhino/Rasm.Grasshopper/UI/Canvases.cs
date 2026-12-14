@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2;
@@ -58,12 +57,12 @@ public static class Canvases {
                return guard;
            }),
                guard => IO.lift(() => canvas.PopFocus(guard)))
-           from over in use(IO.lift(static () => Atom(Option<IResponsive>.None)), static over => IO.lift(() => Hover(over, None)))
-           from hovering in Handled<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h, args => {
-               Option<IResponsive> target = args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard) ? ResponsiveAt(canvas, args.Location) : None;
-               Hover(over, target);
-               target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args)));
-           })
+           from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => Hover(over, None))
+           from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args =>
+               from target in IO.lift(() => args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard) ? ResponsiveAt(canvas, args.Location) : None)
+               from hovered in Hover(over, target)
+               from entered in IO.lift(() => target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args))))
+               select unit)
            from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas))
                .Map(editor => Disabled((EditorMainMenu)editor.Menu, next)).IfNone(unitIO)
            select unit;
@@ -85,11 +84,9 @@ public static class Canvases {
            from written in IO.lift(() => write(next))
            select unit;
 
-    private static Unit Hover(Atom<Option<IResponsive>> over, Option<IResponsive> next) {
-        Option<IResponsive> left = over.Value.Filter(held => !next.Exists(target => ReferenceEquals(target, held)));
-        over.Swap(_ => next);
-        return left.Iter(static held => held.Responder.MouseLeave());
-    }
+    private static IO<Unit> Hover(Ref<Option<IResponsive>> over, Option<IResponsive> next)
+        => over.Exchange(_ => next).Bind(prior => IO.lift(() =>
+            prior.Filter(held => !next.Exists(target => ReferenceEquals(target, held))).Iter(static held => held.Responder.MouseLeave())));
 
     private static Option<IResponsive> ResponsiveAt(Canvas canvas, PointF location) {
         PointF content = canvas.Map(location, CoordinateSystem.Control, CoordinateSystem.Content);
@@ -158,28 +155,18 @@ public static class Canvases {
     // --- [DRAWING]
 
     public static IO<Unit> Overlay(Canvas canvas, Func<IDocumentObject, Option<Action<Context, Skin>>> mark)
-        => Painted(h => canvas.AfterPaintObjects += h, h => canvas.AfterPaintObjects -= h, (args, document) => {
+        => Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.AfterPaintObjects += h, h => canvas.AfterPaintObjects -= h), (args, document) => {
             Context context = args.Graphics.ContentContext;
             RectangleF visible = args.Canvas.VisibleFrame;
-            document.Objects.Forwards.Where(item => item.Attributes.Intersects(visible)).AsIterable()
+            toSeq(document.Objects.Forwards.Where(item => item.Attributes.Intersects(visible)))
                 .Iter(item => mark(item).Iter(draw => draw(context, args.Skin)));
         });
 
-    internal static IO<Unit> Painted(Action<EventHandler<CanvasPaintEventArgs>> add, Action<EventHandler<CanvasPaintEventArgs>> remove, Action<CanvasPaintEventArgs, Document> paint, [CallerMemberName] string member = "")
-        => Handled(add, remove, args => Optional(args.Canvas.Document).Iter(document => {
+    internal static IO<Unit> Painted(HostEvent<CanvasPaintEventArgs> stage, Action<CanvasPaintEventArgs, Document> paint)
+        => stage.Attach(args => IO.lift(() => Optional(args.Canvas.Document).Iter(document => {
             using IDisposable projection = args.Graphics.ProjectionState();
             paint(args, document);
-        }), member);
-
-    private static IO<Unit> Handled<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Action<TArgs> handle, [CallerMemberName] string member = "")
-        => use(() => {
-            EventHandler<TArgs> handler = (_, args) => Session.Run(() => {
-                handle(args);
-                return unit;
-            }, unit, member);
-            add(handler);
-            return handler;
-        }, remove).Map(unit);
+        })));
 
     // --- [VIEWING]
 

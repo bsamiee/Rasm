@@ -141,11 +141,9 @@ public sealed partial class Relationship {
     private static Seq<IDocumentObject> Found(Document document, Seq<Guid> ids) => Conversions.Rows(ids.Map(document.Objects.Find));
 
     private static Seq<Guid> Kin<TKey>(Document document, Seq<Guid> ids, Func<Type, Option<TKey>> key) {
-        LanguageExt.HashSet<TKey> shared = toHashSet(Found(document, ids).Map(static member => member.GetType()).Distinct().Choose(key));
-        return toSeq(document.Objects.Forwards
-            .GroupBy(static member => member.GetType(), static member => member.InstanceId)
-            .Where(kind => key(kind.Key).Exists(shared.Contains))
-            .SelectMany(static kind => kind));
+        Func<Type, Option<TKey>> known = memoUnsafe(key);
+        LanguageExt.HashSet<TKey> shared = toHashSet(Found(document, ids).Choose(member => known(member.GetType())));
+        return toSeq(document.Objects.Forwards).Filter(member => known(member.GetType()).Exists(shared.Contains)).Map(static member => member.InstanceId);
     }
 
     private static Option<Guid> OwnedBy(Type type)

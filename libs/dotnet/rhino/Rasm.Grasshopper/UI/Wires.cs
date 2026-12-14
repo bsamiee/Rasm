@@ -131,7 +131,7 @@ public static class Wires {
     // --- [HIGHLIGHTS]
 
     public static IO<Unit> Highlight(Canvas canvas, Func<Seq<WireEnds>> wires)
-        => Canvases.Painted(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h, (args, document) => wires()
+        => Canvases.Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h), (args, document) => wires()
             .Choose(ends =>
                 from source in Optional(document.Objects.FindParameter(ends.Source))
                 from target in Optional(document.Objects.FindParameter(ends.Target))

@@ -74,7 +74,7 @@ public abstract partial record NameLayout {
                 _ when fields.Last == field => Some((text.Length, state.Slots.Add(state.Start..text.Length))),
                 var rest when field.MaxWidth.IfNone(rest) is var width && width <= rest => text.AsSpan(state.Start, width).TrimEnd(Pad).Length switch {
                     0 when width == rest => None,
-                    var length => Some((state.Start + width, state.Slots.Add(length is 0 ? default : state.Start..(state.Start + length)))),
+                    var length => Some((state.Start + width, state.Slots.Add(state.Start..(state.Start + length)))),
                 },
                 _ => Option<(int Start, Seq<System.Range> Slots)>.None,
             }).As().Map(static state => state.Slots);
@@ -142,7 +142,7 @@ public sealed record NamingStandard {
 
     public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields)
         => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, name),
-         Fault.Unless(!fields.IsEmpty && toHashSet(fields.Map(static field => field.Key)).Count == fields.Count && fields.Filter(static field => field.Role == FieldRole.Sequence).Count <= 1, DraftingReason.Repeated, fields.Map(static field => field.Key)),
+         Fault.Unless(!fields.IsEmpty && fields.Select(static field => field.Key).ToHashSet().Count == fields.Count && fields.Filter(static field => field.Role == FieldRole.Sequence).Count <= 1, DraftingReason.Repeated, fields.Map(static field => field.Key)),
          fields.Map(static (field, index) => Fault.Unless(field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth), DraftingReason.NameBroken, (field.MinWidth, field.MaxWidth), index)).Traverse(static held => held).As())
             .Apply((_, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
 
@@ -150,8 +150,8 @@ public sealed record NamingStandard {
         => ReferenceEquals(this, other) ? 0 : Order.Zip(other.Order, StringComparer.Ordinal.Compare).FirstOrDefault(static order => order is not 0);
 
     private IEnumerable<object> Order => [
-        Name, Layout.ToString(), Fields.Count, .. Fields.Bind(static field => Seq<object>(
-            field.Key, field.MinWidth, field.MaxWidth, field.Required, field.Characters, FieldRole.Items.TakeWhile(role => role != field.Role).Count())),
+        Name, Layout.ToString(), Fields.Count, .. Fields.Bind(static held => Seq<object>(
+            held.Key, held.MinWidth, held.MaxWidth, held.Required, held.Characters, FieldRole.Items.TakeWhile(role => role != held.Role).Count())),
     ];
 }
 
@@ -167,7 +167,7 @@ public sealed record StandardName : IComparable<StandardName> {
     public string Text { get; }
 
     public Seq<(NameField Field, string Value)> Fields
-        => Standard.Fields.Map((field, at) => (Field: field, Value: Text[_slots[at]])).Filter(static entry => entry.Value.Length > 0).Strict();
+        => Standard.Fields.Map((held, at) => (Field: held, Value: Text[_slots[at]])).Filter(static entry => entry.Value.Length > 0).Strict();
 
     public Option<string> Find(NameField field) => Fields.Find(entry => entry.Field == field).Map(static entry => entry.Value);
 

@@ -176,7 +176,7 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
     private static bool Reached(
         TValue instance, Point3d locus, Func<(ITypeAssistant Assistant, GeometryBase Shape), Point3d, (bool Found, Point3d? Site)> find,
         Func<IEnumerable<Point3d?>, Func<Point3d?, double>, Point3d?> pick, out Point3d site) {
-        Point3d? found = pick(Shapes(instance).AsEnumerable().Choose(part => find(part, locus)), at => at.GetValueOrDefault().DistanceToSquared(locus));
+        Point3d? found = pick(Shapes(instance).AsEnumerable().Choose(part => find(part, locus)).Where(static at => at is { IsValid: true }), at => at.GetValueOrDefault().DistanceToSquared(locus));
         site = found ?? locus;
         return found is not null;
     }
