@@ -37,7 +37,7 @@ public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
 
 public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id) {
     internal static IEqualityComparer<NamedEntry> Identity { get; } = EqualityComparer<NamedEntry>.Create(
-        static (left, right) => (left, right) is ({ } held, { } next) && held.Table == next.Table && held.Id == next.Id && (held.Id.IsSome || held.Table.Comparer.Equals(held.Name, next.Name)),
+        static (left, right) => (left, right) is ( { } held, { } next) && held.Table == next.Table && held.Id == next.Id && (held.Id.IsSome || held.Table.Comparer.Equals(held.Name, next.Name)),
         static entry => entry.Id.IsSome ? entry.Id.GetHashCode() : entry.Table.Comparer.GetHashCode(entry.Name));
 }
 
@@ -102,7 +102,7 @@ public sealed class NamedChange {
         return toSeq(states.Select(static group => group.Key).Union(entries.Select(static group => group.Key)))
             .Traverse(table => Rows.Plan(
                 toSeq(entries[table]), toSeq(states[table]),
-                static entry => entry.Name, static state => (string)state.Name, table.Comparer, prune.Exists(held => held == table) ? Prune.Delete : Prune.Keep))
+                static entry => entry.Name, static state => (string)state.Name, table.Comparer, prune.Exists(held => held == table) ? Some(Prune.Delete) : None))
             .As()
             .Map(static plans => plans.Flatten().Choose(static step => step.Wanted.Map(static state => Save(state)) || step.Existing.Map(static entry => Delete(entry))));
     }

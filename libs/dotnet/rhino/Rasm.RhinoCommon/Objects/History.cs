@@ -27,35 +27,23 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes)
         => (from built in Products.Acquired(Build(inputs))
             from supported in IO.lift(Products.Each(built, static (geometry, index) =>
-                Fault.Unless(Represented(geometry, index).Recordable, RhinoReason.Unsupported, geometry.ObjectType, index)
+                Fault.Unless(Recordable(geometry), RhinoReason.Unsupported, geometry.ObjectType, index)
                     .Bind(_ => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index))))
             from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
             from written in Inputs.Write(doc, record, inputs)
-            from placed in built.IsEmpty ? IO.pure(Seq<Guid>()) : Placed(doc, command, record, attributes.ValueUnsafe(), built)
+            from placed in built.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Joined(doc, command.LocalName, Added(doc, record, attributes.ValueUnsafe(), built)).Uninterruptible()
             select placed).Bracket().OnUiThread();
 
-    private static IO<Seq<Guid>> Placed(RhinoDoc doc, Command command, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
-        => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
-            .Bind(ownsUndo => ownsUndo
-                ? Commits.Commit(doc, command.LocalName, new RedrawPolicy.Silent(), Added(doc, record, attributes, built, IO.pure)).Map(static committed => committed.Value)
-                : Reverting(doc, noted => Added(doc, record, attributes, built, noted)))
-            .Uninterruptible();
+    private static IO<Seq<Guid>> Added(RhinoDoc doc, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
+        => built.Map(static (geometry, index) => (Geometry: geometry, Index: index)).FoldM(Seq<Guid>(), (placed, row) =>
+            (IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(row.Geometry, attributes, record, reference: false)), row.Index))
+                | @catch(error => Removed(doc, placed, error))).Map(placed.Add)).As();
 
-    private static IO<Seq<Guid>> Reverting(RhinoDoc doc, Func<Func<Guid, IO<Guid>>, IO<Seq<Guid>>> add)
-        => from placed in atomIO(Seq<Guid>())
-           from added in add(id => IO.lift(() => placed.Swap(held => id.Cons(held))).Map(_ => id)) | @catch(error => Removed(doc, placed.Value, error))
-           select added;
-
-    private static IO<Seq<Guid>> Removed(RhinoDoc doc, Seq<Guid> placed, Error cause)
-        => Products.Each(placed.Map(id => IO.lift(Fin<Unit> () =>
+    private static IO<Guid> Removed(RhinoDoc doc, Seq<Guid> placed, Error cause)
+        => Products.Each(placed.Rev().Map(id => IO.lift(Fin<Unit> () =>
                 Fault.Unless(doc.Objects.FindId(id) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true), RhinoReason.Declined, id))))
             .MapFail(failed => Error.Many(Seq(cause, failed)))
-            .Bind(_ => IO.fail<Seq<Guid>>(cause));
-
-    private static IO<Seq<Guid>> Added(RhinoDoc doc, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built, Func<Guid, IO<Guid>> noted)
-        => built.Map((geometry, index) => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, attributes, record, reference: false)), index))
-                .Bind(noted))
-            .TraverseM(static added => added).As();
+            .Bind(_ => IO.fail<Guid>(cause));
 
     // --- [REPLAY]
 
@@ -73,47 +61,42 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             select unit).Bracket().OnUiThread();
 
     private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryData data, ReplayHistoryResult? result, GeometryBase geometry, int index)
-        => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index).Bind(_ => (result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType)
-            && Represented(geometry, index, data).Replace is { } replace
-                ? Fin.Succ(replace)
-                : Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index));
+        => from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
+           from kept in Fault.Unless(
+               result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType,
+               RhinoReason.Unsupported, geometry.ObjectType, index)
+           from replace in OperatingSystem.IsMacOSVersionAtLeast(27) && (geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension)
+               ? NativeReplacement(data, index, geometry)
+               : Optional(Replacement(geometry)).ToFin(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index))
+                   .Map<Func<ReplayHistoryResult, Fin<Unit>>>(update => held => Fault.Unless(update(held), RhinoReason.Declined, geometry.ObjectType, index))
+           select replace;
 
-    private static (bool Recordable, Func<ReplayHistoryResult, Fin<Unit>>? Replace) Represented(GeometryBase geometry, int index, ReplayHistoryData? data = null) {
-        Fin<Unit> Accepted(bool accepted) => Fault.Unless(accepted, RhinoReason.Declined, geometry.ObjectType, index);
+    private static bool Recordable(GeometryBase geometry) => geometry is ClippingPlaneSurface or MorphControl or Centermark or OrdinateDimension || Replacement(geometry) is not null;
 
-        Func<ReplayHistoryResult, Fin<Unit>>? Clipping(ClippingPlaneSurface clip) {
-            Interval u = clip.Domain(0);
-            Interval v = clip.Domain(1);
-            Plane plane = new(clip.PointAt(u.T0, v.T0), clip.Plane.XAxis, clip.Plane.YAxis);
-            Guid[] views = clip.ViewportIds();
-            return views is [] ? null : result => Accepted(result.UpdateToClippingPlane(plane, u.Length, v.Length, views, attributes: null));
-        }
-
-        return geometry switch {
-            _ when data is not null && OperatingSystem.IsMacOSVersionAtLeast(27)
-                && (geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension) =>
-                (geometry.ObjectType is not ObjectType.Cage, NativeReplacement(data, index, geometry)),
-            Point point => (true, result => Accepted(result.UpdateToPoint(point.Location, attributes: null))),
-            PointCloud cloud => (true, result => Accepted(result.UpdateToPointCloud(cloud, attributes: null))),
-            TextDot dot => (true, result => Accepted(result.UpdateToTextDot(dot, attributes: null))),
-            LinearDimension dimension => (true, result => Accepted(result.UpdateToLinearDimension(dimension, attributes: null))),
-            RadialDimension dimension => (true, result => Accepted(result.UpdateToRadialDimension(dimension, attributes: null))),
-            AngularDimension dimension => (true, result => Accepted(result.UpdateToAngularDimension(dimension, attributes: null))),
-            TextEntity text => (true, result => Accepted(result.UpdateToText(text, attributes: null))),
-            Leader leader => (true, result => Accepted(result.UpdateToLeader(leader, attributes: null))),
-            Hatch hatch => (true, result => Accepted(result.UpdateToHatch(hatch, attributes: null))),
-            InstanceReferenceGeometry instance => (true, result => Accepted(result.UpdateToInstanceReferenceGeometry(instance, attributes: null))),
-            SubD subd => (true, result => Accepted(result.UpdateToSubD(subd, attributes: null))),
-            Mesh mesh => (true, result => Accepted(result.UpdateToMesh(mesh, attributes: null))),
-            Extrusion extrusion => (true, result => Accepted(result.UpdateToExtrusion(extrusion, attributes: null))),
-            Brep brep => (true, result => Accepted(result.UpdateToBrep(brep, attributes: null))),
-            ClippingPlaneSurface clip => (true, data is null ? null : Clipping(clip)),
-            Surface surface => (true, result => Accepted(result.UpdateToSurface(surface, attributes: null))),
-            Curve curve => (true, result => Accepted(result.UpdateToCurve(curve, attributes: null))),
-            MorphControl or Centermark or OrdinateDimension => (true, null),
-            _ => (false, null),
+    private static Func<ReplayHistoryResult, bool>? Replacement(GeometryBase geometry)
+        => geometry switch {
+            Point point => result => result.UpdateToPoint(point.Location, attributes: null),
+            PointCloud cloud => result => result.UpdateToPointCloud(cloud, attributes: null),
+            TextDot dot => result => result.UpdateToTextDot(dot, attributes: null),
+            LinearDimension dimension => result => result.UpdateToLinearDimension(dimension, attributes: null),
+            RadialDimension dimension => result => result.UpdateToRadialDimension(dimension, attributes: null),
+            AngularDimension dimension => result => result.UpdateToAngularDimension(dimension, attributes: null),
+            TextEntity text => result => result.UpdateToText(text, attributes: null),
+            Leader leader => result => result.UpdateToLeader(leader, attributes: null),
+            Hatch hatch => result => result.UpdateToHatch(hatch, attributes: null),
+            InstanceReferenceGeometry instance => result => result.UpdateToInstanceReferenceGeometry(instance, attributes: null),
+            SubD subd => result => result.UpdateToSubD(subd, attributes: null),
+            Mesh mesh => result => result.UpdateToMesh(mesh, attributes: null),
+            Extrusion extrusion => result => result.UpdateToExtrusion(extrusion, attributes: null),
+            Brep brep => result => result.UpdateToBrep(brep, attributes: null),
+            ClippingPlaneSurface clip => clip.ViewportIds() is [_, ..] views
+                ? result => result.UpdateToClippingPlane(
+                    clip.Plane with { Origin = clip.PointAt(clip.Domain(0).T0, clip.Domain(1).T0) }, clip.Domain(0).Length, clip.Domain(1).Length, views, attributes: null)
+                : null,
+            Surface surface => result => result.UpdateToSurface(surface, attributes: null),
+            Curve curve => result => result.UpdateToCurve(curve, attributes: null),
+            _ => null,
         };
-    }
 
     [SupportedOSPlatform("macos")]
     private static unsafe Func<ReplayHistoryResult, Fin<Unit>> NativeReplacement(ReplayHistoryData data, int index, GeometryBase geometry)

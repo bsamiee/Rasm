@@ -22,7 +22,7 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
     // --- [STATE]
 
     public Fin<T> State(RhinoObject owner)
-        => from stored in Conversions.Present(owner.Geometry.UserDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
+        => from stored in Conversions.Present(ArchivableDictionaries.Held(owner.Geometry).TryGetDictionary(Codec.Name, out ArchivableDictionary held), held).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
            from record in Codec.FromDictionary(stored)
            from state in record.Present.ToFin(Codec.Refusal(stored))
            select state;
@@ -64,12 +64,9 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
 
     internal void Update(RhinoObject owner, Either<Transform, SpaceMorph> change)
         => change.Match(
-                Left: transform => Some<Func<T, Fin<T>>>(state => Transformed(state, transform)),
-                Right: morph => Morphed.Map<Func<T, Fin<T>>>(move => state => move(state, morph)))
-            .Iter(move => _ = (from state in State(owner)
-                               from moved in move(state)
-                               from written in Write(owner.Geometry, moved)
-                               select written).IfFail(static error => Session.Failed(error)));
+                Left: transform => Some(State(owner).Bind(state => Transformed(state, transform))),
+                Right: morph => Morphed.Map(move => State(owner).Bind(state => move(state, morph))))
+            .Iter(moved => _ = moved.Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error)));
 
     internal string Name(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
 

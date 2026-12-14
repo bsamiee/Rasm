@@ -130,8 +130,8 @@ public static class DimensionStyles {
             (from advance in Advance(staged)
              from resolution in IO.lift(Resolution.Validated(metrics.Resolution))
              let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits)
-             from paper in use(() => LengthValue.Create(1d, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
-             from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
+             from paper in use(() => LengthValue.Create(1d, doc.ModelUnits, LengthValue.StringFormat.CleanProperFraction))
+             from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnits, LengthValue.StringFormat.CleanProperFraction))
              from scale in use(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat))
              from written in IO.lift(() => {
                  double Page(UnitsNet.Length length) => Quantities.As(length, doc.PageUnits);

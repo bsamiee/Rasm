@@ -118,8 +118,8 @@ public static class AttributeEdits {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<DecalState>> Decals(ObjectAttributes attributes)
-        => IO.lift(() => DocumentRows.Rows<rasm_rhino_decal_state, DecalState>(
-            nameof(Decals), static rows => rows.Map(static row => new DecalState(row.crc, row.asset, row.visible is not 0)), context => {
+        => IO.lift(() => DocumentRows.Read<rasm_rhino_decal_state, DecalState>(
+            nameof(Decals), static row => new DecalState(row.crc, row.asset, row.visible is not 0), context => {
                 rasm_rhino_status status = NativeMethods.rasm_rhino_document_decals_read((void*)ConstPointer(attributes), (void*)context, &DocumentRows.Delivered);
                 GC.KeepAlive(attributes);
                 return status;

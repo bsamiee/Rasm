@@ -48,6 +48,10 @@ public static class Commits {
              from record in Ended(doc, begun)
              select new Committed<T>(value, record)).Uninterruptible()));
 
+    internal static IO<T> Joined<T>(RhinoDoc doc, string name, IO<T> body)
+        => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
+            .Bind(owns => owns ? Commit(doc, name, new RedrawPolicy.Silent(), body).Map(static committed => committed.Value) : body);
+
     public static IO<Unit> Step(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => (from stepped in Products.Accepted(step, member, line)
             from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))

@@ -45,13 +45,16 @@ public static class Annotations {
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<MissingFontReading> NativeMissingFonts(RhinoDoc doc)
-        => IO.lift(() => DocumentRows.Read<MissingFontReading>(doc.RuntimeSerialNumber, context =>
-            NativeMethods.rasm_rhino_document_fonts_missing_read(doc.RuntimeSerialNumber, (void*)context, &ReceiveFonts)));
+        => IO.lift(() => DocumentRows.Read<(uint Missing, nint Candidates, nuint Count), MissingFontReading>(
+            doc.RuntimeSerialNumber,
+            static found => new MissingFontReading(Some(found.Missing), toSeq(new ReadOnlySpan<rasm_rhino_document_text>((void*)found.Candidates, checked((int)found.Count)).ToArray()).Map(DocumentRows.Text).Strict()),
+            context => NativeMethods.rasm_rhino_document_fonts_missing_read(doc.RuntimeSerialNumber, (void*)context, &ReceiveFonts)).Map(static readings => readings[0]));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* candidates, nuint count, uint missing)
-        => DocumentRows.Receive(context, () => new MissingFontReading(Some(missing),
-            LanguageExt.Seq.createRange(new ReadOnlySpan<rasm_rhino_document_text>(candidates, checked((int)count))).Map(DocumentRows.Text).Strict()));
+    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* candidates, nuint count, uint missing) {
+        (uint Missing, nint Candidates, nuint Count) found = (missing, (nint)candidates, count);
+        DocumentRows.Deliver(context, &found, 1);
+    }
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<TextMesh> MeshText(Font font, string text, double height, double tolerance)
@@ -96,7 +99,7 @@ public static class Annotations {
     [SupportedOSPlatform("macos")]
     public static IO<Guid> Measured(
         RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides)
-        => (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: RhinoMath.UnitScale(doc.PageUnitSystem, doc.ModelUnitSystem) / detail.DetailGeometry.PageToModelRatio))
+        => (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: LengthUnit.Scale(doc.PageUnits, doc.ModelUnits) / detail.DetailGeometry.PageToModelRatio))
             let points = (Start: page.Xform * span.From, End: page.Xform * span.To, Line: page.Xform * through)
             from dimension in use(Create(doc, style, overrides, parent => LinearDimension.Create(
                 AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line, Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X))))

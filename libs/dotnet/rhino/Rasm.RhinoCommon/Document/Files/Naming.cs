@@ -87,8 +87,6 @@ public sealed record OutputConvention(char Separator, string VersionMark, int Ve
             name.Extension,
         ]);
 
-    public Option<OutputVersion> VersionOf(NamePart stem, Seq<NamePart> scope, string entry) => Latest(stem, scope, [entry]);
-
     public Option<OutputVersion> Latest(NamePart stem, Seq<NamePart> scope, Seq<string> entries) {
         string lead = string.Join(Separator, [stem, .. scope, VersionMark]);
         return entries.Choose(entry => Stated(lead, entry)).Max<Seq, OutputVersion>();

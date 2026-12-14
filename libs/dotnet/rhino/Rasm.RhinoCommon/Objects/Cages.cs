@@ -56,43 +56,29 @@ public abstract partial record CageControl {
     public sealed record Surfaces(Surface Origin, Surface Target) : CageControl;
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<MorphControl> Create(Seq<CageLocalizer> localizers)
-        => Native.Made<MorphControl>(this, Switch(
-            volume: static _ => Seq<GeometryBase>(),
-            curves: static curves => Seq<GeometryBase>(curves.Origin, curves.Target),
-            surfaces: static surfaces => Seq<GeometryBase>(surfaces.Origin, surfaces.Target)), (_, result) => {
-                Seq<Plane>[] regions = [.. localizers.Map(static localizer => localizer.Shape is LocalizerShape.Convex region ? region.Sides : Seq<Plane>())];
-                Plane[] allPlanes = [.. regions.SelectMany(static region => region)];
-                fixed (Plane* planes = allPlanes) {
-                    nint address = (nint)planes;
-                    rasm_rhino_localizer[] rows = [.. localizers.Zip(SuperEnumerable.Scan(regions, 0, static (count, region) => count + region.Count),
-                    (localizer, offset) => localizer.Lower(address + (offset * sizeof(Plane))))];
-                    fixed (rasm_rhino_localizer* first = rows) {
-                        nint localizerAddress = (nint)first;
-                        rasm_rhino_status CreateControl(rasm_rhino_control_definition definition)
-                            => NativeMethods.rasm_rhino_cages_morph_control_create(&definition, (rasm_rhino_localizer*)localizerAddress, (nuint)rows.Length, (void**)result);
-
-                        return Switch(CreateControl,
-                            volume: static (create, volume) => volume.Definition.Lower(definition => create(new() { kind = rasm_rhino_control_kind.cage, geometry = new() { cage = *definition } })),
-                            curves: static (create, curves) => Pair(rasm_rhino_control_kind.curves, curves.Origin, curves.Target, create),
-                            surfaces: static (create, surfaces) => Pair(rasm_rhino_control_kind.surfaces, surfaces.Origin, surfaces.Target, create));
+    public unsafe IO<MorphControl> Create(Seq<CageLocalizer> localizers) {
+        (rasm_rhino_control_kind kind, Seq<GeometryBase> pair) = Switch<(rasm_rhino_control_kind, Seq<GeometryBase>)>(
+            volume: static _ => (rasm_rhino_control_kind.cage, []),
+            curves: static curves => (rasm_rhino_control_kind.curves, [curves.Origin, curves.Target]),
+            surfaces: static surfaces => (rasm_rhino_control_kind.surfaces, [surfaces.Origin, surfaces.Target]));
+        return Native.Made<MorphControl>(this, pair, (_, result) => {
+            Seq<Seq<Plane>> regions = localizers.Map(static localizer => localizer.Shape is LocalizerShape.Convex region ? region.Sides : Seq<Plane>()).Strict();
+            Plane[] sides = [.. regions.Flatten()];
+            fixed (Plane* planes = sides) {
+                rasm_rhino_localizer[] rows = [.. localizers.Zip(
+                    SuperEnumerable.Scan(regions, (nint)planes, static (start, region) => start + (region.Count * sizeof(Plane))), static (localizer, start) => localizer.Lower(start))];
+                fixed (rasm_rhino_localizer* first = rows) {
+                    nint held = (nint)first;
+                    rasm_rhino_status Created(rasm_rhino_control_geometry geometry) {
+                        rasm_rhino_control_definition definition = new() { kind = kind, geometry = geometry };
+                        return NativeMethods.rasm_rhino_cages_morph_control_create(&definition, (rasm_rhino_localizer*)held, (nuint)rows.Length, (void**)result);
                     }
+                    return this is Volume volume
+                        ? volume.Definition.Lower(cage => Created(new() { cage = *cage }))
+                        : Created(new() { pair = new() { origin = (void*)Interop.NativeGeometryConstPointer(pair[0]), target = (void*)Interop.NativeGeometryConstPointer(pair[1]) } });
                 }
-            });
-
-    private static unsafe rasm_rhino_status Pair(rasm_rhino_control_kind kind, GeometryBase origin, GeometryBase target, Func<rasm_rhino_control_definition, rasm_rhino_status> create) {
-        rasm_rhino_status status = create(new() {
-            kind = kind,
-            geometry = new() {
-                pair = new() {
-                    origin = (void*)Interop.NativeGeometryConstPointer(origin),
-                    target = (void*)Interop.NativeGeometryConstPointer(target),
-                },
-            },
+            }
         });
-        GC.KeepAlive(origin);
-        GC.KeepAlive(target);
-        return status;
     }
 }
 
@@ -195,11 +181,11 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
         int rKnots = r.Order + r.PointCount - 2;
         int sKnots = s.Order + s.PointCount - 2;
         return new(
-            LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)dimensions.box_corners),
-            r with { Knots = LanguageExt.Seq.createRange(knots.AsSpan(0, rKnots)) },
-            s with { Knots = LanguageExt.Seq.createRange(knots.AsSpan(rKnots, sKnots)) },
-            t with { Knots = LanguageExt.Seq.createRange(knots.AsSpan(rKnots + sKnots)) }) {
-            Points = LanguageExt.Seq.createRange(MemoryMarshal.Cast<double, ControlPoint>(points)),
+            toSeq(((ReadOnlySpan<Point3d>)dimensions.box_corners).ToArray()),
+            r with { Knots = toSeq(knots.AsSpan(0, rKnots).ToArray()) },
+            s with { Knots = toSeq(knots.AsSpan(rKnots, sKnots).ToArray()) },
+            t with { Knots = toSeq(knots.AsSpan(rKnots + sKnots).ToArray()) }) {
+            Points = toSeq(MemoryMarshal.Cast<double, ControlPoint>(points).ToArray()),
             Rational = dimensions.rational,
         };
     }

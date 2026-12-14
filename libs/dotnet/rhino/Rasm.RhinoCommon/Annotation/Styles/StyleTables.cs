@@ -18,7 +18,7 @@ public sealed record StyleSpec {
     public Option<ComponentRef<HatchPattern>> CurrentHatchPattern { get; init; }
     public Option<LinetypeTableState> LinetypeTable { get; init; }
     public Option<ComponentRef<DimensionStyle>> CurrentDimensionStyle { get; init; }
-    public Prune Prune { get; init; } = Prune.Keep;
+    public Option<Prune> Prune { get; init; }
     public IO<Unit> Reassign { get; init; } = IO.pure(unit);
 
     public static StyleSpec From(RhinoDoc doc, SheetSize size, DraftingConvention convention, LineGroup lines, Seq<DrawingScale> scales)

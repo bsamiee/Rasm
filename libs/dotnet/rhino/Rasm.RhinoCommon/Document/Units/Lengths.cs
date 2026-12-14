@@ -24,9 +24,9 @@ public sealed partial class Tolerances {
     public static IO<Tolerances> Read(RhinoDoc doc, Space space) => IO.lift(() => space.Read(doc).Tolerances);
 
     public bool Matches(Plane left, Plane right)
-        => left.Origin.DistanceTo(right.Origin) <= Absolute
-        && Vector3d.VectorAngle(left.XAxis, right.XAxis) <= Angle
-        && Vector3d.VectorAngle(left.YAxis, right.YAxis) <= Angle;
+        => (left.Origin - right.Origin).SquareLength <= Absolute * Absolute
+        && left.XAxis.IsParallelTo(right.XAxis, Angle) is 1
+        && left.YAxis.IsParallelTo(right.YAxis, Angle) is 1;
 }
 
 [ValueObject<UnitsNet.Length>(SkipFactoryMethods = true, KeyMemberName = nameof(UnitsNet.Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]

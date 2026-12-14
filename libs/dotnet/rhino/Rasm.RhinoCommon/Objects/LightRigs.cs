@@ -57,7 +57,7 @@ public abstract partial record RigBasis {
             (Document: doc, Focus: focus),
             world: static (state, _) => IO.pure(new Plane(state.Focus, Vector3d.XAxis, Vector3d.ZAxis)),
             view: static (state, view) => Viewports.With(state.Document, view.Target, static row => Products.Accepted(() => (row.Viewport.GetCameraFrame(out Plane frame), frame)))
-                .Map(frame => new Plane(state.Focus, frame.XAxis, frame.YAxis)),
+                .Map(frame => frame with { Origin = state.Focus }),
             frame: static (state, frame) => IO.lift(() => Conversions.Required(state.Document.Objects.FindId(frame.Object)).Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
                 .Map(axes => new Plane(state.Focus, axes.XAxis, axes.ZAxis)));
 }
@@ -96,7 +96,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         => Commits.Commit(doc, undo, redraw,
             from target in Target.Resolved(doc)
             from basis in Basis.At(doc, target.Focus)
-            from placed in Objects.Lights.Reconcile(doc, Name, Placed(target, basis, RhinoMath.MetersPerUnit(doc.ModelUnitSystem)))
+            from placed in Objects.Lights.Reconcile(doc, Name, Placed(target, basis, LengthUnit.Scale(doc.ModelUnits, LengthUnit.Meters)))
             from grouped in unless(placed.ForAll(static row => !row.Created), Grouped(doc, placed.Map(static row => row.Id))).As()
             select placed);
 

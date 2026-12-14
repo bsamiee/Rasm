@@ -1,4 +1,3 @@
-using LanguageExt.ClassInstances;
 using QuikGraph;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Files;
@@ -50,16 +49,16 @@ public static class Plans {
 
     private sealed record DefinitionEdit(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<Unit> Write);
 
-    public static IO<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>> Plan(RhinoDoc doc, Seq<PlannedDefinition> planned, Prune prune)
+    public static IO<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>> Plan(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune)
         => Planned(doc, planned, prune).Map(static edits => edits.Map(static edit => edit.Step).Strict());
 
-    public static IO<Committed<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>>> Reconcile(RhinoDoc doc, Seq<PlannedDefinition> planned, Prune prune, RedrawPolicy redraw)
+    public static IO<Committed<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>>> Reconcile(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune, RedrawPolicy redraw)
         => Commits.Commit(doc, $"{nameof(Reconcile)} {nameof(ModelComponentType.InstanceDefinition)}", redraw,
             from edits in Planned(doc, planned, prune)
             from written in edits.TraverseM(static edit => edit.Write).As()
             select edits.Map(static edit => edit.Step).Strict());
 
-    private static IO<Seq<DefinitionEdit>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Prune prune)
+    private static IO<Seq<DefinitionEdit>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune)
         => from rows in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static row => !row.IsReference).Strict())
            from steps in IO.lift(Rows.Plan(
                rows, planned, static row => row.Name, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase, prune,
@@ -68,20 +67,20 @@ public static class Plans {
            from written in steps.Choose(step => step.Wanted.Map(spec => Written(doc, step, spec))).TraverseM(static edit => edit).As()
            let placed = planned.Bind(static spec => spec.Nested).ToHashSet(StringComparer.OrdinalIgnoreCase)
            let stale = toHashMap(steps.Choose(step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove && !placed.Contains(remove.Row.Name) ? Some((remove.Row.Id, remove)) : None))
-           let rewritten = prune == Prune.Purge ? HashSet<Guid>() : toHashSet(steps.Choose(static step => step.Wanted.Filter(static spec => spec is PlannedDefinition.Embedded).Bind(_ => step.Existing)).Map(static row => row.Id))
+           let rewritten = prune == Some(Prune.Purge) ? HashSet<Guid>() : toHashSet(steps.Choose(static step => step.Wanted.Filter(static spec => spec is PlannedDefinition.Embedded).Bind(_ => step.Existing)).Map(static row => row.Id))
            let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find).Map(remove => new DefinitionEdit(remove, Removed(doc, remove)))
            select (written.Somes() + removed).Strict();
 
     // --- [ORDER]
 
     private static Fin<Seq<PlannedDefinition>> Ordered(Seq<PlannedDefinition> planned) {
-        HashMap<EqStringOrdinalIgnoreCase, string, PlannedDefinition> byName = toHashMap<EqStringOrdinalIgnoreCase, string, PlannedDefinition>(planned.Map(static row => (row.Metadata.Name, row)));
-        ILookup<string, SEquatableEdge<string>> dependents = (from row in planned
-                                                              from nested in row.Nested
-                                                              from found in byName.Find(nested).ToSeq()
-                                                              select new SEquatableEdge<string>(found.Metadata.Name, row.Metadata.Name)).ToLookup(static edge => edge.Source, StringComparer.Ordinal);
-        return planned.Map(static row => row.Metadata.Name).ToBidirectionalGraph(name => dependents[name], allowParallelEdges: false).SourceFirst
-            .Map(order => order.Choose(byName.Find).Strict());
+        ILookup<string, string> parents = (from row in planned
+                                           from nested in row.Nested
+                                           select (Nested: nested, Parent: row.Metadata.Name)).ToLookup(static pair => pair.Nested, static pair => pair.Parent, StringComparer.OrdinalIgnoreCase);
+        HashMap<string, PlannedDefinition> named = toHashMap(planned.Map(static row => (row.Metadata.Name, row)));
+        return planned.Map(static row => row.Metadata.Name)
+            .ToBidirectionalGraph(name => parents[name].Select(parent => new SEquatableEdge<string>(name, parent)), allowParallelEdges: false).SourceFirst
+            .Map(order => order.Map(name => named[name]).Strict());
     }
 
     // --- [CHANGES]

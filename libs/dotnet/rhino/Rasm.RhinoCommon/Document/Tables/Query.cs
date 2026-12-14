@@ -78,9 +78,9 @@ public abstract partial record ObjectTarget {
             bounded: static (doc, bounded) => IO.lift(() =>
                 Conversions.Rows(doc.Objects.GetObjectList(bounded.Settings)).Filter(found => RhinoObject.GetTightBoundingBox([found], out BoundingBox box) && bounded.Predicate(box)).Strict()),
             window: static (doc, window) => Selection(doc).Bind(selected =>
-                IO.lift(() => selected.Iter(static held => held.Object.Select(@on: false))).Bind(_ => IO.lift(() => Conversions.Rows(window.Crossing
+                IO.lift(() => doc.Objects.Select(selected.Map(static held => held.Id), select: false)).Bind(_ => IO.lift(() => Conversions.Rows(window.Crossing
                      ? doc.Objects.FindByCrossingWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)
-                     : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)))).Finally(Reselected(selected))),
+                     : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)))).Finally(Reselected(doc, selected))),
             named: static (doc, named) =>
                 from members in IO.lift(() => named.Entry.Table.Supported(named.Entry.Table.Members))
                 from ids in members(doc, named.Entry)
@@ -102,13 +102,13 @@ public abstract partial record ObjectTarget {
 
     // --- [SELECTION]
 
-    internal static IO<Seq<(RhinoObject Object, bool Persistent)>> Selection(RhinoDoc document)
+    internal static IO<Seq<(Guid Id, bool Persistent)>> Selection(RhinoDoc document)
         => IO.lift(() => Conversions.Rows(document.Objects.GetSelectedObjects(includeLights: true, includeGrips: false))
-            .Map(static found => (Object: found, Persistent: found.IsSelected(checkSubObjects: false) is 2)).Strict());
+            .Map(static found => (found.Id, Persistent: found.IsSelected(checkSubObjects: false) is 2)).Strict());
 
-    internal static IO<Unit> Reselected(Seq<(RhinoObject Object, bool Persistent)> selected)
-        => IO.lift(() => selected.Iter(static held =>
-            held.Object.Select(on: true, syncHighlight: true, persistentSelect: held.Persistent, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)));
+    internal static IO<Unit> Reselected(RhinoDoc document, Seq<(Guid Id, bool Persistent)> selected)
+        => IO.lift(() => toSeq(selected.GroupBy(static held => held.Persistent, static held => held.Id)).Iter(held => document.Objects.Select(
+            held, select: true, syncHighlight: true, persistentSelect: held.Key, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)));
 
     private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => Products.Each(keys, (key, index) => Conversions.Required(find(key), index, member: member, line: line));

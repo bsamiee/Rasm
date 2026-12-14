@@ -64,7 +64,7 @@ public static class HistoryKey {
 
     [SupportedOSPlatform("macos")]
     public static HistoryKey<Seq<bool>> Bools(int id)
-        => Many<byte, bool>(id, rasm_rhino_history_value.bools, (record, values) => Products.Accepted(() => record.SetBools(id, values)), static rows => rows.Map(static value => value is not 0));
+        => Many<byte, bool>(id, rasm_rhino_history_value.bools, (record, values) => Products.Accepted(() => record.SetBools(id, values)), static value => value is not 0);
 
     [SupportedOSPlatform("macos")]
     public static HistoryKey<Seq<Point3d>> Points(int id)
@@ -76,11 +76,11 @@ public static class HistoryKey {
 
     [SupportedOSPlatform("macos")]
     public static HistoryKey<Seq<Color>> Colors(int id)
-        => Many<int, Color>(id, rasm_rhino_history_value.colors, (record, values) => Products.Accepted(() => record.SetColors(id, values)), static rows => rows.Map(System.Drawing.Color.FromArgb));
+        => Many<int, Color>(id, rasm_rhino_history_value.colors, (record, values) => Products.Accepted(() => record.SetColors(id, values)), System.Drawing.Color.FromArgb);
 
     [SupportedOSPlatform("macos")]
     public static HistoryKey<Seq<string>> Strings(int id)
-        => Many<rasm_rhino_document_text, string>(id, rasm_rhino_history_value.strings, (record, values) => Products.Accepted(() => record.SetStrings(id, values)), static rows => rows.Map(DocumentRows.Text));
+        => Many<rasm_rhino_document_text, string>(id, rasm_rhino_history_value.strings, (record, values) => Products.Accepted(() => record.SetStrings(id, values)), DocumentRows.Text);
 
     [SupportedOSPlatform("macos")]
     public static HistoryKey<Seq<GeometryBase>> Geometries(int id)
@@ -135,9 +135,9 @@ public static class HistoryKey {
     }
 
     [SupportedOSPlatform("macos")]
-    private static unsafe HistoryKey<Seq<T>> Many<TRow, T>(int id, rasm_rhino_history_value kind, Func<HistoryRecord, Seq<T>, IO<Unit>> write, Func<Seq<TRow>, Seq<T>> decode) where TRow : unmanaged
+    private static unsafe HistoryKey<Seq<T>> Many<TRow, T>(int id, rasm_rhino_history_value kind, Func<HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> raised) where TRow : unmanaged
         => new((_, record, values) => write(record, values),
-            data => IO.lift(() => DocumentRows.Rows(id, decode, context => {
+            data => IO.lift(() => DocumentRows.Read(id, raised, context => {
                 rasm_rhino_status status = NativeMethods.rasm_rhino_document_history_inputs_read((void*)HistoryData(data), kind, id, (void*)context, &Receive);
                 GC.KeepAlive(data);
                 return status;

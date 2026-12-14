@@ -69,8 +69,8 @@ public static class Links {
 
     [SupportedOSPlatform("macos")]
     public static IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => DocumentRows.Rows<rasm_rhino_linked_layer, LinkedLayer>(
-            definition, static rows => rows.Map(static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current))), context => ReadLayers(doc, definition, nested, context))).OnUiThread();
+        => IO.lift(() => DocumentRows.Read<rasm_rhino_linked_layer, LinkedLayer>(
+            definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), context => ReadLayers(doc, definition, nested, context))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadLayers(RhinoDoc doc, Guid definition, Seq<Guid> nested, nint context) {

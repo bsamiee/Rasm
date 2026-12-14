@@ -8,6 +8,16 @@ using Rhino.DocObjects.Custom;
 
 namespace Rasm.RhinoCommon.Objects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class ObjectMorphMode {
+    public static readonly ObjectMorphMode Deform = new(rasm_rhino_object_morph_mode.deform);
+    public static readonly ObjectMorphMode Rigid = new(rasm_rhino_object_morph_mode.rigid);
+
+    internal rasm_rhino_object_morph_mode Native { get; }
+}
+
 // --- [STATE] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
@@ -145,22 +155,15 @@ internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map, Seq<SpaceMorph
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum ObjectMorphMode { Deform = 0, Rigid = 1 }
-
 public static class ObjectMorphs {
     public static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace)
         => Apply(doc, id, morph, mode, replace, settings: null);
 
     internal static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings? settings)
-        => (from valid in IO.lift(() => Fault.Unless(Enum.IsDefined(mode), RhinoReason.Invalid, mode))
-            from configured in IO.lift(() => settings ?? PointSpaceMorph.Settings(morph))
-            let placed = NativeAvailable && NativeGeometryMorph.CanBorrow(morph)
+        => (from configured in IO.lift(() => settings ?? PointSpaceMorph.Settings(morph))
+            from edited in Commits.Joined(doc, "Morph object", NativeAvailable && NativeGeometryMorph.CanBorrow(morph)
                 ? ApplyNative(doc, id, morph, mode, replace, configured)
-                : ApplyManaged(doc, id, morph, mode, replace, configured)
-            from edited in IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive)
-                .Bind(record => record
-                    ? Commits.Commit(doc, "Morph object", new RedrawPolicy.Silent(), placed).Map(static result => result.Value)
-                    : placed)
+                : ApplyManaged(doc, id, morph, mode, replace, configured))
             select edited).OnUiThread();
 
     [SupportedOSPlatformGuard("macos")]
@@ -173,7 +176,7 @@ public static class ObjectMorphs {
             return source.Address == 0
                 ? rasm_rhino_status.unsupported
                 : NativeMethods.rasm_rhino_objects_morph(new() { document = doc.RuntimeSerialNumber, id = id }, (void*)source.Address, new() {
-                    mode = (rasm_rhino_object_morph_mode)mode,
+                    mode = mode.Native,
                     replace = replace,
                     settings = settings,
                 }, result);
@@ -182,7 +185,7 @@ public static class ObjectMorphs {
     private static IO<Guid> ApplyManaged(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings settings)
         => from original in IO.lift(() => Editable(doc, id))
            let serial = original.RuntimeSerialNumber
-           from result in mode is ObjectMorphMode.Rigid || original is InstanceObject
+           from result in mode == ObjectMorphMode.Rigid || original is InstanceObject
                ? Rigid(original, morph, settings).Bind(transform => Write(doc, id, serial, current =>
                    Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace)), subject: id)))
                : Deformed(original, morph, settings).Bind(valid => Write(doc, id, serial, current => replace

@@ -70,8 +70,8 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
              from made in Scripted(doc, SelectionOperation.Save, name)
              select unit).Finally(Reverted(doc, held)));
 
-    internal static IO<Unit> Reverted(RhinoDoc doc, Seq<(RhinoObject Object, bool Persistent)> held)
-        => IO.lift(doc.Objects.UnselectAll).Bind(_ => ObjectTarget.Reselected(held));
+    internal static IO<Unit> Reverted(RhinoDoc doc, Seq<(Guid Id, bool Persistent)> held)
+        => IO.lift(doc.Objects.UnselectAll).Bind(_ => ObjectTarget.Reselected(doc, held));
 
     // --- [SELECTION_MODEL]
 

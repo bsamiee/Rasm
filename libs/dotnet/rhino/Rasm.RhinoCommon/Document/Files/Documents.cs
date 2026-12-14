@@ -72,19 +72,10 @@ public sealed record DocumentSave(
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static unsafe class DocumentRows {
-    internal static Fin<T> Read<T>(object subject, Func<nint, rasm_rhino_status> entry) where T : notnull {
-        StrongBox<Fin<T>> result = new();
-        using GCHandle<StrongBox<Fin<T>>> retained = new(result);
-        return entry(GCHandle<StrongBox<Fin<T>>>.ToIntPtr(retained)).ToFin(subject, unit).Bind(_ => result.Value ?? Fault.Of(RhinoReason.Missing, subject));
-    }
-
-    internal static void Receive<T>(void* context, Func<T> decode) where T : notnull
-        => GCHandle<StrongBox<Fin<T>>>.FromIntPtr((nint)context).Target.Value = Try.lift(decode).Run();
-
-    internal static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<Seq<TRow>, Seq<T>> decode, Func<nint, rasm_rhino_status> entry) where TRow : unmanaged {
+    internal static Fin<Seq<T>> Read<TRow, T>(object subject, Func<TRow, T> raised, Func<nint, rasm_rhino_status> entry) where TRow : unmanaged {
         StrongBox<Fin<Seq<T>>> result = new(Fault.Of(RhinoReason.Missing, subject));
         using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
-            result.Value = Try.lift(() => decode(LanguageExt.Seq.createRange(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Strict()).Run());
+            result.Value = Try.lift(() => toSeq(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)).ToArray()).Map(raised).Strict()).Run());
         return entry(GCHandle<Action<nint, nuint>>.ToIntPtr(retained)).ToFin(subject, unit).Bind(_ => result.Value!);
     }
 
