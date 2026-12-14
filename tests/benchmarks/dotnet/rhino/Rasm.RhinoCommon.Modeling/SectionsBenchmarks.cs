@@ -49,7 +49,7 @@ public class SectionsBenchmarks {
         Seq<double> elevations = toSeq(site.Vertices.Select(static vertex => Elevation(vertex))).Strict();
         _field = MeshField.Validated(site, elevations).ThrowIfFail();
         (double low, double high) = (elevations.Min(double.MaxValue), elevations.Max(double.MinValue));
-        _levels = toSeq(Range(1, Planes)).Map(step => low + ((high - low) * step / (Planes + 1))).Strict();
+        _levels = toSeq(Range(1, Planes)).Map(step => low + (high - low) * step / (Planes + 1)).Strict();
         _expected = DigestValidator.RequireNonZeroDigest(string.Create(CultureInfo.InvariantCulture, $"{Planes} contour levels"), Levels());
     }
 
@@ -78,7 +78,7 @@ public class SectionsBenchmarks {
         }
     }
 
-    private static double Elevation(Point3f at) => (6d * double.Sin(at.X * 0.03d) * double.Cos(at.Y * 0.02d)) + (at.X * 0.05d) + (at.Y * 0.02d);
+    private static double Elevation(Point3f at) => 6d * double.Sin(at.X * 0.03d) * double.Cos(at.Y * 0.02d) + at.X * 0.05d + at.Y * 0.02d;
 
     private ulong Digest(Seq<Seq<Curve>> sections) {
         try {

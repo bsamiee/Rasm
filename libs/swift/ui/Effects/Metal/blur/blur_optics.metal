@@ -23,9 +23,8 @@ static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge)
     const float2 texel(at.site.pixel);
     const float2 inset = 0.5F * metal::min(texel, at.site.bounds.zw);
     const float4 limits(at.site.bounds.xy + inset, at.site.bounds.xy + at.site.bounds.zw - inset);
-    const auto sample = [limits, layer = at.layer, encoding = at.site.encoding](const float2 point) __attribute__((always_inline)) {
-        return display_decoded_premultiplied(float4(layer.sample(metal::clamp(point, limits.xy, limits.zw))), encoding);
-    };
+    const auto sample = [limits, layer = at.layer, encoding = at.site.encoding](const float2 point)
+                            __attribute__((always_inline)) { return display_decoded_premultiplied(float4(layer.sample(metal::clamp(point, limits.xy, limits.zw))), encoding); };
     return blur_taps(sample, Blur_domain{at.site.bounds, texel, edge});
 }
 
@@ -97,9 +96,7 @@ struct Mask_blur {
 struct Field_blur {
     shader_field_blur record;
 
-    auto operator()(const Layer_site at) const -> half4 {
-        return spiralled(at, record.radius * analytic_coverage(record.coverage, at.site.position, at.site.bounds), record.taps, record.edge);
-    }
+    auto operator()(const Layer_site at) const -> half4 { return spiralled(at, record.radius * analytic_coverage(record.coverage, at.site.position, at.site.bounds), record.taps, record.edge); }
 
     auto operator()(const Layer_site at, const metal::texture2d<half> image) const -> half4 {
         return spiralled(at, record.radius * image_coverage(record.coverage, at.site.uv(), at.site.extent(), image), record.taps, record.edge);
@@ -120,9 +117,7 @@ struct Backdrop_blur {
 struct Directional_blur {
     shader_directional_blur record;
 
-    auto operator()(const Layer_site at) const -> half4 {
-        return record.radius >= 0.25F ? displayed(at, blur_directional(linear_colors(at), record, at.site.position, at.site.bounds)) : at.center();
-    }
+    auto operator()(const Layer_site at) const -> half4 { return record.radius >= 0.25F ? displayed(at, blur_directional(linear_colors(at), record, at.site.position, at.site.bounds)) : at.center(); }
 };
 
 struct Spectral_blur {
@@ -143,14 +138,13 @@ struct Bokeh_blur {
         const auto blurred = [&] {
             const auto outline = iris_outline(record.iris);
             const auto aperture = iris_tap(record.iris, record.fringe);
-            const metal::float2x4 sum =
-                radial_sum(metal::float2x4(0.0F), dithered_bearing(at.site.position), math_golden_angle, record.taps, [&](const float2 heading, const float index) {
-                    const float2 point = heading * metal::sqrt((index + 0.5F) / record.taps);
-                    const float4 color = float4(at.tap(point * record.radius));
-                    const float luma = metal::max(rec709_luma(color.rgb), 0.0F);
-                    const float4 weights = aperture(outline(point), 1.0F) * float4(float3(1.0F + record.highlights * luma * luma * luma), 1.0F);
-                    return metal::float2x4(color * weights, weights);
-                });
+            const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), dithered_bearing(at.site.position), math_golden_angle, record.taps, [&](const float2 heading, const float index) {
+                const float2 point = heading * metal::sqrt((index + 0.5F) / record.taps);
+                const float4 color = float4(at.tap(point * record.radius));
+                const float luma = metal::max(rec709_luma(color.rgb), 0.0F);
+                const float4 weights = aperture(outline(point), 1.0F) * float4(float3(1.0F + record.highlights * luma * luma * luma), 1.0F);
+                return metal::float2x4(color * weights, weights);
+            });
             const float4 light = safe_div(sum[0], sum[1], float4(center));
             return half4(float4(light.rgb, metal::saturate(light.a)));
         };

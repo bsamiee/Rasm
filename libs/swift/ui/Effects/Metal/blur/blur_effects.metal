@@ -26,10 +26,14 @@ constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::line
 
 static inline auto blur_corners(const metal::texture2d<float> image, const float2 uv, const shader_texture_channel channel) -> float4 {
     switch (channel) {
-    case shader_texture_channel_red: return image.gather(corner_clamp, uv, int2(0), metal::component::x);
-    case shader_texture_channel_green: return image.gather(corner_clamp, uv, int2(0), metal::component::y);
-    case shader_texture_channel_blue: return image.gather(corner_clamp, uv, int2(0), metal::component::z);
-    case shader_texture_channel_alpha: return image.gather(corner_clamp, uv, int2(0), metal::component::w);
+    case shader_texture_channel_red:
+        return image.gather(corner_clamp, uv, int2(0), metal::component::x);
+    case shader_texture_channel_green:
+        return image.gather(corner_clamp, uv, int2(0), metal::component::y);
+    case shader_texture_channel_blue:
+        return image.gather(corner_clamp, uv, int2(0), metal::component::z);
+    case shader_texture_channel_alpha:
+        return image.gather(corner_clamp, uv, int2(0), metal::component::w);
     }
 }
 
@@ -85,9 +89,7 @@ struct Blur_surface {
 
     auto original() const -> float4 { return frame.aligned != 0U ? blur_linear_source(raw(), frame.source_encoding) : blur_sample(source, uv); }
 
-    auto copied() const -> float4 {
-        return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), p3(), frame.destination_encoding);
-    }
+    auto copied() const -> float4 { return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), p3(), frame.destination_encoding); }
 
     auto taps(const shader_blur_edge edge, const float lod = 0.0F) const {
         const auto sample = [image = input, extent = frame.extent, lod](const float2 point) __attribute__((always_inline)) { return blur_sample(image, point / extent, lod); };
@@ -113,6 +115,7 @@ struct Copied {
     uint record;
 
     auto reach(const Blur_surface) const -> float { return 0.0F; }
+
     auto filtered(const Blur_surface surface, const float) const -> float4 { return surface.original(); }
 };
 
@@ -124,9 +127,10 @@ struct Field {
     auto reach(const Blur_surface surface) const -> float {
         const shader_blur_raster raster = surface.frame.radius_field;
         return record.radius
-             * (raster.extent.z > 0.0F ? coverage_value(record.coverage, blur_raster_coverage(surface.radius_field, surface.uv, surface.frame.extent, raster))
-                                       : analytic_coverage(record.coverage, surface.position(), surface.bounds()));
+               * (raster.extent.z > 0.0F ? coverage_value(record.coverage, blur_raster_coverage(surface.radius_field, surface.uv, surface.frame.extent, raster))
+                                         : analytic_coverage(record.coverage, surface.position(), surface.bounds()));
     }
+
     auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.spiral(radius, record.taps, record.edge, 0.5F, 1.0F); }
 };
 
@@ -136,6 +140,7 @@ struct Squircle {
     shader_mask_blur record;
 
     auto reach(const Blur_surface surface) const -> float { return record.radius * blur_mask_coverage(record, surface.position(), surface.bounds()); }
+
     auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.spiral(radius, record.taps, shader_blur_edge_transparent, 0.5F, 1.0F); }
 };
 
@@ -145,9 +150,9 @@ struct Backdrop {
     shader_backdrop_blur record;
 
     auto reach(const Blur_surface) const -> float { return record.radius; }
+
     auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        return blur_tint(
-            surface.srgb(radius >= 0.25F ? surface.spiral(radius, record.taps, shader_blur_edge_transparent, 0.55F, 1.2F) : surface.original()), record.saturation, surface.frame.tint);
+        return blur_tint(surface.srgb(radius >= 0.25F ? surface.spiral(radius, record.taps, shader_blur_edge_transparent, 0.55F, 1.2F) : surface.original()), record.saturation, surface.frame.tint);
     }
 };
 
@@ -157,6 +162,7 @@ struct Directional {
     shader_directional_blur record;
 
     auto reach(const Blur_surface) const -> float { return record.radius; }
+
     auto filtered(const Blur_surface surface, const float) const -> float4 { return blur_directional(surface.colors(), record, surface.position(), surface.bounds()); }
 };
 
@@ -166,6 +172,7 @@ struct Spectral {
     shader_spectral_blur record;
 
     auto reach(const Blur_surface) const -> float { return metal::length(record.axis); }
+
     auto filtered(const Blur_surface surface, const float) const -> float4 {
         return blur_spectral([&, tap = surface.colors()](const float2 point) __attribute__((always_inline)) { return surface.srgb(tap(point)); }, surface.position(), record.axis);
     }
@@ -177,6 +184,7 @@ struct Gaussian {
     shader_gaussian_blur record;
 
     auto reach(const Blur_surface) const -> float { return record.radius; }
+
     auto filtered(const Blur_surface surface, const float radius) const -> float4 {
         const float texel = 1.0F / metal::max(metal::fast::length(record.direction / surface.texel()), FLT_MIN);
         return blur_gaussian(surface.taps(record.edge), Blur_footprint{surface.position(), radius, record.taps, record.sigma, 1.0F}, Blur_axis{record.direction, texel, 2.0F});
@@ -189,9 +197,9 @@ struct Karis {
     shader_blur_stage record;
 
     auto reach(const Blur_surface) const -> float { return record.radius; }
+
     auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        return blur_karis(
-            surface.taps(surface.frame.edge), surface.position(), float2(radius), [&](const float4 color) { return record.karis != 0U ? karis_weight(surface.srgb(color)) : 1.0F; });
+        return blur_karis(surface.taps(surface.frame.edge), surface.position(), float2(radius), [&](const float4 color) { return record.karis != 0U ? karis_weight(surface.srgb(color)) : 1.0F; });
     }
 };
 
@@ -202,6 +210,7 @@ struct Kawase {
     shader_blur_stage record;
 
     auto reach(const Blur_surface) const -> float { return record.radius; }
+
     auto filtered(const Blur_surface surface, const float radius) const -> float4 { return blur_kawase<Upsample>(surface.taps(surface.frame.edge), surface.position(), float2(radius)); }
 };
 

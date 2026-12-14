@@ -41,8 +41,8 @@ static inline auto optical_depth(const float3 point, const float3 sun, const Atm
     const float radius = metal::length(point);
     const float cosine = metal::dot(point, sun) / radius;
     const float closest = radius * metal::sqrt(metal::max(0.0F, 1.0F - cosine * cosine));
-    const float2 outward = metal::sqrt(0.5F * M_PI_F * radius * scale) * scaled_complement(metal::sqrt(0.5F * radius / scale) * metal::abs(cosine)) *
-                           metal::exp((atmosphere.ground_radius - radius) / scale);
+    const float2 outward =
+        metal::sqrt(0.5F * M_PI_F * radius * scale) * scaled_complement(metal::sqrt(0.5F * radius / scale) * metal::abs(cosine)) * metal::exp((atmosphere.ground_radius - radius) / scale);
     const auto grazing = [&] { return 2.0F * metal::sqrt(0.5F * M_PI_F * closest * scale) * metal::exp((atmosphere.ground_radius - closest) / scale) - outward; };
     return cosine >= 0.0F ? outward : closest < atmosphere.ground_radius ? float2(1e4F) : grazing();
 }

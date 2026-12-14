@@ -57,10 +57,8 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     seeds[id] = float2(first) + (0.15F + draw * 0.7F) * float2(last - first);
 }
 
-[[kernel]] void stipple_stamp(device metal::atomic_uint* const grid [[buffer(0)]],
-    const device float2* const seeds [[buffer(1)]],
-    constant shader_stipple& record [[buffer(2)]],
-    const uint id [[thread_position_in_grid]]) {
+[[kernel]] void stipple_stamp(
+    device metal::atomic_uint* const grid [[buffer(0)]], const device float2* const seeds [[buffer(1)]], constant shader_stipple& record [[buffer(2)]], const uint id [[thread_position_in_grid]]) {
     const uint2 pixel = metal::min(uint2(seeds[id]), record.image - 1U);
     static_cast<void>(metal::atomic_fetch_min_explicit(grid + pixel_index(pixel, record.image.x), id, metal::memory_order_relaxed));
 }

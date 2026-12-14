@@ -9,7 +9,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Brush : uint { push, pinch, twirl };
+enum class Brush : uint {
+    push,
+    pinch,
+    twirl,
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -65,9 +69,12 @@ struct Liquify_brush {
         const float pull = falloff * falloff * record.strength;
         const auto moved = [&]() -> float2 {
             switch (Mode) {
-            case Brush::push: return -pull * record.motion;
-            case Brush::pinch: return -0.5F * pull * delta;
-            case Brush::twirl: return rotation(pull) * delta - delta;
+            case Brush::push:
+                return -pull * record.motion;
+            case Brush::pinch:
+                return -0.5F * pull * delta;
+            case Brush::twirl:
+                return rotation(pull) * delta - delta;
             }
         };
         return at.position + moved();

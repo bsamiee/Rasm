@@ -45,13 +45,20 @@ struct Foil {
         };
         const auto rays = [&] { return 0.44F * metal::cos(24.0F * metal::precise::atan2(local.y, local.x)) * metal::smoothstep(0.0F, 0.1F, metal::length(local)); };
         switch (Pattern) {
-        case Foil_pattern::rainbow: return 0.0F;
-        case Foil_pattern::etched: return 0.25F * metal::sin(field.x * 24.0F) * metal::cos(field.y * 24.0F);
-        case Foil_pattern::liquid: return 0.35F * gradient_noise(field * 6.0F, record.seed);
-        case Foil_pattern::cracked: return cell_ranked(field * 5.0F, 2.0F, 1.0F, record.seed, cracked);
-        case Foil_pattern::cosmos: return stars();
-        case Foil_pattern::galaxy: return spiral();
-        case Foil_pattern::sunburst: return rays();
+        case Foil_pattern::rainbow:
+            return 0.0F;
+        case Foil_pattern::etched:
+            return 0.25F * metal::sin(field.x * 24.0F) * metal::cos(field.y * 24.0F);
+        case Foil_pattern::liquid:
+            return 0.35F * gradient_noise(field * 6.0F, record.seed);
+        case Foil_pattern::cracked:
+            return cell_ranked(field * 5.0F, 2.0F, 1.0F, record.seed, cracked);
+        case Foil_pattern::cosmos:
+            return stars();
+        case Foil_pattern::galaxy:
+            return spiral();
+        case Foil_pattern::sunburst:
+            return rays();
         }
     }
 

@@ -218,9 +218,9 @@ auto reference_of(const rasm_rhino_point_reference& reference) -> std::expected<
     return reference.target.document == CRhinoDoc::NullRuntimeSerialNumber
                ? std::expected<std::optional<CRhinoObjRef>, Refusal>{std::nullopt}
                : object_of(reference.target).transform([&reference](const CRhinoObject& object) {
-                     CRhinoObjRef held{&object};
-                     held.SetSelectionComponent(ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::Type(reference.component_kind), reference.component_index});
-                     return std::optional{std::move(held)};
+                     std::optional<CRhinoObjRef> held{std::in_place, &object};
+                     held->SetSelectionComponent(ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::Type(reference.component_kind), reference.component_index});
+                     return held;
                  });
 }
 

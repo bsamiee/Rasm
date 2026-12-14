@@ -6,9 +6,18 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Bond : uint { running, flemish, herringbone, patterned };
+enum class Bond : uint {
+    running,
+    flemish,
+    herringbone,
+    patterned,
+};
 
-enum class Machining : uint { linear, circular, crossed };
+enum class Machining : uint {
+    linear,
+    circular,
+    crossed,
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,10 +112,8 @@ struct Timber {
         const float joint = metal::smoothstep(0.0F, metal::max(at.footprint(), 1e-6F), metal::min(inner.x, inner.y) - record.joint);
         const float contrast = metal::saturate(latewood * record.contrast + 0.34F * rays + 0.5F * pores + 0.16F * (draw.w - 0.5F));
         const float4 surface = metal::mix(metal::mix(record.earlywood, record.latewood, contrast), record.patina, metal::saturate(record.age * (0.3F + rays)));
-        return field.built(metal::mix(record.patina, surface, joint),
-            record.joint * joint - record.ring_spacing * 0.19F * (pores + latewood),
-            bearing(record.cut_angle),
-            field.finish.roughness + 0.23F * latewood);
+        return field.built(
+            metal::mix(record.patina, surface, joint), record.joint * joint - record.ring_spacing * 0.19F * (pores + latewood), bearing(record.cut_angle), field.finish.roughness + 0.23F * latewood);
     }
 };
 
@@ -208,10 +215,14 @@ struct Masonry {
             return brick_run(record, point, row, course.offset, course.brick_width);
         };
         switch (Layout) {
-        case Bond::running: return brick_run(record, point, row, metal::fract(row * record.stagger), 1.0F);
-        case Bond::flemish: return brick_flemish(record, point, row);
-        case Bond::herringbone: return brick_herringbone(record, point);
-        case Bond::patterned: return patterned();
+        case Bond::running:
+            return brick_run(record, point, row, metal::fract(row * record.stagger), 1.0F);
+        case Bond::flemish:
+            return brick_flemish(record, point, row);
+        case Bond::herringbone:
+            return brick_herringbone(record, point);
+        case Bond::patterned:
+            return patterned();
         }
     }
 
@@ -244,8 +255,7 @@ struct Fabric {
         const float2 twist = bearing(record.twist * metal::fast::sinpi((over ? p.y : p.x) * 1.55F));
         const float height = record.thread_height * (over ? cylinders.x : cylinders.y) * (1.0F + 0.09F * slub) * resolved;
         const float4 average = metal::mix(record.weft, record.warp, record.warp_share);
-        return field.built(
-            metal::mix(average, over ? record.warp : record.weft, resolved), height, over ? twist.yx : twist, field.finish.roughness + (1.0F - resolved) * 0.24F);
+        return field.built(metal::mix(average, over ? record.warp : record.weft, resolved), height, over ? twist.yx : twist, field.finish.roughness + (1.0F - resolved) * 0.24F);
     }
 };
 
@@ -321,10 +331,8 @@ struct Ceramic {
         const float marks = tile_mask > 0.0F ? crackled() : 0.0F;
         const float3 pigment = record.glaze.rgb * metal::fast::exp(-metal::max(record.absorption.rgb, 0.0F) * pool * record.pooling);
         const float4 color = float4(pigment * (1.0F - record.crackle * marks), record.glaze.a);
-        return field.built(metal::mix(record.mortar, color, tile_mask),
-            record.depth * (tile_mask - 0.45F * pool) - tile_mask * marks * record.crackle_width,
-            float2(1.0F, 0.0F),
-            field.finish.roughness);
+        return field.built(
+            metal::mix(record.mortar, color, tile_mask), record.depth * (tile_mask - 0.45F * pool) - tile_mask * marks * record.crackle_width, float2(1.0F, 0.0F), field.finish.roughness);
     }
 };
 
@@ -391,6 +399,5 @@ struct Thin_film {
 
 static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const float3, const float, const Material_field field, const float4 source) -> float3 {
     const shader_finish_film film = field.finish.film;
-    return film_color(
-        surface.color.rgb, pattern.record.cosine, {film.thickness + pattern.record.variation * rec709_luma(source.rgb), film.refractive_index, film.substrate_index, film.strength});
+    return film_color(surface.color.rgb, pattern.record.cosine, {film.thickness + pattern.record.variation * rec709_luma(source.rgb), film.refractive_index, film.substrate_index, film.strength});
 }

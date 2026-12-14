@@ -82,7 +82,7 @@ public class FlatteningBenchmarks {
                 return sum + carried.Curve.GetLength();
         });
         double run = Folds * double.Hypot(Panel, Panel * 0.4d);
-        DigestValidator.Require(nameof(UnrollResult.Flat), double.Abs(area - (run * Storeys * ModelingFixtures.Storey)) <= area * 1e-6d && double.Abs(length - (run * (Storeys - 1))) <= length * 1e-6d);
+        DigestValidator.Require(nameof(UnrollResult.Flat), double.Abs(area - run * Storeys * ModelingFixtures.Storey) <= area * 1e-6d && double.Abs(length - run * (Storeys - 1)) <= length * 1e-6d);
         DigestValidator.Require(nameof(UnrollResult.Points), unrolled.Points.Count == Folds && unrolled.Curves.ForAll(static carried => carried.Source.IsSome));
         return DigestValidator.HashSpan([area, length, unrolled.Flat.Count]);
     }

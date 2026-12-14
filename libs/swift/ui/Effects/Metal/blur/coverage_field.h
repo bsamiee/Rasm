@@ -19,12 +19,16 @@ static inline auto analytic_coverage(const shader_coverage field, const float2 p
     };
     const auto covered = [&]() -> float {
         switch (field.kind) {
-        case shader_coverage_kind_constant: return field.shape.x;
-        case shader_coverage_kind_linear: return safe_div(metal::dot(uv - field.shape.xy, axis), metal::length_squared(axis), 0.0F);
-        case shader_coverage_kind_rounded: return rounded();
+        case shader_coverage_kind_constant:
+            return field.shape.x;
+        case shader_coverage_kind_linear:
+            return safe_div(metal::dot(uv - field.shape.xy, axis), metal::length_squared(axis), 0.0F);
+        case shader_coverage_kind_rounded:
+            return rounded();
         case shader_coverage_kind_stretched:
         case shader_coverage_kind_contained:
-        case shader_coverage_kind_covering: return 1.0F;
+        case shader_coverage_kind_covering:
+            return 1.0F;
         }
     };
     return coverage_value(field, covered());

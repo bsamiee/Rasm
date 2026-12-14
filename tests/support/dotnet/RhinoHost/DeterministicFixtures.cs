@@ -106,9 +106,9 @@ public static class DeterministicFixtures {
             (double jy, DeterministicLcg s2) = s1.NextRange(-jitter, jitter);
             (double jz, DeterministicLcg s3) = s2.NextRange(-jitter, jitter);
             return (new Point3d(
-                (index * step) + jx + offset.X,
-                (double.Sin(t * double.Tau * 2d) * (span * 0.15d)) + jy + offset.Y,
-                (double.Cos(t * double.Tau) * (span * 0.1d)) + jz + offset.Z), s3);
+                index * step + jx + offset.X,
+                double.Sin(t * double.Tau * 2d) * (span * 0.15d) + jy + offset.Y,
+                double.Cos(t * double.Tau) * (span * 0.1d) + jz + offset.Z), s3);
         });
         return (RequireGeometry(() => NurbsCurve.Create(periodic: false, degree, points), "NURBS curve"), next);
     }
@@ -135,8 +135,8 @@ public static class DeterministicFixtures {
             double su = flatIndex / vCount / (double)(uCount - 1);
             double sv = flatIndex % vCount / (double)(vCount - 1);
             (double noise, DeterministicLcg after) = cursor.NextSigned();
-            double z = ((double.Sin(su * double.Tau) * double.Cos(sv * double.Tau)) + (noise * 0.25d)) * amplitude;
-            return (new Point3d((su * extent) + offset.X, (sv * extent) + offset.Y, z + offset.Z), after);
+            double z = (double.Sin(su * double.Tau) * double.Cos(sv * double.Tau) + noise * 0.25d) * amplitude;
+            return (new Point3d(su * extent + offset.X, sv * extent + offset.Y, z + offset.Z), after);
         });
         return (RequireGeometry(() => NurbsSurface.CreateFromPoints(points, uCount, vCount, uDegree, vDegree), "NURBS surface"), next);
     }
@@ -337,7 +337,7 @@ public static class DeterministicFixtures {
             doc.Objects.AddMesh, shaped, directCount).IfNone(BoundingBox.Empty);
         ImmutableArray<int> blocks = PopulateBlocks(doc, spec.BlockDefinitionCount, spec.InstancesPerBlock, objectsPerDefinition: 3, seed: unchecked(spec.Seed + 5u));
         BoundingBox documentBounds = doc.Objects.BoundingBox;
-        return new SceneSummary(layers.Length, directCount + gridCount + (blocks.Length * spec.InstancesPerBlock), blocks.Length,
+        return new SceneSummary(layers.Length, directCount + gridCount + blocks.Length * spec.InstancesPerBlock, blocks.Length,
             documentBounds.IsValid ? BoundingBox.Union(bounds, documentBounds) : bounds);
     }
 
@@ -358,7 +358,7 @@ public static class DeterministicFixtures {
         => rng.Generate(instancesPerDefinition, (cursor, instance) => {
             (Point3d origin, DeterministicLcg s1) = cursor.NextPoint(120d);
             (double angle, DeterministicLcg s2) = s1.NextRange(0d, double.Tau);
-            Transform xform = Transform.Translation(origin.X, origin.Y, origin.Z + (defIndex * 2d)) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
+            Transform xform = Transform.Translation(origin.X, origin.Y, origin.Z + defIndex * 2d) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
             return doc.Objects.AddInstanceObject(definitionIndex, xform) != Guid.Empty
                 ? (unit, s2)
                 : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add block instance {instance} for definition {definitionIndex}."));

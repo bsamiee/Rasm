@@ -16,7 +16,7 @@ internal static class ModelingFixtures {
     internal static Seq<Curve> Floors(int count)
         => toSeq<Curve>(from level in Enumerable.Range(0, count)
                         let spin = double.SinCos(level * double.Pi / 90d)
-                        let half = 12d + (4d * double.Sin(level * 0.15d))
+                        let half = 12d + 4d * double.Sin(level * 0.15d)
                         select new Rectangle3d(
                             new Plane(new Point3d(0d, 0d, level * Storey), new Vector3d(spin.Cos, spin.Sin, 0d), new Vector3d(-spin.Sin, spin.Cos, 0d)),
                             new Interval(-half, half), new Interval(-half * 0.6d, half * 0.6d)).ToNurbsCurve()).Strict();

@@ -506,7 +506,7 @@ auto handle_key(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::spa
             return action && (!vacate(overlay, now) || !list->current(defined) || action->visit(perform));
         },
     };
-    std::ranges::for_each(edit, [&](std::uint32_t bound) { raise(overlay, mouse, focus->list, bound, {}, now); });
+    std::ranges::for_each(edit, [&](std::uint32_t bound) { return raise(overlay, mouse, focus->list, bound, {}, now); });
     return edit || (list && stroke.navigation && stroke.navigation->visit(keyed));
 }
 

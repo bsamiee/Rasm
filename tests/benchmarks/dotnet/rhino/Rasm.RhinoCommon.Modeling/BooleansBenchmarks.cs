@@ -37,7 +37,7 @@ public class BooleansBenchmarks {
         ImmutableArray<Brep> blocks = new DeterministicLcg(311u).Generate(Case.Solids, (rng, index) => {
             (Vector3d offset, DeterministicLcg next) = rng.NextVector(0.4d);
             Point3d corner = new Point3d(index % columns * Bay * 0.75d, index / columns * Bay * 0.75d, 0d) + offset;
-            return (Brep.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(Bay, Bay, Bay * (1 + (index % 3))))), next);
+            return (Brep.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(Bay, Bay, Bay * (1 + index % 3)))), next);
         }).Items;
         _blocks = toSeq(blocks);
         _operation = Case.Operation == SetOperation.Union

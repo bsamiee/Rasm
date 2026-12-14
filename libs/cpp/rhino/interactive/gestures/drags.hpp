@@ -354,7 +354,7 @@ private:
 
     auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, Refusal>;
 
-    auto show_feedback(bool shown) -> bool { return const_cast<CRhinoXformObjectList&>(ObjectList()).EnableDisplayFeedback(shown); }
+    auto show_feedback(bool shown) -> void { const_cast<CRhinoXformObjectList&>(ObjectList()).EnableDisplayFeedback(shown); }
 
     Subject& subject_;
     Snap_exclusions exclusions_;
@@ -505,7 +505,7 @@ auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
 
 auto gizmo(scene::State& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 
-auto drag(scene::State& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
+auto drag(scene::State& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
     -> CRhinoCommand::result;
 
 }

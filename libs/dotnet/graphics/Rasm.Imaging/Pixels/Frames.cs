@@ -150,7 +150,7 @@ public sealed class PixelFrame {
     private void Covered(int y, Span<Vector4> line) {
         Scanline(y, line, AlphaConvention.Straight);
         Span<Vector4> colors = Content is PixelContent.Values ? [] : line;
-        colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response)));
+        colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response).IfNone((static signal => signal, static light => light))));
     }
 
     internal void Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {
@@ -160,11 +160,10 @@ public sealed class PixelFrame {
         Content.To(alpha)(visible.IsEmpty ? [] : View.Span.GetRowSpan(y - Origin.Y).Slice(visible.Left - Origin.X, visible.Width), line[visible.Left..visible.Right]);
     }
 
-    private readonly struct Flattening(Option<(Func<float, float> Light, Func<float, float> Signal)> response) : IKernel<Vector4, Vector4> {
+    private readonly struct Flattening((Func<float, float> Light, Func<float, float> Signal) curve) : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 source)
-            => source.W is 0f or 1f || response.IsNone
+            => source.W is 0f or 1f
                 ? new(source.AsVector3() * source.W, 1f)
-                : response.Map(curve => new Vector4(
-                    curve.Signal(curve.Light(source.X) * source.W), curve.Signal(curve.Light(source.Y) * source.W), curve.Signal(curve.Light(source.Z) * source.W), 1f)).IfNone(source);
+                : new(curve.Signal(curve.Light(source.X) * source.W), curve.Signal(curve.Light(source.Y) * source.W), curve.Signal(curve.Light(source.Z) * source.W), 1f);
     }
 }

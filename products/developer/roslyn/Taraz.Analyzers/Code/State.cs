@@ -256,8 +256,6 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
         ControlFlow flow = ControlFlow.For(compilation);
         INamedTypeSymbol? unit = LanguageExtTypes.For(compilation).Unit;
         INamedTypeSymbol? task = types.Resolved(typeof(Task));
-        INamedTypeSymbol? parsable = types.GetOrCreateTypeByMetadataName("System.IParsable`1");
-        IAssemblySymbol primitives = compilation.GetSpecialType(SpecialType.System_Int32).ContainingAssembly;
         INamedTypeSymbol? imported = types.GetOrCreateTypeByMetadataName("System.Runtime.InteropServices.LibraryImportAttribute");
         ImmutableArray<INamedTypeSymbol> disposables = [compilation.GetSpecialType(SpecialType.System_IDisposable), .. types.Present("System.IAsyncDisposable")];
         bool Disposable(ITypeSymbol? type) => type is not null && !Bases(type).Contains(task, SymbolEqualityComparer.Default) && disposables.Any(face => type.AllInterfaces.Contains(face, SymbolEqualityComparer.Default) || SymbolEqualityComparer.Default.Equals(type, face));
@@ -274,29 +272,28 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 IDeclarationExpressionOperation declared => Owned(declared.Expression, owner),
                 ITupleOperation tuple => tuple.Elements.All(element => Owned(element, owner)),
                 IDiscardOperation => true,
-                var held => Variable(held) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and { } variable
+                var held => Variable(held) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol) and { } variable
                     && Containers(variable).Skip(1).Any(scope => Same(scope, owner)),
             });
         bool Effect(IOperation step, ISymbol owner, CancellationToken token)
             => step switch {
-                IExpressionStatementOperation { Operation: IInvocationOperation call } =>
-                    !LocalParse(call, owner) && Outside(call.TargetMethod.IsExtensionMethod ? Receiver(call) : call.Instance, owner, token),
+                IInvocationOperation { TargetMethod: { ReturnsByRef: false, ReturnsByRefReadonly: false } } call when call.Arguments.Any(argument => argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out && !Owned(argument.Value, owner)) => true,
+                IExpressionStatementOperation { Operation: IInvocationOperation call } => (call.TargetMethod.IsExtensionMethod ? Receiver(call) : call.Instance) is { } receiver ? Outside(receiver, owner, token)
+                    : !call.Arguments.Any(argument => argument.Parameter is { RefKind: RefKind.Ref or RefKind.Out } or { Type.TypeKind: TypeKind.Array } && !Outside(argument.Value, owner, token)),
                 IExpressionStatementOperation { Operation: IAssignmentOperation assignment } => !Owned(assignment.Target, owner),
                 IExpressionStatementOperation { Operation: IIncrementOrDecrementOperation changed } => !Owned(changed.Target, owner),
                 IAssignmentOperation { Parent: not (IExpressionStatementOperation or IObjectOrCollectionInitializerOperation) } assignment => !Owned(assignment.Target, owner),
                 IVariableDeclaratorOperation { Initializer.Value: var value, Symbol: var declared } => Stripped(value) is IInvocationOperation or IAwaitOperation && (declared.Name is "_" || Same(declared.Type, unit)),
                 _ => false,
             };
-        bool LocalParse(IInvocationOperation call, ISymbol owner)
-            => call.TargetMethod is { IsStatic: true, Name: nameof(int.TryParse), ContainingType: var type }
-            && Same(type.ContainingAssembly, primitives) && type.AllInterfaces.Any(contract => Same(contract, parsable))
-            && call.Arguments is [_, { Parameter.RefKind: RefKind.Out, Value: var assigned }] && Owned(assigned, owner);
         bool Outside(IOperation? receiver, ISymbol owner, CancellationToken token)
             => !Owned(receiver, owner) || (receiver is not null && flow.Origins(ControlFlow.At(receiver), token).Any(origin => origin.Operation switch {
                 IFieldReferenceOperation or IPropertyReferenceOperation => true,
                 ILocalReferenceOperation or IParameterReferenceOperation => !Owned(origin.Operation, owner),
                 _ => false,
             }));
+        static bool Followed(IOperation step, Func<ISymbol, ImmutableArray<IOperation>> bodies)
+            => step is IExpressionStatementOperation { Operation: IInvocationOperation { TargetMethod: { IsStatic: true } method } } && !bodies(method.OriginalDefinition).IsEmpty;
         static IEnumerable<IOperation> Run(IOperation value)
             => value.ChildOperations.Where(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).SelectMany(Run).Prepend(value);
         static IEnumerable<(IOperation Body, ISymbol Owner)> Declarations(ISymbol method, IOperation scope, Func<ISymbol, ImmutableArray<IOperation>> bodies)
@@ -320,7 +317,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                         ImmutableArray<IOperation> steps = [.. Run(root.Body)];
                         return (steps.OfType<IInvocationOperation>().Where(static call => FixedDispatch(call.TargetMethod))
                             .SelectMany(call => Declarations(call.TargetMethod, call, bodies)),
-                            steps.Where(step => Effect(step, root.Owner, token) || Creates(step)));
+                            steps.Where(step => Creates(step) || (!Followed(step, bodies) && Effect(step, root.Owner, token))));
                     }, depthFirst: false, token),
                 _ when Contingent(argument) => Run(argument.Value).Where(Creates),
                 _ => [],

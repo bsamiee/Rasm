@@ -13,9 +13,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glass_edged(const Site site, const half4 glass, const float edge) -> half4 {
-    return blend_normal_premul(blend_normal_premul(glass, site.colors[0]), site.colors[1] * half(edge));
-}
+static inline auto glass_edged(const Site site, const half4 glass, const float edge) -> half4 { return blend_normal_premul(blend_normal_premul(glass, site.colors[0]), site.colors[1] * half(edge)); }
 
 static inline auto glass_frost(const metal::texture2d<half> pyramid, const float2 texel, const float radius) -> half4 {
     constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
@@ -29,9 +27,12 @@ static inline auto glass_frost(const metal::texture2d<half> pyramid, const float
 static inline auto rib_height(const float phase, const shader_rib_profile profile) -> float {
     const float rib = 2.0F * metal::fract(phase) - 1.0F;
     switch (profile) {
-    case shader_rib_profile_round: return 0.5F + 0.5F * metal::fast::cospi(rib);
-    case shader_rib_profile_parabolic: return 1.0F - rib * rib;
-    case shader_rib_profile_flat: return metal::smoothstep(0.0F, 0.19F, 1.0F - metal::abs(rib));
+    case shader_rib_profile_round:
+        return 0.5F + 0.5F * metal::fast::cospi(rib);
+    case shader_rib_profile_parabolic:
+        return 1.0F - rib * rib;
+    case shader_rib_profile_flat:
+        return metal::smoothstep(0.0F, 0.19F, 1.0F - metal::abs(rib));
     }
 }
 

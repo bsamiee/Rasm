@@ -12,6 +12,33 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmRule> {
     // --- [TRZ3002]
 
     [Fact]
+    public Task KeepsTheThrowingArmOfAValueDecodedFromANumber() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.IO;
+
+        internal enum Mode { First, Second }
+
+        internal static class Reads {
+            internal static string Read(BinaryReader reader) {
+                Mode mode = (Mode)reader.ReadByte();
+                return mode switch {
+                    Mode.First => "1",
+                    Mode.Second => "2",
+                    _ => throw new InvalidDataException($"mode {mode}"),
+                };
+            }
+
+            internal static string Text(Mode mode) =>
+                mode switch {
+                    Mode.First => "1",
+                    Mode.Second => "2",
+                    {|TRZ3002:_ => throw new ArgumentOutOfRangeException(nameof(mode))|},
+                };
+        }
+        """);
+
+    [Fact]
     public Task PreservesOverloadBindingWhenTheCatchAllPreviouslySetTheSwitchType() => VerifyCodeFixAsync(
         """
         internal enum Mode { First, Second }

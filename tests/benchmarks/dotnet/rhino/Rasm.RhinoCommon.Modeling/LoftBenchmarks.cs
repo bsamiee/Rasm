@@ -35,7 +35,7 @@ public class LoftBenchmarks {
     private ulong Digest(Seq<Brep> skins) {
         BoundingBox bounds = skins.Fold(BoundingBox.Empty, static (box, skin) => BoundingBox.Union(box, skin.GetBoundingBox(accurate: true)));
         DigestValidator.Require(nameof(BoundingBox.Max), double.Abs(bounds.Min.Z) <= ModelingFixtures.Tolerances.Absolute
-            && double.Abs(bounds.Max.Z - ((Sections - 1) * ModelingFixtures.Storey)) <= ModelingFixtures.Tolerances.Absolute);
+            && double.Abs(bounds.Max.Z - (Sections - 1) * ModelingFixtures.Storey) <= ModelingFixtures.Tolerances.Absolute);
         return DigestValidator.HashSpan([bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y, ModelingFixtures.Faces(skins)]);
     }
 }

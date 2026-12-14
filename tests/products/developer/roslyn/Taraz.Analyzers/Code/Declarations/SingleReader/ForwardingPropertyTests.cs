@@ -21,6 +21,12 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
 
         internal sealed class HiddenType;
 
+        public sealed class Span(FileInfo file) {
+            public FileInfo File { get; } = file;
+
+            public string Name => File.Name;
+        }
+
         internal class Reads(FileInfo file) {
             private readonly FileInfo guarded = file;
 

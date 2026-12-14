@@ -25,7 +25,9 @@ struct Backdrop_site {
     const device uchar* payload;
 
     auto uv() const -> float2 { return position / extent; }
+
     auto aspect() const -> float { return extent.x / extent.y; }
+
     auto grain(const float2 shift = 0.0F) const -> float { return (ign_dither(metal::floor(position / footprint) + shift) - 0.5F) / 255.0F; }
 
     template <typename T>
@@ -60,17 +62,23 @@ static inline auto triangle_cell(const float2 point) -> Polygon_cell {
 template <Tiling Tiled>
 static inline auto tiled_cell(const float2 point) -> Polygon_cell {
     switch (Tiled) {
-    case Tiling::square: return {(metal::fract(point) - 0.5F) * M_SQRT2_F, metal::floor(point), 0.25F * M_PI_F};
-    case Tiling::hexagonal: return hex_cell(point);
-    case Tiling::triangular: return triangle_cell(point);
+    case Tiling::square:
+        return {(metal::fract(point) - 0.5F) * M_SQRT2_F, metal::floor(point), 0.25F * M_PI_F};
+    case Tiling::hexagonal:
+        return hex_cell(point);
+    case Tiling::triangular:
+        return triangle_cell(point);
     }
 }
 
 static constexpr auto tiling_sides(const Tiling tiled) -> uint {
     switch (tiled) {
-    case Tiling::square: return 4U;
-    case Tiling::hexagonal: return 6U;
-    case Tiling::triangular: return 3U;
+    case Tiling::square:
+        return 4U;
+    case Tiling::hexagonal:
+        return 6U;
+    case Tiling::triangular:
+        return 3U;
     }
 }
 
@@ -326,9 +334,7 @@ template <typename Pattern>
 struct Backdrop {
     Pattern pattern;
 
-    auto operator()(const Site at) const -> half4 {
-        return at.shown(premultiply(pattern(Backdrop_site{at.position - at.bounds.xy, at.extent(), at.pixel, at.payload}))) * at.color.a;
-    }
+    auto operator()(const Site at) const -> half4 { return at.shown(premultiply(pattern(Backdrop_site{at.position - at.bounds.xy, at.extent(), at.pixel, at.payload}))) * at.color.a; }
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

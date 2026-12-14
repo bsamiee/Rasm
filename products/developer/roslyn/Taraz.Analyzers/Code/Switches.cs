@@ -25,12 +25,20 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
             Enumerated(switched, compilation) is ( { } subject, var unnamed)
                 ? from arm in switched.Arms
                   where CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any())
-                  where unnamed.IsEmpty || !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol)
+                  where unnamed.IsEmpty ? !(arm.Value is IConversionOperation { Operand: IThrowOperation } or IThrowOperation && Decoded(switched.Value)) : !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol)
                   select Diagnostic.Create(unnamed.IsEmpty ? Descriptors.s_coveredCatchAll : Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))
                 : []),
     ];
 
     // --- [ENUMS]
+
+    private static bool Decoded(IOperation value)
+        => Stripped(value) switch {
+            IConversionOperation { Type.TypeKind: TypeKind.Enum, Operand.Type.TypeKind: not TypeKind.Enum } => true,
+            ILocalReferenceOperation { Local: var local } read => Root(read).DescendantsAndSelf().OfType<IVariableDeclaratorOperation>()
+                .Any(declared => Same(declared.Symbol, local) && declared.Initializer is { Value: var initial } && Decoded(initial)),
+            _ => false,
+        };
 
     internal static (INamedTypeSymbol Subject, ImmutableArray<IFieldSymbol> Unnamed)? Enumerated(ISwitchExpressionOperation switched, Compilation compilation)
         => Exhaustible(switched.Value.Type, compilation) is { } subject

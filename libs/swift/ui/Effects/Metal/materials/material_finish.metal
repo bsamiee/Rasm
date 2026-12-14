@@ -7,7 +7,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Placement : uint { planar, projected, layered };
+enum class Placement : uint {
+    planar,
+    projected,
+    layered,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,10 +45,14 @@ static inline auto material_channels_at(
         return pattern_color(pattern, surface, normal, variance, field, place.source);
     };
     switch (shader_material_channels(material_channels)) {
-    case shader_material_channels_lit: return float4(shaded(), opacity);
-    case shader_material_channels_properties: return float4(surface.height, surface.roughness, surface.metalness, opacity);
-    case shader_material_channels_normal: return float4(oriented(), opacity);
-    case shader_material_channels_base: return float4(display_encoded(surface.color.rgb, encoding), opacity);
+    case shader_material_channels_lit:
+        return float4(shaded(), opacity);
+    case shader_material_channels_properties:
+        return float4(surface.height, surface.roughness, surface.metalness, opacity);
+    case shader_material_channels_normal:
+        return float4(oriented(), opacity);
+    case shader_material_channels_base:
+        return float4(display_encoded(surface.color.rgb, encoding), opacity);
     }
 }
 
@@ -190,8 +198,7 @@ template [[host_name("layered_thin_film")]] [[kernel]] decltype(material<Thin_fi
     const bool oriented = record.normals != 0U;
     const float scale = field.finish.scale;
     const float3 normal = oriented ? safe_normalize(height.xyz) : height_normal(difference, float2(scale));
-    const float variance =
-        oriented ? 0.25F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : 0.2F * metal::length_squared(difference / scale);
+    const float variance = oriented ? 0.25F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : 0.2F * metal::length_squared(difference / scale);
     const float4 source = unpremultiply(base.read(pixel));
     const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
     const Surface_material surface = field.built(color, height.x, float2(1.0F, 0.0F), field.finish.roughness);

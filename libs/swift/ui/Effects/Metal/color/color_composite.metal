@@ -14,9 +14,18 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Transfer : uint { source, linear };
+enum class Transfer : uint {
+    source,
+    linear,
+};
 
-enum class Tone_curve : uint { aces, pbr_neutral, reinhard, filmic, bt2390 };
+enum class Tone_curve : uint {
+    aces,
+    pbr_neutral,
+    reinhard,
+    filmic,
+    bt2390,
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,13 +47,16 @@ static inline auto toned(const float3 light) -> float3 {
     constexpr Tone_curve_parameters channelwise = {.preserve_hue = 0.0F};
     constexpr float white_nits = 203.0F;
     switch (Curve) {
-    case Tone_curve::aces: return aces_fitted_applied(metal::max(light, 0.0F));
-    case Tone_curve::pbr_neutral: return pbr_neutral_applied(metal::max(light, 0.0F));
-    case Tone_curve::reinhard: return tone_curve_reinhard_applied(light, channelwise);
+    case Tone_curve::aces:
+        return aces_fitted_applied(metal::max(light, 0.0F));
+    case Tone_curve::pbr_neutral:
+        return pbr_neutral_applied(metal::max(light, 0.0F));
+    case Tone_curve::reinhard:
+        return tone_curve_reinhard_applied(light, channelwise);
     case Tone_curve::filmic:
-        return tone_curve_hable_applied(
-            metal::max(light, 0.0F), {.statistic = {}, .tone_curve = channelwise, .white = 11.2F, .a = 0.15F, .b = 0.5F, .c = 0.1F, .d = 0.2F, .e = 0.02F, .f = 0.3F});
-    case Tone_curve::bt2390: return eetf_applied(light, {.source = 1000.0F, .peak = white_nits, .black = 0.0F, .knee_offset = 0.5F, .signal = {.white = white_nits, .peak = white_nits}});
+        return tone_curve_hable_applied(metal::max(light, 0.0F), {.statistic = {}, .tone_curve = channelwise, .white = 11.2F, .a = 0.15F, .b = 0.5F, .c = 0.1F, .d = 0.2F, .e = 0.02F, .f = 0.3F});
+    case Tone_curve::bt2390:
+        return eetf_applied(light, {.source = 1000.0F, .peak = white_nits, .black = 0.0F, .knee_offset = 0.5F, .signal = {.white = white_nits, .peak = white_nits}});
     }
 }
 
@@ -59,8 +71,9 @@ struct Gamut_grade {
             const float3 gained = metal::copysign(metal::powr(metal::abs(input), record.gamma), input) * record.gain.rgb;
             const float peak = metal::max(metal::max3(gained.r, gained.g, gained.b), 1.0F);
             const float threshold = 1.0F - 0.35F * record.compression;
-            const float3 mapped =
-                record.compression > 0.0F ? gamut_compression_applied(gained, {.threshold = packed_float3(threshold), .scale = packed_float3(1.0F - threshold), .power = 2.0F, .inverted = 0U}) : gained;
+            const float3 mapped = record.compression > 0.0F
+                                      ? gamut_compression_applied(gained, {.threshold = packed_float3(threshold), .scale = packed_float3(1.0F - threshold), .power = 2.0F, .inverted = 0U})
+                                      : gained;
             return mapped * ((1.0F + (peak - 1.0F) / (1.0F + record.compression * (peak - 1.0F))) / peak);
         });
     }
@@ -216,7 +229,8 @@ template [[host_name("tone_reinhard")]] [[stitchable]] decltype(color_effect<Ton
 template [[host_name("tone_filmic")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::filmic, Transfer::source>>) color_effect<Tone_map<Tone_curve::filmic, Transfer::source>>;
 template [[host_name("tone_bt2390")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::bt2390, Transfer::source>>) color_effect<Tone_map<Tone_curve::bt2390, Transfer::source>>;
 template [[host_name("linear_tone_aces")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::aces, Transfer::linear>>) color_effect<Tone_map<Tone_curve::aces, Transfer::linear>>;
-template [[host_name("linear_tone_pbr_neutral")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>) color_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>;
+template [[host_name(
+    "linear_tone_pbr_neutral")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>) color_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>;
 template [[host_name("linear_tone_reinhard")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::reinhard, Transfer::linear>>) color_effect<Tone_map<Tone_curve::reinhard, Transfer::linear>>;
 template [[host_name("linear_tone_filmic")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::filmic, Transfer::linear>>) color_effect<Tone_map<Tone_curve::filmic, Transfer::linear>>;
 template [[host_name("linear_tone_bt2390")]] [[stitchable]] decltype(color_effect<Tone_map<Tone_curve::bt2390, Transfer::linear>>) color_effect<Tone_map<Tone_curve::bt2390, Transfer::linear>>;
@@ -263,12 +277,14 @@ template [[host_name("image_color_mixer")]] [[kernel]] decltype(image_effect<Col
 template [[host_name("image_linear_color_mixer")]] [[kernel]] decltype(image_effect<Color_mixer<Transfer::linear>>) image_effect<Color_mixer<Transfer::linear>>;
 template [[host_name("image_tone_shape")]] [[kernel]] decltype(image_effect<Tone_shape>) image_effect<Tone_shape>;
 template [[host_name("image_tone_aces")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::aces, Transfer::source>>) image_effect<Tone_map<Tone_curve::aces, Transfer::source>>;
-template [[host_name("image_tone_pbr_neutral")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::source>>) image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::source>>;
+template
+    [[host_name("image_tone_pbr_neutral")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::source>>) image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::source>>;
 template [[host_name("image_tone_reinhard")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::reinhard, Transfer::source>>) image_effect<Tone_map<Tone_curve::reinhard, Transfer::source>>;
 template [[host_name("image_tone_filmic")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::filmic, Transfer::source>>) image_effect<Tone_map<Tone_curve::filmic, Transfer::source>>;
 template [[host_name("image_tone_bt2390")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::bt2390, Transfer::source>>) image_effect<Tone_map<Tone_curve::bt2390, Transfer::source>>;
 template [[host_name("image_linear_tone_aces")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::aces, Transfer::linear>>) image_effect<Tone_map<Tone_curve::aces, Transfer::linear>>;
-template [[host_name("image_linear_tone_pbr_neutral")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>) image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>;
+template [[host_name(
+    "image_linear_tone_pbr_neutral")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>) image_effect<Tone_map<Tone_curve::pbr_neutral, Transfer::linear>>;
 template [[host_name("image_linear_tone_reinhard")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::reinhard, Transfer::linear>>) image_effect<Tone_map<Tone_curve::reinhard, Transfer::linear>>;
 template [[host_name("image_linear_tone_filmic")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::filmic, Transfer::linear>>) image_effect<Tone_map<Tone_curve::filmic, Transfer::linear>>;
 template [[host_name("image_linear_tone_bt2390")]] [[kernel]] decltype(image_effect<Tone_map<Tone_curve::bt2390, Transfer::linear>>) image_effect<Tone_map<Tone_curve::bt2390, Transfer::linear>>;

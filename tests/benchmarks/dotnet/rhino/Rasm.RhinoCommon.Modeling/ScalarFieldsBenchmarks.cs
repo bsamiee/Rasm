@@ -24,9 +24,9 @@ public class ScalarFieldsBenchmarks {
 
     public static IEnumerable<ScalarFieldsCase> Cases()
         => from field in Seq<(string Label, ScalarField Value)>(("gyroid", new ScalarField.Level(static p =>
-                   (DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y))
-                   + (DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z))
-                   + (DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X)))), ("csg", Composite()))
+                   DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y)
+                   + DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z)
+                   + DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X))), ("csg", Composite()))
            from resolution in Seq(32, 128)
            select new ScalarFieldsCase(string.Create(CultureInfo.InvariantCulture, $"{field.Label}-{resolution}"), resolution, field.Value);
 

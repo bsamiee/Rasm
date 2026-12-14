@@ -62,15 +62,19 @@ template [[host_name("masked_stone")]] [[stitchable]] decltype(imaged_color_effe
 template [[host_name("masked_concrete")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Concrete>>) imaged_color_effect<Material_view<Concrete>>;
 template [[host_name("masked_masonry_running")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::running>>>) imaged_color_effect<Material_view<Masonry<Bond::running>>>;
 template [[host_name("masked_masonry_flemish")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::flemish>>>) imaged_color_effect<Material_view<Masonry<Bond::flemish>>>;
-template [[host_name("masked_masonry_herringbone")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::herringbone>>>) imaged_color_effect<Material_view<Masonry<Bond::herringbone>>>;
+template
+    [[host_name("masked_masonry_herringbone")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::herringbone>>>) imaged_color_effect<Material_view<Masonry<Bond::herringbone>>>;
 template [[host_name("masked_masonry_patterned")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Masonry<Bond::patterned>>>) imaged_color_effect<Material_view<Masonry<Bond::patterned>>>;
 template [[host_name("masked_fabric")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Fabric>>) imaged_color_effect<Material_view<Fabric>>;
 template [[host_name("masked_liquid_metal")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Liquid_metal>>) imaged_color_effect<Material_view<Liquid_metal>>;
 template [[host_name("masked_metal_flake")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Metal_flake>>) imaged_color_effect<Material_view<Metal_flake>>;
 template [[host_name("masked_ceramic")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Ceramic>>) imaged_color_effect<Material_view<Ceramic>>;
 template [[host_name("masked_terrazzo")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Terrazzo>>) imaged_color_effect<Material_view<Terrazzo>>;
-template [[host_name("masked_machined_linear")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::linear>>>) imaged_color_effect<Material_view<Machined<Machining::linear>>>;
-template [[host_name("masked_machined_circular")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::circular>>>) imaged_color_effect<Material_view<Machined<Machining::circular>>>;
-template [[host_name("masked_machined_crossed")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::crossed>>>) imaged_color_effect<Material_view<Machined<Machining::crossed>>>;
+template
+    [[host_name("masked_machined_linear")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::linear>>>) imaged_color_effect<Material_view<Machined<Machining::linear>>>;
+template [[host_name(
+    "masked_machined_circular")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::circular>>>) imaged_color_effect<Material_view<Machined<Machining::circular>>>;
+template
+    [[host_name("masked_machined_crossed")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Machined<Machining::crossed>>>) imaged_color_effect<Material_view<Machined<Machining::crossed>>>;
 template [[host_name("masked_lit")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Lit>>) imaged_color_effect<Material_view<Lit>>;
 template [[host_name("masked_thin_film")]] [[stitchable]] decltype(imaged_color_effect<Material_view<Thin_film>>) imaged_color_effect<Material_view<Thin_film>>;

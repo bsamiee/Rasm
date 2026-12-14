@@ -22,11 +22,17 @@ struct Site {
     const device uchar* payload;
 
     auto extent() const -> float2 { return metal::max(bounds.zw, float2(1e-4F)); }
+
     auto uv() const -> float2 { return (position - bounds.xy) / extent(); }
+
     auto centered() const -> float2 { return position - bounds.xy - 0.5F * bounds.zw; }
+
     auto half_size() const -> float2 { return metal::max(0.5F * bounds.zw, float2(1e-4F)); }
+
     auto straight(const uint index) const -> float4 { return unpremultiply(float4(colors[index])); }
+
     auto linear(const half4 stored) const -> float4 { return display_decoded_premultiplied(float4(stored), encoding); }
+
     auto shown(const float4 light) const -> half4 { return half4(display_encoded_premultiplied(light, encoding)); }
 
     template <typename T>
@@ -40,9 +46,13 @@ struct Layer_site {
     SwiftUI::Layer layer;
 
     operator Site() const { return site; }
+
     auto sample(const float2 at) const -> half4 { return swiftui_sample_inside(layer, at, site.bounds); }
+
     auto clamped(const float2 at) const -> half4 { return swiftui_sample_clamped(layer, at, site.bounds); }
+
     auto tap(const float2 offset) const -> half4 { return sample(site.position + offset); }
+
     auto center() const -> half4 { return sample(site.position); }
 };
 
@@ -75,8 +85,7 @@ template <typename Record>
 // --- [VIEWS]
 
 template <typename Effect>
-[[gnu::always_inline]] static inline auto view_site(
-    const float2 position, const half4 color, const float4 bounds, const device void* const record, const device half4* const palette) -> Site {
+[[gnu::always_inline]] static inline auto view_site(const float2 position, const half4 color, const float4 bounds, const device void* const record, const device half4* const palette) -> Site {
     return {bounds,
         position,
         swiftui_pixel_width(position),
@@ -88,26 +97,19 @@ template <typename Effect>
 }
 
 template <typename Effect>
-[[gnu::always_inline]] static inline auto view_site(
-    const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const record, const device half4* const palette) -> Layer_site {
+[[gnu::always_inline]] static inline auto view_site(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const record, const device half4* const palette)
+    -> Layer_site {
     return {{bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), half4(0.0H), metal::half2x4(0.0H), palette + 2, payload_of<Effect>(record)}, layer};
 }
 
 template <typename Effect>
-[[stitchable]] half4 color_effect(
-    const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int) {
+[[stitchable]] half4 color_effect(const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int) {
     return load_record<Effect>(record, size, [&] { return color; }, [&](const Effect effect) { return effect(view_site<Effect>(position, color, bounds, record, palette)); });
 }
 
 template <typename Effect>
-[[stitchable]] half4 imaged_color_effect(const float2 position,
-    const half4 color,
-    const float4 bounds,
-    const device void* const record,
-    const int size,
-    const device half4* const palette,
-    const int,
-    const metal::texture2d<half> image) {
+[[stitchable]] half4 imaged_color_effect(
+    const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
     return load_record<Effect>(record, size, [&] { return color; }, [&](const Effect effect) { return effect(view_site<Effect>(position, color, bounds, record, palette), image); });
 }
 

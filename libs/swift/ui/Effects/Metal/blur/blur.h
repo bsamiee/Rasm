@@ -82,9 +82,12 @@ static inline auto blur_directional(const Tap tap, const shader_directional_blur
     const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
     const auto course = [&]() -> float2 {
         switch (blur.smear) {
-        case shader_smear_straight: return bearing(blur.angle);
-        case shader_smear_zoom: return zoom;
-        case shader_smear_spin: return float2(-zoom.y, zoom.x);
+        case shader_smear_straight:
+            return bearing(blur.angle);
+        case shader_smear_zoom:
+            return zoom;
+        case shader_smear_spin:
+            return float2(-zoom.y, zoom.x);
         }
     };
     const float2 axis = blur.radius * course();

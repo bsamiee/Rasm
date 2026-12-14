@@ -28,7 +28,7 @@ public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) 
             .. Members(type, nameof(ToString)).Where(static method => method.Parameters.IsEmpty),
         ];
         ImmutableArray<IMethodSymbol> transforms = Members(compilation.GetSpecialType(SpecialType.System_String), nameof(string.ToUpperInvariant), nameof(string.ToLowerInvariant), nameof(string.Trim), nameof(string.TrimEnd), nameof(string.TrimStart));
-        bool Rendered(ITypeSymbol made) => rendered.Any(root => Derives(made, root))
+        bool Rendered(ITypeSymbol made) => !Sourced(made) || rendered.Any(root => Derives(made, root))
             || made.GetMembers(WellKnownMemberNames.ImplicitConversionName).OfType<IMethodSymbol>().Any(static conversion => conversion.Parameters is { Length: 1 } held && held[0].Type.SpecialType is SpecialType.System_String);
         bool Failure(IOperation value) => Inside<IThrowOperation>(value) || Ancestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation call && Among(call.TargetMethod, failures)) is not null;
         bool Typed(IOperation? receiver) => receiver is not null && type is not null && Derives(Stripped(receiver).Type, type);

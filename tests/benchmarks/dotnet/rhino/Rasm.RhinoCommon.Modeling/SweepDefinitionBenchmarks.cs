@@ -62,8 +62,8 @@ public class SweepDefinitionBenchmarks {
         Curve rail = Curve.CreateInterpolatedCurve(
             from step in Enumerable.Range(0, 25)
             let spin = double.SinCos(step * double.Tau * 1.5d / 24d)
-            select new Point3d(3d * spin.Cos, 3d * spin.Sin, (step * 4.2d / 24d) + 0.9d), degree: 3);
-        return (Seq(rail), new Pipe(rail, new Law.Function(static t => 0.025d + (0.005d * double.Sin(t * double.Tau * 4d))), new Spacing.Count(stations)).ToBreps(ModelingFixtures.Tolerances));
+            select new Point3d(3d * spin.Cos, 3d * spin.Sin, step * 4.2d / 24d + 0.9d), degree: 3);
+        return (Seq(rail), new Pipe(rail, new Law.Function(static t => 0.025d + 0.005d * double.Sin(t * double.Tau * 4d)), new Spacing.Count(stations)).ToBreps(ModelingFixtures.Tolerances));
     }
 
     private static (Seq<Curve> Owned, IO<Seq<Brep>> Sweep) Canopy(int sections) {

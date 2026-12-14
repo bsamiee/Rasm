@@ -84,4 +84,47 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
                 }|});
         }
         """);
+
+    [Fact]
+    public Task SeparatesLocalArraysAndOutArgumentsFromSharedOnes() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Collections.Concurrent;
+
+        internal static class Orders {
+            private static readonly string[] s_shared = ["b", "a"];
+            private static int s_rest;
+
+            private static int Split(int value, out int rest) {
+                rest = value % 3;
+                return value / 3;
+            }
+
+            private static void Check(string key) {
+                if (key.Length is 0) {
+                    throw new ArgumentException("empty", nameof(key));
+                }
+            }
+
+            internal static int Local(ConcurrentDictionary<int, int> entries, int key) =>
+                entries.GetOrAdd(key, static value => Split(value, out int rest) + rest);
+
+            internal static int Leaked(ConcurrentDictionary<int, int> entries, int key) =>
+                entries.GetOrAdd(key, {|TRZ3123:static value => Split(value, out s_rest)|});
+
+            internal static string[] Sorted(ConcurrentDictionary<string, string[]> entries, string key) =>
+                entries.GetOrAdd(key, static text => {
+                    Check(text);
+                    string[] parts = text.Split('|');
+                    Array.Sort(parts);
+                    return parts;
+                });
+
+            internal static string[] Reordered(ConcurrentDictionary<string, string[]> entries, string key) =>
+                entries.GetOrAdd(key, {|TRZ3123:static _ => {
+                    Array.Sort(s_shared);
+                    return s_shared;
+                }|});
+        }
+        """);
 }

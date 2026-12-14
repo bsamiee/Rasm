@@ -55,7 +55,7 @@ struct Motion_kind {
     std::array<GUMBALL_MODE, 1U << scene::coordinates> modes;
     void (*solve)(const Solving& solving);
     bool (*shift)(const Solving& solving, CRhinoGumballFrame& dragged);
-    std::optional<ON_Plane> (*place)(const Frame& frame, const CRhinoGumballFrame& gumball, CRhinoGumballFrame& after, double step);
+    std::optional<ON_Plane> (*place)(const Frame& frame, const CRhinoGumballFrame& gumball, const CRhinoGumballFrame& after, double step);
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,7 +95,7 @@ auto solve_translation(const Solving& solving) -> void {
 
 auto shift_translation(const Solving& solving, CRhinoGumballFrame& dragged) -> bool { return dragged.Transform(*solving.transform); }
 
-auto place_translation(const Frame& frame, const CRhinoGumballFrame& gumball, CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
+auto place_translation(const Frame& frame, const CRhinoGumballFrame& gumball, const CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
     const ON_3dVector distance = after.Center() - gumball.Center();
     const auto snapped = frame.axes() | std::views::transform([&](std::size_t axis) { return stepped(distance * frame.directions[axis], step) * frame.directions[axis]; });
     ON_Plane plane = frame.plane;
@@ -108,12 +108,14 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
     const ON_Xform basis = ON_Xform::RotationTransformation(ON_Plane::World_xy, solving.frame().plane);
     ON_3dVector translation;
     ON_Xform rotation;
-    double yaw{};
-    double pitch{};
-    double roll{};
-    const bool solved = (basis.Inverse() * target * basis).Inverse().DecomposeRigid(translation, rotation) != 0 && rotation.GetYawPitchRoll(yaw, pitch, roll);
-    const auto angles = solved ? std::optional{std::array{-roll, -pitch, -yaw}} : std::nullopt;
-    std::ranges::for_each(angles, [&](const std::array<double, 3>& euler) {
+    const auto angles = [&] {
+        double yaw{};
+        double pitch{};
+        double roll{};
+        const bool solved = (basis.Inverse() * target * basis).Inverse().DecomposeRigid(translation, rotation) != 0 && rotation.GetYawPitchRoll(yaw, pitch, roll);
+        return solved ? std::optional{std::array{-roll, -pitch, -yaw}} : std::nullopt;
+    };
+    std::ranges::for_each(angles(), [&](const std::array<double, 3>& euler) {
         solve_axes(solving, [&](std::size_t index, std::size_t axis) {
             const double reference = position_of(solving, index, solving.current[index]);
             return value_of(solving, index, reference - std::remainder(reference - euler[axis], 2.0 * std::numbers::pi));
@@ -165,7 +167,7 @@ auto shift_rotation(const Solving& solving, CRhinoGumballFrame& dragged) -> bool
     return !from.IsTiny() && !to.IsTiny() && dragged.m_plane.Rotate(signed_turn(from, to, axis), axis, origin);
 }
 
-auto place_rotation(const Frame& frame, const CRhinoGumballFrame&, CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
+auto place_rotation(const Frame& frame, const CRhinoGumballFrame&, const CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
     const std::size_t index = frame.slots[0];
     const ON_3dVector& axis = frame.directions[index];
     const std::size_t perpendicular = (index + 1U) % frame.directions.size();
@@ -204,15 +206,16 @@ auto shift_scale(const Solving& solving, CRhinoGumballFrame& dragged) -> bool {
     });
 }
 
-auto place_scale(const Frame& frame, const CRhinoGumballFrame& gumball, CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
+auto place_scale(const Frame& frame, const CRhinoGumballFrame& gumball, const CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
+    CRhinoGumballFrame scaled = after;
     const bool adjusted = std::ranges::all_of(frame.axes(), [&](std::size_t axis) {
         const auto index = static_cast<int>(axis);
         const double origin = gumball.ScaleGripDistance(index);
-        return step <= 0.0 || !std::isnormal(origin) || after.SetScaleGripDistance(index, origin * stepped(after.ScaleGripDistance(index) / origin, step));
+        return step <= 0.0 || !std::isnormal(origin) || scaled.SetScaleGripDistance(index, origin * stepped(scaled.ScaleGripDistance(index) / origin, step));
     });
     ON_Xform xform;
     ON_Plane plane = frame.plane;
-    return adjusted && CRhinoGumballFrame::GetXform(gumball, after, 0, xform) && plane.Transform(xform) ? std::optional{plane} : std::nullopt;
+    return adjusted && CRhinoGumballFrame::GetXform(gumball, scaled, 0, xform) && plane.Transform(xform) ? std::optional{plane} : std::nullopt;
 }
 
 // --- [SLIDING]
@@ -372,8 +375,8 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
             .start = drag.motions[index].inverse * carry.start,
         };
     };
-    static_cast<void>(std::ranges::fold_left(std::views::indices(motions.size()), Carry{.pointer = into, .start = into}, [&](const Carry& prior, std::size_t index) {
-        const Carry carry = index == 0U ? prior : carried_past(prior, index - 1U);
+    std::ranges::for_each(std::views::indices(motions.size()), [&](std::size_t index) {
+        const Carry carry = std::ranges::fold_left(std::views::indices(index), Carry{.pointer = into, .start = into}, carried_past);
         const rasm_rhino_motion& motion = motions[index];
         const Solving solving{
             .reader = reader,
@@ -390,8 +393,7 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
             .start = carry.start * drag.start,
         };
         scene::moves_plane(motion) ? solve_plane(solving, sample.snapped ? 0.0 : increments.find(motion.components.first)->second) : motion_kinds[motion.kind].solve(solving);
-        return carry;
-    }));
+    });
 }
 
 }

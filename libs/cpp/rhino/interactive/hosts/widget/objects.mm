@@ -424,7 +424,7 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto AddToDocNotification() -> void override {
+    auto enter_document() -> void {
         const scene::Clock::time_point now = scene::Clock::now();
         contain([this] {
             const ON_UUID id = this->ModelObjectId();
@@ -458,7 +458,7 @@ protected:
         });
     }
 
-    auto DeleteFromDocNotification() -> void override {
+    auto leave_document() -> void {
         contain([this] {
             const auto leaving = [this] { return binding_->hosted() && resident_ ? std::optional{this->IsSelected()} : std::nullopt; };
             std::ranges::for_each(leaving(), [this](int selected) {
@@ -610,6 +610,13 @@ public:
 
     auto UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void override {}
 
+protected:
+    // --- [NOTIFICATIONS]
+
+    auto AddToDocNotification() -> void override { enter_document(); }
+
+    auto DeleteFromDocNotification() -> void override { leave_document(); }
+
 private:
     std::reference_wrapper<const ON_ClassId> geometry_;
 
@@ -627,6 +634,12 @@ public:
         auto made = std::make_unique<Defined_phantom_object>(binding, widgets.phantom(), attributes ? *attributes : document.DefaultObjectAttributes());
         return require(document.AddObject(made.get()), Refusal::declined).transform([&] { return made.release()->ModelObjectId(); });
     }
+
+    // --- [NOTIFICATIONS]
+
+    auto AddToDocNotification() -> void override { enter_document(); }
+
+    auto DeleteFromDocNotification() -> void override { leave_document(); }
 
 private:
     auto Internal_DeepCopy() const -> ON_Object* override { return duplicate(*this).release(); }

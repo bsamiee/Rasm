@@ -9,9 +9,15 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Gain_channels : uint { rgb, luminance };
+enum class Gain_channels : uint {
+    rgb,
+    luminance,
+};
 
-enum class Relief_map : uint { height, normal };
+enum class Relief_map : uint {
+    height,
+    normal,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -143,9 +149,7 @@ struct Edge_antialias {
                 const float2 sample = point + float(step) * direction;
                 const float2 border(level(tap(sample)), level(tap(sample + across)));
                 const bool end = (border.x - border.y) * polarity < 0.5F * normal_contrast;
-                return end                     ? float2(float(step), float((border.x + border.y) * 0.5F - midpoint > 0.0F))
-                       : step < record.search ? self(self, direction, step + 1U)
-                                              : float2(float(step), -1.0F);
+                return end ? float2(float(step), float((border.x + border.y) * 0.5F - midpoint > 0.0F)) : step < record.search ? self(self, direction, step + 1U) : float2(float(step), -1.0F);
             };
             const float2 left = trace(trace, -along, 1U);
             const float2 right = trace(trace, along, 1U);
@@ -190,8 +194,7 @@ struct Line_engraving {
 
     auto operator()(const Site at, const metal::texture2d<half> image) const -> half4 {
         const auto sampled = [&](const float2 point) { return float2(image.sample(finishing_uv, (point - at.bounds.xy) / at.extent()).rg); };
-        return engraved(at,
-            Map == Relief_map::normal ? sampled(at.position) * 2.0F - 1.0F : 0.5F * central_difference([&](const float2 point) { return sampled(point).r; }, at.position, at.pixel));
+        return engraved(at, Map == Relief_map::normal ? sampled(at.position) * 2.0F - 1.0F : 0.5F * central_difference([&](const float2 point) { return sampled(point).r; }, at.position, at.pixel));
     }
 };
 

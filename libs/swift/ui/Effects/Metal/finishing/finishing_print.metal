@@ -212,8 +212,7 @@ template [[host_name("ink_tensor_columns")]] [[kernel]] decltype(ink_tensor_blur
     const metal::float4x3 plates(density(0U), density(1U), density(2U), density(3U));
     const float4 projected = target * plates;
     const metal::float4x4 gram = metal::transpose(plates) * plates + metal::float4x4(0.002F);
-    const float stride =
-        1.0F / metal::max(0.01F, metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]));
+    const float stride = 1.0F / metal::max(0.01F, metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]));
     const auto solved = [&](const auto& self, const float4 value, const uint step) -> float4 {
         return step < 18U ? self(self, metal::saturate(value + stride * (projected - gram * value)), step + 1U) : value;
     };

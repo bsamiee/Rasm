@@ -54,20 +54,14 @@ class _WriteChannel(msgspec.Struct, frozen=True):
     values: tuple[float, ...]
 
 
-class _WritePart(msgspec.Struct, frozen=True):
-    header: Mapping[str, object]
-    channels: Mapping[str, _WriteChannel]
-
-
 class _ReadExrRequest(msgspec.Struct, frozen=True, tag="read-exr", tag_field="op"):
     path: str
 
 
 class _WriteExrRequest(msgspec.Struct, frozen=True, tag="write-exr", tag_field="op"):
     path: str
-    header: Mapping[str, object] | None = None
-    channels: Mapping[str, _WriteChannel] | None = None
-    parts: tuple[_WritePart, ...] | None = None
+    header: Mapping[str, object]
+    channels: Mapping[str, _WriteChannel]
 
 
 class _ReadImageRequest(msgspec.Struct, frozen=True, rename="camel", tag="read-image", tag_field="op"):
@@ -151,14 +145,7 @@ def _build_exr_channels(raw: Mapping[str, _WriteChannel], /) -> dict[str, numpy.
 
 def _write_exr(request: _WriteExrRequest, /) -> dict[str, object]:
     openexr = import_module("OpenEXR")
-    match request:
-        case _WriteExrRequest(parts=parts) if parts is not None:
-            image = openexr.File([openexr.Part(_build_exr_header(openexr, part.header), _build_exr_channels(part.channels)) for part in parts])
-        case _WriteExrRequest(header=header, channels=channels) if header is not None and channels is not None:
-            image = openexr.File(_build_exr_header(openexr, header), _build_exr_channels(channels))
-        case _:
-            raise ValueError("write-exr requires either parts or header+channels")
-    with image:
+    with openexr.File(_build_exr_header(openexr, request.header), _build_exr_channels(request.channels)) as image:
         image.write(request.path)
     return {"ok": True}
 
@@ -293,9 +280,9 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
         with closing(output):
             assert output.write_image(pixels), output.geterror()
 
-    def exr(name: str, header: Mapping[str, object], prefix: str, /) -> None:
+    def exr(name: str, header: Mapping[str, object], /) -> None:
         openexr = import_module("OpenEXR")
-        with openexr.File(dict(header), {prefix + lane: floats[..., index].copy() for index, lane in enumerate("RGBA")}) as image:
+        with openexr.File(dict(header), {lane: floats[..., index].copy() for index, lane in enumerate("RGBA")}) as image:
             image.write(path(name))
 
     png("plain.png", rgba, {})
@@ -310,9 +297,9 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
     Image.fromarray(rgb).save(path("big.tif"), big_tiff=True, icc_profile=_p3_profile())
     tiff("float.tif", floats, OpenImageIO.FLOAT, {"oiio:UnassociatedAlpha": 1})
     ap1 = (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)
-    exr("acescg.exr", {"chromaticities": ap1}, "")
-    exr("archive.exr", {"acesImageContainerFlag": 1}, "")
-    exr("named.exr", {"name": "beauty", "type": import_module("OpenEXR").scanlineimage}, "")
+    exr("acescg.exr", {"chromaticities": ap1})
+    exr("archive.exr", {"acesImageContainerFlag": 1})
+    exr("named.exr", {"name": "beauty", "type": import_module("OpenEXR").scanlineimage})
 
     scene = _coded(floats, 1)
     samples = (

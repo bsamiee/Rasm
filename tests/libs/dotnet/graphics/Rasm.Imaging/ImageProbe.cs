@@ -45,8 +45,6 @@ internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
 
 internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
-internal sealed record ExrWritePart(ImmutableDictionary<string, object> Header, ImmutableDictionary<string, ExrWriteChannel> Channels);
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [CollectionDefinition]
@@ -96,9 +94,6 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation)
         => CallAsync<JsonElement>(new { op = "write-exr", path, header, channels }, cancellation);
-
-    internal Task WriteExrMultipartAsync(string path, ImmutableArray<ExrWritePart> parts, CancellationToken cancellation)
-        => CallAsync<JsonElement>(new { op = "write-exr", path, parts }, cancellation);
 
     internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation)
         => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha }, cancellation);

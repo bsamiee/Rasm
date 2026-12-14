@@ -16,7 +16,7 @@ public class PointsBenchmarks : IDisposable {
     public void Prepare() {
         _cloud = new PointCloud(from x in Range(0, Side)
                                 from y in Range(0, Side)
-                                select new Point3d(x, y, (2d * Math.Sin(x * 0.31)) + Math.Cos(y * 0.17)));
+                                select new Point3d(x, y, 2d * Math.Sin(x * 0.31) + Math.Cos(y * 0.17)));
         Validate();
     }
 

@@ -46,6 +46,6 @@ public class CurveEvaluationBenchmarks {
         CurveJet evaluated = Jet();
         DigestValidator.Require(nameof(Jet), evaluated.At.Point.IsValid && evaluated.Derivatives.Count is 3 && evaluated.Tangent.IsUnitVector);
         DigestValidator.Require(nameof(Parameters), double.IsFinite(Parameters()));
-        DigestValidator.Require(nameof(LengthAt), Math.Abs((LengthAt() / ProceduralFixtures.Required(_curve).GetLength()) - 0.635) < 1e-6);
+        DigestValidator.Require(nameof(LengthAt), Math.Abs(LengthAt() / ProceduralFixtures.Required(_curve).GetLength() - 0.635) < 1e-6);
     }
 }

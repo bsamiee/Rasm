@@ -10,7 +10,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Threshold : uint { bayer, gradient, white };
+enum class Threshold : uint {
+    bayer,
+    gradient,
+    white,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -115,10 +119,8 @@ struct Jpeg {
         const float2 block = float2(pixel & ~(jpeg_side - 1U));
         const float2 coarse = float2(pixel & ~(2U * jpeg_side - 1U));
         return map_straight(at.center(), [&](const half3) {
-            const float luma =
-                jpeg_block_value<float>([&](const uint2 tap) { return coded(block + float2(tap) + 0.5F).x - 128.0F; }, record.quality, 0U, pixel % jpeg_side) + 128.0F;
-            const float2 chroma =
-                jpeg_block_value<float2>([&](const uint2 tap) { return coded(coarse + 2.0F * float2(tap) + 1.0F).yz - 128.0F; }, record.quality, 1U, pixel / 2U % jpeg_side) + 128.0F;
+            const float luma = jpeg_block_value<float>([&](const uint2 tap) { return coded(block + float2(tap) + 0.5F).x - 128.0F; }, record.quality, 0U, pixel % jpeg_side) + 128.0F;
+            const float2 chroma = jpeg_block_value<float2>([&](const uint2 tap) { return coded(coarse + 2.0F * float2(tap) + 1.0F).yz - 128.0F; }, record.quality, 1U, pixel / 2U % jpeg_side) + 128.0F;
             const float3 rgb = metal::saturate(jpeg_rgb(float3(metal::clamp(luma, 0.0F, 255.0F), metal::clamp(chroma, 0.0F, 255.0F))) / 255.0F);
             return linear ? srgb_decoded(rgb) : rgb;
         });
@@ -133,9 +135,12 @@ struct Dither {
 
     auto threshold(const float2 position) const -> float {
         switch (Mode) {
-        case Threshold::bayer: return bayer_threshold(as_type<uint2>(int2(metal::floor(position))));
-        case Threshold::gradient: return ign_dither(position);
-        case Threshold::white: return cell_draws(position, record.seed).x;
+        case Threshold::bayer:
+            return bayer_threshold(as_type<uint2>(int2(metal::floor(position))));
+        case Threshold::gradient:
+            return ign_dither(position);
+        case Threshold::white:
+            return cell_draws(position, record.seed).x;
         }
     }
 
@@ -186,9 +191,7 @@ struct Glyph_mosaic {
         const uint2 dot = uint2(metal::fract(cell) * 4.0F);
         const bool inked = ((ascii_glyph_bitmaps[level] >> (dot.y * 4U + dot.x)) & 1U) != 0U;
         const half4 tint = clamp_premultiplied(site.colors[0]);
-        return !swiftui_contains(site.position, site.bounds) ? half4(0.0H)
-               : inked                                       ? half4(color.rgb * (1.0H - tint.a) + tint.rgb * color.a, color.a)
-                                                             : clamp_premultiplied(site.colors[1]) * color.a;
+        return !swiftui_contains(site.position, site.bounds) ? half4(0.0H) : inked ? half4(color.rgb * (1.0H - tint.a) + tint.rgb * color.a, color.a) : clamp_premultiplied(site.colors[1]) * color.a;
     }
 };
 

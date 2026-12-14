@@ -20,17 +20,19 @@ struct Depth_field {
     shader_depth_range range;
 
     auto extent() const -> uint2 { return texture_extent(texture); }
+
     auto operator()(const float2 at) const -> float { return float4(texture.sample(image_nearest, at)).x; }
+
     auto covers(const float depth) const -> bool { return metal::abs(depth - range.clear) > FLT_EPSILON; }
 };
 
 template <typename Depth>
 struct Relight_frame {
-    Depth_field<Depth> depth;
     viewport::Camera camera;
-    float shadow_bias;
-    float2 pixel;
     float3 point;
+    Depth_field<Depth> depth;
+    float2 pixel;
+    float shadow_bias;
     float facing;
 
     auto shadowed(const float3 direction, const float trail) const -> bool {
@@ -109,7 +111,7 @@ template <typename Depth>
             const float3 base = metal::is_null_texture(albedo) ? unpremultiply(original).rgb / metal::max(record.prior_illumination, FLT_MIN) : unpremultiply(albedo.read(id)).rgb;
             const Surface_lobes surface =
                 surface_lobes({normal, viewport::across(normal), metal::saturate(base), facing_view, record.roughness, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)});
-            const Relight_frame<Depth> frame{depth, camera, record.shadow_bias, at, point, metal::saturate(metal::dot(normal, facing_view))};
+            const Relight_frame<Depth> frame{camera, point, depth, at, record.shadow_bias, metal::saturate(metal::dot(normal, facing_view))};
             const auto gathered = [&](const auto& self, const float3 sum, const uint index) -> float3 {
                 return index < record.lights ? self(self, sum + frame.lit(surface, lights[index]), index + 1U) : sum;
             };
@@ -209,18 +211,18 @@ template <typename Depth>
         const float2 streak = metal::mix(strongest, center.xy, divergence * metal::smoothstep(0.25F, 1.5F, metal::length(center.xy)));
         const uint count = metal::min(record.taps, 1U + uint(metal::ceil(metal::length(streak))));
         const float jitter = ign_dither(float2(id));
+        const auto tap = [&](const float2 p, const float t) {
+            const float3 sampled = clamped(velocity, int2(metal::floor(p))).xyz;
+            const float separation = (depth(p) - center_depth) * record.depth.direction;
+            const float occlusion = 1.0F - metal::smoothstep(0.25F * record.depth.discontinuity, record.depth.discontinuity, metal::max(separation, 0.0F));
+            const float supported = 1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - at) - metal::length(sampled.xy) * 0.5F);
+            const float coverage = separation < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
+            return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * 0.5F);
+        };
         const auto accumulated = [&](const auto& self, const float4 color, const float total, const uint step) -> float4 {
             const float t = (float(step) + jitter) / float(count);
             const float2 p = at + (t - 0.5F) * streak;
-            const auto tap = [&] {
-                const float3 sampled = clamped(velocity, int2(metal::floor(p))).xyz;
-                const float separation = (depth(p) - center_depth) * record.depth.direction;
-                const float occlusion = 1.0F - metal::smoothstep(0.25F * record.depth.discontinuity, record.depth.discontinuity, metal::max(separation, 0.0F));
-                const float supported = 1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - at) - metal::length(sampled.xy) * 0.5F);
-                const float coverage = separation < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
-                return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * 0.5F);
-            };
-            const float weight = viewport::inside(p, texture_extent(output)) ? tap() : 0.0F;
+            const float weight = viewport::inside(p, texture_extent(output)) ? tap(p, t) : 0.0F;
             const float4 gathered = weight > 0.0F ? color + source.sample(image_linear, p) * weight : color;
             return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
         };

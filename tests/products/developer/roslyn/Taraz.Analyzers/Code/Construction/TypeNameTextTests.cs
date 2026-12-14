@@ -44,6 +44,7 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
             internal static Label Direct(Type type) => new({|#0:type.Name|});
             internal static Label Generic<T>() => new({|#1:nameof(T)|});
             internal static Label Named() => new(nameof(Labels));
+            internal static System.Resources.ResourceManager Resources(Type type) => new(type.FullName!, type.Assembly);
             internal static Label Interpolated(Type type) => new($"name: {{|#2:type.FullName|}}");
             internal static Tag Tagged(Type type) => new({|#3:type.Name|});
             internal static Label Overridden(RenderedType type) => new({|#4:type.ToString()|});

@@ -355,7 +355,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
                 => value.DescendantsAndSelf().OfType<IMemberReferenceOperation>().ToImmutableArray() is var members
                 && value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Where(static read => read.Parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor })
                     .ToImmutableArray() is var parameters
-                && ((value is not IDelegateCreationOperation && property.DeclaredAccessibility is not Accessibility.Private && parameters.IsEmpty
+                && ((value is not IDelegateCreationOperation && property.DeclaredAccessibility is not Accessibility.Private && !Exposed(property) && parameters.IsEmpty
                         && members.All(member => Public(member.Member, property.ContainingType)))
                     || (Hidden(property) && !Pin(property.OriginalDefinition) && ledger.Cases<Sighting.Use>(property.OriginalDefinition).ToImmutableArray() is { IsEmpty: false } held
                         && held.All(use => Visible(property, use, members, parameters)
