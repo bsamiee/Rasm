@@ -9,7 +9,6 @@ workflows:
         - 'actions/setup-dotnet@v6.1.0'
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'apple-actions/import-codesign-certs@v7.2.0'
         - 'astral-sh/setup-uv@v10.4.2'
         - 'bsamiee/parametric_forge@b5524441f44cda2f8d074046da193a2ad2456040'
         - 'maxim-lobanov/setup-xcode@v1.7.0'

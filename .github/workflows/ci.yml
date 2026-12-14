@@ -65,7 +65,8 @@ jobs:
                     - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: swift, checks: true, projects: { targets: [check, test, build], root: [check--typescript], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
                     - { name: .NET · macOS, system: aarch64-darwin, env: ci-dotnet, deps: [pnpm, vcpkg], dotnet: true, cmake: xcode, checks: true, projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], hosted: [false] }, native: true } }
                     - { name: C++ Xcode · macOS, system: aarch64-darwin, env: ci-cpp, deps: [pnpm, vcpkg], cmake: xcode, presets: true, projects: { targets: [check, test, build], require: { technologies: [cpp] } } }
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
+        # Vision and Metal need physical hardware on main
+        runs-on: ${{ case(matrix.env == 'ci-apple' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request', 'metal', fromJSON(vars.CI_RUNNERS)[matrix.system].runner) }}
         timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
         # Each new main push cancels the lanes of the run before it, whose comparison base the newer run covers
         concurrency: &lane-concurrency
@@ -186,6 +187,7 @@ jobs:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+                  install: ${{ case(runner.environment == 'self-hosted', 'skip', 'auto') }}
                   dev-shell: ${{ matrix.env }}
                   upload: 'true'
             - wait: [packages, nuget, plugins, uv, vcpkg]
@@ -209,12 +211,6 @@ jobs:
               with:
                   path: *uv-cache
                   key: ${{ steps.uv.outputs.cache-primary-key }}
-            - name: Import Apple Development certificate
-              if: ${{ matrix.env == 'ci-apple' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-              uses: apple-actions/import-codesign-certs@v7.2.0
-              with:
-                  p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
-                  p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
             - name: Allow taskport debugging
               if: ${{ matrix.env == 'ci-derang' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
