@@ -41,7 +41,7 @@ runs:
     steps:
         - id: nix
           name: Set up Nix and the development shell
-          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@d32f82726f2f103ef81657af8df6f0504952d93c # main
+          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@c124941db176b8987e62f377768ea59935c5869e # main
           with:
               install: ${{ inputs.install }}
               strict-eval: ${{ inputs.strict-eval }}
