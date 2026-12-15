@@ -158,32 +158,6 @@ class _Markdown(msgspec.Struct, frozen=True, dict=True):
     def parsed(self) -> _Parsed:
         return _parse_markdown(self.source, self.raw)
 
-    @property
-    def findings(self) -> tuple[_Finding, ...]:
-        blocks, tables, inlines, *_ = self.parsed
-        titles = [(b.span[0], self.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
-        return (
-            *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
-            *(_Finding(n, _Rule.H1_LABEL, self.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
-            *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(self.texts[n].lstrip()))),
-            *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (self.path.parent / t).exists()),
-            *(_Finding(n, _Rule.CELLS) for _, _, _, row_lines, _ in tables for n in _excess(self.texts, row_lines)),
-            *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(self.texts[i.lines[0]]) > _COLUMNS),
-            *(_Finding(sp[0], _Rule.TABLE_WIDTH) for sp, *_ in tables if any(_display_width(t) > _COLUMNS for t in self.texts[slice(*sp)])),
-            *(
-                finding
-                for inline in inlines
-                for begin, end in (inline.span,)
-                if begin < end
-                for text in (self.raw[begin:end].decode(),)
-                for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
-                for finding in _worded(
-                    inline.lines[0], text[lead.end() if lead else 0 :], _omit_spans(self.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)), entry=inline.kind == "cell" or inline.starts_item
-                )
-            ),
-            *_hidden(self.texts, ""),
-        )
-
 
 class _Grammar(msgspec.Struct, frozen=True, gc=False):
     language: str
@@ -288,37 +262,6 @@ class _Source(msgspec.Struct, frozen=True, dict=True):
     @cached_property
     def dividers(self) -> tuple[tuple[int, _Comment], ...]:
         return tuple((n, c) for n, line in enumerate(self.lines) if (c := line.comment) and c.kind == "divider")
-
-    @property
-    def findings(self) -> tuple[_Finding, ...]:
-        grammar, sections = self.grammar, [(n, d) for n, d in self.dividers if d.full]
-        firsts = {d.value: n for n, d in reversed(sections)}
-        ranks = [
-            (n, d.value, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in self.texts[n + 1 :] if t.strip()), "")) is not None else self.order[d.value])
-            for idx, (n, d) in enumerate(sections)
-            if d.value in self.order
-        ]
-        return (
-            *(_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not grammar.sequential),
-            *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, self.dividers)),
-            *(_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi),
-            *(_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(self.lines) for body in ln.refused),
-            *(
-                (
-                    finding
-                    for prose, run in groupby(enumerate(self.lines), lambda pair: bool(pair[1].comment and pair[1].comment.kind == "prose"))
-                    if prose and (bodies := tuple((n, ln.comment.value) for n, ln in run if ln.comment))
-                    for joined in (" ".join(body for _, body in bodies),)
-                    for source in (f"x {joined}",)
-                    for spans in (tuple((r["start"], r["end"]) for ev, r in pyromark.events_with_range(source) if isinstance(ev, dict) and "Code" in ev) if "`" in joined else (),)
-                    for raw in (source.encode() if spans else b"",)
-                    for finding in _worded(bodies[0][0], joined, _omit_spans(raw, 2, len(raw), spans) if spans else joined, entry=True)
-                )
-                if grammar.prose
-                else (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(self.lines) if (c := ln.comment) and c.kind == "prose")
-            ),
-            *_hidden(self.texts, grammar.foreign),
-        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -849,14 +792,68 @@ def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tu
     match path.suffix:
         case ".md":
             doc = reduce(_applied, _MD_FIXES, _Markdown(path, tuple(map(_Line, texts, count()))))
+            blocks, tables, inlines, *_ = doc.parsed
+            titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
+            found = (
+                *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
+                *(_Finding(n, _Rule.H1_LABEL, doc.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
+                *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(doc.texts[n].lstrip()))),
+                *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (path.parent / t).exists()),
+                *(_Finding(n, _Rule.CELLS) for _, _, _, row_lines, _ in tables for n in _excess(doc.texts, row_lines)),
+                *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(doc.texts[i.lines[0]]) > _COLUMNS),
+                *(_Finding(sp[0], _Rule.TABLE_WIDTH) for sp, *_ in tables if any(_display_width(t) > _COLUMNS for t in doc.texts[slice(*sp)])),
+                *(
+                    finding
+                    for inline in inlines
+                    for begin, end in (inline.span,)
+                    if begin < end
+                    for text in (doc.raw[begin:end].decode(),)
+                    for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
+                    for finding in _worded(
+                        inline.lines[0],
+                        text[lead.end() if lead else 0 :],
+                        _omit_spans(doc.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)),
+                        entry=inline.kind == "cell" or inline.starts_item,
+                    )
+                ),
+                *_hidden(doc.texts, ""),
+            )
         case suffix:
             grammar = _grammars()[suffix]
             doc = reduce(_applied, _SRC_FIXES, _Source(path, grammar, order, *grammar.lexed(texts)))
+            sections = [(n, d) for n, d in doc.dividers if d.full]
+            firsts = {d.value: n for n, d in reversed(sections)}
+            ranks = [
+                (n, d.value, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) is not None else order[d.value])
+                for idx, (n, d) in enumerate(sections)
+                if d.value in order
+            ]
+            found = (
+                *(_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not grammar.sequential),
+                *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers)),
+                *(_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi),
+                *(_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(doc.lines) for body in ln.refused),
+                *(
+                    (
+                        finding
+                        for prose, run in groupby(enumerate(doc.lines), lambda pair: bool(pair[1].comment and pair[1].comment.kind == "prose"))
+                        if prose and (bodies := tuple((n, ln.comment.value) for n, ln in run if ln.comment))
+                        for joined in (" ".join(body for _, body in bodies),)
+                        for source in (f"x {joined}",)
+                        for spans in (tuple((r["start"], r["end"]) for ev, r in pyromark.events_with_range(source) if isinstance(ev, dict) and "Code" in ev) if "`" in joined else (),)
+                        for raw in (source.encode() if spans else b"",)
+                        for finding in _worded(bodies[0][0], joined, _omit_spans(raw, 2, len(raw), spans) if spans else joined, entry=True)
+                    )
+                    if grammar.prose
+                    else (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(doc.lines) if (c := ln.comment) and c.kind == "prose")
+                ),
+                *_hidden(doc.texts, grammar.foreign),
+            )
     match fix, doc.edits:
         case True, edits if edits:
             path.write_text("".join(f"{t}\n" for t in doc.texts), encoding="utf-8")
     origins = (*(ln.origin for ln in doc.lines), len(texts))
-    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in doc.findings), key=lambda f: f.line)), doc.edits
+    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in found), key=lambda f: f.line)), doc.edits
 
 
 def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> bytes:

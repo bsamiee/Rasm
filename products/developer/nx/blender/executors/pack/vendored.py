@@ -7,13 +7,11 @@
 # ///
 """Stage declared pure-Python wheel portions under the extension's private package."""
 
-from collections import deque
 from collections.abc import Iterable, Sequence
 from email.parser import BytesParser
 from functools import partial, reduce
 from itertools import filterfalse, starmap
 from pathlib import Path, PurePosixPath
-from shutil import copyfileobj
 import sys
 from typing import Annotated, override
 from zipfile import ZipFile, ZipInfo
@@ -116,7 +114,8 @@ def _import_fields(values: Sequence[str], /) -> frozendict[str, str]:
     return fields
 
 
-def _stage_wheel(stage: Path, origins: frozendict[str, str], local: _LocalWheel, /) -> frozendict[str, str]:
+def _stage_wheel(stage: Path, staged: tuple[frozendict[str, str], frozendict[Path, bytes]], local: _LocalWheel, /) -> tuple[frozendict[str, str], frozendict[Path, bytes]]:
+    origins, files = staged
     wheel = Path(local.wheel)
     name, version, _, tags = parse_wheel_filename(wheel.name)
     _require((
@@ -169,27 +168,28 @@ def _stage_wheel(stage: Path, origins: frozendict[str, str], local: _LocalWheel,
         _require(
             (
                 (
-                    destination.is_absolute() or ".." in destination.parts or "\\" in entry.filename or not target.resolve().is_relative_to(stage) or target.exists(),
+                    destination.is_absolute() or ".." in destination.parts or "\\" in entry.filename or not target.resolve().is_relative_to(stage) or target in files or target.exists(),
                     f"{wheel}: invalid or overlapping file {entry.filename}",
                 )
                 for entry, _, destination, target in plan
             )
         )
         _require(((len({target for _, _, _, target in plan}) != len(plan), f"{wheel}: duplicate extraction target"),))
-
-        def write(entry: ZipInfo, target: Path, /) -> None:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(entry) as source, target.open("xb") as stream:
-                copyfileobj(source, stream)
-
-        deque(starmap(write, ((entry, target) for entry, _, _, target in plan)), maxlen=0)
-        return origins | installed
+        return origins | installed, files | {target: archive.read(entry) for entry, _, _, target in plan}
 
 
-def _rewrite(stage: Path, portions: frozenset[str], module: Path, /) -> int:
-    source = module.read_bytes()
-    rewritten = libcst.parse_module(source).visit(_Imports(portions, len(module.relative_to(stage).parts))).bytes
-    return module.write_bytes(rewritten) if rewritten != source else 0
+def _written(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | None], /) -> int:
+    """Write one staged file with its vendored imports made relative: a wheel file created whole, a stage module rewritten in place when its imports change."""
+    path, extracted = entry
+    source = path.read_bytes() if extracted is None else extracted
+    rewritten = libcst.parse_module(source).visit(_Imports(portions, len(path.relative_to(stage).parts))).bytes if path.suffix == ".py" else source
+    match extracted:
+        case None:
+            return path.write_bytes(rewritten) if rewritten != source else 0
+        case bytes():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                return stream.write(rewritten)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -198,9 +198,8 @@ def _rewrite(stage: Path, portions: frozenset[str], module: Path, /) -> int:
 def _main() -> None:
     stage = Path(_sole(sys.argv[1:], "stage directory argument")).resolve(strict=True)
     inputs = msgspec.json.decode(sys.stdin.buffer.read(), type=tuple[_LocalWheel, ...])
-    origins = reduce(partial(_stage_wheel, stage), inputs, frozendict[str, str]())
-    rewrite = partial(_rewrite, stage, frozenset(origins))
-    run(amap, partial(run_sync, rewrite), stage.rglob("*.py"))
+    origins, files = reduce(partial(_stage_wheel, stage), inputs, (frozendict[str, str](), frozendict[Path, bytes]()))
+    run(amap, partial(run_sync, partial(_written, stage, frozenset(origins))), (*files.items(), *((module, None) for module in stage.rglob("*.py"))))
     with (stage / "vendored-imports.toml").open("x", encoding="utf-8") as stream:
         stream.writelines(f"{msgspec.json.encode(name).decode()} = {msgspec.json.encode(origins[name]).decode()}\n" for name in sorted(origins))
 
