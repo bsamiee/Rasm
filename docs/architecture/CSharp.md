@@ -128,7 +128,7 @@ Analyzers, suppressors, code fixes, and source generators load into the compiler
 
 ## [08]-[NAMES]
 
-Names take these forms, with identifier casing and test project suffixes from `docs/Naming.md`:
+Names take these forms, with identifier casing from `docs/Naming.md` and test project suffixes from `docs/DotNet.md`:
 - Library NuGet packages take `<Prefix>.<Concept>`, the owner's reserved ID prefix being the one repository word
 - Apps, plug-ins, and packed products take their product name, a product family joining its concept (`Taraz.Analyzers`)
 - Category words enter an assembly name where they state its concept to an outside reader (`<Prefix>.<Host>.<Concept>`)

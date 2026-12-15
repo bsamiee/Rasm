@@ -22,8 +22,8 @@ pub struct Order<S = State> {
 }
 impl<S> Order<S> {
     pub fn total(&self) -> Decimal { self.lines.iter().map(Line::total).sum() }
-    pub fn advanced<E, T: From<(S, E)>>(self, event: E) -> Order<T> { Order { state: (self.state, event).into(), ..self } }
-    pub fn narrowed<T: TryFrom<S>>(self) -> Result<Order<T>, T::Error> { Ok(Order { state: self.state.try_into()?, ..self }) }
+    pub fn advanced<E, T>(self, event: E) -> Order<T> where T: From<(S, E)> { Order { state: (self.state, event).into(), ..self } }
+    pub fn narrowed<T>(self) -> Result<Order<T>, T::Error> where T: TryFrom<S> { Ok(Order { state: self.state.try_into()?, ..self }) }
 }
 ```
 
@@ -232,7 +232,7 @@ Each smell rebuilds into the form its section states, and a rewrite that swaps a
 |  [14]   | Out-parameter, `&mut Vec<E>` gathering refusals                     | Returned record, per-field `Validated` joined by `map2` to `map4` |
 |  [15]   | `RefCell` or `Rc<RefCell<_>>` scratch, `let mut` filled by setters  | Returned value, `with_<field>` chain, `MaybeDone` output          |
 |  [16]   | `if cond { write(..)?; }`, a `match` arm doing nothing              | Effect over the `Option`, a `then_some` plan `try_for_each` runs  |
-|  [17]   | `drop(x)` of a value without `Drop`, `drop(x?)`, `let _: T = ..`    | `_ = call(..)`, `_ = call()?`                                     |
+|  [17]   | `drop(x)` of a value without `Drop`, `drop(x?)`, `let _ = ..`       | `_ = call(..)`, `_ = call()?`                                     |
 |  [18]   | `fold` pushing into a `Vec` or a record, `for_each` filling slots   | Collect family, `State { .., ..state }`, `imbl::Vector` by value  |
 |  [19]   | `let P = x else { return .. }`, `return` before the tail            | `match` to `Err` then `?`, `err().ok_or(..)?`, `as_array::<N>()`  |
 |  [20]   | Fn whose body is one `gen move` block, `Iterator` struct built once | `gen fn`, `gen` block at the site                                 |

@@ -52,7 +52,7 @@ tests/support/swift/
 ```
 
 - Keep targets directly in `Benchmarks/`, the folder `BenchmarkPlugin` uses to find executables
-- Give each case the measured member's name, and use `tags` for parameters with names that survive file-name normalization
+- Name each case `"<Type>.<member>"` for the measured member, and put parameters in `tags` with lowerCamelCase keys and values free of spaces and `/`
 - Group readers that share a build and split host workloads into their own package
 - Place reusable, framework-free fixture inputs in `TestSupport`. `BenchmarkSupport` links package-benchmark alone
 - Declare `AllocationCounting` in each benchmark manifest. Map it to package-benchmark's `MallocInterposer` dependency trait

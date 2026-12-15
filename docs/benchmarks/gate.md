@@ -64,7 +64,10 @@
 
 ## [07]-[METRIC_NAMES]
 
-Use a canonical per-operation quantity throughout decode, comparison, and reporting.
+Use a canonical per-operation quantity throughout decode, comparison, and reporting:
+- Names are `snake_case` with a unit suffix (`_ns`, `_bytes`, `_nj`), counts plural or `_count`, one name per quantity in every language
+- Names hold no dot, `_per_iter`, or rate token (`_per_sec`, `throughput`, `ops`), as rates are run context and never a gated metric
+- Decoders map tool-native names and member-case custom metrics (`gpuNs` -> `gpu_ns`) to these names
 
 | [INDEX] | [METRIC]                      | [MEANING]                                       |
 | :-----: | :---------------------------- | :---------------------------------------------- |

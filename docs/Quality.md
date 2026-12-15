@@ -47,7 +47,7 @@ Rows turn off for one reason each, in every language:
 
 Rules meet each condition before they turn on, whether custom or native:
 1. Reports hold a defect in every case
-2. Shortest edit silencing a report improves code
+2. Shortest edit silencing a report improves code with no added line or name, unless the growth buys a stronger language feature
 3. No second checker reports the same lines, and no rule asks for the opposite form
 4. Messages state the replacement, beyond naming the violation
 5. Rules name no project, path, or package of one repository, which arrive through configuration
@@ -68,6 +68,7 @@ Suppression comments are findings outside the scoped forms each language accepts
 |  [05]   | Python     | Ruff `PGH003`, `PGH004`, `RUF100`, `respect-type-ignore-comments`  | `ty: ignore[<rule>]`, `noqa: <code>` |
 |  [06]   | Swift      | SwiftLint `blanket_disable_command`, `superfluous_disable_command` | `swiftlint:disable:next <rule>`      |
 |  [07]   | C++        | None                                                               | `NOLINT` comments                    |
+|  [08]   | `ast-grep` | `--error=unused-suppression`                                       | `ast-grep-ignore: <rule>`            |
 
 Rules failing a condition, each found by asking what an author does to silence it:
 
@@ -81,30 +82,24 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [06]   | Copy of a native rule                                    | Native rule's fix                 | Native row                             |
 |  [07]   | Rule requiring a declaration, annotation, or comment     | Text no reader needs              | Type failing without the fact          |
 |  [08]   | Rule below error severity, or with suppressions          | Nothing, its report stays         | Error, or row off with its reason      |
+|  [09]   | Rule whose fix adds lines or names                       | Longer code passing the rule      | Fix that shortens, or no fix           |
+
+Nesting depth counts levels of logic (branch, loop, closure, conditional expression), and a depth rule turns on only beside a one-reader rule of its language refusing the extracted function. Native depth rows counting blocks alone stay off, naming the custom rule.
 
 ## [03]-[AST_GREP]
 
-`ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns what no rule API reaches:
-- Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), and type aliases in Swift and C++
+`ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns syntax shapes no rule API reaches:
+- Statement control flow in Swift, Bash, C++ (Objective-C++ and Metal included), and Python, and type aliases in Swift and C++
 - SDK traps grouped by framework (Swift frameworks, Blender `bpy`)
-- Metal shaders and headers they include, as clang-tidy parses no MSL (number tags, positional uniforms, fast function ranges)
-- Python syntax rules, as PEP 723 scripts outside each uv member reach no typed program
-- Bash quoting, and Bash embedded in YAML `run:` steps and JSON command strings, which `languageInjections` hand to Bash rules
+- Metal shaders and headers they include, as `clang-tidy` parses no MSL
+- Python shapes refurb cannot reach, as PEP 723 scripts outside each uv member build no typed program
+- Bash that ShellCheck never reads, in JSON command strings `languageInjections` hand to Bash rules
 - Duplicate JSON keys, and rule files of `ast-grep` itself
-- Fourth nesting levels in C#, Java, and Python, a C# conditional with an empty arm (`[]`, `null`, `None`) opening none
 
-C++ statements stay where no expression replaces them, and every other branch, loop, or wrapped form is a finding:
-- `@available` tests, as Clang reads them in an `if` condition alone
-- `switch` without `default` that returns a value from each case, as `-Wswitch-enum` reports an enumerator it lacks and a `?:` chain hides it
-- Loop of one generic algorithm over a step its callers pass, worklists and retried system calls included
-- Objective-C `.m` files, as C has no `std::optional`, ranges, or visitor
-
-Allocator and lock callbacks select with `?:` and `||`, which allocate nothing. Conditions spelled as a range, a filter, or a discarded value are a refused `if`, and effects a condition decides are commands a function returns.
-
-Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
-- Languages with an extended rule API (TypeScript, CSS, C#, Rust, Python) take new rules there, and `ast-grep` keeps what that API misses
+`ast-grep` never checks prose, comments, string content, Markdown, or names, as the `prose` step, compilers, native linters, and checker products read them with more context. Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
+- Languages with a rule API (TypeScript, CSS, C#, Rust, Python) take new rules there, and `ast-grep` keeps what that API misses
 - Rules state one construct with a message naming the replacement, and shared matchers sit in `utilDirs` per language
-- `hk` passes every changed file to `ast-grep` with SARIF output, so `sgconfig.yml` languages pick each rule's files and rule ids reach diagnostics
+- `sgconfig.yml` languages pick each rule's files from every file `hk` passes, and SARIF output brings rule ids to diagnostics
 - `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
 - `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, over grammars `sgconfig.yml` registers as custom languages
 
@@ -121,7 +116,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`              | Refurb plugin product, `ast-grep` | `[tool.ruff]`        |
 |  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`                 | `ast-grep`                        | `swift-format.json`  |
 |  [07]   | C++        | `cmake/package.cmake`      | `.clang-tidy`                   | `CustomChecks`, `ast-grep`        | `.clang-format`      |
-|  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                       | PMD `XPathRule`, `ast-grep`       | `google-java-format` |
+|  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                       | PMD `XPathRule`                   | `google-java-format` |
 |  [09]   | Shell      | None                       | `shellcheck`                    | `ast-grep`                        | `shfmt`              |
 |  [10]   | PowerShell | None                       | `PSScriptAnalyzerSettings.psd1` | None                              | `Invoke-Formatter`   |
 
@@ -146,110 +141,48 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [06]   | `knip`                      | Every workspace package            | Unused files, exports, and dependencies, import cycles    |
 |  [07]   | `publint`                   | Packed archive                     | `exports`, `imports`, and entry files a consumer resolves |
 
-Compiler:
-- Conformance reports a tsconfig option equal to its compiler default
-- `@effect/language-service` sets `"diagnostics": false` and serves editor inlays, as Effect defects belong to `effecttsgo` rows of oxlint
-- `effecttsgo` rule options (`barrelImportPackages`, `keyPatterns`) sit in that plugin entry, which the editor and oxlint both read
-
-Oxlint:
-- Every category is on as an error, with `typeAware` and `denyWarnings` set
-- `no-restricted-imports` names each package another dependency replaces, its message stating the replacement
-- `no-restricted-properties` and `no-restricted-globals` own members banned by name, in place of a custom rule per member
+- Effect defects belong to `effecttsgo` rows of oxlint, and `@effect/language-service` serves editor inlays alone
 - Third-party plugin rows derive from the plugin's rule list, minus rules needing parser services oxlint lacks
-- Overrides match files by role (`**/*.test.ts`, `**/*.worker.ts`), and `*.es5.ts` overrides drop rules asking for current syntax
 - Plugin rules receive syntax and scopes without types, so a defect needing types goes to `effecttsgo` or a type-aware native rule
-
-Checks over more than one package:
-- `.config/knip.config.ts` derives entry files from manifests, Nx targets, and Vite configurations, and `treatConfigHintsAsErrors` fails a stale row
-- `publint` reads the archive from the Nx `pack` target and checks the rewritten `exports`, `imports` and entry files a consumer resolves
-- Tests check rendered markup: `html-validate:recommended` over server output, `axe-core` over WCAG 2.2 AA tags in browser and end-to-end suites
-- `@rasm/vite/checks` fails a build on bundler warnings, cycles entering one bundle, and `hidden` source maps
 
 ### [04.2]-[CSS]
 
-Owners in order: Stylelint core row, plugin row, Stylelint plugin product rule, review.
-
-`.config/stylelint.config.ts` composes `stylelint-config-standard`, Project Wallace correctness, and the plugin product's config over CSS files `git ls-files` lists:
-- Each sheet reads its package’s other sheets and theme through `referenceFiles`. Excluding the current file preserves unsaved edits
-- Packages use their own `theme.config.ts` when present and fall back to the web UI theme they depend on
-- System colors, easing keywords, and color functions derive from the `css-tree` lexer that `@csstools/css-syntax-patches-for-csstree` extends
-- `NODE_OPTIONS=--throw-deprecation` fails a run on a plugin calling a removed member
-
-Stylesheet standards the rows enforce:
-- Colors, easings, and lengths a theme names are tokens, and `oklch()` is the color function tokens take
-- Logical properties replace physical ones in every writing direction
-- Every rule sits in a cascade layer, ordered by blockless `@layer` statements in the sheet and its reference files
-- Themes are one fact: one `color-scheme: light dark` at the web UI root tokens, every color token a `light-dark()` value
-- Defects needing browser-compat data or the cascade across selectors stay in review, as rules over them report correct code
+Owners in order: Stylelint core row, plugin row, Stylelint plugin product rule, review. Defects needing browser-compat data or the cascade across selectors stay in review, as rules over them report correct code.
 
 ### [04.3]-[CSHARP]
 
-Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbols` row, Roslyn analyzer product rule.
-
-C# checkers:
-- `.config/dotnet/.globalconfig` raises every analyzer diagnostic to error and turns on rules off by default, each `none` row naming its owner
+Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbols` row, Roslyn analyzer product rule:
 - Analyzer product rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
-- Taraz ships `BannedSymbols.txt` and `BannedSymbols.Library.txt` with BannedApiAnalyzers as a package dependency
-- Source builds reference BannedApiAnalyzers privately and import the same `BannedSymbols` files
-- File-based apps sit outside every project, so `hk` steps `dotnet-file-apps` and `dotnet-file-app-style` build and style each one
+- File-based apps sit outside every project, so `hk` step `dotnet-file-apps` builds and styles each one
 
 ### [04.4]-[RUST]
 
 Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, review.
 
-`[workspace.lints]` of `Cargo.toml` sets every level to `warn`:
-- `build.warnings = "deny"` in `.cargo/config.toml` fails the command on any finding once every unit finishes
-- Crates with findings still write the rmeta dependents check against, where a `deny` level drops it and hides them under `--keep-going`
-- Clippy groups `default`, `cargo`, `nursery`, and `pedantic` turn on whole, and restriction lints join by name
-- `clippy.toml` restricted paths each carry a reason naming the replacement
-- `rustfmt.toml` sets `error_on_line_overflow` and `error_on_unformatted`, so layout the formatter cannot fix fails
-- `[workspace.metadata.dylint]` loads the Dylint library for every member, one module per lint under the concept it checks
-
 ### [04.5]-[PYTHON]
 
-Owners in order: Ruff, ty, mypy, refurb plugin, `ast-grep`, review.
-
-Python checkers divide by what each one resolves:
-- Ruff selects every rule, preview included, and owns syntax, style, and members banned by name through `banned-api`
-- `flake8-tidy-imports` names packages imported lazily alone (`require-lazy`) and modules imported eagerly alone (`ban-lazy`)
-- `ty` owns types per uv root, every rule an error
-- `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`), disabling every code `ty` owns
+Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
+- `ty` owns types per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`)
+- Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy and eager import lists
 - `refurb` runs the refurb plugin product over a `mypy` build, so aliased imports and re-exports report and untyped receivers stay silent
-- `[tool.refurb]` disables each check Ruff runs, and `[tool.ruff.lint]` ignores each form a refurb check reads through types
-- `vulture` reports dead private names, as public names are API
+- Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time
+- `vulture` reports dead private names, as public names are API, through `hk` outside uv members and Nx inside them
 
 ### [04.6]-[SWIFT]
 
-Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review.
-
-Swift checkers:
-- `swiftSettings` of `Package.swift` enable upcoming features and treat warnings and selected diagnostic groups as errors
-- Rules of `.config/swift-format.json` replace the default set whole, so the file lists every enabled rule
-- `hk` runs strict SwiftLint with SourceKit and strict swift-format. SwiftLint has no configured analyzer rules
-- Nx builds Swift with the package or app settings. `Rasm-Package:analyze` checks Metal. C-family schemes also get `xcodebuild analyze`
-- `no-untyped-throws` checks production source signatures before macro expansion
-- `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
+Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review. `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files.
 
 ### [04.7]-[CPP]
 
-Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review.
-
-C, C++, Objective-C++, and Metal checkers:
-- `.config/cmake/package.cmake` compiles members with `-Weverything`, each `-Wno-*` row a decision, and root `CMakeLists.txt` makes warnings errors
-- `.clang-tidy` turns check groups on by glob and drops alias checks, which register the check they redirect to again and run its matchers twice
-- `CustomChecks` matchers run under `--experimental-custom-checks` as `custom-*` checks, naming included, and hold each shape whose test reads a type
-- `clang-analyzer-alpha.*` stays off but for checkers `.clang-tidy` names, which register under `--allow-enabling-analyzer-alpha-checkers` alone
-- `hk` checks the clang-tidy configuration and standalone fixtures and templates
-- `nx check` uses CMake lint presets, Swift package Clang flags, or the Darwin generator's compile database
-- `ast-grep` keeps what a matcher cannot see (comments, macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
+Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
+- `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
+- `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Metal shaders take the compiler, its analyzer, and a search of AIR for recursion, which Nx `analyze` and `hk` step `metal` share
-- `gersemi` formats CMake files, `cmake --list-presets` checks preset files, and `vcpkg format-manifest` formats `vcpkg.json`
 
 ### [04.8]-[CROSS_LANGUAGE]
 
 Checkers reading every language own facts no one file shows:
-- `jscpd` matches token runs across source, tests, and CSS, skipping comments and pinned benchmark inputs
-- Outside tests, structural comparison preserves calls and operators while normalizing local names and literals
+- `jscpd` matches token runs across source, tests, and CSS, and outside tests compares structure with local names and literals normalized
 - `nx conformance:check` owns dependency direction, targets, test layout, and tsconfig and export maps over the project graph
 
 ### [04.9]-[DATA_AND_TEXT]
@@ -265,35 +198,23 @@ Remaining file kinds hold one checker each:
 |  [05]   | Pkl             | `pkl-format`, `hk validate`             | None                                         |
 |  [06]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
 |  [07]   | Nix             | `nixfmt`                                | None                                         |
-|  [08]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl` `lint` profile              |
+|  [08]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl`                             |
 
 ## [05]-[RUNNERS]
 
-How `hk` and Nx select work
-
-| [INDEX] | [FACT]    | [HK]                                             | [NX]                                                 |
-| :-----: | :-------- | :----------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Unit      | Changed file                                     | Project target                                       |
-|  [02]   | Selection | Step `glob` over files Git reports               | Declared inputs and project graph                    |
-|  [03]   | Order     | Step `depends`                                   | Target `dependsOn`, builds of dependencies first     |
-|  [04]   | Cache     | Local for steps with `cache = true`              | Local and remote, by input hash                      |
-|  [05]   | Writes    | Fixes and formatting                             | Declared outputs                                     |
-|  [06]   | Finds     | Defects visible in one file and its type program | Consumers a change breaks, unused code, bad packages |
-
-Placement:
+`hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
 - Formatters and checkers reading one file are `hk` steps alone
-- Checkers reading a built dependency, a package archive, or the project graph are Nx targets alone
-- Linters reading types run in both: `hk` over changed files outside CI, Nx over every file of an affected project
-- Step `tsc` asks `nx affected` for `build--tsc` and `check--tsc` on changed projects and their consumers. Nx includes their required dependencies
+- Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets alone
+- `oxlint` and Stylelint run in both, `hk` linting and fixing changed files and Nx `check` covering each project
+- `hk` step `tsc` runs `nx affected` over `build--tsc` and `check--tsc`, so consumers in other programs are checked
+- CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
-- Each step sits under one CI profile, and steps under `local` (`oxlint`, `tsc`, `metal`) run outside profile `ci`, as Nx `check` owns them in CI
-- `check` exits nonzero on any finding, and `fix` writes only files whose content changes
-- Steps whose configuration decides results of unchanged files list it in `recheck_on`
+- `recheck_on` lists configuration deciding results of unchanged files
 - Hook `check` keeps a step's `depends` only on steps whose check writes files (`pmd` reads `javac` classes), and hook `fix` keeps every `depends`
-- Tools skip paths their own configuration ignores when `hk` passes them
-- Steps derive an `exclude` from a tool's configuration only where the tool fails a run whose every file it ignores (`oxfmt`)
+- Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - `cache = true` sits on steps whose result reads their files and `recheck_on` inputs alone, as `hk` keys a passed check on those contents
+- Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Builtin tests run in an empty folder, so a step naming a repository config writes that config into each case
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
@@ -351,6 +272,7 @@ Products build on host APIs and specification parsers:
 
 Fixes keep meaning in every case they apply to:
 - Rewrites keeping meaning in every reported case are fixes, and every other rewrite is a suggestion
+- Fixes leave lines and names level or fewer, and a rule with no such rewrite reports without a fix
 - Fixes keep authored formatting and compose: a fix re-reads current text, and later fixes and rules see the result
 - Suggestions stay within the consumer's stated language version, as Dylint reads each crate's `rust-version` before naming a nightly feature
 - Findings with no fix hold none, in place of a fix returning nothing

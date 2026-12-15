@@ -66,7 +66,7 @@ Names inside the project:
 - Subjects: command or program names users type (`foundry`, `derang`, `orchestrate-guard`)
 - Operations: subcommand, flag, or hook event measured (`version`, `initialize`, `pre-invocation`)
 - Suites: one per workload kind (`startup`), ecosystem `shell`
-- Inputs: named for the protocol message or document they hold
+- Inputs: named for the protocol message or document they hold, and jq generators `<operation>.jq`
 
 ## [03]-[WORKLOADS]
 

@@ -57,7 +57,8 @@ tests/support/cpp/
 Benchmark names are baseline and ledger keys, spelled from code names:
 - Names take `<package>/<operation>[/<variant>]` in `snake_case`, the operation being the function a case calls (`handles/find/shuffled`)
 - Parameters take `ArgName` or `ArgNames`, and a run reads `handles/find/shuffled/count:16384`
-- Variants a template parameter selects become a name segment
+- Variants a template parameter selects become a name segment, and Metal cases take `<area>/<kernel family>/<variant>`
+- Fixture builders take `<input>_of`, oracles `expected_<result>`, seeds `<package>_seed`, and user counters the names of `docs/benchmarks/gate.md`
 
 ## [03]-[WORKLOADS]
 

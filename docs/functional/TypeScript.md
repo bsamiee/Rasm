@@ -103,7 +103,7 @@ Each loop shape has one member that threads its state or ends it:
 |  [09]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list              |
 |  [10]   | Tokens of delimited text      | `text.replaceAll(Item, rewrite)` or `matchAll`, one pattern matching an item with its escapes         |
 |  [11]   | Groups between delimiters     | Delimiter indices zipped into bounds (`Array.zip([-1, ...cuts], [...cuts, n])`), each `slice`d        |
-|  [12]   | Effect per element            | `Effect.forEach`, `Stream.mapEffect`, each with `concurrency`                                         |
+|  [12]   | Effect per element            | `Effect.forEach`, `Stream.mapEffect`, `concurrency` set where elements run at once                    |
 |  [13]   | Effect until a condition      | `Effect.repeat` with `until` or a `Schedule`                                                          |
 
 ```ts
