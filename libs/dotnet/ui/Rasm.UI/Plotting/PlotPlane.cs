@@ -20,11 +20,23 @@ namespace Rasm.UI.Plotting;
 public readonly record struct PlaneAxis(PhysicalAxis Along, Axis Axis);
 
 public closed record PlotPlane : IInterpolated<PlotPlane> {
-    public abstract Option<Axis> Dimension(PhysicalAxis along);
+    public Option<Axis> Dimension(PhysicalAxis along)
+        => this switch {
+            Cartesian { X: var x, Y: var y } => Some(along.Map(horizontal: x, vertical: y)),
+            Mapped { X: var x, Y: var y } => Some(along.Map(horizontal: x, vertical: y)),
+            Track { Along: var held, Axis: var axis } when held == along => Some(axis),
+            Track => None,
+            Polar { Angle: var angle, Radius: var radius } => along.Map(horizontal: Some(angle), vertical: radius),
+        };
 
     public Seq<PlaneAxis> Dimensions => toSeq(PhysicalAxis.Items).Choose(along => Dimension(along).Map(axis => new PlaneAxis(along, axis)));
 
-    public virtual Option<Factor> Aspect => None;
+    public Option<Factor> Aspect
+        => this switch {
+            Cartesian or Track => None,
+            Polar => Some(Factor.Unit),
+            Mapped { World: var world } => Factor.Validated(world.Width / world.Height).ToOption(),
+        };
 
     public Option<Factor> Proportion
         => Aspect || (from x in Dimension(PhysicalAxis.Horizontal)
@@ -34,9 +46,10 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public Vector2 Center => Value(new SKPoint(0.5f, 0.5f));
 
-    public PlotFrame In(SKRect content) => Boxed(Aspect.Match(Some: ratio => content.AspectFit(new SKSize((float)ratio, 1f)), None: () => content));
-
-    private PlotFrame Boxed(SKRect box) => new(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
+    public PlotFrame In(SKRect content) {
+        SKRect box = Aspect.Map(ratio => content.AspectFit(new SKSize((float)ratio, 1f))).IfNone(content);
+        return new PlotFrame(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
+    }
 
     public Vector2 Value(SKPoint square) {
         Span<Vector2> at = [square];
@@ -59,13 +72,17 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     internal float Bandwidth => Ruler(PhysicalAxis.Horizontal).Bandwidth;
 
-    internal virtual bool Separable => true;
+    internal bool Separable => this is Cartesian or Track;
 
     internal Axis Ruler(PhysicalAxis along) => Dimension(along).IfNone(Cartesian.Unit.X);
 
     internal Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
 
-    internal virtual Option<Vector2> Rotated(Vector2 value, float radians) => None;
+    internal Option<Vector2> Rotated(Vector2 value, float radians)
+        => this switch {
+            Polar { Angle: var angle } => Some(value with { X = angle.Constrained(value.X + radians / MathF.Tau * angle.Domain.Span) }),
+            Cartesian or Track or Mapped => None,
+        };
 
     internal virtual void Projected(Span<Vector2> fractions) { }
 
@@ -96,7 +113,11 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         return fractions;
     }
 
-    internal virtual float Length(PhysicalAxis along) => 1f;
+    internal float Length(PhysicalAxis along)
+        => this switch {
+            Polar => along.Map(horizontal: MathF.PI, vertical: 0.5f),
+            Cartesian or Track or Mapped => 1f,
+        };
 
     internal virtual void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at) {
         (SKPoint from, SKPoint to) = pen.Snapped(frame.Matrix.MapPoint(held.With(Vector2.Zero, at)), frame.Matrix.MapPoint(held.With(Vector2.One, at)));
@@ -124,14 +145,20 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     internal (float Low, float High)[] Spans(PhysicalAxis along, Option<AxisRange> band)
         => band.Match(Some: held => Ruler(along).Spans(held.From, held.To), None: static () => [(0f, 1f)]);
 
-    internal static Vector2[] Densified(Vector2[] fractions, bool closed, int density)
-        => [.. Enumerable.Range(0, closed ? fractions.Length : fractions.Length - 1).SelectMany(index => {
-            (Vector2 from, Vector2 to) = (fractions[index], fractions[(index + 1) % fractions.Length]);
-            int steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(to.X - from.X, to.Y - from.Y)) * density)));
-            return Enumerable.Range(0, steps).Select(step => Vector2.Lerp(from, to, step / (float)steps));
-        }), .. closed ? [] : fractions.AsSpan(fractions.Length - 1)];
-
-    private protected abstract Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map);
+    private Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
+        => this switch {
+            Cartesian { X: var x, Y: var y } => from across in map(PhysicalAxis.Horizontal, x)
+                                                from up in map(PhysicalAxis.Vertical, y)
+                                                select (PlotPlane)new Cartesian(across, up),
+            Track track => map(track.Along, track.Axis).Map(axis => (PlotPlane)(track with { Axis = axis })),
+            Polar { Angle: var angle, Radius: var radius } => from turned in map(PhysicalAxis.Horizontal, angle)
+                                                              from reached in radius.Traverse(held => map(PhysicalAxis.Vertical, held)).As()
+                                                              select (PlotPlane)new Polar(turned, reached),
+            Mapped mapped => from across in map(PhysicalAxis.Horizontal, mapped.X)
+                             from up in map(PhysicalAxis.Vertical, mapped.Y)
+                             from rebounded in mapped.Rebounded(across, up)
+                             select (PlotPlane)rebounded,
+        };
 
     private protected void Valued(Span<Vector2> fractions)
         => Laned(fractions, static (plane, across, up, _) => {
@@ -155,31 +182,14 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public sealed record Cartesian(Axis X, Axis Y) : PlotPlane {
         public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
-
-        public override Option<Axis> Dimension(PhysicalAxis along) => Some(along.Map(horizontal: X, vertical: Y));
-
-        private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
-            => from x in map(PhysicalAxis.Horizontal, X)
-               from y in map(PhysicalAxis.Vertical, Y)
-               select (PlotPlane)new Cartesian(x, y);
     }
 
     public sealed record Track(PhysicalAxis Along, Axis Axis) : PlotPlane {
-        public static Track Unit(PhysicalAxis along) => new(along, new Axis.Linear(AxisRange.Unit));
-
-        public override Option<Axis> Dimension(PhysicalAxis along) => along == Along ? Some(Axis) : None;
-
-        private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map) => map(Along, Axis).Map(axis => (PlotPlane)(this with { Axis = axis }));
+        public static Track Unit(PhysicalAxis along) => new(along, Cartesian.Unit.X);
     }
 
     public sealed record Polar(Axis Angle, Option<Axis> Radius) : PlotPlane {
-        public override Option<Factor> Aspect => Some(Factor.Unit);
-
-        public override Option<Axis> Dimension(PhysicalAxis along) => along.Map(horizontal: Some(Angle), vertical: Radius);
-
-        internal override bool Separable => false;
-
-        internal override Option<Vector2> Rotated(Vector2 value, float radians) => Some(value with { X = Angle.Constrained(value.X + radians / MathF.Tau * Angle.Domain.Span) });
+        public static Polar Unit { get; } = new(new Axis.Periodic(AxisRange.Unit, 0, 0), Some(Cartesian.Unit.Y));
 
         internal override void Projected(Span<Vector2> fractions)
             => Laned(fractions, static (_, turn, radius, sine) => {
@@ -204,8 +214,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             });
             Valued(square);
         }
-
-        internal override float Length(PhysicalAxis along) => along.Map(horizontal: MathF.PI, vertical: 0.5f);
 
         internal override void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at)
             => held.Switch(
@@ -236,11 +244,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             }
         }
 
-        private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
-            => from angle in map(PhysicalAxis.Horizontal, Angle)
-               from radius in Radius.Traverse(held => map(PhysicalAxis.Vertical, held)).As()
-               select (PlotPlane)new Polar(angle, radius);
-
         private static float Half(PlotFrame frame) => MathF.Abs(frame.Matrix.ScaleX) / 2f;
 
         private static SKRect Oval(SKPoint center, float radius) => SKRect.Create(center.X - radius, center.Y - radius, 2f * radius, 2f * radius);
@@ -250,17 +253,14 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         private readonly Action<Span<Vector2>> _forward;
         private readonly Action<Span<Vector2>> _inverse;
         private readonly Func<AxisRange, AxisRange, SKRect> _bounds;
-        private readonly SKRect _world;
 
         private Mapped(Axis x, Axis y, Action<Span<Vector2>> forward, Action<Span<Vector2>> inverse, Func<AxisRange, AxisRange, SKRect> bounds, SKRect world)
-            => (X, Y, _forward, _inverse, _bounds, _world) = (x, y, forward, inverse, bounds, world);
+            => (X, Y, _forward, _inverse, _bounds, World) = (x, y, forward, inverse, bounds, world);
 
         public Axis X { get; }
         public Axis Y { get; }
 
-        public override Option<Factor> Aspect => Factor.Validated(_world.Width / _world.Height).ToOption();
-
-        public override Option<Axis> Dimension(PhysicalAxis along) => Some(along.Map(horizontal: X, vertical: Y));
+        internal SKRect World { get; }
 
         public static Fin<Mapped> Validated(Axis x, Axis y, Func<Vector2, Vector2> place, Func<Vector2, Vector2> unplace, Func<AxisRange, AxisRange, SKRect> bounds)
             => Bounded(x, y, Each(place), Each(unplace), bounds);
@@ -268,25 +268,25 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         public static Fin<Mapped> Validated(Axis longitude, Axis latitude, MathTransform projection, Func<AxisRange, AxisRange, SKRect> bounds)
             => Bounded(longitude, latitude, Transformed(projection), Transformed(projection.Inverse()), bounds);
 
-        internal override bool Separable => false;
+        internal Option<Mapped> Rebounded(Axis x, Axis y) => Bounded(x, y, _forward, _inverse, _bounds).ToOption();
 
         internal override void Projected(Span<Vector2> fractions) {
             Valued(fractions);
             _forward(fractions);
             Laned(fractions, (_, across, up, _) => {
-                TensorPrimitives.Subtract(across, _world.Left, across);
-                TensorPrimitives.Divide(across, _world.Width, across);
-                TensorPrimitives.Subtract(up, _world.Top, up);
-                TensorPrimitives.Divide(up, _world.Height, up);
+                TensorPrimitives.Subtract(across, World.Left, across);
+                TensorPrimitives.Divide(across, World.Width, across);
+                TensorPrimitives.Subtract(up, World.Top, up);
+                TensorPrimitives.Divide(up, World.Height, up);
             });
         }
 
         internal override void Unprojected(Span<Vector2> square) {
             Laned(square, (_, across, up, _) => {
-                TensorPrimitives.Multiply(across, _world.Width, across);
-                TensorPrimitives.Add(across, _world.Left, across);
-                TensorPrimitives.Multiply(up, _world.Height, up);
-                TensorPrimitives.Add(up, _world.Top, up);
+                TensorPrimitives.Multiply(across, World.Width, across);
+                TensorPrimitives.Add(across, World.Left, across);
+                TensorPrimitives.Multiply(up, World.Height, up);
+                TensorPrimitives.Add(up, World.Top, up);
             });
             _inverse(square);
         }
@@ -297,12 +297,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         internal override void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, (float Low, float High)[] across, (float Low, float High)[] up)
             => System.Array.ForEach(across, x => System.Array.ForEach(up, y =>
                 path.AddPoly(frame.Walked([new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)], closed: true, pen), close: true)));
-
-        private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
-            => from x in map(PhysicalAxis.Horizontal, X)
-               from y in map(PhysicalAxis.Vertical, Y)
-               from mapped in Bounded(x, y, _forward, _inverse, _bounds).ToOption()
-               select (PlotPlane)mapped;
 
         private static Fin<Mapped> Bounded(Axis x, Axis y, Action<Span<Vector2>> forward, Action<Span<Vector2>> inverse, Func<AxisRange, AxisRange, SKRect> bounds) {
             SKRect world = bounds(x.Domain, y.Domain);

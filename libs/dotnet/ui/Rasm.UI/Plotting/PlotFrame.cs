@@ -17,11 +17,7 @@ public sealed record PlotFrame {
     public PlotPlane Plane { get; init; }
     public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
 
-    public SKPoint Point(Vector2 value) {
-        Span<Vector2> at = [value];
-        Plane.Wrapped(at);
-        return Projected(at[0]);
-    }
+    public SKPoint Point(Vector2 value) => Placed([value])[0];
 
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
@@ -79,11 +75,7 @@ public sealed record PlotFrame {
         return placed;
     }
 
-    internal SKPoint Projected(Vector2 fractions) {
-        Span<Vector2> at = [fractions];
-        Plane.Projected(at);
-        return Matrix.MapPoint(at[0]);
-    }
+    internal SKPoint Projected(Vector2 fractions) => Projected([fractions])[0];
 
     internal SKPoint[] Projected(Vector2[] fractions) {
         SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
@@ -98,7 +90,16 @@ public sealed record PlotFrame {
 
     internal int Density(Pen pen) => int.Max(2, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(Matrix.ScaleX, Matrix.ScaleY)) * pen.Density)));
 
-    internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) => Projected(Plane.Separable || fractions.Length is 0 ? fractions : PlotPlane.Densified(fractions, closed, Density(pen)));
+    internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) {
+        int density = Density(pen);
+        return Projected(Plane.Separable || fractions.Length is 0 ? fractions : [
+            .. from pair in fractions.Zip(closed ? [.. fractions[1..], fractions[0]] : fractions[1..])
+               let steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(pair.Second.X - pair.First.X, pair.Second.Y - pair.First.Y)) * density)))
+               from step in Enumerable.Range(0, steps)
+               select Vector2.Lerp(pair.First, pair.Second, step / (float)steps),
+            .. closed ? [] : fractions[^1..],
+        ]);
+    }
 
     internal PlotFrame Near(SKPoint local, float reach)
         => (from inverse in _inverse.Filter(_ => Plane.Separable)
@@ -111,7 +112,7 @@ public sealed record PlotFrame {
             from plane in Plane.WithDomain(PhysicalAxis.Horizontal, shown)
             select new PlotFrame(plane, Matrix.PreConcat(SKMatrix.CreateScaleTranslation(high - low, 1f, low, 0f)))).IfNone(this);
 
-    internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(held => Plane.Value(held.MapPoint(local)));
+    internal Option<Vector2> Valued(SKPoint local) => Valued([local]).Map(static values => values[0]);
 
     internal Option<Vector2[]> Valued(SKPoint[] local)
         => _inverse.Map(held => {
@@ -139,23 +140,20 @@ internal sealed record Pen(float Stroke, float Spacing) {
 
     internal float Density => Device.MapRadius(1f);
 
-    internal SKPoint Snapped(SKPoint local) {
-        SKPoint device = Device.MapPoint(local);
-        return Local(new SKPoint(Grid(device.X, 0f), Grid(device.Y, 0f)), local);
-    }
+    internal SKPoint Snapped(SKPoint local) => Snapped(local, 0f, Vector2.One);
 
     internal (SKPoint From, SKPoint To) Snapped(SKPoint from, SKPoint to)
         => (Start: Device.MapPoint(from), End: Device.MapPoint(to), Half: MathF.Round(Device.MapRadius(Stroke), MidpointRounding.ToEven) / 2f) switch {
-            var held when held.Start.X.CompareTo(held.End.X) is 0 =>
-                (Local(held.Start with { X = Grid(held.Start.X, held.Half) }, from), Local(held.End with { X = Grid(held.End.X, held.Half) }, to)),
-            var held when held.Start.Y.CompareTo(held.End.Y) is 0 =>
-                (Local(held.Start with { Y = Grid(held.Start.Y, held.Half) }, from), Local(held.End with { Y = Grid(held.End.Y, held.Half) }, to)),
+            var held when held.Start.X.CompareTo(held.End.X) is 0 => (Snapped(from, held.Half, Vector2.UnitX), Snapped(to, held.Half, Vector2.UnitX)),
+            var held when held.Start.Y.CompareTo(held.End.Y) is 0 => (Snapped(from, held.Half, Vector2.UnitY), Snapped(to, held.Half, Vector2.UnitY)),
             _ => (from, to),
         };
 
-    private static float Grid(float device, float offset) => MathF.Round(device - offset, MidpointRounding.ToEven) + offset;
-
-    private SKPoint Local(SKPoint device, SKPoint local) => _inverse.Map(held => held.MapPoint(device)).IfNone(local);
+    private SKPoint Snapped(SKPoint local, float offset, Vector2 lanes)
+        => (from inverse in _inverse
+            let device = (Vector2)Device.MapPoint(local)
+            let shift = new Vector2(offset)
+            select inverse.MapPoint(Vector2.Lerp(device, Vector2.Round(device - shift, MidpointRounding.ToEven) + shift, lanes))).IfNone(local);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

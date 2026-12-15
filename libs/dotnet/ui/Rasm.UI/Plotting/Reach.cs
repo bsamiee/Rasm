@@ -15,7 +15,11 @@ public sealed record Reach {
 
     public static Reach Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
 
-    public Option<AxisRange> Range => float.IsPositiveInfinity(_high - _low) ? Some(new AxisRange(-float.MaxValue / 2f, float.MaxValue / 2f)) : AxisRange.Around(_low, _high);
+    public Option<AxisRange> Range
+        => (_high - _low) switch {
+            float.PositiveInfinity => Some(new AxisRange(-float.MaxValue / 2f, float.MaxValue / 2f)),
+            _ => AxisRange.Around(_low, _high),
+        };
 
     public Option<AxisRange> Positive => AxisRange.Around(_least, _high);
 
