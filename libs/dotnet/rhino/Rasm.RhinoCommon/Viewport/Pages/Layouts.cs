@@ -135,9 +135,9 @@ public static class Layouts {
                            Step.Of<ObjectAttributes>(held => held.SetUserString(style.Key, name))])
                        .Bind(staged => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition, Transform.Identity, staged))))))
                    .Map(static _ => unit)).As()
-           from purged in Products.Each(stale.Map(static mark => mark.Key).Distinct().Map(key => IO.lift(() => Optional(doc.InstanceDefinitions.Find(key))
-               .Filter(static unused => !unused.InUse(0))
-               .Iter(unused => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true)))))
+           from purged in Products.Each(stale.Map(static mark => mark.Key).Distinct().Map(key =>
+               IO.lift(() => Optional(doc.InstanceDefinitions.Find(key)).Filter(static unused => !unused.InUse(0)))
+                   .Bind(found => found.Traverse(unused => Products.Accepted(() => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true))).As())))
            select unit;
 
     private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<DrawnMark> marks)

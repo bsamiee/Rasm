@@ -41,8 +41,10 @@ public closed record PageMark {
                 select drawn,
             Line line => IO.lift(() => page.Pdf.DrawPolyline(
                 page.Number, [page.Placed(line.Start), page.Placed(line.Next), .. line.Rest.Map(page.Placed)], Conversions.Unset(line.Fill), line.Stroke, page.Dots(line.Width))),
-            Image image => IO.pure(page.Placed((image.Corner.X, image.Corner.Y + image.Extent.Height))).Bind(at => IO.lift(() => page.Pdf.DrawBitmap(
-                page.Number, image.Bitmap, at.X, at.Y, page.Dots(image.Extent.Width), page.Dots(image.Extent.Height), (float)double.RadiansToDegrees(image.Rotation)))),
+            Image image => IO.lift(() => {
+                PointF at = page.Placed((image.Corner.X, image.Corner.Y + image.Extent.Height));
+                page.Pdf.DrawBitmap(page.Number, image.Bitmap, at.X, at.Y, page.Dots(image.Extent.Width), page.Dots(image.Extent.Height), (float)double.RadiansToDegrees(image.Rotation));
+            }),
         };
 }
 

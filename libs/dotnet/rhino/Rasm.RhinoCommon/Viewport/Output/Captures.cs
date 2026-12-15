@@ -68,7 +68,7 @@ public static class Captures {
     private static IO<(FileExtension Extension, Seq<Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>> Items)> Planned(RhinoDoc doc, CaptureOutput output)
         => output switch {
             CaptureOutput.Pdf pdf => IO.pure((FileExtension.Create(".pdf"), Seq(Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                from file in use(Products.Of(static () => FilePdf.Create()))
+                from file in Products.Of(static () => FilePdf.Create())
                 from added in toSeq(pdf.Pages).MapM(page => page.Added(doc, file, pdf.Text, pdf.Layers))
                 from written in IO.lift(() => file.Write(stream))
                 select written)))),

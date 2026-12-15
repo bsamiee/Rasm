@@ -24,14 +24,9 @@ public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
     public IO<T> Read<T>(Func<PixelView, T> read) => IO.lift(() => Native.Available ? Drawn(read) : Fin.Fail<T>(Fault.Of(RhinoReason.Unavailable, nameof(PageTile)))).OnMainThread;
 
     private unsafe Fin<T> Drawn<T>(Func<PixelView, T> read)
-        => Native.Rows<rasm_rhino_pixels, Fin<T>>(this, pixels => Viewed(pixels, read), rows => HostNative.rasm_rhino_print_tile_draw(
+        => Native.Rows<rasm_rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => HostNative.rasm_rhino_print_tile_draw(
                 (void*)Interop.NativeNonConstPointer(Page), (void*)Attributes.Map(ConstPointer).IfNone(0), Area, *rows), this)
             .Bind(static rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(PageTile))).Bind(static only => only));
-
-    private static unsafe Fin<T> Viewed<T>(rasm_rhino_pixels pixels, Func<PixelView, T> read)
-        => DisplayPixelFormat.TryGet(pixels.format, out DisplayPixelFormat? format)
-            ? read(new PixelView(pixels.region.Size, checked((int)pixels.stride), format, new ReadOnlySpan<byte>(pixels.data, checked((int)pixels.length)), pixels.bottom_up))
-            : Fin.Fail<T>(Fault.Of(RhinoReason.Mismatched, pixels.format));
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
     private static extern nint ConstPointer(DisplayPipelineAttributes attributes);
