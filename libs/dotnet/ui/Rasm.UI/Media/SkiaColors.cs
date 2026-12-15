@@ -17,10 +17,11 @@ internal static class SkiaColors {
     extension(SKColorF color) {
         internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
 
-        internal double Contrast(SKColorF ground) => Contrasted(color.ToUnicolour(), ground.WithAlpha(1f).ToUnicolour());
+        internal double Contrast(SKColorF ground) {
+            Unicolour opaque = ground.WithAlpha(1f).ToUnicolour();
+            return color.ToUnicolour().Blend(opaque, BlendMode.Normal).Contrast(opaque);
+        }
 
         internal SKColorFilter Tinting() => new SKRuntimeEffectUniforms(s_tint.Effect) { ["tint"] = color }.Using(static uniforms => s_tint.Effect.ToColorFilter(uniforms));
     }
-
-    private static double Contrasted(Unicolour color, Unicolour opaque) => color.Over(opaque).Contrast(opaque);
 }

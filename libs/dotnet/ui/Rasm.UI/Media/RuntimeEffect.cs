@@ -41,43 +41,36 @@ internal sealed record RuntimeEffect {
 
     // --- [STATE]
 
-    private RuntimeEffect(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children)
-        => (Program, Reads, Colors, Lengths, Children) = (program, toSeq(program.Uniforms).Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(),
-            colors, lengths, children);
+    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children)
+        => (Program, Reads, Colors, Lengths, Children, Inputs) = (program, reads, colors, lengths, children,
+            PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs).Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
 
     private SKRuntimeEffect Program { get; }
     private Seq<Uniform> Reads { get; }
     private HashMap<string, ColorValue> Colors { get; }
     private HashMap<string, StyleLength> Lengths { get; }
     private HashMap<string, Material> Children { get; }
-
-    internal PaintInputs Inputs
-        => PaintInputs.Of(Children.Values.ToSeq().Map(static child => child.Inputs)
-            .Add(new(Reads.Exists(static read => read == Uniform.Clock), Reads.Exists(static read => read == Uniform.Pointer), [])));
+    internal PaintInputs Inputs { get; }
 
     // --- [VALIDATION]
 
     internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children)
         => compile(sksl, out string errors) switch {
             null => Fault.Of(UIReason.Refused, errors),
-            var program => new RuntimeEffect(program, colors, lengths, children).Checked.MapFail(refused => program.Using(_ => refused)),
+            var program => new RuntimeEffect(program, toSeq(program.Uniforms).Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children).Checked,
         };
-
-    private Fin<RuntimeEffect> Checked => (Absent(Stray), Absent(Unbound), Typed).Apply((_, _, _) => this).As();
 
     private Seq<string> Stated => Colors.Keys.ToSeq() + Lengths.Keys.ToSeq();
 
-    private Seq<string> Stray
-        => Stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal)) + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal));
-
-    private Seq<string> Unbound
-        => toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !Colors.ContainsKey(name) && !Lengths.ContainsKey(name))
-            + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name));
-
-    private Fin<Unit> Typed
-        => Try.lift(() => new SKRuntimeEffectUniforms(Program).Using(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())))))
-            .Run()
-            .MapFail(error => Fault.Of(UIReason.Refused, Stated, inner: error));
+    private Fin<RuntimeEffect> Checked
+        => (Absent(Stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal)) + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
+                Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !Colors.ContainsKey(name) && !Lengths.ContainsKey(name))
+                    + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name))),
+                Try.lift(() => new SKRuntimeEffectUniforms(Program).Using(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())))))
+                    .Run()
+                    .MapFail(error => Fault.Of(UIReason.Refused, Stated, inner: error)))
+            .Apply((_, _, _) => this).As()
+            .MapFail(refused => Program.Using(_ => refused));
 
     private static Fin<Unit> Absent(Seq<string> names) => Fault.Unless(names.IsEmpty, UIReason.Missing, names);
 

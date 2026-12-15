@@ -1,3 +1,4 @@
+using Rasm.UI.Rendering;
 using SkiaSharp;
 
 namespace Rasm.UI.Media;
@@ -20,10 +21,10 @@ public sealed record Shadow(ColorValue Color, float Blur) {
             < 0f and var shrunk => SKImageFilter.CreateErode(-shrunk, -shrunk),
             _ => null,
         };
-        using SKImageFilter moved = SKImageFilter.CreateOffset(X, Y, morphed);
-        using SKImageFilter blurred = SKImageFilter.CreateBlur(Blur, Blur, moved);
-        using SKImageFilter? hollowed = Inside ? SKImageFilter.CreateBlendMode(SKBlendMode.DstOut, background: null, foreground: blurred) : null;
+        using SKImageFilter cast = SKImageFilter.CreateDropShadowOnly(X, Y, Blur, Blur, SKColors.Black, morphed);
         using SKColorFilter tinted = color.Tinting();
-        return SKImageFilter.CreateColorFilter(tinted, hollowed ?? blurred);
+        return Inside
+            ? SKImageFilter.CreateBlendMode(SKBlendMode.DstOut, background: null, foreground: cast).Using(hollowed => SKImageFilter.CreateColorFilter(tinted, hollowed))
+            : SKImageFilter.CreateColorFilter(tinted, cast);
     }
 }
