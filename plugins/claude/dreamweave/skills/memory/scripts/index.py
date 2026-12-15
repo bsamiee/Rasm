@@ -23,7 +23,8 @@ lazy import tempfile
 lazy import textwrap
 
 from cyclopts import App, Parameter
-from expression import Error, Ok, option, Result
+from expression import Error, fst, Ok, option, Result, snd
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 lazy import portalocker
@@ -46,7 +47,6 @@ _LOCK_NAME = ".dreamweave.lock"
 _FRONTMATTER_LIMIT = 30
 _DESCRIPTION_LIMIT = 150
 _RECALL_BYTES = 4096
-_ENCODER = msgspec.json.Encoder()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -141,8 +141,8 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
         case Error():
             return kept, (_Issue("error", path.name, 1, "encoding: invalid UTF-8"), *oversize), None
         case Ok(text):
-            found = re.match(r"---\r?\n((?s:.*?))(?:^(---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)
-            body = text if found is None else "\n" * found[0].count("\n") + text[found.end() :]
+            found = re.match(r"---\r?\n(?P<header>(?s:.*?))(?:^(?P<close>---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)
+            body = text if found is None else "\n" * text.count("\n", 0, found.end()) + text[found.end() :]
             encoded = body.encode()
             links = tuple(
                 _Issue("error", path.name, line, message)
@@ -160,11 +160,11 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
                 option
                 .of_optional(found)
                 .to_result((1, "absent"))
-                .filter_with(lambda hit: hit[2] is not None, lambda _: (1, "unclosed opening '---'"))
-                .filter_with(lambda hit: hit[2] != "...", lambda hit: (hit[1].count("\n") + 2, "closed with '...' instead of '---'"))
-                .filter_with(lambda hit: hit[1].count("\n") + 2 <= _FRONTMATTER_LIMIT, lambda _: (1, f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"))
-                .bind(lambda hit: _frontmatter(hit[1]).map_error(_located))
-                .map_error(lambda refused: (refused[0], f"frontmatter: {refused[1]}, index line {'kept' if path.stem in listed else 'bare'}"))
+                .filter_with(lambda hit: hit["close"] is not None, lambda _: (1, "unclosed opening '---'"))
+                .filter_with(lambda hit: hit["close"] != "...", lambda hit: (hit["header"].count("\n") + 2, "closed with '...' instead of '---'"))
+                .filter_with(lambda hit: hit["header"].count("\n") + 2 <= _FRONTMATTER_LIMIT, lambda _: (1, f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"))
+                .bind(lambda hit: _frontmatter(hit["header"]).map_error(_located))
+                .map_error(lambda refused: (fst(refused), f"frontmatter: {snd(refused)}, index line {'kept' if path.stem in listed else 'bare'}"))
             )
             match header:
                 case Ok(front):
@@ -182,30 +182,30 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
 # --- [INDEXING]
 
 
-def _indexed(memory: Path, /) -> tuple[str, str, tuple[_Issue, ...]]:
+def _indexed(memory: Path, /) -> tuple[str, tuple[_Issue, ...]]:
     previous = catch(Path.read_text, exception=FileNotFoundError)(memory / _INDEX_NAME, encoding="utf-8").default_value("")
-    lines = tuple((number, line, re.fullmatch(r"## [^\s#]+|- \[([^\]\n]+)\]\(\1\.md\)(?: — .+)?", line)) for number, line in enumerate(previous.split("\n"), 1) if line.strip())
-    listed = frozendict({hit[1]: line for _, line, hit in lines if hit and hit[1]})
+    lines = tuple((number, line, re.fullmatch(r"## [^\s#]+|- \[(?P<stem>[^\]\n]+)\]\((?P=stem)\.md\)(?: — .+)?", line)) for number, line in enumerate(previous.split("\n"), 1) if line.strip())
+    listed = frozendict({stem: line for _, line, hit in lines if hit and (stem := hit["stem"])})
     foreign = (_Issue("warning", _INDEX_NAME, number, f"line dropped: {textwrap.shorten(line, _DESCRIPTION_LIMIT)}") for number, line, hit in lines if not hit)
     paths = frozendict({path.stem: path for path in memory.glob(_TOPIC) if path.name != _INDEX_NAME})
     fields = frozendict({stem: stem.partition("-")[0] for stem in paths})
     read = frozendict(zip(paths, map(partial(_entry, listed, paths), paths.values()), strict=True))
     shared = Counter(fields.values())
     headings = frozendict({fields[stem]: f"## {fields[stem]}\n" for stem, (*_, kind) in read.items() if shared[fields[stem]] > 1 and kind in {"project", "reference"}})
-    entries = sorted((headings.get(fields[stem], ""), stem, index_line) for stem, (index_line, *_) in read.items())
-    text = "\n".join(heading + "".join(f"{line}\n" for *_, line in group) for heading, group in groupby(entries, key=lambda entry: entry[0]))
+    entries = sorted((headings.get(fields[stem], ""), (stem, index_line)) for stem, (index_line, *_) in read.items())
+    text = "\n".join(heading + "".join(f"{line}\n" for _, (_, line) in group) for heading, group in groupby(entries, key=fst))
     sized = (
         _Issue("error" if size > limit else "warning", _INDEX_NAME, 1, f"index: {size} {unit}, {f'load limit {limit}' if size > limit else f'compaction from {limit * 4 // 5}'}")
         for size, (limit, unit) in zip((text.count("\n"), len(text.strip().encode("utf-16-le")) // 2), ((200, "lines"), (25_000, "characters")), strict=True)
         if size * 5 >= limit * 4
     )
     issues = (*foreign, *(issue for _, found, _ in read.values() for issue in found), *sized)
-    return previous, text, tuple(sorted(issues, key=lambda issue: (issue.path, issue.line, issue.message)))
+    return text, tuple(sorted(issues, key=lambda issue: (issue.path, issue.line, issue.message)))
 
 
-def _written(target: Path, previous: str, text: str, /) -> None:
-    match text:
-        case _ if text == previous:
+def _written(target: Path, text: str, /) -> None:
+    match catch(Path.read_text, exception=FileNotFoundError)(target, encoding="utf-8").default_value(""):
+        case unchanged if unchanged == text:
             return
         case _:
             with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as staging:
@@ -235,7 +235,7 @@ def _emitted(rows: tuple[_Row, ...] | None, /) -> int:
         case None:
             return 0
         case _:
-            sys.stdout.buffer.write(_ENCODER.encode_lines(rows))
+            sys.stdout.buffer.write(msgspec.json.Encoder().encode_lines(rows))
             return int(any(map(_fails, rows)))
 
 
@@ -302,12 +302,12 @@ def _reversal(repo: pygit2.Repository, /) -> Result[tuple[pygit2.Commit, pygit2.
         case _:
             head = repo.head.peel(pygit2.Commit)
             newest = repo.walk(head.id, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
-            walked = accumulate(newest, lambda held, commit: (held[0] | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
+            walked = accumulate(newest, lambda held, commit: (fst(held) | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
             match next((commit for reverted, commit in walked if commit.message_trailers.get("Source") == "dream" and str(commit.id) not in reverted), None):
                 case None:
                     return Error(_Refusal("undo: no un-reverted dream commit found"))
                 case target:
-                    before = _tree(repo, target.parents[0] if target.parents else None)
+                    before = _tree(repo, next(iter(target.parents), None))
                     undone = sorted(delta.new_file.path for delta in before.diff_to_tree(target.tree).deltas if delta.new_file.path != _INDEX_NAME)
                     match sorted(frozenset(undone) & {delta.new_file.path for delta in target.tree.diff_to_tree(head.tree).deltas}):
                         case []:
@@ -346,8 +346,8 @@ def commit(
             return (_Refusal(f"{memory}: not a directory"),)
         case _:
             with _opened(memory) as (repo, fresh):
-                previous, text, issues = _indexed(memory)
-                _written(memory / _INDEX_NAME, previous, text)
+                text, issues = _indexed(memory)
+                _written(memory / _INDEX_NAME, text)
                 statuses = repo.status()
                 graded = _graded(issues, () if fresh else statuses)
                 held = frozenset(issue.path for issue in graded if issue.severity == "error")
@@ -360,9 +360,7 @@ def commit(
                 topics = [path.removesuffix(".md") for path in committed if path != _INDEX_NAME]
                 match committed:
                     case [_, *_] if (tree_id := _staged(repo.index, [*committed])) != _tree(repo, parent).id:
-                        _commit(repo, tree_id, f"Update {topics[0] if len(topics) == 1 else f'{len(topics)} files' if topics else _INDEX_NAME}", source=source, reverts=reverts.lower())
-                    case _:
-                        pass
+                        _commit(repo, tree_id, f"Update {next(iter(topics), _INDEX_NAME) if len(topics) < 2 else f'{len(topics)} files'}", source=source, reverts=reverts.lower())
                 return (*graded, *changes, *_head(repo))
 
 
@@ -376,7 +374,7 @@ def check(memory: Path, /) -> tuple[_Row, ...]:
     Returns:
         Issue rows of every file, or the refusal of a missing folder.
     """
-    return _indexed(memory)[2] if memory.is_dir() else (_Refusal(f"{memory}: not a directory"),)
+    return snd(_indexed(memory)) if memory.is_dir() else (_Refusal(f"{memory}: not a directory"),)
 
 
 @app.command(name="--undo")
@@ -398,13 +396,9 @@ def undo(memory: Path, /) -> tuple[_Row, ...]:
                     case Error(refusal):
                         return (refusal,)
                     case Ok((head, target, before, undone)):
-                        match undone:
-                            case []:
-                                pass
-                            case paths:
-                                repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=paths)
-                        previous, text, issues = _indexed(memory)
-                        _written(memory / _INDEX_NAME, previous, text)
+                        seq.iter(lambda path: repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=[path]))(undone)
+                        text, issues = _indexed(memory)
+                        _written(memory / _INDEX_NAME, text)
                         tree_id = _staged(repo.index, None)
                         _commit(repo, tree_id, f"Undo dream {target.short_id}", source="undo", reverts=str(target.id))
                         return (*_graded(issues, ()), *_changes(head.tree.diff_to_tree(repo[tree_id].peel(pygit2.Tree)), ()), _Reverted(target.short_id), *_head(repo))
