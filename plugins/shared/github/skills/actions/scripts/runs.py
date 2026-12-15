@@ -207,6 +207,11 @@ class _Repository(_Owner, frozen=True, gc=False):
     private: bool
 
 
+class _View(msgspec.Struct, frozen=True, gc=False, rename="camel"):
+    name_with_owner: str
+    url: str = ""
+
+
 class _Cache(msgspec.Struct, frozen=True, gc=False):
     key: str
     ref: str
@@ -306,9 +311,9 @@ class _Caught[E: Exception]:
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-async def _run_cmd(*cmd: str) -> bytes:
-    with _Caught(subprocess.CalledProcessError, OSError) as failed:
-        return (await anyio.run_process(cmd)).stdout
+async def _run_cmd[T](*cmd: str, decode: Callable[[bytes], T]) -> T:
+    with _Caught(subprocess.CalledProcessError, OSError, msgspec.DecodeError) as failed:
+        return decode((await anyio.run_process(cmd)).stdout)
     match failed.error:
         case subprocess.CalledProcessError(returncode=code, stderr=stderr) as error:
             reason = stderr.decode("utf-8", "replace").strip() if isinstance(stderr, bytes) else str(error)
@@ -321,6 +326,12 @@ def _decoded[T](response: httpx2.Response, decoder: msgspec.json.Decoder[T], /, 
     with _Caught(KeyError, msgspec.DecodeError) as failed:
         return decoder.decode(response.content if key is None else _RAW_MAP.decode(response.content)[key])
     raise _ApiError(str(response.url), response.status_code, str(failed.error)) from failed.error
+
+
+async def _tried[T, E: Exception](call: Awaitable[T], /, *kinds: type[E]) -> T | E:
+    with _Caught(*kinds) as failed:
+        return await call
+    return failed.error
 
 
 class _GitHub:
@@ -339,7 +350,7 @@ class _GitHub:
         self._limiter = anyio.CapacityLimiter(8)
 
     async def __aenter__(self) -> Self:
-        token = (await _run_cmd("gh", "auth", "token", "--hostname", self.host)).decode("utf-8", "replace").strip()
+        token = await _run_cmd("gh", "auth", "token", "--hostname", self.host, decode=lambda raw: raw.decode("utf-8", "replace").strip())
         self._client.headers.update({"Authorization": f"Bearer {token}"} if token else {})
         await self._client.__aenter__()
         return self
@@ -493,68 +504,100 @@ def _scanned(bounds: tuple[_Bound, ...], lines: Sequence[str], relevant: Callabl
     )
 
 
-def _trace(archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], members: Mapping[int, str] | None, whole: str, /) -> _Trace:
-    first, failed = ran[0].number, frozenset(step.number for step in ran if step.conclusion in _FAILED)
-    match members:
-        case None:
-            text = archive.read(whole).decode("utf-8", "replace")
-            lines = (_ANSI.sub("", text) if "\x1b" in text else text).splitlines()
-            cached = "Cache " in text
-            bounds = tuple(
-                _Bound(step.number, step.name, (step.started_at - _EARLY).astimezone(UTC).strftime(_INSTANT), ((step.completed_at or step.started_at) + _LATE).astimezone(UTC).strftime(_INSTANT))
-                for step in ran
-                if step.started_at
+async def _archived(gh: _GitHub, run: _Run, jobs: Iterable[_Job], attempt: int, /) -> _Logs:
+    match await _tried(gh.request(f"repos/{run.repository.full_name}/actions/runs/{run.id}/attempts/{attempt}/logs"), _ApiError):
+        case _ApiError(status=status):
+            return _Logs(attempt, "expired" if status in {HTTPStatus.NOT_FOUND, HTTPStatus.GONE} else "refused")
+        case response:
+            running = tuple(
+                (re.sub(r'[\\/:*?"<>|]', "_", job.name).encode("utf-16-le")[: 90 * 2].decode("utf-16-le", "replace").strip(), job, ran)
+                for job in jobs
+                if (ran := tuple(step for step in job.steps if step.conclusion != "skipped" and step.started_at)) and job.created_at - job.started_at <= _SKEW
             )
-            image: Iterable[str] = (content for number, content in _scanned(bounds, lines, lambda _: True) if number == first)
-            body = (
-                tuple((number, content, cached) for number, content in _scanned(bounds, lines, lambda line: bool(failed) or "Cache " in line) if failed or content.startswith("Cache "))
-                if failed or cached
-                else ()
-            )
-        case _:
-            read = {number: (b"Cache " in raw, _log_lines(raw)) for number, member in members.items() for raw in (archive.read(member),) if number == first or number in failed or b"Cache " in raw}
-            image = read.get(first, (False, []))[1]
-            body = tuple((number, line, cached) for number, (cached, lines) in read.items() for line in lines)
-    facts = {
-        name: value for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", image)) for name, sep, value in (line.partition(": "),) if sep
-    }
-    events = (
-        _Event(number, outcome, _KEY_END.split(content[hit.end() :], maxsplit=1)[0])
-        for number, content, cached in body
-        if cached and (hit := _EVENT.match(content)) and (outcome := hit.lastgroup) is not None
-    )
-    return _Trace(
-        job.id,
-        tuple(sorted(events, key=lambda event: event.step)),
-        tuple(_failure(step.number, [content for number, content, _ in body if number == step.number]) for step in ran if step.number in failed),
-        facts.get("Image"),
-        facts.get("Version"),
-    )
-
-
-def _logs(raw: bytes, attempt: int, jobs: Iterable[_Job], /) -> _Logs:
-    running = tuple(
-        (re.sub(r'[\\/:*?"<>|]', "_", job.name).encode("utf-16-le")[: 90 * 2].decode("utf-16-le", "replace").strip(), job, ran)
-        for job in jobs
-        if (ran := tuple(step for step in job.steps if step.conclusion != "skipped" and step.started_at)) and job.created_at - job.started_at <= _SKEW
-    )
-    named = Counter(name for name, _, _ in running)
-    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        members = tuple((*member.rpartition("/"), member) for member in archive.namelist())
-        tops = tuple((hit[2], bool(hit[1]), member) for _, slash, file, member in members if not slash and (hit := _WHOLE_LOG.fullmatch(file)))
-        nested = tuple((folder, int(hit[1]), member) for folder, slash, file, member in members if slash and (hit := _STEP_LOG.fullmatch(file)))
-        repeated = Counter((folder, number) for folder, number, _ in nested)
-        steps = {folder: {number: member for owner, number, member in nested if owner == folder and repeated[owner, number] == 1} for folder in dict.fromkeys(folder for folder, _, _ in nested)}
-        matched = tuple(
-            (name, _trace(archive, job, ran, by_step or None, files[0] if len(files) == 1 else ""))
-            for name, job, ran in running
-            if named[name] == 1
-            for by_step in (steps.get(name, {}),)
-            for files in (tuple(member for owner, legacy, member in tops if owner == name and not legacy) or tuple(member for owner, legacy, member in tops if owner == name and legacy),)
-            if by_step or len(files) == 1
-        )
-    found = {name for name, _, _ in tops} | steps.keys()
-    return _Logs(attempt, "read", tuple(trace for _, trace in matched), len(running) - len(matched), len(found - {name for name, _ in matched}))
+            named = Counter(name for name, _, _ in running)
+            with _Caught(zipfile.BadZipFile), zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                members = tuple((*member.rpartition("/"), member) for member in archive.namelist())
+                tops = tuple((hit[2], bool(hit[1]), member) for _, slash, file, member in members if not slash and (hit := _WHOLE_LOG.fullmatch(file)))
+                nested = tuple((folder, int(hit[1]), member) for folder, slash, file, member in members if slash and (hit := _STEP_LOG.fullmatch(file)))
+                repeated = Counter((folder, number) for folder, number, _ in nested)
+                steps = {
+                    folder: {number: member for owner, number, member in nested if owner == folder and repeated[owner, number] == 1} for folder in dict.fromkeys(folder for folder, _, _ in nested)
+                }
+                matched = tuple(
+                    (
+                        name,
+                        _Trace(
+                            job.id,
+                            tuple(
+                                sorted(
+                                    (
+                                        _Event(number, outcome, _KEY_END.split(content[event.end() :], maxsplit=1)[0])
+                                        for number, content, cached in body
+                                        if cached and (event := _EVENT.match(content)) and (outcome := event.lastgroup) is not None
+                                    ),
+                                    key=lambda item: item.step,
+                                )
+                            ),
+                            tuple(_failure(step.number, [content for number, content, _ in body if number == step.number]) for step in ran if step.number in failed),
+                            facts.get("Image"),
+                            facts.get("Version"),
+                        ),
+                    )
+                    for name, job, ran in running
+                    if named[name] == 1
+                    for by_step in (steps.get(name, {}),)
+                    for files in (tuple(member for owner, legacy, member in tops if owner == name and not legacy) or tuple(member for owner, legacy, member in tops if owner == name and legacy),)
+                    if by_step or len(files) == 1
+                    for first, failed in ((ran[0].number, frozenset(step.number for step in ran if step.conclusion in _FAILED)),)
+                    for image, body in (
+                        (
+                            (read.get(first, (False, []))[1], tuple((number, line, cached) for number, (cached, lines) in read.items() for line in lines))
+                            for read in (
+                                {
+                                    number: (b"Cache " in raw, _log_lines(raw))
+                                    for number, member in by_step.items()
+                                    for raw in (archive.read(member),)
+                                    if number == first or number in failed or b"Cache " in raw
+                                },
+                            )
+                        )
+                        if by_step
+                        else (
+                            (
+                                (content for number, content in _scanned(bounds, lines, lambda _: True) if number == first),
+                                tuple((number, content, cached) for number, content in _scanned(bounds, lines, lambda line: bool(failed) or "Cache " in line) if failed or content.startswith("Cache "))
+                                if failed or cached
+                                else (),
+                            )
+                            for text in (archive.read(files[0]).decode("utf-8", "replace"),)
+                            for lines in ((_ANSI.sub("", text) if "\x1b" in text else text).splitlines(),)
+                            for cached in ("Cache " in text,)
+                            for bounds in (
+                                tuple(
+                                    _Bound(
+                                        step.number,
+                                        step.name,
+                                        (step.started_at - _EARLY).astimezone(UTC).strftime(_INSTANT),
+                                        ((step.completed_at or step.started_at) + _LATE).astimezone(UTC).strftime(_INSTANT),
+                                    )
+                                    for step in ran
+                                    if step.started_at
+                                ),
+                            )
+                        )
+                    )
+                    for facts in (
+                        {
+                            fact: value
+                            for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", image))
+                            for fact, sep, value in (line.partition(": "),)
+                            if sep
+                        },
+                    )
+                )
+                found = {name for name, _, _ in tops} | steps.keys()
+                return _Logs(attempt, "read", tuple(trace for _, trace in matched), len(running) - len(matched), len(found - {name for name, _ in matched}))
+    return _Logs(attempt, "refused")
 
 
 # --- [CACHE]
@@ -572,72 +615,9 @@ def _write_atomic(target: Path, data: bytes, /) -> None:
         cleanup.pop_all()
 
 
-def _kept(run: _Run, path: Path, /, *, wanted: bool) -> tuple[bool, _Record | None]:
-    with _Caught(FileNotFoundError, KeyError, msgspec.DecodeError):
-        raw = path.read_bytes()
-        top = _RAW_MAP.decode(raw)
-        same = msgspec.json.decode(_RAW_MAP.decode(top["run"]).get("run_attempt", b"1"), type=int) == run.run_attempt
-        archives = msgspec.json.decode(top.get("archives", b"null"), type=tuple[dict[str, msgspec.Raw], ...] | None) if wanted and same else None
-        fresh = same and (not wanted or (archives is not None and all(msgspec.json.decode(entry["logs"], type=str) in _ARCHIVED for entry in archives)))
-        return fresh, None if fresh else msgspec.json.decode(raw, type=_Record)
-    return False, None
-
-
-def _partition_cached(directory: Path, runs: Sequence[_Run], logs: int, /) -> tuple[list[str], list[tuple[_Run, Path, bool, _Record | None]]]:
-    checked = tuple((run, path, wanted, *_kept(run, path, wanted=wanted)) for index, run in enumerate(runs) for path, wanted in ((directory / f"{run.id}.json", index < logs),))
-    return [f"{path}" for _, path, _, fresh, _ in checked if fresh], [(run, path, wanted, kept) for run, path, wanted, fresh, kept in checked if not fresh]
-
-
-async def _tried[T](call: Awaitable[T], /) -> T | _ApiError:
-    with _Caught(_ApiError) as failed:
-        return await call
-    return failed.error
-
-
-async def _archived(gh: _GitHub, run: _Run, jobs: Iterable[_Job], attempt: int, /) -> _Logs:
-    match await _tried(gh.request(f"repos/{run.repository.full_name}/actions/runs/{run.id}/attempts/{attempt}/logs")):
-        case _ApiError(status=status):
-            return _Logs(attempt, "expired" if status in {HTTPStatus.NOT_FOUND, HTTPStatus.GONE} else "refused")
-        case response:
-            with _Caught(zipfile.BadZipFile):
-                return _logs(response.content, attempt, jobs)
-    return _Logs(attempt, "refused")
-
-
 async def _attempt_jobs(gh: _GitHub, path: str, attempt: int, /) -> tuple[_Job, ...]:
     jobs = await gh.paged(f"{path}/attempts/{attempt}/jobs", tuple[_Job, ...], key="jobs")
     return tuple(msgspec.structs.replace(job, run_attempt=attempt) for job in jobs)
-
-
-async def _fetch_record(gh: _GitHub, run: _Run, path: Path, /, *, wanted: bool, kept: _Record | None) -> str:
-    url = f"repos/{run.repository.full_name}/actions/runs/{run.id}"
-    listed = kept.jobs if kept is not None and kept.run.run_attempt == run.run_attempt else await gh.paged(f"{url}/jobs", tuple[_Job, ...], key="jobs", params={"filter": "all"})
-    attempted = (
-        (
-            tuple(msgspec.structs.replace(job, run_attempt=1) for job in listed if job.run_attempt in {None, 1})
-            if run.run_attempt == 1
-            else tuple([*(await _attempt_jobs(gh, url, attempt)) for attempt in range(1, run.run_attempt + 1)])
-        )
-        if any(job.run_attempt is None for job in listed)
-        else listed
-    )
-    jobs = tuple({job.id: job for job in attempted if job.run_attempt is not None and job.run_attempt <= run.run_attempt}.values())
-    pulled = {entry.attempt: entry for entry in (kept.archives or () if kept is not None else ()) if entry.logs in _ARCHIVED}
-    by_attempt = {attempt: tuple(group) for attempt, group in groupby(sorted(jobs, key=lambda job: job.run_attempt or 1), key=lambda job: job.run_attempt or 1)}
-
-    async def archive(attempt: int, /) -> _Logs:
-        match pulled.get(attempt), wanted:
-            case _Logs() as held, _:
-                return held
-            case None, False:
-                return _Logs(attempt, "unread")
-            case _:
-                logs = await _archived(gh, run, by_attempt[attempt], attempt)
-                return msgspec.structs.replace(logs, traces=tuple(msgspec.structs.replace(trace, failures=tuple(_Failure(f.step, f.signature) for f in trace.failures)) for trace in logs.traces))
-
-    archives = tuple(await anyio.amap(archive, by_attempt))
-    await anyio.to_thread.run_sync(_write_atomic, path, msgspec.json.encode(_Record(run, jobs, archives)))
-    return f"{path}"
 
 
 # --- [HISTORY]
@@ -659,168 +639,11 @@ def _column(info: msgspec.inspect.Type, /) -> str:
             return "VARCHAR"
 
 
-def _shapes(keys: Iterable[str], /) -> dict[str, str]:
-    split = {key: _KEY_PART.findall(key) for key in keys}
-
-    def widened(shapes: dict[str, str], position: int, /) -> dict[str, str]:
-        seen = {
-            shape: {part for _, part in group}
-            for shape, group in groupby(sorted((shapes[key], part) for key, parts in split.items() for part in parts[position : position + 1]), key=lambda pair: pair[0])
-        }
-        return {key: shape + "".join("*" if len(seen[shape]) > 1 and any(c.isdigit() for c in part) else part for part in split[key][position : position + 1]) for key, shape in shapes.items()}
-
-    return reduce(widened, range(max(map(len, split.values()), default=0)), dict.fromkeys(split, ""))
-
-
 def _pruned(directory: Path, /) -> tuple[None, ...]:
     return tuple(map(partial(Path.unlink, missing_ok=True), sorted((path for path in directory.glob("*.json") if path.stem.isdigit()), key=lambda path: int(path.stem))[:-_LISTED]))
 
 
-async def _listed(gh: _GitHub, path: str, count: int, filters: Mapping[str, str], /) -> tuple[tuple[_Run, ...], int]:
-    pages = gh.pages(path, params={"status": "completed", "exclude_pull_requests": "true", **filters})
-    decoder = msgspec.json.Decoder(_RunPage)
-
-    async def collected(runs: dict[int, _Run], total: int) -> tuple[tuple[_Run, ...], int]:
-        match await anext(pages, None) if len(runs) < count else None:
-            case None:
-                return tuple(runs.values())[:count], total
-            case response:
-                page = _decoded(response, decoder)
-                return await collected(runs | {run.id: run for run in page.workflow_runs}, page.total_count)
-
-    return await collected({}, 0)
-
-
-async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int, filters: Mapping[str, str], /) -> Iterator[str]:
-    info = await gh.json(f"repos/{repo}", _Repository)
-    base = f"repos/{info.full_name}/actions"
-    found, caches, usage, limit = await anyio.gather(
-        _tried(_listed(gh, f"{base}/workflows/{quote(workflow, safe='')}/runs" if workflow else f"{base}/runs", count, filters)),
-        _tried(gh.paged(f"{base}/caches", tuple[_Cache, ...], key="actions_caches")),
-        _tried(gh.json(f"{base}/cache/usage", _Usage)),
-        _tried(gh.json(f"{base}/cache/storage-limit", _Limit)),
-    )
-    match found:
-        case _ApiError() as error:
-            raise error
-        case runs, total:
-            pass
-    store = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "github-actions"
-    directory = (store if gh.host == "github.com" else store / gh.host) / info.full_name
-    hits, misses = await anyio.to_thread.run_sync(_partition_cached, directory, runs, logs)
-    fetched = await anyio.amap(lambda item: _tried(_fetch_record(gh, item[0], item[1], wanted=item[2], kept=item[3])), misses)
-    refused = Counter((noun, outcome.status) for noun, outcome in chain(zip(repeat("runs"), fetched), (("caches", caches), ("usage", usage), ("limit", limit))) if isinstance(outcome, _ApiError))
-    gap = [{"gap": noun, "n": n, "cause": "refused", "status": status} for (noun, status), n in refused.items()]
-    head = {"repo": info.full_name, "workflow": workflow, **filters, "n": len(runs), "total": f"{total}{'+' * (total >= _LISTED)}" if total > len(runs) else "", "gap": gap}
-    files = [*hits, *(outcome for outcome in fetched if isinstance(outcome, str))]
-    entries = () if isinstance(caches, _ApiError) else caches
-    match files:
-        case []:
-            return _lines("runs", head)
-        case _:
-            pass
-    with duckdb.connect(config={"TimeZone": "UTC"}) as database:
-        database.execute("SET VARIABLE failed = $1", [sorted(_FAILED)]).execute("SET VARIABLE private = $1", [info.private]).execute("SET VARIABLE ref = $1", [f"refs/heads/{info.default_branch}"])
-        database.execute(
-            "CREATE TABLE records AS FROM read_json($files, columns = $columns) SELECT * REPLACE (if(list_contains($wanted, run.id), archives, NULL) AS archives)",
-            {"files": files, "wanted": [run.id for run in runs[:logs]], "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}},
-        )
-        database.execute(";".join(f"CREATE TABLE {name} AS {query}" for name, query in _TABLES.items()))
-        database.execute(f"CREATE TABLE caches AS SELECT unnest($1::{_column(msgspec.inspect.type_info(tuple[_Cache, ...]))}, max_depth := 2)", [msgspec.to_builtins(entries)])
-        shapes = _shapes(key for (key,) in database.sql("FROM caches SELECT key UNION FROM events SELECT key").fetchall())
-        database.execute("CREATE TABLE shapes AS SELECT unnest($1::VARCHAR[]) AS key, unnest($2::VARCHAR[]) AS shape", [list(shapes), list(shapes.values())])
-        (_, [window]), *sections, (label, stores) = ((name, database.sql(query).to_dicts()) for name, query in _SECTIONS.items())
-    await anyio.to_thread.run_sync(_pruned, directory)
-    size = "" if isinstance(usage, _ApiError) or usage.active_caches_size_in_bytes is None else f"{usage.active_caches_size_in_bytes / 2**30:.1f}GiB"
-    cap = "" if isinstance(limit, _ApiError) or limit.max_cache_size_gb is None else f"{limit.max_cache_size_gb}GB"
-    return chain(_lines("runs", head), _lines("window:", window), *starmap(_section, sections), _section(label, stores, entries=len(entries), size=size, limit=cap))
-
-
-# --- [DIAGNOSIS]
-
-
-async def _diagnosis(gh: _GitHub, repo: str, run_id: str, attempt: int | None, /) -> Iterator[str]:
-    base = f"repos/{repo}/actions/runs/{run_id}"
-    run = await gh.json(f"{base}/attempts/{attempt}" if attempt is not None else base, _Run, params={"exclude_pull_requests": "true"})
-    attempt = run.run_attempt if attempt is None else attempt
-    jobs = await _attempt_jobs(gh, base, attempt)
-    failed = tuple(job for job in jobs if job.conclusion in _FAILED)
-    repo_path = f"repos/{run.repository.full_name}"
-
-    async def annotations(job: _Job, /) -> tuple[_Annotation, ...] | _ApiError:
-        check = job.check_run_url.rsplit("/", 1)[-1] if job.check_run_url is not None else job.id
-        return await _tried(gh.paged(f"{repo_path}/check-runs/{check}/annotations", tuple[_Annotation, ...]))
-
-    async def failed_step(target: tuple[int, int], /) -> _Failure | None:
-        job, number = target
-        match await _tried(gh.request(f"{repo_path}/actions/jobs/{job}/steps/{number}/logs")):
-            case _ApiError():
-                return None
-            case response:
-                return _failure(number, _log_lines(response.content))
-
-    targets = tuple((job.id, step.number) for job in failed for step in job.steps if step.conclusion in _FAILED)
-    logs, notes, exact = await anyio.gather(_archived(gh, run, jobs, attempt), anyio.amap(annotations, failed), anyio.amap(failed_step, targets))
-    traces = {trace.job: trace for trace in logs.traces}
-    captured = {(trace.job, f.step): f for trace in logs.traces for f in trace.failures} | {key: f for key, f in zip(targets, exact, strict=True) if f is not None and f.lines}
-    blocks = {key: tuple(_VARYING.sub("#", line) for line in f.lines) for key, f in captured.items() if f.lines}
-    names = {job.id: job.name for job in failed}
-    repeats = {block: {job: names[job] for job, number in targets if blocks.get((job, number)) == block} for block in dict.fromkeys(blocks[key] for key in targets if key in blocks)}
-    rows = [
-        {"name": job.name, "result": job.conclusion, "runner": ",".join(job.labels), "image": trace.image, "version": trace.version}
-        | {"queue": job.started_at - job.created_at, "duration": (job.completed_at or job.started_at) - job.started_at}
-        | {
-            "step": [
-                {"number": step.number, "name": step.name, "result": step.conclusion, "signature": f.signature, "jobs": len(same) if len(same) > 1 else 0}
-                | {"same": "" if owner == job.id else same[owner], "cut": f.length - len(f.lines) if owner == job.id else 0, "log": [line for line in f.lines if owner == job.id and line.strip()]}
-                for step in job.steps
-                if step.conclusion in _FAILED
-                for f in (captured.get((job.id, step.number), _Failure(step.number, "")),)
-                for same in (repeats.get(blocks.get((job.id, step.number), ()), {}),)
-                for owner in (next(iter(same), job.id),)
-            ],
-            "annotation": (
-                [{"gap": "refused", "status": held.status}]
-                if isinstance(held, _ApiError)
-                else [{"place": f"{note.path}:{note.start_line}", "level": note.annotation_level, "message": note.message.partition("\n")[0]} for note in held]
-            ),
-        }
-        for job, held in zip(failed, notes, strict=True)
-        for trace in (traces.get(job.id, _Trace(job.id)),)
-    ]
-    ran = tuple(job for job in jobs if job.conclusion != "skipped")
-    started = run.run_started_at or run.created_at
-    first = min((job.created_at for job in ran), default=started)
-    last = max((job.completed_at or job.started_at for job in ran), default=first)
-    gap = [{"gap": g, "n": n, "cause": c} for g, n, c in (("logs", 1, logs.logs), ("jobs", logs.missing, "nolog"), ("files", logs.orphans, "nojob")) if n and c != "read"]
-    url = run.html_url.rstrip("/")
-    head = {"id": run.id, "name": run.name, "result": run.conclusion, "attempt": attempt if attempt > 1 else 0, "event": run.event, "branch": run.head_branch} | {
-        "commit": run.head_sha[:9],
-        "title": run.display_title,
-        "url": f"{url}/attempts/{attempt}" if url.endswith(f"/runs/{run.id}") else url,
-        "pending": first - started,
-        "wall": last - first,
-        "gap": gap,
-    }
-    step_names = {(job.id, step.number): step.name for job in jobs if job.id in traces for step in job.steps}
-    caches = [
-        {"job": job.name, "step": event.step, "name": step_names.get((job.id, event.step), ""), "outcome": event.outcome, "key": event.key}
-        for job in jobs
-        if job.id in traces
-        for event in traces[job.id].events
-    ]
-    return chain(_lines("run", head), _lines("jobs:", {"n": f"{len(jobs)}", **Counter(f"{job.conclusion}" for job in jobs)}), _section("failed", rows), _section("caches", caches))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-async def _resolve_repo() -> tuple[str, str]:
-    cmd = ("gh", "repo", "view", "--json", "nameWithOwner,url")
-    with _Caught(KeyError, msgspec.DecodeError) as failed:
-        view = msgspec.json.decode(await _run_cmd(*cmd), type=dict[str, str])
-        return view["nameWithOwner"], urlparse(view.get("url", "")).hostname or ""
-    raise _ApiError(shlex.join(cmd), 0, str(failed.error)) from failed.error
 
 
 def _bounded(low: int, /) -> Callable[[str], int]:
@@ -845,25 +668,211 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     parser.add_argument("--event", default="", help="Triggering event of the runs.")
     args = parser.parse_args(argv)
 
-    async def run() -> Iterator[str]:
+    async def report() -> Iterator[str]:
         target = re.split(r"[?#]", args.target, maxsplit=1)[0]
         hit = _RUN_URL.fullmatch(target)
         match hit or _REPO.fullmatch(target):
             case re.Match() as matched if matched["repo"]:
                 repo, host = matched["repo"], matched["host"] or ""
             case _ if hit or target in {"", "{owner}/{repo}"}:
-                repo, host = await _resolve_repo()
+                view = await _run_cmd("gh", "repo", "view", "--json", "nameWithOwner,url", decode=msgspec.json.Decoder(_View).decode)
+                repo, host = view.name_with_owner, urlparse(view.url).hostname or ""
             case _:
                 raise _ApiError("target", 0, f"Invalid repository, run ID, or run URL: {target}")
         async with _GitHub(host) as gh:
             match hit:
                 case re.Match():
-                    return await _diagnosis(gh, repo, hit["run"], int(hit["attempt"]) if hit["attempt"] is not None else None)
+                    requested = int(hit["attempt"]) if hit["attempt"] is not None else None
+                    base = f"repos/{repo}/actions/runs/{hit['run']}"
+                    run = await gh.json(f"{base}/attempts/{requested}" if requested is not None else base, _Run, params={"exclude_pull_requests": "true"})
+                    attempt = run.run_attempt if requested is None else requested
+                    jobs = await _attempt_jobs(gh, base, attempt)
+                    failed = tuple(job for job in jobs if job.conclusion in _FAILED)
+                    repo_path = f"repos/{run.repository.full_name}"
+                    checks = tuple(job.check_run_url.rsplit("/", 1)[-1] if job.check_run_url is not None else job.id for job in failed)
+                    targets = tuple((job.id, step.number) for job in failed for step in job.steps if step.conclusion in _FAILED)
+                    logs, notes, exact = await anyio.gather(
+                        _archived(gh, run, jobs, attempt),
+                        anyio.amap(lambda check: _tried(gh.paged(f"{repo_path}/check-runs/{check}/annotations", tuple[_Annotation, ...]), _ApiError), checks),
+                        anyio.amap(lambda key: _tried(gh.request(f"{repo_path}/actions/jobs/{key[0]}/steps/{key[1]}/logs"), _ApiError), targets),
+                    )
+                    traces = {trace.job: trace for trace in logs.traces}
+                    captured = {(trace.job, f.step): f for trace in logs.traces for f in trace.failures} | {
+                        key: f for key, response in zip(targets, exact, strict=True) if not isinstance(response, _ApiError) for f in (_failure(key[1], _log_lines(response.content)),) if f.lines
+                    }
+                    blocks = {key: tuple(_VARYING.sub("#", line) for line in f.lines) for key, f in captured.items() if f.lines}
+                    names = {job.id: job.name for job in failed}
+                    repeats = {block: {job: names[job] for job, number in targets if blocks.get((job, number)) == block} for block in dict.fromkeys(blocks[key] for key in targets if key in blocks)}
+                    rows = [
+                        {"name": job.name, "result": job.conclusion, "runner": ",".join(job.labels), "image": trace.image, "version": trace.version}
+                        | {"queue": job.started_at - job.created_at, "duration": (job.completed_at or job.started_at) - job.started_at}
+                        | {
+                            "step": [
+                                {"number": step.number, "name": step.name, "result": step.conclusion, "signature": f.signature, "jobs": len(same) if len(same) > 1 else 0}
+                                | {
+                                    "same": "" if owner == job.id else same[owner],
+                                    "cut": f.length - len(f.lines) if owner == job.id else 0,
+                                    "log": [line for line in f.lines if owner == job.id and line.strip()],
+                                }
+                                for step in job.steps
+                                if step.conclusion in _FAILED
+                                for f in (captured.get((job.id, step.number), _Failure(step.number, "")),)
+                                for same in (repeats.get(blocks.get((job.id, step.number), ()), {}),)
+                                for owner in (next(iter(same), job.id),)
+                            ],
+                            "annotation": (
+                                [{"gap": "refused", "status": held.status}]
+                                if isinstance(held, _ApiError)
+                                else [{"place": f"{note.path}:{note.start_line}", "level": note.annotation_level, "message": note.message.partition("\n")[0]} for note in held]
+                            ),
+                        }
+                        for job, held in zip(failed, notes, strict=True)
+                        for trace in (traces.get(job.id, _Trace(job.id)),)
+                    ]
+                    ran = tuple(job for job in jobs if job.conclusion != "skipped")
+                    started = run.run_started_at or run.created_at
+                    first = min((job.created_at for job in ran), default=started)
+                    last = max((job.completed_at or job.started_at for job in ran), default=first)
+                    url = run.html_url.rstrip("/")
+                    step_names = {(job.id, step.number): step.name for job in jobs if job.id in traces for step in job.steps}
+                    return chain(
+                        _lines(
+                            "run",
+                            {"id": run.id, "name": run.name, "result": run.conclusion, "attempt": attempt if attempt > 1 else 0, "event": run.event, "branch": run.head_branch}
+                            | {
+                                "commit": run.head_sha[:9],
+                                "title": run.display_title,
+                                "url": f"{url}/attempts/{attempt}" if url.endswith(f"/runs/{run.id}") else url,
+                                "pending": first - started,
+                                "wall": last - first,
+                                "gap": [{"gap": g, "n": n, "cause": c} for g, n, c in (("logs", 1, logs.logs), ("jobs", logs.missing, "nolog"), ("files", logs.orphans, "nojob")) if n and c != "read"],
+                            },
+                        ),
+                        _lines("jobs:", {"n": f"{len(jobs)}", **Counter(f"{job.conclusion}" for job in jobs)}),
+                        _section("failed", rows),
+                        _section(
+                            "caches",
+                            [
+                                {"job": job.name, "step": event.step, "name": step_names.get((job.id, event.step), ""), "outcome": event.outcome, "key": event.key}
+                                for job in jobs
+                                if job.id in traces
+                                for event in traces[job.id].events
+                            ],
+                        ),
+                    )
                 case None:
-                    return await _history(gh, repo, args.workflow, args.runs, args.logs, {key: value for key, value in (("branch", args.branch), ("event", args.event)) if value})
+                    info = await gh.json(f"repos/{repo}", _Repository)
+                    base = f"repos/{info.full_name}/actions"
+                    store = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "github-actions"
+                    directory = (store if gh.host == "github.com" else store / gh.host) / info.full_name
+                    filters = {key: value for key, value in (("branch", args.branch), ("event", args.event)) if value}
+                    pages = gh.pages(
+                        f"{base}/workflows/{quote(args.workflow, safe='')}/runs" if args.workflow else f"{base}/runs", params={"status": "completed", "exclude_pull_requests": "true", **filters}
+                    )
+                    decoder = msgspec.json.Decoder(_RunPage)
+
+                    async def collected(runs: dict[int, _Run], total: int, /) -> tuple[tuple[_Run, ...], int]:
+                        match await anext(pages, None) if len(runs) < args.runs else None:
+                            case None:
+                                return tuple(runs.values())[: args.runs], total
+                            case response:
+                                page = _decoded(response, decoder)
+                                return await collected(runs | {run.id: run for run in page.workflow_runs}, page.total_count)
+
+                    async def recorded(index: int, run: _Run, /) -> str:
+                        path, url, wanted = directory / f"{run.id}.json", f"repos/{run.repository.full_name}/actions/runs/{run.id}", index < args.logs
+                        held = await _tried(anyio.to_thread.run_sync(lambda: msgspec.json.decode(path.read_bytes(), type=_Record)), FileNotFoundError, msgspec.DecodeError)
+                        kept = held if isinstance(held, _Record) else None
+                        match kept:
+                            case _Record(stored, _, archives) if stored.run_attempt == run.run_attempt and (
+                                not wanted or (archives is not None and all(entry.logs in _ARCHIVED for entry in archives))
+                            ):
+                                return f"{path}"
+                            case _:
+                                pass
+                        listed = kept.jobs if kept is not None and kept.run.run_attempt == run.run_attempt else await gh.paged(f"{url}/jobs", tuple[_Job, ...], key="jobs", params={"filter": "all"})
+                        attempted = (
+                            (
+                                tuple(msgspec.structs.replace(job, run_attempt=1) for job in listed if job.run_attempt in {None, 1})
+                                if run.run_attempt == 1
+                                else tuple([*(await _attempt_jobs(gh, url, attempt)) for attempt in range(1, run.run_attempt + 1)])
+                            )
+                            if any(job.run_attempt is None for job in listed)
+                            else listed
+                        )
+                        jobs = tuple({job.id: job for job in attempted if job.run_attempt is not None and job.run_attempt <= run.run_attempt}.values())
+                        pulled = {entry.attempt: entry for entry in (kept.archives or () if kept is not None else ()) if entry.logs in _ARCHIVED}
+                        by_attempt = {attempt: tuple(group) for attempt, group in groupby(sorted(jobs, key=lambda job: job.run_attempt or 1), key=lambda job: job.run_attempt or 1)}
+                        missing = tuple(attempt for attempt in by_attempt if attempt not in pulled) if wanted else ()
+                        fetched = {
+                            attempt: msgspec.structs.replace(
+                                logs, traces=tuple(msgspec.structs.replace(trace, failures=tuple(_Failure(f.step, f.signature) for f in trace.failures)) for trace in logs.traces)
+                            )
+                            for attempt, logs in zip(missing, await anyio.amap(lambda attempt: _archived(gh, run, by_attempt[attempt], attempt), missing), strict=True)
+                        }
+                        archives = tuple(pulled.get(attempt) or fetched.get(attempt) or _Logs(attempt, "unread") for attempt in by_attempt)
+                        await anyio.to_thread.run_sync(_write_atomic, path, msgspec.json.encode(_Record(run, jobs, archives)))
+                        return f"{path}"
+
+                    def widened(split: Mapping[str, Sequence[str]], shapes: dict[str, str], position: int, /) -> dict[str, str]:
+                        seen = {
+                            shape: {part for _, part in group}
+                            for shape, group in groupby(sorted((shapes[key], part) for key, parts in split.items() for part in parts[position : position + 1]), key=lambda pair: pair[0])
+                        }
+                        return {
+                            key: shape + "".join("*" if len(seen[shape]) > 1 and any(c.isdigit() for c in part) else part for part in split[key][position : position + 1])
+                            for key, shape in shapes.items()
+                        }
+
+                    found, caches, usage, limit = await anyio.gather(
+                        _tried(collected({}, 0), _ApiError),
+                        _tried(gh.paged(f"{base}/caches", tuple[_Cache, ...], key="actions_caches"), _ApiError),
+                        _tried(gh.json(f"{base}/cache/usage", _Usage), _ApiError),
+                        _tried(gh.json(f"{base}/cache/storage-limit", _Limit), _ApiError),
+                    )
+                    match found:
+                        case _ApiError() as error:
+                            raise error
+                        case runs, total:
+                            pass
+                    outcomes = await anyio.amap(lambda entry: _tried(recorded(*entry), _ApiError), enumerate(runs))
+                    refused = Counter(
+                        (noun, outcome.status) for noun, outcome in chain(zip(repeat("runs"), outcomes), (("caches", caches), ("usage", usage), ("limit", limit))) if isinstance(outcome, _ApiError)
+                    )
+                    gap = [{"gap": noun, "n": n, "cause": "refused", "status": status} for (noun, status), n in refused.items()]
+                    head = {"repo": info.full_name, "workflow": args.workflow, **filters, "n": len(runs), "total": f"{total}{'+' * (total >= _LISTED)}" if total > len(runs) else "", "gap": gap}
+                    files = [outcome for outcome in outcomes if isinstance(outcome, str)]
+                    entries = () if isinstance(caches, _ApiError) else caches
+                    match files:
+                        case []:
+                            return _lines("runs", head)
+                        case _:
+                            pass
+                    with duckdb.connect(config={"TimeZone": "UTC"}) as database:
+                        database.execute("SET VARIABLE failed = $1", [sorted(_FAILED)]).execute("SET VARIABLE private = $1", [info.private]).execute(
+                            "SET VARIABLE ref = $1", [f"refs/heads/{info.default_branch}"]
+                        )
+                        database.execute(
+                            "CREATE TABLE records AS FROM read_json($files, columns = $columns) SELECT * REPLACE (if(list_contains($wanted, run.id), archives, NULL) AS archives)",
+                            {
+                                "files": files,
+                                "wanted": [run.id for run in runs[: args.logs]],
+                                "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)},
+                            },
+                        )
+                        database.execute(";".join(f"CREATE TABLE {name} AS {query}" for name, query in _TABLES.items()))
+                        database.execute(f"CREATE TABLE caches AS SELECT unnest($1::{_column(msgspec.inspect.type_info(tuple[_Cache, ...]))}, max_depth := 2)", [msgspec.to_builtins(entries)])
+                        split = {key: _KEY_PART.findall(key) for (key,) in database.sql("FROM caches SELECT key UNION FROM events SELECT key").fetchall()}
+                        shapes = reduce(partial(widened, split), range(max(map(len, split.values()), default=0)), dict.fromkeys(split, ""))
+                        database.execute("CREATE TABLE shapes AS SELECT unnest($1::VARCHAR[]) AS key, unnest($2::VARCHAR[]) AS shape", [list(shapes), list(shapes.values())])
+                        (_, [window]), *sections, (label, stores) = ((name, database.sql(query).to_dicts()) for name, query in _SECTIONS.items())
+                    await anyio.to_thread.run_sync(_pruned, directory)
+                    size = "" if isinstance(usage, _ApiError) or usage.active_caches_size_in_bytes is None else f"{usage.active_caches_size_in_bytes / 2**30:.1f}GiB"
+                    cap = "" if isinstance(limit, _ApiError) or limit.max_cache_size_gb is None else f"{limit.max_cache_size_gb}GB"
+                    return chain(_lines("runs", head), _lines("window:", window), *starmap(_section, sections), _section(label, stores, entries=len(entries), size=size, limit=cap))
 
     with _Caught(_ApiError) as failed:
-        sys.stdout.writelines(f"{line}\n" for line in anyio.run(run))
+        sys.stdout.writelines(f"{line}\n" for line in anyio.run(report))
         return 0
     error = failed.error
     sys.stdout.writelines(f"{line}\n" for line in _lines("failed", {"call": error.call, "status": error.status, "reason": error.reason}))

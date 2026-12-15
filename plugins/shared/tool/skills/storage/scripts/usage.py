@@ -27,7 +27,7 @@ import sys
 from typing import override
 lazy import argparse
 lazy from collections import Counter
-lazy from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+lazy from collections.abc import Callable, Generator, Iterable, Sequence
 lazy import ctypes
 lazy from datetime import datetime
 lazy import errno
@@ -294,7 +294,7 @@ async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
             worker_tasks.push(stop)
             buffer = ctypes.create_string_buffer(1 << 18)
             view = memoryview(buffer).cast("B")
-            consume(visit(buffer, view, path) for path in iter(pending.get, None))
+            consume(map(partial(visit, buffer, view), iter(pending.get, None)))
 
     async with anyio.create_task_group() as group:
         with ExitStack() as workers:
@@ -435,8 +435,6 @@ async def _duplicates(files: Iterable[_File], /) -> tuple[tuple[tuple[_File, ...
 def _row(reference: str, sized: _Usage | _File | None = None, /, **fields: int | str) -> str:
     sizes = {} if sized is None else {"allocated": _Bytes(sized.allocated), "private": _Bytes(sized.private), "logical": _Bytes(sized.logical)}
     return " ".join((reference, *(f"{label}={value!s}" for label, value in (sizes | fields).items() if value)))
-
-
 
 
 # --- [CLONES]
@@ -583,18 +581,13 @@ def main(argv: Sequence[str] | None = None, /) -> int:
 
             @cache
             def is_package(path: Path, /) -> bool:
-                encoded = os.fsencode(path)
+                encoded, value = os.fsencode(path), ctypes.c_void_p()
+                url = cf.CFURLCreateFromFileSystemRepresentation(None, encoded, len(encoded), 1)
                 with ExitStack() as closing:
-                    match cf.CFURLCreateFromFileSystemRepresentation(None, encoded, len(encoded), 1):
-                        case None:
-                            return True
-                        case url:
-                            closing.callback(cf.CFRelease, url)
-                            value = ctypes.c_void_p()
-                            closing.callback(lambda: cf.CFRelease(value) if value.value is not None else None)
-                            return not cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(value), None) or value.value == cf_true.value
+                    closing.callback(lambda: consume(map(cf.CFRelease, filter(None, (url, value.value)))))
+                    return url is None or not cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(value), None) or value.value == cf_true.value
 
-            def cloned(group: tuple[_File, ...], /) -> int:
+            def clone_group(group: tuple[_File, ...], /) -> int:
                 movable = tuple(
                     item
                     for item in group
@@ -611,7 +604,7 @@ def main(argv: Sequence[str] | None = None, /) -> int:
                 sys.stdout.writelines(f"    {path}: {error}\n" for path, error in errors)
                 return int(bool(errors))
 
-            return max(map(cloned, groups), default=status) | status
+            return max(map(clone_group, groups), default=status) | status
         case _:
             link_places = {links[0].fileid: os.path.commonpath(item.parent for item in links) if len(links) == max(item.links for item in links) else None for links in linked}
             clones = map_reduce(((folder.path, clone) for folder in folders for clone in folder.clones), keyfunc=lambda entry: entry[1][0])
@@ -632,11 +625,11 @@ def main(argv: Sequence[str] | None = None, /) -> int:
                 valuefunc=lambda row: row[1],
                 reducefunc=lambda rows: sum(rows, start=_Usage()),
             )
-            totals = reduce(
-                lambda measured, folder: measured.add(folder.path, sum((measured[path] for path in folder.subfolders), start=folder.usage + added.get(folder.path, _Usage()))),
-                reversed(folders),
-                Map[str, _Usage].empty(),
-            )
+
+            def measured(totals: Map[str, _Usage], folder: _Folder, /) -> Map[str, _Usage]:
+                return totals.add(folder.path, sum((totals[path] for path in folder.subfolders), start=folder.usage + added.get(folder.path, _Usage())))
+
+            totals = reduce(measured, reversed(folders), Map.empty())
 
             def ranked(measure: Callable[[_Usage], int], /) -> tuple[tuple[str, _Usage], ...]:
                 scores = ((measure(totals[f.path]) - max((measure(totals[p]) for p in f.subfolders), default=0), f.path) for f in folders[1:])
@@ -652,7 +645,19 @@ def main(argv: Sequence[str] | None = None, /) -> int:
             sys.stdout.writelines(
                 f"{line}\n"
                 for line in chain(
-                    (_row(f"usage: {root}", whole, physical=_Bytes(physical), purgeable=_Bytes(whole.purgeable), dataless=_Bytes(whole.dataless), folders=len(folders), files=whole.files, unread=unread, seconds=f"{seconds:.1f}"),),
+                    (
+                        _row(
+                            f"usage: {root}",
+                            whole,
+                            physical=_Bytes(physical),
+                            purgeable=_Bytes(whole.purgeable),
+                            dataless=_Bytes(whole.dataless),
+                            folders=len(folders),
+                            files=whole.files,
+                            unread=unread,
+                            seconds=f"{seconds:.1f}",
+                        ),
+                    ),
                     (_row("volume:", used=_Bytes(used), gap=_Bytes(used - physical)),) if length >= 12 and used > 0 else (),
                     (
                         _row(f"refused: {len(refused)}", **codes, rerun=f"`{shlex.join(('sudo', '-H', sys.executable, *sys.argv))}`" if codes["EACCES"] else ""),
