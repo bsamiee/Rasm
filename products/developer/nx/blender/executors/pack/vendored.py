@@ -52,18 +52,14 @@ class _Imports(libcst.CSTTransformer):
     @override
     def leave_ImportFrom(self, original_node: libcst.ImportFrom, updated_node: libcst.ImportFrom) -> libcst.ImportFrom:
         match original_node:
-            case libcst.ImportFrom(relative=(), module=target, names=libcst.ImportStar()) if (
-                target is not None and (module := get_full_name_for_node_or_raise(target)).partition(".")[0] in self._roots
-            ):
-                imports: tuple[str, ...] = ("*",)
-            case libcst.ImportFrom(relative=(), module=target, names=names) if (
-                not isinstance(names, libcst.ImportStar) and target is not None and (module := get_full_name_for_node_or_raise(target)).partition(".")[0] in self._roots
-            ):
-                imports = tuple(alias.evaluated_name for alias in names)
+            case libcst.ImportFrom(relative=(), module=libcst.Attribute() | libcst.Name() as target, names=names) if (module := get_full_name_for_node_or_raise(target)).partition(".")[
+                0
+            ] in self._roots:
+                leaves = ("*",) if isinstance(names, libcst.ImportStar) else tuple(alias.evaluated_name for alias in names)
+                _require((not self._owned(module) and not self._available(name), f"import {name} is outside the vendored portions") for name in (f"{module}.{leaf}" for leaf in leaves))
+                return updated_node.with_changes(relative=self._relative)
             case _:
                 return updated_node
-        _require((not self._owned(module) and not self._available(name), f"import {name} is outside the vendored portions") for name in (f"{module}.{leaf}" for leaf in imports))
-        return updated_node.with_changes(relative=self._relative)
 
     @override
     def leave_Import(self, original_node: libcst.Import, updated_node: libcst.Import) -> libcst.Import | libcst.FlattenSentinel[libcst.BaseSmallStatement]:
@@ -88,6 +84,10 @@ class _Imports(libcst.CSTTransformer):
             case _:
                 raise ValueError(f"import {name} is outside the vendored portions")
 
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_PURE = parse_tag("py3-none-any")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -118,12 +118,7 @@ def _stage_wheel(stage: Path, staged: tuple[frozendict[str, str], frozendict[Pat
     origins, files = staged
     wheel = Path(local.wheel)
     name, version, _, tags = parse_wheel_filename(wheel.name)
-    _require((
-        (
-            (name, version) != (canonicalize_name(local.name), Version(local.version)) or not parse_tag("py3-none-any") <= tags,
-            f"{wheel}: expected {local.name}=={local.version} with py3-none-any wheel tags",
-        ),
-    ))
+    _require((((name, version) != (canonicalize_name(local.name), Version(local.version)) or not tags >= _PURE, f"{wheel}: expected {local.name}=={local.version} with py3-none-any wheel tags"),))
 
     with ZipFile(wheel) as archive:
         members = archive.infolist()
@@ -159,37 +154,41 @@ def _stage_wheel(stage: Path, staged: tuple[frozendict[str, str], frozendict[Pat
             if entry.filename in notices or member.parts[:1] != (dist_info,)
             for destination in (notices.get(entry.filename, member),)
         )
-        _require(
-            (
-                (entry.filename not in notices and member not in module_paths and not any(member.is_relative_to(root) for root in roots), f"{wheel}: {member} is outside its declared import portions")
-                for entry, member, _, _ in plan
-            )
-        )
-        _require(
-            (
-                (
-                    destination.is_absolute() or ".." in destination.parts or "\\" in entry.filename or not target.resolve().is_relative_to(stage) or target in files or target.exists(),
-                    f"{wheel}: invalid or overlapping file {entry.filename}",
+        _require((
+            *(
+                check
+                for entry, member, destination, target in plan
+                for check in (
+                    (
+                        entry.filename not in notices and member not in module_paths and not any(member.is_relative_to(root) for root in roots),
+                        f"{wheel}: {member} is outside its declared import portions",
+                    ),
+                    (
+                        destination.is_absolute() or ".." in destination.parts or "\\" in entry.filename or not target.resolve().is_relative_to(stage) or target in files or target.exists(),
+                        f"{wheel}: invalid or overlapping file {entry.filename}",
+                    ),
                 )
-                for entry, _, destination, target in plan
-            )
-        )
-        _require(((len({target for _, _, _, target in plan}) != len(plan), f"{wheel}: duplicate extraction target"),))
+            ),
+            (len({target for *_, target in plan}) != len(plan), f"{wheel}: duplicate extraction target"),
+        ))
         return origins | installed, files | {target: archive.read(entry) for entry, _, _, target in plan}
+
+
+def _relative(stage: Path, portions: frozenset[str], path: Path, source: bytes, /) -> bytes:
+    return libcst.parse_module(source).visit(_Imports(portions, len(path.relative_to(stage).parts))).bytes if path.suffix == ".py" else source
 
 
 def _written(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | None], /) -> int:
     """Write one staged file with its vendored imports made relative: a wheel file created whole, a stage module rewritten in place when its imports change."""
-    path, extracted = entry
-    source = path.read_bytes() if extracted is None else extracted
-    rewritten = libcst.parse_module(source).visit(_Imports(portions, len(path.relative_to(stage).parts))).bytes if path.suffix == ".py" else source
-    match extracted:
-        case None:
-            return path.write_bytes(rewritten) if rewritten != source else 0
-        case bytes():
+    match entry:
+        case path, bytes(source):
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as stream:
-                return stream.write(rewritten)
+                return stream.write(_relative(stage, portions, path, source))
+        case path, None if (rewritten := _relative(stage, portions, path, source := path.read_bytes())) != source:
+            return path.write_bytes(rewritten)
+        case _:
+            return 0
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
