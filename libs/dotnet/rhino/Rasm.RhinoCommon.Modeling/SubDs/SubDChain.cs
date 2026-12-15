@@ -21,7 +21,7 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
             ChainSeed.Boundary { Edge: var edge } => IO.lift(() =>
                 from held in subd.Within(ComponentIndexType.SubdEdge, [(int)edge])
                 from found in toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static naked => naked.FaceCount is 1)))
-                    .Map(static links => links[0].RelativeFaceLeft is null ? toSeq(links) : toSeq(links).Rev().Map(static link => (SubDEdge)link.ReverseComponentDirection()).Strict())
+                    .Map(static links => Bounding(toSeq(links)))
                     .Find(links => links.Exists(link => link.Id == edge))
                     .ToFin(Fault.Of(RhinoReason.Missing, (ComponentIndexType.SubdEdge, edge)))
                 let closed = Looped(found)
@@ -43,10 +43,16 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
 
     internal static bool Looped(Seq<SubDEdge> edges) => edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id;
 
+    internal static Seq<SubDEdge> Bounding(Seq<SubDEdge> naked)
+        => naked[0].RelativeFaceLeft is null ? naked : naked.Rev().Map(static link => (SubDEdge)link.ReverseComponentDirection()).Strict();
+
     private static IO<T> Read<T>(SubD subd, Seq<SubDEdge> links, Func<SubDEdgeChain, IO<T>> read)
-        => use(() => new SubDEdgeChain(subd, links[0]))
-            .Bind(chain => IO.lift(() => links.Tail.Iter(link => chain.AddEdge(link))).Bind(_ => read(chain)))
-            .Bracket();
+        => links switch {
+            [var first, ..] => use(() => new SubDEdgeChain(subd, first))
+                .Bind(chain => IO.lift(() => links.Tail.Iter(link => chain.AddEdge(link))).Bind(_ => read(chain)))
+                .Bracket(),
+            [] => IO.fail<T>(Fault.Of(RhinoReason.Missing, ComponentIndexType.SubdEdge)),
+        };
 
     private static SubDChain Shaped(SubDEdgeChain chain)
         => new(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop);
