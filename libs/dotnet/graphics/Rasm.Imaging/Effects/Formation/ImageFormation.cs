@@ -1,10 +1,123 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Linq.Expressions;
+using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects.Formation;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record CurveControls(
+    [property: Range(0f, 1f)] float PreserveHue = 1f,
+    [property: Range(0f, 1f)] float Purity = 0f,
+    Option<Gamut> Basis = default,
+    Vector3 Inset = default,
+    Vector3 Rotation = default) : IDomains<CurveControls> {
+    public static Seq<DomainRule<CurveControls>> Domains { get; } = [
+        DomainRule.Of((CurveControls state) => state.Basis, static _ => [None, .. Gamut.Known.Map(static gamut => Some(gamut))]),
+        .. Seq<(Expression<Func<CurveControls, Vector3>> Member, Scale Limit)>(
+                (state => state.Inset, Scale.Free.Within(0d, 0.9d)),
+                (state => state.Rotation, Scale.Free.Within(-0.785d, 0.785d)))
+            .Bind(static row => Seq(nameof(Vector3.X), nameof(Vector3.Y), nameof(Vector3.Z))
+                .Map(channel => DomainRule.Of(Expression.Lambda<Func<CurveControls, float>>(Expression.Field(row.Member.Body, channel), row.Member.Parameters), _ => row.Limit))),
+    ];
+
+    public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
+}
+
+public closed record ToneMapping {
+    public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
+        => this switch {
+            AgXView { Look: var look } => AgXBase.Of(display).View(look),
+            AgXFalseColor { Look: var look } => AgXBase.FalseColor(look),
+            AcesOutput => ViewTransform.Aces(display),
+            FilmicView { Look: var look } => look.View(),
+            FilmPrint { Stock: var stock } => stock.Developed(),
+            TonyMcMapface => ViewTransform.TonyMcMapface(),
+            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            HablePiecewise curve => curve.Controls.Applied(
+                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
+            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White, working), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
+            Reinhard => ViewTransform.Curve(working, new ToneCurveShape.Reinhard()),
+            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White, working))),
+            Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White, working))),
+            PbrNeutral => ViewTransform.PbrNeutral,
+        };
+
+    private static WhiteLevel Whitened(Option<float> stops, Gamut working)
+        => stops.Map<WhiteLevel>(static chosen => new WhiteLevel.Fixed(float.Exp2(chosen))).IfNone(() => new WhiteLevel.Measured(FrameStatistic.White, working));
+
+    public sealed record AgXView(Option<AgXLook> Look = default) : ToneMapping;
+
+    public sealed record AgXFalseColor(Option<AgXLook> Look = default) : ToneMapping;
+
+    public sealed record AcesOutput : ToneMapping;
+
+    public sealed record FilmicView(FilmicLook Look) : ToneMapping {
+        public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
+    }
+
+    public sealed record FilmPrint(FilmStock Stock) : ToneMapping {
+        public static FilmPrint Default { get; } = new(FilmStock.Default);
+    }
+
+    public sealed record TonyMcMapface : ToneMapping;
+
+    public sealed record Sigmoid(
+        [property: Range(0.1f, 4f)] float Contrast,
+        [property: Range(-1f, 1f)] float Skew,
+        [property: Description("Scene light that maps to black"), Range(0f, 0.01f)] float Black,
+        CurveControls Controls) : ToneMapping {
+        public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
+    }
+
+    public sealed record HablePiecewise(
+        [property: Range(0f, 1f)] float ToeStrength,
+        [property: Range(0f, 1f)] float ToeLength,
+        [property: Range(0f, 1f)] float ShoulderAngle,
+        [property: Range(0.1f, 4f)] float Gamma,
+        [property: Description("Stops above white the shoulder reaches"), Range(0f, 10f)] float ShoulderStrength,
+        [property: Range(0.00001f, 1f)] float ShoulderLength,
+        CurveControls Controls) : ToneMapping {
+        public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, new CurveControls());
+    }
+
+    public sealed record Logarithmic(
+        [property: Range(0d, 1d, MinimumIsExclusive = true)] float Bias,
+        [property: Range(0f, 16f)] Option<float> White,
+        CurveControls Controls) : ToneMapping {
+        public static Logarithmic Default { get; } = new(0.85f, None, new CurveControls());
+    }
+
+    public sealed record Photoreceptor(
+        [property: Range(-8f, 8f)] float Intensity = 0f,
+        [property: Range(0.3f, 1f)] Option<float> Contrast = default,
+        [property: Range(0f, 1f)] float LightAdaptation = 0f,
+        [property: Range(0f, 1f)] float ChromaticAdaptation = 0f) : ToneMapping;
+
+    public sealed record Reinhard : ToneMapping;
+
+    public sealed record ReinhardExtended([property: Range(0f, 16f)] Option<float> White = default) : ToneMapping;
+
+    public sealed record Hable(
+        [property: Range(0f, 1f)] float A,
+        [property: Range(0f, 1f)] float B,
+        [property: Range(0f, 1f)] float C,
+        [property: Range(0f, 1f)] float D,
+        [property: Range(0f, 1f)] float E,
+        [property: Range(0f, 1f)] float F,
+        [property: Range(0f, 16f)] Option<float> White) : ToneMapping {
+        public static Hable Default { get; } = new(0.15f, 0.5f, 0.1f, 0.2f, 0.02f, 0.3f, float.Log2(11.2f));
+    }
+
+    public sealed record PbrNeutral : ToneMapping;
+}
 
 public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Device = default) : IEffect<ImageFormation>, IDomains<ImageFormation> {
     public static ImageFormation Default { get; } = new(new ToneMapping.AgXView());
