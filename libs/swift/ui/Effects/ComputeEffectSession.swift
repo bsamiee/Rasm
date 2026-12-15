@@ -102,20 +102,14 @@ public final class ComputeEffectSession: Sendable {
         descriptor.mipmapLevelCount = levels
         descriptor.usage = usage
         descriptor.storageMode = .private
-        return try created(min(width, height) > 0 ? device.makeTexture(descriptor: descriptor) : nil, .texture(width: width, height: height), label: label)
-    }
-
-    internal func makeBuffer(length: Int, options: MTLResourceOptions, label: String) throws(RenderingError) -> any MTLBuffer {
-        try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, .buffer(bytes: length), label: label)
+        return try device.texture(descriptor, label: label)
     }
 
     internal func seedArguments(_ grids: MTLSize..., label: String) throws(RenderingError) -> any MTLBuffer {
         let records = grids.map { grid in
             MTLDispatchThreadsIndirectArguments(threadsPerGrid: (UInt32(grid.width), UInt32(grid.height), UInt32(grid.depth)), threadsPerThreadgroup: (32, UInt32(min(8, grid.height)), 1))
         }
-        let arguments = try makeBuffer(length: records.count * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride, options: .storageModeShared, label: label)
-        unsafe arguments.contents().initializeMemory(as: MTLDispatchThreadsIndirectArguments.self, from: records, count: records.count)
-        return arguments
+        return try device.buffer(copying: records.span, label: label)
     }
 
     private func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {
@@ -141,9 +135,9 @@ extension MTLTexture {
         try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, self) }, .disjointStorage)
         try RenderingError.require(formats?.contains(pixelFormat) ?? true, .pixelFormat(pixelFormat))
     }
-    internal func validateWrite(inputs: [any MTLTexture], device: any MTLDevice, matchingSize: Bool = true) throws(RenderingError) {
-        try validateField(inputs: inputs, device: device, matchingSize: matchingSize)
-        try RenderingError.require(usage.contains(.shaderWrite), .textureUsage(usage))
+    internal func validateWrite(inputs: [any MTLTexture] = [], device: (any MTLDevice)? = nil, matchingSize: Bool = true, usage required: MTLTextureUsage = .shaderWrite) throws(RenderingError) {
+        try validateField(inputs: inputs, device: device ?? self.device, matchingSize: matchingSize)
+        try RenderingError.require(usage.contains(required), .textureUsage(usage))
         switch inputs.first(where: { image in image.usage != .unknown && !image.usage.contains(.shaderRead) }) {
         case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
         case nil: ()

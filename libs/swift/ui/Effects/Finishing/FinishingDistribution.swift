@@ -50,7 +50,7 @@ public struct FinishingColorMatch: ComputeEffect {
         let scratch = try session.resources(of: Self.self, for: (side, bins), in: graph) { () throws(RenderingError) in
             Scratch(
                 table: try table("Finishing.ColorMatchScratch"), curve: try session.makeTexture(width: bins, height: 1, pixelFormat: .r32Float, label: "Finishing.MatchQuantile"),
-                histogram: try session.makeBuffer(length: 2 * bins * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.MatchHistogram"))
+                histogram: try session.device.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram"))
         }
         let lattice = try table("Finishing.ColorMatch")
         try scratch.curve.validateWrite(inputs: [source, reference], device: graph.commandQueue.device, matchingSize: false)
@@ -100,6 +100,8 @@ public struct FinishingStipple: ComputeEffect, Equatable {
     public let ink: Color
     public let paper: Color
 
+    public var authoredColors: Set<Color> { [ink, paper] }
+
     public init(dotCount: Int, radius: ClosedRange<Float>, rounds: UInt8, ink: Color, paper: Color, seed: UInt32 = 0) throws(RenderingError) {
         try RenderingError.require(dotCount > 0 && radius.lowerBound >= 0 && radius.upperBound.isFinite, .parameters)
         self.dotCount = dotCount
@@ -118,12 +120,11 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         let pixels = width * height
         try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))
         let storage = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { () throws(RenderingError) in
-            let word = MemoryLayout<UInt32>.stride
-            return Storage(
-                positions: try session.makeBuffer(length: dotCount * MemoryLayout<SIMD2<Float>>.stride, options: .storageModePrivate, label: "Finishing.StippleSeeds"),
+            Storage(
+                positions: try session.device.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
                 arguments: try session.seedArguments(MTLSize(width: dotCount, height: 1, depth: 1), label: "Finishing.StippleArguments"),
-                cells: try session.makeBuffer(length: pixels * word, options: .storageModePrivate, label: "Finishing.StippleIndex"),
-                sums: try session.makeBuffer(length: dotCount * 6 * word, options: .storageModePrivate, label: "Finishing.StippleSums"))
+                cells: try session.device.buffer(of: UInt32.self, count: pixels, label: "Finishing.StippleIndex"),
+                sums: try session.device.buffer(of: UInt32.self, count: dotCount * 6, label: "Finishing.StippleSums"))
         }
         let (seedTarget, neighbors, field) = try EffectLibrary.jumpFlood(width: width, height: height, session: session, in: graph)
         let columns = min(width, max((dotCount + height - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))

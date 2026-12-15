@@ -49,10 +49,7 @@ struct WindowServerSession: Sendable {
 
     let connection: ServerConnection
     let parkRegistry: UnmanagedSpaceRegistry
-    let workers: ProcessAXWorkerPool
-    private let accessor: AXWindowAccess
-    let frames: FrameWriter
-    let wallpaper: WallpaperPaletteService<ContinuousClock>
+    let wallpaper: WallpaperPaletteService
     private let menuBar: MenuBarClearanceMonitor
     private let hud: HUDPresenter
     private let clock: any Clock<Duration>
@@ -60,10 +57,7 @@ struct WindowServerSession: Sendable {
 
     init(stateDirectory: FilePath?, hud: HUDPresenter, clock: any Clock<Duration>) throws(WindowServerError) {
         connection = try ServerConnection()
-        workers = ProcessAXWorkerPool(connectionID: connection.sharedConnectionID)
-        accessor = .live(in: workers)
-        parkRegistry = UnmanagedSpaceRegistry(client: .live(connection, accessor: accessor), stateDirectory: stateDirectory)
-        frames = FrameWriter(accessor: accessor, policy: FrameWritePolicy(verifyReadBack: true))
+        parkRegistry = UnmanagedSpaceRegistry(client: .live(connection), stateDirectory: stateDirectory)
         wallpaper = WallpaperPaletteService(captureService: CaptureService(connection: connection))
         menuBar = MenuBarClearanceMonitor(connection: connection)
         self.hud = hud
@@ -77,7 +71,7 @@ struct WindowServerSession: Sendable {
             switch effect {
             case .focusWindow(let windowID, let pid, let sameAppHandoff):
                 try await revealWindow(windowID.rawValue, of: pid)
-                try await frames.focus(windowID: windowID.rawValue, pid: pid, handoff: sameAppHandoff ? settings.policy.focusHandoffDelay : nil, clock: clock)
+                try await connection.frameWriter.focus(windowID: windowID.rawValue, pid: pid, handoff: sameAppHandoff ? settings.policy.focusHandoffDelay : nil, clock: clock)
                 try await confirmFocus(of: windowID.rawValue, pid: pid, policy: settings.policy, clock: clock)
             case .activateApplication(let pid):
                 try request(pid) { app in app.isActive || app.activate() }
@@ -128,7 +122,7 @@ struct WindowServerSession: Sendable {
     }
 
     func focusedWindow(of pid: pid_t, remaining: (@Sendable () -> Duration)? = nil) async throws(WindowServerError) -> CGWindowID? {
-        let worker = try workers.worker(for: pid)
+        let worker = try connection.workers.worker(for: pid)
         return try await worker.perform(priority: .high) { () throws(WindowServerError) -> CGWindowID? in
             let application = worker.application
             let allowance = remaining?()
@@ -161,7 +155,10 @@ struct WindowServerSession: Sendable {
         case let record? where record.ownerPID == pid:
             try request(pid) { app in !app.isHidden || app.unhide() }
             switch record.tags.contains(.minimized) ? record.id : nil {
-            case let minimized?: try await accessor.perform(pid: pid) { [accessor] () throws(WindowServerError) in try accessor.writeFrameAttribute(.minimized, .bool(false), minimized, pid) }
+            case let minimized?:
+                try await connection.windowAccess.perform(pid: pid) { [access = connection.windowAccess] () throws(WindowServerError) in
+                    try access.writeFrameAttribute(.minimized, .bool(false), minimized, pid)
+                }
             case nil: ()
             }
         case .some, nil: throw .init(.absent)
@@ -222,7 +219,7 @@ struct WindowServerSession: Sendable {
         }.keyed(by: \.id.rawValue)
         let desired: Set<CGWindowID> = observed.union(prior.keys)
         let reads: [CGWindowID: WindowRead]
-        switch Result(catching: { () throws(WindowServerError) in try workers.worker(for: pid) }) {
+        switch Result(catching: { () throws(WindowServerError) in try connection.workers.worker(for: pid) }) {
         case .success(let worker):
             switch await Result(catching: { () async throws(WindowServerError) -> [CGWindowID: WindowRead] in
                 try await worker.perform { () throws(WindowServerError) -> [CGWindowID: WindowRead] in
@@ -274,7 +271,7 @@ struct WindowServerSession: Sendable {
         return Dictionary(uniqueKeysWithValues: identities)
     }
 
-    private func tabMembership(of window: AXUIElement, id: CGWindowID, through worker: ProcessAXWorker<ContinuousClock>) -> TabMembership? {
+    private func tabMembership(of window: AXUIElement, id: CGWindowID, through worker: ProcessAXWorker) -> TabMembership? {
         let (answer, listed) = window.elements(.children)
         let roled: [(element: AXUIElement, role: NSAccessibility.Role)] = (listed ?? []).map(worker.timed).compactMap { child in child.role.map { role in (child, role) } }
         switch (answer, listed.map(\.count), roled.first { entry in entry.role == .tabGroup }?.element) {
@@ -349,11 +346,11 @@ struct WindowServerSession: Sendable {
     }
 
     func write(
-        _ requests: [FrameWriteRequest], motion: WindowMotion, proxyStyle: WindowProxyStyle = WindowProxyStyle()
+        _ requests: [FrameWriteRequest], in displays: [DisplayFrame], motion: WindowMotion, proxyStyle: WindowProxyStyle
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-            frames.enqueue(requests.span)
-            let report = await frames.flush()
+            connection.frameWriter.enqueue(requests.span)
+            let report = await connection.frameWriter.flush(in: displays)
             return (report.outcomes, report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value))
         }
         let timing: FrameMotionPolicy =
@@ -401,7 +398,9 @@ struct WindowServerSession: Sendable {
     }
 
     private func perform(_ action: SystemWindowAction, on windowID: WindowSnapshot.ID, pid: pid_t) async throws(WindowServerError) {
-        try await accessor.perform(pid: pid, priority: .medium) { [accessor] () throws(WindowServerError) in try accessor.performSystemMenuAction(action, windowID.rawValue, pid) }
+        try await connection.windowAccess.perform(pid: pid, priority: .medium) { [access = connection.windowAccess] () throws(WindowServerError) in
+            try access.performSystemMenuAction(action, windowID.rawValue, pid)
+        }
     }
 
     func launch(_ target: WorkspaceLaunchTarget, bundleID: String) async throws(WindowControlError) -> ProcessInstance {

@@ -98,7 +98,7 @@ public struct ImageWarp: Sendable {
         }
         let record = ImageRecord(WarpParameters(samples: UInt32(samples.count)), prefixed: false, followedBy: encoded)
         try ImageGPU.requireDisjoint([source] + record.reads, from: target)
-        let buffer = try ImageGPU.buffer(record.bytes, on: target.device)
+        let buffer = try target.device.buffer(copying: record.bytes.span)
         return ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
     }
 
@@ -108,7 +108,7 @@ public struct ImageWarp: Sendable {
         let header = ImageRecord(followedBy: encoded)
         let record = ImageRecord(STMapParameters(width: source.x, height: source.y), prefixed: false, followedBy: [header])
         try ImageGPU.requireDisjoint(record.reads, from: target)
-        let buffer = try ImageGPU.buffer(record.bytes, on: target.device)
+        let buffer = try target.device.buffer(copying: record.bytes.span)
         return ImageGPU.kernel("st_map", into: target, buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
     }
 

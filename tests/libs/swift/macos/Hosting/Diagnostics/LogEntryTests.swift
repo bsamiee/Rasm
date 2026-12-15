@@ -2,9 +2,8 @@ internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Foundation
-internal import OSLog
-internal import Processes
 internal import System
+internal import TestSupport
 internal import Testing
 
 @testable internal import Hosting
@@ -14,7 +13,6 @@ internal import Testing
 private let record = #"""
     {"timezoneName":"","messageType":"Default","eventType":"logEvent","subsystem":"com.apple.coreanimation","category":"Brightness","processImagePath":"\/System\/Library\/PrivateFrameworks\/SkyLight.framework\/Versions\/A\/Resources\/WindowServer","senderImagePath":"\/System\/Library\/Frameworks\/QuartzCore.framework\/Versions\/A\/QuartzCore","timestamp":"2026-11-26 04:14:55.319344-0600","eventMessage":"Display 1 commitBrightness","processID":640}
     """#
-private let logger = Logger(subsystem: String(reflecting: LogEntryTests.self), category: "LogEntry")
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,40 +31,26 @@ struct LogEntryTests {
         expectNoDifference(encoded["level"], .string("notice"))
     }
 
-    @Test func readsOwnErrorsAndFaultsNewestFirst() async throws {
-        let token = UUID().uuidString
-        logger.error("error \(token, privacy: .public)")
-        logger.fault("fault \(token, privacy: .public)")
-        let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 10, containing: token)
-        expectNoDifference(entries.map(\.level), [.fault, .error])
-        expectNoDifference(entries.map(\.composedMessage), ["fault \(token)", "error \(token)"])
-    }
-
-    @Test func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
-        let own: LogEntry.Source = try .process(ProcessInstance.current())
-        let since = Date(timeIntervalSinceReferenceDate: 0)
+    @Test(.temporaryDirectory) func signatureLookupFailureIsPropagatedOnlyForDefaultScope() throws {
+        let source = LogEntry.Source.executable(try #require(TemporaryDirectory.current))
         let rejected = HostingError(.system(.permissionDenied))
-        let error = await #expect(throws: HostingError.self) { try await LogEntry.history(of: own, since: since, limit: 1) { _ throws(HostingError) in throw rejected } }
+        let defaults = LogEntry.QueryConfiguration.defaultLevels
+        let error = #expect(throws: HostingError.self) { try source.predicate(levels: nil, containing: nil, defaultLevels: defaults) { _ throws(HostingError) in throw rejected } }
         expectNoDifference(error?.reason[case: \.system], .permissionDenied)
-        _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault]) { _ throws(HostingError) in throw rejected }
+        _ = try source.predicate(levels: [.fault], containing: nil, defaultLevels: defaults) { _ throws(HostingError) in throw rejected }
     }
 
-    @Test func historyExcludesEntriesBeforeItsStart() async throws {
-        let token = UUID().uuidString
-        let own: LogEntry.Source = try .process(ProcessInstance.current())
-        logger.error("before \(token, privacy: .public)")
-        let read = try await LogEntry.history(of: own, since: .distantPast, limit: 1, containing: token)
-        let before = try #require(read.first)
-        logger.error("after \(token, privacy: .public)")
-        let start = Date(timeIntervalSinceReferenceDate: before.date.timeIntervalSinceReferenceDate.nextUp)
-        let entries = try await LogEntry.history(of: own, since: start, limit: 10, containing: token)
-        expectNoDifference(entries.map(\.composedMessage), ["after \(token)"])
-    }
-
-    @Test func historyKeepsTheNewestEntriesUpToItsLimit() async throws {
-        let token = UUID().uuidString
-        (1...3).forEach { index in logger.error("\(index, privacy: .public) \(token, privacy: .public)") }
-        let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 2, containing: token)
-        expectNoDifference(entries.map(\.composedMessage), ["3 \(token)", "2 \(token)"])
+    @Test(arguments: [0, 1, 3, 10]) func historyStopsAtItsLimitAcrossEmptyAndPartialWindows(limit: Int) throws {
+        let start = Date.testEpoch
+        let rows = [-1, 0, 1, 6, 7].map { offset in
+            LogEntry(date: start.addingTimeInterval(Double(offset)), level: .error, processIdentifier: 42, process: "Editor", sender: "Editor", subsystem: "", category: "", composedMessage: "")
+        }
+        let entries = try LogEntry.history(earliest: start, limit: limit, endingAt: start.addingTimeInterval(8), windowSpan: .seconds(2)) { lower, upper in
+            #expect(limit > 0)
+            #expect(limit > 2 || upper == nil)
+            return rows.filter { row in row.date >= lower && row.date < (upper ?? .distantFuture) }
+        }
+        let expected = [7, 6, 1, 0].prefix(limit).map { start.addingTimeInterval(Double($0)) }
+        expectNoDifference(entries.map(\.date), expected)
     }
 }

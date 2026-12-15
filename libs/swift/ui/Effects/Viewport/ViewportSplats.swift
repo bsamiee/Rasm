@@ -62,38 +62,33 @@ public struct ViewportSplats: Sendable {
             renderReads([opaquePositions], vertexBuffers: [order.projections, order.keys, indirect.buffer]) + [
                 PassResourceUsage(resource: constants.buffer, access: .read(stages: [.vertex, .fragment]))
             ]
-        try graph.renderPass(descriptor: viewportRenderDescriptor(target, load: load), label: "Viewport.GaussianSplats", usages: usages) { scope throws(RenderingError) in
+        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.GaussianSplats", usages: usages) { scope throws(RenderingError) in
             scope.setRenderPipelineState(drawing)
             scope.setArgumentTable(arguments, atStages: [.vertex, .fragment])
             try scope.drawPrimitives(primitiveType: .triangleStrip, indirectBuffer: indirect.buffer, indirectOffset: indirect.offset)
         }
     }
 
-    private static let projectionStride = 3 * MemoryLayout<SIMD4<Float>>.stride
-
     private func sorted(
         _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, uniforms: ScratchSlice, indirect: ScratchSlice, into graph: inout PassGraph
     ) throws(RenderingError) -> (keys: any MTLBuffer, projections: any MTLBuffer) {
         let padded = max(DescendingKeySort.minimumLength, 1 << (Int.bitWidth - max(0, splats.count - 1).leadingZeroBitCount))
         let device = graph.commandQueue.device
-        let buffer = { (length: Int) throws(RenderingError) in
-            try viewportResource(length <= device.maxBufferLength ? device.makeBuffer(length: length, options: .storageModePrivate) : nil, .buffer(bytes: length))
-        }
-        let keys = try buffer(MemoryLayout<SIMD2<UInt32>>.stride * padded)
-        let projections = try buffer(Self.projectionStride * max(1, splats.count))
+        let keys = try device.buffer(of: SIMD2<UInt32>.self, count: padded)
+        let projections = try device.buffer(of: SIMD4<Float>.self, count: 3 * max(1, splats.count))
         let generate = Pass(
             pipeline: keyGeneration,
-            bindings: [
-                .buffer(0): .buffer(keys), .buffer(1): .buffer(splats.buffer), .buffer(2): .buffer(uniforms.buffer, offset: uniforms.offset), .buffer(3): .buffer(harmonics.buffer),
-                .buffer(4): .buffer(projections), .buffer(5): .buffer(indirect.buffer, offset: indirect.offset)
-            ], grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
+            bindings: Pass.bindings(buffers: [
+                .buffer(keys), .buffer(splats.buffer), .buffer(uniforms.buffer, offset: uniforms.offset), .buffer(harmonics.buffer), .buffer(projections),
+                .buffer(indirect.buffer, offset: indirect.offset)
+            ]), grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
         let passes = DescendingKeySort.passes(keys, length: padded) { kernel, buffers, grid in
             let pipeline =
                 switch kernel {
                 case .blocks: blockSorting
                 case .exchange(let bits): exchanges[bits - 1]
                 }
-            return Pass(pipeline: pipeline, bindings: Dictionary(uniqueKeysWithValues: buffers.enumerated().map { index, argument in (Pass.Binding.buffer(index), argument) }), grid: grid)
+            return Pass(pipeline: pipeline, bindings: Pass.bindings(buffers: buffers), grid: grid)
         }
         try graph.encode([generate] + passes, label: "Viewport.Splats.Sort")
         return (keys, projections)

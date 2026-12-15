@@ -861,9 +861,9 @@ public enum OverlayReducer: Sendable {
             case (let queue?, let request?):
                 let capacity = queue.occupiedSlots(policy: policy) < policy.capacity
                 let weakest =
-                    policy.preemptsLowerPriority && !capacity && queue.refill == nil
-                    ? queue.entries.filter(\.phase.isLive).min { lhs, rhs in
-                        lhs.request.priority == rhs.request.priority ? lhs.request.position > rhs.request.position : lhs.request.priority < rhs.request.priority
+                    policy.preemptsLowerPriority && !capacity && queue.refill == nil && request.replacement == nil
+                    ? queue.slots.compactMap { slot, entries in entries.last(where: \.phase.isLive).map { (id: slot, request: $0.request) } }.max { lhs, rhs in
+                        lhs.request.isOrderedBefore(rhs.request, order: .priority)
                     } : nil
                 switch (request.replacement, capacity, queue.refill, weakest) {
                 case (.some(let replacement), _, _, _):
@@ -881,8 +881,8 @@ public enum OverlayReducer: Sendable {
                     default: break
                     }
                 case (nil, false, nil, let victim?) where request.priority > victim.request.priority:
-                    depart(victim.id, reason: .replaced, disablesAnimations: request.entranceDisablesAnimations)
-                    add(request, route: route, slot: request.id, predecessor: nil)
+                    queue.slots[victim.id]?.filter(\.phase.isLive).forEach { depart($0.id, reason: .replaced, disablesAnimations: request.entranceDisablesAnimations) }
+                    add(request, route: route, slot: victim.id, predecessor: nil)
                 case (nil, _, _, _): break
                 }
             default: break

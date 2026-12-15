@@ -532,18 +532,20 @@ package struct CaptureService: Sendable {
         try WindowServerError.catching(Task.checkCancellation)
         let windows = catalog?.windows ?? connection.windows(reading: [])
         let root = windows.first { window in window.id == windowID && (ownerPID.map { $0 == window.ownerPID } ?? true) }
-        let family: [WindowRecord] =
-            switch root {
-            case let root? where includeChildSheets:
-                Array(
-                    sequence(first: (level: [root], seen: Set([windowID]))) { [children = Dictionary(grouping: windows, by: \.parentID)] frontier in
-                        let next = frontier.level.flatMap { parent in children[parent.id] ?? [] }.filter { next in !frontier.seen.contains(next.id) }
-                        return next.isEmpty ? nil : (next, frontier.seen.union(next.map(\.id)))
-                    }.lazy.flatMap(\.level))
-            case let root?: [root]
-            case nil where ownerPID != nil: throw .init(.absent)
-            case nil: []
+        let family: [WindowRecord]
+        switch root {
+        case let root? where includeChildSheets:
+            let children = Dictionary(grouping: windows, by: \.parentID)
+            let levels = sequence(first: (level: [root], seen: Set([windowID]))) { frontier in
+                let next = frontier.level.flatMap { children[$0.id] ?? [] }.filter { !frontier.seen.contains($0.id) }
+                return next.isEmpty ? nil : (next, frontier.seen.union(next.map(\.id)))
             }
+            let descendants = Set(levels.dropFirst().lazy.flatMap(\.level).map(\.id))
+            family = [root] + windows.filter { descendants.contains($0.id) }
+        case let root?: family = [root]
+        case nil where ownerPID != nil: throw .init(.absent)
+        case nil: family = []
+        }
         let joint = family.map(\.bounds).filter { frame in !frame.isEmpty }.reduce(CGRect.null) { joint, frame in joint.union(frame) }
         let bounds = joint.isNull ? root?.bounds ?? .zero : joint
         let viewport = region.map { region in bounds.isEmpty ? region : region.intersection(bounds) } ?? bounds
@@ -723,13 +725,16 @@ package struct CaptureService: Sendable {
             return batch.count == confirmed.count
                 ? zip(confirmed, batch).map { id, image in (id, image) } : confirmed.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
         }
-        let layers = shots.map { shot in (image: shot.image, frame: family.first { window in window.id == shot.id }?.bounds ?? bounds) }
-        let backingScale: CGFloat =
-            switch (shots.first?.id == ids.first, layers.first) {
-            case (true, let root?): root.frame.width > 0 ? CGFloat(root.image.width) / root.frame.width : 1
-            case (false, _), (true, nil): throw .init(.noBackingStore)
+        let root =
+            switch shots.first {
+            case let root? where root.id == ids.first: root.image
+            default: throw .init(.noBackingStore)
             }
+        let rootFrame = family.first?.bounds ?? bounds
+        let backingScale = rootFrame.width > 0 ? CGFloat(root.width) / rootFrame.width : 1
         let fitted = fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide)
+        let images = Dictionary(shots.dropFirst().map { ($0.id, $0.image) }, uniquingKeysWith: { first, _ in first })
+        let layers = [(image: root, frame: rootFrame)] + family.dropFirst().reversed().compactMap { window in images[window.id].map { (image: $0, frame: window.bounds) } }
         let composed: CGImage =
             switch composite(layers, in: viewport, scale: fitted.scale) {
             case let image?: image

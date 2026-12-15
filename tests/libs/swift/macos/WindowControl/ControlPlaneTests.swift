@@ -3,7 +3,6 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Darwin
 internal import Desktop
-internal import Encoding
 internal import Foundation
 internal import JSONRPC
 internal import Synchronization
@@ -20,14 +19,6 @@ internal import WindowServer
 private struct SocketReply<Result: Decodable>: Decodable {
     let id: Int
     let result: Result
-}
-
-private struct ScheduledClock: Clock {
-    let now = ContinuousClock.now
-    let minimumResolution = Duration.zero
-    let wait: @Sendable (Duration) async throws -> Void
-
-    func sleep(until deadline: ContinuousClock.Instant, tolerance _: Duration?) async throws { try await wait(now.duration(to: deadline)) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -91,6 +82,13 @@ private struct ScheduledClock: Clock {
         expectNoDifference(unknownCmd?.reason[case: \.unknownCommand], "warp-drive")
     }
 
+    @Test(arguments: [
+        ("tile-all?columns=3", WindowCommand.tileAll(columns: 3)), ("display?selector=12", .display(selector: .index(slot: 12))), ("space?selector=17", .space(selector: .index(slot: 17)))
+    ]) func layoutCommandsKeepExplicitCountsAndSelectors(path: String, expected: WindowCommand) throws {
+        let url = try #require(URL(string: "desktop://\(path)"))
+        expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: expected))
+    }
+
     // --- [KEYED_CODEC]
 
     @Test(arguments: [
@@ -129,7 +127,6 @@ private struct ScheduledClock: Clock {
         let clock = ScheduledClock { delay in
             requested.yield(delay)
             _ = await releases.first { _ in true }
-            try Task.checkCancellation()
         }
         let controller = WindowController(stateDirectory: nil, initialState: initialState, layoutPersistence: persistence, effects: effects, clock: clock)
 
@@ -147,7 +144,7 @@ private struct ScheduledClock: Clock {
         let snapshots = await controller.snapshots()
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
         let scheduled = await requests.first { _ in true }
-        expectNoDifference(scheduled, .milliseconds(620))
+        expectNoDifference(scheduled, policy.stash.hoverRevealDebounce)
         let beforeDelay = await controller.snapshot.stashed.first
         expectNoDifference(beforeDelay?.windowID, 77)
         expectNoDifference(beforeDelay?.isRevealed, false)
@@ -228,8 +225,8 @@ private struct ScheduledClock: Clock {
         let matched = query.entities(matching: "Half")
         expectNoDifference(Set(matched.map(\.id)), ["left-half", "right-half", "top-half", "bottom-half", "center-half", "vertical-center-half"])
 
-        let byID = query.entities(for: ["maximize", "undo", "fill"])
-        expectNoDifference(byID.map(\.id), ["maximize", "fill", "undo"])
+        let byID = query.entities(for: ["maximize", "undo", "right-sidebar", "fill"])
+        expectNoDifference(byID.map(\.id), ["maximize", "right-sidebar", "fill", "undo"])
         expectNoDifference(try all.map { entity in try router(entity.id) }, all.map { entity in WindowControlRequest.execute(command: entity.command) })
     }
 
@@ -268,16 +265,11 @@ private struct ScheduledClock: Clock {
         #expect(!WindowCommand.paired(primary: command, opposite: .stripCenter).requiresTargetWindow(shiftHeld: true))
     }
 
-    @Test func roundTripsTaggedWindowCommandJSONAndMatchesRules() throws {
+    @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
         let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
-        let json = try JSONEncoder().encode(command)
-        let encoded = try JSONDecoder().decode([String: JSONValue].self, from: json)
-        expectNoDifference(encoded["_tag"], .string("paired"))
-        expectNoDifference(try JSONDecoder().decode(WindowCommand.self, from: json), command)
-
-        let matcher = RuleMatcher(rules: [WindowRule(outcome: WindowRuleOutcome(zoneIndex: 2), appBundlePattern: RulePattern(rawValue: "^com\\.example\\."))], excludedApps: ["com.example.ignored"])
-        expectNoDifference(matcher.matching(RuleTarget(appBundleID: "com.example.editor", title: "Doc")).first?.outcome.zoneIndex, 2)
-        expectNoDifference(matcher.matching(RuleTarget(appBundleID: "com.example.ignored", title: "Doc")), [])
+        let payload = String(decoding: try JSONEncoder().encode(command), as: UTF8.self)
+        let url = try #require(URL(string: "desktop://command")).appending(queryItems: [URLQueryItem(name: "command", value: payload)])
+        expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: command))
     }
 
     // --- [RULES]
@@ -294,16 +286,14 @@ private struct ScheduledClock: Clock {
         #expect(roundTrip.matching(RuleTarget(appBundleID: "ignore", title: "Report 82", role: "AXWindow")).isEmpty)
     }
 
-    @Test func legacyRuleJSONRetainsItsFieldContract() throws {
+    @Test func titleRuleRequiresTheFullTitleAndRespectsApplicationExclusions() throws {
         let ruleJSON = """
             {"id":"CAFECAFE-0000-4000-8000-000000000001","titlePattern":"^Document$","outcome":{"zoneIndex":7,"isOneShot":false}}
             """
         let rule = try JSONDecoder().decode(WindowRule.self, from: Data(ruleJSON.utf8))
-        expectNoDifference(rule.titlePattern?.rawValue, "^Document$")
-        expectNoDifference(rule.appBundlePattern, nil)
-        #expect(rule.matches(RuleTarget(appBundleID: "app", title: "Document")))
-        let encoded = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(rule))
-        expectNoDifference(encoded["titlePattern"], .string("^Document$"))
-        expectNoDifference(encoded["titleExpression"], nil)
+        let matcher = RuleMatcher(rules: [rule], excludedApps: ["com.example.ignored"])
+        expectNoDifference(matcher.matching(RuleTarget(appBundleID: "com.example.editor", title: "Document")).first?.outcome.zoneIndex, 7)
+        #expect(matcher.matching(RuleTarget(appBundleID: "com.example.editor", title: "Document 2")).isEmpty)
+        #expect(matcher.matching(RuleTarget(appBundleID: "com.example.ignored", title: "Document")).isEmpty)
     }
 }

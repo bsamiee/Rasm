@@ -1,58 +1,21 @@
 internal import Concurrency
 internal import Desktop
-internal import Encoding
 public import Foundation
 internal import Host
 public import SwiftUI
-internal import Tagged
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-package enum SessionAvailability: Equatable, Sendable {
-    case available
-    case notOnConsole
-    case screenLocked
-    case displayAsleep
-
-    public var allowsRendering: Bool { self == .available }
-
-    init(_ availability: LoginSession.Availability) {
-        self =
-            switch availability {
-            case .available: .available
-            case .notOnConsole: .notOnConsole
-            case .screenLocked: .screenLocked
-            case .displayAsleep: .displayAsleep
-            }
-    }
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct SystemMonitorDiagnostic: Equatable, Hashable, Sendable {
-    public let domain: String
-    public let reason: String
-    public let message: String
-}
+struct SurfaceSleepState: Equatable, Sendable {
+    var session: LoginSession.Availability = .available
+    var isSystemSleeping = false
+    var isWindowOccluded = false
+    var isWindowMiniaturized = false
+    var requestedThrottleHz: Int?
 
-package struct SurfaceSleepState: Equatable, Sendable {
-    public var session: SessionAvailability
-    public var isSystemSleeping: Bool
-    public var isWindowOccluded: Bool
-    public var isWindowMiniaturized: Bool
-    public var requestedThrottleHz: Int?
+    static let awake = Self()
 
-    public static let awake = Self()
-
-    public init(session: SessionAvailability = .available, isSystemSleeping: Bool = false, isWindowOccluded: Bool = false, isWindowMiniaturized: Bool = false, requestedThrottleHz: Int? = nil) {
-        self.session = session
-        self.isSystemSleeping = isSystemSleeping
-        self.isWindowOccluded = isWindowOccluded
-        self.isWindowMiniaturized = isWindowMiniaturized
-        self.requestedThrottleHz = requestedThrottleHz
-    }
-
-    public func resolveRenderActivity() -> RenderActivity {
+    var activity: RenderActivity {
         switch session {
         case .available where !isSystemSleeping && !isWindowOccluded && !isWindowMiniaturized: requestedThrottleHz.flatMap { $0 > 0 ? .throttled(hz: $0) : nil } ?? .active
         default: .paused
@@ -62,44 +25,40 @@ package struct SurfaceSleepState: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor @Observable package final class SurfaceSleepGate {
-    public private(set) var state: SurfaceSleepState {
+@MainActor @Observable final class SurfaceSleepGate {
+    private(set) var state: SurfaceSleepState {
         didSet {
-            let next = state.resolveRenderActivity()
-            let updated = next == activity ? nil : next
-            switch updated {
-            case let changed?:
-                activity = changed
-                broadcast.yield(changed)
-            case nil: break
+            switch state.activity {
+            case activity: break
+            case let updated:
+                activity = updated
+                broadcast.yield(updated)
             }
         }
     }
 
-    public private(set) var activity: RenderActivity
-    public private(set) var lastPowerAllowanceDiagnostic: SystemMonitorDiagnostic?
+    private(set) var activity: RenderActivity
+    private(set) var lastPowerError: HostError?
 
     @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
     private var monitorTask: Task<Void, Never>?
-    private var windowToken: Tagged<WindowObserver, UUID>?
-    private weak var observedWindowObserver: WindowObserver?
+    private var observation: WindowObservation?
 
-    public init(initialState: SurfaceSleepState? = nil) {
-        let seed = initialState ?? SurfaceSleepState(session: SessionAvailability(LoginSession.current().availability))
-        self.state = seed
-        self.activity = seed.resolveRenderActivity()
+    init(initialState: SurfaceSleepState = .awake) {
+        state = initialState
+        activity = initialState.activity
     }
 
     isolated deinit { performTeardown() }
 
-    public func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
+    func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
 
-    public func startMonitoring() {
+    func startMonitoring() {
         monitorTask =
             monitorTask
             ?? Task { @MainActor [weak self] in
                 await withDiscardingTaskGroup { group in
-                    group.addTask { [weak self] in await LoginSession.changes().forEach { session in await self?.setSession(SessionAvailability(session.availability)) } }
+                    group.addTask { [weak self] in await LoginSession.changes().forEach { session in await self?.setSession(session.availability) } }
                     group.addTask { [weak self] in
                         await SystemSleep.powerChanges().forEach { outcome in
                             switch outcome {
@@ -112,17 +71,15 @@ package struct SurfaceSleepState: Equatable, Sendable {
             }
     }
 
-    public func stopMonitoring() {
+    func stopMonitoring() {
         monitorTask.take()?.cancel()
-        detachWindowObserver()
+        observation = nil
         state.isSystemSleeping = false
     }
 
-    package func attach(to observer: WindowObserver) {
-        detachWindowObserver()
-        observedWindowObserver = observer
+    func attach(to observer: WindowObserver) {
         applyWindowState(observer.state)
-        windowToken = observer.addHandler { [weak self] event, windowState in
+        observation = WindowObservation(observer) { [weak self] event, windowState in
             switch event {
             case .willClose: self?.setOccluded(true)
             default: self?.applyWindowState(windowState)
@@ -130,22 +87,20 @@ package struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    public func performTeardown() {
+    func performTeardown() {
         stopMonitoring()
         broadcast = Broadcast()
     }
 
-    public func setThrottleHz(_ hz: Int?) { state.requestedThrottleHz = hz }
+    func setThrottleHz(_ hz: Int?) { state.requestedThrottleHz = hz }
 
-    public func setOccluded(_ isOccluded: Bool) { state.isWindowOccluded = isOccluded }
+    func setOccluded(_ isOccluded: Bool) { state.isWindowOccluded = isOccluded }
 
-    public func setSession(_ availability: SessionAvailability) { state.session = availability }
+    func setSession(_ availability: LoginSession.Availability) { state.session = availability }
 
-    public func setSystemSleeping(_ isSleeping: Bool) { state.isSystemSleeping = isSleeping }
+    func setSystemSleeping(_ isSleeping: Bool) { state.isSystemSleeping = isSleeping }
 
-    private func recordPowerFailure(_ error: HostError) {
-        lastPowerAllowanceDiagnostic = SystemMonitorDiagnostic(domain: (error as NSError).domain, reason: error.reason.wireCase.label, message: error.localizedDescription)
-    }
+    private func recordPowerFailure(_ error: HostError) { lastPowerError = error }
 
     private func applyWindowState(_ windowState: WindowState) {
         var next = state
@@ -161,30 +116,15 @@ package struct SurfaceSleepState: Equatable, Sendable {
         case (false, .willNotSleep), (false, .willPowerOn), (false, .hasPoweredOn): state.isSystemSleeping = false
         }
     }
-
-    private func detachWindowObserver() {
-        switch windowToken.take() {
-        case let token?: observedWindowObserver?.removeHandler(token)
-        case nil: break
-        }
-        observedWindowObserver = nil
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-package struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
-    private let base: Base
-    private let isPaused: Bool
+struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
+    let base: Base
+    let isPaused: Bool
 
-    public init(base: Base, isPaused: Bool) {
-        self.base = base
-        self.isPaused = isPaused
-    }
-
-    public func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
-        isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode))
-    }
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> { isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode)) }
 }
 
 extension PausedTimelineSchedule: Sendable where Base: Sendable {}
@@ -202,5 +142,3 @@ public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: V
 
     public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content) }
 }
-
-extension View { package func surfaceSleepGate(_ gate: SurfaceSleepGate) -> some View { renderActivity(gate.activity) } }

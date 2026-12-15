@@ -15,7 +15,15 @@ typedef enum rasm_metal_display_encoding : uint32_t {
     rasm_metal_display_encoding_srgb
 } rasm_metal_display_encoding;
 
-static_assert(sizeof(rasm_metal_display_encoding) == 4U);
+typedef enum rasm_metal_pixel_alpha : uint32_t { rasm_metal_pixel_alpha_premultiplied, rasm_metal_pixel_alpha_straight, rasm_metal_pixel_alpha_opaque } rasm_metal_pixel_alpha;
+
+typedef struct rasm_metal_pixel_encoding {
+    rasm_metal_display_encoding encoding;
+    rasm_metal_pixel_alpha alpha;
+} rasm_metal_pixel_encoding;
+
+static_assert(sizeof(rasm_metal_display_encoding) == 4U && sizeof(rasm_metal_pixel_alpha) == 4U);
+static_assert(sizeof(rasm_metal_pixel_encoding) == 8U && alignof(rasm_metal_pixel_encoding) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -114,6 +122,17 @@ static inline auto display_encoded_premultiplied(const float4 color, const rasm_
 static inline auto display_decoded_premultiplied(const float4 color, const rasm_metal_display_encoding encoding) -> float4 {
     const auto decoded = [encoding](const float3 rgb) { return display_decoded(rgb, encoding); };
     return transferred(encoding) ? map_unpremultiplied(color, decoded) : float4(decoded(color.rgb), color.a);
+}
+
+static inline auto display_decoded(const float4 pixel, const rasm_metal_pixel_encoding stored) -> float4 {
+    const float alpha = stored.alpha == rasm_metal_pixel_alpha_opaque ? 1.0F : pixel.a;
+    return stored.alpha == rasm_metal_pixel_alpha_premultiplied ? display_decoded_premultiplied(pixel, stored.encoding) : premultiply(float4(display_decoded(pixel.rgb, stored.encoding), alpha));
+}
+
+static inline auto display_encoded(const float4 pixel, const rasm_metal_pixel_encoding stored) -> float4 {
+    const bool opaque = stored.alpha == rasm_metal_pixel_alpha_opaque;
+    return stored.alpha == rasm_metal_pixel_alpha_premultiplied ? display_encoded_premultiplied(pixel, stored.encoding)
+                                                                : float4(display_encoded(opaque ? pixel.rgb : unpremultiply(pixel).rgb, stored.encoding), opaque ? 1.0F : pixel.a);
 }
 
 static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {

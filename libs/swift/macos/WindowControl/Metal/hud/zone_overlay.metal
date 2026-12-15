@@ -84,9 +84,10 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
     const uint instance_id [[instance_id]],
     constant overlay_zone_pass_uniforms& uniforms [[buffer(0)]],
     const device overlay_zone_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
-    const device overlay_zone_instance& zone = instances[instance_id];
+    const uint index = uniforms.zone_offset + instance_id;
+    const device overlay_zone_instance& zone = instances[index];
     const float pad = zone_reach(zone, uniforms);
-    return overlay_vertex((zone.bounds.xy - pad) + overlay_quad_uv(vertex_id) * (zone.bounds.zw + 2.0F * pad), instance_id, uniforms.viewport);
+    return overlay_vertex((zone.bounds.xy - pad) + overlay_quad_uv(vertex_id) * (zone.bounds.zw + 2.0F * pad), index, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_zone_overlay_fragment(

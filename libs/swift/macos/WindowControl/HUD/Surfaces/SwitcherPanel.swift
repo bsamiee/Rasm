@@ -68,38 +68,26 @@ extension SwitcherCandidate {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SwitcherConfiguration: Codable, Equatable, Sendable {
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
+    public static let standard = Self()
 
-        public var imageAspect: CGFloat = 16 / 10
-        public var tileWidthMultiplier: CGFloat = 12
-        public var previewMaxPixelDimension: CGFloat = 2_048
-        public var tileMaxPixelDimension: CGFloat = 512
-        public var maximumCachedTiles = 32
-        public var maximumCacheBytes = 32 * 1_024 * 1_024
-        public var selectedBorderWidthMultiplier: CGFloat = 2
-
-        public init() {}
-    }
-
-    public var imageAspect = Defaults.standard.imageAspect
-    public var tileWidthMultiplier = Defaults.standard.tileWidthMultiplier
-    public var previewMaxPixelDimension = Defaults.standard.previewMaxPixelDimension
-    public var tileMaxPixelDimension = Defaults.standard.tileMaxPixelDimension
-    public var maximumCachedTiles = Defaults.standard.maximumCachedTiles
-    public var maximumCacheBytes = Defaults.standard.maximumCacheBytes
-    public var selectedBorderWidthMultiplier = Defaults.standard.selectedBorderWidthMultiplier
+    public var imageAspect: CGFloat = 16 / 10
+    public var tileWidthMultiplier: CGFloat = 12
+    public var previewMaxPixelDimension: CGFloat = 2_048
+    public var tileMaxPixelDimension: CGFloat = 512
+    public var maximumCachedTiles = 32
+    public var maximumCacheBytes = 32 * 1_024 * 1_024
+    public var selectedBorderWidthMultiplier: CGFloat = 2
 
     public init() {}
 
     mutating func clamp() {
-        imageAspect = imageAspect.isFinite && imageAspect > 0 ? imageAspect : Defaults.standard.imageAspect
-        tileWidthMultiplier = tileWidthMultiplier.isFinite && tileWidthMultiplier > 0 ? tileWidthMultiplier : Defaults.standard.tileWidthMultiplier
-        previewMaxPixelDimension = previewMaxPixelDimension.isFinite ? max(1, previewMaxPixelDimension) : Defaults.standard.previewMaxPixelDimension
-        tileMaxPixelDimension = tileMaxPixelDimension.isFinite ? max(1, tileMaxPixelDimension) : Defaults.standard.tileMaxPixelDimension
+        imageAspect = imageAspect.isFinite && imageAspect > 0 ? imageAspect : Self.standard.imageAspect
+        tileWidthMultiplier = tileWidthMultiplier.isFinite && tileWidthMultiplier > 0 ? tileWidthMultiplier : Self.standard.tileWidthMultiplier
+        previewMaxPixelDimension = previewMaxPixelDimension.isFinite ? max(1, previewMaxPixelDimension) : Self.standard.previewMaxPixelDimension
+        tileMaxPixelDimension = tileMaxPixelDimension.isFinite ? max(1, tileMaxPixelDimension) : Self.standard.tileMaxPixelDimension
         maximumCachedTiles = max(1, maximumCachedTiles)
         maximumCacheBytes = max(1_024, maximumCacheBytes)
-        selectedBorderWidthMultiplier = selectedBorderWidthMultiplier.isFinite ? max(1, selectedBorderWidthMultiplier) : Defaults.standard.selectedBorderWidthMultiplier
+        selectedBorderWidthMultiplier = selectedBorderWidthMultiplier.isFinite ? max(1, selectedBorderWidthMultiplier) : Self.standard.selectedBorderWidthMultiplier
     }
 }
 
@@ -287,8 +275,8 @@ private struct SwitcherThumbnailDemand: Equatable {
     }
 
     private func publish(_ outcome: Outcome, for request: SwitcherThumbnail, generation: UInt64) {
-        let maximumTiles = demand?.maximumTiles ?? SwitcherConfiguration.Defaults.standard.maximumCachedTiles
-        let maximumBytes = demand?.maximumBytes ?? SwitcherConfiguration.Defaults.standard.maximumCacheBytes
+        let maximumTiles = demand?.maximumTiles ?? SwitcherConfiguration.standard.maximumCachedTiles
+        let maximumBytes = demand?.maximumBytes ?? SwitcherConfiguration.standard.maximumCacheBytes
         switch (generation == self.generation && !accessDenied, outcome) {
         case (true, .noPermission):
             accessDenied = true

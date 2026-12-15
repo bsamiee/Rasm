@@ -1,77 +1,82 @@
-import AppKit
-import CoreGraphics
-import CustomDump
-import Foundation
+internal import AppKit
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
 internal import Pointer
-import SwiftUI
-import Testing
+internal import SwiftUI
+internal import Testing
 
 @testable internal import Canvas
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
 struct CanvasViewportTests {
+    @Test func zoomControlsKeepSmallerContentCenteredAndPreserveUnboundedCanvases() throws {
+        let content = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let viewport = try #require(CanvasViewport(offset: CGPoint(x: -75, y: -50), viewportSize: CGSize(width: 200, height: 150)))
+        let bounded = CanvasZoomAction.zoomOut.applying(to: viewport, content: content, step: 2)
+        expectNoDifference(bounded.offset, CGPoint(x: 25, y: 25))
+        let free = CanvasZoomAction.zoomOut.applying(to: viewport, step: 2)
+        expectNoDifference(free.offset, CGPoint(x: 12.5, y: 12.5))
+        let translated = CanvasZoomAction.zoomOut.applying(to: viewport, in: viewport.bounds.offsetBy(dx: 30, dy: -30), content: content, step: 2)
+        expectNoDifference(translated.offset, CGPoint(x: 55, y: -5))
+    }
+
+    @Test(arguments: [CGFloat.zero, 0.5, .infinity]) func invalidStepCannotReverseZoomDirection(_ step: CGFloat) {
+        let viewport = CanvasViewport()
+        expectNoDifference(CanvasZoomAction.zoomIn.applying(to: viewport, step: step), viewport)
+        expectNoDifference(CanvasZoomAction.zoomOut.applying(to: viewport, step: step), viewport)
+    }
+
     @Test func viewportThresholdsAndTransforms() throws {
-        var viewport = try #require(CanvasViewport(nearestSamplingMinimumZoom: 3.0, pixelGridMinimumZoom: 10.0))
-        expectNoDifference(viewport.scaleRange, 0.001...32)
+        let viewport = try #require(CanvasViewport(nearestSamplingMinimumZoom: 3, pixelGridMinimumZoom: 10))
         #expect(!viewport.usesNearestSampling)
         #expect(!viewport.showsPixelGrid)
 
         expectNoDifference(CanvasViewport(scale: 0)?.scale, CanvasViewport.defaultScaleRange.lowerBound)
-        let rejectsZeroRange = CanvasViewport(scaleRange: 0...1) == nil
-        let rejectsNaN = CanvasViewport(scale: .nan) == nil
-        let rejectsZeroBacking = CanvasViewport(backingScale: 0) == nil
-        let rejectsNegViewport = CanvasViewport(viewportSize: CGSize(width: -1, height: 100)) == nil
-        let rejectsZeroNearest = CanvasViewport(nearestSamplingMinimumZoom: 0) == nil
-        let rejectsNaNGrid = CanvasViewport(pixelGridMinimumZoom: .nan) == nil
-        #expect(rejectsZeroRange)
-        #expect(rejectsNaN)
-        #expect(rejectsZeroBacking)
-        #expect(rejectsNegViewport)
-        #expect(rejectsZeroNearest)
-        #expect(rejectsNaNGrid)
+        expectNoDifference(CanvasViewport(scaleRange: 0...1), nil)
+        expectNoDifference(CanvasViewport(scale: .nan), nil)
+        expectNoDifference(CanvasViewport(backingScale: 0), nil)
+        expectNoDifference(CanvasViewport(viewportSize: CGSize(width: -1, height: 100)), nil)
+        expectNoDifference(CanvasViewport(nearestSamplingMinimumZoom: 0), nil)
+        expectNoDifference(CanvasViewport(pixelGridMinimumZoom: .nan), nil)
 
         let anchor = CGPoint(x: 120, y: 80)
-        let worldBeforeZoom = anchor.applying(viewport.viewportToWorld)
-        viewport.zoom(to: 3.0, anchoredAt: anchor)
-        #expect(viewport.usesNearestSampling)
-        #expect(!viewport.showsPixelGrid)
-        let worldAfterZoom = anchor.applying(viewport.viewportToWorld)
-        let zoomOK = abs(worldBeforeZoom.x - worldAfterZoom.x) < 1e-6 && abs(worldBeforeZoom.y - worldAfterZoom.y) < 1e-6
-        #expect(zoomOK)
-
-        viewport.zoom(to: 10.0, anchoredAt: anchor)
-        #expect(viewport.usesNearestSampling)
-        #expect(viewport.showsPixelGrid)
-
-        let worldBeforeRotate = anchor.applying(viewport.viewportToWorld)
-        viewport.rotate(by: .degrees(45), anchoredAt: anchor)
-        let worldAfterRotate = anchor.applying(viewport.viewportToWorld)
-        let rotateOK = abs(worldBeforeRotate.x - worldAfterRotate.x) < 1e-5 && abs(worldBeforeRotate.y - worldAfterRotate.y) < 1e-5
-        #expect(rotateOK)
-
-        viewport.rotate(to: .degrees(540), anchoredAt: anchor)
-        let normalizedOK = abs(viewport.rotation.radians - .pi) < 1e-6
-        #expect(normalizedOK)
+        let nearest = viewport.transformed(to: 3, anchoredAt: anchor)
+        let grid = nearest.transformed(to: 10, anchoredAt: anchor)
+        let rotated = grid.transformed(anchoredAt: anchor, rotation: .degrees(45))
+        let normalized = rotated.transformed(to: rotated.scale, anchoredAt: anchor, rotation: .degrees(540))
+        #expect(nearest.usesNearestSampling)
+        #expect(!nearest.showsPixelGrid)
+        #expect(grid.showsPixelGrid)
+        expectNoDifference(normalized.rotation.radians, .pi)
+        [nearest, grid, rotated, normalized].forEach { state in
+            let world = anchor.applying(state.viewportToWorld)
+            #expect(abs(world.x - anchor.x) < 1e-6)
+            #expect(abs(world.y - anchor.y) < 1e-6)
+        }
     }
 
-    @Test func viewportFitAndResize() {
-        var viewport = CanvasViewport()
+    @Test func resizingPastContentExtentsCentersOnlyTheBoundedAxes() throws {
+        let panned = try #require(CanvasViewport(offset: CGPoint(x: -10, y: -80), viewportSize: CGSize(width: 200, height: 100)))
+        let expanded = CGSize(width: 500, height: 140)
+        let bounded = panned.resized(to: expanded, backingScale: 2, contentBounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        expectNoDifference(bounded.offset, CGPoint(x: 100, y: -60))
+        expectNoDifference(panned.resized(to: expanded, backingScale: 2).offset, CGPoint(x: 140, y: -60))
+    }
+
+    @Test func viewportFitAndResize() throws {
         let content = CGRect(x: 0, y: 0, width: 200, height: 100)
-        viewport.fit(content, in: CGRect(x: 0, y: 0, width: 400, height: 400), margin: 0, maximumScale: 2)
-        #expect(viewport.followsFit)
-        let doubleScaleOK = abs(viewport.scale - 2.0) < 1e-6
-        #expect(doubleScaleOK)
-
-        viewport.resize(to: CGSize(width: 100, height: 100), backingScale: 2.0, contentBounds: content, maximumFitScale: 2)
-        let halfScaleOK = abs(viewport.scale - 0.5) < 1e-6
-        #expect(halfScaleOK)
-        expectNoDifference(viewport.backingScale, 2.0)
-        expectNoDifference(viewport.effectiveBackingScale, 1.0)
-
-        viewport.pan(by: CGSize(width: 10.3, height: -4.7))
-        #expect(!viewport.followsFit)
-        let aligned = viewport.pixelAlignedOffset
+        let fit = CanvasFit(maximumScale: 2)
+        let fitted = try #require(CanvasViewport().fitted(to: content, in: CGRect(x: 0, y: 0, width: 400, height: 400), policy: fit))
+        #expect(fitted.followsFit)
+        expectNoDifference(fitted.scale, 2)
+        let resized = fitted.resized(to: CGSize(width: 100, height: 100), backingScale: 2, contentBounds: content, fit: fit)
+        expectNoDifference(resized.scale, 0.5)
+        expectNoDifference(resized.effectiveBackingScale, 1)
+        let moved = resized.translated(by: CGSize(width: 10.3, height: -4.7))
+        #expect(!moved.followsFit)
+        let aligned = moved.pixelAlignedOffset
         expectNoDifference((aligned.x * 2).rounded(), aligned.x * 2)
         expectNoDifference((aligned.y * 2).rounded(), aligned.y * 2)
     }

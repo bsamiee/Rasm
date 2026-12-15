@@ -108,10 +108,7 @@ public struct GroundCover: Sendable {
         let grid = try graph.scratch.allocate(patches).binding
         let arguments = [clip, world, viewer, sway, growth, palette, count, grid]
         let table = try graph.argumentTable(buffers: arguments, textures: [terrain, density])
-        let pass = MTL4RenderPassDescriptor()
-        pass.colorAttachments[0]?.texture = destination
-        pass.colorAttachments[0]?.loadAction = .load
-        pass.colorAttachments[0]?.storeAction = .store
+        let pass = MTL4RenderPassDescriptor.color(destination, load: .load)
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .load
         pass.depthAttachment.storeAction = .store

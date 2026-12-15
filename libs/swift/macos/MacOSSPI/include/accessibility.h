@@ -5,6 +5,24 @@
 #include <CoreGraphics/CGWindow.h>
 #include <stdbool.h>
 
+#ifdef __OBJC__
+#import <AppKit/NSWindow.h>
+
+@interface NSWindow (MacOSSPI)
+- (void)_zoomFill:(nullable id)sender;
+- (void)_zoomCenter:(nullable id)sender;
+- (void)_zoomLeft:(nullable id)sender;
+- (void)_zoomRight:(nullable id)sender;
+- (void)_zoomTop:(nullable id)sender;
+- (void)_zoomBottom:(nullable id)sender;
+- (void)_zoomTopLeft:(nullable id)sender;
+- (void)_zoomTopRight:(nullable id)sender;
+- (void)_zoomBottomLeft:(nullable id)sender;
+- (void)_zoomBottomRight:(nullable id)sender;
+- (void)_zoomUndo:(nullable id)sender;
+@end
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

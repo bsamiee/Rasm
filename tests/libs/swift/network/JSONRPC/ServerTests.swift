@@ -12,7 +12,7 @@ internal import Testing
 // --- [MODELS] --------------------------------------------------------------------------
 
 private enum Request: Decodable, Sendable {
-    case add(left: Int, right: Int)
+    case subtract(left: Int, right: Int)
     case find(name: String)
     case wrapped(name: String)
     case deep(name: String)
@@ -51,7 +51,7 @@ private struct Session: Sendable {
                 reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { failure in Issue.record(failure) },
                 { (request: Request) async throws -> Server.Response in
                     switch request {
-                    case .add(let left, let right): return .value(left - right)
+                    case .subtract(let left, let right): return .value(left - right)
                     case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
                     case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
                     case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: JSONRPCError(.atCapacity)))))
@@ -60,7 +60,7 @@ private struct Session: Sendable {
                     case .waitInStream(let id):
                         let held = AsyncStream<Int>(unfolding: {
                             event.yield(.started(id))
-                            _ = await Result(catching: NeverCompleting.wait)
+                            _ = await Result(catching: Task.waitForCancellation)
                             event.yield(.cancelled(id))
                             return nil
                         })
@@ -68,7 +68,7 @@ private struct Session: Sendable {
                     case .wait(let id):
                         event.yield(.started(id))
                         defer { event.yield(.cancelled(id)) }
-                        try await NeverCompleting.wait()
+                        try await Task.waitForCancellation()
                         throw CancellationError()
                     }
                 })
@@ -156,7 +156,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
 @Suite(.timeLimit(.minutes(1))) struct ServerTests {
     @Test func answersARequestWithItsResultUnderItsId() async throws {
         try await Session.run { session in
-            try session.call(31, "add", ["left": .integer(9), "right": .integer(4)])
+            try session.call(31, "subtract", ["left": .integer(9), "right": .integer(4)])
             let replies = [try await session.reply()] + (try await session.closed())
             expectNoDifference(replies, [answer(31, .integer(5))])
         }
@@ -282,7 +282,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             try session.call(4, "count", ["to": .integer(3)])
             let first = try await session.reply()
             try session.control("@effect/rpc/Ack", 40)
-            try session.call(5, "add", ["left": .integer(3), "right": .integer(1)])
+            try session.call(5, "subtract", ["left": .integer(3), "right": .integer(1)])
             let concurrent = try await session.reply()
             let acknowledged = try await Array(
                 (1...3).async.map { _ in
@@ -298,7 +298,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         try await Session.run { session in
             try session.call(7, "wait", ["id": .integer(7)])
             try session.call(7, "wait", ["id": .integer(70)])
-            try session.call(8, "add", ["left": .integer(15), "right": .integer(5)])
+            try session.call(8, "subtract", ["left": .integer(15), "right": .integer(5)])
             let first = try await session.reply()
             try session.control("@effect/rpc/Interrupt", 7)
             let rest = try await session.closed()
@@ -352,7 +352,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
     @Test(arguments: [InputEnd.closed, .open]) func endsWithTheWriterFailureWhetherOrNotTheInputCloses(closing: InputEnd) async throws {
         let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
         try [11, 12].forEach { id in
-            let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string("add"), "params": .object(["left": .integer(2), "right": .integer(1)])])
+            let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string("subtract"), "params": .object(["left": .integer(2), "right": .integer(1)])])
             input.yield(try JSONLines.encode(call, using: JSONEncoder()))
         }
         switch closing {

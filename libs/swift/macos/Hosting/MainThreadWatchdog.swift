@@ -53,6 +53,7 @@ struct MainThreadWatchdog: Sendable {
         let (stream, continuation) = AsyncStream.makeStream(of: MainThreadStall.self, bufferingPolicy: .bufferingNewest(configuration.sampleBufferCapacity))
         let heartbeat = Mutex<(answered: C.Instant?, thread: UInt32)>((nil, mainThread))
         let monitor = Task(executorPreference: Self.queue) {
+            defer { continuation.finish() }
             func send(at instant: C.Instant) -> C.Instant {
                 heartbeat.withLock { beat in beat.answered = nil }
                 ping { heartbeat.withLock { beat in beat = (clock.now, unsafe pthread_mach_thread_np(pthread_self())) } }
@@ -67,8 +68,7 @@ struct MainThreadWatchdog: Sendable {
                     case (.some, true, _): .answered
                     case (nil, _, true), (_, false, _): nil
                     }
-                let emit: (() -> Void)? = phase.map { phase in { continuation.yield(MainThreadStall(phase: phase, latency: latency)) } }
-                emit?()
+                _ = phase.map { continuation.yield(MainThreadStall(phase: $0, latency: latency)) }
                 return answered.map { _ in (sent: send(at: now), reported: false) } ?? (previous.sent, previous.reported || phase != nil)
             }
         }
@@ -78,9 +78,9 @@ struct MainThreadWatchdog: Sendable {
 
     // --- [SAMPLING]
 
-    static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationMask }
+    private static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationMask }
 
-    static func sampleThread(_ thread: UInt32, maxFrames: Int = AppLifecycle.WatchdogConfiguration.defaultMaxFrames) -> [StackFrame] {
+    private static func sampleThread(_ thread: UInt32, maxFrames: Int) -> [StackFrame] {
         #if arch(arm64)
             var token = mach_port_t(MACH_PORT_NULL)
             var state = arm_thread_state64_t()

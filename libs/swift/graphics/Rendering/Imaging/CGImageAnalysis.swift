@@ -39,6 +39,29 @@ private struct RGBByteLayout {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension CGSize {
+    package func fittedPixels(longestSide: Int) throws(RenderingError) -> (width: Int, height: Int) {
+        try RenderingError.require(longestSide > 0 && width > 0 && height > 0 && width.isFinite && height.isFinite, .parameters)
+        let scale = min(1, CGFloat(longestSide) / max(width, height))
+        return switch (Int(exactly: (width * scale).rounded()), Int(exactly: (height * scale).rounded())) {
+        case (let w?, let h?): (max(1, w), max(1, h))
+        default: throw .init(.unmet(.region))
+        }
+    }
+}
+
+extension CIImage {
+    package func fitted(longestSide: Int) throws(RenderingError) -> (image: CIImage, width: Int, height: Int) {
+        let (bounds, _, _) = try extent.finitePixelExtent()
+        let (width, height) = try bounds.size.fittedPixels(longestSide: longestSide)
+        let target = CGRect(x: 0, y: 0, width: width, height: height)
+        let transform = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+        let scale = CGAffineTransform(scaleX: target.width / bounds.width, y: target.height / bounds.height)
+        let image = transformed(by: transform.concatenating(scale), highQualityDownsample: target.size != bounds.size)
+        return (image.cropped(to: target), width, height)
+    }
+}
+
 extension CGImage {
     // --- [SCALING]
 
@@ -47,10 +70,7 @@ extension CGImage {
         switch (min(width, height), longestSide) {
         case (...0, _), (_, ...0): throw .init(.unmet(.parameters))
         case (_, let side) where side < longest:
-            let factor = CGFloat(longestSide) / CGFloat(longest)
-            let target = CGRect(x: 0, y: 0, width: max(1, (CGFloat(width) * factor).rounded()), height: max(1, (CGFloat(height) * factor).rounded()))
-            let source = CIImage(cgImage: self)
-            let scaled = source.transformed(by: CGAffineTransform(scaleX: target.width / source.extent.width, y: target.height / source.extent.height), highQualityDownsample: true)
+            let (scaled, _, _) = try CIImage(cgImage: self).fitted(longestSide: longestSide)
             let floating = bitmapInfo.component == .float
             let model = colorSpace?.model ?? .unknown
             let format: CIFormat =
@@ -67,7 +87,7 @@ extension CGImage {
                 case .rgb, .monochrome: colorSpace
                 default: nil
                 }
-            return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: target, format: format, colorSpace: outputSpace) {
+            return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: scaled.extent, format: format, colorSpace: outputSpace) {
             case let output?: output
             case nil: throw .init(.renderFailed(nil))
             }

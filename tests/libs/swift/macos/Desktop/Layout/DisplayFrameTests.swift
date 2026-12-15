@@ -7,17 +7,12 @@ internal import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct DisplayFrameTests {
-    @Test func clockwiseDisplayOrderCrossesAnExteriorGapBeforeEnteringTheCenter() {
-        let size = CGSize(width: 1920, height: 1080)
-        let displays = (0..<9).map { index in
-            let column = index % 3
-            let row = index / 3
-            let x = column == 2 && row < 2 ? 4600 : column * 1920
-            return DisplayFrame(id: DisplayFrame.ID(rawValue: UInt32(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), scale: 1, isMain: index == 0)
+    @Test func wrappingStaysInTheSameRowOrColumnRegardlessOfEnumerationOrder() {
+        let displays = (0..<4).map { index in DisplayFrame(id: DisplayFrame.ID(rawValue: UInt32(index)), bounds: CGRect(x: index % 2 * 800, y: index / 2 * 600, width: 800, height: 600)) }
+        [displays, Array(displays.reversed())].forEach { screens in
+            expectNoDifference(DisplayFrame.directionalTarget(from: 3, direction: .right, in: screens)?.id, 2)
+            expectNoDifference(DisplayFrame.directionalTarget(from: 3, direction: .down, in: screens)?.id, 1)
         }
-        let ids = DisplayFrame.clockwise(displays.reversed(), bounds: \.bounds).map(\.id)
-        let expected: [DisplayFrame.ID] = [1, 2, 3, 6, 9, 8, 7, 4, 5]
-        expectNoDifference(ids, expected)
     }
 
     @Test func resolvesDirectionalTargetsWrappingAcrossEdgesAndStackOverlap() {

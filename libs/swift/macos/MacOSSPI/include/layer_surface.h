@@ -8,6 +8,9 @@
 #include <CoreGraphics/CGWindow.h>
 #include <MacTypes.h>
 #import <QuartzCore/CALayer.h>
+#include <objc/runtime.h>
+#include <stdbool.h>
+#include <string.h>
 
 #include "weak_symbol.h"
 #endif
@@ -20,7 +23,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ca_corner_radii {
+struct CACornerRadii {
     CGSize top_left;
     CGSize top_right;
     CGSize bottom_right;
@@ -30,7 +33,7 @@ struct ca_corner_radii {
 #ifdef __OBJC__
 
 @interface CALayer (MacOSSPI)
-@property struct ca_corner_radii cornerRadii;
+@property struct CACornerRadii cornerRadii;
 @property (nullable) CGColorRef rimColor;
 @property double rimWidth;
 @property float rimOpacity;
@@ -49,7 +52,21 @@ __attribute__((objc_runtime_visible))
 - (void)invalidate;
 @end
 
+__attribute__((objc_runtime_visible))
+@interface CASDFLayer : CALayer
+@end
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] static inline bool ca_layer_has_corner_radii(void) {
+    const Method getter = class_getInstanceMethod(CALayer.class, @selector(cornerRadii));
+    const char* const encoding = getter != nullptr ? method_getTypeEncoding(getter) : nullptr;
+    return encoding != nullptr && strncmp(encoding, @encode(struct CACornerRadii), sizeof(@encode(struct CACornerRadii)) - 1) == 0;
+}
+
+[[gnu::nothrow]] static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }
+
+[[gnu::nothrow]] static inline bool ca_sdf_layer_is_available(void) { return CASDFLayer.class != Nil; }
 
 SPI_WEAK_FUNCTION(CGError, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 

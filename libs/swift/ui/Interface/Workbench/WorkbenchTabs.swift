@@ -185,7 +185,8 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
                 origin[tab].map { entry in
                     let retained = source == pane ? groups : groups.merging([source: origin.removing(tab)]) { _, updated in updated }
                     let moved = target.inserting(entry, before: anchor, replacingPreview: false)
-                    return Self(admitted: activated(pane), groups: retained.merging([pane: moved]) { _, updated in updated })
+                    let window = activated(pane, allows: allowsSplit)
+                    return window.activePane == pane ? Self(admitted: window, groups: retained.merging([pane: moved]) { _, updated in updated }) : self
                 } ?? self
             default: self
             }
@@ -207,7 +208,9 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
 
     func owner(of tab: UUID) -> Pane? { groups.first { _, group in group[tab] != nil }?.key }
 
-    private func activated(_ pane: Pane) -> WorkbenchWindowState<Pane> { window.replacingTree(window.tree.revealing(pane), activating: pane) }
+    private func activated(_ pane: Pane, allows: (Pane, SplitPlacement) -> Bool = { _, _ in true }) -> WorkbenchWindowState<Pane> {
+        window.replacingTree(window.tree.revealing(pane, beside: window.activePane, allows: allows), activating: pane)
+    }
 
     private func updating(_ group: WorkbenchTabGroup<Document>, in pane: Pane, activating shouldActivate: Bool) -> Self {
         Self(admitted: shouldActivate ? activated(pane) : window, groups: groups.merging([pane: group]) { _, updated in updated })

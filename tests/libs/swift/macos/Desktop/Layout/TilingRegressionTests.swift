@@ -171,6 +171,8 @@ struct TilingRegressionTests {
         expectNoDifference(focused.root, .leaf(members: [1, 2], mruOrder: [1, 2], activeIndex: 0))
         let cycled = focused.cyclingStack(containing: 1, offset: -1)
         expectNoDifference(cycled.root, .leaf(members: [1, 2], mruOrder: [2, 1], activeIndex: 1))
+        let floated = focused.togglingFloating(2)
+        expectNoDifference(floated.applyingDrop(.centerStack, dragged: 2, onto: 1), cycled)
         let unstacked = cycled.unstacking(2, toward: .down)
         let frames = unstacked.root?.resolveFrames(in: CGRect(x: 0, y: 0, width: 100, height: 200))
         expectNoDifference(frames?[1], CGRect(x: 0, y: 0, width: 100, height: 100))

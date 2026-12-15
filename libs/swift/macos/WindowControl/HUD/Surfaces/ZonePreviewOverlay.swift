@@ -16,21 +16,20 @@ public enum ZonePreviewOrigin: Codable, Equatable, Sendable {
     case targetWindow
     case targetCenter
 
-    func frame(for target: CGRect, cursor: CGPoint?, windowFrame: CGRect? = nil) -> CGRect {
+    func frame(for target: CGRect, cursor: CGPoint?, windowFrame: CGRect? = nil, halfExtent: CGFloat? = nil) -> CGRect {
         let center = CGPoint(x: target.midX, y: target.midY)
-        let defaults = ZonePreviewConfiguration.Defaults.standard
+        func seed(at point: CGPoint, radius: CGFloat) -> CGRect { CGRect(origin: point, size: .zero).insetBy(dx: -radius, dy: -radius) }
         return switch self {
-        case .cursor(let point): CGRect(origin: point ?? cursor ?? center, size: .zero).insetBy(dx: -defaults.cursorOriginHalfExtent, dy: -defaults.cursorOriginHalfExtent)
+        case .cursor(let point): seed(at: point ?? cursor ?? center, radius: halfExtent ?? 1)
         case .windowFrame(let frame): frame
-        case .targetWindow: windowFrame ?? CGRect(origin: center, size: .zero).insetBy(dx: -defaults.centerOriginHalfExtent, dy: -defaults.centerOriginHalfExtent)
-        case .targetCenter: CGRect(origin: center, size: .zero).insetBy(dx: -defaults.centerOriginHalfExtent, dy: -defaults.centerOriginHalfExtent)
+        case .targetWindow, .targetCenter: (self == .targetWindow ? windowFrame : nil) ?? seed(at: center, radius: halfExtent ?? 2)
         }
     }
 }
 
 public enum ZonePreviewCurve: Codable, Equatable, Sendable {
     case spring(MotionScale.Token)
-    case timing(Timing, duration: TimeInterval = ZonePreviewConfiguration.Defaults.standard.defaultTimingDuration)
+    case timing(Timing, duration: TimeInterval = 0.22)
 
     public enum Timing: Codable, Equatable, Sendable {
         case linear
@@ -67,26 +66,6 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var borderWidth: Float = 1.5
-        public var glowRadius: Float = 14
-        public var morphK: Float = 24
-        public var shadowFeather: Float = 10
-        public var hdrBoost: Float = 0.2
-        public var glassRimIntensity: Float = 0.3
-        public var cornerRadius: CGFloat = 16
-        public var padding: CGFloat = 24
-        public var defaultTimingDuration: TimeInterval = 0.22
-        public var cursorOriginHalfExtent: CGFloat = 1
-        public var centerOriginHalfExtent: CGFloat = 2
-
-        public init() {}
-    }
-
     // --- [STYLE]
 
     public enum Visibility: String, Codable, Equatable, Sendable {
@@ -97,22 +76,24 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
 
     public var appearance = ZoneAppearance.glass
     public var origin = ZonePreviewOrigin.targetCenter
+    public var originHalfExtent: CGFloat?
     public var curve = ZonePreviewCurve.spring(.snappy)
-    public var borderWidth = Defaults.standard.borderWidth
-    public var glowRadius = Defaults.standard.glowRadius
-    public var morphK = Defaults.standard.morphK
-    public var shadowFeather = Defaults.standard.shadowFeather
-    public var hdrBoost = Defaults.standard.hdrBoost
-    public var glassRimIntensity = Defaults.standard.glassRimIntensity
+    public var borderWidth: Float = 1.5
+    public var glowRadius: Float = 14
+    public var morphK: Float = 24
+    public var shadowFeather: Float = 10
+    public var hdrBoost: Float = 0.2
+    public var glassRimIntensity: Float = 0.3
     public var continuousCorners = true
-    public var cornerRadii = BezelRadii.uniform(Defaults.standard.cornerRadius)
-    public var padding = Defaults.standard.padding
+    public var cornerRadii = BezelRadii.uniform(BezelRadii.standardWindowCorner)
+    public var padding: CGFloat = 24
     public var visibility: Visibility?
     public var matchesWindowCornerRadii: Bool?
 
     public init() {}
 
     mutating func clamp() {
+        originHalfExtent = originHalfExtent.flatMap { $0.isFinite ? max(0, $0) : nil }
         (borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding) = clampedHUDMetrics(borderWidth, glowRadius, morphK, shadowFeather, hdrBoost, glassRimIntensity, padding)
     }
 }
@@ -120,17 +101,12 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
 public struct ZonePreviewSnapshot: Equatable, Sendable {
     // --- [GEOMETRY]
 
-    struct DropTarget: Equatable, Sendable {
-        let bounds: CGRect
-        let zone: DropZone
-    }
-
     public let displayID: DisplayFrame.ID
     public let canvasBounds: CGRect
     public let zoneRects: [CGRect]
     public let activeIndices: Set<Int>
     public var spannedIndices: Set<Int> = []
-    var guide: DropTarget?
+    var guide: DragDropTarget?
     var windowFrame: CGRect?
     var windowCornerRadii: BezelRadii?
     var displays: [DisplayFrame] = []
@@ -139,6 +115,17 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
     var target: CGRect {
         let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).filter(zoneRects.indices.contains).reduce(CGRect.null) { union, index in union.union(zoneRects[index]) }
         return union.isNull ? canvasBounds : union
+    }
+
+    func surfaces(from entrance: CGRect, padding: CGFloat) -> [(DisplayFrame.ID, CGRect)] {
+        let coverage = zoneRects.reduce(entrance) { bounds, zone in bounds.union(zone) }.union(target).union(guide?.bounds ?? .null)
+        let footprint = coverage.insetBy(dx: -padding, dy: -padding)
+        return displays.isEmpty
+            ? [(displayID, footprint)]
+            : displays.compactMap { display in
+                let bounds = footprint.intersection(display.bounds)
+                return bounds.isFiniteNonEmpty ? (display.id, bounds) : nil
+            }
     }
 }
 
@@ -222,18 +209,12 @@ struct ZonePreviewEntrance {
                 switch entrance {
                 case let previous? where previous.displayID == snapshot.displayID: previous
                 case .some: ZonePreviewEntrance(displayID: snapshot.displayID, frame: snapshot.target)
-                case nil: ZonePreviewEntrance(displayID: snapshot.displayID, frame: style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame))
+                case nil:
+                    ZonePreviewEntrance(
+                        displayID: snapshot.displayID, frame: style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame, halfExtent: style.originHalfExtent))
                 }
             entrance = current
-            let coverage = snapshot.zoneRects.reduce(current.frame) { bounds, zone in bounds.union(zone) }.union(snapshot.target).union(snapshot.guide?.bounds ?? .null)
-            let footprint = coverage.insetBy(dx: -style.padding, dy: -style.padding)
-            let surfaces =
-                snapshot.displays.isEmpty
-                ? [(snapshot.displayID, footprint)]
-                : snapshot.displays.compactMap { display -> (DisplayFrame.ID, CGRect)? in
-                    let bounds = footprint.intersection(display.bounds)
-                    return bounds.isFiniteNonEmpty ? (display.id, bounds) : nil
-                }
+            let surfaces = snapshot.surfaces(from: current.frame, padding: style.padding)
             let visible = Set(surfaces.map(\.0))
             panels.filter { !visible.contains($0.key) }.values.forEach { panel in
                 panel.dismiss(animated: false)
@@ -304,23 +285,21 @@ struct ZonePreviewOverlayView: View {
             let radii = configuration.matchesWindowCornerRadii == true ? snapshot.windowCornerRadii ?? configuration.cornerRadii : configuration.cornerRadii
             let visible = CGRect(origin: .zero, size: canvas.size).insetBy(dx: -configuration.padding, dy: -configuration.padding)
             let morphing = snapshot.spannedIndices.count > 1
-            let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstanceInput? in
+            let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstance? in
                 let spanned = snapshot.spannedIndices.contains(index)
                 let active = spanned || snapshot.activeIndices.contains(index)
                 let state: ZoneFlags = [active ? .active : [], spanned ? .spanned : []]
                 let bounds = (morphing ? spanned : active) ? rect.applying(transform) : rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
                 let (fill, border, glow) = active ? (theme.selection, theme.accent, configuration.glowRadius) : (theme.panel, theme.border, 0)
                 return bounds.isFiniteNonEmpty && bounds.intersects(visible)
-                    ? ZoneInstanceInput(
+                    ? ZoneInstance(
                         bounds: bounds, fillColor: fill, accentColor: theme.accent, borderColor: border, cornerRadii: radii, borderWidth: configuration.borderWidth, glowRadius: glow,
                         flags: flags.union(state)) : nil
             }
-            let input = { (zones: [ZoneInstanceInput]) in
-                ZonePassInput(
-                    glowColor: theme.accent, shadowColor: context.reduceTransparency ? .zero : theme.shadow, instances: zones, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather,
-                    hdrBoost: configuration.hdrBoost, glassRimIntensity: configuration.glassRimIntensity, appearance: configuration.appearance, flags: flags)
+            let input = { (zones: [ZoneInstance]) in
+                ZonePassInput(glowColor: theme.accent, shadowColor: context.reduceTransparency ? .zero : theme.shadow, instances: zones, configuration: configuration, flags: flags)
             }
-            let guides: [TilingGuideInstanceInput] =
+            let guides: [TilingGuideInstance] =
                 snapshot.guide.map { guide in
                     let bounds = guide.bounds.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
                     let point = cursor.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) } ?? CGPoint(x: bounds.midX, y: bounds.midY)
@@ -333,13 +312,15 @@ struct ZonePreviewOverlayView: View {
                         case .split(.left): 4
                         }
                     return [
-                        TilingGuideInstanceInput(
-                            bounds: bounds, primaryColor: theme.accent, secondaryColor: theme.border, pointer: SIMD2(Float(point.x), Float(point.y)), kind: .dropZone,
-                            lineWidth: configuration.borderWidth, centerRatio: Float(DropZone.centerHalfFraction), cornerRadius: Float(radii.topLeading), activeSector: sector)
+                        TilingGuideInstance(
+                            bounds: bounds.overlayBounds, primaryColor: theme.accent, secondaryColor: theme.border, pointer: SIMD2(Float(point.x), Float(point.y)),
+                            lineWidth: configuration.borderWidth, centerRatio: Float(guide.centerHalfFraction), cornerRadius: Float(radii.topLeading), progress: 1, kind: .dropZone,
+                            activeSector: sector)
                     ]
                 } ?? []
             let zones: [HUDPass] =
-                morphing ? [.zoneQuads(input(instances.filter { !$0.flags.contains(.spanned) })), .zoneField(input(instances.filter { $0.flags.contains(.spanned) }))] : [.zoneQuads(input(instances))]
+                morphing
+                ? [.zoneQuads(input(instances.filter { !$0.stateFlags.contains(.spanned) })), .zoneField(input(instances.filter { $0.stateFlags.contains(.spanned) }))] : [.zoneQuads(input(instances))]
             return zones + [.tilingGuides(guides)]
         }
     }

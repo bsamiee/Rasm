@@ -40,10 +40,10 @@ public struct CurveTubeScene: Sendable {
         try RenderingError.require(
             !curves.isEmpty && curves.allSatisfy { curve in curve.controls.allSatisfy { p in p.x.isFinite && p.y.isFinite && p.z.isFinite && p.w.isFinite && p.w > 0 } }, .parameters)
         let controls = curves.flatMap(\.controls)
-        let points = try upload(controls.flatMap { point in [point.x, point.y, point.z] }, device: device, label: "Curve.Controls")
-        let radii = try upload(controls.map(\.w), device: device, label: "Curve.Radii")
-        let colors = try upload(curves.map(\.color), device: device, label: "Curve.Materials")
-        let indices = try upload(curves.indices.map { UInt32(4 * $0) }, device: device, label: "Curve.Indices")
+        let points = try device.buffer(copying: controls.flatMap { point in [point.x, point.y, point.z] }.span, label: "Curve.Controls")
+        let radii = try device.buffer(copying: controls.map(\.w).span, label: "Curve.Radii")
+        let colors = try device.buffer(copying: curves.map(\.color).span, label: "Curve.Materials")
+        let indices = try device.buffer(copying: curves.indices.map { UInt32(4 * $0) }.span, label: "Curve.Indices")
         let geometry = MTL4AccelerationStructureCurveGeometryDescriptor()
         geometry.controlPointBuffer = MTL4BufferRange(bufferAddress: points.gpuAddress, length: UInt64(points.length))
         geometry.controlPointCount = controls.count
@@ -62,16 +62,6 @@ public struct CurveTubeScene: Sendable {
         return Self(acceleration: acceleration, points: points, colors: colors)
     }
 
-    private static func upload<Value: BitwiseCopyable>(_ values: [Value], device: any MTLDevice, label: String) throws(RenderingError) -> any MTLBuffer {
-        let buffer = values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) } }
-        switch buffer {
-        case let buffer?:
-            buffer.label = label
-            return buffer
-        case nil: throw .init(.unavailable(.buffer(bytes: values.count * MemoryLayout<Value>.stride)))
-        }
-    }
-
     // --- [TRACE]
 
     public func encode(
@@ -84,13 +74,12 @@ public struct CurveTubeScene: Sendable {
         let valid = acceleration.device === device && validDistances && ambient.isFinite && lightLengthSquared.isFinite && lightLengthSquared > 0
         try RenderingError.require(valid, .parameters)
         let direct = simd_normalize(light)
-        let pass = Pass(
-            "curve_tubes",
-            bindings: [
-                .texture(0): .texture(destination), .texture(1): .texture(origins), .texture(2): .texture(directions), .accelerationStructure(0): .accelerationStructure(acceleration),
-                .buffer(1): .buffer(points), .buffer(2): .buffer(colors), .buffer(3): .value(SIMD4(direct.x, direct.y, direct.z, min(max(ambient, 0), 1))),
-                .buffer(4): .value(SIMD2(distances.lowerBound, distances.upperBound))
-            ], library: .bundle(EffectLibrary.bundle))
+        let pass = EffectLibrary.pass(
+            "curve_tubes", textures: [destination, origins, directions],
+            buffers: [
+                .accelerationStructure(acceleration), .buffer(points), .buffer(colors), .value(SIMD4(direct.x, direct.y, direct.z, min(max(ambient, 0), 1))),
+                .value(SIMD2(distances.lowerBound, distances.upperBound))
+            ])
         try EffectLibrary.encode([pass], into: &graph)
     }
 }

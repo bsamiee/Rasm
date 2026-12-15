@@ -1,16 +1,33 @@
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 public import Foundation
-internal import ImageIO
+public import ImageIO
 package import System
 public import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct AuxiliaryImageKind: Hashable, Sendable {
+    public static let depth = Self(kCGImageAuxiliaryDataTypeDepth)
+    public static let disparity = Self(kCGImageAuxiliaryDataTypeDisparity)
+    public static let portraitEffectsMatte = Self(kCGImageAuxiliaryDataTypePortraitEffectsMatte)
+    public static let semanticSegmentationSkinMatte = Self(kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte)
+    public static let semanticSegmentationHairMatte = Self(kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte)
+    public static let semanticSegmentationTeethMatte = Self(kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte)
+    public static let semanticSegmentationGlassesMatte = Self(kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte)
+    public static let semanticSegmentationSkyMatte = Self(kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte)
+    public static let hdrGainMap = Self(kCGImageAuxiliaryDataTypeHDRGainMap)
+    public static let isoGainMap = Self(kCGImageAuxiliaryDataTypeISOGainMap)
+
+    private let value: String
+    public var identifier: CFString { value as CFString }
+    public init(_ identifier: CFString) { value = identifier as String }
+}
+
 public struct ImageProperties: Equatable, Sendable {
     public let pixelWidth: Int
     public let pixelHeight: Int
-    public let orientation: Int
+    public let orientation: CGImagePropertyOrientation
     public let hasAlpha: Bool
     public let colorProfileName: String?
     public let hasHDRGainMap: Bool
@@ -33,19 +50,19 @@ public enum ImageThumbnail: Equatable, Sendable {
     public func properties(at requestedIndex: Int? = nil) throws(RenderingError) -> ImageProperties {
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
-        let properties = try properties(of: source, at: index)
-        let hasGainMap = [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap].contains { kind in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind) != nil }
+        let (properties, orientation) = try properties(of: source, at: index)
+        let hasGainMap = [AuxiliaryImageKind.hdrGainMap, .isoGainMap].contains { kind in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind.identifier) != nil }
         return ImageProperties(
-            pixelWidth: properties[kCGImagePropertyPixelWidth] as? Int ?? 0, pixelHeight: properties[kCGImagePropertyPixelHeight] as? Int ?? 0,
-            orientation: properties[kCGImagePropertyOrientation] as? Int ?? 1, hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
-            colorProfileName: properties[kCGImagePropertyProfileName] as? String, hasHDRGainMap: hasGainMap, frameIndex: index, frameCount: CGImageSourceGetCount(source))
+            pixelWidth: properties[kCGImagePropertyPixelWidth] as? Int ?? 0, pixelHeight: properties[kCGImagePropertyPixelHeight] as? Int ?? 0, orientation: orientation,
+            hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool ?? false, colorProfileName: properties[kCGImagePropertyProfileName] as? String, hasHDRGainMap: hasGainMap, frameIndex: index,
+            frameCount: CGImageSourceGetCount(source))
     }
 
-    public func auxiliaryData(ofType type: CFString, at requestedIndex: Int? = nil) throws(RenderingError) -> CFDictionary? {
+    public func auxiliaryData(ofType type: AuxiliaryImageKind, at requestedIndex: Int? = nil) throws(RenderingError) -> CFDictionary? {
         try RenderingError.checkCancellation()
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
-        let data = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, type)
+        let data = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, type.identifier)
         try RenderingError.checkCancellation()
         return data
     }
@@ -69,8 +86,7 @@ public enum ImageThumbnail: Equatable, Sendable {
         let version = fileVersion
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
-        let rawOrientation = try properties(of: source, at: index)[kCGImagePropertyOrientation] as? UInt32
-        let orientation = rawOrientation.flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
+        let (_, orientation) = try properties(of: source, at: index)
         try RenderingError.checkCancellation()
         let options = decodeOptions(range ?? .edr(headroom: 1))
         let pixels = try read(CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary))
@@ -85,12 +101,13 @@ public enum ImageThumbnail: Equatable, Sendable {
     public func writeOriginal(to url: URL, as type: UTType, frames: Frames = .primary) throws(RenderingError) {
         try RenderingError.checkCancellation()
         let source = try openSource()
-        let indices: [Int] =
+        let selected: Int? =
             switch frames {
-            case .primary: [try index(nil, in: source)]
-            case .index(let requested): [try index(requested, in: source)]
-            case .all: Array(0..<CGImageSourceGetCount(source))
+            case .primary: try index(nil, in: source)
+            case .index(let requested): try index(requested, in: source)
+            case .all: nil
             }
+        let indices = selected.map { $0..<($0 + 1) } ?? 0..<CGImageSourceGetCount(source)
         let options: CFDictionary? =
             switch frames {
             case .all where [UTType.heif, .heic, .heics].contains(type): [kCGImagePropertyPrimaryImage: try index(nil, in: source)] as CFDictionary
@@ -102,7 +119,7 @@ public enum ImageThumbnail: Equatable, Sendable {
             default: ()
             }
             let options = [kCGImageDestinationPreserveGainMap: true] as CFDictionary
-            try traverse(indices[...]) { index throws(RenderingError) in
+            _ = try indices.map { index throws(RenderingError) in
                 try RenderingError.checkCancellation()
                 CGImageDestinationAddImageFromSource(destination, source, index, options)
             }
@@ -139,7 +156,7 @@ public enum ImageThumbnail: Equatable, Sendable {
         let resolved = requestedIndex ?? CGImageSourceGetPrimaryImageIndex(source)
         return switch resolved {
         case 0..<CGImageSourceGetCount(source): resolved
-        default: throw .init(.unmet(.capacity(resolved + 1, limit: CGImageSourceGetCount(source))))
+        default: throw .init(.unmet(.parameters))
         }
     }
 
@@ -153,7 +170,10 @@ public enum ImageThumbnail: Equatable, Sendable {
         return try read(source)
     }
 
-    private func properties(of source: CGImageSource, at index: Int) throws(RenderingError) -> [CFString: Any] { try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]) }
+    private func properties(of source: CGImageSource, at index: Int) throws(RenderingError) -> ([CFString: Any], CGImagePropertyOrientation) {
+        let values = try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])
+        return (values, (values[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
+    }
 
     private func decodeOptions(_ range: DynamicRangeMode?) -> [CFString: Any] {
         var options: [CFString: Any] = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true]

@@ -37,18 +37,18 @@ package enum AccentPalette: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendable {
+package final class WallpaperPaletteService: Sendable {
     // --- [STATE]
 
     private enum Sample: Sendable {
         case reading(id: UUID, task: Task<Result<AccentPalette, WindowServerError>, Never>)
-        case ready(taken: ClockType.Instant, palette: AccentPalette)
+        case ready(taken: ContinuousClock.Instant, palette: AccentPalette)
     }
 
     private let captureWallpaper: @Sendable (CGRect?) async throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)?
     private let systemAccent: @MainActor @Sendable () -> ImagePalette.Swatch
     private let imagingQueue: ImagingQueue?
-    private let clock: ClockType
+    private let currentInstant: @Sendable () -> ContinuousClock.Instant
     private let swatchCount: Int
     private let samples = Mutex([DisplayFrame.ID?: (bounds: CGRect?, sample: Sample)]())
 
@@ -56,10 +56,10 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
 
     init(
         captureWallpaper: @escaping @Sendable (CGRect?) async throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)?,
-        systemAccent: @escaping @MainActor @Sendable () -> ImagePalette.Swatch, imagingQueue: ImagingQueue?, clock: ClockType, swatchCount: Int
-    ) { (self.captureWallpaper, self.systemAccent, self.imagingQueue, self.clock, self.swatchCount) = (captureWallpaper, systemAccent, imagingQueue, clock, max(2, swatchCount)) }
+        systemAccent: @escaping @MainActor @Sendable () -> ImagePalette.Swatch, imagingQueue: ImagingQueue?, currentInstant: @escaping @Sendable () -> ContinuousClock.Instant, swatchCount: Int
+    ) { (self.captureWallpaper, self.systemAccent, self.imagingQueue, self.currentInstant, self.swatchCount) = (captureWallpaper, systemAccent, imagingQueue, currentInstant, max(2, swatchCount)) }
 
-    package convenience init(captureService: CaptureService, imagingQueue: ImagingQueue? = nil, clock: ClockType = ContinuousClock(), swatchCount: Int = 5) {
+    package convenience init(captureService: CaptureService, imagingQueue: ImagingQueue? = nil, currentInstant: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, swatchCount: Int = 5) {
         self.init(
             captureWallpaper: { area throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)? in
                 let overlap = { (window: WindowRecord) -> CGFloat in
@@ -88,7 +88,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
                     NSColor.controlAccentColor.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components
                 }
                 return rgb.flatMap { rgb in rgb.count >= 3 ? ImagePalette.Swatch(linearRGB: SIMD3(Float(rgb[0]), Float(rgb[1]), Float(rgb[2])), weight: 1) : nil } ?? fallbackAccent
-            }, imagingQueue: imagingQueue, clock: clock, swatchCount: swatchCount)
+            }, imagingQueue: imagingQueue, currentInstant: currentInstant, swatchCount: swatchCount)
     }
 
     // --- [RESOLUTION]
@@ -136,7 +136,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
     }
 
     private func wallpaperPalette(on display: DisplayFrame?, maximumAge: Duration) async throws(WindowServerError) -> AccentPalette {
-        let now = clock.now
+        let now = currentInstant()
         let selected = samples.withLock { held in
             let prior = held[display?.id].flatMap { entry in entry.bounds == display?.bounds ? entry.sample : nil }
             let chosen: Sample =
@@ -155,7 +155,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
     }
 
     private func store(_ result: Result<AccentPalette, WindowServerError>, id: UUID, for display: DisplayFrame?) throws(WindowServerError) -> AccentPalette {
-        let now = clock.now
+        let now = currentInstant()
         samples.withLock { held in
             switch held[display?.id]?.sample {
             case .reading(let current, _) where current == id:

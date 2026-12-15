@@ -28,24 +28,6 @@ public enum ZoneAppearance: String, CaseIterable, Codable, Sendable {
     }
 }
 
-enum TilingGuideKind: String, CaseIterable, Codable, Sendable {
-    case dropZone
-    case dwindleSplit
-    case snapStrip
-    case resizeSeam
-    case zoneDivider
-
-    var shaderValue: GuideKind {
-        switch self {
-        case .dropZone: .dropZone
-        case .dwindleSplit: .dwindleSplit
-        case .snapStrip: .snapStrip
-        case .resizeSeam: .resizeSeam
-        case .zoneDivider: .zoneDivider
-        }
-    }
-}
-
 public enum FocusBorderStyle: String, CaseIterable, Codable, Sendable {
     case solid
     case rotatingGradient
@@ -129,7 +111,7 @@ enum HUDShaderPass: Hashable, Sendable {
     case radialMenu
     case zoneQuad(appearance: ZoneAppearance?)
     case zoneField(appearance: ZoneAppearance?)
-    case tilingGuide(kind: TilingGuideKind?)
+    case tilingGuide(kind: GuideKind?)
     case focusBorder(style: FocusBorderStyle?, glowEnabled: Bool?)
     case windowProxy(mode: WindowProxyMode?)
 
@@ -149,7 +131,7 @@ enum HUDShaderPass: Hashable, Sendable {
             switch self {
             case .radialMenu: [:]
             case .zoneQuad(let appearance), .zoneField(let appearance): [0: appearance.map { value in .uint32(value.shaderValue.rawValue) }]
-            case .tilingGuide(let kind): [1: kind.map { value in .uint32(value.shaderValue.rawValue) }]
+            case .tilingGuide(let kind): [1: kind.map { value in .uint32(value.rawValue) }]
             case .focusBorder(let style, let glowEnabled): [0: style.map { value in .uint32(value.shaderValue.rawValue) }, 1: glowEnabled.map(FunctionConstantValue.bool)]
             case .windowProxy(let mode): [0: mode.map { value in .uint32(value.shaderValue.rawValue) }]
             }
@@ -160,43 +142,22 @@ enum HUDShaderPass: Hashable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct WindowProxyStyle: Codable, Equatable, Sendable {
-    public struct Defaults: Sendable {
-        public static let standard = Self()
+    public static let standard = Self()
 
-        public let rimColor = SIMD4<Float>(1, 1, 1, 0.35)
-        public let shadowColor = SIMD4<Float>(0, 0, 0, 0.28)
-        public let burnColor = SIMD4<Float>(1, 0.48, 0.14, 0.92)
-        public let shadowFeather: Float = 8
-        public let rimWidth: Float = 1.5
-        public let hdrBoost: Float = 0.15
-        public let burnEmberWidth: Float = 1.5
-        public let shadowOffset = SIMD2<Float>(0, 2)
-        public let pixelBlockSize: Float = 6
-        public let edgePeekExtent: Float = 12
-        public let feather: Float = 0.18
-        public let shadowPad: Float = 12
+    public var rimColor = SIMD4<Float>(1, 1, 1, 0.35)
+    public var shadowColor = SIMD4<Float>(0, 0, 0, 0.28)
+    public var burnColor = SIMD4<Float>(1, 0.48, 0.14, 0.92)
+    public var shadowFeather: Float = 8
+    public var rimWidth: Float = 1.5
+    public var hdrBoost: Float = 0.15
+    public var burnEmberWidth: Float = 1.5
+    public var shadowOffset = SIMD2<Float>(0, 2)
+    public var pixelBlockSize: Float = 6
+    public var edgePeekExtent: Float = 12
+    public var feather: Float = 0.18
+    public var shadowPad: Float = 12
 
-        public init() {}
-    }
-
-    public var rimColor: SIMD4<Float>
-    public var shadowColor: SIMD4<Float>
-    public var burnColor: SIMD4<Float>
-    public var shadowFeather: Float
-    public var rimWidth: Float
-    public var hdrBoost: Float
-    public var burnEmberWidth: Float
-    public var shadowOffset: SIMD2<Float>
-    public var pixelBlockSize: Float
-    public var edgePeekExtent: Float
-    public var feather: Float
-    public var shadowPad: Float
-
-    public init(defaults: Defaults = .standard) {
-        (rimColor, shadowColor, burnColor) = (defaults.rimColor, defaults.shadowColor, defaults.burnColor)
-        (shadowFeather, rimWidth, hdrBoost, burnEmberWidth, shadowOffset) = (defaults.shadowFeather, defaults.rimWidth, defaults.hdrBoost, defaults.burnEmberWidth, defaults.shadowOffset)
-        (pixelBlockSize, edgePeekExtent, feather, shadowPad) = (defaults.pixelBlockSize, defaults.edgePeekExtent, defaults.feather, defaults.shadowPad)
-    }
+    public init() {}
 
     mutating func clamp() {
         (shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad) = clampedHUDMetrics(
@@ -212,97 +173,46 @@ struct HUDOverlayViewport {
     var abi: OverlayViewport { OverlayViewport(invSize: SIMD2(1 / Float(max(size.width, 1)), 1 / Float(max(size.height, 1))), pixelScale: pixelScale, invPixelScale: 1 / pixelScale) }
 }
 
-struct ZoneInstanceInput: Equatable {
-    enum Defaults {
-        static let cornerRadius = BezelRadii.standardWindowCorner
-        static let borderWidth: Float = 1
-        static let glowRadius: Float = 8
-        static let haloWidth: Float = 1
-    }
-
-    var bounds: CGRect
-    var fillColor: SIMD4<Float>
-    var accentColor: SIMD4<Float>
-    var borderColor: SIMD4<Float>
-    var cornerRadii = BezelRadii.uniform(Defaults.cornerRadius)
-    var borderWidth = Defaults.borderWidth
-    var glowRadius = Defaults.glowRadius
-    var sensitivityHalo: Float = 0
-    var haloWidth = Defaults.haloWidth
-    var progress: Float = 1
-    var flags = ZoneFlags.continuousCorners
-    var shadowOffset: SIMD2<Float> = .zero
-
-    var abi: ZoneInstance {
-        ZoneInstance(
+extension ZoneInstance {
+    init(
+        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), borderWidth: Float = 1,
+        glowRadius: Float = 8, sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
+    ) {
+        self.init(
             bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, fillColor: fillColor, accentColor: accentColor, borderColor: borderColor, borderWidth: borderWidth,
             glowRadius: glowRadius, sensitivityHalo: sensitivityHalo, haloWidth: haloWidth, progress: progress, stateFlags: flags, shadowOffset: shadowOffset)
     }
 }
 
-struct ZonePassInput: Equatable {
-    enum Defaults {
-        static let morphK: Float = 24
-        static let shadowFeather: Float = 10
-        static let hdrBoost: Float = 0.15
-        static let glassRimIntensity: Float = 0.25
-    }
-
+struct ZonePassInput {
     var glowColor: SIMD4<Float>
     var shadowColor: SIMD4<Float>
-    var instances: [ZoneInstanceInput]
-    var morphK = Defaults.morphK
-    var shadowFeather = Defaults.shadowFeather
-    var hdrBoost = Defaults.hdrBoost
-    var glassRimIntensity = Defaults.glassRimIntensity
+    var instances: [ZoneInstance]
+    var configuration = ZonePreviewConfiguration()
     var zoneOffset: UInt32 = 0
-    var appearance = ZoneAppearance.glass
+    var zoneCount: UInt32 = .max
     var flags = ZoneFlags.continuousCorners
 
+    var indices: Range<Int> { instances.indices.dropFirst(Int(zoneOffset)).prefix(Int(zoneCount)) }
+
     func abi(in viewport: HUDOverlayViewport) -> ZonePassUniforms {
-        let offset = min(zoneOffset, UInt32(instances.count))
-        return ZonePassUniforms(
-            viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: morphK, shadowFeather: shadowFeather, hdrBoost: hdrBoost, glassRimIntensity: glassRimIntensity,
-            zoneOffset: offset, zoneCount: UInt32(instances.count) - offset, appearance: appearance.shaderValue, flags: flags)
-    }
-}
-
-struct TilingGuideInstanceInput: Equatable {
-    enum Defaults {
-        static let lineWidth: Float = 1.5
-        static let centerRatio = Float(DropZone.centerHalfFraction)
-        static let cornerRadius = Float(BezelRadii.standardWindowCorner)
-    }
-
-    var bounds: CGRect
-    var primaryColor: SIMD4<Float>
-    var secondaryColor: SIMD4<Float>
-    var pointer: SIMD2<Float>
-    var kind: TilingGuideKind
-    var lineWidth = Defaults.lineWidth
-    var centerRatio = Defaults.centerRatio
-    var cornerRadius = Defaults.cornerRadius
-    var progress: Float = 1
-    var activeSector: UInt32 = 0
-
-    var abi: TilingGuideInstance {
-        TilingGuideInstance(
-            bounds: bounds.overlayBounds, primaryColor: primaryColor, secondaryColor: secondaryColor, pointer: pointer, lineWidth: lineWidth, centerRatio: centerRatio, cornerRadius: cornerRadius,
-            progress: progress, kind: kind.shaderValue, activeSector: activeSector)
+        ZonePassUniforms(
+            viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather, hdrBoost: configuration.hdrBoost,
+            glassRimIntensity: configuration.glassRimIntensity, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count), appearance: configuration.appearance.shaderValue, flags: flags
+        )
     }
 }
 
 struct FocusBorderPassInput {
     var instances: [FocusBorderInstance]
     var time: Float = 0
-    var hdrBoost = FocusBorderConfiguration.Defaults.standard.hdrBoost
-    var railWidth = FocusBorderConfiguration.Defaults.standard.railWidth
-    var sheenWidth = FocusBorderConfiguration.Defaults.standard.sheenWidth
-    var style = FocusBorderStyle.solid
+    var configuration = FocusBorderConfiguration()
     var flags: BorderFlags = []
 
     func abi(in viewport: HUDOverlayViewport) -> FocusBorderUniforms {
-        FocusBorderUniforms(viewport: viewport.abi, time: time, hdrBoost: hdrBoost, railWidth: railWidth, sheenWidth: sheenWidth, style: style.shaderValue, flags: flags)
+        FocusBorderUniforms(
+            viewport: viewport.abi, time: time, hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth, sheenWidth: configuration.sheenWidth, style: configuration.style.shaderValue,
+            flags: flags)
     }
 }
 
@@ -313,10 +223,10 @@ struct WindowProxyInstanceInput: Equatable {
     var uvBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
     var cornerRadii = BezelRadii.uniform(BezelRadii.standardWindowCorner)
     var opacity: Float = 1
-    var pixelBlockSize = WindowProxyStyle.Defaults.standard.pixelBlockSize
-    var edgePeekExtent = WindowProxyStyle.Defaults.standard.edgePeekExtent
-    var feather = WindowProxyStyle.Defaults.standard.feather
-    var shadowPad = WindowProxyStyle.Defaults.standard.shadowPad
+    var pixelBlockSize = WindowProxyStyle.standard.pixelBlockSize
+    var edgePeekExtent = WindowProxyStyle.standard.edgePeekExtent
+    var feather = WindowProxyStyle.standard.feather
+    var shadowPad = WindowProxyStyle.standard.shadowPad
     var edge = EdgeDirection.bottom
     var flags = WindowProxyFlags.continuousCorners
 
@@ -328,39 +238,15 @@ struct WindowProxyInstanceInput: Equatable {
 }
 
 struct WindowProxyPassInput: Equatable {
-    var rimColor: SIMD4<Float>
-    var shadowColor: SIMD4<Float>
-    var burnColor: SIMD4<Float>
+    var style = WindowProxyStyle.standard
     var mode = WindowProxyMode.card
     var instances: [WindowProxyInstanceInput] = []
-    var shadowFeather: Float
-    var rimWidth: Float
-    var hdrBoost: Float
-    var burnEmberWidth: Float
-    var shadowOffset: SIMD2<Float>
     var flags = WindowProxyFlags.continuousCorners
-
-    init(style: WindowProxyStyle = WindowProxyStyle(), mode: WindowProxyMode = .card, instances: [WindowProxyInstanceInput] = [], flags: WindowProxyFlags = .continuousCorners) {
-        (rimColor, shadowColor, burnColor) = (style.rimColor, style.shadowColor, style.burnColor)
-        (self.mode, self.instances, shadowFeather, rimWidth, hdrBoost, burnEmberWidth, shadowOffset, self.flags) = (
-            mode, instances, style.shadowFeather, style.rimWidth, style.hdrBoost, style.burnEmberWidth, style.shadowOffset, flags
-        )
-    }
-
-    init(
-        rimColor: SIMD4<Float>, shadowColor: SIMD4<Float>, burnColor: SIMD4<Float>, mode: WindowProxyMode = .card, instances: [WindowProxyInstanceInput] = [],
-        shadowFeather: Float = WindowProxyStyle.Defaults.standard.shadowFeather, rimWidth: Float = WindowProxyStyle.Defaults.standard.rimWidth,
-        hdrBoost: Float = WindowProxyStyle.Defaults.standard.hdrBoost, burnEmberWidth: Float = WindowProxyStyle.Defaults.standard.burnEmberWidth,
-        shadowOffset: SIMD2<Float> = WindowProxyStyle.Defaults.standard.shadowOffset, flags: WindowProxyFlags = .continuousCorners
-    ) {
-        (self.rimColor, self.shadowColor, self.burnColor, self.mode, self.instances) = (rimColor, shadowColor, burnColor, mode, instances)
-        (self.shadowFeather, self.rimWidth, self.hdrBoost, self.burnEmberWidth, self.shadowOffset, self.flags) = (shadowFeather, rimWidth, hdrBoost, burnEmberWidth, shadowOffset, flags)
-    }
 
     func abi(in viewport: HUDOverlayViewport) -> WindowProxyUniforms {
         WindowProxyUniforms(
-            viewport: viewport.abi, rimColor: rimColor, shadowColor: shadowColor, burnColor: burnColor, shadowFeather: shadowFeather, rimWidth: rimWidth, hdrBoost: hdrBoost,
-            burnEmberWidth: burnEmberWidth, shadowOffset: shadowOffset, mode: mode.shaderValue, flags: flags)
+            viewport: viewport.abi, rimColor: style.rimColor, shadowColor: style.shadowColor, burnColor: style.burnColor, shadowFeather: style.shadowFeather, rimWidth: style.rimWidth,
+            hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue, flags: flags)
     }
 }
 
@@ -368,32 +254,36 @@ enum HUDPass {
     case radialMenu(RadialMenuUniforms)
     case zoneQuads(ZonePassInput)
     case zoneField(ZonePassInput)
-    case tilingGuides([TilingGuideInstanceInput])
+    case tilingGuides([TilingGuideInstance])
     case focusBorders(FocusBorderPassInput)
     case windowProxies(WindowProxyPassInput, texture: (any MTLTexture)? = nil)
+
+    var shader: HUDShaderPass {
+        switch self {
+        case .radialMenu: .radialMenu
+        case .zoneQuads(let input): .zoneQuad(appearance: input.configuration.appearance)
+        case .zoneField(let input): .zoneField(appearance: input.configuration.appearance)
+        case .tilingGuides(let guides): .tilingGuide(kind: guides.uniformValue(of: \.kind))
+        case .focusBorders(let input): .focusBorder(style: input.configuration.style, glowEnabled: input.instances.uniformValue { $0.glowRadius > 0 })
+        case .windowProxies(let input, let texture): .windowProxy(mode: input.mode == .edgePeek && texture != nil ? nil : input.mode)
+        }
+    }
 
     fileprivate func encoding(
         in viewport: HUDOverlayViewport, device: any MTLDevice, scratch: inout ScratchArena
     ) throws(RenderingError) -> (shader: HUDShaderPass, buffers: [BufferBinding], texture: (any MTLTexture)?, vertices: Int, instances: Int)? {
         switch self {
-        case .radialMenu(let uniforms): (.radialMenu, try scratch.bind(uniforms, [] as [UInt32]), nil, (Int(max(uniforms.segmentCount, 3)) + 1) * 2, 1)
-        case .zoneQuads(let input): (.zoneQuad(appearance: input.appearance), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
-        case .zoneField(let input): (.zoneField(appearance: input.appearance), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, min(input.instances.count, 1))
-        case .tilingGuides(let guides):
-            (
-                .tilingGuide(kind: guides.uniformValue(of: \.kind)), try scratch.bind(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: []).abi(in: viewport), guides.map(\.abi)), nil, 4,
-                guides.count
-            )
-        case .focusBorders(let input):
-            (
-                .focusBorder(style: input.style, glowEnabled: input.instances.uniformValue { instance in instance.glowRadius > 0 }), try scratch.bind(input.abi(in: viewport), input.instances), nil,
-                10, input.instances.count
-            )
-        case .windowProxies(let input, nil) where input.mode == .edgePeek:
-            (.windowProxy(mode: .edgePeek), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
+        case .radialMenu(let uniforms): (shader, try scratch.bind(uniforms, [] as [UInt32]), nil, (Int(max(uniforms.segmentCount, RadialMenuConfiguration.minimumSegments)) + 1) * 2, 1)
+        case .zoneQuads(let input) where input.indices.isEmpty, .zoneField(let input) where input.indices.isEmpty: nil
+        case .zoneQuads(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 4, input.indices.count)
+        case .zoneField(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 4, 1)
+        case .tilingGuides(let guides) where guides.isEmpty: nil
+        case .tilingGuides(let guides): (shader, try scratch.bind(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: []).abi(in: viewport), guides), nil, 4, guides.count)
+        case .focusBorders(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 10, input.instances.count)
+        case .windowProxies(let input, nil) where input.mode == .edgePeek: (shader, try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
         case .windowProxies(let input, let texture?)
         where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)):
-            (.windowProxy(mode: input.mode == .edgePeek ? nil : input.mode), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), texture, 4, input.instances.count)
+            (shader, try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), texture, 4, input.instances.count)
         case .windowProxies(_, nil): nil
         case .windowProxies(_, let texture?) where texture.device !== device: throw .init(.unmet(.sameDevice))
         case .windowProxies(_, let texture?) where texture.textureType != .type2D: throw .init(.unmet(.textureType(.type2D)))
@@ -576,10 +466,7 @@ extension BezelRadii { var overlayRadii: SIMD4<Float> { SIMD4(Float(topLeading),
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct HUDMetalCanvas: View {
-    static let defaultConfiguration = MetalSurfaceConfiguration(
-        preferredMinimumFrameRate: 80, preferredMaximumFrameRate: 120, preferredFrameRate: 120, frameBudgetSeconds: 0.008, drawableAccess: .renderAttachment)
-
-    var configuration = Self.defaultConfiguration
+    var configuration = MetalSurfaceConfiguration(drawableAccess: .renderAttachment)
     var cadence = EffectPass.Cadence.demand
     var accent: AdaptiveColor?
     var onPresentation: (@MainActor @Sendable () -> Void)?

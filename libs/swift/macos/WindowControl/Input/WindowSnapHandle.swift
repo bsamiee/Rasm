@@ -98,9 +98,9 @@ public struct ZonePreviewHandle: Sendable {
         }
     }
 
-    public override func mouseDragged(with event: NSEvent) { dragSession.update(with: event) }
+    public override func mouseDragged(with event: NSEvent) { _ = dragSession.receive(event) }
 
-    public override func mouseUp(with event: NSEvent) { dragSession.end(with: event) }
+    public override func mouseUp(with event: NSEvent) { _ = dragSession.receive(event) }
 
     public override func mouseCancelled(with event: NSEvent) {
         cancelActiveDrag()

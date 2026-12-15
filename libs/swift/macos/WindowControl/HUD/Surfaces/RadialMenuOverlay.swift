@@ -19,27 +19,9 @@ public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
 }
 
 public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var cornerRadius: CGFloat = 40
-        public var thickness: CGFloat = 22
-        public var rimIntensity: Float = 0.45
-        public var rippleAmplitude: Float = 0.35
-        public var hdrBoost: Float = 0.15
-        public var entryScale: Float = 0.84
-        public var segmentCount: UInt32 = 48
-        public var minimumSegments: UInt32 = 3
-        public var glyphScaleRatio: CGFloat = 0.8
-        public var timeWrapSeconds: Double = 3_600
-
-        public init() {}
-    }
-
     // --- [STYLE]
 
+    static let minimumSegments: UInt32 = 3
     public var size: CGSize
     public var cornerRadius: CGFloat
     public var thickness: CGFloat
@@ -49,15 +31,15 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     public var hdrBoost: Float
     public var entryScale: Float
     public var segmentCount: UInt32
+    public var glyphScaleRatio: CGFloat
     public var fillRing: Bool
     public var slots: [Int: RadialMenuSlotDescriptor]
     public var center: RadialMenuSlotDescriptor?
     public var isHidden: Bool?
 
     public init(
-        size: CGSize = .zero, cornerRadius: CGFloat = Defaults.standard.cornerRadius, thickness: CGFloat = Defaults.standard.thickness, borderWidth: CGFloat? = nil,
-        rimIntensity: Float = Defaults.standard.rimIntensity, rippleAmplitude: Float = Defaults.standard.rippleAmplitude, hdrBoost: Float = Defaults.standard.hdrBoost,
-        entryScale: Float = Defaults.standard.entryScale, segmentCount: UInt32 = Defaults.standard.segmentCount, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:],
+        size: CGSize = .zero, cornerRadius: CGFloat = 40, thickness: CGFloat = 22, borderWidth: CGFloat? = nil, rimIntensity: Float = 0.45, rippleAmplitude: Float = 0.35, hdrBoost: Float = 0.15,
+        entryScale: Float = 0.84, segmentCount: UInt32 = 48, glyphScaleRatio: CGFloat = 0.8, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:],
         center: RadialMenuSlotDescriptor? = nil, isHidden: Bool? = nil
     ) {
         self.size = size
@@ -69,6 +51,7 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
         self.hdrBoost = hdrBoost
         self.entryScale = entryScale
         self.segmentCount = segmentCount
+        self.glyphScaleRatio = glyphScaleRatio
         self.fillRing = fillRing
         self.slots = slots
         self.center = center
@@ -78,12 +61,14 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     // --- [GEOMETRY]
 
     var clamped: Self {
-        Self(
-            size: size.isPositiveFinite ? size : .zero, cornerRadius: cornerRadius.isFinite ? max(0, cornerRadius) : 0, thickness: thickness.isFinite ? max(0, thickness) : 0,
-            borderWidth: borderWidth.flatMap { $0.isFinite ? max(0, $0) : nil }, rimIntensity: rimIntensity.isFinite ? max(0, rimIntensity) : 0,
-            rippleAmplitude: rippleAmplitude.isFinite ? max(0, rippleAmplitude) : 0, hdrBoost: hdrBoost.isFinite ? max(0, hdrBoost) : 0,
-            entryScale: entryScale.isFinite ? min(max(entryScale, 0), 1) : 1, segmentCount: max(Defaults.standard.minimumSegments, segmentCount), fillRing: fillRing, slots: slots, center: center,
-            isHidden: isHidden)
+        var value = self
+        value.size = size.isPositiveFinite ? size : .zero
+        (value.cornerRadius, value.thickness, value.rimIntensity, value.rippleAmplitude, value.hdrBoost, value.glyphScaleRatio) = clampedHUDMetrics(
+            cornerRadius, thickness, rimIntensity, rippleAmplitude, hdrBoost, glyphScaleRatio)
+        value.borderWidth = borderWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
+        value.entryScale = entryScale.isFinite ? min(max(entryScale, 0), 1) : 1
+        value.segmentCount = max(Self.minimumSegments, segmentCount)
+        return value
     }
 
     func canvasSize(for metrics: RadialMetrics, pixelScale: CGFloat) -> CGSize {
@@ -237,9 +222,7 @@ extension WindowCommand {
 }
 
 extension RadialState {
-    func uniforms(
-        metrics: RadialMetrics, selected: Bool, configuration: RadialMenuConfiguration, viewport: HUDOverlayViewport, context: EffectContext, entry: Float?, time: Float
-    ) -> RadialMenuUniforms {
+    func uniforms(metrics: RadialMetrics, selected: Bool, configuration: RadialMenuConfiguration, viewport: HUDOverlayViewport, context: EffectContext, entry: Float?) -> RadialMenuUniforms {
         let center = SIMD2<Float>(Float(viewport.size.width), Float(viewport.size.height)) * 0.5
         let outer = Float(metrics.outerRadius)
         let sector = metrics.sector(at: currentSlot ?? 0, count: slotCount)
@@ -251,16 +234,16 @@ extension RadialState {
             entry == nil ? .reduceMotion : [], context.reduceTransparency ? .reduceTransparency : [], hasSelection && currentSlot != nil ? .hasSelection : [], configuration.fillRing ? .fillRing : [],
             hasSelection && currentSlot == nil ? .centerSelected : []
         ]
-        let perimeter = max(Double(RadialMenuConfiguration.Defaults.standard.minimumSegments), Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
+        let perimeter = max(Double(RadialMenuConfiguration.minimumSegments), Double(outer) * Double(viewport.pixelScale) * (2 * .pi)).rounded(.up)
         let segments = UInt32(exactly: perimeter).map { count in min(configuration.segmentCount, count) } ?? configuration.segmentCount
         let border = configuration.borderWidth.map(Float.init) ?? context.theme.hairlineWidth
         return RadialMenuUniforms(
             viewport: viewport.abi, primaryColor: context.theme.accent, secondaryColor: context.theme.selection, borderColor: context.theme.border, glowColor: context.theme.accent, center: center,
-            pointer: pointer, sectorAxis: axis, sectorCosine: Float(cos(sector.halfWidth * (.pi / 180))), commitRadius: Float(metrics.commitRadius), time: time, progress: entry ?? 1,
-            innerRadius: max(0, outer - Float(configuration.thickness)), outerRadius: outer, cornerRadius: min(Float(configuration.cornerRadius), outer), borderWidth: border,
-            deadzoneRadius: Float(metrics.deadzoneRadius), ringStepWidth: Float(metrics.ringStepWidth), rimIntensity: configuration.rimIntensity, rippleAmplitude: configuration.rippleAmplitude,
-            hdrBoost: configuration.hdrBoost, entryScale: configuration.entryScale, ringIndex: UInt32(clamping: ringIndex), maxVisitedRing: UInt32(clamping: maxVisitedRing), segmentCount: segments,
-            flags: flags, ringOrigin: Float(metrics.innerRadius), reserved: (0, 0, 0))
+            pointer: pointer, sectorAxis: axis, sectorCosine: Float(cos(sector.halfWidth * (.pi / 180))), commitRadius: Float(metrics.commitRadius),
+            time: Float(context.time.truncatingRemainder(dividingBy: 1)), progress: entry ?? 1, innerRadius: max(0, outer - Float(configuration.thickness)), outerRadius: outer,
+            cornerRadius: min(Float(configuration.cornerRadius), outer), borderWidth: border, deadzoneRadius: Float(metrics.deadzoneRadius), ringStepWidth: Float(metrics.ringStepWidth),
+            rimIntensity: configuration.rimIntensity, rippleAmplitude: configuration.rippleAmplitude, hdrBoost: configuration.hdrBoost, entryScale: configuration.entryScale,
+            ringIndex: UInt32(clamping: ringIndex), maxVisitedRing: UInt32(clamping: maxVisitedRing), segmentCount: segments, flags: flags, ringOrigin: Float(metrics.innerRadius), reserved: (0, 0, 0))
     }
 }
 
@@ -318,12 +301,7 @@ struct RadialMenuOverlayView: View {
                     let progress: Double = spring.value(target: 1, time: elapsed)
                     return Float(min(1, max(0, progress)))
                 }
-                return [
-                    .radialMenu(
-                        state.uniforms(
-                            metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry,
-                            time: Float(context.time.truncatingRemainder(dividingBy: RadialMenuConfiguration.Defaults.standard.timeWrapSeconds))))
-                ]
+                return [.radialMenu(state.uniforms(metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry))]
             }.allowsHitTesting(false).accessibilityHidden(true)
             switch onTap {
             case let advance?:
@@ -336,7 +314,7 @@ struct RadialMenuOverlayView: View {
 
     @ViewBuilder private var glyph: some View {
         let scale = min(theme.spacing.xl, metrics.outerRadius * 2)
-        let ratio = RadialMenuConfiguration.Defaults.standard.glyphScaleRatio
+        let ratio = configuration.glyphScaleRatio
         let centered = selected && state.currentSlot == nil
         Group {
             switch icon {

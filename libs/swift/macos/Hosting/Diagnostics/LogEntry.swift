@@ -1,5 +1,5 @@
 internal import Algorithms
-package import Applications
+internal import Applications
 internal import AsyncAlgorithms
 internal import Dispatch
 internal import Encoding
@@ -122,8 +122,9 @@ extension LogEntry: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogEntry.Source {
-    fileprivate func predicate(
-        levels: [LogEntry.Level]?, containing text: String?, defaultLevels: [LogEntry.Level], codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)?
+    func predicate(
+        levels: [LogEntry.Level]?, containing text: String?, defaultLevels: [LogEntry.Level],
+        codeSignature: (FilePath) throws(HostingError) -> CodeSignature? = { path throws(HostingError) in try HostingError.catching { try CodeSignature.of(path) } }
     ) throws(HostingError) -> NSPredicate {
         let resolved = Result { () throws(Errno) -> FilePath in
             switch self {
@@ -153,15 +154,8 @@ extension LogEntry.Source {
         return NSCompoundPredicate(andPredicateWithSubpredicates: scope + matching)
     }
 
-    private static func defaultPredicates(
-        image: FilePath?, levelPredicate: NSPredicate, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)?
-    ) throws(HostingError) -> [NSPredicate] {
-        let signature = try image.map { path throws(HostingError) in
-            switch codeSignature {
-            case let lookup?: try lookup(path)
-            case nil: try HostingError.catching { try CodeSignature.of(path) }
-            }
-        }.flatMap(\.self)
+    private static func defaultPredicates(image: FilePath?, levelPredicate: NSPredicate, codeSignature: (FilePath) throws(HostingError) -> CodeSignature?) throws(HostingError) -> [NSPredicate] {
+        let signature = try image.flatMap(codeSignature)
         let sender = signature.map { signed in
             let root = signed.location.path(percentEncoded: false)
             return NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root + "/")
@@ -179,52 +173,55 @@ extension LogEntry {
     private static let queue = DispatchQueue(label: String(reflecting: Self.self), attributes: .concurrent)
 
     @concurrent package static func history(
-        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, configuration: QueryConfiguration = .init(),
-        codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil
+        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, configuration: QueryConfiguration = .init()
     ) async throws(HostingError) -> [Self] {
-        try await withTaskExecutorPreference(queue) { () throws(HostingError) -> [Self] in
-            let matching = try source.predicate(levels: levels, containing: text, defaultLevels: configuration.defaultLevels, codeSignature: codeSignature)
-            return try HostingError.catching {
-                let current = try ProcessInstance.current()
-                let (store, floor): (OSLogStore, Date) =
-                    switch source {
-                    case .process(let instance) where instance == current: (try OSLogStore(scope: .currentProcessIdentifier), since)
-                    case .process(let instance): (try OSLogStore.local(), max(since, Date(timeIntervalSince1970: TimeInterval(instance.started) / TimeInterval(USEC_PER_SEC))))
-                    case .executable: (try OSLogStore.local(), since)
+        limit <= 0
+            ? []
+            : try await withTaskExecutorPreference(queue) { () throws(HostingError) -> [Self] in
+                let matching = try source.predicate(levels: levels, containing: text, defaultLevels: configuration.defaultLevels)
+                return try HostingError.catching {
+                    let current = try ProcessInstance.current()
+                    let (store, floor): (OSLogStore, Date) =
+                        switch source {
+                        case .process(let instance) where instance == current: (try OSLogStore(scope: .currentProcessIdentifier), since)
+                        case .process(let instance): (try OSLogStore.local(), max(since, Date(timeIntervalSince1970: TimeInterval(instance.started) / TimeInterval(USEC_PER_SEC))))
+                        case .executable: (try OSLogStore.local(), since)
+                        }
+                    let first = try store.getEntries(at: store.position(date: floor)).first(where: { _ in true })?.date
+                    return switch first {
+                    case nil: []
+                    case let first?:
+                        try Self.history(earliest: max(floor, first), limit: limit, endingAt: .now, windowSpan: configuration.windowSpan) { start, end in
+                            let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), start])])
+                            let later = end.map { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), $0]) }
+                            let query = NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [later].compactMap(\.self))
+                            let entries = try store.getEntries(at: store.position(date: start), matching: query)
+                            return entries.lazy.prefix { entry in end.map { end in entry.date < end } ?? true }.compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
+                        }
                     }
-                let first = try store.getEntries(at: store.position(date: floor)).first(where: { _ in true })?.date
-                return switch first {
-                case nil: []
-                case let first?: try Self.history(in: store, matching: matching, earliest: max(floor, first), limit: limit, endingAt: .now, windowSpan: configuration.windowSpan)
                 }
             }
-        }
     }
 
-    private static func history(in store: OSLogStore, matching: NSPredicate, earliest: Date, limit: Int, endingAt now: Date, windowSpan: Duration) throws(HostingError) -> [Self] {
-        let span = windowSpan / .seconds(1)
+    static func history(earliest: Date, limit: Int, endingAt now: Date, windowSpan: Duration, read: @escaping (Date, Date?) throws(any Error) -> [Self]) throws(HostingError) -> [Self] {
+        let span = max(1, windowSpan / .seconds(1))
         let newest = max(earliest, now.addingTimeInterval(-span))
         let windows = sequence(state: (start: newest, end: Date?.none, remaining: limit)) { window -> Result<[Self], any Error>? in
             switch window.remaining {
             case ...0: return nil
             default:
                 let (start, end, room) = window
-                let read = Result {
+                let batch = Result {
                     try Task.checkCancellation()
-                    let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), start])])
-                    let later = end.map { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), $0]) }
-                    let query = NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [later].compactMap(\.self))
-                    let entries = try store.getEntries(at: store.position(date: start), matching: query)
-                    let batch: [Self] = entries.lazy.prefix { entry in end.map { end in entry.date < end } ?? true }.compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
-                    return Array(batch.suffix(room).reversed())
+                    return try Array(read(start, end).suffix(room).reversed())
                 }
-                let received: Int =
-                    switch read {
-                    case .success(let entries): entries.count
-                    case .failure: 0
+                let remaining: Int =
+                    switch batch {
+                    case .success(let entries) where start > earliest: room - entries.count
+                    case .success, .failure: 0
                     }
-                window = (max(earliest, start.addingTimeInterval(-span)), start, start > earliest ? room - received : 0)
-                return read
+                window = (max(earliest, start.addingTimeInterval(-span)), start, remaining)
+                return batch
             }
         }
         return try HostingError.catching { try windows.flatMap { try $0.get() } }
@@ -234,10 +231,10 @@ extension LogEntry {
 
     package static func stream(
         of source: Source, levels: [Level]? = nil, containing text: String? = nil, configuration: QueryConfiguration = .init(),
-        codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil, _ read: (any AsyncSequence<Self, HostingError>) async throws(HostingError) -> Void
+        _ read: (any AsyncSequence<Self, HostingError>) async throws(HostingError) -> Void
     ) async throws(HostingError) {
         let level: [String] = Level.allCases.first { level in levels?.contains(level) ?? true }.map { level in ["--level", level.codes.streamed] } ?? []
-        let format: String = try source.predicate(levels: levels, containing: text, defaultLevels: configuration.defaultLevels, codeSignature: codeSignature).predicateFormat
+        let format: String = try source.predicate(levels: levels, containing: text, defaultLevels: configuration.defaultLevels).predicateFormat
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
         let log = Configuration(executable: .path(configuration.logExecutablePath), arguments: Arguments(arguments))
         let decoder = JSONDecoder()

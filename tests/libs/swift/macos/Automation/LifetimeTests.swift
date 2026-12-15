@@ -1,6 +1,5 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import Clocks
 internal import CustomDump
 internal import Foundation
 internal import Hosting
@@ -16,7 +15,7 @@ internal import Testing
 
 struct LifetimeTests {
     @Test func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {
-        let clock = ImmediateClock()
+        let clock = ScheduledClock()
         let started = clock.now
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
@@ -30,7 +29,7 @@ struct LifetimeTests {
     }
 
     @Test(.temporaryDirectory) func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
-        let clock = ImmediateClock()
+        let clock = ScheduledClock()
         let started = clock.now
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
@@ -58,10 +57,9 @@ struct LifetimeTests {
     }
 
     @Test func emitsFailedStateWhenExitWaitFails() async {
-        let clock = ImmediateClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: clock)
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: ScheduledClock())
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
         let states = await Array(lifetime)
@@ -69,10 +67,9 @@ struct LifetimeTests {
     }
 
     @Test func fallsBackToUnobservedExitWhenTerminationArrivesBeforeExitCode() async {
-        let clock = ImmediateClock()
         let (exits, _) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, termSink) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: clock)
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: ScheduledClock())
         termSink.yield(true)
         termSink.finish()
         let states = await Array(lifetime)

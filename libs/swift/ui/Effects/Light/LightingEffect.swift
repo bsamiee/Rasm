@@ -145,11 +145,10 @@ public enum LightingEffect: DrawnEffect {
             try destination.validateField(inputs: [source], device: graph.commandQueue.device)
             let (width, height) = (source.width, source.height)
             let (field, offsets, sites) = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
-                let pairs = width * height * MemoryLayout<SIMD2<UInt16>>.stride
-                return (
+                (
                     try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Effects.LayerStyles.Field"),
-                    try session.makeBuffer(length: pairs, options: .storageModePrivate, label: "Effects.LayerStyles.Offsets"),
-                    try session.makeBuffer(length: 2 * pairs, options: .storageModePrivate, label: "Effects.LayerStyles.Sites")
+                    try session.device.buffer(of: SIMD2<UInt16>.self, count: width * height, label: "Effects.LayerStyles.Offsets"),
+                    try session.device.buffer(of: SIMD2<UInt16>.self, count: 2 * width * height, label: "Effects.LayerStyles.Sites")
                 )
             }
             let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)

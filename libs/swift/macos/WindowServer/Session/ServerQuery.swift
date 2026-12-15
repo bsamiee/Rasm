@@ -185,6 +185,8 @@ public struct ManagedDisplayRecord: Hashable, Sendable {
         }
     }
 
+    public var managedSpaceIDs: [UInt64] { spaces.compactMap { $0.isManaged && $0.id != 0 ? $0.id : nil } }
+
     init(displayUUID: UUID, spaces: [SpaceRecord], activation: Activation) {
         self.displayUUID = displayUUID
         self.spaces = spaces
@@ -197,17 +199,14 @@ public struct ManagedDisplayRecord: Hashable, Sendable {
     }
 
     func spaceID(for target: NativeSpaceTarget) -> UInt64? {
-        let current = spaces.firstIndex { space in space.id == currentSpaceID }
-        let index: Int? =
-            switch target {
-            case .space(let ordinal): ordinal > 0 ? ordinal - 1 : nil
-            case .previous: current.map { current in current - 1 }
-            case .next: current.map { current in current + 1 }
-            case .spaceID(let id): spaces.firstIndex { space in space.id == id }
+        switch target {
+        case .space(let ordinal): ordinal > 0 ? managedSpaceIDs.dropFirst(ordinal - 1).first : nil
+        case .spaceID(let id): id != 0 && spaces.contains { $0.id == id } ? id : nil
+        case .previous, .next:
+            spaces.firstIndex { $0.id == currentSpaceID }.flatMap { current in
+                let index = current + (target == .next ? 1 : -1)
+                return spaces.indices.contains(index) && spaces[index].id != 0 ? spaces[index].id : nil
             }
-        return switch index {
-        case let index? where spaces.indices.contains(index) && spaces[index].id != 0: spaces[index].id
-        default: nil
         }
     }
 }

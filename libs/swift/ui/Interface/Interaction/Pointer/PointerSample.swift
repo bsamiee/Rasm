@@ -7,6 +7,11 @@ public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public enum PointerEventSource: Sendable {
+    case appKit
+    case owner
+}
+
 public enum HoldPhase: Equatable, Hashable, Sendable {
     case began
     case ended

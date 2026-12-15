@@ -55,8 +55,7 @@ public struct TrailAgents: Equatable, Sendable {
                 && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
         let cache = try session.resources(of: State.self, for: (width, height, count, seed), in: graph) { () throws(RenderingError) in
             State(
-                agents: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Trails.Agents"),
-                deposits: try session.makeBuffer(length: width * height * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Trails.Deposits"),
+                agents: try device.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"), deposits: try device.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
                 trail: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
                 next: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"),
                 seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
@@ -133,8 +132,7 @@ public struct LiquidParticles: Equatable, Sendable {
         let shape = (destination.width, destination.height, cellSize, count, seed, spawnPixels)
         let cache = try session.resources(of: State.self, for: shape, in: graph) { () throws(RenderingError) in
             State(
-                particles: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Liquid.Particles"),
-                masses: try session.makeBuffer(length: gridEntries * MemoryLayout<Int32>.stride, options: .storageModePrivate, label: "Liquid.Masses"),
+                particles: try device.buffer(of: SIMD4<Float>.self, count: count, label: "Liquid.Particles"), masses: try device.buffer(of: Int32.self, count: gridEntries, label: "Liquid.Masses"),
                 grid: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"),
                 seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds"))
         }

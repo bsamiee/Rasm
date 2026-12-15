@@ -22,12 +22,7 @@ private struct ScratchSlab: Sendable {
     var lastUsedFrame: UInt64
 
     init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(RenderingError) {
-        let buffer =
-            switch device.makeBuffer(length: length, options: .storageModeShared) {
-            case let allocated?: allocated
-            case nil: throw .init(.unavailable(.buffer(bytes: length)))
-            }
-        buffer.label = "\(String(reflecting: Self.self)).\(index)"
+        let buffer = try device.buffer(of: UInt8.self, count: length, options: .storageModeShared, label: "\(String(reflecting: Self.self)).\(index)")
         self.buffer = buffer
         self.length = buffer.length
         self.gpuAddress = buffer.gpuAddress

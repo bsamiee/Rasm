@@ -90,10 +90,10 @@ public enum PathVisualization: Sendable {
             let bounds = geometry.bounds
             let load = SIMD2(Float(bitPattern: span.x), Float(bitPattern: span.y))
             switch treatment {
-            case .reveal(let progress, let color): return [bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(VisualizationStorage.unit(progress), 0, 0, 0), color, .zero, .zero, .zero]
+            case .reveal(let progress, let color): return [bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(RasterVisualization.unit(progress), 0, 0, 0), color, .zero, .zero, .zero]
             case .pigment(let medium, let radius, let tilt, let progress):
                 return [
-                    bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(VisualizationStorage.unit(progress), -1, max(0.001, radius), Float(bitPattern: medium.seed)), medium.color,
+                    bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(RasterVisualization.unit(progress), -1, max(0.001, radius), Float(bitPattern: medium.seed)), medium.color,
                     SIMD4(tilt.x, tilt.y, 0, 0)
                 ] + [medium.uniforms.grain, medium.uniforms.paper]
             case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced):
@@ -111,40 +111,29 @@ public enum PathVisualization: Sendable {
     }
 
     public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(RenderingError) -> Pass {
-        try VisualizationStorage.check(target, reading: [substrate?.height].compactMap(\.self), usage: .renderTarget)
+        try target.validateWrite(inputs: [substrate?.height].compactMap(\.self), matchingSize: false, usage: .renderTarget)
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
-        let count = active.map { track in UInt64(track.geometry.vertices.count) }.reduce(UInt64(0), +)
-        try RenderingError.require(count <= UInt64(UInt32.max), .capacity(Int(clamping: count), limit: Int(UInt32.max)))
-        let layout = active.reduce(into: (offset: UInt32(0), table: [SIMD4<Float>]())) { state, track in
-            let end = state.offset + UInt32(track.geometry.vertices.count)
-            state.table.append(contentsOf: track.packed(with: SIMD2(state.offset, end)))
-            state.offset = end
+        let points = active.map(\.geometry.vertices)
+        let spans = try RasterVisualization.spans(points)
+        let layout = zip(active, spans).flatMap { track, span in track.packed(with: span) }
+        let pieces = spans.enumerated().flatMap { index, span -> [SIMD2<UInt32>] in
+            let path = UInt32(index)
+            return (span.x..<max(span.x + 1, span.y - 1)).map { vertex in SIMD2(path, vertex) } + [SIMD2(path, .max)]
         }
-        let pieces = active.enumerated().reduce(into: (offset: UInt32(0), table: [SIMD2<UInt32>]())) { state, entry in
-            let end = state.offset + UInt32(entry.element.geometry.vertices.count)
-            let path = UInt32(entry.offset)
-            state.table.append(contentsOf: (state.offset..<max(state.offset + 1, end - 1)).map { vertex in SIMD2(path, vertex) } + [SIMD2(path, .max)])
-            state.offset = end
-        }
-        let paths = Pass.Argument.buffer(try VisualizationStorage.shared(layout.table, on: target.device, label: "StrokeStyles"))
-        let vertices = Pass.Argument.buffer(try VisualizationStorage.shared(active.flatMap(\.geometry.vertices), on: target.device, label: "StrokeVertices"))
+        let paths = Pass.Argument.buffer(try target.device.buffer(copying: layout.span, label: "StrokeStyles"))
+        let vertices = Pass.Argument.buffer(try target.device.buffer(copying: points.flatMap(\.self).span, label: "StrokeVertices"))
         let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: target.width, height: target.height, mipmapped: false)
         marks.storageMode = .memoryless
         marks.usage = .renderTarget
-        let descriptor = MTL4RenderPassDescriptor()
-        descriptor.colorAttachments[0].texture = target
-        descriptor.colorAttachments[0].loadAction = load
-        descriptor.colorAttachments[0].storeAction = .store
-        descriptor.colorAttachments[1].texture = try VisualizationStorage.texture(marks, on: target.device, label: "StrokeMarks")
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        descriptor.colorAttachments[1].texture = try target.device.texture(marks, label: "StrokeMarks")
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
         let draw = Pass.RenderCommand.draw(
             .functions(vertex: "stroke_vertex", fragment: "stroke_draw", library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)]),
-            .primitives(.triangleStrip, vertexCount: 4, instances: pieces.table.count),
-            vertexArguments: [
-                "paths": paths, "extent": .value(VisualizationStorage.extent(target)), "vertices": vertices,
-                "pieces": .buffer(try VisualizationStorage.shared(pieces.table, on: target.device, label: "StrokePieces"))
-            ], fragmentArguments: ["paths": paths, "vertices": vertices].merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }))
+            .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
+            vertexBindings: [.buffer(1): .value(RasterVisualization.extent(target)), .buffer(3): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
+            fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(3): $0.bounds, .buffer(4): $0.scale] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(2): vertices])
         return .render(descriptor: descriptor, label: "Strokes", active.isEmpty ? [] : [draw])
     }
 }

@@ -1,6 +1,6 @@
+internal import Algorithms
 public import AppKit
 internal import CoreGraphics
-internal import IOKit.hidsystem
 public import Keyboard
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,15 +22,13 @@ public struct PhysicalShortcut: Hashable, Sendable {
     }
 
     public init(_ systemShortcut: SystemShortcut) {
-        self.keyCodes = [UInt16(systemShortcut.keyCode)]
-        self.modifiers = NSEvent.ModifierFlags(systemShortcut.modifiers.map(Self.appKitFlag))
+        self.keyCodes = [systemShortcut.keyCode]
+        self.modifiers = NSEvent.ModifierFlags(rawValue: UInt(systemShortcut.modifierMask.cgEventFlags.rawValue)).intersection(Self.aggregateModifiers)
     }
 
     public var systemShortcut: SystemShortcut? {
         switch (keyCodes.count, keyCodes.first) {
-        case (1, let keyCode?):
-            let matched = Set(Keyboard::Modifier.allCases.filter { modifiers.contains(Self.appKitFlag(for: $0)) })
-            return SystemShortcut(keyCode: CGKeyCode(keyCode), modifiers: matched)
+        case (1, let keyCode?): return SystemShortcut(keyCode: keyCode, modifierMask: ModifierMask(flags: CGEventFlags(rawValue: UInt64(modifiers.rawValue))))
         default: return nil
         }
     }
@@ -42,69 +40,38 @@ public struct PhysicalShortcut: Hashable, Sendable {
 
     // --- [MODIFIERS]
 
-    private struct ModifierPair {
-        let aggregate: NSEvent.ModifierFlags
-        let leftKey: UInt16
-        let leftMask: UInt
-        let rightKey: UInt16
-        let rightMask: UInt
+    fileprivate static let functionKey = Keyboard::Modifier.function.key.code
+    private static let modifierPairs: [(aggregate: NSEvent.ModifierFlags, sides: NSEvent.ModifierFlags)] = Keyboard::Modifier.allCases.compactMap { modifier in
+        modifier.rightKey.map { right in
+            let left = modifier.key
+            let sides = left.flag.union(right.flag).subtracting(left.logicalFlag)
+            return (NSEvent.ModifierFlags(rawValue: UInt(left.logicalFlag.rawValue)), NSEvent.ModifierFlags(rawValue: UInt(sides.rawValue)))
+        }
     }
-
-    fileprivate static let functionKey = UInt16(Keyboard::Modifier.function.key.code)
-    private static let capsLockKey: UInt16 = 0x39
-
-    private static let modifierPairs: [ModifierPair] = [
-        ModifierPair(aggregate: .control, leftKey: UInt16(Keyboard::Modifier.control.key.code), leftMask: UInt(NX_DEVICELCTLKEYMASK), rightKey: 0x3E, rightMask: UInt(NX_DEVICERCTLKEYMASK)),
-        ModifierPair(aggregate: .option, leftKey: UInt16(Keyboard::Modifier.option.key.code), leftMask: UInt(NX_DEVICELALTKEYMASK), rightKey: 0x3D, rightMask: UInt(NX_DEVICERALTKEYMASK)),
-        ModifierPair(aggregate: .shift, leftKey: UInt16(Keyboard::Modifier.shift.key.code), leftMask: UInt(NX_DEVICELSHIFTKEYMASK), rightKey: 0x3C, rightMask: UInt(NX_DEVICERSHIFTKEYMASK)),
-        ModifierPair(aggregate: .command, leftKey: UInt16(Keyboard::Modifier.command.key.code), leftMask: UInt(NX_DEVICELCMDKEYMASK), rightKey: 0x36, rightMask: UInt(NX_DEVICERCMDKEYMASK))
-    ]
-
-    static let aggregateModifiers = NSEvent.ModifierFlags([.function] + modifierPairs.map(\.aggregate))
-
-    private static let sideModifiers = NSEvent.ModifierFlags(modifierPairs.flatMap { pair in [NSEvent.ModifierFlags(rawValue: pair.leftMask), NSEvent.ModifierFlags(rawValue: pair.rightMask)] })
-
-    private static let trackedModifiers: NSEvent.ModifierFlags = aggregateModifiers.union(sideModifiers)
+    static let aggregateModifiers = NSEvent.ModifierFlags(rawValue: UInt(ModifierMask(modifiers: Keyboard::Modifier.allCases).cgEventFlags.rawValue))
+    private static let sideModifiers = Keyboard::Modifier.byCode.values.map { NSEvent.ModifierFlags(rawValue: UInt($0.rawValue)).subtracting(aggregateModifiers) }.filter { !$0.isEmpty }
+    private static let trackedModifiers = aggregateModifiers.union(NSEvent.ModifierFlags(sideModifiers))
 
     var matchModifiers: [NSEvent.ModifierFlags] {
-        let activeSideMasks = Self.modifierPairs.compactMap { pair -> NSEvent.ModifierFlags? in
-            let sides = NSEvent.ModifierFlags(rawValue: pair.leftMask | pair.rightMask)
-            return modifiers.isDisjoint(with: sides) ? nil : sides
-        }
-        return (0..<(1 << activeSideMasks.count)).map { maskBits in
-            activeSideMasks.enumerated().reduce(modifiers) { candidate, entry in (maskBits & (1 << entry.offset)) != 0 ? candidate.subtracting(entry.element) : candidate }
-        }
+        let active = Self.sideModifiers.filter(modifiers.contains)
+        return active.combinations(ofCount: 0...).map { modifiers.subtracting(NSEvent.ModifierFlags($0)) }
     }
 
-    var specificity: Int { Self.modifierPairs.count { pair in modifiers.rawValue & (pair.leftMask | pair.rightMask) != 0 } }
+    var specificity: Int { modifiers.subtracting(Self.aggregateModifiers).rawValue.nonzeroBitCount }
 
-    private static func appKitFlag(for modifier: Keyboard::Modifier) -> NSEvent.ModifierFlags {
-        switch modifier {
-        case .command: .command
-        case .shift: .shift
-        case .option: .option
-        case .control: .control
-        case .function: .function
-        }
-    }
-
-    private static func isModifier(_ code: UInt16) -> Bool { code == functionKey || code == capsLockKey || modifierPairs.contains { pair in pair.leftKey == code || pair.rightKey == code } }
+    private static func isModifier(_ code: UInt16) -> Bool { code == Key.Special.capsLock.codes.key || Keyboard::Modifier.byCode[code] != nil }
 
     public static func normalizedModifiers(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
         let base = flags.intersection(trackedModifiers)
-        return modifierPairs.reduce(base) { normalized, pair in flags.rawValue & (pair.leftMask | pair.rightMask) != 0 ? normalized.union(pair.aggregate) : normalized }
+        return modifierPairs.reduce(base) { normalized, pair in flags.isDisjoint(with: pair.sides) ? normalized : normalized.union(pair.aggregate) }
     }
 
     fileprivate static func modifierGain(for key: UInt16, from previous: NSEvent.ModifierFlags, to current: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
         let gained = current.subtracting(previous)
-        switch (key == functionKey, modifierPairs.first(where: { pair in pair.leftKey == key || pair.rightKey == key })) {
-        case (true, _): return gained.intersection(.function)
-        case (false, let pair?):
-            let sides = NSEvent.ModifierFlags(rawValue: pair.leftMask | pair.rightMask)
-            let side = NSEvent.ModifierFlags(rawValue: pair.leftKey == key ? pair.leftMask : pair.rightMask)
-            return current.isDisjoint(with: sides) ? gained.intersection(pair.aggregate) : gained.contains(side) ? gained.intersection(side.union(pair.aggregate)) : []
-        case (false, nil): return []
-        }
+        let flags = Keyboard::Modifier.byCode[key].map { NSEvent.ModifierFlags(rawValue: UInt($0.rawValue)) } ?? []
+        let aggregate = flags.intersection(aggregateModifiers)
+        let sides = modifierPairs.first { $0.aggregate == aggregate }?.sides ?? []
+        return current.isDisjoint(with: sides) ? gained.intersection(aggregate) : gained.isDisjoint(with: flags.intersection(sides)) ? [] : gained.intersection(flags)
     }
 }
 
@@ -155,12 +122,12 @@ struct PhysicalKeys: Equatable, Sendable {
     mutating func releaseAll() { pressed.removeAll() }
 
     private static func keyBeforeFunctionTranslation(_ key: UInt16) -> UInt16 {
-        switch CGKeyCode(key) {
-        case Key.Special.home.codes.key: UInt16(Key.Special.left.codes.key)
-        case Key.Special.end.codes.key: UInt16(Key.Special.right.codes.key)
-        case Key.Special.pageUp.codes.key: UInt16(Key.Special.up.codes.key)
-        case Key.Special.pageDown.codes.key: UInt16(Key.Special.down.codes.key)
-        case Key.Special.forwardDelete.codes.key: UInt16(Key.Special.delete.codes.key)
+        switch Key.Special.byCode[key] {
+        case .home: Key.Special.left.codes.key
+        case .end: Key.Special.right.codes.key
+        case .pageUp: Key.Special.up.codes.key
+        case .pageDown: Key.Special.down.codes.key
+        case .forwardDelete: Key.Special.delete.codes.key
         default: key
         }
     }

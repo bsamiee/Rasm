@@ -43,7 +43,7 @@ private struct PixelBuffer: Sendable {
         try #require(hasDimensions)
         width = cgImage.width
         height = cgImage.height
-        bytes = try OffscreenCanvas.rgba8Pixels(from: cgImage, gamut: .sRGB)
+        bytes = try cgImage.rgba8(in: CGColorSpace.sRGB)
     }
 
     func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {

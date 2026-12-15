@@ -1,138 +1,44 @@
 internal import AppKit
+internal import AsyncAlgorithms
 internal import CustomDump
-internal import Interface
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-struct ObservationTests {
-    @Test func detachedWindowStateAndChromeHeightMath() {
-        let detached = WindowState.detached
-        expectNoDifference(detached.windowNumber, 0)
-        expectNoDifference(detached.chromeHeight, 0)
-        expectNoDifference(detached.availableScreenHeight, 0)
-        #expect(detached.isOccluded)
-
+@MainActor struct ObservationTests {
+    @Test func visibleScreenHeightExcludesWindowChrome() {
         let state = WindowState(
-            windowNumber: 42, frame: CGRect(x: 0, y: 0, width: 800, height: 600), contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562),
-            screenFrame: CGRect(x: 0, y: 0, width: 1440, height: 900), screenVisibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 876), backingScaleFactor: 2, isKey: true, isMain: true,
-            isVisible: true, isOccluded: false, isActiveApplication: true)
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600), contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562), screenFrame: CGRect(x: -1440, y: 0, width: 1440, height: 900),
+            screenVisibleFrame: CGRect(x: -1440, y: 0, width: 1440, height: 876))
         expectNoDifference(state.chromeHeight, 38)
         expectNoDifference(state.availableScreenHeight, 838)
+        expectNoDifference(WindowState(frame: state.frame, contentLayoutRect: state.contentLayoutRect).availableScreenHeight, 0)
     }
 
-    @MainActor @Test func observerRegistryDeduplicatesPerWindowAndTearsDownOnClose() {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 400, height: 300), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let firstObserver = WindowObserver.for(window)
-        let secondObserver = WindowObserver.for(window)
-        #expect(firstObserver === secondObserver)
-        #expect(WindowObserver.existing(for: window) === firstObserver)
-        expectNoDifference(firstObserver.state.contentLayoutRect.size, CGSize(width: 400, height: 300))
-        #expect(firstObserver.state.chromeHeight > 0)
-
-        var recordedEvents: [WindowEvent] = []
-        let token = firstObserver.addHandler { event, _ in recordedEvents.append(event) }
-        window.setFrame(NSRect(x: 60, y: 80, width: 480, height: 320), display: false)
-        firstObserver.synchronize()
-        let resizedMatches = firstObserver.state.frame.size == CGSize(width: 480, height: 320)
-        let recordedWidthChange = recordedEvents.contains { event in
-            switch event {
-            case .stateChanged(let next): next.frame.width == 480
-            default: false
-            }
+    @Test func windowEventsPreserveTransitionOrderAndDetachObserversOnClose() async {
+        let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
+        let covered = WindowState(windowNumber: 1, isVisible: true, isOccluded: true)
+        let observer = WindowObserver(state: visible)
+        let stream = observer.events()
+        let gate = SurfaceSleepGate()
+        gate.attach(to: observer)
+        var interruptions: [WindowInputInterruption] = []
+        withExtendedLifetime(WindowObservation(observer) { event, state in WindowInputInterruption.classify(event, state: state, window: nil).map { interruptions.append($0) } }) {
+            observer.receive(.changedOcclusion, state: visible)
+            observer.receive(.willMiniaturize, state: visible)
+            observer.receive(.changedOcclusion, state: covered)
+            observer.receive(nil, state: covered)
+            expectNoDifference(gate.activity, .paused)
+            observer.receive(.activeSpaceChanged, state: visible)
+            expectNoDifference(gate.activity, .active)
         }
-        #expect(resizedMatches)
-        #expect(recordedWidthChange)
-
-        firstObserver.removeHandler(token)
-        let countBeforeRemoved = recordedEvents.count
-        window.setFrame(NSRect(x: 60, y: 80, width: 500, height: 320), display: false)
-        firstObserver.synchronize()
-        expectNoDifference(recordedEvents.count, countBeforeRemoved)
-
-        var frameChangeObserved = false
-        let frameToken = firstObserver.addHandler { event, state in
-            switch event {
-            case .stateChanged where state.frame.width == 540: frameChangeObserved = true
-            default: break
-            }
-        }
-        window.setFrame(NSRect(x: 60, y: 80, width: 540, height: 320), display: false)
-        _ = window.contentView.map { contentView in NotificationCenter.default.post(NSView.FrameDidChangeMessage(view: contentView), subject: contentView) }
-        #expect(frameChangeObserved)
-        firstObserver.removeHandler(frameToken)
-
-        window.close()
-        #expect(WindowObserver.existing(for: window) === nil)
-    }
-
-    @MainActor @Test func observerDeliversPretransitionEventsSynchronously() {
-        let application = NSApplication.shared
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let otherWindow = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        otherWindow.isReleasedWhenClosed = false
-        defer { otherWindow.close() }
-
-        let center = NotificationCenter()
-        let observer = WindowObserver(window: window, center: center)
-        var events: [WindowEvent] = []
-        let token = observer.addHandler { event, _ in events.append(event) }
-        defer { observer.removeHandler(token) }
-        center.post(NSWindow.WillMiniaturizeMessage(window: otherWindow), subject: otherWindow)
-        #expect(!events.contains(.willMiniaturize))
-
-        center.post(NSWindow.WillMiniaturizeMessage(window: window), subject: window)
-        center.post(NSWindow.WillEnterFullScreenMessage(window: window), subject: window)
-        center.post(NSWindow.WillBeginSheetMessage(window: window), subject: window)
-        center.post(NSApplication.WillResignActiveMessage(), subject: application)
-        let expected: [WindowEvent] = [.willMiniaturize, .willEnterFullScreen, .willBeginSheet, .willResignActive]
-        expectNoDifference(events.filter(expected.contains), expected)
-    }
-
-    @MainActor @Test(.timeLimit(.minutes(1))) func observerReceivesActiveSpaceChangesFromWorkspaceCenter() async {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let workspace = NSWorkspace()
-        let workspaceCenter = NotificationCenter()
-        let observer = WindowObserver(window: window, workspace: workspace, workspaceCenter: workspaceCenter)
-        let events = observer.events()
-        workspaceCenter.post(NSWorkspace.ActiveSpaceDidChangeMessage(), subject: workspace)
-
-        let received = await events.first { @Sendable event in event == .activeSpaceChanged }
-        expectNoDifference(received, .activeSpaceChanged)
-    }
-
-    @MainActor @Test func chromeConfigurationAppliesPropertiesAndEditMenuInstallsOnce() {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let chrome = WindowChromeConfiguration(
-            titlebarAppearsTransparent: true, titleVisibility: .hidden, isMovableByWindowBackground: true, allowsToolTipsWhenApplicationIsInactive: true, hiddenButtons: [.miniaturizeButton],
-            disabledButtons: [.closeButton], toolbarStyle: .unifiedCompact, hasShadow: false, ignoresMouseEvents: true)
-        WindowChrome.apply(chrome, to: window)
-        let titleVisibilityHidden = window.titleVisibility == .hidden
-        let miniaturizeHidden = window.standardWindowButton(.miniaturizeButton)?.isHidden == true
-        let closeDisabled = window.standardWindowButton(.closeButton)?.isEnabled == false
-        let unifiedCompact = window.toolbarStyle == .unifiedCompact
-        #expect(window.titlebarAppearsTransparent)
-        #expect(titleVisibilityHidden)
-        #expect(window.isMovableByWindowBackground)
-        #expect(window.allowsToolTipsWhenApplicationIsInactive)
-        #expect(miniaturizeHidden)
-        #expect(closeDisabled)
-        #expect(unifiedCompact)
-        #expect(!window.hasShadow)
-        #expect(window.ignoresMouseEvents)
-
-        let installedFirst = EditMenu.install()
-        let installedSecond = EditMenu.install()
-        #expect(installedFirst)
-        #expect(!installedSecond)
+        observer.receive(.willClose, state: WindowState(windowNumber: 1, frame: CGRect(x: 50, y: 40, width: 800, height: 600), isVisible: true, isOccluded: false))
+        expectNoDifference(gate.activity, .paused)
+        expectNoDifference(observer.state, .detached)
+        expectNoDifference(interruptions, [.visibility, .visibility, .visibility])
+        let recorded = await Array(stream)
+        expectNoDifference(recorded, [.changedOcclusion, .willMiniaturize, .changedOcclusion, .stateChanged(covered), .activeSpaceChanged, .stateChanged(visible), .willClose])
     }
 }

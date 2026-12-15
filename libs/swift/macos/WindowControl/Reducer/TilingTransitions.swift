@@ -178,7 +178,7 @@ extension DesktopState {
                 let candidates = orderedWindows.lazy.compactMap { window -> (id: WindowSnapshot.ID, distance: CGFloat)? in
                     (shown.frames[window.id] ?? shown.floatingFrames[window.id]).flatMap { frame in
                         let (x, y) = (frame.midX - source.midX, frame.midY - source.midY)
-                        return x * CGFloat(step.dx) + y * CGFloat(step.dy) > DesktopPolicy.Defaults.standard.directionalProjectionThreshold ? (window.id, hypot(x, y)) : nil
+                        return x * CGFloat(step.dx) + y * CGFloat(step.dy) > policy.directionalProjectionThreshold ? (window.id, hypot(x, y)) : nil
                     }
                 }
                 return candidates.min { lhs, rhs in lhs.distance < rhs.distance }?.id
@@ -807,6 +807,7 @@ extension DesktopState {
         let released = forgetStash([windowID])
         let removed = windows.removeValue(forKey: windowID)
         ledger = ledger.removing(windowID)
+        cycles = cycles.removing(windowID)
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }
         let home = windowMembership.removeValue(forKey: windowID)
         layoutParkedWindows.remove(windowID)
@@ -897,7 +898,7 @@ extension DesktopState {
         let matched = (previous == window.ruleTarget ? [] : rules.matching(window.ruleTarget, since: previous)).filter { rule in !(rule.outcome.isOneShot && consumedOneShotRuleIDs.contains(rule.id)) }
         consumedOneShotRuleIDs.formUnion(matched.filter(\.outcome.isOneShot).map(\.id))
         return matched.map(\.outcome).flatMap { (outcome: WindowRuleOutcome) -> [DesktopEffect] in
-            let opacity = outcome.opacity.map { value in Float(min(max(DesktopPolicy.Defaults.standard.minimumRuleOpacity, value), 1)) }
+            let opacity = outcome.opacity.map { value in Float(min(max(policy.minimumRuleOpacity, value), 1)) }
             windows[window.id] = windows[window.id]?.with { next in
                 next.opacity = opacity ?? next.opacity
                 next.isSticky = outcome.stickyAcrossSpaces ?? next.isSticky
@@ -905,7 +906,7 @@ extension DesktopState {
             let scratchName = outcome.scratchpadName.flatMap { name in name.isEmpty ? nil : name }
             scratchpads.merge(scratchName.map { name in [name: window.id] } ?? [:]) { _, next in next }
             let updated = windowMembership[window.id].map { key in
-                let target = outcome.spaceIndex.map { index in LogicalWorkspaceKey(surface: key.surface, slot: .init(rawValue: max(1, index))) } ?? key
+                let target = outcome.workspaceSlot.map { slot in LogicalWorkspaceKey(surface: key.surface, slot: max(1, slot)) } ?? key
                 rehome(window.id, to: target)
                 var workspace = layoutWorkspaces[target] ?? LogicalWorkspace(policy: policy)
                 workspace.tiling =

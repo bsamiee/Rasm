@@ -46,7 +46,7 @@ public struct ImageColorProgram: Sendable {
         try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
         pipeline = try await Self.link(encoded.map(\.function), using: library)
-        records = try ImageGPU.buffer(encoded.flatMap(\.record.bytes), on: renderer.device)
+        records = try renderer.device.buffer(copying: encoded.flatMap(\.record.bytes).span)
         reads = inputs
     }
 
@@ -57,7 +57,7 @@ public struct ImageColorProgram: Sendable {
         try ImageGPU.requireDisjoint(reads, from: target)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         let indirect = reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-        return Pass(pipeline: pipeline, bindings: ImageGPU.bindings([target, source], buffers: [.buffer(records, accesses: indirect), ImageGPU.origin]), grid: .threads(extent))
+        return Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: [.buffer(records, accesses: indirect), ImageGPU.origin]), grid: .threads(extent))
     }
 
     private static func link(_ functions: [String], using library: PipelineLibrary) async throws(RenderingError) -> any MTLComputePipelineState {

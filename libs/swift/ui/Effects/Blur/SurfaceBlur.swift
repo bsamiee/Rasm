@@ -87,7 +87,7 @@ extension BlurEffect {
             try EffectLibrary.encode(Self.sourcePasses(source: source, origin: crop.origin, encoding: encoding, levels: pyramid.levels), into: &graph)
         }
         _ = try await submission.completion()
-        return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: encoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB)
+        return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: colorSpace.linear)
     }
 
     // --- [SURFACES]
@@ -209,7 +209,7 @@ extension BlurEffect {
 
     private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: CoverageField.Raster?) throws(RenderingError) -> SurfaceBlurRecipe {
         let taps = Float(max(1, budget.maxBlurTaps))
-        let active = budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency)
+        let active = isEnabled(context: context, budget: budget)
         let isVariableRadius: Bool =
             switch self {
             case .variableRadius: true

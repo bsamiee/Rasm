@@ -84,9 +84,11 @@ public struct FindQuery: Hashable, Sendable {
         self.options = options
     }
 
-    private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround, .inSelection]) }
+    private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
 
-    fileprivate var currentSearch: Search? { lastSearch.flatMap { search in search.input.pattern.utf8.elementsEqual(pattern.utf8) && search.input.options == matchOptions ? search : nil } }
+    fileprivate var currentSearch: Search? {
+        lastSearch.flatMap { search in !pattern.isEmpty && search.input.pattern.utf8.elementsEqual(pattern.utf8) && search.input.options == matchOptions ? search : nil }
+    }
 
     public var matches: [NSRange] { currentSearch?.matches ?? [] }
     public var patternError: InterfaceError? { currentSearch?.error }
@@ -99,9 +101,7 @@ public struct FindQuery: Hashable, Sendable {
         }
     }
 
-    public mutating func search(_ text: String) { publish(resolve(input(for: text, ranges: nil))) }
-
-    public mutating func search(_ text: String, in ranges: [NSRange]) { publish(resolve(input(for: text, ranges: ranges))) }
+    public mutating func search(_ text: String, in ranges: [NSRange]? = nil) { publish(resolve(input(for: text, ranges: ranges))) }
 
     public mutating func step(by offset: Int) {
         let indices = Array(matches.indices)
@@ -109,7 +109,12 @@ public struct FindQuery: Hashable, Sendable {
     }
 
     @discardableResult public mutating func replace(in text: inout String, scope: Replacement = .active) -> (count: Int, lastInsertion: NSRange?) {
-        let input = input(for: text, ranges: currentSearch?.input.ranges)
+        let ranges = lastSearch.flatMap { search in
+            let prior = search.input
+            let sameScope = prior.options.contains(.inSelection) == options.contains(.inSelection)
+            return sameScope ? prior.ranges.map { prior.text.utf8.elementsEqual(text.utf8) ? $0 : [] } : nil
+        }
+        let input = input(for: text, ranges: ranges)
         publish(resolve(input))
         switch plan(for: input, replacing: scope) {
         case let plan?:
@@ -123,7 +128,7 @@ public struct FindQuery: Hashable, Sendable {
 
     fileprivate func input(for text: String, ranges: [NSRange]?) -> SearchInput {
         let source = text as NSString
-        let ranges = ranges.map { ranges in
+        let ranges = (ranges ?? (options.contains(.inSelection) ? [] : nil)).map { ranges in
             let isScalarBoundary: (Int) -> Bool = { offset in offset == source.length || !UTF16.isTrailSurrogate(source.character(at: offset)) }
             return RangeSet(
                 ranges.compactMap { range -> Range<Int>? in
@@ -139,7 +144,7 @@ public struct FindQuery: Hashable, Sendable {
 
     fileprivate func resolve(_ input: SearchInput, cancellable: Bool = false) -> Search? {
         switch input.pattern {
-        case "": return nil
+        case "": return input.ranges.map { _ in Search(input: input, expression: nil, matches: [], error: nil) }
         default:
             let previous = currentSearch
             switch previous {

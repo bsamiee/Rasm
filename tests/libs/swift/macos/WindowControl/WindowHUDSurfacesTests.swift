@@ -1,17 +1,14 @@
-import AppKit
 internal import CasePathsCore
-import CustomDump
-import Desktop
-import Effects
-import Foundation
-import Interface
+internal import CoreGraphics
+internal import CustomDump
+internal import Desktop
+internal import Effects
+internal import Foundation
+internal import Interface
 internal import OverlayLayout
-import Rendering
-import SwiftUI
+internal import Rendering
 internal import Tagged
-import Testing
-import WindowServer
-import simd
+internal import Testing
 
 @testable internal import WindowControl
 
@@ -43,9 +40,8 @@ struct WindowHUDSurfacesTests {
 
         let viewport = HUDOverlayViewport(size: clamped.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
         let axes = [0, 2, 4, 6].map { slot in
-            RadialState(origin: .zero, slotCount: 8, currentSlot: slot).uniforms(
-                metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0
-            ).sectorAxis
+            RadialState(origin: .zero, slotCount: 8, currentSlot: slot).uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1)
+                .sectorAxis
         }
         #expect(abs(axes[0].x) < 1e-4 && axes[0].y < -0.999)
         #expect(axes[1].x > 0.999 && abs(axes[1].y) < 1e-4)
@@ -53,7 +49,8 @@ struct WindowHUDSurfacesTests {
         #expect(axes[3].x < -0.999 && abs(axes[3].y) < 1e-4)
 
         let state = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: 2, ringIndex: 1, maxVisitedRing: 2)
-        let uniforms = state.uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0)
+        let uniforms = state.uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(time: 86_400.375), entry: 1)
+        expectNoDifference(uniforms.time, 0.375)
         expectNoDifference(uniforms.flags.contains(.hasSelection), true)
         expectNoDifference(uniforms.outerRadius, Float(RadialMetrics.standard.outerRadius))
         expectNoDifference(uniforms.innerRadius, uniforms.outerRadius - Float(clamped.thickness))
@@ -63,7 +60,7 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(uniforms.maxVisitedRing, 2)
     }
 
-    @Test @MainActor func zonePreviewResolvesOriginsSpannedTargetAndSnapPresenterVisibility() throws {
+    @Test func zonePreviewResolvesOriginsAndSpannedTargets() {
         let target = CGRect(x: 400, y: 200, width: 600, height: 400)
         expectNoDifference(ZonePreviewOrigin.cursor(CGPoint(x: 50, y: 60)).frame(for: target, cursor: nil), CGRect(x: 49, y: 59, width: 2, height: 2))
         expectNoDifference(ZonePreviewOrigin.cursor().frame(for: target, cursor: CGPoint(x: 10, y: 10)), CGRect(x: 9, y: 9, width: 2, height: 2))
@@ -75,14 +72,15 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: zones, activeIndices: [0], spannedIndices: [0, 1]).target, zones[0].union(zones[1]))
         expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: zones, activeIndices: [2]).target, zones[2])
         expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: [], activeIndices: [5]).target, canvas)
+    }
 
-        let previewController = ZonePreviewOverlayController(presenter: .headless)
-        let snapPresenter = previewController.makeSnapPresenter(cursorLocation: { CGPoint(x: 120, y: 240) })
-        let snapState = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 400), on: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))))
-        let handle = snapPresenter(target, snapState)
-        #expect(previewController.isVisible)
-        handle?.dismiss()
-        #expect(!previewController.isVisible)
+    @Test func previewClipsThePaddedEntranceAndTargetAtEachDisplayBoundary() {
+        let displays = [DesktopFixtures.primaryDisplay, DesktopFixtures.secondaryDisplay]
+        let target = CGRect(x: 1_820, y: 200, width: 500, height: 800)
+        let preview = ZonePreviewSnapshot(displayID: 2, canvasBounds: target, zoneRects: [target], activeIndices: [0], displays: displays)
+        let surfaces = preview.surfaces(from: CGRect(x: 1_700, y: 120, width: 10, height: 10), padding: 12)
+        expectNoDifference(surfaces.map(\.0), displays.map(\.id))
+        expectNoDifference(surfaces.map(\.1), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
     @Test func focusBorderStrategyAlignmentAndFunctionConstants() {
@@ -150,7 +148,7 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(1)])
     }
 
-    @Test @MainActor func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() throws {
+    @Test func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {
         let item = ProxyAnimationItem(
             id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
             direction: .vanish)
@@ -159,11 +157,10 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(localized.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
         expectNoDifference(localized.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
 
-        let controller = ProxyAnimatorController(strategy: .metalProxyShader, presenter: .headless)
-        try controller.update([item], on: canvas)
-        #expect(controller.isVisible)
-        controller.dismiss()
-        #expect(!controller.isVisible)
+        var appearing = item
+        appearing.direction = .appear
+        expectNoDifference(appearing.instance(in: canvas).progress, 0.75)
+        expectNoDifference(appearing.alpha, 0.25)
     }
 
     @Test func stripEdgePeekIdentifiesTheOffscreenColumnAndPositionsItsBandInsideTheMargin() throws {
@@ -204,22 +201,5 @@ struct WindowHUDSurfacesTests {
 
         let canvas = merged.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
         expectNoDifference(canvas.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: editor.referenceSize)).count, 3)
-    }
-
-    @Test @MainActor func focusBorderAndRadialControllersHonorHeadlessCapabilitiesAndUpdates() throws {
-        let capabilities: Set<OverlayCapability> = []
-        let focusController = FocusBorderOverlayController(
-            configuration: FocusBorderConfiguration(style: .rotatingGradient, glowRadius: 8, fadeDuration: 0), capabilities: capabilities, presenter: .headless)
-        try focusController.show(DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 100, y: 100, width: 400, height: 300)), on: nil)
-        #expect(focusController.isVisible)
-        focusController.hide()
-        #expect(!focusController.isVisible)
-
-        let radialController = RadialMenuOverlayController(configuration: RadialMenuConfiguration(size: CGSize(width: 240, height: 240), cornerRadius: 24), presenter: .headless, onTap: {})
-        #expect(!radialController.isVisible)
-        radialController.show(RadialState(origin: CGPoint(x: 300, y: 300), slotCount: 8, currentSlot: 1), selection: nil, metrics: .standard)
-        #expect(radialController.isVisible)
-        radialController.hide()
-        #expect(!radialController.isVisible)
     }
 }

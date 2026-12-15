@@ -1,11 +1,8 @@
-internal import Algorithms
 internal import ImagingLayout
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 internal import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MTLDevice { public var maximumTexture2DExtent: Int { pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1)) } }
 
 enum ImageGPU {
     static let origin = Pass.Argument.value(GridOrigin())
@@ -43,30 +40,11 @@ enum ImageGPU {
         return target
     }
 
-    static func buffer<T: BitwiseCopyable>(_ values: [T], on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        let buffer: (any MTLBuffer)? = values.withUnsafeBytes { bytes in
-            switch bytes.baseAddress {
-            case let address?: unsafe device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared)
-            case nil: nil
-            }
-        }
-        return switch buffer {
-        case let buffer?: buffer
-        case nil: throw .init(.unavailable(.buffer(bytes: values.count * MemoryLayout<T>.stride)))
-        }
-    }
-
     static func texture(on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
-        let limit = device.maximumTexture2DExtent
-        try RenderingError.require(width > 0 && height > 0, .parameters)
-        try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         descriptor.storageMode = storage
         descriptor.usage = usage
-        return switch device.makeTexture(descriptor: descriptor) {
-        case let texture?: texture
-        case nil: throw .init(.unavailable(.texture(width: width, height: height)))
-        }
+        return try device.texture(descriptor)
     }
 
     static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) {
@@ -84,12 +62,6 @@ enum ImageGPU {
         try RenderingError.require(!inputs.contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
     }
 
-    static func bindings(_ textures: [any MTLTexture], buffers: [Pass.Argument] = []) -> [Pass.Binding: Pass.Argument] {
-        let textures = textures.enumerated().lazy.map { index, texture in (Pass.Binding.texture(index), Pass.Argument.texture(texture)) }
-        let buffers = buffers.enumerated().lazy.map { index, buffer in (Pass.Binding.buffer(index), buffer) }
-        return Dictionary(uniqueKeysWithValues: chain(textures, buffers))
-    }
-
     static func attach<T>(_ parameters: T, _ resources: [(WritableKeyPath<T, TextureTableHandle>, (any MTLTexture)?)]) -> T {
         var record = parameters
         resources.forEach { field, texture in record[keyPath: field] = .init(handle: texture?.gpuResourceID._impl ?? 0) }
@@ -104,6 +76,6 @@ enum ImageGPU {
                 let uses = reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
                 return buffers.prefix(1).map { $0.declaringAccesses(uses) } + buffers.dropFirst()
             } ?? buffers
-        return Pass(function, bindings: bindings([target] + inputs, buffers: buffers), library: .rendering, grid: grid)
+        return Pass(function, bindings: Pass.bindings([target] + inputs, buffers: buffers), library: .rendering, grid: grid)
     }
 }

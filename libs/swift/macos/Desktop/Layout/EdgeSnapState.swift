@@ -144,7 +144,7 @@ public struct EdgeSnapState: Hashable, Sendable {
         }
         let side = { (edge: DisplayDirection) -> (region: CGRect, edge: DisplayDirection) in
             let position = normalized.applying(edge.outward).y
-            let retained = previous.map { prior in prior.displayID == display.id && prior.region == prior.activeEdge.snapRegions.third } ?? false
+            let retained = previous.map { prior in prior.displayID == display.id && prior.activeEdge == edge && prior.region == edge.snapRegions.third } ?? false
             let centered = policy.centerHysteresis.contains(position) || retained && policy.retainedCenterHysteresis.contains(position)
             return (policy.squareAspectRange.contains(usable.width / max(1, usable.height)) && centered ? edge.snapRegions.third : edge.snapRegions.side, edge)
         }

@@ -56,6 +56,10 @@ struct WindowControlReducerTests {
 
         _ = state.reduce(.execute(command: cycle, shiftHeld: true))
         expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
+
+        _ = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 7, pid: 200)))
+        _ = state.reduce(.execute(command: cycle, target: .window(id: 7)))
+        expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
     }
 
     @Test func fillActionWithEmptyObstaclesAvoidsVisibleSiblingWindows() {
@@ -65,6 +69,28 @@ struct WindowControlReducerTests {
 
         _ = state.reduce(.execute(command: .place(action: .fill(avoiding: [])), target: .focused))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
+    }
+
+    @Test func groupCommandsLeaveBackgroundWorkspacesAlone() throws {
+        let hidden = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), hidden])
+        let other = try #require(state.workspaceKey(for: 10, slot: 2))
+        _ = state.reduce(.execute(command: .workspace(action: .moveWindow(workspace: other)), target: .window(id: hidden.id)))
+        let minimizing = state.reduce(.execute(command: .system(command: .minimizeOthers)))
+        #expect(minimizing.isEmpty)
+
+        _ = state.reduce(.execute(command: .place(action: .fill(avoiding: []))))
+        expectNoDifference(state.windows[1]?.frame, DesktopFixtures.primaryDisplay.usableBounds)
+        _ = state.reduce(.execute(command: .tileAll(columns: 1)))
+        expectNoDifference(state.windows[1]?.frame, DesktopFixtures.primaryDisplay.usableBounds)
+        expectNoDifference(state.windows[2]?.frame, hidden.frame)
+    }
+
+    @Test func transitioningDisplayDoesNotAdoptAnotherDisplaysSpace() {
+        var state = DesktopFixtures.makeState()
+        _ = state.reduce(.displaysChanged(displays: state.displays, activeDisplayID: state.activeDisplayID, spacesByDisplay: [DesktopFixtures.secondaryUUID: 20]))
+        expectNoDifference(state.activeSpaceID, nil)
+        expectNoDifference(state.activeWorkspace, nil)
     }
 
     @Test func minimizeOthersTargetsEveryOtherVisibleWindowOnSameSpace() {
@@ -150,7 +176,7 @@ struct WindowControlReducerTests {
         let moveEffects = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 50, y: origin.y), timestamp: .zero)))
         #expect(moveEffects.contains { effect in effect.is(\.presentZonePreview) })
 
-        let clickAdvanceEffects = state.reduce(.input(.mouseTrigger(MouseTriggerEvent(buttonNumber: 0, phase: .began, location: CGPoint(x: origin.x + 50, y: origin.y)))))
+        let clickAdvanceEffects = state.reduce(.input(.radialCycleAdvance))
         #expect(clickAdvanceEffects.contains { effect in effect.is(\.presentZonePreview) })
 
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: origin.x + 90, y: origin.y), timestamp: .zero)))

@@ -2,7 +2,7 @@ public import CoreGraphics
 public import Desktop
 internal import Foundation
 public import Keyboard
-internal import Pointer
+public import Pointer
 internal import Tagged
 internal import WindowServer
 
@@ -24,18 +24,6 @@ enum DragInput: Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct DragMonitorPolicy: Codable, Equatable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var titlebarHeight: CGFloat = 50
-        public var resizeEdgeTolerance: CGFloat = 6
-        public var dragThreshold: CGFloat = 6
-
-        public init() {}
-    }
-
     // --- [SETTINGS]
 
     public static let `default` = Self()
@@ -44,17 +32,18 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var snapPolicy = EdgeSnapPolicy.standard
     public var enableZoneSnap = true
     public var enableMultiZoneSpanning = false
-    public var titlebarHeight = Defaults.standard.titlebarHeight
-    public var resizeEdgeTolerance = Defaults.standard.resizeEdgeTolerance
-    public var dragThreshold = Defaults.standard.dragThreshold
+    public var stackAtCenter = false
+    public var centerHalfFraction = DropZone.centerHalfFraction
+    public var titlebarHeight: CGFloat = 50
+    public var resizeEdgeTolerance: CGFloat = 6
+    public var dragThreshold: CGFloat = 6
     public var moveModifiers: ModifierMask = .option
     public var resizeModifiers: ModifierMask = .command
     public var spanModifiers: ModifierMask = [.shift, .control]
-    public var spanButtonNumber = Int64(MouseButton.center.rawValue)
-
-    fileprivate var spanButton: MouseButton? { Int(exactly: spanButtonNumber).flatMap(MouseButton.init(rawValue:)) }
+    public var spanButton: MouseButton? = .center
 
     mutating func clamp() {
+        centerHalfFraction = min(0.5, max(0, centerHalfFraction))
         titlebarHeight = max(0, titlebarHeight)
         resizeEdgeTolerance = max(0, resizeEdgeTolerance)
         dragThreshold = max(0, dragThreshold)
@@ -110,11 +99,14 @@ struct DragDropTarget: Hashable, Sendable {
     let ownerPID: pid_t
     let bounds: CGRect
     let zone: DropZone
-}
+    let centerHalfFraction: CGFloat
 
-extension DragDropTarget {
-    init(_ window: WindowRecord, at cursor: CGPoint, center: DropZone = .centerSwap) {
-        self.init(id: .init(rawValue: window.id), ownerPID: window.ownerPID, bounds: window.bounds, zone: DropZone(at: cursor, in: window.bounds, center: center))
+    init(_ window: WindowRecord, at cursor: CGPoint, using policy: DragMonitorPolicy) {
+        id = .init(rawValue: window.id)
+        ownerPID = window.ownerPID
+        bounds = window.bounds
+        centerHalfFraction = policy.centerHalfFraction
+        zone = DropZone(at: cursor, in: window.bounds, center: policy.stackAtCenter ? .centerStack : .centerSwap, centerHalfFraction: policy.centerHalfFraction)
     }
 }
 
@@ -203,7 +195,9 @@ struct DragMonitor: Sendable {
             let display = DisplayFrame.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
             let precedence = display.flatMap { desktop.dropZonesByDisplay[$0.id] } ?? desktop.dropZones
             let drop = precedence.flatMap { _ in
-                desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map { DragDropTarget($0, at: cursor) }
+                desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map { window in
+                    DragDropTarget(window, at: cursor, using: policy)
+                }
             }
             let zones = policy.enableZoneSnap ? desktop.zonesByDisplay : [:]
             let surface = { (id: DisplayFrame.ID) -> (layout: ZoneLayout, bounds: CGRect)? in
@@ -258,10 +252,10 @@ struct DragMonitor: Sendable {
 
     // --- [TRANSITIONS]
 
-    func capturesSpanButton(_ tap: TapEventSample, policy: DragMonitorPolicy) -> Bool {
-        switch (tap.kind, tap.mouseButton, policy.spanButton) {
-        case (.otherMouseDown, let button?, let span?) where button == span: drag != nil
-        case (.otherMouseDragged, let button?, let span?) where button == span, (.otherMouseUp, let button?, let span?) where button == span: spanButtonHeld
+    func capturesSpanButton(_ change: MouseButton.Change?, policy: DragMonitorPolicy) -> Bool {
+        switch change {
+        case .down(let button): button != .left && button == policy.spanButton && drag != nil
+        case .dragged(let button), .up(let button): button == policy.spanButton && spanButtonHeld
         default: false
         }
     }
@@ -292,24 +286,22 @@ struct DragMonitor: Sendable {
     }
 
     private mutating func follow(_ tap: TapEventSample, policy: DragMonitorPolicy, in environment: (CGPoint) -> DragEnvironmentSnapshot) -> (sample: DragSample?, swallow: Bool) {
-        let captured = capturesSpanButton(tap, policy: policy)
-        switch (tap.kind, tap.mouseButton, policy.spanButton) {
-        case (.otherMouseDown, let button?, let span?) where button == span: spanButtonHeld = captured
-        case (.otherMouseUp, let button?, let span?) where button == span: spanButtonHeld = false
-        default: ()
-        }
-        switch tap.kind {
-        case .leftMouseDown: drag = policy.press(tap, in: environment(tap.location)).map { Drag(origin: $0, latest: $0, targets: nil) }
+        let change = tap.buttonChange
+        let captured = capturesSpanButton(change, policy: policy)
+        switch change {
+        case .down(.left): drag = policy.press(tap, in: environment(tap.location)).map { Drag(origin: $0, latest: $0, targets: nil) }
+        case .down where captured: spanButtonHeld = true
+        case .up where captured: spanButtonHeld = false
         default: ()
         }
         let isModifierDrag = drag?.origin.isModifierDrag ?? false
         let (phase, swallow): (InputTriggerPhase?, Bool) =
-            switch tap.kind {
-            case .leftMouseDown: (nil, isModifierDrag)
-            case .leftMouseDragged: (.changed, isModifierDrag)
-            case .leftMouseUp: (.ended, isModifierDrag)
-            case .flagsChanged where isDragging: (.changed, false)
-            case .otherMouseDown, .otherMouseDragged, .otherMouseUp: (captured && isDragging ? .changed : nil, captured)
+            switch change {
+            case .down(.left): (nil, isModifierDrag)
+            case .dragged(.left): (.changed, isModifierDrag)
+            case .up(.left): (.ended, isModifierDrag)
+            case nil where tap.kind == .flagsChanged && isDragging: (.changed, false)
+            case _ where captured: (isDragging ? .changed : nil, true)
             default: (nil, false)
             }
         let sample = phase.flatMap { phase in

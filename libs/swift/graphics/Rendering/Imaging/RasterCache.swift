@@ -1,3 +1,5 @@
+internal import AsyncAlgorithms
+internal import Concurrency
 internal import Containers
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
@@ -190,27 +192,15 @@ public struct RasterSnapshot: Equatable, Sendable {
 
     public func revision(at level: UInt16 = 0) throws(RenderingError) -> RasterRevision {
         let format: CIFormat =
-            switch pixelFormat {
-            case .r8Unorm, .r8Unorm_srgb: .R8
-            case .r16Unorm: .R16
-            case .r16Float: .Rh
-            case .r32Float: .Rf
-            case .rg8Unorm, .rg8Unorm_srgb: .RG8
-            case .rg16Unorm: .RG16
-            case .rg16Float: .RGh
-            case .rg32Float: .RGf
-            case .rgba8Unorm, .rgba8Unorm_srgb: .RGBA8
-            case .bgra8Unorm, .bgra8Unorm_srgb: .BGRA8
-            case .rgba16Unorm: .RGBA16
-            case .rgba16Float: .RGBAh
-            case .rgba32Float: .RGBAf
-            default: throw .init(.unmet(.parameters))
+            switch pixelFormat.bitmapFormat {
+            case let format?: format
+            case nil: throw .init(.unmet(.pixelFormat(pixelFormat)))
             }
         let size = extent(at: level)
         let (bounds, _, _) = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent()
         let layout: StreamingPixelLayout =
             switch format {
-            case .R8, .RG8, .RGBA8, .BGRA8: .rgba8
+            case .A8, .R8, .RG8, .RGBA8, .BGRA8: .rgba8
             default: .rgba16Float
             }
         return RasterRevision(id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: layout) { region in
@@ -589,63 +579,45 @@ public final class RasterCache: Sendable {
     }
 
     public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(RenderingError) -> [any MTLTexture] {
-        let levelCap: Int =
-            switch levels {
-            case 1...: min(levels, Int.bitWidth - 1)
-            default: throw .init(.unmet(.parameters))
-            }
-        let (_, baseWidth, baseHeight) = try revision.bounds.finitePixelExtent()
-        let source = revision.image()
-        let descriptors: [(level: Int, width: Int, height: Int, scale: Double)] = (0..<levelCap).compactMap { level in
-            let width = max(1, baseWidth >> level)
-            let height = max(1, baseHeight >> level)
-            let divisor = Double(1 << level)
-            return level == 0 || width > 1 || height > 1 ? (level, width, height, 1 / divisor) : nil
-        }
-        func build(from remaining: ArraySlice<(level: Int, width: Int, height: Int, scale: Double)>, into textures: consuming [any MTLTexture]) async throws(RenderingError) -> [any MTLTexture] {
-            switch remaining.first {
-            case nil: return textures
-            case let descriptor?:
-                let key = RasterCacheKey(tier: .lanczosPyramid, revision: revision.id, on: queue.device, color: queue.colorContract, level: descriptor.level)
-                let texture = try await prepare(key) { () async throws(RenderingError) in
-                    let scaled: CIImage
-                    switch descriptor.level {
-                    case 0: scaled = source
-                    default:
-                        let lanczos = CIFilter.lanczosScaleTransform()
-                        lanczos.inputImage = source
-                        lanczos.scale = Float(descriptor.scale)
-                        switch lanczos.outputImage {
-                        case let output?: scaled = output
-                        case nil: throw .init(.renderFailed(nil))
-                        }
+        try RenderingError.require(levels > 0, .parameters)
+        let (bounds, baseWidth, baseHeight) = try revision.bounds.finitePixelExtent()
+        let source = revision.image().transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: queue.colorContract.pixelFormat(for: .working), width: baseWidth, height: baseHeight, mipmapped: true)
+        var textures: [any MTLTexture] = []
+        try await (0..<min(levels, descriptor.mipmapLevelCount)).async.forEach { level async throws(RenderingError) in
+            let key = RasterCacheKey(tier: .lanczosPyramid, revision: revision.id, on: queue.device, color: queue.colorContract, level: level)
+            let texture = try await prepare(key) { () async throws(RenderingError) in
+                let width = max(1, baseWidth >> level)
+                let height = max(1, baseHeight >> level)
+                let scaled: CIImage
+                switch level {
+                case 0: scaled = source
+                default:
+                    let filter = CIFilter.lanczosScaleTransform()
+                    filter.inputImage = source.clampedToExtent()
+                    filter.scale = Float(height) / Float(baseHeight)
+                    filter.aspectRatio = Float(width) / Float(baseWidth) / filter.scale
+                    switch filter.outputImage {
+                    case let output?: scaled = output
+                    case nil: throw .init(.renderFailed(nil))
                     }
-                    let target = try queue.makeTexture(width: descriptor.width, height: descriptor.height, role: .working)
-                    let targetBounds = CGRect(x: scaled.extent.minX, y: scaled.extent.minY, width: CGFloat(descriptor.width), height: CGFloat(descriptor.height))
-                    _ = try await queue.render(scaled, to: target, bounds: targetBounds, role: .working)
-                    return target
                 }
-                var committed = textures
-                committed.append(texture)
-                return try await build(from: remaining.dropFirst(), into: committed)
+                let target = try queue.makeTexture(width: width, height: height, role: .working)
+                try await queue.render(scaled, to: target, bounds: CGRect(x: 0, y: 0, width: width, height: height))
+                return target
             }
+            textures.append(texture)
         }
-        return try await build(from: descriptors[...], into: [])
+        try RenderingError.checkCancellation()
+        return textures
     }
 
     public func bakeEdit(_ revision: RasterRevision, using queue: ImagingQueue) async throws(RenderingError) -> any MTLTexture {
-        let (_, width, height) = try revision.bounds.finitePixelExtent()
         let key = RasterCacheKey(tier: .editBake, revision: revision, on: queue.device, color: queue.colorContract)
         return try await prepare(key) { () async throws(RenderingError) in
-            let image = revision.image()
-            let longest = max(width, height)
-            let scale: CGFloat = longest > self.editBakeDimensionLimit ? CGFloat(self.editBakeDimensionLimit) / CGFloat(longest) : 1
-            let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))
-            let targetHeight = max(1, Int((CGFloat(height) * scale).rounded()))
-            let prepared = scale < 1 ? image.transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true) : image
-            let texture = try queue.makeTexture(width: targetWidth, height: targetHeight, role: .intermediate)
-            let bounds = CGRect(x: prepared.extent.minX, y: prepared.extent.minY, width: CGFloat(targetWidth), height: CGFloat(targetHeight))
-            _ = try await queue.render(prepared, to: texture, bounds: bounds, role: .intermediate)
+            let (image, width, height) = try revision.image().fitted(longestSide: self.editBakeDimensionLimit)
+            let texture = try queue.makeTexture(width: width, height: height, role: .intermediate)
+            try await queue.render(image, to: texture, role: .intermediate)
             return texture
         }
     }

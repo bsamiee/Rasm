@@ -94,11 +94,6 @@ extension DesktopSnapshot {
             }
         let windows = state.orderedWindows
         let members = Dictionary(grouping: windows, by: { window in state.workspaceKey(for: window) })
-        let projected = Set(
-            members.flatMap { key, group -> [WindowSnapshot.ID] in
-                let projection = key.flatMap { key in state.isWorkspaceVisible(key) ? state.projection(for: key, members: group) : nil }
-                return group.compactMap { window in state.isProjectedVisible(window, in: key, using: projection) ? window.id : nil }
-            })
         let workspaces = state.workspaceKeys.sorted { lhs, rhs in
             (lhs.surface.displayUUID.uuidString, lhs.surface.spaceID, lhs.slot) < (rhs.surface.displayUUID.uuidString, rhs.surface.spaceID, rhs.slot)
         }.map { key in
@@ -109,7 +104,7 @@ extension DesktopSnapshot {
             displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: windows, focusedWindowID: state.focusedWindowID, zones: state.zones,
             stashed: state.stash.entries.values.sorted { lhs, rhs in lhs.windowID < rhs.windowID }, workspaces: workspaces,
             workspaceLayouts: state.workspaceLayouts.values.sorted { lhs, rhs in (lhs.name, lhs.id) < (rhs.name, rhs.id) }, activeWorkspace: state.activeWorkspace,
-            placement: state.pendingWorkspacePlacement?.progress, projectedWindowIDs: projected, mode: mode)
+            placement: state.pendingWorkspacePlacement?.progress, projectedWindowIDs: state.projectedWindowIDs(in: members), mode: mode)
     }
 }
 
@@ -285,7 +280,7 @@ public actor WindowController: Service {
                 Result { () throws(WindowControlError) in try WindowControlError.catching { try session.parkRegistry.shutdown() } }
             ]
         }
-        session.workers.shutdown()
+        session.connection.workers.shutdown()
         self.session = nil
         state.layoutParkedWindows.removeAll()
         try ([outcome] + outcomes).reduce(Result<Void, WindowControlError>.success(())) { outcome, next in outcome.flatMap { next } }.get()
@@ -425,7 +420,7 @@ public actor WindowController: Service {
             _ = await dispatch(event)
         case .windowServer(.windowDestroyed(let id)):
             let pid = state.windows[.init(rawValue: id)]?.pid
-            session.frames.invalidate(windowID: id)
+            session.connection.frameWriter.invalidate(windowID: id)
             tap?.drag(.windowChanged(id, nil))
             _ = await dispatch(event)
             switch pid {
@@ -535,7 +530,7 @@ public actor WindowController: Service {
                     pid,
                     Task { [weak self, logger] in
                         do throws(WindowServerError) {
-                            let changes = try await session.workers.worker(for: pid).notifications(for: [.focusedWindowChanged])
+                            let changes = try await session.connection.workers.worker(for: pid).notifications(for: [.focusedWindowChanged])
                             await changes.forEach { _ in await self?.refreshObservations(in: session, focusOnlyFor: pid) }
                         } catch where Task.isCancelled {} catch { logger.debug("\(error)") }
                         await self?.finishFocusObservation(of: pid)
@@ -1159,7 +1154,7 @@ public actor WindowController: Service {
             receipt = (Dictionary(active.map { ($0.windowID, .applied($0.targetFrame)) }, uniquingKeysWith: { _, last in last }), [])
         case (nil, _):
             switch Result(catching: liveSession) {
-            case .success(let session): receipt = await session.write(active, motion: motion, proxyStyle: next.settings.overlays.proxy)
+            case .success(let session): receipt = await session.write(active, in: next.displays, motion: motion, proxyStyle: next.settings.overlays.proxy)
             case .failure(let error):
                 requests.forEach { request in _ = next.settle(request, with: nil, from: previous) }
                 throw error

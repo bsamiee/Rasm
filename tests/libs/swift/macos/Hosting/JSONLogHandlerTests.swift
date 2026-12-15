@@ -15,6 +15,10 @@ internal import struct os.OSLogType
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct JSONLogHandlerTests {
+    private static let disabled: @Sendable (String?, String) -> UnifiedLogSink = { _, _ in
+        .init(isEnabled: { _ in false }, write: { _, _, _, _ in Issue.record("A disabled log sink received a record") })
+    }
+
     @Test func leavesFilteredErrorsUnevaluatedWhenBothRecordAndUnifiedSinksRefuseThem() {
         let metadataReads = Mutex(0)
         let export = InMemoryLogHandler()
@@ -24,7 +28,7 @@ struct JSONLogHandlerTests {
             metadataProvider: .init {
                 metadataReads.withLock { reads in reads += 1 }
                 return [:]
-            }, unifiedLog: { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in Issue.record("Filtered log was written") }) })
+            }, unifiedLog: Self.disabled)
         handler.log(event: .init(level: .error, message: "discarded", error: CancellationError(), metadata: nil, source: nil, file: #fileID, function: #function, line: #line))
         expectNoDifference(metadataReads.withLock { $0 }, 0)
         #expect(export.entries.isEmpty)
@@ -37,7 +41,7 @@ struct JSONLogHandlerTests {
         var terminal = InMemoryLogHandler()
         terminal.logLevel = .warning
         let label = String(reflecting: Self.self)
-        let handler = JSONLogHandler(label: label, to: (file, export, terminal), filter: LogFilter(roots: []), resource: ["service.name": "tests"], trace: .default)
+        let handler = JSONLogHandler(label: label, to: (file, export, terminal), filter: LogFilter(roots: []), resource: ["service.name": "tests"], trace: .default, unifiedLog: Self.disabled)
         var logger = Logging.Logger(label: label) { _ in handler }
         logger.logLevel = .trace
         logger.info("opened", metadata: ["trace_id": "4bf92f3577b34da6", "span_id": "00f067aa0ba902b7", "count": .stringConvertible(3), "path": "/Users/a/b", "tool": "\("view", privacy: .public)"])
@@ -88,7 +92,7 @@ struct JSONLogHandlerTests {
         let export = InMemoryLogHandler()
         let label = String(reflecting: Self.self)
         let file = RotatingFile(folder.appending(component: "errors.log"))
-        let handler = JSONLogHandler(label: label, to: (file, export, nil), filter: LogFilter(roots: []), resource: ["service.name": "tests"], trace: .default)
+        let handler = JSONLogHandler(label: label, to: (file, export, nil), filter: LogFilter(roots: []), resource: ["service.name": "tests"], trace: .default, unifiedLog: Self.disabled)
         let logger = Logging.Logger(label: label) { _ in handler }
         logger.warning("step failed", error: root)
 

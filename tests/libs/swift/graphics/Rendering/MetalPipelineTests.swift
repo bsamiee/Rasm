@@ -146,27 +146,20 @@ struct MetalPipelineUnitTests {
 
 @Suite(.metal4, .serialized) struct MetalPipelineHardwareTests {
     @Test func reflectsShaderLayoutsAcrossComputeKernels() async throws {
-        let oracle = try MetalOracleHarness()
-        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
-        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
+        let device = try MetalDevice.current
+        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
+        let pipelineLibrary = try PipelineLibrary(device: device, library: library)
 
         let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
-        let tileUniforms = try BufferBindingContract(in: vectorResolve, index: 0)
-        let primitiveStruct = try BufferBindingContract(in: vectorResolve, index: 1)
-        expectNoDifference(tileUniforms.dataSize, 32)
-        expectNoDifference(primitiveStruct.dataSize, 64)
-        let clipSpan = try BufferBindingContract(in: vectorResolve, index: 5)
-        let clipGeometry = try BufferBindingContract(in: vectorResolve, index: 6)
-        expectNoDifference(clipSpan.dataSize, 8)
-        expectNoDifference(clipSpan.memberOffsets, ["offset": 0, "count": 4])
-        expectNoDifference(clipGeometry.dataSize, 32)
-        expectNoDifference(clipGeometry.memberOffsets["molecule_offset"], 16)
-        expectNoDifference(clipGeometry.memberOffsets["opacity"], 28)
+        try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0)
+        try vectorResolve.expectBuffer(VectorPrimitive.self, at: 1)
+        try vectorResolve.expectBuffer(VectorClipSpan.self, at: 5, fields: [\.offset, \.count])
+        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.moleculeOffset, \.quadCount, \.fillRule, \.opacity])
     }
 
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
-        let oracle = try MetalOracleHarness()
-        var arena = ScratchArena(device: oracle.device, initialCapacity: 4_096)
+        let device = try MetalDevice.current
+        var arena = ScratchArena(device: device, initialCapacity: 4_096)
 
         let first = try arena.allocate(SIMD4<Float>(1, 2, 3, 4))
         expectNoDifference(first.byteCount, 16)
@@ -198,11 +191,11 @@ struct MetalPipelineUnitTests {
     }
 
     @Test func residencyLedgerEnforces32SetLimitWithLRUEvictionAndDeadOwnerSweep() throws {
-        let oracle = try MetalOracleHarness()
-        let ring = try FrameRing(device: oracle.device, depth: .double)
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
 
-        let sharedTexture = try oracle.makeTexture(width: 16, height: 16)
-        var pool = ArgumentTablePool(device: oracle.device)
+        let sharedTexture = try device.makeTexture(width: 16, height: 16)
+        var pool = ArgumentTablePool(device: device)
         var tableResidency = RecordingResidency()
         let firstTable = try pool.acquire(residency: &tableResidency, buffers: [.address(0), .address(0)], textures: [sharedTexture, nil])
         pool.reset()
@@ -213,7 +206,7 @@ struct MetalPipelineUnitTests {
         let memorylessDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
         memorylessDescriptor.storageMode = .memoryless
         memorylessDescriptor.usage = .renderTarget
-        let memorylessTexture = try #require(oracle.device.makeTexture(descriptor: memorylessDescriptor))
+        let memorylessTexture = try #require(device.makeTexture(descriptor: memorylessDescriptor))
 
         var recorder = RecordingResidency()
         recorder.retain(sharedTexture)
@@ -228,7 +221,7 @@ struct MetalPipelineUnitTests {
 
         let layers: [CAMetalLayer] = (0..<36).map { _ in
             let layer = CAMetalLayer()
-            layer.device = oracle.device
+            layer.device = device
             return layer
         }
         try layers.forEach { layer in
@@ -249,12 +242,12 @@ struct MetalPipelineUnitTests {
             let descriptor = MTLResidencySetDescriptor()
             descriptor.label = "ScopedOwnerSet"
             descriptor.initialCapacity = 1
-            let scopedSet = try oracle.device.makeResidencySet(descriptor: descriptor)
+            let scopedSet = try device.makeResidencySet(descriptor: descriptor)
             try ring.residency.attachSet(scopedSet, to: ring.commandQueue, owner: host, evictable: false)
             expectNoDifference(ring.residency.activeQueueSetCount, 3)
         }
         let replacementLayer = CAMetalLayer()
-        replacementLayer.device = oracle.device
+        replacementLayer.device = device
         try ring.residency.attachLayer(replacementLayer, to: ring.commandQueue)
         expectNoDifference(ring.residency.activeQueueSetCount, 3)
         ring.residency.detachLayer(replacementLayer, from: ring.commandQueue)
@@ -263,14 +256,14 @@ struct MetalPipelineUnitTests {
             let descriptor = MTLResidencySetDescriptor()
             descriptor.label = "Pinned.\(index)"
             descriptor.initialCapacity = 1
-            let set = try oracle.device.makeResidencySet(descriptor: descriptor)
+            let set = try device.makeResidencySet(descriptor: descriptor)
             try ring.residency.attachSet(set, to: ring.commandQueue, evictable: false)
             return set
         }
         expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets)
 
         let overflowLayer = CAMetalLayer()
-        overflowLayer.device = oracle.device
+        overflowLayer.device = device
         #expect(throws: RenderingError(.unmet(.capacity(ResidencyLedger.maximumQueueResidencySets + 1, limit: ResidencyLedger.maximumQueueResidencySets)))) {
             try ring.residency.attachLayer(overflowLayer, to: ring.commandQueue)
         }
@@ -279,8 +272,8 @@ struct MetalPipelineUnitTests {
     }
 
     @Test func frameRingHandlesTripleBufferContentionCancellationAndFaultRecovery() async throws {
-        let oracle = try MetalOracleHarness()
-        let ring = try FrameRing(device: oracle.device, depth: .triple)
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .triple)
 
         let slot0 = try await ring.acquireSlot()
         let slot1 = try await ring.acquireSlot()
@@ -327,8 +320,8 @@ struct MetalPipelineUnitTests {
         let healthyMetrics = try await ring.awaitCompletion(faultTicket)
         expectNoDifference(healthyMetrics.error, nil)
 
-        let gate = try #require(oracle.device.makeSharedEvent())
-        let drained = try #require(oracle.device.makeSharedEvent())
+        let gate = try #require(device.makeSharedEvent())
+        let drained = try #require(device.makeSharedEvent())
         ring.commandQueue.waitForEvent(gate, value: 1)
         let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
         let syntheticError = NSError(domain: "MetalPipelineTest", code: 42)
@@ -347,18 +340,18 @@ struct MetalPipelineUnitTests {
         let recoveredMetrics = try await ring.awaitCompletion(recoveredTicket)
         expectNoDifference(recoveredMetrics.error, nil)
 
-        let otherRing = try FrameRing(device: oracle.device)
+        let otherRing = try FrameRing(device: device)
         await #expect(throws: RenderingError(.unmet(.sameRing))) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
     }
 
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
-        let oracle = try MetalOracleHarness()
-        let ring = try FrameRing(device: oracle.device)
-        let event = try #require(oracle.device.makeSharedEvent())
-        let producerQueue = try #require(oracle.device.makeCommandQueue())
-        let source = try oracle.makeBuffer(copying: UInt32(0x1122_3344))
-        let destination = try oracle.makeBuffer(copying: UInt32(0))
-        let readback = try oracle.makeBuffer(copying: UInt32(0))
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device)
+        let event = try #require(device.makeSharedEvent())
+        let producerQueue = try #require(device.makeCommandQueue())
+        let source = try device.buffer(copying: UInt32(0x1122_3344))
+        let destination = try device.buffer(copying: UInt32(0))
+        let readback = try device.buffer(copying: UInt32(0))
 
         let producer = try #require(producerQueue.makeCommandBuffer())
         let writer = try #require(producer.makeBlitCommandEncoder())
@@ -396,18 +389,18 @@ struct MetalPipelineUnitTests {
     }
 
     @Test func frameRingExecutesVectorComputeAndCrossPassWARBarriersAndRejectsTBDRFragmentIntraPassBarrier() async throws {
-        let oracle = try MetalOracleHarness()
-        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
-        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
-        let ring = try FrameRing(device: oracle.device, depth: .double)
+        let device = try MetalDevice.current
+        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
+        let pipelineLibrary = try PipelineLibrary(device: device, library: library)
+        let ring = try FrameRing(device: device, depth: .double)
 
         let vectorPipeline = try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute")
         let primer = try await pipelineLibrary.makeTimestampPrimer()
-        let heapPool = CounterHeapPool(device: oracle.device)
+        let heapPool = CounterHeapPool(device: device)
         let counterHeap = try heapPool.acquire()
         defer { heapPool.release(counterHeap) }
 
-        let targetTexture = try oracle.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
+        let targetTexture = try device.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
         let rectPath = VectorPath(
             segments: [
                 .line(SIMD2<Float>(8, 16), SIMD2<Float>(24, 16)), .line(SIMD2<Float>(24, 16), SIMD2<Float>(24, 48)), .line(SIMD2<Float>(24, 48), SIMD2<Float>(8, 48)),
@@ -439,20 +432,14 @@ struct MetalPipelineUnitTests {
         let ticks = TimestampPrimer.deduplicatedTicks(from: resolved)
         #expect(!ticks.isEmpty)
 
-        let texels = MetalOracleHarness.readTexels(from: targetTexture)
-        let centerIndex = (32 * 64 + 16) * 4
-        let gapIndex = (10 * 64 + 32) * 4
-        let secondIndex = (32 * 64 + 48) * 4
-        let cornerIndex = (4 * 64 + 4) * 4
-        #expect(texels[centerIndex] >= 250)
-        #expect(texels[centerIndex + 1] <= 5)
-        #expect(texels[centerIndex + 3] >= 250)
-        expectNoDifference(texels[cornerIndex + 3], 0)
-        expectNoDifference(texels[gapIndex + 3], 0)
-        #expect(texels[secondIndex] >= 250)
-        #expect(texels[secondIndex + 3] >= 250)
+        let center = try targetTexture.texel(16, 32)
+        let second = try targetTexture.texel(48, 32)
+        #expect(center.x >= 250 && center.y <= 5 && center.w >= 250)
+        expectNoDifference(try targetTexture.texel(4, 4).w, 0)
+        expectNoDifference(try targetTexture.texel(32, 10).w, 0)
+        #expect(second.x >= 250 && second.w >= 250)
 
-        let renderTargetTexture = try oracle.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.renderTarget])
+        let renderTargetTexture = try device.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.renderTarget])
         let descriptor = MTL4RenderPassDescriptor()
         descriptor.colorAttachments[0].texture = renderTargetTexture
         descriptor.colorAttachments[0].loadAction = .dontCare
@@ -466,9 +453,9 @@ struct MetalPipelineUnitTests {
     }
 
     @Test func vectorResolveMatchesEvenOddHoleAndNestedClipWithMultiplyAcrossPartialTiles() async throws {
-        let oracle = try MetalOracleHarness()
-        let library = try PipelineLibrary(device: oracle.device)
-        let ring = try FrameRing(device: oracle.device)
+        let device = try MetalDevice.current
+        let library = try PipelineLibrary(device: device)
+        let ring = try FrameRing(device: device)
         let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
         let width = 43
         let height = 29
@@ -484,7 +471,7 @@ struct MetalPipelineUnitTests {
                     ])
             ], viewportWidth: UInt32(width), viewportHeight: UInt32(height), configuration: .init(tileSize: 8))
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let texture = try oracle.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
+        let texture = try device.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
         let ticket = try await ring.submit { graph throws(RenderingError) in
             let table = try buffers.bindResolve(output: texture, into: &graph)
             try graph.computePass { pass in
@@ -494,30 +481,27 @@ struct MetalPipelineUnitTests {
             }
         }
         _ = try await ring.awaitCompletion(ticket)
-        let actual = MetalOracleHarness.readTexels(from: texture)
-        let expected: [UInt8] = (0..<(width * height)).flatMap { index -> [UInt8] in
+        let expected: [SIMD4<UInt8>] = (0..<(width * height)).map { index in
             let x = index % width
             let y = index / width
             let backdrop = (2..<35).contains(x) && (2..<25).contains(y)
             let clipIntersection = (9..<27).contains(x) && (6..<20).contains(y)
             let hole = (12..<21).contains(x) && (8..<16).contains(y)
-            return backdrop ? (clipIntersection && !hole ? [166, 121, 56, 255] : [204, 128, 64, 255]) : [0, 0, 0, 0]
+            return backdrop ? (clipIntersection && !hole ? SIMD4(166, 121, 56, 255) : SIMD4(204, 128, 64, 255)) : .zero
         }
-        let maxError = zip(actual, expected).map { actualChannel, expectedChannel in abs(Int(actualChannel) - Int(expectedChannel)) }.max() ?? Int.max
-        #expect(maxError <= 2, "Nested 50% clips multiply to 25% coverage; source-over multiply changes only the clipped non-hole pixels")
-
-        let renderTarget = try oracle.makeTexture(width: width, height: height, usage: .renderTarget)
-        let renderer = try Renderer.shared(for: oracle.device)
+        let renderTarget = try device.makeTexture(width: width, height: height, usage: .renderTarget)
+        let renderer = try Renderer.shared(for: device)
         _ = try await renderer.run { Pass.vector(scene, into: renderTarget) }
-        let raster = MetalOracleHarness.readTexels(from: renderTarget)
-        let rasterError = zip(raster, expected).map { actualChannel, expectedChannel in abs(Int(actualChannel) - Int(expectedChannel)) }.max() ?? Int.max
-        #expect(rasterError <= 2, "The framebuffer-fetch pass resolves the same clipped, blended vector scene")
+        try [texture, renderTarget].forEach { target in
+            let pixels = try target.texels()
+            #expect(pixels.elementsEqual(expected) { actual, target in actual.maximumDifference(from: target) <= 2 })
+        }
     }
 
     @Test(.temporaryDirectory) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
-        let oracle = try MetalOracleHarness()
-        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
-        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library, captureBinariesForArchive: true)
+        let device = try MetalDevice.current
+        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
+        let pipelineLibrary = try PipelineLibrary(device: device, library: library, captureBinariesForArchive: true)
 
         let concurrentCompute: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
             (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute") } }
@@ -560,7 +544,7 @@ struct MetalPipelineUnitTests {
         repeatedAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         repeatedAttachment.rgbBlendOperation = .add
         let specializedCached = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: repeatedDescriptor)
-        #expect(specialized.device === oracle.device)
+        #expect(specialized.device === device)
         #expect(specialized === specializedCached)
 
         let additiveRender = try await pipelineLibrary.renderPipeline(
@@ -579,17 +563,17 @@ struct MetalPipelineUnitTests {
             expectNoDifference(firstCompute.shaderValidation, .enabled)
             expectNoDifference(specialized.shaderValidation, .enabled)
         default:
-            let archiveReader = try PipelineLibrary(device: oracle.device, library: library)
+            let archiveReader = try PipelineLibrary(device: device, library: library)
             try await archiveReader.loadArchive(at: archiveURL)
             let reloadedCompute = try await archiveReader.computePipeline(functionName: "vector_resolve_compute")
-            #expect(reloadedCompute.device === oracle.device)
+            #expect(reloadedCompute.device === device)
         }
     }
 
     @Test func counterHeapPoolRejectsDoubleReleaseAtHardwareCap() throws {
-        let oracle = try MetalOracleHarness()
+        let device = try MetalDevice.current
         let configuration = CounterHeapPool.Configuration.standard
-        let pool = CounterHeapPool(device: oracle.device, configuration: configuration)
+        let pool = CounterHeapPool(device: device, configuration: configuration)
         var acquired = try (0..<configuration.maxLiveHeaps).map { _ in try pool.acquire() }
         expectNoDifference(pool.liveCount, configuration.maxLiveHeaps)
         #expect(throws: RenderingError.self) { _ = try pool.acquire() }
@@ -604,9 +588,9 @@ struct MetalPipelineUnitTests {
         acquired.forEach(pool.release)
     }
 
-    @Test(.metal(.family(.metal4), .metalFX(.spatialScaler))) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
-        let oracle = try MetalOracleHarness()
-        let ring = try FrameRing(device: oracle.device)
+    @Test(.metal("Requires MetalFX spatial upscaling") { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) }) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device)
         let descriptor = MTLFXSpatialScalerDescriptor()
         descriptor.colorTextureFormat = .rgba8Unorm
         descriptor.outputTextureFormat = .rgba8Unorm
@@ -615,24 +599,18 @@ struct MetalPipelineUnitTests {
         descriptor.outputWidth = 64
         descriptor.outputHeight = 64
         descriptor.colorProcessingMode = .linear
-        let compiler = try oracle.device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-        let scaler = try #require(descriptor.makeSpatialScaler(device: oracle.device, compiler: compiler))
+        let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+        let scaler = try #require(descriptor.makeSpatialScaler(device: device, compiler: compiler))
 
-        let source = try oracle.makeTexture(width: 32, height: 32, usage: .shaderRead) { _, _ in SIMD4<UInt8>(51, 153, 204, 255) }
-        let inputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 32, height: 32, mipmapped: false)
-        inputDescriptor.storageMode = .private
-        inputDescriptor.usage = scaler.colorTextureUsage
-        let input = try #require(oracle.device.makeTexture(descriptor: inputDescriptor))
-        let outputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 64, height: 64, mipmapped: false)
-        outputDescriptor.storageMode = .private
-        outputDescriptor.usage = scaler.outputTextureUsage
-        let output = try #require(oracle.device.makeTexture(descriptor: outputDescriptor))
-        let readback = try oracle.makeTexture(width: 64, height: 64, usage: [.shaderRead, .shaderWrite])
+        let source = try device.makeTexture(width: 32, height: 32, usage: .shaderRead) { _, _ in SIMD4<UInt8>(51, 153, 204, 255) }
+        let input = try device.makeTexture(width: source.width, height: source.height, usage: scaler.colorTextureUsage, storageMode: .private)
+        let output = try device.makeTexture(width: descriptor.outputWidth, height: descriptor.outputHeight, usage: scaler.outputTextureUsage, storageMode: .private)
+        let readback = try device.makeTexture(width: output.width, height: output.height, usage: [.shaderRead, .shaderWrite])
 
         scaler.colorTexture = input
         scaler.outputTexture = output
-        scaler.inputContentWidth = 32
-        scaler.inputContentHeight = 32
+        scaler.inputContentWidth = input.width
+        scaler.inputContentHeight = input.height
 
         let ticket = try await ring.submit { graph throws(RenderingError) in
             graph.residency.retain(input)
@@ -642,10 +620,9 @@ struct MetalPipelineUnitTests {
             try graph.computePass(usages: [PassResourceUsage(resource: output, access: .read(stages: .blit))]) { pass in pass.copy(from: output, to: readback) }
         }
         _ = try await ring.awaitCompletion(ticket)
-        let pixels = MetalOracleHarness.readTexels(from: readback)
-        let expected: [UInt8] = [51, 153, 204, 255]
-        let channelError = pixels.enumerated().map { index, value in abs(Int(value) - Int(expected[index % 4])) }.max() ?? Int.max
-        #expect(channelError <= 3, "A uniform input is invariant under linear spatial upscaling")
+        let pixels = try readback.texels()
+        let uniform = try source.texel(0, 0)
+        #expect(pixels.allSatisfy { $0.maximumDifference(from: uniform) <= 3 })
     }
 }
 

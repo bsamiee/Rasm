@@ -1,8 +1,7 @@
 ---
 Name: MacOSSPI
 Tags:
-- Name: ca_corner_radii
-  SwiftName: CACornerRadii
+- Name: CACornerRadii
   Fields:
   - Name: top_left
     SwiftName: topLeft
@@ -108,6 +107,12 @@ Enumerators:
 - Name: skylight_space_backend_preferred
   SwiftName: preferred
 Functions:
+- Name: ca_layer_has_corner_radii
+  SwiftName: 'hasLayerCornerRadii()'
+- Name: ca_context_is_available
+  SwiftName: 'isLayerContextAvailable()'
+- Name: ca_sdf_layer_is_available
+  SwiftName: 'isSDFLayerAvailable()'
 - Name: ax_ui_element_get_window
   SwiftName: '_AXUIElementGetWindow(_:_:)'
 - Name: ax_ui_element_get_actual_pid

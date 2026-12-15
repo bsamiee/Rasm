@@ -24,7 +24,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private let showsHover: Bool
     private let showsLegend: Bool?
     private let maximumVisibleMarks: Int?
-    private let colors: [String: Color]
+    private let colors: [Int: Color]
     private let selection: Binding<Position?>?
     private let scroll: Binding<Position.PrimitivePlottable>?
     private let positionFormat: (@MainActor (Position) -> Text)?
@@ -53,7 +53,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     public init(
         _ series: [ChartSeries<Position>], positionLabel: LocalizedStringResource, valueLabel: LocalizedStringResource, style: SeriesPlotStyle = .line(), seriesLabel: LocalizedStringResource? = nil,
         baseline: Double? = nil, domainGuides: [Position] = [], valueGuides: [Double] = [], showsAxes: Bool = true, showsExtrema: Bool = false, showsHover: Bool = true, showsLegend: Bool? = nil,
-        maximumVisibleMarks: Int? = nil, colors: [String: Color] = [:], selection: Binding<Position?>? = nil, scroll: Binding<Position.PrimitivePlottable>? = nil,
+        maximumVisibleMarks: Int? = nil, colors: [Int: Color] = [:], selection: Binding<Position?>? = nil, scroll: Binding<Position.PrimitivePlottable>? = nil,
         positionFormat: (@MainActor (Position) -> Text)? = nil, valueFormat: (@MainActor (Double) -> Text)? = nil
     ) {
         self.model = SeriesChartModel<Position>(series, style: style, baseline: baseline, showsExtrema: showsExtrema)
@@ -126,12 +126,12 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    private var appearance: ChartAppearance {
-        let labels = (showsLegend ?? (model.seriesCount > 1)) ? model.labels : [:]
+    private var appearance: ChartAppearance<Int> {
+        let labels = (showsLegend ?? (model.labels.count > 1)) ? model.labels : [:]
         let domainLabel: @MainActor (AxisValue) -> Text? = { tick in tick.as(Position.PrimitivePlottable.self).flatMap(Position.init(primitivePlottable:)).flatMap { positionFormat?($0) } }
         let measureLabel: @MainActor (AxisValue) -> Text? = { tick in tick.as(Double.self).flatMap { valueFormat?($0) } }
         return ChartAppearance(
-            series: model.names, overrides: colors, showsAxes: showsAxes, labels: labels, xLabel: model.verticalDomain ? measureLabel : domainLabel,
+            series: model.labels.keys.elements, overrides: colors, showsAxes: showsAxes, labels: labels, xLabel: model.verticalDomain ? measureLabel : domainLabel,
             yLabel: model.verticalDomain ? domainLabel : measureLabel)
     }
 
@@ -192,7 +192,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(Text("Run", bundle: .module), \.run)
-        let series: PlottableProjection<SeriesChartModel<Position>.Observation, String> = .value(seriesLabel, \.series)
+        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
         let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
         switch differentiate ? series : nil {
         case let style?: plot.lineStyle(by: style).interpolationMethod(interpolation)
@@ -203,7 +203,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private func chart(_ visible: SeriesChartModel<Position>.LineMarks?) -> some View {
         let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
-        let series: PlottableProjection<SeriesChartModel<Position>.Observation, String> = .value(seriesLabel, \.series)
+        let series: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(seriesLabel, \.series)
         let dash = StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs])
         return Chart {
             ForEach(domainGuides, id: \.self) { guide in
@@ -215,11 +215,12 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 (model.verticalDomain ? RuleMark(x: position) : RuleMark(y: position)).foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
             }
             switch style {
-            case .groupedBars, .stackedBars, .horizontalBars:
-                let bars = (model.verticalDomain ? BarPlot(model.observations, x: y, y: x) : BarPlot(model.observations, x: x, y: y)).foregroundStyle(by: series)
-                switch style {
-                case .groupedBars, .horizontalBars(false): bars.position(by: series, axis: model.verticalDomain ? .vertical : .horizontal)
-                case .stackedBars, .horizontalBars(true), .line: bars
+            case .bars(let axis, let stacking):
+                let bars = (axis == .horizontal ? BarPlot(model.observations, x: y, y: x, stacking: stacking ?? .unstacked) : BarPlot(model.observations, x: x, y: y, stacking: stacking ?? .unstacked))
+                    .foregroundStyle(by: series)
+                switch stacking {
+                case nil: bars.position(by: series, axis: axis == .horizontal ? .vertical : .horizontal)
+                case .some: bars
                 }
             case .line(let interpolation, let area, _):
                 let runLabel = Text("Run", bundle: .module)

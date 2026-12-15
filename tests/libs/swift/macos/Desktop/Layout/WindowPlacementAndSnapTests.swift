@@ -168,6 +168,8 @@ struct WindowPlacementAndSnapTests {
         let policy = EdgeSnapPolicy(retainedCenterHysteresis: 0.40...0.64)
         let retained = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, previous: prior, policy: policy))
         expectNoDifference(retained.action, prior.action)
+        let opposite = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 630), on: target, previous: prior, policy: policy))
+        expectNoDifference(opposite.action, .region(rect: WindowPlacement.rightHalf))
         let fresh = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, policy: policy))
         expectNoDifference(fresh.action, .region(rect: WindowPlacement.leftHalf))
     }

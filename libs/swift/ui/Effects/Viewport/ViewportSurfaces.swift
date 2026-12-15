@@ -22,39 +22,13 @@ func viewportComputePass(
     optionalScreen: [any MTLTexture] = [], acceleration: ViewportAcceleration? = nil
 ) throws(RenderingError) -> Pass {
     let images = screen + optionalScreen
-    let inputs = images + tables
-    try validateViewportTextures(target: target, inputs: inputs, device: device, usage: .shaderWrite)
+    try target.validateWrite(inputs: images + tables, device: device, matchingSize: false)
     try RenderingError.require(images.allSatisfy { $0.width == target.width && $0.height == target.height }, .matchingExtent)
     try RenderingError.require(pipeline.device === target.device && (acceleration?.structure.device ?? target.device) === target.device, .sameDevice)
-    let textureBindings = ([target] + screen + tables + optionalScreen).enumerated().map { index, texture in (Pass.Binding.texture(index), Pass.Argument.texture(texture)) }
-    let uniformBinding: [(Pass.Binding, Pass.Argument)] = uniforms.map { [(.buffer(0), $0)] } ?? []
-    let accelerationBinding: [(Pass.Binding, Pass.Argument)] =
-        acceleration.map { scene in
-            [
-                (
-                    .accelerationStructure(uniformBinding.count),
-                    .accelerationStructure(scene.structure, accesses: scene.dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) })
-                )
-            ]
-        } ?? []
-    return Pass(
-        pipeline: pipeline, bindings: Dictionary(uniqueKeysWithValues: textureBindings + uniformBinding + accelerationBinding),
-        grid: .threads(MTLSize(width: target.width, height: target.height, depth: 1)))
-}
-
-func validateViewportTextures(target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, usage: MTLTextureUsage) throws(RenderingError) {
-    try RenderingError.require(target.device === device && inputs.allSatisfy { input in input.device === device }, .sameDevice)
-    try RenderingError.require(target.textureType == .type2D, .textureType(target.textureType))
-    try RenderingError.require(target.usage.contains(usage), .textureUsage(target.usage))
-    switch inputs.first(where: { $0.textureType != .type2D }) {
-    case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
-    case nil: ()
+    let structure = acceleration.map { scene in
+        Pass.Argument.accelerationStructure(scene.structure, accesses: scene.dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) })
     }
-    switch inputs.first(where: { $0.usage != .unknown && !$0.usage.contains(.shaderRead) }) {
-    case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
-    case nil: ()
-    }
-    try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, target) }, .disjointStorage)
+    return Pass(pipeline: pipeline, bindings: Pass.bindings([target] + screen + tables + optionalScreen, buffers: [uniforms, structure].compactMap(\.self)))
 }
 
 func viewportResource<Resource>(_ resource: Resource?, _ missing: RenderingError.Resource) throws(RenderingError) -> Resource {

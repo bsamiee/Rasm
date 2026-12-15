@@ -173,24 +173,17 @@ public struct VectorSceneData: Hashable, Sendable {
                 bounds: descriptor.bounds, fillColor: descriptor.fillColor, strokeColor: descriptor.strokeColor, moleculeOffset: descriptor.moleculeOffset, quadCount: descriptor.quadCount,
                 strokeWidth: descriptor.strokeWidth, fillRule: descriptor.fillRule, blendMode: UInt16(descriptor.blendMode.rawValue))
         }
-        let clipCount = primitives.reduce(0) { total, primitive in total + primitive.clips.count }
+        let offsets = primitives.reductions(0) { total, primitive in total + primitive.clips.count }
+        let clipCount = offsets.last ?? 0
         let clipLimit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<VectorClipRecord>.stride)
         try RenderingError.require(clipCount <= clipLimit, .capacity(clipCount, limit: clipLimit))
-        var spans: [VectorClipSpan] = []
-        var clips: [VectorClipRecord] = []
-        spans.reserveCapacity(primitives.count)
-        clips.reserveCapacity(clipCount)
-        primitives.forEach { primitive in
-            spans.append(VectorClipSpan(offset: UInt32(clips.count), count: UInt32(primitive.clips.count)))
-            clips.append(contentsOf: primitive.clips.lazy.map(\.abiClip))
-        }
+        let spans: [VectorClipSpan] = offsets.adjacentPairs().map { start, end in VectorClipSpan(offset: UInt32(start), count: UInt32(end - start)) }
+        let clips = primitives.flatMap { $0.clips.lazy.map(\.abiClip) }
 
         return VectorGeometryBuffers(
-            uniforms: try VectorGeometry.makeSharedBuffer(device: device, value: uniforms, label: "VectorUniforms"),
-            primitives: try VectorGeometry.makeSharedBuffer(device: device, array: abiPrimitives, label: "VectorPrimitives"),
-            molecules: try VectorGeometry.makeSharedBuffer(device: device, array: molecules, label: "VectorMolecules"),
-            clipSpans: try VectorGeometry.makeSharedBuffer(device: device, array: spans, label: "VectorClipSpans"),
-            clips: try VectorGeometry.makeSharedBuffer(device: device, array: clips, label: "VectorClips"))
+            uniforms: try device.buffer(copying: uniforms, label: "VectorUniforms"), primitives: try device.buffer(copying: abiPrimitives.span, label: "VectorPrimitives"),
+            molecules: try device.buffer(copying: molecules.span, label: "VectorMolecules"), clipSpans: try device.buffer(copying: spans.span, label: "VectorClipSpans"),
+            clips: try device.buffer(copying: clips.span, label: "VectorClips"))
     }
 
     public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
@@ -204,13 +197,13 @@ public struct VectorSceneData: Hashable, Sendable {
         let tileLimit = min(UInt64(UInt32.max), UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride))
         try RenderingError.require((1...tileLimit).contains(tileCount), .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
         let ranges = primitives.map { [uniforms] in VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) }
-        let indexCount = ranges.reduce(into: UInt128(1)) { total, range in total += UInt128(range.extent.x) * UInt128(range.extent.y) }
+        let indexCount = ranges.reduce(UInt128(1)) { total, range in total + UInt128(range.extent.x) * UInt128(range.extent.y) }
         let stride = MemoryLayout<UInt32>.stride
         let indexLimit = min(Int(UInt32.max) - 1, device.maxBufferLength / stride)
         try RenderingError.require(indexCount <= UInt128(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
-        let rangeBuffer = try VectorGeometry.makeSharedBuffer(device: device, array: ranges, label: "VectorTileRanges")
-        let tileBinBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: Int(tileCount) * MemoryLayout<VectorTileBin>.stride, label: "VectorTileBins")
-        let tilePrimitiveBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: Int(indexCount) * stride, label: "VectorTilePrimitives")
+        let rangeBuffer = try device.buffer(copying: ranges.span, label: "VectorTileRanges")
+        let tileBinBuffer = try device.buffer(of: VectorTileBin.self, count: Int(tileCount), options: .storageModeShared, label: "VectorTileBins")
+        let tilePrimitiveBuffer = try device.buffer(of: UInt32.self, count: Int(indexCount), options: .storageModeShared, label: "VectorTilePrimitives")
         let pipeline = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins")
         let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
         let ticket = try await frameRing.submit(label: "VectorTileBins") { graph throws(RenderingError) in
@@ -532,39 +525,5 @@ public enum VectorGeometry: Sendable {
 
     fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(RenderingError) -> any MTL4ArgumentTable {
         try graph.argumentTable(buffers: buffers.map { .buffer($0) }, textures: [output])
-    }
-
-    static func makeSharedBuffer(device: any MTLDevice, length: Int, label: String) throws(RenderingError) -> any MTLBuffer {
-        switch device.makeBuffer(length: length, options: .storageModeShared) {
-        case let buffer?:
-            buffer.label = label
-            return buffer
-        case nil: throw .init(.unavailable(.buffer(bytes: length)))
-        }
-    }
-
-    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, value: T, label: String) throws(RenderingError) -> any MTLBuffer {
-        let buffer = try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
-        withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: buffer) }
-        return buffer
-    }
-
-    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, array: [T], label: String) throws(RenderingError) -> any MTLBuffer {
-        switch array.count {
-        case 0: return try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
-        default:
-            return try array.span.withUnsafeBytes { source throws(RenderingError) in
-                switch source.count {
-                case let length where length <= device.maxBufferLength:
-                    switch unsafe source.baseAddress.flatMap({ unsafe device.makeBuffer(bytes: $0, length: length, options: .storageModeShared) }) {
-                    case let buffer?:
-                        buffer.label = label
-                        return buffer
-                    case nil: throw .init(.unavailable(.buffer(bytes: length)))
-                    }
-                case let length: throw .init(.unmet(.capacity(length, limit: device.maxBufferLength)))
-                }
-            }
-        }
     }
 }

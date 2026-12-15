@@ -1,8 +1,6 @@
-internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
 internal import Processes
-internal import System
 internal import TestSupport
 internal import Testing
 
@@ -10,39 +8,40 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct ProcessSamplerTests {
+@Suite(.temporaryDirectory) struct ProcessSamplerTests {
     let folder: URL
+    let process: ProcessInstance
 
-    init() throws { folder = try #require(TemporaryDirectory.current) }
+    init() throws {
+        folder = try #require(TemporaryDirectory.current)
+        process = try #require(ProcessInstance(rawValue: "42@123456"))
+    }
 
     @Test func samplesReturnsEmptyWhenDirectoryDoesNotExist() throws {
         let missing = folder.appending(component: "nonexistent", directoryHint: .isDirectory)
-        let current = try ProcessInstance.current()
-        expectNoDifference(try ProcessSampler.samples(of: current, since: .distantPast, in: missing), [])
+        expectNoDifference(try ProcessSampler.samples(of: process, in: missing), [])
     }
 
     @Test func samplesOrdersNewestFirstAndFiltersByEarliestModificationDate() throws {
-        let current = try ProcessInstance.current()
         let older = folder.appending(component: "older.sample.txt")
         let newer = folder.appending(component: "newer.sample.txt")
+        let unrelated = folder.appending(component: "trace.txt")
+        let log = folder.appending(component: "custom.log")
         try Data("old".utf8).write(to: older)
         try Data("new".utf8).write(to: newer)
-        let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
-        let midDate = Date(timeIntervalSince1970: 1_700_000_050)
-        let newDate = Date(timeIntervalSince1970: 1_700_000_100)
-        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: older.path(percentEncoded: false))
+        try Data().write(to: unrelated)
+        try Data().write(to: log)
+        try FileManager.default.createDirectory(at: folder.appending(component: "directory.sample.txt"), withIntermediateDirectories: true)
+        let newDate = Date.testEpoch
+        try FileManager.default.setAttributes([.modificationDate: newDate.addingTimeInterval(-60)], ofItemAtPath: older.path(percentEncoded: false))
         try FileManager.default.setAttributes([.modificationDate: newDate], ofItemAtPath: newer.path(percentEncoded: false))
 
-        let all = try ProcessSampler.samples(of: current, since: .distantPast, in: folder)
+        let all = try ProcessSampler.samples(of: process, in: folder)
         expectNoDifference(all.map(\.lastPathComponent), ["newer.sample.txt", "older.sample.txt"])
 
-        let recent = try ProcessSampler.samples(of: current, since: midDate, in: folder)
+        let recent = try ProcessSampler.samples(of: process, since: newDate, in: folder)
         expectNoDifference(recent.map(\.lastPathComponent), ["newer.sample.txt"])
-    }
-
-    @Test func sampleOnMissingProcessThrowsNoSuchProcessHostingError() async throws {
-        let missing = try #require(ProcessInstance(rawValue: "\(pid_t.max)@1"))
-        let error = await #expect(throws: HostingError.self) { try await ProcessSampler.sample(missing, for: .seconds(1), in: folder) }
-        expectNoDifference(error?.reason[case: \.system], .noSuchProcess)
+        let custom = try ProcessSampler.samples(of: process, in: folder, configuration: .init(fileExtension: "log"))
+        expectNoDifference(custom.map(\.lastPathComponent), [log.lastPathComponent])
     }
 }

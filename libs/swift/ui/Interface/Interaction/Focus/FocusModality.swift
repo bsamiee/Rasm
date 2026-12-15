@@ -215,7 +215,7 @@ private struct WindowFocusScopeModifier: ViewModifier {
         case .some: content
         case nil:
             content.environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker).background {
-                Color.clear.observeWindow { window in tracker = window.map(FocusModalityTracker.for) }.allowsHitTesting(false).accessibilityHidden(true)
+                Color.clear.observeWindow(onChange: { window in tracker = window.map(FocusModalityTracker.for) }).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
     }

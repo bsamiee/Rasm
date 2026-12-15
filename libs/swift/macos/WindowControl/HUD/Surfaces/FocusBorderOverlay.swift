@@ -14,25 +14,6 @@ internal import os
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var thickness: CGFloat = 1
-        public var fadeDuration: CFTimeInterval = 0.14
-        public var hdrBoost: Float = 0.15
-        public var sheenWidth: Float = 0.2
-        public var animationSpeed: Float = 1
-        public var railWidth: Float = 3
-        public var haloThicknessMultiplier: CGFloat = 3
-        public var haloExtentMultiplier: CGFloat = 3
-        public var softRimThicknessMultiplier: CGFloat = 0.5
-        public var timeWrapSeconds: Double = 3_600
-
-        public init() {}
-    }
-
     // --- [STROKE]
 
     public var style: FocusBorderStyle
@@ -43,9 +24,12 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public var primaryColor: PerceptualColor?
     public var secondaryColor: PerceptualColor?
     public var glowColor: PerceptualColor?
-    public var hdrBoost = Defaults.standard.hdrBoost
-    public var sheenWidth = Defaults.standard.sheenWidth
-    public var animationSpeed = Defaults.standard.animationSpeed
+    public var hdrBoost: Float = 0.15
+    public var sheenWidth: Float = 0.2
+    public var animationSpeed: Float = 1
+    public var haloThicknessMultiplier: CGFloat = 3
+    public var haloExtentMultiplier: CGFloat = 3
+    public var softRimThicknessMultiplier: CGFloat = 0.5
     public var softRim = false
 
     var outset: CGFloat {
@@ -59,20 +43,20 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     var halo: CGFloat {
         switch (glowRadius, style) {
         case (let radius?, _): max(0, radius)
-        case (nil, .glow), (nil, .breathingGlow): thickness * Defaults.standard.haloThicknessMultiplier
+        case (nil, .glow), (nil, .breathingGlow): thickness * haloThicknessMultiplier
         default: 0
         }
     }
 
-    fileprivate var rimRadius: CGFloat { softRim ? thickness * Defaults.standard.softRimThicknessMultiplier : 0 }
+    fileprivate var rimRadius: CGFloat { softRim ? thickness * softRimThicknessMultiplier : 0 }
 
-    var margin: CGFloat { outset + max(halo, rimRadius) * Defaults.standard.haloExtentMultiplier }
+    var margin: CGFloat { outset + max(halo, rimRadius) * haloExtentMultiplier }
 
     // --- [RAILS]
 
     public var tabbedRail = false
     public var stackedRail = false
-    public var railWidth = Defaults.standard.railWidth
+    public var railWidth: Float = 3
     public var railOffset: Float = 0
     public var railSpan: Float = 0
 
@@ -103,10 +87,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
 
     fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
 
-    public init(
-        style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = Defaults.standard.thickness, glowRadius: CGFloat? = nil,
-        fadeDuration: CFTimeInterval = Defaults.standard.fadeDuration
-    ) {
+    public init(style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = 1, glowRadius: CGFloat? = nil, fadeDuration: CFTimeInterval = 0.14) {
         self.style = style
         self.alignment = alignment
         self.thickness = thickness
@@ -117,15 +98,11 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     // --- [LIMITS]
 
     mutating func clamp() {
-        thickness = thickness.isFinite ? max(0, thickness) : 0
+        (thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth, railSpan, fadeDuration) = clampedHUDMetrics(
+            thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth, railSpan, fadeDuration)
         glowRadius = glowRadius.flatMap { $0.isFinite ? max(0, $0) : nil }
-        hdrBoost = hdrBoost.isFinite ? max(0, hdrBoost) : 0
         sheenWidth = min(1, max(0, sheenWidth))
-        animationSpeed = animationSpeed.isFinite ? max(0, animationSpeed) : 0
-        railWidth = railWidth.isFinite ? max(0, railWidth) : 0
         railOffset = railOffset.isFinite ? railOffset : 0
-        railSpan = railSpan.isFinite ? max(0, railSpan) : 0
-        fadeDuration = fadeDuration.isFinite ? max(0, fadeDuration) : 0
     }
 }
 
@@ -395,12 +372,7 @@ struct FocusBorderShaderView: View {
                         glowRadius: Float(configuration.rimRadius), progress: border.progress, animationSpeed: border.animationSpeed, railOffset: 0, railSpan: 0, alignment: border.alignment,
                         flags: motion)
                 ] : []
-            return [
-                .focusBorders(
-                    FocusBorderPassInput(
-                        instances: rim + [border], time: Float(context.time.truncatingRemainder(dividingBy: FocusBorderConfiguration.Defaults.standard.timeWrapSeconds)),
-                        hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth, sheenWidth: configuration.sheenWidth, style: configuration.style))
-            ]
+            return [.focusBorders(FocusBorderPassInput(instances: rim + [border], time: Float(context.time), configuration: configuration))]
         }
     }
 }

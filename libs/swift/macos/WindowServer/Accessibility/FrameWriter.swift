@@ -45,25 +45,6 @@ package enum WriteLane: Comparable, Sendable {
     case closing
 }
 
-package enum SystemWindowAction: String, Sendable {
-    case enterFullScreen = "toggleFullScreen:"
-    case minimize = "performMiniaturize:"
-    case minimizeAll = "miniaturizeAll:"
-    case close = "performClose:"
-    case zoom = "performZoom:"
-    case fill = "_zoomFill:"
-    case center = "_zoomCenter:"
-    case leftHalf = "_zoomLeft:"
-    case rightHalf = "_zoomRight:"
-    case topHalf = "_zoomTop:"
-    case bottomHalf = "_zoomBottom:"
-    case topLeftQuarter = "_zoomTopLeft:"
-    case topRightQuarter = "_zoomTopRight:"
-    case bottomLeftQuarter = "_zoomBottomLeft:"
-    case bottomRightQuarter = "_zoomBottomRight:"
-    case returnToPreviousSize = "_zoomUndo:"
-}
-
 @CasePathable @dynamicMemberLookup package enum FrameWriteOutcome: Equatable, Sendable {
     case applied(CGRect)
     case skippedStale
@@ -93,6 +74,8 @@ package struct FrameWriteReport: Sendable {
 }
 
 package struct FrameWritePolicy: Equatable, Sendable {
+    static let verified = Self(verifyReadBack: true)
+
     package let mode: FrameWriteMode
     package let suspendEnhancedUserInterface: Bool
     package let verifyReadBack: Bool
@@ -158,13 +141,13 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    package func flush() async -> FrameWriteReport {
+    package func flush(in workAreas: [DisplayFrame]? = nil) async -> FrameWriteReport {
         let drained = ledger.withLock { state in
             let taken = exchange(&state.pending, with: [:])
             state.writing.merge(taken.mapValues(\.generation)) { _, latest in latest }
             return taken
         }
-        let settled = await report(of: drained.values, workAreas: nil) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
+        let settled = await report(of: drained.values, workAreas: workAreas) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
         ledger.withLock { state in state.writing = state.writing.filter { windowID, generation in drained[windowID]?.generation != generation } }
         return settled
     }
@@ -218,15 +201,15 @@ package final class FrameWriter: Sendable {
             claimed.merge(settled) { _, latest in latest }
         }
         let claimed = own.merging(settle(ordered, held: held) { _ in nil }) { own, _ in own }
+        let remote = ordered.filter { claimed[$0.request.windowID] == nil }
         let areas: [DisplayFrame] =
             switch workAreas {
             case let given?: given
-            case nil: await Display.workAreas().map(\.displayFrame)
+            case nil where remote.contains(where: { ($0.request.mode ?? policy.mode) == .automatic }): await Display.workAreas().map(\.displayFrame)
+            case nil: []
             }
         return await withTaskGroup(of: FrameWriteReport.self) { group in
-            Dictionary(grouping: ordered.filter { pending in claimed[pending.request.windowID] == nil }, by: \.request.pid).forEach { pid, batch in
-                group.addTask { [self] in await write(batch, of: pid, in: areas, held: held) }
-            }
+            Dictionary(grouping: remote, by: \.request.pid).forEach { pid, batch in group.addTask { [self] in await write(batch, of: pid, in: areas, held: held) } }
             return await group.reduce(into: FrameWriteReport(outcomes: claimed)) { all, settled in
                 all.outcomes.merge(settled.outcomes) { _, latest in latest }
                 all.restorationFailures.merge(settled.restorationFailures) { _, latest in latest }

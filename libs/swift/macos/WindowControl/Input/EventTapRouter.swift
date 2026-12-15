@@ -8,7 +8,7 @@ internal import Desktop
 internal import Encoding
 internal import Foundation
 public import Keyboard
-internal import Pointer
+public import Pointer
 internal import Synchronization
 internal import Trackpad
 internal import WindowServer
@@ -23,28 +23,11 @@ enum TapRouting: Sendable {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let replayableClickKinds: Set<CGEventType> = [.otherMouseDown, .otherMouseUp]
 private let additionalSynthesizedFnKeyCodes: Set<CGKeyCode> = [0xA0, 0xB0, 0xB1, 0xB2]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct EventTapPolicy: Codable, Equatable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var maxDoubleTapInterval = Duration.milliseconds(400)
-        public var doubleTapInterval = Duration.milliseconds(250)
-        public var dragThreshold = 6.0
-        public var cascadeDisableLimit = 5
-        public var cascadeDisableWindow = Duration.seconds(2)
-        public var minimumCascadeRecoveryWindow = Duration.milliseconds(250)
-        public var systemGestureHoldDuration = Duration.milliseconds(40)
-
-        public init() {}
-    }
-
     // --- [SETTINGS]
 
     public static let `default` = Self()
@@ -55,27 +38,29 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
         set { location = newValue.rawValue }
     }
     public var triggerModifier: Modifier? = .function
-    public var triggerButton: Int64? = Int64(MouseButton.center.rawValue)
-    public var doubleTapInterval = Defaults.standard.doubleTapInterval
+    public var triggerButton: MouseButton? = .center
+    public var doubleTapInterval = Duration.milliseconds(250)
     public var triggerDelay: Duration = .zero
     public var triggerKeyTimeout: Duration?
     public var bypassTriggerKey = true
-    public var dragThreshold = Defaults.standard.dragThreshold
+    public var dragThreshold = Double(DragMonitorPolicy.default.dragThreshold)
     public var interceptKeyChordsWhileTriggered = true
     public var escapeCancelsTrigger = true
     public var trackPointerMovement = true
-    public var cascadeDisableLimit = Defaults.standard.cascadeDisableLimit
-    public var cascadeDisableWindow = Defaults.standard.cascadeDisableWindow
-    public var systemGestureHoldDuration = Defaults.standard.systemGestureHoldDuration
+    public var cascadeDisableLimit = 5
+    public var cascadeDisableWindow = Duration.seconds(2)
+    public var minimumCascadeRecoveryWindow = Duration.milliseconds(250)
+    public var systemGestureHoldDuration = Duration.milliseconds(40)
     public var drag: DragMonitorPolicy? = .default
 
     mutating func clamp() {
-        doubleTapInterval = min(max(.zero, doubleTapInterval), Defaults.standard.maxDoubleTapInterval)
+        doubleTapInterval = max(.zero, doubleTapInterval)
         triggerDelay = max(.zero, triggerDelay)
         triggerKeyTimeout = triggerKeyTimeout.map { time in max(.zero, time) }
         dragThreshold = max(0, dragThreshold)
         cascadeDisableLimit = max(1, cascadeDisableLimit)
         cascadeDisableWindow = max(.zero, cascadeDisableWindow)
+        minimumCascadeRecoveryWindow = max(.zero, minimumCascadeRecoveryWindow)
         systemGestureHoldDuration = max(.zero, systemGestureHoldDuration)
         drag?.clamp()
     }
@@ -83,10 +68,11 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     // --- [EVENTS]
 
     func eventMask(keeping capturedButtons: Set<MouseButton>) -> CGEventMask {
-        let (usesModifier, usesButton, tracksDrags) = (triggerModifier != nil, triggerButton != nil, drag != nil)
+        let observed = capturedButtons.union([triggerButton, drag?.spanButton].compactMap(\.self))
+        let usesLeft = triggerModifier != nil || triggerButton != nil || drag != nil || capturedButtons.contains(.left)
         let groups: [(isEnabled: Bool, kinds: [CGEventType?])] = [
-            (true, [.keyDown, .keyUp, .flagsChanged]), (usesModifier || usesButton || tracksDrags || capturedButtons.contains(.left), [.leftMouseDown, .leftMouseDragged, .leftMouseUp]),
-            (usesButton || tracksDrags || capturedButtons.contains(where: \.isAuxiliary), [.otherMouseDown, .otherMouseDragged, .otherMouseUp]), (trackPointerMovement, [.mouseMoved]),
+            (true, [.keyDown, .keyUp, .flagsChanged]), (usesLeft, [.leftMouseDown, .leftMouseDragged, .leftMouseUp]), (observed.contains(.right), [.rightMouseDown, .rightMouseDragged, .rightMouseUp]),
+            (observed.contains(where: \.isAuxiliary), [.otherMouseDown, .otherMouseDragged, .otherMouseUp]), (trackPointerMovement, [.mouseMoved]),
             (systemGestureHoldDuration > .zero, [CGEventType.dockControl])
         ]
         return groups.filter(\.isEnabled).flatMap(\.kinds).compactMap(\.self).reduce(0) { mask, kind in mask | 1 << kind.rawValue }
@@ -110,24 +96,15 @@ struct TapEventSample: Sendable {
 
     var isDisableNotice: Bool { kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput }
 
-    var mouseButton: MouseButton? {
-        switch kind {
-        case .leftMouseDown, .leftMouseDragged, .leftMouseUp: .left
-        case .rightMouseDown, .rightMouseDragged, .rightMouseUp: .right
-        case .otherMouseDown, .otherMouseDragged, .otherMouseUp: Int(exactly: buttonNumber).flatMap(MouseButton.init(rawValue:)).flatMap { $0.isAuxiliary ? $0 : nil }
-        default: nil
-        }
-    }
+    var buttonChange: MouseButton.Change? { MouseButton.Change(kind, buttonNumber: buttonNumber) }
 
     var synthesizesFunctionModifier: Bool { Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true || additionalSynthesizedFnKeyCodes.contains(keyCode) }
 
-    func mouseTrigger(_ phase: InputTriggerPhase) -> InputEvent {
-        .mouseTrigger(MouseTriggerEvent(buttonNumber: mouseButton.map { Int64($0.rawValue) } ?? buttonNumber, phase: phase, location: location, delta: delta, modifiers: modifierMask.modifiers))
-    }
+    func mouseTrigger(_ phase: InputTriggerPhase) -> InputEvent { .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: delta, modifiers: modifierMask.modifiers)) }
 }
 
 extension TapEventSample {
-    init(_ kind: CGEventType, _ event: CGEvent) {
+    init(_ kind: CGEventType, _ event: CGEvent, trigger: MouseButton?) {
         let timestamp: Duration =
             switch kind {
             case .tapDisabledByTimeout, .tapDisabledByUserInput: .seconds(ProcessInfo.processInfo.systemUptime)
@@ -143,7 +120,13 @@ extension TapEventSample {
             kind: kind, location: event.location, delta: CGVector(dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY)), keyCode: keyCode,
             character: kind == .keyDown && event.flags.contains(.maskCommand) ? NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased().first : nil,
             isAutoRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber), flags: event.flags, timestamp: timestamp,
-            data: dockSwipe != nil || replayableClickKinds.contains(kind) ? event.data.map { data in data as Data } : nil, dockSwipe: dockSwipe)
+            dockSwipe: dockSwipe)
+        let replayable =
+            switch buttonChange {
+            case .down(let button), .up(let button): trigger == button
+            case .dragged, .cancelled, nil: dockSwipe != nil
+            }
+        data = replayable ? event.data.map { $0 as Data } : nil
     }
 }
 
@@ -405,18 +388,18 @@ struct TapRouterState: Sendable {
         in environment: (CGPoint) -> DragEnvironmentSnapshot
     ) -> (events: [InputEvent], routing: TapRouting, replay: [Data]) {
         let (trigger, dragPolicy) = (policy.triggerModifier, policy.drag)
-        let mouseButton = sample.mouseButton
-        switch (sample.kind, mouseButton) {
+        let change = sample.buttonChange
+        switch (sample.kind, change) {
         case (.keyDown, _) where !sample.isAutoRepeat: capturedKeys.remove(sample.keyCode)
-        case (.leftMouseDown, let button?), (.otherMouseDown, let button?): capturedButtons.remove(button)
+        case (_, .down(let button)): capturedButtons.remove(button)
         default: ()
         }
         let isCaptured =
-            switch sample.kind {
-            case .keyDown: sample.isAutoRepeat && capturedKeys.contains(sample.keyCode)
-            case .keyUp: capturedKeys.remove(sample.keyCode) != nil
-            case .leftMouseDragged, .otherMouseDragged: mouseButton.map(capturedButtons.contains) ?? false
-            case .leftMouseUp, .otherMouseUp: mouseButton.map { capturedButtons.remove($0) != nil } ?? false
+            switch (sample.kind, change) {
+            case (.keyDown, _): sample.isAutoRepeat && capturedKeys.contains(sample.keyCode)
+            case (.keyUp, _): capturedKeys.remove(sample.keyCode) != nil
+            case (_, .dragged(let button)): capturedButtons.contains(button)
+            case (_, .up(let button)): capturedButtons.remove(button) != nil
             default: false
             }
         let unclaimed: TapRouting = isCaptured ? .swallow : .passThrough
@@ -424,7 +407,7 @@ struct TapRouterState: Sendable {
         let acceptsPresses = switcherInputEnabled && (!modalLayerActive || switcherInput != nil)
         let (keyboardEvents, consumesKey) = keyboardBlocked ? (cancelSwitcher(), false) : routeSwitcher(sample, in: switcherInput, acceptsPresses: acceptsPresses, binding: switcherBinding)
         let isBlocked = keyboardBlocked || modalLayerActive || switcher != nil || consumesKey
-        let isTriggerButton = mouseButton.map { Int64($0.rawValue) == policy.triggerButton } == true && !(dragPolicy.map { dragMonitor.capturesSpanButton(sample, policy: $0) } ?? false)
+        let isTriggerButton = change?.button != nil && change?.button == policy.triggerButton && !(dragPolicy.map { dragMonitor.capturesSpanButton(change, policy: $0) } ?? false)
         let isEscape = policy.escapeCancelsTrigger && sample.kind == .keyDown && sample.keyCode == Key.Special.escape.codes.key
         switch sample.kind {
         case .tapDisabledByTimeout, .tapDisabledByUserInput: ()
@@ -441,8 +424,8 @@ struct TapRouterState: Sendable {
             case _ where isBlocked: (cancel(at: sample.location), unclaimed, [])
             case (.flagsChanged, _) where trigger != .function || !sample.synthesizesFunctionModifier: (trigger.map { trackModifier($0, in: sample) } ?? [], unclaimed, [])
             case (.mouseMoved, _) where policy.trackPointerMovement: ([.pointerMoved(location: sample.location, timestamp: sample.timestamp)], unclaimed, [])
-            case (.leftMouseDown, _) where isTriggered: ([sample.mouseTrigger(.began)], .swallow, [])
-            case (.otherMouseDown, _) where isTriggerButton, (.otherMouseDragged, _) where isTriggerButton, (.otherMouseUp, _) where isTriggerButton: trackButton(sample, unclaimed: unclaimed)
+            case (.leftMouseDown, _) where isTriggered: ([.radialCycleAdvance], .swallow, [])
+            case _ where isTriggerButton: trackButton(change, in: sample, unclaimed: unclaimed)
             case (.keyDown, _) where policy.bypassTriggerKey && modifier.is(\.pending): (enter(.blockedUntilRelease), unclaimed, [])
             case (.keyDown, _) where isEscape && isTriggered: (cancel(at: sample.location), .swallow, [])
             case (.keyDown, _) where policy.interceptKeyChordsWhileTriggered && isTriggered && sample.keyCode != Key.unmappedCode:
@@ -454,11 +437,11 @@ struct TapRouterState: Sendable {
             modifier = .released(lastAt: nil)
         default: ()
         }
-        let dragged = drag(isBlocked || isTriggered || isEscape ? .cancel : .tap(sample), in: environment)
+        let dragged = drag(isBlocked || isTriggered || isTriggerButton || isEscape ? .cancel : .tap(sample), in: environment)
         let disposition: TapRouting = dragged.swallow ? .swallow : routing
-        switch (disposition, sample.kind, mouseButton) {
+        switch (disposition, sample.kind, change) {
         case (.swallow, .keyDown, _): capturedKeys.insert(sample.keyCode)
-        case (.swallow, .leftMouseDown, let button?), (.swallow, .otherMouseDown, let button?): capturedButtons.insert(button)
+        case (.swallow, _, .down(let button)): capturedButtons.insert(button)
         default: ()
         }
         let released = systemGestures.release(at: now)
@@ -588,9 +571,8 @@ struct TapRouterState: Sendable {
         case (.released(let last), true):
             enter(
                 .pending(
-                    trigger,
-                    isDoubleTap: last.map { last in sample.timestamp >= last && sample.timestamp - last <= min(policy.doubleTapInterval, EventTapPolicy.Defaults.standard.maxDoubleTapInterval) }
-                        ?? false, active: sample.modifierMask.modifiers, until: sample.timestamp + policy.triggerDelay)) + elapse(to: sample)
+                    trigger, isDoubleTap: last.map { last in sample.timestamp >= last && sample.timestamp - last <= policy.doubleTapInterval } ?? false, active: sample.modifierMask.modifiers,
+                    until: sample.timestamp + policy.triggerDelay)) + elapse(to: sample)
         case (.held, false):
             enter(
                 .released(lastAt: sample.timestamp),
@@ -601,15 +583,15 @@ struct TapRouterState: Sendable {
         }
     }
 
-    private mutating func trackButton(_ sample: TapEventSample, unclaimed: TapRouting) -> ([InputEvent], TapRouting, [Data]) {
+    private mutating func trackButton(_ change: MouseButton.Change?, in sample: TapEventSample, unclaimed: TapRouting) -> ([InputEvent], TapRouting, [Data]) {
         let (next, phase, routing, clicks): (ButtonTrigger?, InputTriggerPhase?, TapRouting, [Data]) =
-            switch (button, sample.kind, sample.data) {
-            case (nil, .otherMouseDown, let data?): (.pressed(origin: sample.location, click: data), .began, .swallow, [])
-            case (.pressed(let origin, _), .otherMouseDragged, _) where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold: (.dragging, .changed, .swallow, [])
-            case (.dragging, .otherMouseDragged, _): (.dragging, .changed, .swallow, [])
-            case (.pressed(_, let click), .otherMouseUp, let data?): (nil, .cancelled, .swallow, [click, data])
-            case (.pressed, .otherMouseUp, nil): (nil, .cancelled, .swallow, [])
-            case (.dragging, .otherMouseUp, _): (nil, .ended, .swallow, [])
+            switch (button, change, sample.data) {
+            case (nil, .down, let data?): (.pressed(origin: sample.location, click: data), .began, .swallow, [])
+            case (.pressed(let origin, _), .dragged, _) where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold: (.dragging, .changed, .swallow, [])
+            case (.dragging, .dragged, _): (.dragging, .changed, .swallow, [])
+            case (.pressed(_, let click), .up, let data?): (nil, .cancelled, .swallow, [click, data])
+            case (.pressed, .up, nil): (nil, .cancelled, .swallow, [])
+            case (.dragging, .up, _): (nil, .ended, .swallow, [])
             default: (button, nil, unclaimed, [])
             }
         button = next
@@ -624,7 +606,7 @@ struct TapRouterState: Sendable {
             case .released, .blockedUntilRelease: (modifier, nil)
             }
         modifier = next
-        let buttonEvent = button.take().flatMap { _ in policy.triggerButton }.map { number in InputEvent.mouseTrigger(MouseTriggerEvent(buttonNumber: number, phase: .cancelled, location: location)) }
+        let buttonEvent = button.take().map { _ in InputEvent.mouseTrigger(MouseTriggerEvent(phase: .cancelled, location: location)) }
         return [modifierEvent, buttonEvent].compactMap(\.self)
     }
 
@@ -648,7 +630,7 @@ struct TapRouterState: Sendable {
                 disableCascade = .watching(recent)
                 return .reenable
             default:
-                disableCascade = .tripped(until: timestamp + max(EventTapPolicy.Defaults.standard.minimumCascadeRecoveryWindow, policy.cascadeDisableWindow))
+                disableCascade = .tripped(until: timestamp + max(policy.minimumCascadeRecoveryWindow, policy.cascadeDisableWindow))
                 return .passThrough
             }
         case .tripped: return .passThrough
@@ -711,7 +693,9 @@ final class EventTapRouter: Sendable {
             switch self {
             case .event(let sample, let source) where source == nil || source == machine.id: sample
             case .native(let kind, let event, let source) where source == machine.id:
-                secureInputActive ? TapEventSample(kind: kind, location: machine.pointer, timestamp: .seconds(ProcessInfo.processInfo.systemUptime)) : TapEventSample(kind, event)
+                secureInputActive
+                    ? TapEventSample(kind: kind, location: machine.pointer, timestamp: .seconds(ProcessInfo.processInfo.systemUptime))
+                    : TapEventSample(kind, event, trigger: machine.policy.triggerButton)
             case .wake(let deadline, let source) where source == machine.id && deadline == machine.deadline: TapEventSample(kind: .null, location: machine.pointer, timestamp: deadline)
             case .event, .native, .wake: nil
             }

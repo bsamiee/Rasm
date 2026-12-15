@@ -34,7 +34,9 @@ struct MetricKitReportsTests {
         expectNoDifference(
             store.entries.map { entry in entry.metadata.mapValues(\.description) },
             [["service.version": "1.4", "process.pid": "312", "report": "2.5"], ["service.version": "1.4", "process.pid": "312"]])
-        expectNoDifference(store.entries.map { entry in entry.error.map { error in String(reflecting: type(of: error)) } }, [nil, "Swift.EncodingError"])
+        let recordedError = store.entries.first?.error != nil
+        #expect(!recordedError)
+        #expect(store.entries.last?.error is EncodingError)
     }
 
     @Test func leavesCrashesToTheCrashReportReaderAndLogsEveryOtherDiagnosticWithItsMeasureAndTimeRange() async throws {

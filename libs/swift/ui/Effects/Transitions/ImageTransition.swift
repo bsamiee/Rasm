@@ -1,11 +1,9 @@
-internal import CoreFoundation
 public import CoreGraphics
-@unsafe @preconcurrency internal import CoreImage
 internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,11 +46,7 @@ public struct TransitionFieldGrid: Equatable, Sendable {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: columns, height: rows, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
-        let texture: any MTLTexture =
-            switch device.makeTexture(descriptor: descriptor) {
-            case let texture?: texture
-            case nil: throw .init(.unavailable(.texture(width: columns, height: rows)))
-            }
+        let texture = try device.texture(descriptor)
         values.withUnsafeBytes { bytes in
             switch bytes.baseAddress {
             case let address?: unsafe texture.replace(region: MTLRegionMake2D(0, 0, columns, rows), mipmapLevel: 0, withBytes: address, bytesPerRow: columns * MemoryLayout<SIMD2<Float>>.stride)
@@ -64,56 +58,6 @@ public struct TransitionFieldGrid: Equatable, Sendable {
 }
 
 public enum ImageTransition: Equatable, Sendable {
-    public struct Pixels: Sendable {
-        public let space: PixelColorSpace
-        public let alpha: ImageTexture.Alpha
-
-        public init(space: PixelColorSpace, alpha: ImageTexture.Alpha = .premultiplied) {
-            self.space = space
-            self.alpha = alpha
-        }
-
-        public init?(contract: PixelContract, role: ColorRole) {
-            let space = contract.colorSpaceName(for: role).flatMap { name in PixelColorSpace.allCases.first { CFEqual($0.name, name) } }
-            switch (space, contract.alphaMode(for: role)) {
-            case (let space?, .premultiplied): self.init(space: space, alpha: .premultiplied)
-            case (let space?, .unpremultiplied): self.init(space: space, alpha: .straight)
-            case (let space?, .none): self.init(space: space, alpha: .opaque)
-            default: return nil
-            }
-        }
-
-        private static func storage(_ format: MTLPixelFormat) -> Self {
-            let space: PixelColorSpace =
-                switch format {
-                case _ where format.appliesSRGBTransfer: .sRGB
-                case .r8Unorm, .rg8Unorm, .rgba8Unorm, .bgra8Unorm: .sRGB
-                case PixelContract.sdr.drawablePixelFormat: PixelContract.sdr.drawableColorSpace
-                default: .extendedLinearDisplayP3
-                }
-            return Self(space: space)
-        }
-
-        internal func stored(in format: MTLPixelFormat) -> TransitionPixels {
-            let association: TransitionAlpha =
-                switch alpha {
-                case .premultiplied: .premultiplied
-                case .straight: .straight
-                case .opaque: .opaque
-                }
-            return TransitionPixels(encoding: space.stored(in: format).displayEncoding, alpha: association)
-        }
-
-        fileprivate static func frame(
-            _ pixels: (source: Self?, destination: Self?, output: Self?), progress: Float, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture
-        ) -> TransitionFrame {
-            TransitionFrame(
-                progress: progress, source: (pixels.source ?? .storage(source.pixelFormat)).stored(in: source.pixelFormat),
-                destination: destination.map { image in (pixels.destination ?? .storage(image.pixelFormat)).stored(in: image.pixelFormat) } ?? TransitionPixels(),
-                output: (pixels.output ?? .storage(output.pixelFormat)).stored(in: output.pixelFormat))
-        }
-    }
-
     public enum Map: Equatable, Sendable {
         case direction(Angle)
         case radial(UnitPoint = .center)
@@ -173,12 +117,24 @@ public enum ImageTransition: Equatable, Sendable {
         public let progress: CGFloat
         public let destination: Image?
 
+        public var authoredColors: Set<Color> { transition.authoredColors }
+
         public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
             transition.pass(in: size, progress: progress, destination: destination, context: context, budget: budget)
         }
     }
 
     public func frame(at progress: CGFloat, to destination: Image? = nil) -> Frame { Frame(transition: self, progress: progress, destination: destination) }
+
+    var authoredColors: Set<Color> {
+        switch self {
+        case .mapWipe(_, _, let edge?, _): [edge.leading, edge.trailing]
+        case .containerMorph(_, _, _, _, _, let shadow, _): [shadow]
+        case .pageCurl(_, _, let back, _): [back]
+        case .tileFlip(_, _, _, _, _, _, let ground): [ground]
+        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .panelFold: []
+        }
+    }
 
     internal func pass(in size: CGSize, progress: CGFloat, destination: Image?, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let transition = budget.prefersTransitionCrossfade ? Self.linearCrossfade() : self
@@ -196,10 +152,10 @@ public enum ImageTransition: Equatable, Sendable {
 
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil,
-        pixels: (source: Pixels?, destination: Pixels?, output: Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
+        pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
     ) throws(RenderingError) {
         let (transition, field) = budget.prefersTransitionCrossfade ? (Self.linearCrossfade(), nil) : (self, field)
-        let frame = Pixels.frame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
+        let frame = TransitionFrame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
         let resolved = transition.resolve(at: progress, size: CGSize(width: output.width, height: output.height), context: context, budget: budget, sampled: field != nil)
         try RenderingError.require(field == nil || transition.readsField, .effectCase)
         let map: (any MTLTexture)? =
@@ -336,7 +292,27 @@ extension ImageTransition.Map {
 
 extension TransitionMap { fileprivate static let sampled = Self(origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0) }
 
-extension TransitionPixels {
+extension TransitionFrame {
+    fileprivate init(
+        _ pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?), progress: Float, from source: any MTLTexture, to destination: (any MTLTexture)?,
+        into output: any MTLTexture
+    ) {
+        func resolve(_ encoding: PixelEncoding?, _ format: MTLPixelFormat) -> PixelEncoding {
+            switch (encoding, format) {
+            case (let value?, _): value.stored(in: format)
+            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linearSRGB, alpha: .premultiplied)
+            case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
+            case (nil, PixelContract.sdr.drawablePixelFormat): .init(space: PixelContract.sdr.drawableColorSpace)
+            default: .init(space: .extendedLinearDisplayP3)
+            }
+        }
+        self.init(
+            progress: progress, source: resolve(pixels.source, source.pixelFormat), destination: destination.map { resolve(pixels.destination, $0.pixelFormat) } ?? PixelEncoding(),
+            output: resolve(pixels.output, output.pixelFormat))
+    }
+}
+
+extension PixelEncoding {
     fileprivate var filtersLinearly: Bool {
         switch (encoding, alpha) {
         case (.displayP3, _), (.srgb, _), (_, .straight): false
@@ -371,10 +347,10 @@ public enum RenderedImageTransition: Sendable {
 
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
-        pixels: (source: ImageTransition.Pixels?, destination: ImageTransition.Pixels?, output: ImageTransition.Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
+        pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
     ) throws(RenderingError) {
         let p = transitionProgress(progress)
-        let frame = ImageTransition.Pixels.frame(pixels, progress: p, from: source, to: destination, into: output)
+        let frame = TransitionFrame(pixels, progress: p, from: source, to: destination, into: output)
         switch self {
         case _ where budget.prefersTransitionCrossfade:
             try ImageTransition.linearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
@@ -397,15 +373,6 @@ public enum RenderedImageTransition: Sendable {
     }
 }
 
-extension EffectBudget {
-    fileprivate var prefersTransitionCrossfade: Bool {
-        switch self {
-        case .reduced, .still, .minimal: true
-        case .balanced, .full, .paused: false
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
@@ -414,7 +381,7 @@ private func encodePaired(
     _ record: some TransitionRecord & BitwiseCopyable, frame: TransitionFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,
     maps: ((any MTLTexture)?, (any MTLTexture)?, (any MTLTexture)?) = (nil, nil, nil), filtering radius: CGFloat? = nil
 ) throws(RenderingError) {
-    let filterable = { (image: any MTLTexture, pixels: TransitionPixels, graph: inout PassGraph) throws(RenderingError) in
+    let filterable = { (image: any MTLTexture, pixels: PixelEncoding, graph: inout PassGraph) throws(RenderingError) in
         switch radius {
         case let radius? where frame.progress > 0 && frame.progress < 1: try filterablePyramid(image, pixels: pixels, radius: radius, graph: &graph)
         default: (texture: image, pixels: pixels)
@@ -427,9 +394,7 @@ private func encodePaired(
     try EffectLibrary.encode([pass], into: &graph)
 }
 
-private func filterablePyramid(
-    _ source: any MTLTexture, pixels: TransitionPixels, radius: CGFloat, graph: inout PassGraph
-) throws(RenderingError) -> (texture: any MTLTexture, pixels: TransitionPixels) {
+private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, radius: CGFloat, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: PixelEncoding) {
     let footprint = min(max(1, radius / 5), CGFloat(max(source.width, source.height)))
     let levels = Int(ceil(log2(footprint))) + 1
     switch source.textureType {
@@ -445,11 +410,7 @@ private func filterablePyramid(
         descriptor.mipmapLevelCount = min(descriptor.mipmapLevelCount, levels)
         descriptor.storageMode = .private
         descriptor.usage = linearize ? [.shaderRead, .shaderWrite] : .shaderRead
-        let pyramid: any MTLTexture =
-            switch source.device.makeTexture(descriptor: descriptor) {
-            case let texture?: texture
-            case nil: throw .init(.unavailable(.texture(width: source.width, height: source.height)))
-            }
+        let pyramid = try source.device.texture(descriptor)
         graph.residency.retain(pyramid)
         let base = { (image: any MTLTexture) throws(RenderingError) -> any MTLTexture in
             switch image.makeTextureView(pixelFormat: image.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1) {
@@ -457,7 +418,7 @@ private func filterablePyramid(
             case nil: throw .init(.unavailable(.texture(width: image.width, height: image.height)))
             }
         }
-        let origin = TransitionFrame(progress: 0, source: pixels, destination: TransitionPixels(), output: TransitionPixels())
+        let origin = TransitionFrame(progress: 0, source: pixels, destination: PixelEncoding(), output: PixelEncoding())
         let filled =
             try linearize
             ? EffectLibrary.pass("pair_\(LinearCrossfade.name)_kernel", textures: [base(pyramid), source, nil, nil, nil, nil], buffers: [.value(origin), .value(LinearCrossfade())])
@@ -470,6 +431,6 @@ private func filterablePyramid(
                 scope.encoder.generateMipmaps(texture: pyramid)
             }
         }
-        return (pyramid, linearize ? TransitionPixels() : pixels)
+        return (pyramid, linearize ? PixelEncoding() : pixels)
     }
 }

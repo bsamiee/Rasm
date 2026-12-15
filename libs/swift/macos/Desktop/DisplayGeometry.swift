@@ -26,7 +26,7 @@ extension CGSize {
 }
 
 extension CGRect {
-    public var isFiniteNonEmpty: Bool { !isNull && !isInfinite && minX.isFinite && minY.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0 }
+    public var isFiniteNonEmpty: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
     public func flippedTopLeft(in container: CGRect) -> CGRect { CGRect(x: minX - container.minX, y: container.maxY - maxY, width: width, height: height) }
 

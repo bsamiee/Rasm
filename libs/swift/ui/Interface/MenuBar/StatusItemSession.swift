@@ -131,7 +131,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     // --- [LIFECYCLE]
 
-    private init(autosaveName: String, length: CGFloat, defaults: UserDefaults, presentation: (@MainActor () -> StatusItemPresentation)?, contextMenu: NSMenu? = nil, primaryAction: PrimaryAction) {
+    private init(autosaveName: String, length: CGFloat, defaults: UserDefaults, presentation: (@MainActor () -> StatusItemPresentation)?, primaryAction: PrimaryAction, contextMenu: NSMenu? = nil) {
         self.autosaveName = autosaveName
         self.targetLength = length
         self.defaults = defaults
@@ -149,8 +149,8 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     ) {
         let panel = SurfacePanel(profile: profile, theme: theme, transitionConfiguration: transition, overlays: overlays, makePanel: makePanel, spaceBinder: spaceBinder, content: content)
         self.init(
-            autosaveName: autosaveName, length: length, defaults: defaults, presentation: presentation, contextMenu: MenuContent.self == EmptyView.self ? nil : NSHostingMenu(rootView: menu()),
-            primaryAction: .panel(panel))
+            autosaveName: autosaveName, length: length, defaults: defaults, presentation: presentation, primaryAction: .panel(panel),
+            contextMenu: MenuContent.self == EmptyView.self ? nil : NSHostingMenu(rootView: menu()))
         switch panel.overlays.hostWindow {
         case nil: panel.overlays.setRenderActivity(.paused)
         case .some: break
@@ -192,7 +192,14 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
             case .menu: break
             }
             switch panel {
-            case .some where installsEditMenu: EditMenu.install()
+            case .some where installsEditMenu:
+                let application = NSApplication.shared
+                let menu = application.mainMenu ?? NSMenu()
+                menu.installEditMenu()
+                switch application.mainMenu {
+                case nil: application.mainMenu = menu
+                case .some: break
+                }
             default: break
             }
             observeStatusWindow()
@@ -229,7 +236,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
             let image: NSImage? =
                 switch presentation.artwork {
                 case .image(let image): image
-                case .glyph(let glyph): renderer.image(for: glyph)
+                case .glyph(let glyph): renderer.image(for: glyph, barHeight: statusItem?.statusBar?.thickness)
                 case nil: nil
                 }
             let title = presentation.title.map { String(localized: $0) } ?? ""

@@ -69,5 +69,5 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
     const uint2 at = uint2(position.xy);
     const bool manual = is_function_constant_defined(shard_manual_filtering) && shard_manual_filtering;
     const auto endpoint = [&](const bool incoming) { return pair_texture_endpoint(image, broken.extent, at, incoming ? broken.frame.destination : broken.frame.source, broken.frame.output, manual); };
-    return pair_transition(broken.frame.progress, endpoint, [&] { return pair_encoded(tile.working, broken.frame.output); });
+    return pair_transition(broken.frame.progress, endpoint, [&] { return display_encoded(tile.working, broken.frame.output); });
 }

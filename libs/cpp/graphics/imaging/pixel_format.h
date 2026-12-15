@@ -24,6 +24,7 @@ typedef struct pixel_layout {
     pixel_block block;
     MTLDataType component;
     size_t channels;
+    bool srgb;
 } pixel_layout;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

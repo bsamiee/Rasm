@@ -1,3 +1,4 @@
+internal import Algorithms
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -27,19 +28,14 @@ public struct SpatialCellIndex: Sendable {
         let allocator = session ?? ComputeEffectSession(device: points.device)
         let (levels, slots, indices) = try allocator.resources(of: Self.self, for: (product, count), in: graph) { () throws(RenderingError) in
             let blocks = Array(sequence(first: blockCount(covering: Int(product) + 1)) { lower in lower > 1 ? blockCount(covering: lower) : nil })
-            let levels = try blocks.map { blocks throws(RenderingError) in
-                (blocks: blocks, sums: try allocator.makeBuffer(length: blocks * blockLength * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Cells.Offsets"))
-            }
-            return (
-                levels, try allocator.makeBuffer(length: count * MemoryLayout<SIMD2<UInt32>>.stride, options: .storageModePrivate, label: "Cells.Slots"),
-                try allocator.makeBuffer(length: count * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Cells.Indices")
-            )
+            let levels = try blocks.map { blocks throws(RenderingError) in (blocks: blocks, sums: try allocator.device.buffer(of: UInt32.self, count: blocks * blockLength, label: "Cells.Offsets")) }
+            return (levels, try allocator.device.buffer(of: SIMD2<UInt32>.self, count: count, label: "Cells.Slots"), try allocator.device.buffer(of: UInt32.self, count: count, label: "Cells.Indices"))
         }
         let offsets = levels[0].sums
         let pointGrid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let clear = Pass.fill(offsets, range: 0..<offsets.length, value: 0)
         let tally = EffectLibrary.pass("cell_sort_count", buffers: [.buffer(points), .buffer(offsets), .buffer(slots), .value(cellSize), .value(size)], grid: pointGrid)
-        let reductions = zip(levels, levels.dropFirst()).map { lower, upper in
+        let reductions = levels.adjacentPairs().map { lower, upper in
             EffectLibrary.pass("cell_sort_reduce", buffers: [.buffer(lower.sums), .buffer(upper.sums)], grid: .threads(MTLSize(width: lower.blocks, height: 1, depth: 1)))
         }
         let carries = levels.dropFirst().map { level in Pass.Argument.buffer(level.sums) } + [.value(UInt32.zero)]

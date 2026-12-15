@@ -242,7 +242,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore).onChange(
                 of: pinned, initial: true
             ) { _, current in self.pinned = current }
-        }.observeWindow { window.window = $0 }.onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: Set(layout.groups.keys)) { _, panes in
+        }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: Set(layout.groups.keys)) { _, panes in
             tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) }
         }
     }

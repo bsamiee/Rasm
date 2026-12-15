@@ -1,4 +1,3 @@
-internal import Clocks
 internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
@@ -12,46 +11,28 @@ internal import UniformTypeIdentifiers
 // --- [SUITES] --------------------------------------------------------------------------
 
 struct ImagingUnitTests {
-    @Test func derivesDualModeFourRolePixelContractsAndNormalizesHDR() throws {
+    @Test func configuresDrawableAndClampsOnlyComponentsAboveHeadroom() throws {
         let sdr = PixelContract.sdr
-        expectNoDifference(sdr.pixelFormat(for: .working), .rgba16Float)
-        expectNoDifference(sdr.pixelFormat(for: .intermediate), .rgba16Float)
-        expectNoDifference(sdr.pixelFormat(for: .drawable), .bgr10a2Unorm)
-        expectNoDifference(sdr.pixelFormat(for: .mask), .r8Unorm)
-        expectNoDifference(sdr.ciFormat(for: .drawable), .RGB10)
-        expectNoDifference(sdr.alphaMode(for: .mask), .none)
-        expectNoDifference(sdr.alphaMode(for: .drawable), .premultiplied)
-        expectNoDifference(sdr.colorSpaceName(for: .mask), nil)
-        expectNoDifference(sdr.colorSpaceName(for: .drawable), CGColorSpace.displayP3)
-
         let edr = PixelContract(dynamicRange: .edr(headroom: 4.0), prefersDisplayP3: false)
-        expectNoDifference(edr.pixelFormat(for: .drawable), .rgba16Float)
-        expectNoDifference(edr.ciFormat(for: .drawable), .RGBAh)
-        expectNoDifference(edr.colorSpaceName(for: .working), CGColorSpace.extendedLinearSRGB)
-        expectNoDifference(edr.colorSpaceName(for: .drawable), CGColorSpace.extendedLinearSRGB)
 
         let invalidHeadrooms: [Float] = [.nan, .infinity, -5.0, 0.25]
         invalidHeadrooms.forEach { invalidHeadroom in
             let clamped = PixelContract(dynamicRange: .edr(headroom: invalidHeadroom))
             expectNoDifference(clamped.dynamicRange.effectiveHeadroom, 1.0)
         }
-        try ColorRole.allCases.forEach { role in
-            _ = try sdr.colorSpace(for: role)
-            _ = try edr.colorSpace(for: role)
-        }
-
-        var pixel = [UInt8](repeating: 0, count: 16)
-        try pixel.withUnsafeMutableBytes { buffer in
-            switch buffer.baseAddress {
-            case let base?:
-                let destination = unsafe CIRenderDestination(bitmapData: base, width: 2, height: 2, bytesPerRow: 8, format: .RGBA8)
-                try sdr.configureDestination(destination, for: .drawable, dithered: true)
-                expectNoDifference(destination.isFlipped, true)
-                expectNoDifference(destination.isDithered, true)
-                expectNoDifference(destination.isClamped, true)
-                expectNoDifference(destination.alphaMode, .premultiplied)
-            case nil: Issue.record("Expected non-nil staging buffer base address")
-            }
+        var pixel = SIMD4<UInt8>.zero
+        try withUnsafeMutablePointer(to: &pixel) { address in
+            let destination = unsafe CIRenderDestination(bitmapData: address, width: 1, height: 1, bytesPerRow: MemoryLayout<SIMD4<UInt8>>.stride, format: .RGBA8)
+            try sdr.configureDestination(destination, for: .drawable)
+            expectNoDifference(destination.colorSpace?.name, CGColorSpace.displayP3)
+            #expect(destination.isFlipped && destination.isDithered && destination.isClamped)
+            expectNoDifference(destination.alphaMode, .premultiplied)
+            try edr.configureDestination(destination, for: .drawable)
+            expectNoDifference(destination.colorSpace?.name, CGColorSpace.extendedLinearSRGB)
+            #expect(!destination.isClamped && !destination.isDithered)
+            try edr.configureDestination(destination, for: .mask)
+            expectNoDifference(destination.colorSpace, nil)
+            expectNoDifference(destination.alphaMode, .none)
         }
 
         let resolvedSpace = try edr.colorSpace(for: .working)
@@ -65,13 +46,8 @@ struct ImagingUnitTests {
         let context = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: space, .cacheIntermediates: false])
         var rgba = SIMD4<Float>.zero
         unsafe context.render(normalized, toBitmap: &rgba, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space)
-        let deltaR: Float = abs(rgba[0] - 3.0)
-        let deltaG: Float = abs(rgba[1] - 2.0)
-        let deltaB: Float = abs(rgba[2] - 1.5)
-        let tolerance: Float = 0.05
-        #expect(deltaR < tolerance)
-        #expect(deltaG < tolerance)
-        #expect(deltaB < tolerance)
+        let excess = rgba - SIMD4(3, 2, 1.5, 1)
+        #expect(excess.max() < 0.05 && excess.min() > -0.05)
     }
 
     @Test func storesMergesAndCropsSparse256x256RasterSnapshots() throws {
@@ -116,8 +92,7 @@ struct ImagingUnitTests {
     }
 
     @Test(.temporaryDirectory) func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
-        let spec = OffscreenCanvas.Spec(preset: .tile256, gamut: .displayP3, layout: .bgra32Little)
-        let sourceImage = try OffscreenCanvas.makeBandsImage(spec, bands: 8)
+        let sourceImage = try CGImage.grayscaleBands(8, width: 256, height: 256, colorSpace: CGColorSpace.displayP3)
         let pngData = try sourceImage.encodedData(as: .png)
 
         let dataSource = ImageThumbnail.data(pngData)
@@ -196,8 +171,7 @@ struct ImagingUnitTests {
         expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
         #expect(throws: RenderingError.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
 
-        let spec = OffscreenCanvas.Spec(preset: .tile256, gamut: .sRGB, layout: .bgra32Little)
-        let bandData = try OffscreenCanvas.makeBandsImage(spec, bands: 4).encodedData(as: .png)
+        let bandData = try CGImage.grayscaleBands(4, width: 32, height: 32).encodedData(as: .png)
         let thumbPalette = try await ImagePalette.extract(from: .data(bandData), count: 3)
         #expect(thumbPalette != nil)
 
@@ -224,9 +198,9 @@ struct ImagingUnitTests {
         expectNoDifference(pngProps.pixelHeight, height)
 
         let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
-        let pixels = try OffscreenCanvas.rgba8Pixels(from: decodedPNG, gamut: .displayP3)
+        let pixels = try decodedPNG.rgba8()
         let preview = try await revision.preview(maximumPixelDimension: height)
-        let previewPixels = try OffscreenCanvas.rgba8Pixels(from: preview, gamut: .displayP3)
+        let previewPixels = try preview.rgba8()
         let topOffset = (10 * decodedPNG.width + 10) * 4
         let bottomOffset = ((decodedPNG.height - 10) * decodedPNG.width + 10) * 4
         #expect(pixels[topOffset] > pixels[topOffset + 2])
@@ -244,8 +218,8 @@ struct ImagingUnitTests {
         try ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
         let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
         let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
-        let defaultPixels = try OffscreenCanvas.rgba8Pixels(from: defaultImage)
-        let customPixels = try OffscreenCanvas.rgba8Pixels(from: customImage)
+        let defaultPixels = try defaultImage.rgba8()
+        let customPixels = try customImage.rgba8()
         let pixelsMatch = zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 }
         #expect(pixelsMatch)
 
@@ -264,34 +238,32 @@ struct ImagingUnitTests {
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
         #expect(throws: RenderingError.self) { try ImageStreamExporter.export(revision, to: remoteURL) }
 
-        let tempFiles = try FileManager.default.contentsOfDirectory(at: URL.temporaryDirectory, includingPropertiesForKeys: nil)
-        expectNoDifference(tempFiles.map(\.lastPathComponent).filter { name in name.hasPrefix("imaging-export-") }, [])
+        let outputs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        expectNoDifference(Set(outputs.map(\.lastPathComponent)), Set([pngURL, defaultURL, customURL, tiffURL].map(\.lastPathComponent)))
     }
 
-    @Test(.metal4) func evictsCacheEntriesByLRUFrameTTLIdleClockPressureAndPrepareInvalidationRace() async throws {
-        let device = try #require(MetalRequirement.selected)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
-        descriptor.storageMode = .private
-        let texture = try #require(device.makeTexture(descriptor: descriptor))
-
-        let clock = TestClock()
-        let cache = RasterCache(configuration: .init(frameTTL: 3, maxEntriesPerTier: 2), clock: clock)
-        let pixels = CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
+    @Test(.metal4) func evictsStaleTexturesAndRetainsPinnedEdits() throws {
+        let device = try MetalDevice.current
+        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
+        let clock = ScheduledClock()
+        let policy = RasterCache.Configuration(frameTTL: 3, idleDuration: .seconds(4), maxEntriesPerTier: 2)
+        let cache = RasterCache(configuration: policy, clock: clock)
+        let pixels = CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
         let revisionA = try RasterRevision(pixels)
         let revisionD = try RasterRevision(pixels)
         let keyA = RasterCacheKey(tier: .editBake, revision: revisionA, on: device)
         let keyB = RasterCacheKey(tier: .editBake, revision: try RasterRevision(pixels), on: device)
         let keyC = RasterCacheKey(tier: .editBake, revision: try RasterRevision(pixels), on: device)
         let keyD = RasterCacheKey(tier: .editBake, revision: revisionD, on: device)
-        try cache.store(texture, for: keyA, pinned: false)
-        try cache.store(texture, for: keyB, pinned: false)
+        try cache.store(texture, for: keyA)
+        try cache.store(texture, for: keyB)
         #expect(cache.texture(for: keyA) != nil)
-        try cache.store(texture, for: keyC, pinned: false)
+        try cache.store(texture, for: keyC)
         let evictedB = cache.texture(for: keyB) == nil
         #expect(evictedB)
         #expect(cache.texture(for: keyA) != nil)
-        try cache.store(texture, for: keyA, pinned: false)
-        try cache.store(texture, for: keyD, pinned: false)
+        try cache.store(texture, for: keyA)
+        try cache.store(texture, for: keyD)
         let evictedC = cache.texture(for: keyC) == nil
         #expect(evictedC)
         #expect(cache.texture(for: keyA) != nil)
@@ -299,70 +271,65 @@ struct ImagingUnitTests {
         cache.invalidate(revisionD)
         expectNoDifference(cache.count, 0)
 
-        let pinnedKey = RasterCacheKey(tier: .editBake, revision: revisionA, on: device)
         let viewportKey = RasterCacheKey(tier: .viewportLayer, revision: revisionA, on: device)
         let cropKey = RasterCacheKey(tier: .postCrop, revision: revisionA, on: device)
-        try cache.store(texture, for: pinnedKey, pinned: true)
-        try cache.store(texture, for: viewportKey, pinned: false)
-        try cache.store(texture, for: cropKey, pinned: false)
+        try cache.store(texture, for: keyA, pinned: true)
+        try cache.store(texture, for: viewportKey)
+        try cache.store(texture, for: cropKey)
         expectNoDifference(cache.count, 3)
-
-        let warningEvicted = cache.applyMemoryPressure(.warning)
-        expectNoDifference(warningEvicted, 2)
+        expectNoDifference(cache.applyMemoryPressure(.warning), 2)
         expectNoDifference(cache.count, 1)
 
-        try cache.store(texture, for: viewportKey, pinned: false)
-        cache.advanceFrame()
-        cache.advanceFrame()
+        try cache.store(texture, for: viewportKey)
+        (1..<policy.frameTTL).forEach { _ in cache.advanceFrame() }
         #expect(cache.texture(for: viewportKey) != nil)
-        cache.advanceFrame()
-        cache.advanceFrame()
-        #expect(cache.texture(for: viewportKey) != nil)
-        cache.advanceFrame()
-        cache.advanceFrame()
-        cache.advanceFrame()
+        (1..<policy.frameTTL).forEach { _ in cache.advanceFrame() }
+        expectNoDifference(cache.count(in: .viewportLayer), 1)
+        expectNoDifference(cache.advanceFrame(), 1)
         expectNoDifference(cache.count(in: .viewportLayer), 0)
 
-        try cache.store(texture, for: cropKey, pinned: false)
-        await clock.advance(by: .seconds(4))
-        let idleEvicted = cache.sweepExpired()
-        expectNoDifference(idleEvicted, 1)
+        try cache.store(texture, for: cropKey)
+        clock.advance(by: policy.idleDuration - .nanoseconds(1))
+        expectNoDifference(cache.sweepExpired(), 0)
+        clock.advance(by: .nanoseconds(1))
+        expectNoDifference(cache.sweepExpired(), 1)
 
-        try cache.store(texture, for: viewportKey, pinned: false)
-        let criticalEvicted = cache.applyMemoryPressure(.critical)
-        expectNoDifference(criticalEvicted, 1)
-        expectNoDifference(cache.count, 1)
+        try cache.store(texture, for: viewportKey)
+        expectNoDifference(cache.applyMemoryPressure(.critical), 1)
+        #expect(cache.texture(for: keyA) != nil)
 
         let maxTTLCache = RasterCache(configuration: .init(frameTTL: .max), clock: clock)
-        try maxTTLCache.store(texture, for: viewportKey, pinned: false)
+        try maxTTLCache.store(texture, for: viewportKey)
         expectNoDifference(maxTTLCache.advanceFrame(), 0)
+    }
 
-        let raceRevision = try RasterRevision(pixels)
+    @Test(.metal4) func invalidatedPreparationCompletesForBothWaitersWithoutPublishing() async throws {
+        let device = try MetalDevice.current
+        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
+        let cache = RasterCache()
+        let raceRevision = try RasterRevision(CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: texture.width, height: texture.height)))
         let raceKey = RasterCacheKey(tier: .viewportLayer, revision: raceRevision, on: device)
-        let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
         let (releaseStream, releaseContinuation) = AsyncStream<Void>.makeStream()
-        let prepareTask = Task { () async throws -> Int in
+        let prepareTask = Task.immediate { () async throws -> Int in
             let committed = try await cache.prepare(raceKey) { () async throws(RenderingError) in
-                enteredContinuation.yield()
                 _ = await releaseStream.first { _ in true }
                 return texture
             }
             return committed.width
         }
-        _ = await enteredStream.first { _ in true }
         let coalesced = Task.immediate { try await cache.prepare(raceKey) { () async throws(RenderingError) in throw RenderingError(.renderFailed(nil)) }.width }
         cache.invalidate(raceRevision)
         releaseContinuation.yield()
         releaseContinuation.finish()
         let preparedWidth = try await prepareTask.value
         let coalescedWidth = try await coalesced.value
-        expectNoDifference(preparedWidth, 8)
-        expectNoDifference(coalescedWidth, 8)
-        let raceCleared = cache.texture(for: raceKey) == nil
-        #expect(raceCleared)
+        expectNoDifference(preparedWidth, texture.width)
+        expectNoDifference(coalescedWidth, texture.width)
+        let cleared = cache.texture(for: raceKey) == nil
+        #expect(cleared)
 
         let (stream, continuation) = AsyncStream<MemoryPressure>.makeStream()
-        try cache.store(texture, for: viewportKey, pinned: false)
+        try cache.store(texture, for: raceKey)
         let pressureTask = cache.observePressure(stream)
         continuation.yield(.warning)
         continuation.finish()

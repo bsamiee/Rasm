@@ -225,8 +225,6 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let device = destination.device
         let presetParameters = preset.parameters
         let countValue = max(1, Int(count ?? presetParameters.count))
-        let byteLength = countValue * MemoryLayout<ParticleState>.stride
-        try RenderingError.require(byteLength <= device.maxBufferLength, .capacity(countValue, limit: device.maxBufferLength / MemoryLayout<ParticleState>.stride))
         try RenderingError.require(destination.device === graph.commandQueue.device && session.device === device, .sameDevice)
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
         let behavior = dynamics ?? preset.dynamics
@@ -238,12 +236,12 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let offsets = palette.map(\.count).reductions(0, +)
         let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
         let state = try session.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset.size, seed), in: graph) { () throws(RenderingError) in
-            let current = try session.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleState")
+            let current = try device.buffer(of: ParticleState.self, count: countValue, options: .storageModeShared, label: "Effects.ParticleState")
             let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, color: .zero, life: 0, size: preset.size, active: 0, seed: seed &+ UInt32(index)) }
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
             _ = unsafe UnsafeMutableBufferPointer(start: particles, count: countValue).initialize(from: initial)
-            let previous = try session.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticlePrevious")
-            let liveIndices = try session.makeBuffer(length: countValue * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Effects.ParticleLiveIndices")
+            let previous = try device.buffer(of: ParticleState.self, count: countValue, label: "Effects.ParticlePrevious")
+            let liveIndices = try device.buffer(of: UInt32.self, count: countValue, label: "Effects.ParticleLiveIndices")
             return (current: current, previous: previous, liveIndices: liveIndices)
         }
         let selected = gravity ?? presetParameters.gravity
@@ -257,7 +255,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let paletteRanges = try graph.scratch.allocate(ranges.span)
         let paletteCount = try graph.scratch.allocate(UInt32(ranges.count))
         let particles = Pass.Grid.threads(MTLSize(width: countValue, height: 1, depth: 1))
-        try graph.encode(Pass.copy(from: state.current, to: state.previous, size: byteLength), label: "Effects.ParticlePrevious")
+        try graph.encode(Pass.copy(from: state.current, to: state.previous, size: state.current.length), label: "Effects.ParticlePrevious")
         let company =
             try behavior.flocks.map { flock throws(RenderingError) in try Self.neighbors(of: state.previous, count: countValue, extent: extent, flock: flock, session: session, into: &graph) } ?? []
         let curlScale = max(behavior.curlScale ?? extent.min() / 2, 1)
@@ -275,11 +273,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let intermediate =
             try destination.usage.contains(.renderTarget)
             ? nil : session.makeTexture(width: destination.width, height: destination.height, pixelFormat: destination.pixelFormat, label: "Effects.ParticleRender", usage: .renderTarget)
-        let descriptor = MTL4RenderPassDescriptor()
-        descriptor.colorAttachments[0].texture = intermediate ?? destination
-        descriptor.colorAttachments[0].loadAction = .clear
-        descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        descriptor.colorAttachments[0].storeAction = .store
+        let descriptor = MTL4RenderPassDescriptor.color(intermediate ?? destination, load: .clear)
         let readers = [state.liveIndices, state.current, indirect.buffer].map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
         try graph.renderPass(descriptor: descriptor, label: "Effects.ParticleRender", usages: readers) { scope throws(RenderingError) in
             scope.setRenderPipelineState(renderPipeline)
@@ -309,8 +303,8 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let size = SIMD2<UInt32>((extent / cellSize).rounded(.up))
         let (points, neighbors) = try session.resources(of: Dynamics.Flocking.self, for: count, in: graph) { () throws(RenderingError) in
             (
-                try session.makeBuffer(length: count * MemoryLayout<SIMD2<Float>>.stride, options: .storageModePrivate, label: "Effects.ParticlePoints"),
-                try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Effects.ParticleNeighbors")
+                try session.device.buffer(of: SIMD2<Float>.self, count: count, label: "Effects.ParticlePoints"),
+                try session.device.buffer(of: SIMD4<Float>.self, count: count, label: "Effects.ParticleNeighbors")
             )
         }
         let grid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))

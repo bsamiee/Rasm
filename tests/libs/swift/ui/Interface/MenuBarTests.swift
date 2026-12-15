@@ -53,12 +53,18 @@ struct MenuBarTests {
         expectNoDifference(columns.count, 18)
 
         let renderer = StatusItemGlyphRenderer()
-        (0..<70).forEach { index in
+        let smaller = renderer.image(for: sanitized, barHeight: sanitized.pointHeight / 2)
+        expectNoDifference(smaller.size, CGSize(width: sanitized.pointWidth / 2, height: sanitized.pointHeight / 2))
+        let restored = renderer.image(for: sanitized)
+        expectNoDifference(restored.size, sanitized.pointSize)
+        #expect(restored.isTemplate)
+        (0..<StatusItemGlyphRenderer.maximumCacheCount).forEach { index in
             let spec = StatusItemGlyphSpec(badge: index.isMultiple(of: 2) ? .dot : .pill("\(index)"), stackedLines: StatusItemStackedLines(top: "\(index)", bottom: "ms"), sparklineValues: [0.2, 0.8])
-            let image = renderer.image(for: spec)
-            #expect(image.isTemplate)
+            _ = renderer.image(for: spec)
         }
         expectNoDifference(renderer.cache.count, StatusItemGlyphRenderer.maximumCacheCount)
+        let evicted = renderer.cache[sanitized] == nil
+        #expect(evicted)
 
         let baseImage = NSImage(size: CGSize(width: 16, height: 16))
         let customSpec = StatusItemGlyphSpec(badge: .pill("3"), hasStatusDot: true)
@@ -75,12 +81,13 @@ struct MenuBarTests {
     @MainActor @Test(.temporaryDirectory) func preferencePreservationAndHostedMenuOrdering() throws {
         let folder = try #require(TemporaryDirectory.current)
         let defaults = try #require(UserDefaults(suiteName: folder.appending(component: "preferences").path(percentEncoded: false)))
-        let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: "RelayStatus")
-        let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: "RelayStatus")
+        let name = folder.lastPathComponent
+        let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: name)
+        let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: name)
         defaults.set(false, forKey: visibleKey)
         defaults.set(184.5, forKey: positionKey)
 
-        let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
+        let preserved = StatusItemPreferenceKeys.preservedValues(for: name, in: defaults)
         defaults.set(true, forKey: visibleKey)
         StatusItemPreferenceKeys.restore(preserved, into: defaults)
         expectNoDifference(defaults.bool(forKey: visibleKey), false)
@@ -139,12 +146,16 @@ struct MenuBarTests {
         expectNoDifference(handledEvents, 1)
     }
 
-    @MainActor @Test func statusItemSessionDisablesAndTearsDownCleanly() {
-        let session = StatusItemSession(autosaveName: "WindowingTestDisabledItem") {}
-        session.isEnabled = false
-        #expect(!session.isEnabled)
-        #expect(!session.isPresented)
-        session.tearDownSession()
-        expectNoDifference(session.visibilityState(), .hiddenNoProxy)
+    @MainActor @Test func installingAnEditMenuPreservesExistingResponderActions() throws {
+        let main = NSMenu()
+        main.installEditMenu()
+        let edit = try #require(main.items.first?.submenu)
+        let copy = try #require(edit.items.first { $0.action == #selector(NSText.copy(_:)) })
+        main.installEditMenu()
+        expectNoDifference(main.items.count, 1)
+        #expect(main.items.first?.submenu === edit)
+        expectNoDifference(copy.keyEquivalent, "c")
+        let usesResponderChain = copy.target == nil
+        #expect(usesResponderChain)
     }
 }

@@ -46,7 +46,6 @@ public struct ViewportVisibility: Sendable {
         intermediate: any MTLTexture, to target: any MTLTexture, into graph: inout PassGraph, slices: Int = 2, steps: Int = 6
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
-        try validateViewportTextures(target: target, inputs: [intermediate] + surface.textures, device: device, usage: .shaderWrite)
         let sampling = SIMD4(max(1e-5, radius), max(1e-6, thickness), max(0, strength), Float(min(max(1, slices), 8)))
         let seed = SIMD4(Float(bitPattern: sequence), Float(min(max(1, steps), 16)), 0, 0)
         let measure = try viewportComputePass(

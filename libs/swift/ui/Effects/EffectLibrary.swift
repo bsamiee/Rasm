@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import CoreGraphics
 public import Foundation
 @unsafe @preconcurrency public import Metal
@@ -33,7 +34,8 @@ public enum EffectLibrary: Sendable {
         WarpFunction.self, InterfaceFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, ShaderTransition.Single.self
     ]
 
-    internal static func stitchableDescriptors(image: Image) -> [(shader: Shader, usage: Shader.UsageType)] {
+    private static var stitchablePasses: [InlinePass] {
+        let image = Image(systemName: "square.fill")
         func draws(of family: (some EffectFunction).Type) -> [InlinePass] { family.allCases.map { function in EffectDraw(function, UInt32.zero, image: function.readsImage ? image : nil).inline } }
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
         let transitions: [ImageTransition] = [
@@ -46,25 +48,21 @@ public enum EffectLibrary: Sendable {
             ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
         ]
         let effects = charts + transitions.flatMap { transition in [transition.frame(at: 0.5), transition.frame(at: 0.5, to: image)] }
-        let passes = [EffectDraw.unchanged.inline] + families.flatMap { family in draws(of: family) } + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
-        return passes.map { pass in (pass.configuration.shader, pass.configuration.usage) } + [(GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false), .layerEffect)]
+        let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
+        return [InlinePass.disabled, .layer(glyphs, maxSampleOffset: .zero)] + families.flatMap { family in draws(of: family) }
+            + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
     }
 
-    public static func prewarm() async -> [RenderingError] {
-        await withTaskGroup(of: RenderingError?.self) { group in
-            stitchableDescriptors(image: Image(systemName: "square.fill")).forEach { shader, usage in
-                group.addTask {
-                    let compiled = await Result { () async throws(RenderingError) in
-                        try await RenderingError.bridging(as: { error in .pipelineCompilationFailed(shader.function.name, error) }) { try await shader.compile(as: usage) }
-                    }
-                    return switch compiled {
-                    case .failure(let error): error
-                    case .success: nil
-                    }
-                }
-            }
-            return await group.compactMap(\.self).reduce(into: []) { failures, failure in failures.append(failure) }
+    @concurrent public static func prewarm(_ passes: [InlinePass]? = nil) async -> [RenderingError] {
+        let limit = MTLCreateSystemDefaultDevice()?.maximumConcurrentCompilationTaskCount
+        let results = await (passes ?? stitchablePasses).concurrentMap(maxConcurrent: limit) { pass -> RenderingError? in
+            let (shader, _, usage) = pass.configuration
+            do throws(RenderingError) {
+                try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
+                return nil
+            } catch { return error }
         }
+        return results.compactMap(\.self)
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?)
@@ -74,28 +72,16 @@ public enum EffectLibrary: Sendable {
         case nil: return (renderer, nil)
         case .some:
             let library = try renderer.pipelineLibrary(bundle: bundle)
-            let failure = await withTaskGroup(of: RenderingError?.self) { group in
-                pipelines.forEach { pipeline in
-                    _ = group.addTaskUnlessCancelled {
-                        do throws(RenderingError) {
-                            switch pipeline {
-                            case .compute(let function, let constants):
-                                _ = try await library.computePipeline(functionName: function, constantValues: constants, reflection: PipelineLibrary.bindingReflection)
-                            case .render(let vertex, let fragment, let blend, let constants):
-                                _ = try await library.renderPipeline(
-                                    vertexFunction: vertex, fragmentFunction: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: constants,
-                                    reflection: PipelineLibrary.bindingReflection)
-                            }
-                            return nil
-                        } catch { return error }
-                    }
+            _ = try await pipelines.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
+                try RenderingError.checkCancellation()
+                switch pipeline {
+                case .compute(let function, let constants): _ = try await library.computePipeline(functionName: function, constantValues: constants, reflection: PipelineLibrary.bindingReflection)
+                case .render(let vertex, let fragment, let blend, let constants):
+                    _ = try await library.renderPipeline(
+                        vertexFunction: vertex, fragmentFunction: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: constants, reflection: PipelineLibrary.bindingReflection)
                 }
-                return await group.compactMap(\.self).first { _ in true }
             }
-            switch failure {
-            case let failure?: throw failure
-            case nil: return (renderer, library)
-            }
+            return (renderer, library)
         }
     }
 
@@ -113,9 +99,7 @@ public enum EffectLibrary: Sendable {
     // --- [ENCODING]
 
     internal static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: FunctionConstants = [:], grid: Pass.Grid? = nil) -> Pass {
-        let textureBindings = textures.enumerated().map { index, texture in (Pass.Binding.texture(index), texture.map(Pass.Argument.texture) ?? .optionalTexture(nil)) }
-        let bufferBindings = buffers.enumerated().map { index, argument in (Pass.Binding.buffer(index), argument) }
-        return Pass(function, bindings: Dictionary(uniqueKeysWithValues: textureBindings + bufferBindings), library: .bundle(bundle), constants: constants, grid: grid)
+        Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
     internal static func seed(_ function: String, arguments: any MTLBuffer, record: Int = 0, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = []) -> Pass {

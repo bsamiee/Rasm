@@ -1,7 +1,9 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+internal import ImagingLayout
 public import Metal
+public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,7 +33,18 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
 
     public var cgColorSpace: CGColorSpace? { CGColorSpace(name: name) }
 
-    fileprivate var usesDisplayP3: Bool { self == .extendedLinearDisplayP3 || self == .displayP3 }
+    package var displayEncoding: DisplayEncoding {
+        switch self {
+        case .extendedLinearSRGB: .linearSRGB
+        case .extendedLinearDisplayP3: .linearDisplayP3
+        case .displayP3: .displayP3
+        case .extendedSRGB, .sRGB: .srgb
+        }
+    }
+
+    package var linear: Self { displayEncoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB }
+
+    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
 }
 
 public enum DynamicRangeMode: Hashable, Sendable {
@@ -64,6 +77,28 @@ public enum DynamicRangeMode: Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+extension PixelEncoding {
+    public init(space: PixelColorSpace, alpha: PixelAlpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
+
+    public init?(contract: PixelContract, role: ColorRole) {
+        switch contract.pixelColorSpace(for: role) {
+        case let space?: self.init(space: space)
+        case nil: return nil
+        }
+    }
+
+    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
+}
+
+extension DisplayEncoding {
+    package var linear: Self {
+        switch self {
+        case .linearSRGB, .srgb: .linearSRGB
+        case .linearDisplayP3, .displayP3: .linearDisplayP3
+        }
+    }
+}
+
 public struct PixelContract: Hashable, Sendable {
     // --- [CONSTANTS]
 
@@ -73,62 +108,48 @@ public struct PixelContract: Hashable, Sendable {
     // --- [PROPERTIES]
 
     public let dynamicRange: DynamicRangeMode
-    public let prefersDisplayP3: Bool
-    private let drawableOverride: Drawable?
-
-    private struct Drawable: Hashable, Sendable {
-        let pixelFormat: MTLPixelFormat
-        let colorSpace: PixelColorSpace
-    }
-
-    public var drawablePixelFormat: MTLPixelFormat { pixelFormat(for: .drawable) }
-
-    public var drawableColorSpace: PixelColorSpace {
-        drawableOverride?.colorSpace ?? (dynamicRange.isExtended ? (prefersDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB) : (prefersDisplayP3 ? .displayP3 : .sRGB))
-    }
+    public let drawablePixelFormat: MTLPixelFormat
+    public let drawableColorSpace: PixelColorSpace
+    public var prefersDisplayP3: Bool { drawableColorSpace.linear == .extendedLinearDisplayP3 }
 
     public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true) {
-        self.dynamicRange = dynamicRange.normalized
-        self.prefersDisplayP3 = prefersDisplayP3
-        self.drawableOverride = nil
+        let space: PixelColorSpace = prefersDisplayP3 ? .displayP3 : .sRGB
+        self.init(drawablePixelFormat: dynamicRange.isExtended ? .rgba16Float : .bgr10a2Unorm, colorSpace: dynamicRange.isExtended ? space.linear : space, dynamicRange: dynamicRange)
     }
 
     public init(drawablePixelFormat: MTLPixelFormat, colorSpace: PixelColorSpace, dynamicRange: DynamicRangeMode) {
         self.dynamicRange = dynamicRange.normalized
-        self.prefersDisplayP3 = colorSpace.usesDisplayP3
-        self.drawableOverride = Drawable(pixelFormat: drawablePixelFormat, colorSpace: colorSpace)
+        self.drawablePixelFormat = drawablePixelFormat
+        self.drawableColorSpace = colorSpace
     }
 
     // --- [FORMATS]
 
-    public func pixelFormat(for role: ColorRole) -> MTLPixelFormat { traits(for: role).pixel }
+    public func pixelFormat(for role: ColorRole) -> MTLPixelFormat {
+        switch role {
+        case .working, .intermediate: .rgba16Float
+        case .drawable: drawablePixelFormat
+        case .mask: .r8Unorm
+        }
+    }
 
-    public func ciFormat(for role: ColorRole) -> CIFormat { traits(for: role).ci }
+    public func ciFormat(for role: ColorRole) -> CIFormat {
+        let format = pixelFormat(for: role)
+        return format == .bgr10a2Unorm ? .RGB10 : format.bitmapFormat ?? .RGBAh
+    }
 
-    public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode { traits(for: role).alpha }
+    public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode { role == .mask ? .none : .premultiplied }
 
-    public func colorSpaceName(for role: ColorRole) -> CFString? { traits(for: role).space?.name }
-
-    private func traits(for role: ColorRole) -> (pixel: MTLPixelFormat, ci: CIFormat, alpha: CIRenderDestinationAlphaMode, space: PixelColorSpace?) {
-        let linear: PixelColorSpace = prefersDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB
-        return switch role {
-        case .working, .intermediate: (.rgba16Float, .RGBAh, .premultiplied, linear)
-        case .drawable:
-            switch drawableOverride?.pixelFormat ?? (dynamicRange.isExtended ? .rgba16Float : .bgr10a2Unorm) {
-            case .rgba16Float: (.rgba16Float, .RGBAh, .premultiplied, drawableColorSpace)
-            case .bgra8Unorm: (.bgra8Unorm, .BGRA8, .premultiplied, drawableColorSpace)
-            case .bgra8Unorm_srgb: (.bgra8Unorm_srgb, .BGRA8, .premultiplied, drawableColorSpace)
-            case .rgba8Unorm: (.rgba8Unorm, .RGBA8, .premultiplied, drawableColorSpace)
-            case .rgba8Unorm_srgb: (.rgba8Unorm_srgb, .RGBA8, .premultiplied, drawableColorSpace)
-            case .bgr10a2Unorm: (.bgr10a2Unorm, .RGB10, .premultiplied, drawableColorSpace)
-            case let format: (format, .RGBAh, .premultiplied, drawableColorSpace)
-            }
-        case .mask: (.r8Unorm, .R8, .none, nil)
+    public func pixelColorSpace(for role: ColorRole) -> PixelColorSpace? {
+        switch role {
+        case .working, .intermediate: drawableColorSpace.linear
+        case .drawable: drawableColorSpace
+        case .mask: nil
         }
     }
 
     public func colorSpace(for role: ColorRole) throws(RenderingError) -> CGColorSpace? {
-        try traits(for: role).space.map { space throws(RenderingError) in
+        try pixelColorSpace(for: role).map { space throws(RenderingError) in
             switch space.cgColorSpace {
             case let cgSpace?: cgSpace
             case nil: throw .init(.colorSpaceUnavailable(space))
@@ -181,6 +202,30 @@ enum ImagingContextCache {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLPixelFormat {
+    package var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }
+
+    var bitmapFormat: CIFormat? {
+        switch self {
+        case .a8Unorm: .A8
+        case .r8Unorm, .r8Unorm_srgb: .R8
+        case .r16Unorm: .R16
+        case .r16Float: .Rh
+        case .r32Float: .Rf
+        case .rg8Unorm, .rg8Unorm_srgb: .RG8
+        case .rg16Unorm: .RG16
+        case .rg16Float: .RGh
+        case .rg32Float: .RGf
+        case .rgba8Unorm, .rgba8Unorm_srgb: .RGBA8
+        case .bgra8Unorm, .bgra8Unorm_srgb: .BGRA8
+        case .rgba16Unorm: .RGBA16
+        case .rgba16Float: .RGBAh
+        case .rgba32Float: .RGBAf
+        default: nil
+        }
+    }
+}
 
 extension CGRect {
     var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }

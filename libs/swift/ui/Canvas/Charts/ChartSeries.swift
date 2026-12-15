@@ -26,11 +26,11 @@ public struct ChartSeries<Position: Plottable & Sendable>: Sendable {
         }
     }
 
-    public let id: String?
+    public let id: Int?
     public let name: String
     public let samples: [Sample]
 
-    public init(_ name: String, samples: [Sample], id: String? = nil) {
+    public init(_ name: String, samples: [Sample], id: Int? = nil) {
         self.id = id
         self.name = name
         self.samples = samples
@@ -41,9 +41,7 @@ extension ChartSeries.Sample: Equatable where Position: Equatable {}
 extension ChartSeries: Equatable where Position: Equatable {}
 
 public enum SeriesPlotStyle: Sendable {
-    case groupedBars
-    case stackedBars
-    case horizontalBars(stacked: Bool = false)
+    case bars(axis: Axis = .vertical, stacking: MarkStackingMethod? = nil)
     case line(interpolation: InterpolationMethod? = nil, area: Bool = false, minimumPointSpacing: CGFloat? = nil)
 }
 
@@ -171,7 +169,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     struct Observation: Hashable {
         let position: Position.PrimitivePlottable
         let value: Double
-        let series: String
+        let series: Int
         let name: String
         let run: Int
     }
@@ -210,9 +208,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     let scrollDomain: (span: Double, minimumWidth: Double)?
     let points: [Observation]
     let lineViewport: LineViewport?
-    let names: [String]
-    let labels: [String: String]
-    var seriesCount: Int { names.count }
+    let labels: OrderedDictionary<Int, String>
     let verticalDomain: Bool
     static var isCategorical: Bool { Position.PrimitivePlottable.self == String.self }
 
@@ -226,8 +222,8 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         let built = Self.buildRuns(series, isLine: isLine)
         let verticalDomain: Bool =
             switch style {
-            case .horizontalBars: true
-            case .groupedBars, .stackedBars, .line: false
+            case .bars(let axis, _): axis == .horizontal
+            case .line: false
             }
         let isCategorical = verticalDomain || Self.isCategorical
         let supplied = Array(series.lazy.flatMap(\.samples).compactMap { sample in sample.position?.primitivePlottable })
@@ -252,12 +248,11 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         self.extent = extent
         self.scrollDomain = scrollDomain
         self.points = points
-        let legend = built.seriesRanges.map { range in
-            let sample = built.observations[range.lowerBound]
-            return (sample.series, sample.name)
-        }
-        self.names = legend.map(\.0)
-        self.labels = Dictionary(uniqueKeysWithValues: legend)
+        self.labels = OrderedDictionary(
+            uniqueKeysWithValues: built.seriesRanges.map { range in
+                let sample = built.observations[range.lowerBound]
+                return (sample.series, sample.name)
+            })
         self.verticalDomain = verticalDomain
         self.lineViewport = Self.makeLineViewport(
             area: viewportArea, extrema: extrema, categories: categories, readings: readings, observations: built.observations, seriesRanges: built.seriesRanges, baseline: baseline)
@@ -292,25 +287,21 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     private static func buildRuns(
         _ series: [ChartSeries<Position>], isLine: Bool
     ) -> (observations: [Observation], isolated: [Observation], gaps: [(position: Position.PrimitivePlottable, value: Double, run: Int)], seriesRanges: [Range<Int>]) {
-        let populated = series.compactMap { item -> (id: String, name: String, runs: [ArraySlice<ChartSeries<Position>.Sample>])? in
+        let reserved = Dictionary(series.enumerated().compactMap { index, item in item.id.map { ($0, index) } }, uniquingKeysWith: { first, _ in first })
+        let available = (0...).lazy.filter { reserved[$0] == nil }
+        let populated = zip(series.enumerated(), available).compactMap { entry, fallback -> (id: Int, name: String, runs: [ArraySlice<ChartSeries<Position>.Sample>])? in
+            let (index, item) = entry
             let runs = item.samples.split { sample in sample.value == nil }
-            return runs.isEmpty ? nil : (item.id ?? item.name, item.name, runs)
+            let id = item.id.flatMap { reserved[$0] == index ? $0 : nil } ?? fallback
+            return runs.isEmpty ? nil : (id, item.name, runs)
         }
-        let usedLabels = Set(populated.lazy.map(\.id))
-        let nameGroups = Dictionary(grouping: populated.indices, by: { populated[$0].id })
-        let assigned = Dictionary(
-            uniqueKeysWithValues: nameGroups.flatMap { name, indices in
-                let alternatives = sequence(first: 2) { $0 + 1 }.lazy.map { "\(name) (\($0))" }.filter { !usedLabels.contains($0) }
-                return Array(zip(indices, chain(CollectionOfOne(name), alternatives)))
-            })
         let runStarts = populated.lazy.map(\.runs.count).reductions(Int.zero, +)
-        let namedRuns = zip(populated.indices, runStarts).map { index, firstRun -> [[Observation]] in
-            let (id, name, runs) = populated[index]
-            let seriesID = assigned[index] ?? id
+        let namedRuns = zip(populated, runStarts).map { entry, firstRun -> [[Observation]] in
+            let (id, name, runs) = entry
             return runs.enumerated().map { offset, samples in
                 samples.compactMap { sample in
                     switch (sample.position, sample.value) {
-                    case (let position?, let value?): Observation(position: position.primitivePlottable, value: value, series: seriesID, name: name, run: firstRun + offset)
+                    case (let position?, let value?): Observation(position: position.primitivePlottable, value: value, series: id, name: name, run: firstRun + offset)
                     default: nil
                     }
                 }
@@ -600,17 +591,17 @@ private struct ChartPlotHover: ViewModifier {
     }
 }
 
-struct ChartAppearance: ViewModifier {
+struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.pixelLength) private var pixelLength
 
-    let series: [String]
-    let overrides: [String: Color]
+    let series: [Series]
+    let overrides: [Series: Color]
     let showsAxes: Bool
-    var labels: [String: String]?
+    var labels: OrderedDictionary<Series, String>?
     var xLabel: (@MainActor (AxisValue) -> Text?)?
     var yLabel: (@MainActor (AxisValue) -> Text?)?
 
@@ -622,10 +613,7 @@ struct ChartAppearance: ViewModifier {
     func body(content: Content) -> some View {
         let palette = colors
         let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: chartStyle.axisLineWidthMultiplier)) : nil
-        let range = series.map { id in
-            let slot = id.utf8.reduce(UInt64.zero) { sum, byte in (sum &* 31) &+ UInt64(byte) } % UInt64(palette.count)
-            return overrides[id] ?? palette[Int(slot)]
-        }
+        let range = zip(series, palette.cycled()).map { id, color in overrides[id] ?? color }
         return chart(content, palette: palette, range: range).chartXAxis {
             axisStroke.map { stroke in
                 AxisMarks { tick in
@@ -665,12 +653,12 @@ struct ChartAppearance: ViewModifier {
         }
     }
 
-    private func legend(_ labels: [String: String], colors: [Color]) -> some View {
+    private func legend(_ labels: OrderedDictionary<Series, String>, colors: [Color]) -> some View {
         let indicatorSize = chartStyle.legendIndicatorSize ?? theme.spacing.xs
         return ForEach(Array(zip(series, colors)), id: \.0) { id, color in
             HStack(spacing: theme.spacing.xxs) {
                 Circle().fill(color).frame(width: indicatorSize, height: indicatorSize).accessibilityHidden(true)
-                Text(verbatim: labels[id] ?? id).font(theme.typography.caption)
+                labels[id].map { Text(verbatim: $0).font(theme.typography.caption) }
             }
         }
     }
@@ -678,13 +666,13 @@ struct ChartAppearance: ViewModifier {
     @ViewBuilder private func styled(_ content: Content, colors: [Color], range: [Color]) -> some View {
         switch series {
         case []: content.chartForegroundStyleScale(range: colors).foregroundStyle(colors[0])
-        default: content.chartForegroundStyleScale(domain: series, range: range).foregroundStyle(colors[0])
+        default: content.chartForegroundStyleScale(domain: series, range: range, type: .category).foregroundStyle(colors[0])
         }
     }
 }
 
 extension View {
-    public func chartAppearance(series: [String] = [], colors: [String: Color] = [:], showsAxes: Bool = true) -> some View {
+    public func chartAppearance<Series: Plottable & Hashable>(series: [Series], colors: [Series: Color] = [:], showsAxes: Bool = true) -> some View {
         modifier(ChartAppearance(series: Array(series.uniqued()), overrides: colors, showsAxes: showsAxes))
     }
 }

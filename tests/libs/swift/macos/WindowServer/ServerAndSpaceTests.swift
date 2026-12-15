@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -200,7 +201,7 @@ struct ServerAndSpaceTests {
                 return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
             })
 
-        async let emitted = topology.prefix(2).reduce(into: [DisplayTopology]()) { items, snapshot in items.append(snapshot) }
+        async let emitted = Array(topology.prefix(2))
         trigger.yield(())
         trigger.yield(())
         trigger.finish()
@@ -211,7 +212,46 @@ struct ServerAndSpaceTests {
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)
     }
 
-    @Test(.temporaryDirectory) func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() async throws {
+    @Test(.temporaryDirectory) func reparkWhileAnotherWindowStillUsesTheSpace() throws {
+        let directory = try #require(TemporaryDirectory.current)
+        let client = TestSpaceState()
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = display.insetBy(dx: 100, dy: 100)
+        client.state.withLock { state in
+            state.frames = [77: frame, 88: frame]
+            state.memberships = [77: [5], 88: [5]]
+        }
+        let registry = UnmanagedSpaceRegistry(client: client.makeUnmanagedClient(), stateDirectory: FilePath(directory.path(percentEncoded: false)))
+        let first = try registry.park(windowID: 77, displayBounds: display)
+        let second = try registry.park(windowID: 88, displayBounds: display)
+        expectNoDifference(first.placement, second.placement)
+        let restored = try registry.unpark(windowID: 77)
+        expectNoDifference(restored?.id, 77)
+        expectNoDifference(client.state.withLock(\.memberships), [77: [5], 88: [900]])
+        let repeated = try registry.park(windowID: 77, displayBounds: display)
+        expectNoDifference(repeated.placement, first.placement)
+        try registry.shutdown()
+        expectNoDifference(client.state.withLock(\.memberships), [77: [5], 88: [5]])
+        expectNoDifference(client.state.withLock(\.destroyedSpaces), [900])
+    }
+
+    @Test(.temporaryDirectory) func failedParkingReleasesTheEmptySpaceWithoutMovingTheOriginalWindow() throws {
+        let directory = try #require(TemporaryDirectory.current)
+        let client = TestSpaceState()
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        client.state.withLock { state in
+            state.frames[77] = display.insetBy(dx: 100, dy: 100)
+            state.memberships[77] = [5]
+            state.moveStatus = .cannotComplete
+        }
+        let registry = UnmanagedSpaceRegistry(client: client.makeUnmanagedClient(), stateDirectory: FilePath(directory.path(percentEncoded: false)))
+        #expect(throws: WindowServerError.self) { try registry.park(windowID: 77, displayBounds: display) }
+        try registry.shutdown()
+        expectNoDifference(client.state.withLock(\.memberships), [77: [5]])
+        expectNoDifference(client.state.withLock(\.destroyedSpaces), [900])
+    }
+
+    @Test(.temporaryDirectory) func recoversParkingJournalAndRestoresOffscreenFallback() throws {
         let dir = try #require(TemporaryDirectory.current)
         let spaceDouble = TestSpaceState()
         let journalURL = dir.appending(component: "spaces-journal.json")
@@ -254,7 +294,10 @@ struct ServerAndSpaceTests {
         expectNoDifference(restoredAfterRelaunch.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.memberships)[77], [5])
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900, 901])
+    }
 
+    @Test func nativeSpaceSwitchRequiresAnUnambiguousDisplay() async throws {
+        let spaceDouble = TestSpaceState()
         let displayUUID = UUID()
         let other = UUID()
         let switcher = try ServerConnection(
@@ -274,6 +317,17 @@ struct ServerAndSpaceTests {
         expectNoDifference(visibility.count, 1)
         expectNoDifference(visibility.first?.spaceIDs, [201, 202])
         expectNoDifference(visibility.first?.visible, true)
+    }
+
+    @Test func desktopNumbersExcludeFullScreenApplicationsButRelativeNavigationIncludesThem() async throws {
+        let display = ManagedDisplayRecord(displayUUID: UUID(), spaces: [SpaceRecord(id: 1), SpaceRecord(id: 2, rawType: 4), SpaceRecord(id: 3)], currentSpaceID: 1)
+        let client = TestSpaceState()
+        let connection = try ServerConnection(transport: client.makeSwitchTransport(displays: [display]))
+        let secondDesktop = try await connection.switchSpace(to: .space(2), settlingWithin: .zero)
+        expectNoDifference(secondDesktop.spaceID, 3)
+        let previous = try await connection.switchSpace(to: .previous, settlingWithin: .zero)
+        expectNoDifference(previous.spaceID, 2)
+        await #expect(throws: WindowServerError(.refused)) { try await connection.switchSpace(to: .space(3), settlingWithin: .zero) }
     }
 
     @Test func performsBatchedWindowTransactionsAndAppliesStrictCatalogFiltering() throws {

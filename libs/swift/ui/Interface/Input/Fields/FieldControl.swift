@@ -305,12 +305,12 @@ private struct SecureEntry: View {
             }
         }.onChange(of: focus.wrappedValue == .plain || isRevealFocused) { _, ownsFocus in (ownsFocus ? nil : remaskIfResigned)?() }.onChange(of: isEnabled) { _, enabled in
             (enabled ? nil : remaskIfResigned)?()
-        }.onWindowEvent { event, _ in
+        }.observeWindow(onEvent: { event, _ in
             switch event {
             case .resignedKey, .willResignActive, .willMiniaturize, .willClose: remaskIfResigned()
             default: ()
             }
-        }
+        })
     }
 
     private func remaskIfResigned() {

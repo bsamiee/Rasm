@@ -19,16 +19,9 @@ public struct ViewportGeometryBuffer<Element: BitwiseCopyable & Sendable>: Senda
     }
 
     public init(_ elements: [Element], device: any MTLDevice) throws(RenderingError) {
-        let stride = MemoryLayout<Element>.stride
-        let maximum = min(device.maxBufferLength / stride, Int(UInt32.max / 16))
-        let uploaded: (any MTLBuffer)? =
-            switch elements.count {
-            case 0: device.makeBuffer(length: stride, options: .storageModeShared)
-            case ..<(maximum + 1):
-                elements.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) } }
-            default: throw .init(.unmet(.capacity(elements.count, limit: maximum)))
-            }
-        buffer = try viewportResource(uploaded, .buffer(bytes: max(1, elements.count) * stride))
+        let maximum = Int(UInt32.max / 16)
+        try RenderingError.require(elements.count <= maximum, .capacity(elements.count, limit: maximum))
+        buffer = try device.buffer(copying: elements.span)
         count = elements.count
     }
 }

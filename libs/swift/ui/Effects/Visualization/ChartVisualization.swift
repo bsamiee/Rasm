@@ -19,18 +19,15 @@ public struct SeriesSamples: Sendable {
         self.count = count
     }
 
-    public init(_ values: [Float], on device: any MTLDevice) throws(RenderingError) {
-        try self.init(buffer: VisualizationStorage.shared(values, on: device, label: "SeriesInput"), count: values.count)
-    }
+    public init(_ values: [Float], on device: any MTLDevice) throws(RenderingError) { try self.init(buffer: device.buffer(copying: values.span, label: "SeriesInput"), count: values.count) }
 
     fileprivate func reduce(_ range: Range<Int>, columns: Int, block: Int = 0) throws(RenderingError) -> (pass: Pass, output: any MTLBuffer) {
         try RenderingError.require(!range.isEmpty && range.lowerBound >= 0 && range.upperBound <= count && columns > 0 && columns <= Int(UInt32.max) / 2, .parameters)
-        let output = try VisualizationStorage.buffer(on: buffer.device, length: 2 * columns * MemoryLayout<SIMD4<Float>>.stride, label: "SeriesColumns")
+        let output = try buffer.device.buffer(of: SIMD4<Float>.self, count: 2 * columns, label: "SeriesColumns")
         return (
-            Pass(
-                "chart_reduce",
-                ["values": .buffer(buffer, offset: offset), "columns": .buffer(output), "size": .value(SIMD4(UInt32(range.count), UInt32(columns), UInt32(range.lowerBound), UInt32(block)))],
-                library: .bundle(EffectLibrary.bundle), grid: .threadgroups(VisualizationStorage.grid(columns), threadsPerThreadgroup: VisualizationStorage.grid(32))), output
+            EffectLibrary.pass(
+                "chart_reduce", buffers: [.buffer(buffer, offset: offset), .buffer(output), .value(SIMD4(UInt32(range.count), UInt32(columns), UInt32(range.lowerBound), UInt32(block)))],
+                grid: .threadgroups(RasterVisualization.grid(columns), threadsPerThreadgroup: RasterVisualization.grid(32))), output
         )
     }
 }
@@ -73,15 +70,11 @@ public enum ChartVisualization: Sendable {
         fileprivate func accumulate(_ points: any MTLBuffer, count: Int) throws(RenderingError) -> (passes: [Pass], bins: any MTLBuffer) {
             let device = points.device
             let cells = UInt64(dimensions.x) * UInt64(dimensions.y)
-            let stride = MemoryLayout<UInt32>.stride
-            let limit = min(device.maxBufferLength / stride, Int(UInt32.max))
-            try RenderingError.require(cells <= UInt64(limit), .capacity(Int(clamping: cells), limit: limit))
+            try RenderingError.require(cells <= UInt32.max, .capacity(Int(clamping: cells), limit: Int(UInt32.max)))
             try RenderingError.require(count >= 0 && count <= Int(UInt32.max) && count <= points.length / MemoryLayout<SIMD2<Float>>.stride, .parameters)
-            let buffer = try VisualizationStorage.buffer(on: device, length: Int(cells) * stride, label: "DensityBins")
+            let buffer = try device.buffer(of: UInt32.self, count: Int(cells), label: "DensityBins")
             let clear = Pass.fill(buffer, range: 0..<buffer.length, value: 0)
-            let deposit = Pass(
-                "density_accumulate", ["points": .buffer(points), "bins": .buffer(buffer), "grid": .value(packed), "extent": .value(dimensions)], library: .bundle(EffectLibrary.bundle),
-                grid: .threads(VisualizationStorage.grid(count)))
+            let deposit = EffectLibrary.pass("density_accumulate", buffers: [.buffer(points), .buffer(buffer), .value(packed), .value(dimensions)], grid: .threads(RasterVisualization.grid(count)))
             return (count == 0 ? [clear] : [clear, deposit], buffer)
         }
     }
@@ -127,7 +120,7 @@ public enum ChartVisualization: Sendable {
             self.opacity = opacity
         }
 
-        fileprivate var packed: ScatterMarkRecord { ScatterMarkRecord(location: location, radius: radius, shape: shape.tag, category: category, opacity: VisualizationStorage.unit(opacity)) }
+        fileprivate var packed: ScatterMarkRecord { ScatterMarkRecord(location: location, radius: radius, shape: shape.tag, category: category, opacity: RasterVisualization.unit(opacity)) }
     }
 
     public struct TreemapNode: Sendable {
@@ -161,23 +154,22 @@ public enum ChartVisualization: Sendable {
         _ samples: SeriesSamples, into target: any MTLTexture, values: ClosedRange<Float>, color: SIMD4<Float>, width: Float, fill: VisualizationRamp, range: Range<Int>? = nil, baseline: Float = 0,
         fillOpacity: Float = 1, load: MTLLoadAction = .load
     ) throws(RenderingError) -> [Pass] {
-        try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
+        try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(target.device === samples.buffer.device, .sameDevice)
         try RenderingError.require(width.isFinite && width > 0 && baseline.isFinite, .parameters)
-        let extent = VisualizationStorage.extent(target)
-        let bounds = try VisualizationStorage.scale(values)
+        let extent = RasterVisualization.extent(target)
+        let bounds = try RasterVisualization.scale(values)
         let requested = range ?? 0..<samples.count
         try RenderingError.require(!requested.isEmpty && requested.lowerBound >= 0 && requested.upperBound <= samples.count, .parameters)
         let count = min(target.width, requested.count)
         let reduced = try samples.reduce(requested, columns: count)
-        let uniforms = SeriesStyleRecord(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, VisualizationStorage.unit(fillOpacity), 0), line: color)
+        let uniforms = SeriesStyleRecord(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, RasterVisualization.unit(fillOpacity), 0), line: color)
         let draw = Pass(
             vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
             library: .bundle(EffectLibrary.bundle),
-            [
-                "columns": .buffer(reduced.output), "config": .value(uniforms), "ramp": .buffer(try VisualizationStorage.shared(fill.stops, on: target.device, label: "SeriesRamp")),
-                "counts": .value(SIMD2(UInt32(count), fill.count))
-            ])
+            fragmentBindings: Pass.bindings(buffers: [
+                .buffer(reduced.output), .value(uniforms), .buffer(try target.device.buffer(copying: fill.stops.span, label: "SeriesRamp")), .value(SIMD2(UInt32(count), fill.count))
+            ]))
         return [reduced.pass, draw]
     }
 
@@ -185,7 +177,7 @@ public enum ChartVisualization: Sendable {
         _ samples: SeriesSamples, into target: any MTLTexture, peak: Float, form: WaveformStyle, playhead: Float, played: SIMD4<Float>, remaining: SIMD4<Float>, range: Range<Int>? = nil,
         rmsContrast: Float = 0.35, load: MTLLoadAction = .load
     ) throws(RenderingError) -> [Pass] {
-        try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
+        try target.validateWrite(usage: .renderTarget)
         let (width, gap, envelope): (Float, Float, Float) =
             switch form {
             case .bars(let width, let gap): (width, max(0, gap), 0)
@@ -200,16 +192,16 @@ public enum ChartVisualization: Sendable {
         let bucketMinimum = max(1, (max(0, requested.count) + targetCount - 1) / targetCount)
         let stride = 1 << (Int.bitWidth - (bucketMinimum - 1).leadingZeroBitCount)
         let aligned = (max(0, requested.lowerBound) / stride) * stride
-        let extent = VisualizationStorage.extent(target)
+        let extent = RasterVisualization.extent(target)
         let uniforms = WaveformStyleRecord(
-            viewport: SIMD4(extent.x, extent.y, peak, envelope), settings: SIMD4(VisualizationStorage.unit(playhead), gap, width, VisualizationStorage.unit(rmsContrast)), played: played,
+            viewport: SIMD4(extent.x, extent.y, peak, envelope), settings: SIMD4(RasterVisualization.unit(playhead), gap, width, RasterVisualization.unit(rmsContrast)), played: played,
             remaining: remaining)
         try RenderingError.require(stride <= Int(UInt32.max), .capacity(stride, limit: Int(UInt32.max)))
         let count = (requested.upperBound - aligned - 1) / stride + 1
         let reduced = try samples.reduce(aligned..<requested.upperBound, columns: count, block: stride)
         let draw = Pass(
             vertex: "chart_fullscreen", fragment: "waveform_strip", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle), ["columns": .buffer(reduced.output), "config": .value(uniforms), "count": .value(UInt32(count))])
+            library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [.buffer(reduced.output), .value(uniforms), .value(UInt32(count))]))
         return [reduced.pass, draw]
     }
 
@@ -219,17 +211,17 @@ public enum ChartVisualization: Sendable {
         _ points: any MTLBuffer, count: Int, into target: any MTLTexture, grid: DensityGrid, viewport: PlotRegion, ramp: VisualizationRamp, referenceCount: Float, scale: DensityScale = .logarithmic,
         cellGap: Float = 0, sizeByCount: Float = 0
     ) throws(RenderingError) -> [Pass] {
-        try VisualizationStorage.check(target, reading: [])
+        try target.validateWrite()
         try RenderingError.require(points.device === target.device, .sameDevice)
         try RenderingError.require(referenceCount.isFinite && referenceCount > 0, .parameters)
         let reduced = try grid.accumulate(points, count: count)
-        let uniforms = DensityStyleRecord(grid: grid.packed, view: viewport.packed, style: SIMD4(referenceCount, max(0, cellGap), VisualizationStorage.unit(sizeByCount), 0))
-        let render = Pass(
-            "density_resolve",
-            [
-                "output": .texture(target), "bins": .buffer(reduced.bins), "config": .value(uniforms), "counts": .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)),
-                "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "DensityRamp"))
-            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
+        let uniforms = DensityStyleRecord(grid: grid.packed, view: viewport.packed, style: SIMD4(referenceCount, max(0, cellGap), RasterVisualization.unit(sizeByCount), 0))
+        let render = EffectLibrary.pass(
+            "density_resolve", textures: [target],
+            buffers: [
+                .buffer(reduced.bins), .value(uniforms), .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)),
+                .buffer(try target.device.buffer(copying: ramp.stops.span, label: "DensityRamp"))
+            ])
         return reduced.passes + [render]
     }
 
@@ -237,21 +229,21 @@ public enum ChartVisualization: Sendable {
         _ marks: [ScatterMark], into target: any MTLTexture, grid: DensityGrid, viewport: PlotRegion, palette: VisualizationRamp, outline: SIMD4<Float> = .zero, outlineWidth: Float = 0,
         crowding: Float = 0.5, load: MTLLoadAction = .load
     ) throws(RenderingError) -> [Pass] {
-        try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
+        try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(
             marks.allSatisfy { mark in mark.radius.isFinite && mark.radius >= 0 && mark.category < palette.count && mark.location.x.isFinite && mark.location.y.isFinite }, .parameters)
         let ordered = marks.sorted { lhs, rhs in lhs.radius > rhs.radius }
-        let positions = try VisualizationStorage.shared(ordered.map(\.location), on: target.device, label: "ScatterPositions")
+        let positions = try target.device.buffer(copying: ordered.map(\.location).span, label: "ScatterPositions")
         let reduced = try grid.accumulate(positions, count: ordered.count)
-        let extent = VisualizationStorage.extent(target)
+        let extent = RasterVisualization.extent(target)
         let uniforms = ScatterStyleRecord(style: SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), view: viewport.packed, grid: grid.packed, outline: outline)
         let render = Pass(
             vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: ordered.count, blend: .premultipliedAlpha, load: load,
             library: .bundle(EffectLibrary.bundle),
-            vertexArguments: [
-                "points": .buffer(try VisualizationStorage.shared(ordered.map(\.packed), on: target.device, label: "ScatterMarks")), "config": .value(uniforms),
-                "palette": .buffer(try VisualizationStorage.shared(palette.stops, on: target.device, label: "ScatterPalette")), "bins": .buffer(reduced.bins), "extent": .value(grid.dimensions)
-            ])
+            vertexBindings: Pass.bindings(buffers: [
+                .buffer(try target.device.buffer(copying: ordered.map(\.packed).span, label: "ScatterMarks")), .value(uniforms),
+                .buffer(try target.device.buffer(copying: palette.stops.span, label: "ScatterPalette")), .buffer(reduced.bins), .value(grid.dimensions)
+            ]))
         return reduced.passes + [render]
     }
 
@@ -260,16 +252,13 @@ public enum ChartVisualization: Sendable {
     public static func treemap(
         _ roots: [TreemapNode], into target: any MTLTexture, height: Float, attenuation: Float, light: SIMD3<Float>, ambient: Float = 0.3, inset: Float = 0, load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
-        try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
+        try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(height.isFinite && height >= 0 && simd_length_squared(light).isFinite && simd_length_squared(light) > 0, .parameters)
-        let extent = VisualizationStorage.extent(target)
-        let vertices = roots.flatMap { node in node.vertices(curvature: .zero, height: height, attenuation: VisualizationStorage.unit(attenuation), inset: max(0, inset), extent: extent) }
+        let extent = RasterVisualization.extent(target)
+        let vertices = roots.flatMap { node in node.vertices(curvature: .zero, height: height, attenuation: RasterVisualization.unit(attenuation), inset: max(0, inset), extent: extent) }
         return Pass(
             vertex: "treemap_vertex", fragment: "treemap_cushion", into: target, vertexCount: 4, primitive: .triangleStrip, instances: vertices.count / 3, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle),
-            [
-                "rectangles": .buffer(try VisualizationStorage.shared(vertices, on: target.device, label: "TreemapNodes")), "extent": .value(extent),
-                "lighting": .value(SIMD4(simd_precise_normalize(light), VisualizationStorage.unit(ambient)))
-            ])
+            library: .bundle(EffectLibrary.bundle), vertexBindings: Pass.bindings(buffers: [.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes")), .value(extent)]),
+            fragmentBindings: [.buffer(0): .value(SIMD4(simd_precise_normalize(light), RasterVisualization.unit(ambient)))])
     }
 }

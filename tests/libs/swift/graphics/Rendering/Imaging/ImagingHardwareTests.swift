@@ -14,9 +14,17 @@ internal import Testing
 @Suite(.metal4, .serialized) struct ImagingHardwareTests {
     // --- [TESTS]
 
+    @Test func preservesDrawableComponentPrecision() throws {
+        let contract = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearSRGB, dynamicRange: .edr(headroom: 4))
+        let queue = try ImagingQueue(device: MetalDevice.current, depth: .double, colorContract: contract)
+        let patch = CIImage(color: CIColor(red: 2, green: 0.75, blue: 0.25)).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
+        let image = try queue.createCGImage(from: patch, role: .drawable)
+        expectNoDifference(image.bitsPerComponent, 32)
+    }
+
     @Test func executesBidirectionalCoreImageAndMetal4HandoffViaSharedEvents() async throws {
-        let oracle = try MetalOracleHarness()
-        let queue = try ImagingQueue(device: oracle.device, depth: .double, colorContract: .sdr)
+        let device = try MetalDevice.current
+        let queue = try ImagingQueue(device: device, depth: .double, colorContract: .sdr)
 
         let privateTarget = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite, .renderTarget], storageMode: .private)
         let sharedReadback = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
@@ -30,69 +38,52 @@ internal import Testing
             try graph.computePass(label: "BlitCopy") { pass throws(RenderingError) in pass.copy(from: privateTarget, to: sharedReadback) }
         }
 
-        let readbackPixels = MetalOracleHarness.readTexels(from: sharedReadback, as: Float16.self)
-        let topTexelOffset = (2 * 16 + 2) * 4
-        let bottomTexelOffset = (13 * 16 + 2) * 4
-        let topRed = Float(readbackPixels[topTexelOffset])
-        let topBlue = Float(readbackPixels[topTexelOffset + 2])
-        let bottomRed = Float(readbackPixels[bottomTexelOffset])
-        let bottomBlue = Float(readbackPixels[bottomTexelOffset + 2])
-        let minPrimary: Float = 0.8
-        let maxLeak: Float = 0.1
-        let topIsRed = topRed > minPrimary && topBlue < maxLeak
-        let bottomIsBlue = bottomBlue > minPrimary && bottomRed < maxLeak
-        #expect(topIsRed)
-        #expect(bottomIsBlue)
+        let top = try sharedReadback.texel(2, 2, as: SIMD4<Float16>.self)
+        let bottom = try sharedReadback.texel(2, 13, as: SIMD4<Float16>.self)
+        #expect(top.x > 0.8 && top.z < 0.1)
+        #expect(bottom.z > 0.8 && bottom.x < 0.1)
 
         let flippedBack = try queue.createCGImage(from: scene, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
         expectNoDifference(flippedBack.width, 16)
         expectNoDifference(flippedBack.height, 16)
-        let cgPixels = try OffscreenCanvas.rgba8Pixels(from: flippedBack, gamut: .displayP3)
+        let cgPixels = try flippedBack.rgba8()
         let cgTop = (2 * 16 + 2) * 4
         let cgBottom = (13 * 16 + 2) * 4
         #expect(cgPixels[cgTop] > cgPixels[cgTop + 2])
         #expect(cgPixels[cgBottom + 2] > cgPixels[cgBottom])
 
         let roundTrip = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
-        let stagingPixels: [UInt8] = Array(repeatElement([0x11, 0x88, 0xEE, 0xFF] as [UInt8], count: 16 * 16).joined())
-        let rgba8Target = try oracle.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
-        let uploadTicket = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(0, 0, 16, 16), to: rgba8Target)
+        let pixel = SIMD4<UInt8>(0x11, 0x88, 0xEE, 0xFF)
+        let stagingPixels = Array(repeating: pixel, count: roundTrip.width * roundTrip.height)
+        let rgba8Target = try device.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
+        let bytesPerRow = rgba8Target.width * MemoryLayout.size(ofValue: pixel)
+        let region = MTLRegionMake2D(0, 0, rgba8Target.width, rgba8Target.height)
+        let uploadTicket = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: bytesPerRow, region: region, to: rgba8Target)
         let resolvedSpace = try queue.colorContract.colorSpace(for: .working)
         let workingSpace = try #require(resolvedSpace)
         let uploaded = try #require(CIImage(mtlTexture: rgba8Target, options: [.colorSpace: workingSpace]))
         try await queue.render(uploaded, to: roundTrip, role: .working, waitingFor: uploadTicket)
-        let roundTripPixels = MetalOracleHarness.readTexels(from: roundTrip, as: Float16.self)
-        let tolerance: Float = 0.01
-        let rMatches = abs(Float(roundTripPixels[0]) - Float(0x11) / 255) < tolerance
-        let gMatches = abs(Float(roundTripPixels[1]) - Float(0x88) / 255) < tolerance
-        let bMatches = abs(Float(roundTripPixels[2]) - Float(0xEE) / 255) < tolerance
-        let aMatches = abs(Float(roundTripPixels[3]) - 1) < tolerance
-        #expect(rMatches)
-        #expect(gMatches)
-        #expect(bMatches)
-        #expect(aMatches)
+        let sampled = try roundTrip.texel(0, 0, as: SIMD4<Float16>.self)
+        #expect(sampled.indices.allSatisfy { abs(Float(sampled[$0]) - Float(pixel[$0]) / Float(UInt8.max)) < 0.01 })
 
-        let relayEvent = try #require(oracle.device.makeSharedEvent())
+        let relayEvent = try #require(device.makeSharedEvent())
         let producer = try #require(queue.classicQueue.makeCommandBuffer())
         producer.encodeSignalEvent(relayEvent, value: 1)
         producer.commit()
         _ = try await queue.submitMetal4(label: "QueueEventRelay", waitingFor: [QueueEventWait(event: relayEvent, value: 1)], signaling: [QueueEventSignal(event: relayEvent, value: 2)]) { _ in }
         expectNoDifference(relayEvent.signaledValue, 2)
 
-        let readback = MetalOracleHarness.readTexels(from: rgba8Target)
-        expectNoDifference(readback[0], 0x11)
-        expectNoDifference(readback[1], 0x88)
-        expectNoDifference(readback[2], 0xEE)
-        expectNoDifference(readback[3], 0xFF)
-
-        await #expect(throws: RenderingError.self) { _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(1, 0, 16, 16), to: rgba8Target) }
-        let shortBytes = [UInt8](repeating: 0, count: 8)
-        await #expect(throws: RenderingError.self) { _ = try await queue.stageTile(bytes: shortBytes.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(0, 0, 16, 16), to: rgba8Target) }
+        expectNoDifference(try rgba8Target.texels(), stagingPixels)
+        let shifted = MTLRegionMake2D(1, 0, region.size.width, region.size.height)
+        await #expect(throws: RenderingError.self) { _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: bytesPerRow, region: shifted, to: rgba8Target) }
+        await #expect(throws: RenderingError.self) {
+            _ = try await queue.stageTile(bytes: stagingPixels.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: rgba8Target)
+        }
     }
 
     @Test func createsCVPixelBufferMetalTexturesAndFlushesUnderMemoryPressure() async throws {
-        let oracle = try MetalOracleHarness()
-        let queue = try ImagingQueue(device: oracle.device, depth: .double)
+        let device = try MetalDevice.current
+        let queue = try ImagingQueue(device: device, depth: .double)
 
         let mapped = try await queue.makeMetalTexture(from: makeTestPixelBuffer(), pixelFormat: .bgra8Unorm)
         expectNoDifference(mapped.texture.width, 16)
@@ -112,31 +103,33 @@ internal import Testing
         queue.stopObservingPressure()
     }
 
-    @Test func buildsLanczosPyramidAndCapsEditBakeAt2560InRasterCache() async throws {
-        let oracle = try MetalOracleHarness()
-        let queue = try ImagingQueue(device: oracle.device, depth: .double)
-        let cache = RasterCache()
+    @Test func buildsLanczosPyramidAndFitsEditsToCacheLimit() async throws {
+        let device = try MetalDevice.current
+        let queue = try ImagingQueue(device: device, depth: .double)
+        let cache = RasterCache(configuration: .init(maxEditBakeDimension: 8))
 
-        let source = CIImage(color: CIColor(red: 0.2, green: 0.6, blue: 0.8, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
-        let pyramid = try await cache.buildLanczosPyramid(from: RasterRevision(source), levels: 70, using: queue)
-        expectNoDifference(pyramid.count, 6)
-        expectNoDifference(pyramid[0].width, 64)
-        expectNoDifference(pyramid[1].width, 32)
-        expectNoDifference(pyramid[2].width, 16)
-        expectNoDifference(cache.count(in: .lanczosPyramid), 6)
+        let source = CIImage(color: .white).cropped(to: CGRect(x: 3, y: 5, width: 11, height: 5))
+        let revision = try RasterRevision(source)
+        let pyramid = try await cache.buildLanczosPyramid(from: revision, levels: .max, using: queue)
+        expectNoDifference(pyramid.map(\.width), [11, 5, 2, 1])
+        expectNoDifference(pyramid.map(\.height), [5, 2, 1, 1])
+        let last = try #require(pyramid.last)
+        let readback = try queue.makeTexture(width: last.width, height: last.height, storageMode: .shared)
+        _ = try await queue.submitMetal4(label: #function) { graph throws(RenderingError) in try graph.encode(.copy(from: last, to: readback)) }
+        let color = try readback.texel(0, 0, as: SIMD4<Float16>.self)
+        #expect(color.indices.allSatisfy { abs(color[$0] - 1) < 0.002 })
 
-        let huge = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 3_200, height: 1_600))
-        let baked = try await cache.bakeEdit(RasterRevision(huge), using: queue)
-        expectNoDifference(baked.width, RasterCache.Configuration.standard.maxEditBakeDimension)
-        expectNoDifference(baked.height, 1_280)
+        let baked = try await cache.bakeEdit(revision, using: queue)
+        expectNoDifference(baked.width, 8)
+        expectNoDifference(baked.height, 4)
 
         await #expect(throws: RenderingError.self) { _ = try await cache.bakeEdit(RasterRevision(CIImage(color: CIColor.red)), using: queue) }
     }
 
     @Test func validatesProcessorLibrariesBeforeApplyAndCreatesIOSurfaceTextures() throws {
-        let oracle = try MetalOracleHarness()
-        let queue = try ImagingQueue(device: oracle.device, depth: .double)
-        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
+        let device = try MetalDevice.current
+        let queue = try ImagingQueue(device: device, depth: .double)
+        let library = try PipelineLibrary.loadEffectsLibrary(device: device)
 
         try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_compute", "timestamp_primer"])
         #expect(throws: RenderingError.self) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"]) }

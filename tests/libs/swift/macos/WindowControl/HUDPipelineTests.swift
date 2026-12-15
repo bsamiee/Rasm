@@ -1,0 +1,68 @@
+internal import Metal
+internal import OverlayLayout
+internal import Rendering
+internal import TestSupport
+internal import Testing
+
+@testable internal import WindowControl
+
+// --- [SUITES] --------------------------------------------------------------------------
+
+@Suite(.metal4, .serialized) @MainActor struct HUDPipelineTests {
+    @Test(arguments: [
+        HUDShaderPass.radialMenu, .zoneQuad(appearance: .glass), .zoneField(appearance: .custom), .tilingGuide(kind: .dropZone), .focusBorder(style: .rotatingGradient, glowEnabled: true),
+        .windowProxy(mode: .genie)
+    ]) func compiledBindingsMatchOverlayLayout(pass: HUDShaderPass) async throws {
+        let device = try MetalDevice.current
+        let pipeline = try await HUDPipelineRegistry.shared.prewarm(pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).get()
+        let reflection = try #require(pipeline.reflection)
+        let fragment = reflection.fragmentBindings
+        switch pass {
+        case .radialMenu: try fragment.expectBuffer(RadialMenuUniforms.self, at: 0)
+        case .zoneQuad, .zoneField:
+            try fragment.expectBuffer(ZonePassUniforms.self, at: 0)
+            try fragment.expectBuffer(ZoneInstance.self, at: 1)
+        case .tilingGuide:
+            try reflection.vertexBindings.expectBuffer(ZonePassUniforms.self, at: 0)
+            try fragment.expectBuffer(TilingGuideInstance.self, at: 1)
+        case .focusBorder:
+            try fragment.expectBuffer(FocusBorderUniforms.self, at: 0)
+            try fragment.expectBuffer(FocusBorderInstance.self, at: 1)
+        case .windowProxy:
+            try fragment.expectBuffer(WindowProxyUniforms.self, at: 0)
+            try fragment.expectBuffer(WindowProxyInstance.self, at: 1)
+        }
+    }
+
+    @Test(arguments: [
+        (HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: true), HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)),
+        (.focusBorder(style: .solid, glowEnabled: true), .focusBorder(style: .magneticSnap, glowEnabled: true)), (.windowProxy(mode: .burn), .windowProxy(mode: .dissolve)),
+        (.zoneQuad(appearance: .glass), .zoneQuad(appearance: .custom)), (.tilingGuide(kind: .dropZone), .tilingGuide(kind: .dwindleSplit))
+    ]) func cacheDistinguishesShaderVariants(first: HUDShaderPass, second: HUDShaderPass) async throws {
+        let device = try MetalDevice.current
+        let registry = HUDPipelineRegistry.shared
+        let compiled = try await registry.prewarm(first, pixelFormat: .bgra8Unorm, device: device).get()
+        let variant = try await registry.prewarm(second, pixelFormat: .bgra8Unorm, device: device).get()
+        let cached = try registry.pipeline(for: first, pixelFormat: .bgra8Unorm, device: device)
+        #expect(compiled === cached)
+        #expect(compiled !== variant)
+    }
+
+    @Test func equivalentFunctionConstantsReuseTheSamePipeline() async throws {
+        let device = try MetalDevice.current
+        let library = try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
+        let shader = HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)
+        func pipeline(_ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {
+            try await library.renderPipeline(
+                vertexFunction: shader.entryPoints.vertex, fragmentFunction: shader.entryPoints.fragment, colorPixelFormats: [.rgba8Unorm], blendModes: [.premultipliedAlpha],
+                functionConstants: constants)
+        }
+        let ordered = try await pipeline(shader.functionConstants)
+        let reversed = try await pipeline(FunctionConstants([1: .bool(false), 0: .uint32(FocusBorderStyle.rotatingGradient.shaderValue.rawValue)]))
+        let unspecified = try await pipeline(nil)
+        let empty = try await pipeline(FunctionConstants())
+        #expect(ordered === reversed)
+        #expect(unspecified === empty)
+        #expect(ordered !== unspecified)
+    }
+}

@@ -132,15 +132,9 @@ public struct Denoiser: Sendable {
             }
         let bytesPerRow = image.width * format.bytesPerPixel
         let byteCount = bytesPerRow * image.height
-        func makeBuffer() throws(RenderingError) -> any MTLBuffer {
-            switch device.makeBuffer(length: byteCount, options: .storageModePrivate) {
-            case let buffer?: buffer
-            case nil: throw .init(.unavailable(.buffer(bytes: byteCount)))
-            }
-        }
-        let imageBuffer = try makeBuffer()
-        let albedoPair = try albedo.map { texture throws(RenderingError) in (texture, try makeBuffer()) }
-        let normalPair = try normal.map { texture throws(RenderingError) in (texture, try makeBuffer()) }
+        let imageBuffer = try device.buffer(of: UInt8.self, count: byteCount)
+        let albedoPair = try albedo.map { texture throws(RenderingError) in (texture, try device.buffer(of: UInt8.self, count: byteCount)) }
+        let normalPair = try normal.map { texture throws(RenderingError) in (texture, try device.buffer(of: UInt8.self, count: byteCount)) }
         let region = MTLRegionMake2D(0, 0, image.width, image.height)
         let copyPairs = [(image, imageBuffer)] + [albedoPair, normalPair].compactMap(\.self)
         let upload = Pass.encode(label: "Denoiser.Upload", reads: copyPairs.map(\.0), writes: copyPairs.map(\.1), stages: .blit) { scope in

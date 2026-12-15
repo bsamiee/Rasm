@@ -193,30 +193,49 @@ extension CommandID {
 
 private let workbenchLogger = Logger(label: "Interface.Workbench")
 
-@MainActor private final class WorkbenchDividerSplitView: NSSplitView {
+@MainActor private final class WorkbenchDividerSplitView: NSSplitView, NSGestureRecognizerDelegate {
     var onDoubleClick: (@MainActor () -> Void)?
     var onDragFinished: (@MainActor (DividerState) -> Void)?
     var dividerState: (@MainActor () -> DividerState?)?
     var accessibilityStepFraction: CGFloat = WorkbenchMetrics.standard.dividerAccessibilityStep
-    private var trackedState: DividerState?
+    private var tracking: (initial: DividerState, latest: DividerState)?
 
     struct DividerState: Equatable {
         let extent: CGFloat
         let collapsedIndex: Int?
     }
 
-    override func mouseDown(with event: NSEvent) {
-        switch event.clickCount {
-        case 2: onDoubleClick?()
-        default:
-            let before = dividerState?()
-            trackedState = before
-            super.mouseDown(with: event)
-            trackedState = nil
-            switch (before, dividerState?()) {
-            case (let before?, let after?) where before != after: onDragFinished?(after)
+    func installGestures() {
+        let press = NSPressGestureRecognizer(target: self, action: #selector(trackDivider(_:)))
+        press.minimumPressDuration = 0
+        press.allowableMovement = .greatestFiniteMagnitude
+        let reset = NSClickGestureRecognizer(target: self, action: #selector(resetDivider))
+        reset.numberOfClicksRequired = 2
+        [press, reset].forEach { recognizer in
+            recognizer.delegate = self
+            recognizer.delaysPrimaryMouseButtonEvents = false
+            addGestureRecognizer(recognizer)
+        }
+    }
+
+    func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
+        unsafe superview.map { hitTest($0.convert(event.locationInWindow, from: nil)) === self } ?? false
+    }
+
+    func gestureRecognizer(_: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith other: NSGestureRecognizer) -> Bool { other.view === self }
+
+    @objc private func resetDivider() { onDoubleClick?() }
+
+    @objc private func trackDivider(_ press: NSPressGestureRecognizer) {
+        switch press.state {
+        case .began: tracking = dividerState?().map { ($0, $0) }
+        case .ended, .cancelled:
+            let before = tracking.take()?.initial
+            switch dividerState?() {
+            case let current? where before != nil && current != before: onDragFinished?(current)
             default: break
             }
+        default: break
         }
     }
 
@@ -225,9 +244,9 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     override func accessibilityPerformDecrement() -> Bool { adjustByAccessibility(-1) }
 
     func resizeDuringTracking() {
-        switch (trackedState, dividerState?()) {
+        switch (tracking?.latest, dividerState?()) {
         case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
-            trackedState = after
+            tracking?.latest = after
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         default: break
         }
@@ -235,7 +254,7 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
 
     private func adjustByAccessibility(_ direction: CGFloat) -> Bool {
         switch dividerState?() {
-        case let state? where trackedState == nil:
+        case let state? where tracking == nil:
             let amount = max(1, (isVertical ? bounds.width : bounds.height) * accessibilityStepFraction)
             setPosition(state.extent + amount * direction, ofDividerAt: 0)
             switch dividerState?() {
@@ -295,7 +314,7 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     private var isPositioning = false
     private weak var attachedWindow: NSWindow?
     private var responderObservation: NSKeyValueObservation?
-    private var windowObservations: [NotificationCenter.ObservationToken] = []
+    private var windowObservation: WindowObservation?
     private var focusTask: Task<Void, Never>?
     private var pendingFocus: Pane?
     fileprivate private(set) var requestedFocus: Pane?
@@ -320,7 +339,6 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     isolated deinit {
         animation?.stop()
         focusTask?.cancel()
-        windowObservations.forEach(NotificationCenter.default.removeObserver)
     }
 
     // --- [HIERARCHY]
@@ -457,6 +475,7 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
         let controller = WorkbenchNodeSplitController()
         controller.dividerHitHalo = metrics.dividerHitHalo
         let divider = WorkbenchDividerSplitView()
+        divider.installGestures()
         divider.accessibilityStepFraction = metrics.dividerAccessibilityStep
         divider.isVertical = split.axis == .horizontal
         divider.dividerStyle = .thin
@@ -515,16 +534,16 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     }
 
     private func attach(to window: NSWindow?) {
-        windowObservations.forEach(NotificationCenter.default.removeObserver)
         attachedWindow = window
         responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.scheduleFocus() } }
-        windowObservations =
-            window.map { window in
-                [
-                    NotificationCenter.default.addObserver(of: window, for: NSWindow.DidBecomeKeyMessage.self) { [weak self] _ in self?.scheduleFocus() },
-                    NotificationCenter.default.addObserver(of: window, for: NSWindow.DidEndSheetMessage.self) { [weak self] _ in self?.scheduleFocus() }
-                ]
-            } ?? []
+        windowObservation = window.map { window in
+            WindowObservation(for: window) { [weak self] event, _ in
+                switch event {
+                case .becameKey, .didEndSheet: self?.scheduleFocus()
+                default: break
+                }
+            }
+        }
         scheduleFocus()
     }
 
@@ -976,7 +995,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             default: break
             }
             hydrated = true
-        }.observeWindow { window.window = $0 }
+        }.observeWindow(onChange: { window.window = $0 })
     }
 
     private func mounted(_ children: SubviewsCollection, available: Set<Pane>) -> some View {
@@ -1057,7 +1076,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
             }.targeting(activePane)
         ]
             + (standard.map { standard in
-                let canInsert = tree.isEmpty || insertion(in: tree, beside: activePane) != nil
+                let canInsert = tree.isEmpty || tree.insertion(beside: activePane, allows: canSplit) != nil
                 return [Command(.resetLayout, LocalizedStringResource("Reset Panel Layout", bundle: .module), systemImage: "arrow.counterclockwise", isEnabled: tree != standard) { commit(standard) }]
                     + entries.values.compactMap { entry in
                         let title = String(localized: entry.descriptor?.title ?? "\(String(describing: entry.id))")
@@ -1129,22 +1148,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         }
     }
 
-    private func show(_ pane: Pane, beside target: Pane?) {
-        let current = history.current
-        let next: SplitTree<Pane> =
-            switch (current.contains(pane), current.isEmpty) {
-            case (true, _): current.revealing(pane)
-            case (false, true): SplitTree(pane: pane)
-            case (false, false): insertion(in: current, beside: target).map { anchor, placement in current.inserting(pane, relativeTo: anchor, placement: placement) } ?? current
-            }
-        commit(next, activating: pane)
-    }
-
-    private func insertion(in tree: SplitTree<Pane>, beside target: Pane?) -> (Pane, SplitPlacement)? {
-        let anchors = ((target.map { [$0] } ?? []) + tree.leaves).uniqued().filter(tree.contains)
-        let placements = [SplitPlacement.trailing] + SplitPlacement.allCases.filter { $0 != .trailing }
-        return product(anchors, placements).first { anchor, placement in canSplit(anchor, placement) }
-    }
+    private func show(_ pane: Pane, beside target: Pane?) { commit(history.current.revealing(pane, beside: target, allows: canSplit), activating: pane) }
 
     private func canMove(_ pane: Pane, onto target: Pane, zone: SplitDropZone, in tree: SplitTree<Pane>) -> Bool {
         pane != target && tree.contains(pane) && tree.contains(target) && (zone.placement.map { canSplit(target, $0) } ?? true)

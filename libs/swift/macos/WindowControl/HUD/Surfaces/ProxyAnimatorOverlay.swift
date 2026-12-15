@@ -65,17 +65,15 @@ struct ProxyAnimationItem: Identifiable, Equatable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class ProxyAnimatorController {
-    private let style: WindowProxyPassInput
+    private let style: WindowProxyStyle
     private let strategy: ProxyAnimatorStrategy
     private let overlay: SurfacePanel<ProxyAnimatorOverlayView?>?
     private let captures: [CGWindowID: any MTLTexture]
     private var sharedTexture: (any MTLTexture)?
     private var proxyPresented = false
 
-    var isVisible: Bool { overlay?.isPresented ?? false }
-
     init(
-        strategy: ProxyAnimatorStrategy, style: WindowProxyPassInput = WindowProxyPassInput(), captures: [CGWindowID: any MTLTexture] = [:],
+        strategy: ProxyAnimatorStrategy, style: WindowProxyStyle = .standard, captures: [CGWindowID: any MTLTexture] = [:],
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
         presenter: SurfacePanelPresenter = .live
     ) {
@@ -149,12 +147,16 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         case (false, let connection?): try connection.performTransaction(operations)
         case (true, _), (false, nil): ()
         }
-        switch (overlay, renderable.isEmpty, strategy) {
-        case (let panel?, false, _), (let panel?, true, .metalProxyShader):
+        switch (overlay, renderable.isEmpty) {
+        case (let panel?, false):
             let present: @MainActor @Sendable () -> Void = { [weak self] in self?.proxyPresented = true }
             panel.updateContent(ProxyAnimatorOverlayView(items: renderable, canvas: canvas, style: style, onPresentation: proxyPresented ? nil : present))
             panel.show(at: .frame(canvas))
-        default: ()
+        case (let panel?, true):
+            panel.dismiss(animated: false)
+            panel.updateContent(nil)
+            proxyPresented = false
+        case (nil, _): ()
         }
     }
 
@@ -185,18 +187,14 @@ private struct ProxyAnimatorOverlayView: View {
 
     let items: [(ProxyAnimationItem, (any MTLTexture)?)]
     let canvas: CGRect
-    let style: WindowProxyPassInput
+    let style: WindowProxyStyle
     let onPresentation: (@MainActor @Sendable () -> Void)?
 
     var body: some View {
         let motion: WindowProxyFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
         HUDMetalCanvas(onPresentation: onPresentation) { _, context, _ in
-            items.map { item, sample in
-                var pass = style
-                (pass.mode, pass.instances) = (item.mode, [item.instance(in: canvas)])
-                pass.flags.formUnion([motion, context.reduceTransparency ? .reduceTransparency : []])
-                return .windowProxies(pass, texture: sample)
-            }
+            let flags: WindowProxyFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
+            return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.instance(in: canvas)], flags: flags), texture: sample) }
         }.allowsHitTesting(false)
     }
 }

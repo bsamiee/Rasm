@@ -17,7 +17,7 @@ struct Refusal: Error, Equatable, LocalizedError {
 
 private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> @Sendable () async throws(Refusal) -> Int {
     { () async throws(Refusal) -> Int in
-        do { try await NeverCompleting.wait() } catch { cancelled.yield(value) }
+        do { try await Task.waitForCancellation() } catch { cancelled.yield(value) }
         return value
     }
 }
@@ -29,13 +29,20 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
     }
 
     @Test func expiresAtTheTimeoutAndCancelsTheWork() async {
-        let clock = ImmediateClock<Duration>()
+        let (starts, started) = AsyncStream<Void>.makeStream()
+        let clock = ScheduledClock { _ in _ = await starts.first { _ in true } }
+        let start = clock.now
         let (interruptions, interrupted) = AsyncStream<Int>.makeStream()
-        let ended = await Result { () async throws(Refusal) -> Int in try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), clock: clock, pending(1, cancelled: interrupted)) }
+        let ended = await Result { () async throws(Refusal) -> Int in
+            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), clock: clock) { () async throws(Refusal) -> Int in
+                started.yield()
+                return try await pending(1, cancelled: interrupted)()
+            }
+        }
         interrupted.finish()
         let cancelled = await interruptions.reduce(into: [Int]()) { cancelled, value in cancelled.append(value) }
         expectNoDifference(ended, .failure(Refusal(field: "timeout")))
-        expectNoDifference(clock.now, ImmediateClock<Duration>.Instant(offset: .seconds(5)))
+        expectNoDifference(start.duration(to: clock.now), .seconds(5))
         expectNoDifference(cancelled, [1])
     }
 
@@ -65,7 +72,7 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
         let caller = Task { () async -> Result<Int, Refusal> in
             markReady.yield()
             markReady.finish()
-            _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
+            _ = await Result(catching: Task.waitForCancellation)
             return await Result { () async throws(Refusal) -> Int in
                 try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { _ in
                     started.yield()

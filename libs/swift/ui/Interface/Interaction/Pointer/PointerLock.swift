@@ -1,8 +1,7 @@
 public import AppKit
-internal import Concurrency
 public import CoreGraphics
 internal import Desktop
-public import Foundation
+internal import Foundation
 internal import Keyboard
 internal import Observation
 public import SwiftUI
@@ -26,18 +25,6 @@ public enum PointerLockReleaseReason: Equatable, Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct PointerLockDelta: Equatable, Sendable {
-    public let delta: CGVector
-    public let timestamp: TimeInterval
-    public let frameDuration: TimeInterval
-
-    public init(delta: CGVector, timestamp: TimeInterval, frameDuration: TimeInterval) {
-        self.delta = delta
-        self.timestamp = timestamp
-        self.frameDuration = frameDuration
-    }
-}
-
 public struct PointerLockDriver: Sendable {
     public static let system: Self = {
         var driver = Self(associateCursor: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) }, hideCursor: { NSCursor.hide() }, unhideCursor: { NSCursor.unhide() })
@@ -47,36 +34,30 @@ public struct PointerLockDriver: Sendable {
 
     fileprivate var usesSystemCursor = false
 
+    public let events: PointerEventSource
     public let associateCursor: @MainActor @Sendable (Bool) -> CGError
     public let hideCursor: @MainActor @Sendable () -> Void
     public let unhideCursor: @MainActor @Sendable () -> Void
     public let readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))?
     public let isSessionAvailable: @MainActor @Sendable () -> Bool
-    public let sessionAvailabilityChanges: @Sendable () -> AsyncStream<Bool>
+    public let sessionAvailabilityChanges: (@Sendable () -> any AsyncSequence<Bool, Never> & Sendable)?
 
     public init(
-        associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError, hideCursor: @escaping @MainActor @Sendable () -> Void, unhideCursor: @escaping @MainActor @Sendable () -> Void,
-        readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))? = nil, isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
-        sessionAvailabilityChanges: (@Sendable () -> AsyncStream<Bool>)? = nil
+        events: PointerEventSource = .appKit, associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError, hideCursor: @escaping @MainActor @Sendable () -> Void,
+        unhideCursor: @escaping @MainActor @Sendable () -> Void, readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))? = nil, isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
+        sessionAvailabilityChanges: (@Sendable () -> any AsyncSequence<Bool, Never> & Sendable)? = nil
     ) {
+        self.events = events
         self.associateCursor = associateCursor
         self.hideCursor = hideCursor
         self.unhideCursor = unhideCursor
         self.readDelta = readDelta
-        self.isSessionAvailable = isSessionAvailable ?? Self.defaultSessionAvailable
-        self.sessionAvailabilityChanges = sessionAvailabilityChanges ?? Self.systemSessionChanges
-    }
-
-    @MainActor private static func defaultSessionAvailable() -> Bool { LoginSession.current().availability == .available }
-
-    private static func systemSessionChanges() -> AsyncStream<Bool> {
-        let (stream, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let task = Task {
-            await LoginSession.changes().forEach { session in _ = continuation.yield(session.availability == .available) }
-            continuation.finish()
-        }
-        continuation.onTermination = { _ in task.cancel() }
-        return stream
+        self.isSessionAvailable = isSessionAvailable ?? { events == .owner || LoginSession.current().availability == .available }
+        self.sessionAvailabilityChanges =
+            switch events {
+            case .appKit: sessionAvailabilityChanges ?? { LoginSession.changes().map { $0.availability == .available } }
+            case .owner: sessionAvailabilityChanges
+            }
     }
 }
 
@@ -91,7 +72,7 @@ public struct PointerLockDriver: Sendable {
             weak var window: NSWindow?
         }
 
-        let onDelta: @MainActor (PointerLockDelta) -> Void
+        let onDelta: @MainActor (CGVector, FrameTick) -> Void
         let onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?
         private let attachment: Attachment?
 
@@ -111,20 +92,17 @@ public struct PointerLockDriver: Sendable {
         var availabilityTask: Task<Void, Never>?
         var accumulatedDelta = CGVector.zero
 
-        init(view: NSView?, window: NSWindow?, onDelta: @escaping @MainActor (PointerLockDelta) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?) {
+        init(view: NSView?, window: NSWindow?, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?) {
             self.onDelta = onDelta
             self.onRelease = onRelease
             attachment = view.map { Attachment(view: $0, window: window) }
         }
 
-        func stop(applicationNotifications: NotificationCenter) {
+        func stop() {
             pacer.take()?.stop()
             localMonitor.take()?.cancel()
             windowObservation = nil
-            switch applicationObservation.take() {
-            case let token?: applicationNotifications.removeObserver(token)
-            case nil: break
-            }
+            applicationObservation = nil
             availabilityTask.take()?.cancel()
             mouseMoves = nil
         }
@@ -134,23 +112,17 @@ public struct PointerLockDriver: Sendable {
     public private(set) var lastReleaseReason: PointerLockReleaseReason?
 
     @ObservationIgnored private let driver: PointerLockDriver
-    private let applicationNotifications: NotificationCenter
     private static weak var systemOwner: PointerLock?
     private var session: Session?
 
-    public convenience init(driver: PointerLockDriver = .system) { self.init(driver: driver, applicationNotifications: .default) }
-
-    package init(driver: PointerLockDriver, applicationNotifications: NotificationCenter) {
-        self.driver = driver
-        self.applicationNotifications = applicationNotifications
-    }
+    public init(driver: PointerLockDriver = .system) { self.driver = driver }
 
     isolated deinit { teardown(reason: nil) }
 
     // --- [CONTROL]
 
     @discardableResult public func lock(
-        on view: NSView? = nil, window: NSWindow? = nil, activity: RenderActivity = .active, onDelta: @escaping @MainActor (PointerLockDelta) -> Void,
+        on view: NSView? = nil, window: NSWindow? = nil, activity: RenderActivity = .active, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void,
         onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
     ) -> Bool {
         func fail(_ reason: PointerLockReleaseReason) -> Bool {
@@ -182,13 +154,23 @@ public struct PointerLockDriver: Sendable {
                 _ = driver.readDelta?()
                 let active = Session(view: view, window: targetWindow, onDelta: onDelta, onRelease: onRelease)
                 session = active
-                let motionWindow = driver.readDelta == nil ? targetWindow ?? NSApp?.keyWindow : nil
-                active.mouseMoves = motionWindow.map(MouseMoveDelivery.acquire)
-                installMonitors(for: targetWindow, session: active)
-                active.availabilityTask = watchSessionAvailability(for: active)
-                let pointer = NSEvent.mouseLocation
-                let screen = targetWindow?.screen ?? NSScreen.screens.first { screen in screen.frame.contains(pointer) } ?? NSScreen.main
-                active.pacer = makeFramePacer(view: view ?? targetWindow?.contentView, screen: screen, activity: activity, session: active)
+                switch driver.events {
+                case .appKit:
+                    let motionWindow = driver.readDelta == nil ? targetWindow ?? NSApp?.keyWindow : nil
+                    active.mouseMoves = motionWindow.map(MouseMoveDelivery.acquire)
+                    installMonitors(for: targetWindow, session: active)
+                    active.pacer = makeFramePacer(view: view ?? targetWindow?.contentView, window: targetWindow, activity: activity, session: active)
+                case .owner: break
+                }
+                active.availabilityTask = driver.sessionAvailabilityChanges.map { changes in
+                    Task { [weak self, weak active] in
+                        let unavailable = await changes().first { @Sendable available in !available }
+                        switch (unavailable, active) {
+                        case (.some, let active?) where !Task.isCancelled && self?.session === active: self?.unlock(reason: .sessionUnavailable)
+                        default: break
+                        }
+                    }
+                }
                 return true
             case let error: return fail(.associationFailed(error))
             }
@@ -225,25 +207,28 @@ public struct PointerLockDriver: Sendable {
 
     // --- [LIFECYCLE]
 
-    private func makeFramePacer(view: NSView?, screen: NSScreen?, activity: RenderActivity, session: Session) -> FramePacer {
+    private func makeFramePacer(view: NSView?, window: NSWindow?, activity: RenderActivity, session: Session) -> FramePacer {
         let pacer = FramePacer(activity: activity) { [weak self, weak session] tick in
             switch session {
-            case let running? where self?.session === running: self?.stepFrame(running, timestamp: tick.timestamp, duration: tick.duration)
+            case let running? where self?.session === running: self?.stepFrame(tick)
             default: break
             }
         }
-        switch (view, screen) {
-        case (let view?, _): pacer.attach(to: view)
-        case (nil, let screen?): pacer.attach(to: screen)
-        case (nil, nil): break
+        switch view {
+        case let view?: pacer.attach(to: view)
+        case nil:
+            let pointer = NSEvent.mouseLocation
+            let screen = window?.screen ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+            screen.map { pacer.attach(to: $0) }
         }
         return pacer
     }
 
-    private func stepFrame(_ active: Session, timestamp: TimeInterval, duration: TimeInterval) {
-        switch active.detachment {
-        case let reason?: unlock(reason: reason)
-        case nil:
+    public func stepFrame(_ tick: FrameTick) {
+        switch (session, session?.detachment) {
+        case (_, let reason?): unlock(reason: reason)
+        case (nil, nil): break
+        case (let active?, nil):
             let accumulated = exchange(&active.accumulatedDelta, with: .zero)
             let delta =
                 driver.readDelta.map { read in
@@ -251,7 +236,7 @@ public struct PointerLockDriver: Sendable {
                     return CGVector(dx: CGFloat(motion.x), dy: CGFloat(motion.y))
                 } ?? accumulated
             switch session {
-            case let current? where current === active && delta != .zero: active.onDelta(PointerLockDelta(delta: delta, timestamp: timestamp, frameDuration: duration))
+            case let current? where current === active && delta != .zero: active.onDelta(delta, tick)
             default: break
             }
         }
@@ -275,7 +260,7 @@ public struct PointerLockDriver: Sendable {
             default: break
             }
         }
-        active.applicationObservation = applicationNotifications.addObserver(of: NSApplication.shared, for: .willResignActive) { _ in release(.applicationResigned) }
+        active.applicationObservation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { _ in release(.applicationResigned) }
         active.windowObservation = window.map { window in
             WindowObservation(
                 for: window,
@@ -289,23 +274,12 @@ public struct PointerLockDriver: Sendable {
         }
     }
 
-    private func watchSessionAvailability(for active: Session) -> Task<Void, Never> {
-        let changes = driver.sessionAvailabilityChanges
-        return Task { [weak self, weak active] in
-            let unavailable = await changes().first { @Sendable available in !available }
-            switch (unavailable, active) {
-            case (.some, let active?) where !Task.isCancelled && self?.session === active: self?.unlock(reason: .sessionUnavailable)
-            default: break
-            }
-        }
-    }
-
     private func teardown(reason: PointerLockReleaseReason?) {
         switch session {
         case nil: break
         case let active?:
             session = nil
-            active.stop(applicationNotifications: applicationNotifications)
+            active.stop()
             let association = driver.associateCursor(true)
             driver.unhideCursor()
             Self.systemOwner = Self.systemOwner === self ? nil : Self.systemOwner
@@ -324,7 +298,7 @@ public struct PointerLockDriver: Sendable {
 
 extension View {
     public func pointerLock(
-        isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (PointerLockDelta) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
+        isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
     ) -> some View { modifier(PointerLockModifier(isLocked: isLocked, hint: hint, onDelta: onDelta, onRelease: onRelease)) }
 }
 
@@ -333,7 +307,7 @@ extension View {
 private struct PointerLockModifier: ViewModifier {
     @Binding var isLocked: Bool
     let hint: Text?
-    let onDelta: @MainActor (PointerLockDelta) -> Void
+    let onDelta: @MainActor (CGVector, FrameTick) -> Void
     let onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?
 
     @Environment(\.isEnabled) private var isEnabled

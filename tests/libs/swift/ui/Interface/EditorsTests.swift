@@ -8,6 +8,57 @@ internal import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct EditorsTests {
+    @MainActor @Test func editingCommandsWaitForCompositionInAnotherPane() {
+        let document = EditorDocument(.source("first\nsecond"))
+        let composing = EditorSession(document: document)
+        composing.select([NSRange(6..<12)])
+        let editing = EditorSession(document: document)
+        composing.hasActiveInput = true
+        editing.perform(.indentLines)
+        expectNoDifference(document.content, .source("first\nsecond"))
+        #expect(!document.undoManager.canUndo)
+        composing.hasActiveInput = false
+        editing.perform(.indentLines)
+        expectNoDifference(document.content, .source("\tfirst\nsecond"))
+        expectNoDifference(composing.selectedRanges, [NSRange(7..<13)])
+        document.undoManager.undo()
+        expectNoDifference(document.content, .source("first\nsecond"))
+        expectNoDifference(composing.selectedRanges, [NSRange(6..<12)])
+    }
+
+    @Test func selectionOnlyReplacementCannotReuseWholeDocumentMatches() {
+        var source = "foo foo"
+        var query = FindQuery(pattern: "foo", replacement: "bar")
+        query.search(source)
+        query.options.insert(.inSelection)
+        #expect(query.matches.isEmpty)
+        let absent = query.replace(in: &source, scope: .all)
+        expectNoDifference(absent.count, 0)
+        query.search(source, in: [NSRange(4..<7)])
+        let scoped = query.replace(in: &source, scope: .all)
+        expectNoDifference(scoped.count, 1)
+        expectNoDifference(source, "foo bar")
+        query.options.remove(.inSelection)
+        let remaining = query.replace(in: &source, scope: .all)
+        expectNoDifference(remaining.count, 1)
+        expectNoDifference(source, "bar bar")
+    }
+
+    @Test(arguments: [Set<FindOption>(), [.inSelection]]) func changingAMatchOptionKeepsReplacementInsideTheSearchedRanges(_ options: Set<FindOption>) {
+        var text = "foo foo Foo"
+        var query = FindQuery(pattern: "foo", replacement: "bar", options: options)
+        query.search(text, in: [NSRange(4..<11)])
+        query.options.insert(.caseSensitive)
+        let edits = query.replace(in: &text, scope: .all)
+        expectNoDifference(edits.count, 1)
+        expectNoDifference(text, "foo bar Foo")
+        text = "extra foo foo Foo"
+        query.pattern = "Foo"
+        let stale = query.replace(in: &text, scope: .all)
+        expectNoDifference(stale.count, 0)
+        expectNoDifference(text, "extra foo foo Foo")
+    }
+
     @Test func codeLineIndexHandlesEmptyCRLFAndSurrogatePairs() {
         let empty = CodeLineIndex()
         expectNoDifference(empty.lineCount, 1)

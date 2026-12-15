@@ -46,7 +46,7 @@ public struct ImageConvolution: Sendable {
         _ shader: String, _ parameters: borrowing some BitwiseCopyable, weights: [Float], tiled: Bool, from source: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         try ImageGPU.requireDisjoint([source], from: target)
-        let weights = try ImageGPU.buffer(weights, on: target.device)
+        let weights = try target.device.buffer(copying: weights.span)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         return ImageGPU.kernel(
             shader, into: target, reading: [source], buffers: [.value(parameters), ImageGPU.origin, .buffer(weights)], grid: .threads(extent, threadsPerThreadgroup: tiled ? tileGroup : nil))
@@ -110,11 +110,11 @@ public enum ImageKuwahara: Sendable {
         let reach = Int32(radius)
         let row = Pass(
             "box_moments",
-            bindings: ImageGPU.bindings([rowMeans, wideSquares, source, source], buffers: [.value(BoxMomentsParameters(reach: reach, across: 1, down: 0, squareValues: 1)), ImageGPU.origin]),
+            bindings: Pass.bindings([rowMeans, wideSquares, source, source], buffers: [.value(BoxMomentsParameters(reach: reach, across: 1, down: 0, squareValues: 1)), ImageGPU.origin]),
             library: .rendering)
         let col = Pass(
             "box_moments",
-            bindings: ImageGPU.bindings([means, squares, rowMeans, wideSquares], buffers: [.value(BoxMomentsParameters(reach: reach, across: 0, down: 1, squareValues: 0)), ImageGPU.origin]),
+            bindings: Pass.bindings([means, squares, rowMeans, wideSquares], buffers: [.value(BoxMomentsParameters(reach: reach, across: 0, down: 1, squareValues: 0)), ImageGPU.origin]),
             library: .rendering)
         let choose = ImageGPU.kernel("kuwahara_quadrants", into: target, reading: [means, squares], buffers: [.value(KuwaharaQuadrantParameters(reach: reach))])
         return [row, col, choose]

@@ -10,6 +10,27 @@ internal import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct ChartAndDiagramTests {
+    @Test func relabelingDataDoesNotChangeThePlotSeriesOrJoinAcrossMissingSamples() {
+        func chart(_ title: String) -> SeriesChartModel<Double> {
+            let samples: [ChartSeries<Double>.Sample] = [.init(0, 10), .init(1, nil), .init(2, 30)]
+            return SeriesChartModel([ChartSeries(title, samples: samples), ChartSeries(title, samples: [.init(0, 20)])], style: .line(), baseline: nil, showsExtrema: false)
+        }
+        let before = chart("Temperature")
+        let localized = chart("Température")
+        expectNoDifference(localized.observations.map(\.series), before.observations.map(\.series))
+        expectNoDifference(Set(localized.observations.map(\.series)).count, 2)
+        expectNoDifference(Set(localized.observations.map(\.run)).count, 3)
+        expectNoDifference(localized.gaps.map(\.position), [0, 2])
+    }
+
+    @Test func heatmapPaletteCannotLoseEveryUsableColorAfterStyleEdits() {
+        var style = ChartStyle.Heatmap(intensityStops: [0.2, 0.8])
+        style.intensityStops = [-2, .nan, 0.7, 2]
+        expectNoDifference(style.intensityStops, [0, 0.7, 1])
+        style.intensityStops = []
+        #expect(!style.intensityStops.isEmpty)
+    }
+
     @Test func histogramBinCounts() {
         let bins = HistogramBin.counts([1, 2, 2, 4, .nan, .infinity, 5], binCount: 4)
         #expect(!bins.isEmpty)
@@ -41,16 +62,14 @@ struct ChartAndDiagramTests {
         expectNoDifference(singleDay.weekCount, 1)
     }
 
-    @Test func seriesChartModelGroupingAndGaps() {
-        let first = ChartSeries("CPU", samples: [.init(0.0, 10), .init(1.0, nil), .init(2.0, 30)])
-        let duplicate = ChartSeries("CPU", samples: [.init(0.0, 20)])
-        let existingSuffixed = ChartSeries("CPU (2)", samples: [.init(0.0, 25)])
-
-        let model = SeriesChartModel([first, duplicate, existingSuffixed], style: .line(), baseline: nil, showsExtrema: true)
-        expectNoDifference(model.observations.count, 4)
-        expectNoDifference(model.gaps.count, 2)
-        expectNoDifference(model.seriesCount, 3)
-        expectNoDifference(Set(model.observations.map(\.series)), ["CPU", "CPU (2)", "CPU (3)"])
+    @Test func barChartsReserveExplicitIDsEvenWhenEarlierSeriesHaveTheSameTitleOrID() {
+        let samples: [ChartSeries<Double>.Sample] = [.init(0, 10)]
+        let data = [ChartSeries("CPU", samples: samples), ChartSeries("CPU", samples: samples, id: 0), ChartSeries("CPU", samples: samples, id: 0)]
+        let chart = SeriesChartModel(data, style: .bars(axis: .horizontal), baseline: nil, showsExtrema: false)
+        let ids = chart.observations.map(\.series)
+        expectNoDifference(ids.dropFirst().first, 0)
+        expectNoDifference(Set(ids).count, data.count)
+        #expect(chart.verticalDomain)
     }
 
     @Test func graphEdgeRoutingGeometry() {
