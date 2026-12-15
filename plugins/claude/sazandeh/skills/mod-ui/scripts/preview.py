@@ -444,12 +444,11 @@ class _Terminal:
             self.exited = self.done.is_set()
             await (anyio.lowlevel.checkpoint() if self.exited else self.send("kill-server"))
 
-    async def send(self, *command: str) -> Result[None, anyio.BrokenResourceError]:
+    async def send(self, *command: str) -> None:
         try:
             await self.commands.send(f"{shlex.join(command)}\n".encode())
-            return Ok(None)
-        except anyio.BrokenResourceError as error:
-            return Error(error)
+        except anyio.BrokenResourceError:
+            self.done.set()
 
     async def pump(self) -> None:
         async def ended() -> Result[bool, anyio.IncompleteRead | anyio.EndOfStream | anyio.BrokenResourceError | anyio.ClosedResourceError]:
@@ -568,6 +567,20 @@ class _Plan(msgspec.Struct, frozen=True):
         opened = tuple(("Pane", p) for p in panes) if any(c == "Pane" for c, _ in found) else ()
         return tuple(dict.fromkeys((*(s for s in found if s != ("Pane", "") or not opened), *opened)))
 
+    async def watched(self, socket: str, /) -> tuple[_Fact, ...]:
+        """Opens a muted read-only zellij pane on one terminal run, a refused pane as its fact."""
+        zellij = ("zellij", "--session", self.watch)
+        viewer = ("tmux", "-S", socket, "attach", "-f", "read-only,ignore-size")
+        opened = await anyio.run_process((*zellij, "run", "--close-on-exit", "--cwd", str(self.work), "--name", f"preview {self.name} {socket}", "--", *viewer), env=self.outside, check=False)
+        match opened.returncode, opened.stdout.decode().strip(), opened.stderr.decode().strip():
+            case 0, "", _:
+                return ()
+            case 0, pane, _:
+                await anyio.run_process((*zellij, "action", "mute-pane", "--pane-id", pane), env=self.outside, check=False)
+                return ()
+            case code, _, refusal:
+                return (_Fact(_labeled("watch", (f"exit={code}", refusal))),)
+
     async def live(self, layout: _Layout, /) -> tuple[_Fact, tuple[_Record, ...]]:
         began, label = anyio.current_time(), layout.name.lower()
         socket, path = f"{label}.sock", self.work / f"{label}.log"
@@ -575,23 +588,10 @@ class _Plan(msgspec.Struct, frozen=True):
         options = "set -g destroy-unattached on ; set -g default-terminal tmux-256color ; set -g focus-events on ; set -g window-size manual ; set -g bell-action none ; set -g status off ;"
         command = ("tmux", "-u", "-S", socket, "-f", os.devnull, "-C", *options.split(), *session, "--", *self.command(path))
         steps = (_Step(label="start", until=re.compile(r"session\.start: raised|hooks modules not loaded")), *self.steps)
-        zellij, viewer = ("zellij", "--session", self.watch), ("tmux", "-S", socket, "attach", "-f", "read-only,ignore-size")
         async with await anyio.open_file(path, "w+", errors="replace") as stream:
             log = _Log(stream, self.name)
             async with await anyio.open_process(command, cwd=self.work, env=self.environment, stderr=subprocess.DEVNULL) as process, _Terminal(process, log, self, socket, began) as terminal:
-                opened = (
-                    await anyio.run_process((*zellij, "run", "--close-on-exit", "--cwd", str(self.work), "--name", f"preview {self.name} {socket}", "--", *viewer), env=self.outside, check=False)
-                    if self.watch
-                    else None
-                )
-                match (opened.returncode, opened.stdout.decode().strip(), opened.stderr.decode().strip()) if opened else (0, "", ""):
-                    case 0, "", _:
-                        viewed = ()
-                    case 0, pane, _:
-                        await anyio.run_process((*zellij, "action", "mute-pane", "--pane-id", pane), env=self.outside, check=False)
-                        viewed = ()
-                    case code, _, refusal:
-                        viewed = (_Fact(_labeled("watch", (f"exit={code}", refusal))),)
+                viewed = await self.watched(socket) if self.watch else ()
                 taken = await anyio.functools.reduce(terminal.captured, steps, tuple[_Shot, ...]())
             await log.read(final=True)
         shots = (*taken, _Shot("exit", "settled" if terminal.exited else "killed", taken[-1].ended, anyio.current_time(), len(log.entries)))
@@ -801,6 +801,123 @@ async def _model() -> AsyncGenerator[tuple[str, list[bytes]]]:
             yield f"http://127.0.0.1:{listener.extra_attributes[SocketAttribute.local_port]()}", bodies
 
 
+# --- [STAGES]
+
+
+async def _hosted(watch: str, outside: frozendict[str, str], /) -> None:
+    """Recreates the zellij session that shows each terminal run, waiting until it holds a pane."""
+
+    async def ready() -> bool:
+        listed = await anyio.run_process(("zellij", "--session", watch, "action", "list-panes"), env=outside, check=False)
+        await anyio.sleep(0 if b"terminal_" in listed.stdout else 0.05)
+        return b"terminal_" in listed.stdout
+
+    await anyio.run_process(("zellij", "delete-session", watch), env=outside, check=False)
+    await anyio.run_process(("zellij", "attach", "--create-background", watch), env=outside, check=False)
+    with anyio.move_on_after(_ANSWER):
+        await anext(n async for n in count() if await ready())
+
+
+async def _conversed(plan: _Plan, props: dict[str, dict[str, object]], heard: frozenset[str] | None, panes: tuple[str, ...], /) -> tuple[_Fact, tuple[str, ...], tuple[tuple[str, str, object], ...]]:
+    """Runs one headless session that attaches each remote surface, types each step, and renders each site, returning its fact, the panes open at its end, and its trees."""
+    name, began, log = plan.name, anyio.current_time(), plan.work / "session.log"
+    command = (*plan.command(log), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence")
+    session_trees, rewrites, refused, ended = list[tuple[str, str, object]](), list[tuple[str, str, str]](), list[tuple[str, str, str]](), list[tuple[str, str, str]]()
+    async with await anyio.open_file(log, "w+", errors="replace") as stream:
+        async with await anyio.open_process(command, cwd=plan.work, env=plan.environment, stderr=subprocess.DEVNULL) as process:
+            session = _Headless(process)
+
+            async def prompted(_: None, typed: str, /) -> None:
+                await session.send({"type": "user", "message": {"role": "user", "content": typed}}, "result")
+                await session.quiet()
+
+            async def captured(_: None, target: tuple[str, str, str], /) -> None:
+                component, request, surface = target
+                site = f"{component} {request}".rstrip()
+                given = props.get(site, {})
+                match await session.ask("ui_render", surface=surface, client_id=surface, component=component, instance_id=request or component, props=given):
+                    case {"tree": tree, "rewritten": rewritten, "props": dict(made)}:
+                        session_trees.append((site, f"session/{surface}", tree))
+                        rewrites.extend((f"rewrite {site}", surface, ", ".join(_leaves(changed))) for changed in ({k: v for k, v in made.items() if rewritten and given.get(k) != v},) if changed)
+                    case answer:
+                        refused.append((f"refused {site}", surface, " ".join(_leaves(answer))))
+
+            async def conversed() -> Result[tuple[str, ...], anyio.BrokenResourceError | anyio.IncompleteRead]:
+                try:
+                    viewport = {"columns": plan.size[0], "rows": plan.size[1], "isFullscreen": True}
+                    ended.extend([("refused attach", s, " ".join(_leaves(a))) for s in _REMOTE if "error" in (a := await session.ask("ui_attach", surface=s, client_id=s, viewport=viewport))])
+                    await session.quiet()
+                    await anyio.functools.reduce(prompted, (entry.typed for entry in plan.steps if entry.typed), None)
+                    opened = (*panes, *(pane for push in session.pushes for pane in _panes(push, name)))
+                    await anyio.functools.reduce(captured, ((*site, surface) for site in plan.sites(opened, heard) for surface in _REMOTE if surface in plan.raised.get(site[0], _SURFACES)), None)
+                    return Ok(opened)
+                except (anyio.BrokenResourceError, anyio.IncompleteRead) as error:
+                    return Error(error)
+
+            conversation = await conversed()
+        await stream.seek(0)
+        entries = _Log(stream, name)
+        await entries.read(final=True)
+
+    def described(push: dict[str, object], /) -> str:
+        match push:
+            case {"subtype": "ui_panes", "shown_id": shown} if held := _panes(push, name):
+                return _labeled("panes", (*held, f"shown={shown}"))
+            case {"subtype": str(kind), "plugin": plugin, "type": _, "uuid": _, "session_id": _, "written_at": _} if kind != "ui_log" and plugin == name:
+                return _labeled(kind.removeprefix("ui_"), _leaves({k: v for k, v in push.items() if k not in {"subtype", "plugin", "type", "uuid", "session_id", "written_at"}}))
+            case _:
+                return ""
+
+    return (
+        _Fact(
+            f"session: pushes={len(session.pushes)} seconds={anyio.current_time() - began:.1f}",
+            (
+                *(() if plan.raised else (_Fact("types: none in the bundle, refusals not counted"),)),
+                *map(_Fact, dict.fromkeys(filter(None, map(described, session.pushes)))),
+                *_grouped((*ended, *(("session", "ended", str(error)) for error in conversation.swap().to_option().to_list())), fault=True),
+                *_grouped(rewrites),
+                *_grouped(refused, fault=bool(plan.raised)),
+                *_engine(entries.entries, name),
+            ),
+        ),
+        conversation.default_value(panes),
+        tuple(session_trees),
+    )
+
+
+async def _mounted(plan: _Plan, props: dict[str, dict[str, object]], sites: tuple[tuple[str, str], ...], /) -> tuple[_Fact, tuple[tuple[str, str, object], ...]]:
+    """Mounts each site on every surface it raises on through the plugin test kit, pressing each button, returning its fact and trees."""
+    name, began, kit = plan.name, anyio.current_time(), anyio.Path(plan.work) / "kit"
+    table = tuple((c, req, plan.raised.get(c, _SURFACES), props.get(f"{c} {req}".rstrip(), {})) for c, req in sites)
+    test = (
+        f"const NAME = {_ENCODE_JSON.encode(name).decode()}, SITES = {_ENCODE_JSON.encode(table).decode()};\n"
+        "import { test } from 'claude-code/testing';\n"
+        "const mark = (...f) => console.log('@@' + JSON.stringify(f)), keys = (n) => (n && typeof n === 'object' ? [...(n.type === 'Button' && n.props?.key ? [n.props.key] : []), ...(n.children ?? []).flatMap(keys)] : []);\n"
+        "test('preview', async ($) => { for (const [component, requestId, surfaces, props] of SITES) for (const surface of surfaces) {\n"
+        "  const site = [component, requestId].filter(Boolean).join(' '); let ui; try { ui = await $.ui.mount({ plugin: NAME, surface, component, requestId: requestId || undefined, props }); } catch (e) { mark('refused', `refused ${site}`, surface, String(e)); continue; }\n"
+        "  const tree = await ui.drawn(); mark('tree', site, surface, tree);\n"
+        "  for (const key of keys(tree)) try { mark('press', `press ${site} ${key}`, surface, (await ui.press({ key })) ?? null); } catch (e) { mark('refused', `fault press ${site} ${key}`, surface, String(e)); }\n  await ui.unmount();\n}});\n"
+    )
+    await (kit / "preview.test.ts").write_text(test, encoding="utf-8")
+    ran = await anyio.run_process(("claude", "plugin", "test", str(kit)), check=False, stderr=subprocess.STDOUT)
+    output = ran.stdout.decode(errors="replace")
+    marked = tuple(_DECODE_MARK.decode(line.removeprefix("@@")) for line in output.splitlines() if line.startswith("@@["))
+    engine = dict.fromkeys(line.strip() for block in output.split("the engine reported:")[1:] for line in block.split("\n\n")[0].splitlines())
+    mounted = tuple((site, f"mount/{surface}", tree) for kind, site, surface, tree in marked if kind == "tree")
+    return (
+        _Fact(
+            f"mount: trees={len(mounted)} of={sum(len(surfaces) for _, _, surfaces, _ in table)} kit={'passed' if ran.returncode == 0 else 'failed'} seconds={anyio.current_time() - began:.1f}",
+            (
+                *_grouped((label, surface, "" if value is None else ", ".join(_leaves(value))) for kind, label, surface, value in marked if kind == "press"),
+                *_grouped(((label, surface, str(value)) for kind, label, surface, value in marked if kind == "refused"), fault=True),
+                *(_Fact(_labeled("fault" if broke else "kit", (_MEASURES.sub("", line),)), fault=broke) for line in engine if name in line for broke in (_BROKE.search(line) is not None,)),
+                *(_Fact(_labeled("kit", (line,))) for line in (islice(filter(str.strip, output.splitlines()), 12) if ran.returncode != 0 and not marked else ())),
+            ),
+        ),
+        mounted,
+    )
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 app = App(help=__doc__, version_flags=(), default_parameter=Parameter(show_default=False))
@@ -859,12 +976,6 @@ async def preview(
             outside = frozendict({key: value for key, value in os.environ.items() if not key.startswith("ZELLIJ")} if watch else {})
             login = {key: os.environ[key] for key in ("HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER") if key in os.environ}
             recorder = (await anyio.Path(__file__).resolve()).parent / _RECORDER_NAME
-
-            async def ready() -> bool:
-                listed = await anyio.run_process(("zellij", "--session", watch, "action", "list-panes"), env=outside, check=False)
-                await anyio.sleep(0 if b"terminal_" in listed.stdout else 0.05)
-                return b"terminal_" in listed.stdout
-
             async with _workspace(name) as work, _model() as (model, bodies):
                 environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "ANTHROPIC_BASE_URL": model})
                 plan = _Plan(work, name, step, size, limit, watch, outside, environment, hooks, raised)
@@ -873,112 +984,16 @@ async def preview(
                     anyio.to_thread.run_sync(shutil.copytree, recorder, work / _RECORDER_NAME),
                     anyio.to_thread.run_sync(partial(shutil.copytree, source, work / "kit", ignore=shutil.ignore_patterns("*.test.ts", "*.test.tsx"))),
                     (anyio.Path(work) / "settings.json").write_bytes(_ENCODE_JSON.encode(settings)),
+                    *((_hosted(watch, outside),) if watch else ()),
                 )
-                match watch:
-                    case "":
-                        pass
-                    case hosted:
-                        await anyio.run_process(("zellij", "delete-session", hosted), env=outside, check=False)
-                        await anyio.run_process(("zellij", "attach", "--create-background", hosted), env=outside, check=False)
-                        with anyio.move_on_after(_ANSWER):
-                            await anext(n async for n in count() if await ready())
                 live = await anyio.amap(plan.live, tuple(_Layout) if layout is None else tuple(dict.fromkeys(layout)))
                 records = tuple(record for _, batch in live for record in batch)
                 renders = tuple(record for record in records if record.event == "ui.render")
                 props = {r.site: msgspec.convert(passed, dict[str, object]) for r in renders if isinstance(passed := r.args.get("props"), dict)}
                 heard = frozenset(str(r.args.get("component")) for r in renders if any(link.plugin == name for link in r.links)) if live else None
                 panes = tuple(str(r.args["id"]) for r in records if r.event == "ui.open" and r.origin == name)
-                session_began, session_log = anyio.current_time(), work / "session.log"
-                command = (*plan.command(session_log), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence")
-                session_trees, rewrites, refused, ended = list[tuple[str, str, object]](), list[tuple[str, str, str]](), list[tuple[str, str, str]](), list[tuple[str, str, str]]()
-                async with await anyio.open_file(session_log, "w+", errors="replace") as stream:
-                    async with await anyio.open_process(command, cwd=work, env=environment, stderr=subprocess.DEVNULL) as process:
-                        session = _Headless(process)
-
-                        async def prompted(_: None, typed: str, /) -> None:
-                            await session.send({"type": "user", "message": {"role": "user", "content": typed}}, "result")
-                            await session.quiet()
-
-                        async def captured(_: None, target: tuple[str, str, str], /) -> None:
-                            component, request, surface = target
-                            site = f"{component} {request}".rstrip()
-                            given = props.get(site, {})
-                            match await session.ask("ui_render", surface=surface, client_id=surface, component=component, instance_id=request or component, props=given):
-                                case {"tree": tree, "rewritten": rewritten, "props": dict(made)}:
-                                    session_trees.append((site, f"session/{surface}", tree))
-                                    rewrites.extend(
-                                        (f"rewrite {site}", surface, ", ".join(_leaves(changed))) for changed in ({k: v for k, v in made.items() if rewritten and given.get(k) != v},) if changed
-                                    )
-                                case answer:
-                                    refused.append((f"refused {site}", surface, " ".join(_leaves(answer))))
-
-                        async def conversed() -> Result[tuple[str, ...], anyio.BrokenResourceError | anyio.IncompleteRead]:
-                            try:
-                                viewport = {"columns": size[0], "rows": size[1], "isFullscreen": True}
-                                ended.extend([
-                                    ("refused attach", s, " ".join(_leaves(a))) for s in _REMOTE if "error" in (a := await session.ask("ui_attach", surface=s, client_id=s, viewport=viewport))
-                                ])
-                                await session.quiet()
-                                await anyio.functools.reduce(prompted, (entry.typed for entry in step if entry.typed), None)
-                                opened = (*panes, *(pane for push in session.pushes for pane in _panes(push, name)))
-                                await anyio.functools.reduce(
-                                    captured, ((*site, surface) for site in plan.sites(opened, heard) for surface in _REMOTE if surface in raised.get(site[0], _SURFACES)), None
-                                )
-                                return Ok(opened)
-                            except (anyio.BrokenResourceError, anyio.IncompleteRead) as error:
-                                return Error(error)
-
-                        conversation = await conversed()
-                    await stream.seek(0)
-                    session_entries = _Log(stream, name)
-                    await session_entries.read(final=True)
-
-                def described(push: dict[str, object], /) -> str:
-                    match push:
-                        case {"subtype": "ui_panes", "shown_id": shown} if held := _panes(push, name):
-                            return _labeled("panes", (*held, f"shown={shown}"))
-                        case {"subtype": str(kind), "plugin": plugin, "type": _, "uuid": _, "session_id": _, "written_at": _} if kind != "ui_log" and plugin == name:
-                            return _labeled(kind.removeprefix("ui_"), _leaves({k: v for k, v in push.items() if k not in {"subtype", "plugin", "type", "uuid", "session_id", "written_at"}}))
-                        case _:
-                            return ""
-
-                conversed_fact = _Fact(
-                    f"session: pushes={len(session.pushes)} seconds={anyio.current_time() - session_began:.1f}",
-                    (
-                        *(() if raised else (_Fact("types: none in the bundle, refusals not counted"),)),
-                        *map(_Fact, dict.fromkeys(filter(None, map(described, session.pushes)))),
-                        *_grouped((*ended, *(("session", "ended", str(error)) for error in conversation.swap().to_option().to_list())), fault=True),
-                        *_grouped(rewrites),
-                        *_grouped(refused, fault=bool(raised)),
-                        *_engine(session_entries.entries, name),
-                    ),
-                )
-                mount_began, kit = anyio.current_time(), anyio.Path(work) / "kit"
-                table = tuple((c, req, raised.get(c, _SURFACES), props.get(f"{c} {req}".rstrip(), {})) for c, req in plan.sites(conversation.default_value(panes), heard))
-                test = (
-                    f"const NAME = {_ENCODE_JSON.encode(name).decode()}, SITES = {_ENCODE_JSON.encode(table).decode()};\n"
-                    "import { test } from 'claude-code/testing';\n"
-                    "const mark = (...f) => console.log('@@' + JSON.stringify(f)), keys = (n) => (n && typeof n === 'object' ? [...(n.type === 'Button' && n.props?.key ? [n.props.key] : []), ...(n.children ?? []).flatMap(keys)] : []);\n"
-                    "test('preview', async ($) => { for (const [component, requestId, surfaces, props] of SITES) for (const surface of surfaces) {\n"
-                    "  const site = [component, requestId].filter(Boolean).join(' '); let ui; try { ui = await $.ui.mount({ plugin: NAME, surface, component, requestId: requestId || undefined, props }); } catch (e) { mark('refused', `refused ${site}`, surface, String(e)); continue; }\n"
-                    "  const tree = await ui.drawn(); mark('tree', site, surface, tree);\n"
-                    "  for (const key of keys(tree)) try { mark('press', `press ${site} ${key}`, surface, (await ui.press({ key })) ?? null); } catch (e) { mark('refused', `fault press ${site} ${key}`, surface, String(e)); }\n  await ui.unmount();\n}});\n"
-                )
-                await (kit / "preview.test.ts").write_text(test, encoding="utf-8")
-                ran = await anyio.run_process(("claude", "plugin", "test", str(kit)), check=False, stderr=subprocess.STDOUT)
-            output = ran.stdout.decode(errors="replace")
-            marked = tuple(_DECODE_MARK.decode(line.removeprefix("@@")) for line in output.splitlines() if line.startswith("@@["))
-            engine = dict.fromkeys(line.strip() for block in output.split("the engine reported:")[1:] for line in block.split("\n\n")[0].splitlines())
-            mounted = tuple((site, f"mount/{surface}", tree) for kind, site, surface, tree in marked if kind == "tree")
-            mounted_fact = _Fact(
-                f"mount: trees={len(mounted)} of={sum(len(surfaces) for _, _, surfaces, _ in table)} kit={'passed' if ran.returncode == 0 else 'failed'} seconds={anyio.current_time() - mount_began:.1f}",
-                (
-                    *_grouped((label, surface, "" if value is None else ", ".join(_leaves(value))) for kind, label, surface, value in marked if kind == "press"),
-                    *_grouped(((label, surface, str(value)) for kind, label, surface, value in marked if kind == "refused"), fault=True),
-                    *(_Fact(_labeled("fault" if broke else "kit", (_MEASURES.sub("", line),)), fault=broke) for line in engine if name in line for broke in (_BROKE.search(line) is not None,)),
-                    *(_Fact(_labeled("kit", (line,))) for line in (islice(filter(str.strip, output.splitlines()), 12) if ran.returncode != 0 and not marked else ())),
-                ),
-            )
+                conversed_fact, opened, session_trees = await _conversed(plan, props, heard, panes)
+                mounted_fact, mounted = await _mounted(plan, props, plan.sites(opened, heard))
             finals = {r.site: _jsx(r.answer) for r in renders if r.answer is not None and r.args.get("plugin") in {name, None}}
             trees = _grouped((s, w, "same as live" if finals.get(s) == t else t) for s, w, t in sorted((s, w, _jsx(t)) for s, w, t in (*mounted, *session_trees)))
             sent, own = tuple(body.decode(errors="replace") for body in bodies), tuple(r for r in records if name in {r.origin, r.args.get("plugin")})
