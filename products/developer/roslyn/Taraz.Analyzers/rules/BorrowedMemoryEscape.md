@@ -13,7 +13,7 @@ Memory and span views share storage with their owner. A `using` declaration or s
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
-## [02]-[VIEW]
+## [02]-[REFUSES]
 
 ```csharp
 static Memory<byte> Read() {
@@ -22,7 +22,7 @@ static Memory<byte> Read() {
 }
 ```
 
-## [03]-[COPY]
+## [03]-[REBUILT]
 
 ```csharp
 static ReadOnlyMemory<byte> Read() {

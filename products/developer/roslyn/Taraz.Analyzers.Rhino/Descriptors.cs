@@ -32,9 +32,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_displayModeOverride = Rule(
         "TRZ2007", Categories.RhinoCommon,
-        "`SetDisplayModeOverride` result read, discard through `_ =`",
-        "`{0}` returns false after storing the override, discard its result with `_ =`",
-        "`ObjectAttributes.SetDisplayModeOverride` results go to a discard or an expression statement.");
+        "`SetDisplayModeOverride` result read, call it as a statement",
+        "`{0}` returns false after storing the override, call it as a statement",
+        "`ObjectAttributes.SetDisplayModeOverride` stores the override and returns false, so its call stands as a statement and no reader takes its result.");
 
     internal static readonly DiagnosticDescriptor s_macGuard = Rule(
         "TRZ2008", Categories.RhinoCommon,

@@ -25,8 +25,8 @@
         <exclude name="LocalVariableDeclarationShouldBeAtStartOfBlock" /> <!-- Declare locals at first use in dependency order -->
         <exclude name="MethodArgumentCouldBeFinal" />
         <exclude name="NoPackage" /> <!-- Ghidra loads default-package scripts from script directories -->
-        <exclude name="OnlyOneReturn" /> <!-- Return from each `switch` arm or guard clause -->
-        <!-- `writing:prose` names classes, methods, and variables for their subjects (`Row`, `Role`) -->
+        <exclude name="OnlyOneReturn" /> <!-- Shortest silencing edit assigns a mutable result local in place of returning the expression -->
+        <!-- Length limits report field terms shorter than the limit (`Row`, `Role`) -->
         <exclude name="ShortClassName" />
         <exclude name="ShortMethodName" />
         <exclude name="ShortVariable" />

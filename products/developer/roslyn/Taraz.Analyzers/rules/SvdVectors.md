@@ -13,14 +13,14 @@ Pass `computeVectors: false` to Math.NET's `Svd` when every read uses the singul
 |  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
-## [02]-[FACTORING]
+## [02]-[REFUSES]
 
 ```csharp
 Svd<double> spectrum = matrix.Svd();
 (int, double) measures = (spectrum.Rank, spectrum.ConditionNumber);
 ```
 
-## [03]-[SPECTRUM]
+## [03]-[REBUILT]
 
 ```csharp
 Svd<double> spectrum = matrix.Svd(computeVectors: false);

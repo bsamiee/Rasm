@@ -28,6 +28,7 @@ TRZ3043 | Code.CSharp | Error | TeardownConstructionRule
 TRZ3044 | Code.CSharp | Error | DisposablePropertyRule
 TRZ3045 | Code.CSharp | Error | NamedValueRule
 TRZ3046 | Code.CSharp | Error | UnownedTemporaryRule
+TRZ3047 | Code.CSharp | Error | NestingDepthRule
 
 ### Removed Rules
 

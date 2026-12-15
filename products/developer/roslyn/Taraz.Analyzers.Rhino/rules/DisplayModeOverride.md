@@ -1,6 +1,6 @@
 # [TRZ2007]
 
-`SetDisplayModeOverride` result read, discard through `_ =`.
+`SetDisplayModeOverride` result read, call it as a statement.
 
 ## [01]-[RULE]
 
@@ -15,12 +15,12 @@
 
 ## [02]-[REFUSES]
 
-`ObjectAttributes.SetDisplayModeOverride` results go to a discard or an expression statement.
+`ObjectAttributes.SetDisplayModeOverride` stores the override and returns false, so its call stands as a statement and no reader takes its result.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` returns false after storing the override, discard its result with `_ =`
+`{0}` returns false after storing the override, call it as a statement
 ```

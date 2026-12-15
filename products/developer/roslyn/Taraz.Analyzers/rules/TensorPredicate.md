@@ -13,14 +13,14 @@ Apply the matching `TensorPrimitives` predicate to the numeric span. A built-in 
 |  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
-## [02]-[QUANTIFIER]
+## [02]-[REFUSES]
 
 ```csharp
 bool containsNaN = samples.ToArray().Any(float.IsNaN);
 bool fits = Seq(first, second).ForAll(static value => float.IsFinite((float)value));
 ```
 
-## [03]-[SPAN_PREDICATE]
+## [03]-[REBUILT]
 
 ```csharp
 bool containsNaN = TensorPrimitives.IsNaNAny(samples);

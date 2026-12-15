@@ -226,5 +226,6 @@
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.targets" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="products/developer/roslyn/Taraz.Analyzers/buildTransitive/Taraz.Analyzers.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+    <Import Project="products/developer/roslyn/Taraz.Analyzers.Rhino/buildTransitive/Taraz.Analyzers.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
     <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
 </Project>

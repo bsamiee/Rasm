@@ -34,6 +34,7 @@ switch_case_indent = true
 
 csharp_prefer_braces = false
 csharp_style_allow_blank_line_after_colon_in_constructor_initializer_experimental = false
+csharp_style_allow_blank_line_after_token_in_arrow_expression_clause_experimental = false
 csharp_style_allow_blank_line_after_token_in_conditional_expression_experimental = false
 csharp_style_allow_blank_lines_between_consecutive_braces_experimental = false
 csharp_style_expression_bodied_constructors = true
@@ -104,7 +105,7 @@ dotnet_naming_symbols.static_fields.required_modifiers = static
 dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 
 [tests/**/*.cs]
-dotnet_diagnostic.CA1515.severity = none
+dotnet_diagnostic.CA1515.severity = none # xUnit and MSTest discover public test classes alone
 dotnet_diagnostic.MA0004.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using
 
 [products/developer/roslyn/**/Templates/**.cs]

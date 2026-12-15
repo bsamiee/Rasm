@@ -13,7 +13,7 @@
 |  [05]   | Code fix | None                             |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
-## [02]-[COMMIT_BEFORE_WRITE]
+## [02]-[REFUSES]
 
 ```csharp
 static void Write(IBufferWriter<byte> writer, ReadOnlySpan<byte> bytes) {
@@ -23,7 +23,7 @@ static void Write(IBufferWriter<byte> writer, ReadOnlySpan<byte> bytes) {
 }
 ```
 
-## [03]-[COPY_AND_COMMIT]
+## [03]-[REBUILT]
 
 ```csharp
 static void Write(IBufferWriter<byte> writer, ReadOnlySpan<byte> bytes) => writer.Write(bytes);

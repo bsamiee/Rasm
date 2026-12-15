@@ -17,19 +17,17 @@ Pooled stream coalesced for a whole-payload operation
 
 `RecyclableMemoryStream.GetBuffer()` can copy every pooled block into one large buffer. Copy the payload directly from `GetReadOnlySequence()` when a caller needs an independent array. An incremental hash can append each segment within the stream lifetime.
 
-## [03]-[REFUSED]
-
 ```csharp
 byte[] snapshot = stream.GetBuffer()[..(int)stream.Length];
 ```
 
-## [04]-[ACCEPTED]
+## [03]-[REBUILT]
 
 ```csharp
 byte[] snapshot = stream.GetReadOnlySequence().ToArray();
 ```
 
-## [05]-[MESSAGE]
+## [04]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 

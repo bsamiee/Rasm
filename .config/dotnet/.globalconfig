@@ -4,7 +4,7 @@ is_global = true
 
 dotnet_analyzer_diagnostic.severity = error
 dotnet_diagnostic.CS1591.severity = none # Code files hold no comments, so public members carry no XML documentation
-dotnet_diagnostic.CS8524.severity = none # `TRZ3002` and `TRZ3004` reject catch-all arms for unnamed enum values
+dotnet_diagnostic.CS8524.severity = none # Asks for a discard arm, which hides members a later enum release adds from `CS8509`, and `TRZ3002` refuses catch-all arms
 dotnet_diagnostic.CS9236.severity = error
 
 # --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
@@ -21,7 +21,7 @@ dotnet_diagnostic.CA1516.severity = error
 dotnet_diagnostic.CA1517.severity = none # Counts foreach over a Span parameter as a read whatever the loop variable's ref kind, so a foreach (ref T x in span) writer gets a ReadOnlySpan fix that fails to compile
 dotnet_diagnostic.CA1715.severity = none # `IDE1006` owns interface and type parameter prefixes
 dotnet_diagnostic.CA1716.severity = none # Cross-language keyword checks target consumers outside the C# solution
-dotnet_diagnostic.CA1720.severity = none # `Int` and `Object` name host value kinds
+dotnet_diagnostic.CA1720.severity = none # Reports correct code, as a member named for the domain term a type keyword spells keeps that term
 dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide with dependency namespaces
 dotnet_diagnostic.CA1812.severity = none # `MA0182` owns unused internal types
 dotnet_diagnostic.CA1827.severity = none # `MA0031` owns `Count` calls, a superset of the rule
@@ -51,8 +51,7 @@ dotnet_diagnostic.IDE0001.severity = error
 dotnet_diagnostic.IDE0002.severity = error
 dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
-dotnet_diagnostic.IDE0072.severity = none # `TRZ3002` rejects discard arms when every enum member has an arm
-dotnet_diagnostic.IDE2001.severity = none # Opening braces stay on the same line as their control statements
+dotnet_diagnostic.IDE0072.severity = none # `TRZ3004` owns enum switch arms, and the rule asks for every member of an enum a discard arm already covers
 
 # --- [ERRORPRONE_ANALYZERS] -------------------------------------------------------------
 
@@ -125,7 +124,7 @@ dotnet_diagnostic.MA0141.severity = none # `RCS1248` owns null checks, a superse
 dotnet_diagnostic.MA0142.severity = none # `RCS1248` owns null checks, a superset of the rule
 dotnet_diagnostic.MA0168.severity = none # HyperJet passes non-`readonly` `Vector3D<T>` values with `in`
 dotnet_diagnostic.MA0174.severity = none # `all-errors` enables `MA0175`, which omits `class` in record declarations
-dotnet_diagnostic.MA0181.severity = none # Meziantou disables the cast rule by default
+dotnet_diagnostic.MA0181.severity = none # Reports correct code, as it refuses every explicit cast, numeric narrowing included
 dotnet_diagnostic.MA0211.severity = none # `MA0177` keeps single-line XML inline and preserves multi-line content
 
 # `all-errors` enables both opposing task rules. The `FixAllProvider.Create` callback returns its task directly
@@ -158,7 +157,7 @@ dotnet_diagnostic.RCS1002.severity = error
 dotnet_diagnostic.RCS1003.severity = none
 dotnet_diagnostic.RCS1004.severity = error
 dotnet_diagnostic.RCS1014.severity = error
-dotnet_diagnostic.RCS1021.severity = none # Code fix turns assignments in lambda blocks into expression bodies
+dotnet_diagnostic.RCS1021.severity = none # `IDE0053` owns lambda expression bodies
 dotnet_diagnostic.RCS1032.severity = none # `IDE0047` owns redundant parentheses
 dotnet_diagnostic.RCS1050.severity = error
 dotnet_diagnostic.RCS1052.severity = error

@@ -449,6 +449,12 @@ internal static class Descriptors {
         "`{0}` is created to read `{1}` and nothing can dispose it afterwards, hold it under `using` or `use`",
         "A disposable whose creation is the receiver of a call or property has no name left to dispose it by. `CA2000` reports the form in a method body and not inside a lambda.");
 
+    internal static readonly DiagnosticDescriptor s_nestingDepth = Rule(
+        "TRZ3047", Categories.CSharp,
+        "Fourth nesting level, rebuild the nested steps as one chain",
+        "`{0}` opens a fourth nesting level, rebuild nested decisions, loops, or callbacks as one switch expression, query expression, or pipeline over their inputs",
+        "Loops, `switch` statements and expressions, `if` statements, conditional expressions, and callbacks holding more than one statement or a branch each open a level inside the member declaring them. An `else if`, a conditional in another's false arm, a one-arm `var` switch, a construct in a condition or governing expression, and a conditional with an arm holding no value (`null`, `default`, `[]`, a zero enum member, `None`, or a collection type's own `Empty`) open none.");
+
     internal static readonly DiagnosticDescriptor s_typeNameText = Rule(
         "TRZ3101", Categories.CSharp,
         "Type name stored as text, store the type",

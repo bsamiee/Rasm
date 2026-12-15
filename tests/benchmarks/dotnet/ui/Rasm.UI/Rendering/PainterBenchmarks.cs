@@ -35,8 +35,8 @@ public class PainterBenchmarks {
         View next = MountFixtures.List(Rows, TextCorpus.MixedBidi, Damage switch { PainterRegime.Frame => Rows, PainterRegime.Region => 1 });
         SceneHost scene = MountFixtures.Opened(MountFixtures.Host(Rows, MountFixtures.Persian), original);
         _scene = scene;
-        IO<SKSurface> Draw(View view) =>
-            from shown in scene.Show(view)
+        IO<SKSurface> Draw(View view)
+            => from shown in scene.Show(view)
             from surface in scene.Paint(Scale)
             from raster in IO.lift(surface.ToFin(Error.New("Missing raster.")))
             select raster;

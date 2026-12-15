@@ -13,7 +13,7 @@
 |  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
-## [02]-[REPORTED]
+## [02]-[REFUSES]
 
 ```csharp
 QuantityValue value = temperature.ToUnit(unit, converter).Value;

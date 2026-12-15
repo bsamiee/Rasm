@@ -13,14 +13,14 @@ Read a gradient coefficient with HyperJet's `G(i)` or a Hessian coefficient with
 |  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
-## [02]-[EXTRACTION]
+## [02]-[REFUSES]
 
 ```csharp
 double first = jet.GetGradient()[0];
 double mixed = jet.GetHessian()[1, 0];
 ```
 
-## [03]-[DIRECT_READ]
+## [03]-[REBUILT]
 
 ```csharp
 double first = jet.G(0);

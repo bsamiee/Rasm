@@ -1,0 +1,3 @@
+M:Rhino.Display.DisplayBitmap.Update(System.Drawing.Bitmap);Flips images vertically while its constructor does not, create `new DisplayBitmap(bitmap)` per change and dispose the old one
+M:Rhino.Geometry.Curve.LengthParameter(System.Double,System.Double@,Rhino.Geometry.Interval);Divides by the length of the whole curve in place of the sub-domain, call `NormalizedLengthParameter(length / curve.GetLength(subdomain), out t, subdomain)`
+M:Rhino.Geometry.Curve.LengthParameter(System.Double,System.Double@,System.Double,Rhino.Geometry.Interval);Divides by the length of the whole curve in place of the sub-domain, call `NormalizedLengthParameter(length / curve.GetLength(subdomain), out t, subdomain)`
