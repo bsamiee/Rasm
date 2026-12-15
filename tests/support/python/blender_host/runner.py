@@ -14,7 +14,6 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
-import tomllib
 from types import MappingProxyType, TracebackType
 
 from expression.collections import seq
@@ -92,7 +91,6 @@ class SessionOptions(msgspec.Struct, frozen=True, kw_only=True):
     expected_build: str | None = None
     timeout: int = 300
     debug_cycles: bool = False
-    config_file: Path | None = None
 
 
 class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
@@ -203,23 +201,6 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     cycles = ("--debug-cycles", "--verbose", "2") if options.debug_cycles else ()
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
     site_paths = tuple(dict.fromkeys(str(resolved) for raw in site_candidates if (resolved := Path(raw).resolve()).is_dir()))
-    explicit_config = any(arg == "-c" or (arg.startswith("-c") and not arg.startswith("--")) or arg == "--config-file" or arg.startswith("--config-file=") for arg in options.pytest_args)
-    match explicit_config, options.config_file:
-        case True, _:
-            config = None
-        case False, Path() as supplied:
-            config = supplied.resolve()
-        case False, None:
-            config = next(
-                (
-                    candidate
-                    for origin in (Path.cwd(), Path(__file__).resolve().parent)
-                    for folder in (origin, *origin.parents)
-                    if (candidate := folder / "pyproject.toml").is_file() and "pytest" in tomllib.loads(candidate.read_text(encoding="utf-8")).get("tool", {})
-                ),
-                None,
-            )
-    configured_args = (*(() if config is None else ("-c", str(config))), *options.pytest_args)
 
     with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
         resources, isolated = isolated_profile(Path(temporary))
@@ -267,7 +248,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 *(("--test-dependencies",) if options.test_dependencies else ()),
                 *(("--gpu-backend", options.gpu_backend.value) if options.gpu_backend is not None else ()),
                 "--",
-                *configured_args,
+                *options.pytest_args,
             )
             command = (
                 str(binary),
@@ -312,7 +293,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--blender-bin", default=None, help="Blender executable path or name (default: BLENDER_BIN or blender on PATH).")
     parser.add_argument("--expected-build", default=None, help="Expected Blender build hash (default: BLENDER_BUILD_HASH when set).")
     parser.add_argument("--timeout", type=int, default=None, help="Session timeout in seconds (default: 300 for tests, 600 for bench/viewport).")
-    parser.add_argument("--config-file", type=Path, default=None, help="Pytest configuration file (defaults to the enclosing project configuration).")
     parser.add_argument("--debug-cycles", action="store_true", help="Pass --debug-cycles --verbose 2 to Blender.")
     parsed, remainder = parser.parse_known_args(argv)
     pytest_args = tuple(remainder[1:] if remainder and remainder[0] == "--" else remainder)
@@ -328,7 +308,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         expected_build=parsed.expected_build,
         timeout=timeout,
         debug_cycles=parsed.debug_cycles,
-        config_file=parsed.config_file,
     )
     result = run_blender_pytest(options)
     sys.stderr.writelines((

@@ -10,11 +10,11 @@ requires-python = ">=3.13"
 import-names    = ["refurb_taraz"]
 
 dependencies = [
-    "expression>=7",
-    "msgspec",
-    "mypy>=2.4.1",
-    "refurb>=2.3.1",
-    "structlog",
+    "expression>=7", # Result and option names the checks resolve, `catch` over manifest reads, the major release the checks run against
+    "msgspec",       # Rule, edit, and project records, and the `Struct` and `field` names the record checks resolve
+    "mypy>=2.4.1",   # Typed nodes and types each check reads, internals that change between releases
+    "refurb>=2.3.1", # Check registration, settings, error records, and traversal, the plugin API release the checks run against
+    "structlog",     # Logger names the event checks resolve
 ]
 
 [project.entry-points."refurb.plugins"]
@@ -38,4 +38,4 @@ targets.wheel.sources      = { "." = "refurb_taraz" }
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
-extend = "../../../../pyproject.toml"
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

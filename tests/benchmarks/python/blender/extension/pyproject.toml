@@ -1,7 +1,7 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name    = "rasm-blender-bench"
+name    = "rasm-bench-extension"
 version = "0.1.0"
 
 dependencies = [

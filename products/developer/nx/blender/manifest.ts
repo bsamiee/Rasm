@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, posix } from 'node:path';
 import { arch, env, platform } from 'node:process';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
@@ -48,9 +48,19 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
         Schema.Struct({
             'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
             options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
-            manifest: Schema.optionalKey(Schema.Struct({ constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.String.check(Schema.isPattern(/^==[^\s;=*,]+$/u, { expected: 'exact version of a Blender-provided distribution' })) }).pipe(Schema.Array, Schema.optionalKey) })),
+            manifest: Schema.optionalKey(
+                Schema.Struct({
+                    members: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+                    constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.String.check(Schema.isPattern(/^==[^\s;=*,]+$/u, { expected: 'exact version of a Blender-provided distribution' })) }).pipe(Schema.Array, Schema.optionalKey),
+                }),
+            ),
+            package: Schema.Struct({ name: Schema.NonEmptyString, source: Schema.optionalKey(Schema.Struct({ editable: Schema.optionalKey(Schema.String), virtual: Schema.optionalKey(Schema.String) })) }).pipe(Schema.Array, Schema.optionalKey),
         }),
     ) {};
+    static readonly members = (root: string, lock: typeof Manifest.Lock.Type) => {
+        const names = new Set(lock.manifest?.members);
+        return [root, ...(lock.package ?? []).flatMap(({ name, source }) => (names.has(name) ? Array.fromNullishOr(source?.editable ?? source?.virtual).map((at) => posix.join(root, at)) : []))];
+    };
     static readonly decoding = { parse: (text: string) => Result.map(Toml.parse(text), (document) => ({ ...document, document })) };
     static readonly extract = (archive: string) => ZipArchive.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => NxWorkspace.decode(Manifest, `${archive}/${Manifest.file}`, Manifest.decoding)(new TextDecoder().decode(bytes))));
 

@@ -19,9 +19,9 @@ Files of the Python workspace and the change each owns:
 |  [09]   | `tests/support/python/testing/`                | `rasm-testing`: `pytest11` plugin per extra, Hypothesis profiles                        |
 |  [10]   | `tests/support/python/blender_host/`           | `rasm-blender-host`: in-Blender runner, host fixtures, probe extension                  |
 |  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                              |
-|  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` and `install` executors, version actions              |
+|  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` executor, version actions                             |
 |  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`      |
-|  [14]   | `nx.json` `@rasm/nx-python` row                | `outputPath`, `environmentPath`, `benchmarkPath`                                        |
+|  [14]   | `nx.json` `@rasm/nx-python` row                | Output, environment, and benchmark paths, `hostedManifests`, `typeCheckFiles`           |
 |  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`           |
 |  [16]   | `flake.nix`                                    | Python slices and shells, native libraries, Blender route                               |
 |  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                    |
@@ -167,7 +167,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 | :-----: | :----------------------------------------------------------- | :--------------------- | :----------------------------------------------- |
 |  [01]   | `requires-python`                                            | Root                   | Newest CPython minor `interpreters` holds        |
 |  [02]   | `prerelease = "allow"`                                       | Both roots, PEP 723    | Prereleases of every package                     |
-|  [03]   | Preview `workspace-metadata`, `workspace-list`               | Both roots             | Commands the Nx plugins read members through     |
+|  [03]   | Preview `workspace-metadata`, `workspace-list`               | Both roots             | `uv workspace metadata` and `uv workspace list`  |
 |  [04]   | Preview `lockfile-format-check`                              | Both roots             | Locked checks refuse non-canonical locks         |
 |  [05]   | Preview `lockfile-normalization`                             | Both roots             | Merged equivalent declarations in each lock      |
 |  [06]   | Preview `content-addressed-cache`, `detect-module-conflicts` | Both roots             | Wheel cache by content, clashing-module warnings |
@@ -213,22 +213,22 @@ Tool behavior that decides where each setting sits:
 
 ## [05]-[TARGETS]
 
-`@rasm/nx-python` infers projects from `**/uv.lock` through `uv workspace metadata`, falling back to `uv workspace list`:
+`@rasm/nx-python` infers projects from each `**/uv.lock`, its members, and the member globs of the manifest beside it:
 
-| [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                          |
-| :-----: | :------------------- | :------------------------------------ | :-------------------------------------------------------------- |
-|  [01]   | `check--python`      | Root `rasm`                           | `uv lock --check`, `ty check` over the root workspace           |
-|  [02]   | `check`              | `rasm-blender-workspace`              | `uv lock --check`, `ty check` over the Blender workspace        |
-|  [03]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                     |
-|  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it   |
-|  [05]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`          |
-|  [06]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds                |
-|  [07]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                    |
-|  [08]   | `test`               | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                     |
-|  [09]   | `bench`              | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                           |
-|  [10]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv`, `uv cache prune`         |
+| [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                        |
+| :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------ |
+|  [01]   | `check--python`      | Root `rasm`                           | `uv lock --check`, `ty check` over the root workspace         |
+|  [02]   | `check`              | `rasm-blender-workspace`              | `uv lock --check`, `ty check` over the Blender workspace      |
+|  [03]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                   |
+|  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it |
+|  [05]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`        |
+|  [06]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds              |
+|  [07]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                  |
+|  [08]   | `test`               | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                   |
+|  [09]   | `bench`              | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                         |
+|  [10]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv`, `uv cache prune`       |
 
-`@rasm/nx-blender` infers projects from `**/blender_manifest.toml`:
+`@rasm/nx-blender` infers projects from `**/blender_manifest.toml`, each owned by the uv root whose lock lists its folder or one above it as a member:
 
 | [INDEX] | [TARGET]             | [PROJECTS]         | [RUNS]                                                           |
 | :-----: | :------------------- | :----------------- | :--------------------------------------------------------------- |
@@ -343,7 +343,7 @@ Change a setting:
 4. Run `uv lock` in each root after a `[tool.uv]` resolution change
 
 Upgrade:
-1. Run `nx upgrade rasm`, which moves the root lock and every script lock with every other catalog root `rasm` holds, and `nx upgrade rasm-blender-workspace`
+1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
 2. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
 3. Run `uv lock` in `libs/python/blender`
 4. For a new Blender Python minor, move Blender root and `rasm-blender-host` `requires-python` and Ruff `per-file-target-version`

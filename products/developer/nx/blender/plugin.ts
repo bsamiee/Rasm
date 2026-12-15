@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Glob, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Order, Record, Schema, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
@@ -34,12 +34,6 @@ class Options extends Schema.Opaque<Options>()(
 
 const located = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
 const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => NxWorkspace.fileset(posix.join(workspace, name)));
-const resolveWorkspaceGlob = (root: string, pattern: string) => {
-    const segments = posix.normalize(posix.join(root, pattern)).split('/');
-    const rootParts = root === '.' ? [] : root.split('/');
-    const shared = Array.takeWhile(Array.zip(segments, rootParts), ([left, right]) => left === right).length;
-    return Glob.make([...segments.slice(0, shared).map(Glob.escape), ...segments.slice(shared)].join('/'));
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -65,10 +59,9 @@ const plugin = Plugin({
             (found.get('**/uv.lock') ?? []).map((lock) => posix.dirname(lock)),
             Order.flip(Order.mapInput(Order.Number, (root: string) => NxWorkspace.ancestors(root).length)),
         );
-        const pyprojectFiles = Array.dedupe([...roots.map((root) => posix.join(root, Pyproject.file)), ...dirs.flatMap((dir) => matched(dir, Pyproject.file))]);
         const decodedPyprojects = new Map(
             yield* Effect.forEach(
-                pyprojectFiles,
+                Array.dedupe(dirs.flatMap((dir) => matched(dir, Pyproject.file))),
                 (file) =>
                     NxWorkspace.decodeFile(Pyproject, file, { root: workspaceRoot, parse: Toml.parse }).pipe(
                         Effect.map((table) => [posix.dirname(file), table] as const),
@@ -77,14 +70,13 @@ const plugin = Plugin({
                 { concurrency: 'unbounded' },
             ),
         );
-        const workspaces = roots.map((root) => {
-            const ws = decodedPyprojects.get(root)?.tool?.uv?.workspace;
-            return { root, members: (ws?.members ?? []).map((pattern) => resolveWorkspaceGlob(root, pattern)), exclude: (ws?.exclude ?? []).map((pattern) => resolveWorkspaceGlob(root, pattern)) };
-        });
-        const ownerOf = (dir: string) =>
-            NxWorkspace.ancestorsOrSelf(dir).flatMap((each) =>
-                Array.fromNullishOr(workspaces.find((workspace) => each === workspace.root || (workspace.members.some((pattern) => Glob.match(pattern, each)) && !workspace.exclude.some((pattern) => NxWorkspace.ancestorsOrSelf(each).some((at) => Glob.match(pattern, at)))))?.root),
-            )[0];
+        const locks = new Map(
+            yield* Effect.forEach(roots, (root) => Effect.map(NxWorkspace.decodeFile(Manifest.Lock, posix.join(root, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }), (lock) => [root, lock] as const), {
+                concurrency: 'unbounded',
+            }),
+        );
+        const owners = new Map([...locks].toReversed().flatMap(([root, lock]) => Manifest.members(root, lock).map((dir) => [dir, root] as const)));
+        const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0];
         const nameOf = (dir: string) => decodedPyprojects.get(dir)?.project?.name;
         const builderIdentity = Option.getOrUndefined(Manifest.builderDigest());
         const packTarget = targetName('pack');
@@ -95,8 +87,7 @@ const plugin = Plugin({
             const projectName = nameOf(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
-            const lockFile = owner === undefined || !Array.isReadonlyArrayNonEmpty(matched(root, Pyproject.file)) ? undefined : posix.join(owner, 'uv.lock');
-            const supported = declared.locked(lockFile === undefined ? undefined : yield* NxWorkspace.decodeFile(Manifest.Lock, lockFile, { root: workspaceRoot, parse: Toml.parse }));
+            const supported = declared.locked(owner === undefined || !Array.isReadonlyArrayNonEmpty(matched(root, Pyproject.file)) ? undefined : locks.get(owner));
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
@@ -119,7 +110,6 @@ const plugin = Plugin({
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
             const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, workspace, dependsOn: [packTarget] }));
             const extraSuites = suiteDirs(file);
-            const workspaceSources = owner === undefined ? roots.map((dir) => located(dir, Pyproject.file)) : [located(owner, 'uv.lock'), located(owner, Pyproject.file)];
             return {
                 projects: {
                     [root]: {
@@ -193,7 +183,7 @@ const plugin = Plugin({
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hosted(targets), targets }],
                     ),
                 },
-                sources: Array.dedupe([escapeGlob(file), ...workspaceSources, ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
+                sources: Array.dedupe([escapeGlob(file), ...roots.map((dir) => located(dir, 'uv.lock')), ...[root, ...extraSuites].map((dir) => located(dir, Pyproject.file))]),
                 listings: Array.dedupe(['**/uv.lock', ...[root, ...extraSuites].map((dir) => located(dir, PATTERNS))]),
                 executables: ['uv', 'blender_ext.py'],
             };

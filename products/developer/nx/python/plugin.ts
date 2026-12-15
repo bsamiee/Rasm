@@ -401,7 +401,7 @@ const plugin = Plugin({
                             };
                         });
                     const hosted = context.options.hostedManifests.some((m) => files.has(posix.join(member.root, m))) || [...reach([member.id])].some((id) => id !== member.id && hosts.has(id));
-                    const pytest = { cwd: root, folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
+                    const pytest = { cwd: root, locked: true, folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
                     const tyFolders = owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [];
                     const steps = Array.getSomes([
                         check(['ty', 'check'], {
@@ -414,7 +414,7 @@ const plugin = Plugin({
                             locked: true,
                             scoped: true,
                         }),
-                        check(['mypy'], { list: (f) => [...f, ...python, '--cache-dir', posix.relative(base, cachePath('mypy'))], assignments: { MYPY_NUM_WORKERS: '0' } }),
+                        check(['mypy'], { list: (f) => [...f, ...python, '--cache-dir', posix.relative(base, cachePath('mypy'))] }),
                         check(['refurb'], { list: (f) => [...flag('--config-file', configFor('refurb')), ...python, ...f], assignments: { MYPY_CACHE_DIR: posix.relative(base, cachePath('refurb')) } }),
                         check(['vulture'], { list: (f) => [...flag('--config', configFor('vulture')), ...f], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                     ]);
@@ -543,7 +543,7 @@ const plugin = Plugin({
                                 Option.map((t) => ({ verb: 'test', target: { executor: 'nx:run-commands', cache: true, options: t.entry, inputs: Array.dedupe(t.inputs), metadata: { help: t.help } } satisfies TargetConfiguration })),
                                 Option.getOrUndefined,
                             );
-                            const benchOut = resolvePath(context.options.benchmarkPath) ?? posix.join('.artifacts/pytest-benchmark', member.name);
+                            const benchOut = resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks');
                             const benchTimeout = Option.exists(pytestSettings, (s) => s.timeout !== undefined) ? { timeoutPlugin: true } : {};
                             const benchTarget = planned.bench.pipe(
                                 Option.map((t) =>

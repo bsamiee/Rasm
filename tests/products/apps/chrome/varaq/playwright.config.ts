@@ -1,18 +1,9 @@
-import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
-import { config } from '@rasm/testing/playwright/config';
+import { PlaywrightConfig } from '@rasm/testing/playwright/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(config, {
+export default defineConfig(PlaywrightConfig.base, {
     use: { contextOptions: { permissions: ['clipboard-read'] } },
-    projects: [
-        { name: 'test', testMatch: '**/*.spec.ts' },
-        {
-            name: 'media',
-            testMatch: '**/*.media.ts',
-            outputDir: join(import.meta.dirname, '../../../../../.artifacts/playwright/@rasm/test-varaq/media'),
-            use: { deviceScaleFactor: 1.25, viewport: { width: 1024, height: 640 }, colorScheme: 'light', locale: 'en-US', timezoneId: 'UTC', trace: 'off', screenshot: 'off' },
-        },
-    ],
+    projects: [PlaywrightConfig.media(import.meta.dirname, { deviceScaleFactor: 1.25, viewport: { width: 1024, height: 640 } })],
 });

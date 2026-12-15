@@ -97,7 +97,7 @@ def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirectio
 
 @cache
 def _logarithmic(direction: PyOpenColorIO.TransformDirection) -> Outcome[NodeGroup]:
-    """Builds OCIO channel stop coordinates from LogCamera parameters."""
+    """Builds OCIO channel stop coordinates from LogCamera parameters, the tangent at the break standing in for an unset linear slope as OCIO does."""
     transform = lin_to_log()
     base, forward = transform.getBase(), direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
     log_slope, log_offset, lin_slope, lin_offset, lin_break = (
