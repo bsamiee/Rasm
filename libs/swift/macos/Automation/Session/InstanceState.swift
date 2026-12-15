@@ -253,17 +253,17 @@ extension InstanceState.Window {
 }
 
 extension InstanceState.Activity {
-    static func statusItems(hostedIn windows: [InstanceState.Window]) throws(AutomationError) -> [pid_t: Int] {
-        try windows.filter(\.statusBar).map { bar throws(AutomationError) -> [pid_t: Int] in
+    static func statusItems() throws(AutomationError) -> [pid_t: Int] {
+        try ServerConnection.statusItemHosts.map { host, bars throws(AutomationError) -> [pid_t: Int] in
             switch Result(catching: { () throws(AutomationError) -> [pid_t: Int] in
-                let items: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { window in window.drawingWindowID == bar.number }.map {
+                let items: [AXUIElement] = try AXUIElementCreateApplication(host).elements(.windows).filter { window in window.drawingWindowID.map(bars.contains) == true }.map {
                     window throws(AutomationError) -> [AXUIElement] in try window.elements(.children)
                 }.flatMap(\.self)
                 let owners: [pid_t?] = try items.map { item throws(AutomationError) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
             }) {
             case .success(let counts): counts
-            case .failure(let error) where error.reason.is(\.notOpen): [:]
+            case .failure(let error) where error.reason.is(\.notOpen) || error.reason == .system(.noSuchProcess): [:]
             case .failure(let error): throw error
             }
         }.reduce(into: [:]) { merged, counts in merged.merge(counts, uniquingKeysWith: max) }

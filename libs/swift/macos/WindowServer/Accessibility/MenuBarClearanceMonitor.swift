@@ -90,8 +90,11 @@ package final class MenuBarClearanceMonitor: Sendable {
             application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode).map(timed)
         }
         let menus: [CGRect] = (menuBar?.elements(.children).elements ?? []).compactMap { (item: AXUIElement) -> CGRect? in timed(item).frame }
-        let statusLevel = CGWindowLevelForKey(.statusWindow)
-        let statusItems: [CGRect] = connection.windows(reading: []).filter { window in window.level == statusLevel && window.alpha > 0 }.map(\.bounds)
+        let statusItems: [CGRect] = ServerConnection.statusItemHosts.flatMap { host, bars -> [AXUIElement] in
+            (timed(AXUIElementCreateApplication(host)).elements(.windows).elements ?? []).filter { window in window.drawingWindowID.map(bars.contains) == true }.flatMap { window in
+                timed(window).elements(.children).elements ?? []
+            }
+        }.compactMap { (item: AXUIElement) -> CGRect? in timed(item).frame }
         return (menus, statusItems)
     }
 

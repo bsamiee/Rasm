@@ -582,8 +582,7 @@ public actor SessionRegistry {
             center.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() }
         ]
         let listing: @Sendable () -> Result<[InstanceState.Window], AutomationError> = { [connection] in connection.map { connection in InstanceState.Window.listed(in: connection) } }
-        let bars = listing().map { windows in windows.filter(\.statusBar) }
-        let hosts = Set(bars[case: \.success]?.map(\.owner) ?? []).map { host in
+        let hosts = ServerConnection.statusItemHosts.keys.map { host in
             Result { () throws(AutomationError) -> AXObserverSession in
                 let observer = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try AXObserverSession(pid: host) { _, _, _ in recount.yield() } }
                 let application = AXUIElementCreateApplication(host)
@@ -599,7 +598,7 @@ public actor SessionRegistry {
             tokens.forEach { token in center.removeObserver(token) }
             extendLifetime(observers)
         }
-        let refusals = refused + [bars[case: \.failure]].compactMap(\.self) + hosts.compactMap { host in host[case: \.failure] }
+        let refusals = refused + hosts.compactMap { host in host[case: \.failure] }
         let changes = merge(
             chain((refusals.map(Change.refused) + [.recount]).async, recounts.map { _ in Change.recount }),
             merge(
@@ -616,7 +615,7 @@ public actor SessionRegistry {
             switch change {
             case .recount:
                 let windows = listing()
-                inventory.counts = windows.flatMap { windows in Result { () throws(AutomationError) in try InstanceState.Activity.statusItems(hostedIn: windows) } }
+                inventory.counts = Result { () throws(AutomationError) in try InstanceState.Activity.statusItems() }
                 inventory.list(windows, matching: matching)
             case .relist: inventory.list(listing(), matching: matching)
             case .refused(let failure): inventory.listed = .failure(failure)

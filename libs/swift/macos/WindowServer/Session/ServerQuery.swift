@@ -1,3 +1,4 @@
+internal import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
@@ -271,6 +272,12 @@ extension ServerConnection {
     package func windows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord] { observedWindows(ids, reading: fields) ?? [] }
 
     public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .all) -> WindowRecord? { id == kCGNullWindowID ? nil : windows([id], reading: fields).first { record in record.id == id } }
+
+    package static var statusItemHosts: [pid_t: Set<CGWindowID>] {
+        let level = CGWindowLevelForKey(.mainMenuWindow)
+        let bars = (SkyLightRegistry.publicWindows([]) ?? []).filter { record in record.level == level && NSRunningApplication(processIdentifier: record.ownerPID) != nil }
+        return Dictionary(grouping: bars, by: \.ownerPID).mapValues { owned in Set(owned.map(\.id)) }
+    }
 
     public func windows(matching policy: WindowFilterPolicy, on spaceID: UInt64? = nil, reading fields: WindowRecord.Fields = []) -> [WindowRecord] {
         let records = windows(reading: fields.union(spaceID == nil ? [] : .spaces)).filter { record in spaceID.map(record.spaceIDs.contains) ?? true }
