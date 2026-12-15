@@ -162,6 +162,7 @@ Catalog rules (`Directory.Packages.props`):
 - `nx upgrade` moves each row on its own and realigns comments
 - `GlobalPackageReference` adds the Roslyn compiler and every analyzer package to every project, as direct references where central management is off
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
+- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch from root props on every row the runtime release ships, and the Metal hosts' targeting pack reads it too
 - `Rhino SDK` rows hold compile references, and `Rhino Host` rows hold Rhino.Inside and the macOS reference pack Rhino for Mac loads
 - `assets/sdks/rhino/` holds the daily's API XML (`rhino/managed/`, `gh2/`) and no host DLL, as `RhinoCommon` and `Grasshopper2` restore as packages
 - `Runtime Line` rows cap packages released with each .NET major below the next major for target frameworks before it

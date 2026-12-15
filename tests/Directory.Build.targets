@@ -22,7 +22,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Hosts" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64' and ('$(TestHost)' == 'metal' or '$(BenchHost)' == 'metal')">
-        <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="11.0.1" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
+        <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="$(DotNetRuntimeVersion)" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
         <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
     </ItemGroup>
 

@@ -68,9 +68,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
-        <PackageVersion Include="Microsoft.Win32.SystemEvents"                            Version="11.0.1" />                            <!-- Display, power, and session change notifications System.Drawing.Common subscribes to -->
+        <PackageVersion Include="Microsoft.Win32.SystemEvents"                            Version="$(DotNetRuntimeVersion)" />           <!-- Display, power, and session change notifications System.Drawing.Common subscribes to -->
         <PackageVersion Include="Microsoft.WindowsDesktop.App.Ref"                        Version="$(DotNetRuntimeLine)" />              <!-- WPF and Windows Forms reference assemblies for compiling Rhino for Windows code on any OS -->
-        <PackageVersion Include="System.Drawing.Common"                                   Version="11.0.1" />                            <!-- GDI+ bitmap and icon types RhinoCommon signatures expose -->
+        <PackageVersion Include="System.Drawing.Common"                                   Version="$(DotNetRuntimeVersion)" />           <!-- GDI+ bitmap and icon types RhinoCommon signatures expose -->
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
@@ -97,7 +97,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Identifiers and Hashing">
-        <PackageVersion Include="System.IO.Hashing"                                       Version="11.0.1" />                            <!-- XxHash3, XxHash128, and CRC for content keys and file checksums -->
+        <PackageVersion Include="System.IO.Hashing"                                       Version="$(DotNetRuntimeVersion)" />           <!-- XxHash3, XxHash128, and CRC for content keys and file checksums -->
         <PackageVersion Include="Ulid"                                                    Version="1.4.1" />                             <!-- Sortable text identifiers with span parsing -->
         <PackageVersion Include="UUIDNext"                                                Version="4.2.4" />                             <!-- UUIDs ordered for PostgreSQL and SQLite index locality -->
     </ItemGroup>
@@ -137,13 +137,13 @@
         <PackageVersion Include="Microsoft.ML.Probabilistic.Compiler"                     Version="0.4.2504.701" />                      <!-- Compiles a probabilistic model into its inference code -->
         <PackageVersion Include="Microsoft.ML.Probabilistic.Learners"                     Version="0.4.2504.701" />                      <!-- Ready Bayesian classifiers and recommenders -->
         <PackageVersion Include="Silk.NET.Maths"                                          Version="2.23.0" />                            <!-- Generic vectors and matrices Silk.NET graphics bindings take -->
-        <PackageVersion Include="System.Numerics.Tensors"                                 Version="11.0.1" />                            <!-- SIMD kernels over spans for numeric arrays of any size -->
+        <PackageVersion Include="System.Numerics.Tensors"                                 Version="$(DotNetRuntimeVersion)" />           <!-- SIMD kernels over spans for numeric arrays of any size -->
         <PackageVersion Include="TYoshimura.DoubleDouble"                                 Version="5.1.3" />                             <!-- Double-double arithmetic for predicates and sums double precision loses -->
         <PackageVersion Include="TYoshimura.DoubleDouble.Complex"                         Version="2.1.0" />                             <!-- Complex numbers in double-double precision -->
     </ItemGroup>
 
     <ItemGroup Label="Collections">
-        <PackageVersion Include="System.Collections.Immutable"                            Version="11.0.1" />                            <!-- Immutable and frozen collections for targets whose runtime holds an older build -->
+        <PackageVersion Include="System.Collections.Immutable"                            Version="$(DotNetRuntimeVersion)" />           <!-- Immutable and frozen collections for targets whose runtime holds an older build -->
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
@@ -477,7 +477,7 @@
         <PackageVersion Include="MQTTnet"                                                 Version="5.2.0.1603" />                        <!-- MQTT client and broker for device telemetry -->
         <PackageVersion Include="OPCFoundation.NetStandard.Opc.Ua"                        Version="2.0.4" />                             <!-- OPC UA client and server for industrial equipment -->
         <PackageVersion Include="OPCFoundation.NetStandard.Opc.Ua.PubSub"                 Version="2.0.4" />                             <!-- OPC UA publish-subscribe over MQTT and UDP -->
-        <PackageVersion Include="System.IO.Ports"                                         Version="11.0.1" />                            <!-- Serial port device access and communication -->
+        <PackageVersion Include="System.IO.Ports"                                         Version="$(DotNetRuntimeVersion)" />           <!-- Serial port device access and communication -->
     </ItemGroup>
 
     <ItemGroup Label="Messaging">
@@ -521,7 +521,7 @@
         <PackageVersion Include="JsonSchema.Net"                                          Version="9.7.3" />                             <!-- JSON Schema evaluation and validation -->
         <PackageVersion Include="MessagePack"                                             Version="4.1.1" />                             <!-- Compact binary serialization with generated formatters -->
         <PackageVersion Include="MessagePackAnalyzer"                                     Version="3.1.12" />                            <!-- Reports MessagePack types with missing or conflicting keys -->
-        <PackageVersion Include="System.Formats.Cbor"                                     Version="11.0.1" />                            <!-- Reads and writes CBOR, the encoding of COSE and WebAuthn -->
+        <PackageVersion Include="System.Formats.Cbor"                                     Version="$(DotNetRuntimeVersion)" />           <!-- Reads and writes CBOR, the encoding of COSE and WebAuthn -->
         <PackageVersion Include="YamlDotNet"                                              Version="18.1.1" />                            <!-- YAML parsing, serialization, and object mapping -->
     </ItemGroup>
 
@@ -580,11 +580,11 @@
         <PackageVersion Include="Marten"                                                  Version="10.2.0" />                            <!-- JSON documents and event sourcing on PostgreSQL, in place of a document database -->
         <PackageVersion Include="Marten.EntityFrameworkCore"                              Version="10.2.0" />                            <!-- Projects Marten events into EF Core entities -->
         <PackageVersion Include="Marten.NodaTime"                                         Version="10.2.0" />                            <!-- NodaTime values in Marten documents and events -->
-        <PackageVersion Include="Microsoft.Data.Sqlite"                                   Version="11.0.1" />                            <!-- SQLite driver for embedded and per-user databases -->
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Design"                    Version="11.0.1" />                            <!-- Compiled models and precompiled queries for fast startup and AOT, schema changes going through Weasel -->
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite"                    Version="11.0.1" />                            <!-- EF Core on SQLite -->
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite"   Version="11.0.1" />                            <!-- Geometry columns in SQLite through SpatiaLite -->
-        <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis"         Version="11.0.1" />                            <!-- Valkey as the distributed tier under FusionCache -->
+        <PackageVersion Include="Microsoft.Data.Sqlite"                                   Version="$(DotNetRuntimeVersion)" />           <!-- SQLite driver for embedded and per-user databases -->
+        <PackageVersion Include="Microsoft.EntityFrameworkCore.Design"                    Version="$(DotNetRuntimeVersion)" />           <!-- Compiled models and precompiled queries for fast startup and AOT, schema changes going through Weasel -->
+        <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite"                    Version="$(DotNetRuntimeVersion)" />           <!-- EF Core on SQLite -->
+        <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite"   Version="$(DotNetRuntimeVersion)" />           <!-- Geometry columns in SQLite through SpatiaLite -->
+        <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis"         Version="$(DotNetRuntimeVersion)" />           <!-- Valkey as the distributed tier under FusionCache -->
         <PackageVersion Include="Npgsql"                                                  Version="11.0.0" />                            <!-- PostgreSQL driver with binary COPY, batching, pipelining, and LISTEN -->
         <PackageVersion Include="Npgsql.DependencyInjection"                              Version="10.0.4" />                            <!-- Registers PostgreSQL data sources -->
         <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL"                   Version="11.0.0" />                            <!-- EF Core on PostgreSQL, the default database, with JSON, array, range, and full-text queries -->
@@ -650,13 +650,13 @@
         <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client"                    Version="0.2.750501" />                        <!-- Diagnostics IPC client requesting dumps, traces, and counters from processes -->
         <PackageVersion Include="Microsoft.Diagnostics.Runtime"                           Version="4.2.751201" />                        <!-- Reads heaps, threads, and stacks from dumps and live processes -->
         <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent"                Version="4.0.2" />                             <!-- Records and parses EventPipe and ETW traces -->
-        <PackageVersion Include="Microsoft.Extensions.DependencyModel"                    Version="11.0.1" />                            <!-- Reads deps.json to resolve a plug-in's assemblies -->
-        <PackageVersion Include="System.Diagnostics.DiagnosticSource"                     Version="11.0.1" />                            <!-- ActivitySource and Meter, the types every library's spans and metrics use -->
+        <PackageVersion Include="Microsoft.Extensions.DependencyModel"                    Version="$(DotNetRuntimeVersion)" />           <!-- Reads deps.json to resolve a plug-in's assemblies -->
+        <PackageVersion Include="System.Diagnostics.DiagnosticSource"                     Version="$(DotNetRuntimeVersion)" />           <!-- ActivitySource and Meter, the types every library's spans and metrics use -->
     </ItemGroup>
 
     <ItemGroup Label="Runtime Compatibility">
-        <PackageVersion Include="System.Formats.Nrbf"                                     Version="11.0.1" />                            <!-- Safe BinaryFormatter payload reader Windows Forms clipboard code loads -->
-        <PackageVersion Include="System.Security.Permissions"                             Version="11.0.1" />                            <!-- Code access permission types older .NET Framework assemblies name -->
+        <PackageVersion Include="System.Formats.Nrbf"                                     Version="$(DotNetRuntimeVersion)" />           <!-- Safe BinaryFormatter payload reader Windows Forms clipboard code loads -->
+        <PackageVersion Include="System.Security.Permissions"                             Version="$(DotNetRuntimeVersion)" />           <!-- Code access permission types older .NET Framework assemblies name -->
     </ItemGroup>
 
     <ItemGroup Label="Observability">
@@ -689,37 +689,37 @@
 
     <ItemGroup Label="Application Hosting">
         <PackageVersion Include="Cronos"                                                  Version="0.13.0" />                            <!-- Cron expression parsing and occurrence calculation across time zones -->
-        <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer"           Version="11.0.1" />                            <!-- Accepts JWT access tokens on ASP.NET Core requests -->
-        <PackageVersion Include="Microsoft.AspNetCore.Authorization"                      Version="11.0.1" />                            <!-- Policy-based authorization primitives and handlers -->
+        <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer"           Version="$(DotNetRuntimeVersion)" />           <!-- Accepts JWT access tokens on ASP.NET Core requests -->
+        <PackageVersion Include="Microsoft.AspNetCore.Authorization"                      Version="$(DotNetRuntimeVersion)" />           <!-- Policy-based authorization primitives and handlers -->
         <PackageVersion Include="Microsoft.Extensions.AmbientMetadata.Application"        Version="11.0.1" />                            <!-- Application name, version, and environment for telemetry enrichment -->
         <PackageVersion Include="Microsoft.Extensions.Compliance.Abstractions"            Version="11.0.1" />                            <!-- Marks sensitive data by classification -->
         <PackageVersion Include="Microsoft.Extensions.Compliance.Redaction"               Version="11.1.0" />                            <!-- Redacts classified data in logs -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration"                      Version="11.0.1" />                            <!-- Merges settings from files, environment, and command line -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions"         Version="11.0.1" />                            <!-- Configuration interfaces for libraries -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration.Binder"               Version="11.0.1" />                            <!-- Binds configuration to typed options, generated at compile time -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration.CommandLine"          Version="11.0.1" />                            <!-- Settings from command-line arguments -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.1" />                            <!-- Settings from environment variables -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration.Json"                 Version="11.0.1" />                            <!-- Settings from JSON files, reloaded on change -->
-        <PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets"          Version="11.0.1" />                            <!-- Development secrets kept outside the repository -->
-        <PackageVersion Include="Microsoft.Extensions.DependencyInjection"                Version="11.0.1" />                            <!-- Service container with scopes and keyed services -->
-        <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions"   Version="11.0.1" />                            <!-- Registration interfaces for libraries -->
-        <PackageVersion Include="Microsoft.Extensions.Diagnostics"                        Version="11.0.1" />                            <!-- Enables meters by configuration and routes them to listeners -->
-        <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks"           Version="11.0.1" />                            <!-- Runs readiness and liveness checks -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration"                      Version="$(DotNetRuntimeVersion)" />           <!-- Merges settings from files, environment, and command line -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions"         Version="$(DotNetRuntimeVersion)" />           <!-- Configuration interfaces for libraries -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration.Binder"               Version="$(DotNetRuntimeVersion)" />           <!-- Binds configuration to typed options, generated at compile time -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration.CommandLine"          Version="$(DotNetRuntimeVersion)" />           <!-- Settings from command-line arguments -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="$(DotNetRuntimeVersion)" />           <!-- Settings from environment variables -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration.Json"                 Version="$(DotNetRuntimeVersion)" />           <!-- Settings from JSON files, reloaded on change -->
+        <PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets"          Version="$(DotNetRuntimeVersion)" />           <!-- Development secrets kept outside the repository -->
+        <PackageVersion Include="Microsoft.Extensions.DependencyInjection"                Version="$(DotNetRuntimeVersion)" />           <!-- Service container with scopes and keyed services -->
+        <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions"   Version="$(DotNetRuntimeVersion)" />           <!-- Registration interfaces for libraries -->
+        <PackageVersion Include="Microsoft.Extensions.Diagnostics"                        Version="$(DotNetRuntimeVersion)" />           <!-- Enables meters by configuration and routes them to listeners -->
+        <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks"           Version="$(DotNetRuntimeVersion)" />           <!-- Runs readiness and liveness checks -->
         <PackageVersion Include="Microsoft.Extensions.Diagnostics.ResourceMonitoring"     Version="11.1.0" />                            <!-- CPU and memory utilization monitoring for containers and hosts -->
-        <PackageVersion Include="Microsoft.Extensions.Hosting"                            Version="11.0.1" />                            <!-- Runs a program's services, configuration, logging, and shutdown -->
-        <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions"               Version="11.0.1" />                            <!-- Hosted service and lifetime interfaces for libraries -->
-        <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd"                    Version="11.0.1" />                            <!-- Reports readiness and stops with systemd -->
-        <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices"            Version="11.0.1" />                            <!-- Runs a host as a Windows service -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting"                            Version="$(DotNetRuntimeVersion)" />           <!-- Runs a program's services, configuration, logging, and shutdown -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions"               Version="$(DotNetRuntimeVersion)" />           <!-- Hosted service and lifetime interfaces for libraries -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd"                    Version="$(DotNetRuntimeVersion)" />           <!-- Reports readiness and stops with systemd -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices"            Version="$(DotNetRuntimeVersion)" />           <!-- Runs a host as a Windows service -->
         <PackageVersion Include="Microsoft.Extensions.Http.Diagnostics"                   Version="11.1.0" />                            <!-- HTTP client request logging and latency telemetry -->
         <PackageVersion Include="Microsoft.Extensions.Http.Resilience"                    Version="11.1.0" />                            <!-- Standard retry, hedging, and timeout pipeline for HTTP clients -->
-        <PackageVersion Include="Microsoft.Extensions.Logging"                            Version="11.0.1" />                            <!-- Logger factory, providers, and filters -->
-        <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions"               Version="11.0.1" />                            <!-- ILogger and source-generated log methods for libraries -->
-        <PackageVersion Include="Microsoft.Extensions.Logging.Configuration"              Version="11.0.1" />                            <!-- Log filter rules bound from configuration and reloaded on change -->
-        <PackageVersion Include="Microsoft.Extensions.Logging.Console"                    Version="11.0.1" />                            <!-- Console logger provider with plain, JSON, and systemd formatters -->
-        <PackageVersion Include="Microsoft.Extensions.ObjectPool"                         Version="11.0.1" />                            <!-- Reuses expensive objects between calls -->
-        <PackageVersion Include="Microsoft.Extensions.Options"                            Version="11.0.1" />                            <!-- Typed options with validation at startup -->
-        <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions"    Version="11.0.1" />                            <!-- Binds options to configuration sections -->
-        <PackageVersion Include="Microsoft.Extensions.Primitives"                         Version="11.0.1" />                            <!-- Change tokens and string segment primitives -->
+        <PackageVersion Include="Microsoft.Extensions.Logging"                            Version="$(DotNetRuntimeVersion)" />           <!-- Logger factory, providers, and filters -->
+        <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions"               Version="$(DotNetRuntimeVersion)" />           <!-- ILogger and source-generated log methods for libraries -->
+        <PackageVersion Include="Microsoft.Extensions.Logging.Configuration"              Version="$(DotNetRuntimeVersion)" />           <!-- Log filter rules bound from configuration and reloaded on change -->
+        <PackageVersion Include="Microsoft.Extensions.Logging.Console"                    Version="$(DotNetRuntimeVersion)" />           <!-- Console logger provider with plain, JSON, and systemd formatters -->
+        <PackageVersion Include="Microsoft.Extensions.ObjectPool"                         Version="$(DotNetRuntimeVersion)" />           <!-- Reuses expensive objects between calls -->
+        <PackageVersion Include="Microsoft.Extensions.Options"                            Version="$(DotNetRuntimeVersion)" />           <!-- Typed options with validation at startup -->
+        <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions"    Version="$(DotNetRuntimeVersion)" />           <!-- Binds options to configuration sections -->
+        <PackageVersion Include="Microsoft.Extensions.Primitives"                         Version="$(DotNetRuntimeVersion)" />           <!-- Change tokens and string segment primitives -->
         <PackageVersion Include="Microsoft.Extensions.Resilience"                         Version="11.1.0" />                            <!-- Telemetry enrichment for Polly pipelines -->
         <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery"                   Version="11.1.0" />                            <!-- Endpoint resolution by service name from configuration and DNS -->
         <PackageVersion Include="Microsoft.Extensions.Telemetry"                          Version="11.0.1" />                            <!-- Enriches, redacts, samples, and buffers logs -->
@@ -852,26 +852,26 @@
 
     <ItemGroup Label="Transitive Pinning">
         <PackageVersion Include="Humanizer.Core"                                          Version="3.0.10" />                            <!-- Human-readable formatting of strings, dates, numbers, and quantities -->
-        <PackageVersion Include="Microsoft.Extensions.Caching.Abstractions"               Version="11.0.1" />                            <!-- Cache entry and distributed cache contracts -->
-        <PackageVersion Include="Microsoft.Extensions.Caching.Memory"                     Version="11.0.1" />                            <!-- In-memory cache EF Core and FusionCache build on -->
-        <PackageVersion Include="Microsoft.Extensions.Diagnostics.Abstractions"           Version="11.0.1" />                            <!-- Meter factory and diagnostics dependency injection contracts -->
-        <PackageVersion Include="Microsoft.Extensions.Http"                               Version="11.0.1" />                            <!-- HttpClient factory with named clients and handler pipelines -->
+        <PackageVersion Include="Microsoft.Extensions.Caching.Abstractions"               Version="$(DotNetRuntimeVersion)" />           <!-- Cache entry and distributed cache contracts -->
+        <PackageVersion Include="Microsoft.Extensions.Caching.Memory"                     Version="$(DotNetRuntimeVersion)" />           <!-- In-memory cache EF Core and FusionCache build on -->
+        <PackageVersion Include="Microsoft.Extensions.Diagnostics.Abstractions"           Version="$(DotNetRuntimeVersion)" />           <!-- Meter factory and diagnostics dependency injection contracts -->
+        <PackageVersion Include="Microsoft.Extensions.Http"                               Version="$(DotNetRuntimeVersion)" />           <!-- HttpClient factory with named clients and handler pipelines -->
         <PackageVersion Include="Microsoft.Testing.Extensions.Telemetry"                  Version="2.5.3" />                             <!-- Usage reporting of Microsoft Testing Platform -->
         <PackageVersion Include="Microsoft.Testing.Platform.MSBuild"                      Version="2.5.3" />                             <!-- Generates the entry point of a test executable -->
         <PackageVersion Include="Newtonsoft.Json"                                         Version="14.0.1-beta2" />                      <!-- JSON library older packages serialize through -->
         <PackageVersion Include="NuGet.Resolver"                                          Version="8.0.1" />                             <!-- Dependency resolution NuGet.Protocol consumers need -->
         <PackageVersion Include="System.ClientModel"                                      Version="1.17.1" />                            <!-- HTTP pipeline under the OpenAI and Azure clients -->
         <PackageVersion Include="System.ComponentModel.Annotations"                       Version="5.0.0" />                             <!-- Validation attributes older packages reference -->
-        <PackageVersion Include="System.Composition"                                      Version="11.0.1" />                            <!-- MEF container Roslyn workspaces load services through -->
-        <PackageVersion Include="System.Composition.AttributedModel"                      Version="11.0.1" />                            <!-- MEF export and import attributes -->
-        <PackageVersion Include="System.Composition.Convention"                           Version="11.0.1" />                            <!-- MEF parts configured by convention -->
-        <PackageVersion Include="System.Composition.Hosting"                              Version="11.0.1" />                            <!-- MEF container configuration -->
-        <PackageVersion Include="System.Composition.Runtime"                              Version="11.0.1" />                            <!-- MEF contracts for reading exports -->
-        <PackageVersion Include="System.Composition.TypedParts"                           Version="11.0.1" />                            <!-- MEF part discovery from types -->
-        <PackageVersion Include="System.Configuration.ConfigurationManager"               Version="11.0.1" />                            <!-- app.config settings older packages read -->
-        <PackageVersion Include="System.Diagnostics.EventLog"                             Version="11.0.1" />                            <!-- Windows event log writing -->
-        <PackageVersion Include="System.Security.Cryptography.Pkcs"                       Version="11.0.1" />                            <!-- CMS signatures and PKCS #12 stores for package signing -->
-        <PackageVersion Include="System.Security.Cryptography.ProtectedData"              Version="11.0.1" />                            <!-- Encrypts secrets with the Windows user's key -->
+        <PackageVersion Include="System.Composition"                                      Version="$(DotNetRuntimeVersion)" />           <!-- MEF container Roslyn workspaces load services through -->
+        <PackageVersion Include="System.Composition.AttributedModel"                      Version="$(DotNetRuntimeVersion)" />           <!-- MEF export and import attributes -->
+        <PackageVersion Include="System.Composition.Convention"                           Version="$(DotNetRuntimeVersion)" />           <!-- MEF parts configured by convention -->
+        <PackageVersion Include="System.Composition.Hosting"                              Version="$(DotNetRuntimeVersion)" />           <!-- MEF container configuration -->
+        <PackageVersion Include="System.Composition.Runtime"                              Version="$(DotNetRuntimeVersion)" />           <!-- MEF contracts for reading exports -->
+        <PackageVersion Include="System.Composition.TypedParts"                           Version="$(DotNetRuntimeVersion)" />           <!-- MEF part discovery from types -->
+        <PackageVersion Include="System.Configuration.ConfigurationManager"               Version="$(DotNetRuntimeVersion)" />           <!-- app.config settings older packages read -->
+        <PackageVersion Include="System.Diagnostics.EventLog"                             Version="$(DotNetRuntimeVersion)" />           <!-- Windows event log writing -->
+        <PackageVersion Include="System.Security.Cryptography.Pkcs"                       Version="$(DotNetRuntimeVersion)" />           <!-- CMS signatures and PKCS #12 stores for package signing -->
+        <PackageVersion Include="System.Security.Cryptography.ProtectedData"              Version="$(DotNetRuntimeVersion)" />           <!-- Encrypts secrets with the Windows user's key -->
     </ItemGroup>
 
     <!-- [RUNTIME_LINES] ───────────────────────────────────────────────────────────── -->

@@ -96,6 +96,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Lines">
+        <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
         <DotNetRuntimeLine>[10.0.15, 11)</DotNetRuntimeLine>
     </PropertyGroup>
 
