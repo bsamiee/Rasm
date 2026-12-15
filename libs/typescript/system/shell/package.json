@@ -71,7 +71,10 @@
                 ],
                 "outputs": [
                     "{projectRoot}/programs/catalog"
-                ]
+                ],
+                "metadata": {
+                    "description": "Writes the usage of each program the installed carapace completes outside its bridges to JSON chunks in programs/catalog, with a manifest mapping each program to its chunk"
+                }
             }
         }
     }

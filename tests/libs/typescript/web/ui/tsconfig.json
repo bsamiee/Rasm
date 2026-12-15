@@ -1,5 +1,5 @@
 {
-    "compilerOptions": { "composite": true },
+    "extends": "../../../../../tsconfig.base.json",
     "files": [],
     "references": [
         { "path": "../../../../../libs/typescript/graphics/color" },

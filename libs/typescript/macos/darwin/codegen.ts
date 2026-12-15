@@ -1,8 +1,7 @@
-import process from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Config, Effect, FileSystem, Function, Path, PlatformError, Record, Schema, Stream, String } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { run } from '@rasm/process/child/run';
+import { Config, Effect, FileSystem, Path, Record, Schema, String } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,7 +13,9 @@ const HARDENING_FLAGS = ['-std=c++26', '-fno-exceptions', '-ftrap-function=abort
 
 const WARNING_FLAGS = ['-Weverything', '-Wno-c++98-compat-pedantic', '-Wno-pre-c23-compat', '-Wno-padded', '-Wno-switch-default', '-Wno-nullability-extension', '-Werror'] as const;
 
-const STRIPPED_TOOLCHAIN_ENV = new Set(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT']);
+const SANITIZED = { env: Record.fromIterableWith(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'], (name) => [name, undefined] as const) };
+
+const INHERITED = { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' } as const;
 
 const ABI_FILES = ['darwin_exports.h', 'module.modulemap', 'ABI.md'] as const;
 
@@ -26,37 +27,7 @@ const CompileCommands = Schema.Struct({ directory: Schema.String, file: Schema.S
 
 const encodeCompileCommands = Schema.encodeEffect(CompileCommands);
 
-const sanitizedEnv = () =>
-    Record.map(
-        Record.filter(process.env, (_, name) => STRIPPED_TOOLCHAIN_ENV.has(name)),
-        Function.constUndefined,
-    );
-
-const exitFailure = (method: 'run' | 'capture', command: string, code: number) => PlatformError.systemError({ _tag: 'Unknown', module: 'codegen', method, syscall: command, description: `exited with code ${code}` });
-
-const run = (command: string, args: readonly string[]) =>
-    ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
-        spawner.exitCode(ChildProcess.make(command, args, { env: sanitizedEnv(), extendEnv: true, stdout: 'inherit', stderr: 'inherit' })).pipe(
-            Effect.filterOrFail(
-                (code) => code === 0,
-                (code) => exitFailure('run', command, code),
-            ),
-            Effect.asVoid,
-        ),
-    );
-
-const capture = (command: string, args: readonly string[]) =>
-    ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
-        spawner.spawn(ChildProcess.make(command, args, { env: sanitizedEnv(), extendEnv: true, stderr: 'inherit' })).pipe(
-            Effect.flatMap((handle) => Effect.all([handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode], { concurrency: 'unbounded' })),
-            Effect.filterOrFail(
-                ([, code]) => code === 0,
-                ([, code]) => exitFailure('capture', command, code),
-            ),
-            Effect.map(([output]) => output),
-            Effect.scoped,
-        ),
-    );
+const xcrun = (args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', ...args], SANITIZED).pipe(Effect.map((ran) => String.trim(ran.stdout)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -70,12 +41,12 @@ runMain(
         const products = path.join(swiftpm, 'out', 'Products', 'Release');
         yield* Effect.forEach([staging, artifacts, path.dirname(swiftpm)], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: staging, prefix: 'sdk.' });
-        const { clangxx, sdkPath } = yield* Effect.all({ clangxx: capture('xcrun', ['--sdk', 'macosx', '--find', 'clang++']), sdkPath: capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path']) }, { concurrency: 'unbounded' }).pipe(Effect.map(Record.map(String.trim)));
-        yield* run('/usr/bin/lockf', ['-k', `${swiftpm}.lock`, 'swift', 'build', '--package-path', packageDir, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store']);
+        const { clangxx, sdkPath } = yield* Effect.all({ clangxx: xcrun(['--find', 'clang++']), sdkPath: xcrun(['--show-sdk-path']) }, { concurrency: 'unbounded' });
+        yield* run(['/usr/bin/lockf', '-k', `${swiftpm}.lock`, 'swift', 'build', '--package-path', packageDir, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'], INHERITED);
         const headers = path.join(workspace, 'libs/swift/macos/DarwinExportsABI');
         const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
-        yield* run(clangxx, [...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp']);
+        yield* run([clangxx, ...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp'], INHERITED);
         const sdkTs = path.join(scratch, 'sdk.ts');
         const dylib = `lib${PRODUCT}.dylib`;
         const stagedDylib = path.join(scratch, dylib);
@@ -86,9 +57,9 @@ runMain(
         yield* fs.makeDirectory(stagedInclude, { recursive: true });
         yield* Effect.all(
             [
-                capture(binary, []).pipe(Effect.flatMap((output) => fs.writeFileString(sdkTs, output))),
+                run([binary], SANITIZED).pipe(Effect.flatMap((ran) => fs.writeFileString(sdkTs, ran.stdout))),
                 fs.writeFileString(stagedCompileCommands, `${compileDb}\n`),
-                fs.copyFile(path.join(products, dylib), stagedDylib).pipe(Effect.andThen(run('strip', ['-x', stagedDylib])), Effect.andThen(run('codesign', ['--force', '--sign', '-', stagedDylib]))),
+                fs.copyFile(path.join(products, dylib), stagedDylib).pipe(Effect.andThen(run(['strip', '-x', stagedDylib], INHERITED)), Effect.andThen(run(['codesign', '--force', '--sign', '-', stagedDylib], INHERITED))),
                 ...ABI_FILES.map((file) => fs.copyFile(path.join(headers, file), path.join(stagedInclude, file))),
             ],
             { concurrency: 'unbounded', discard: true },

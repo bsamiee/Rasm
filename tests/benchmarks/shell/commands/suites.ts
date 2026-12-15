@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { CommandSession } from '@rasm/bench/command';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import type { Suite } from '@rasm/benchmark/suite';
@@ -13,15 +13,14 @@ type Context = Parameters<typeof CommandSession.open>[0] & { readonly workspace:
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INPUTS = join(import.meta.dirname, 'inputs');
-const COMMANDS = 'products/cli/foundry/_cli.py';
-const FOUNDRY = { binary: '.venv/bin/foundry', distribution: 'rasm-foundry' } as const;
+const FOUNDRY = { python: '.venv/bin/python', distribution: 'rasm-foundry' } as const;
 const DERANG = { crate: 'derang', profile: 'dist' } as const;
 const RUNS = 30;
-const COMMAND_ROW = /^[^\S\n\r\u{2028}\u{2029}]+\("(?<command>\w+)", "/gmv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Schema.NonEmptyString, packages: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString })) }));
+const Installed = Schema.fromJsonString(Schema.Struct({ script: Schema.NonEmptyString, version: Schema.NonEmptyString, commands: Schema.NonEmptyArray(Schema.NonEmptyString) }));
 const Invocation = Schema.fromJsonString(Schema.Struct({ conversationId: Schema.NonEmptyString, modelName: Schema.NonEmptyString }));
 const GuardState = Schema.fromJsonString(Schema.Struct({ initial: Schema.String }));
 const Messages = Schema.Struct({ id: Schema.optionalKey(Schema.Int), result: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.fromJsonString, Schema.Array);
@@ -46,15 +45,21 @@ const suites = {
         const fs = yield* FileSystem.FileSystem;
         const session = yield* CommandSession.open(context);
         const guard = join(context.workspace, 'plugins/antigravity/orchestrate/hooks/orchestrate_guard.py');
-        const foundry = join(context.workspace, FOUNDRY.binary);
         const interpreter = yield* run(['uv', 'python', 'find', '--script', guard], { cwd: context.workspace }).pipe(Effect.map(({ stdout }) => stdout.trim()));
-        const version = yield* run(['uv', 'version', '--package', FOUNDRY.distribution, '--short'], { cwd: context.workspace }).pipe(Effect.map(({ stdout }) => stdout.trim()));
+        const python = join(context.workspace, FOUNDRY.python);
+        const { script, version, commands } = yield* run(
+            [
+                python,
+                '-I',
+                '-c',
+                `import json; from importlib.metadata import distribution; held = distribution("${FOUNDRY.distribution}"); (script,) = held.entry_points.select(group="console_scripts"); print(json.dumps({"script": script.name, "version": held.version, "commands": [name for name in script.load() if not name.startswith("-")]}))`,
+            ],
+            { cwd: context.workspace },
+        ).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Installed)(stdout)));
+        const foundry = join(dirname(python), script);
         const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
         const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `${DERANG.crate} in cargo metadata` }, DERANG.crate)));
         yield* run(['cargo', 'build', '--profile', DERANG.profile, '--package', derang.name], { cwd: context.workspace });
-        const commands = Array.fromIterable((yield* fs.readFileString(join(context.workspace, COMMANDS))).matchAll(COMMAND_ROW))
-            .flatMap((hit) => Array.fromNullishOr(hit.groups?.['command']))
-            .filter(String.isNonEmpty);
         const invocation = yield* fs.readFileString(join(INPUTS, 'pre-invocation.json')).pipe(Effect.flatMap(Schema.decodeEffect(Invocation)));
         const binary = join(metadata.target_directory, DERANG.profile, derang.name);
         const guarded = {
@@ -96,10 +101,7 @@ const suites = {
                 oracle: (output, name) =>
                     Array.match(
                         commands.filter((command) => !output.includes(command)),
-                        {
-                            onEmpty: () => (commands.length > 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `rows of ${COMMANDS}` }, name))),
-                            onNonEmpty: (missing) => Effect.fail(BenchmarkError.of({ _tag: 'Mismatch', field: 'commands', expected: commands.join(', '), actual: `missing ${missing.join(', ')}` }, name)),
-                        },
+                        { onEmpty: () => Effect.void, onNonEmpty: (missing) => Effect.fail(BenchmarkError.of({ _tag: 'Mismatch', field: 'commands', expected: commands.join(', '), actual: `missing ${missing.join(', ')}` }, name)) },
                     ),
             },
             {

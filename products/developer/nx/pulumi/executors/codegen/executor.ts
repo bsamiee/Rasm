@@ -20,7 +20,7 @@ const codegen = executor(Schema.Struct({ packages: PulumiProject.Packages }).ann
             const output = join(stage, String(index));
             const sdk = join(output, PulumiProject.language);
             yield* run(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd, stdout: 'inherit', stderr: 'inherit' });
-            yield* run(['tsc', '--project', 'tsconfig.json', '--declaration', '--declarationMap', 'false', '--sourceMap', 'false'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
+            yield* run(['tsc', '--declarationMap', 'false', '--sourceMap', 'false'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
             yield* fs.copyFile(join(sdk, 'package.json'), join(sdk, 'bin', 'package.json'));
             return [output, join(sdks, name)] as const;
         }),

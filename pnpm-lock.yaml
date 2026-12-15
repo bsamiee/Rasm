@@ -6921,6 +6921,9 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      opentype.js:
+        specifier: 'catalog:'
+        version: 2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
@@ -6949,9 +6952,6 @@ importers:
       html-validate:
         specifier: 'catalog:'
         version: 11.29.0(vitest@5.2.0-beta.2)
-      opentype.js:
-        specifier: 'catalog:'
-        version: 2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef)
       vite:
         specifier: 'catalog:'
         version: 8.4.3(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -15101,7 +15101,7 @@ packages:
     resolution: {integrity: sha512-Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
-      '@types/node': '*'
+      '@types/node': 26.6.12
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -15110,7 +15110,7 @@ packages:
     resolution: {integrity: sha512-6MTx2/BiKtKIqmYG49Rovjaw9pSk/CM8w4Dy6gMCPFKw+ZpK/icwIJQnEGlkIzCR+HS4arUBzxNM6sE9CgNyeA==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
-      '@types/node': '*'
+      '@types/node': 26.6.12
     peerDependenciesMeta:
       '@types/node':
         optional: true

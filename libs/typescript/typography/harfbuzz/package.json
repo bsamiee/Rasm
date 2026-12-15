@@ -33,8 +33,8 @@
     },
     "nx": {
         "targets": {
-            "codegen": {
-                "command": "bash codegen.sh",
+            "codegen--emscripten": {
+                "command": "bash codegen.sh emscripten",
                 "options": {
                     "cwd": "{projectRoot}"
                 },
@@ -44,6 +44,32 @@
                     "{workspaceRoot}/.config/patches/git/harfbuzzjs.patch",
                     {
                         "runtime": "em++ --version"
+                    },
+                    {
+                        "externalDependencies": []
+                    }
+                ],
+                "outputs": [
+                    "{workspaceRoot}/.artifacts/emscripten/{projectName}"
+                ],
+                "metadata": {
+                    "description": "Builds the harfbuzzjs and subset WebAssembly modules with Emscripten from a patched checkout private to the run"
+                }
+            },
+            "codegen": {
+                "command": "bash codegen.sh tsdown",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "dependsOn": [
+                    "codegen--emscripten"
+                ],
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/codegen.sh",
+                    "{workspaceRoot}/.config/patches/git/harfbuzzjs.patch",
+                    {
+                        "dependentTasksOutputFiles": "**/*"
                     },
                     {
                         "externalDependencies": [
@@ -58,7 +84,20 @@
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds harfbuzzjs and its subset module with Emscripten from a patched checkout private to the run, and moves the result into dist"
+                    "description": "Bundles the patched harfbuzzjs TypeScript with tsdown beside the Emscripten modules, and moves the result into dist"
+                }
+            },
+            "clean": {
+                "configurations": {
+                    "cache": {
+                        "cache": true,
+                        "cacheFolders": [
+                            {
+                                "variable": "CACHE_DIR",
+                                "directory": "harfbuzzjs"
+                            }
+                        ]
+                    }
                 }
             }
         }

@@ -86,11 +86,9 @@
                 ]
             },
             "codegen": {
-                "executor": "nx:run-commands",
+                "command": "node codegen.ts",
                 "options": {
-                    "command": "node codegen.ts",
-                    "cwd": "{projectRoot}",
-                    "parallel": false
+                    "cwd": "{projectRoot}"
                 },
                 "cache": true,
                 "inputs": [
@@ -99,13 +97,23 @@
                     {
                         "input": "default",
                         "projects": [
-                            "DarwinExports",
-                            "VisionRecognition"
+                            "DarwinExports"
+                        ]
+                    },
+                    {
+                        "input": "default",
+                        "projects": [
+                            "DarwinExports"
+                        ],
+                        "dependencies": true
+                    },
+                    {
+                        "input": "production",
+                        "projects": [
+                            "@rasm/process"
                         ]
                     },
                     "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",
-                    "{workspaceRoot}/libs/swift/macos/DarwinExports/Package.swift",
-                    "{workspaceRoot}/libs/swift/macos/VisionRecognition/Package.swift",
                     {
                         "runtime": "node --version"
                     },

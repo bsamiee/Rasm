@@ -30,8 +30,6 @@ Rejected packages:
 |  [04]   | `@codspeed/vitest-plugin`  | Replaces the provider, and its analysis mode counts code V8 never runs in production |
 |  [05]   | `benchmark`, `benny`       | Archived or unmaintained                                                             |
 
-`node:bench` adds nothing the provider lacks: its `doNotOptimize` stores the value in a module array, the same escape `BenchmarkCase` makes, and `gc: 'once'` is the provider's `setup` collection. CodSpeed's analysis mode starts Node with `--no-opt --no-maglev --always-sparkplug --predictable`, so its instruction counts describe Sparkplug code, and `proc_pid_rusage` already gives instructions of optimized code on macOS without root.
-
 ## [02]-[LAYOUT]
 
 Each library category holds one benchmark project, and hosts and products keep their own projects beside `libraries/`:

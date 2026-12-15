@@ -1,14 +1,15 @@
 import { join } from 'node:path';
 import process from 'node:process';
 import { defineConfig, type Project } from '@playwright/test';
-import { Duration } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PlaywrightConfig = {
     base: defineConfig({
         reporter: [['html', { open: 'never' }], ...(process.env['GITHUB_ACTIONS'] === 'true' ? [['list'] as const, ['github'] as const] : [])],
-        timeout: Duration.toMillis(Duration.seconds(60)),
+        timeout: 60_000,
+        forbidOnly: true,
+        updateSnapshots: 'none',
         use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
         projects: [{ name: 'test', testMatch: '**/*.spec.ts' }],
     }),

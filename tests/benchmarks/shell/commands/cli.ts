@@ -5,7 +5,7 @@ import { BenchCli } from '@rasm/bench/cli';
 import { Effect, Struct } from 'effect';
 import { suites } from '#/suites';
 
-// --- [ENTRY] ---------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 runMain(
     BenchCli.run({

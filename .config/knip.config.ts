@@ -3,12 +3,15 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
+import { readCachedProjectGraph } from '@nx/devkit';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Array, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
-import type { KnipConfiguration } from 'knip';
+import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
+import { defineConfig } from 'knip/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,9 +35,7 @@ const NxConfig = Schema.fromJsonString(
     }),
 );
 
-const PackageManifest = Schema.fromJsonString(
-    Schema.Struct({ nx: Schema.optionalKey(Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ inputs: Schema.Union([Schema.String, Schema.Struct({ externalDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) })]).pipe(Schema.Array, Schema.optionalKey) }))) })) }),
-);
+const PackageManifest = Schema.fromJsonString(NxWorkspace.Dependencies);
 
 const PnpmWorkspace = Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) });
 
@@ -42,9 +43,14 @@ const decodeNxConfig = Schema.decodeEffect(NxConfig);
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(PnpmWorkspace);
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const concat = <A>(left: A | readonly A[] | undefined, right: A | readonly A[] | undefined): A[] | undefined => (left === undefined && right === undefined ? undefined : [...Array.ensure(left ?? []), ...Array.ensure(right ?? [])]);
+const joined = (left: WorkspaceProjectConfig, right: WorkspaceProjectConfig): WorkspaceProjectConfig => ({ ...left, ...right, entry: concat(left.entry, right.entry), project: concat(left.project, right.project), ignoreDependencies: concat(left.ignoreDependencies, right.ignoreDependencies) });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const knip = () =>
+export default defineConfig(() =>
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
@@ -71,12 +77,10 @@ const knip = () =>
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
-        const benchmarkInputs = Record.fromEntries(
-            corpora
-                .map(dirname)
-                .filter((at) => roots.has(dirname(at)))
-                .map((at) => [dirname(at), { project: Array.make('**/*!', `!${relative(dirname(at), at)}/**`) }] as const),
-        );
+        const benchmarkInputs = corpora
+            .map(dirname)
+            .filter((at) => roots.has(dirname(at)))
+            .map((at): readonly [string, WorkspaceProjectConfig] => [dirname(at), { project: ['**/*!', `!${relative(dirname(at), at)}/**`] }]);
         const plugins = manifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => roots.has(root));
         const entries = yield* Effect.forEach(
             plugins,
@@ -108,13 +112,22 @@ const knip = () =>
             .map(dirname)
             .filter((root) => roots.has(root))
             .map((root): readonly [string, { readonly entry: string[] }] => [root, { entry: ['server/main.ts'] }]);
+        const workspaceOf = (root: string): string => (root === '.' || roots.has(root) ? root : workspaceOf(dirname(root)));
+        const graph = yield* Effect.try({ try: () => readCachedProjectGraph(), catch: (cause) => new Cause.UnknownError(cause, 'knip reads the project graph Nx caches when it runs this target') });
+        const consumed = Array.groupBy(
+            Record.values(graph.nodes)
+                .filter(({ data }) => !tsconfigRoots.has(data.root))
+                .flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ inputs = [] }) => inputs.flatMap((input) => (Predicate.isString(input) || !('externalDependencies' in input) ? [] : input.externalDependencies)).map((dependency) => ({ workspace: workspaceOf(data.root), dependency })))),
+            Struct.get('workspace'),
+        );
         const targetIgnores = yield* Effect.filterMapEffect(
-            packages.filter((pkg) => !tsconfigRoots.has(dirname(pkg))),
-            (pkg) =>
-                fs.readFileString(join(top, pkg)).pipe(
+            Record.toEntries(consumed),
+            ([workspace, rows]) =>
+                fs.readFileString(join(top, workspace, 'package.json')).pipe(
                     Effect.flatMap(decodePackageManifest),
-                    Effect.map((manifest) => Array.dedupe(Record.values(manifest.nx?.targets ?? {}).flatMap((target) => (target.inputs ?? []).flatMap((input) => (Predicate.isObject(input) ? (input.externalDependencies ?? []) : [])))).filter((dep) => !BUILTIN_IGNORED.has(dep))),
-                    Effect.map((deps) => (Array.isReadonlyArrayNonEmpty(deps) ? Result.succeed([dirname(pkg), { ignoreDependencies: deps }] as const) : Result.failVoid)),
+                    Effect.map((manifest) => new Set(NxWorkspace.Dependencies.names(manifest))),
+                    Effect.map((declared) => Array.dedupe(rows.map(Struct.get('dependency'))).filter((dependency) => declared.has(dependency) && !BUILTIN_IGNORED.has(dependency))),
+                    Effect.map((deps) => (Array.isReadonlyArrayNonEmpty(deps) ? Result.succeed([workspace, { ignoreDependencies: deps }] as const) : Result.failVoid)),
                 ),
             { concurrency: 'unbounded' },
         );
@@ -149,12 +162,12 @@ const knip = () =>
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/cc-ext-uxp-types', 'es5-shim'] },
                     'tests/support/typescript/bench': { entry: ['provider.config.ts', 'browser-provider.ts'] },
                 },
-                Record.union(Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]), benchmarkInputs, (discovered, project) => ({ ...discovered, ...project })),
-                (stated, derived) => ({ ...stated, ...derived }),
+                Record.map(
+                    Array.groupBy([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores, ...benchmarkInputs], ([root]) => root),
+                    (rows) => Array.reduce(rows, {}, (held: WorkspaceProjectConfig, [, derived]) => joined(held, derived)),
+                ),
+                joined,
             ),
         } satisfies KnipConfiguration;
-    }).pipe(Effect.provide(layer), Effect.runPromise);
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export default knip;
+    }).pipe(Effect.provide(layer), Effect.runPromise),
+);

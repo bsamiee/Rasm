@@ -501,6 +501,7 @@ const plugin = Plugin({
                                                 ...extraGlobs,
                                                 ...Array.fromNullishOr(context.options.knipConfig).map((config) => NxWorkspace.fileset(config)),
                                                 NxWorkspace.fileset(getLockFileName(manager)),
+                                                { input: 'manifest' in namedInputs ? 'manifest' : 'default', projects: '*' },
                                                 { externalDependencies: ['knip'] },
                                             ],
                                             metadata: { description: 'Checks workspace knip analysis', help: help('knip', '--production') },

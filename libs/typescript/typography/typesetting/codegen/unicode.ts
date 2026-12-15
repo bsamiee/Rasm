@@ -1,7 +1,7 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Array, Codegen, Effect, FileSystem, Match, Order, Record, Result, Schema, Struct } from 'effect';
-import { FetchHttpClient, HttpClient } from 'effect/http';
+import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 'parse5';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -47,7 +47,7 @@ const childText = Match.type<DefaultTreeAdapterTypes.ChildNode>().pipe(
 
 const entry = ({ lspace: [lspace], rspace: [rspace], properties }: Row) => ({ lspace, rspace, ...Record.fromIterableWith(SOURCE.properties, (property) => [property, properties.split(' ').includes(property)] as const) });
 
-const fetched = (url: URL) => HttpClient.get(url).pipe(Effect.flatMap(Struct.get('text')));
+const fetched = (url: URL) => HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('text')));
 
 const table = <Fields extends Schema.Struct.Fields>(file: keyof typeof SOURCE.files, row: Schema.Struct<Fields>) =>
     fetched(new URL(SOURCE.files[file], SOURCE.tables)).pipe(

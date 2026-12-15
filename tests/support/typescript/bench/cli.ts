@@ -12,7 +12,7 @@ import { searchForWorkspaceRoot } from 'vite';
 
 const ROLES = { gated: { diagnostic: false, updateBaseline: false }, update: { diagnostic: false, updateBaseline: true }, diagnostic: { diagnostic: true, updateBaseline: false } } as const;
 const DEFAULT_INSTALL = ['pnpm', 'install', '--frozen-lockfile', '--offline'] as const;
-const DEFAULT_THRESHOLDS = { alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.05 } as const;
+const DEFAULT_THRESHOLDS = { minDeltaRatio: 0.05, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.05 } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

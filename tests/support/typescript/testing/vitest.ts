@@ -1,6 +1,5 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pid } from 'node:process';
 import { playwright } from '@vitest/browser-playwright';
 import { Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
