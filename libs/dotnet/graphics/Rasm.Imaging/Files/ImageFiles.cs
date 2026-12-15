@@ -221,10 +221,7 @@ public closed record ImageFile {
            select frame;
 
     private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
-        public static Expanding Of(int bits) {
-            (float codes, float step) = (float.ScaleB(1f, bits) - 1f, float.ScaleB(1f, bits - 8));
-            return new(new Vector4(new Vector3(codes / (219f * step)), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
-        }
+        public static Expanding Of(int bits) => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
 
         public Vector4 Invoke(Vector4 source) => source * gain + offset;
     }

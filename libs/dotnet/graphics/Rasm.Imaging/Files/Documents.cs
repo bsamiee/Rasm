@@ -47,7 +47,7 @@ internal static class Documents {
         new(ImageSourceData, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData"),
     ];
     private static readonly Seq<(short Id, int Component)> s_colorChannels = [(-1, 3), (0, 0), (1, 1), (2, 2)];
-    private static readonly Seq<(short Id, ReadOnlyMemory<byte> Data)> s_groupChannels = s_colorChannels.Map(static channel => (channel.Id, new ReadOnlyMemory<byte>(new byte[sizeof(ushort)]))).Strict();
+    private static readonly Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> s_groupChannels = s_colorChannels.Map(static channel => (channel.Id, Rectangle.Empty, new ReadOnlyMemory<byte>(new byte[sizeof(ushort)]))).Strict();
 
     private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
@@ -83,13 +83,10 @@ internal static class Documents {
                 PixelPass.Of(raster.Frame),
                 raster.Opacity,
                 raster.Mask.Map(static plane => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(PixelPass.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq()),
-            DocumentLayer.Folder folder => Grouped(folder, under, clear),
+            DocumentLayer.Folder folder => folder.Mode.Match(
+                Some: mode => mode.Composite(under, Flatten(folder.Children, clear, clear), folder.Opacity, []),
+                None: () => BlendingMode.Normal.Mixed(under, Flatten(folder.Children, under, clear), folder.Opacity, []).IfNone(under)),
         });
-
-    private static PixelPass Grouped(DocumentLayer.Folder folder, PixelPass under, PixelPass clear)
-        => folder.Mode.Match(
-            Some: mode => mode.Composite(under, Flatten(folder.Children, clear, clear), folder.Opacity, []),
-            None: () => BlendingMode.Normal.Mixed(under, Flatten(folder.Children, under, clear), folder.Opacity, []).IfNone(under));
 
     private static Fin<byte[]> SourceData(ImageFile.Document file, CancellationToken token) {
         Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(file.Layers, Channels(file, token)).Strict();
@@ -110,20 +107,15 @@ internal static class Documents {
 
     private static Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, ILookup<DocumentLayer, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> channels)
         => held.Bind(layer => layer switch {
-            DocumentLayer.Raster raster => Seq(Drawn(raster, toSeq(channels[raster]).Strict())),
+            DocumentLayer.Raster raster => Seq(Record(toSeq(channels[raster]).Strict(), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, raster.Name, [])),
             DocumentLayer.Folder folder => [
-                Record(Rectangle.Empty, s_groupChannels, BlendingMode.Normal.BlendModeKey, 1f, visible: true, "</Layer group>", [3u], None),
+                Record(s_groupChannels, BlendingMode.Normal.BlendModeKey, 1f, visible: true, "</Layer group>", [3u]),
                 .. Records(folder.Children, channels),
                 Record(
-                    Rectangle.Empty, s_groupChannels, folder.Mode.IfNone(BlendingMode.Normal).BlendModeKey, folder.Opacity, folder.Visible,
-                    folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BinaryPrimitives.ReadUInt32BigEndian("pass"u8))], None),
+                    s_groupChannels, folder.Mode.IfNone(BlendingMode.Normal).BlendModeKey, folder.Opacity, folder.Visible,
+                    folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BinaryPrimitives.ReadUInt32BigEndian("pass"u8))]),
             ],
         });
-
-    private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Drawn(DocumentLayer.Raster raster, Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> planes)
-        => Record(
-            planes[0].Window, planes.Map(static plane => (plane.Id, plane.Data)), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, raster.Name, [],
-            planes.Find(static plane => plane.Id is MaskChannel).Map(static plane => plane.Window));
 
     private static ILookup<DocumentLayer, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> Channels(ImageFile.Document file, CancellationToken token)
         => Rasters(file.Layers).AsEnumerable().Distinct<DocumentLayer>(ReferenceEqualityComparer.Instance).Cast<DocumentLayer.Raster>()
@@ -136,22 +128,22 @@ internal static class Documents {
             .ToLookup(static coded => coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
 
     private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Record(
-        Rectangle bounds, Seq<(short Id, ReadOnlyMemory<byte> Data)> channels, uint mode, float opacity, bool visible, string name, Seq<uint> section, Option<Rectangle> mask) {
+        Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> planes, uint mode, float opacity, bool visible, string name, Seq<uint> section) {
         static byte[] Edges(Rectangle rectangle) => Words(rectangle.Top, rectangle.Left, rectangle.Bottom, rectangle.Right);
         byte[] bytes = s_macRoman.GetBytes(name);
         ReadOnlySpan<byte> pascal = bytes.AsSpan(0, int.Min(bytes.Length, byte.MaxValue));
         ReadOnlySpan<byte> unicode = Encoding.Unicode.GetBytes(name);
         byte[] extra = [
-            .. mask.Match(Some: static window => [.. Words(20u), .. Edges(window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
+            .. planes.Find(static plane => plane.Id is MaskChannel).Match(Some: static plane => [.. Words(20u), .. Edges(plane.Window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
             (byte)pascal.Length, .. pascal, .. new byte[~pascal.Length & 3],
             .. Words(s_signature, BinaryPrimitives.ReadUInt32BigEndian("luni"u8), (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)name.Length), .. unicode, .. new byte[-unicode.Length & 3],
             .. section.IsEmpty ? [] : Words([s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count), .. section]),
         ];
         return ([
-            .. Edges(bounds), .. Words((ushort)channels.Count), .. channels.Bind(static channel => toSeq([.. Words(channel.Id), .. Words((uint)channel.Data.Length)])),
+            .. Edges(planes[0].Window), .. Words((ushort)planes.Count), .. planes.Bind(static plane => toSeq([.. Words(plane.Id), .. Words((uint)plane.Data.Length)])),
             .. Words(s_signature, mode), byte.CreateSaturating(float.Round(opacity * byte.MaxValue, MidpointRounding.ToEven)), 0, (byte)((visible ? 8 : 10) + (section.IsEmpty ? 0 : 16)), 0,
             .. Words((uint)extra.Length), .. extra,
-        ], channels.Map(static channel => channel.Data));
+        ], planes.Map(static plane => plane.Data));
     }
 
     private static byte[] Words<T>(params ReadOnlySpan<T> words) where T : unmanaged, IBinaryInteger<T> {

@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Text;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Tone;
@@ -70,13 +69,7 @@ public sealed record CurveInversion {
     public Seq<(bool Rising, int Start, int End)> Channels { get; }
 
     internal static Fin<CurveInversion> Of(Lut1D table)
-        => Seq(0, 1, 2).Traverse(channel => Monotonic(table, channel)).As().Map(static channels => new CurveInversion(channels));
-
-    private static Fin<(bool Rising, int Start, int End)> Monotonic(Lut1D table, int channel) {
-        using SpanOwner<float> column = SpanOwner<float>.Allocate(table.Length);
-        table.Channel(channel).CopyTo(column.Span);
-        return Monotonic(column.Span, channel);
-    }
+        => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As().Map(static channels => new CurveInversion(channels));
 
     internal static Fin<(bool Rising, int Start, int End)> Monotonic(ReadOnlySpan<float> entries, int channel) {
         ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);

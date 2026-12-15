@@ -227,11 +227,7 @@ public sealed partial class LutFormat {
                new Section(legible.IsSome ? "" : string.Create(CultureInfo.InvariantCulture, $"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"), ramp.Length, ramp.Length, at => ramp[at]),
                new Section("", codes.Length, 3, at => codes[at]));
 
-    private static bool Ramped(ReadOnlySpan<float> mesh) {
-        float[] offsets = Generate.LinearSpacedMap(mesh.Length, 0d, mesh[^1], static value => (float)value);
-        TensorPrimitives.Subtract(mesh, offsets, offsets);
-        return mesh[^1] >= mesh.Length - 1 && TensorPrimitives.MaxMagnitude(offsets) <= 1f;
-    }
+    private static bool Ramped(float[] mesh) => mesh[^1] >= mesh.Length - 1 && Distance.Chebyshev(mesh, Generate.LinearSpacedMap(mesh.Length, 0d, mesh[^1], static value => (float)value)) <= 1f;
 
     private static float[] Quantized(float[] values, Quantizer levels) {
         levels.Coded(values, values);
@@ -359,11 +355,13 @@ public sealed partial class LutFormat {
 
     // --- [TABLES]
 
-    private static Option<(Option<Lut1D> Curve, Option<Lut3D> Lattice)> Parts(ColorTransform table) {
-        Option<Lut1D> curve = table.Steps is [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } held }, ..] ? Some(held) : None;
-        Option<Lut3D> lattice = table.Steps is [.., ColorTransform.Cube cube] ? Some(cube.Lattice) : None;
-        return (table.Steps.Count, curve.IsSome, lattice.IsSome) is (1, true, false) or (1, false, true) or (2, true, true) ? (curve, lattice) : None;
-    }
+    private static Option<(Option<Lut1D> Curve, Option<Lut3D> Lattice)> Parts(ColorTransform table)
+        => table.Steps switch {
+            [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }] => (Some(curve), Option<Lut3D>.None),
+            [ColorTransform.Cube { Lattice: var lattice }] => (Option<Lut1D>.None, Some(lattice)),
+            [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }, ColorTransform.Cube { Lattice: var lattice }] => (Some(curve), Some(lattice)),
+            _ => None,
+        };
 
     private static Option<Lut3D> UnitLattice(ColorTransform table)
         => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] && (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain ? Some(lattice) : None;
