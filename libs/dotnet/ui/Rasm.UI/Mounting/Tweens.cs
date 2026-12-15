@@ -29,18 +29,16 @@ internal sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCur
     internal Morph<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve)
         => To.Equals(to) switch {
             true => this,
-            false => new(At(now), to, now, curve.WithVelocity(Closing(to, now))),
+            false => new(At(now), to, now, curve.WithVelocity((
+                from held in Curve.At(now - Start)
+                let step = held.Progress switch { > 0.5d => -Probe, _ => Probe }
+                from here in From.Toward(To, (float)held.Progress)
+                from ahead in From.Toward(To, (float)(held.Progress + step))
+                let remaining = here.Distance(to)
+                let closing = held.Rate * (remaining - ahead.Distance(to)) / (step * remaining)
+                where double.IsFinite(closing)
+                select closing).IfNone(0d))),
         };
-
-    private double Closing(T to, NodaTime.Duration now)
-        => (from held in Curve.At(now - Start)
-            let step = held.Progress > 0.5d ? -Probe : Probe
-            from here in From.Toward(To, (float)held.Progress)
-            from ahead in From.Toward(To, (float)(held.Progress + step))
-            let remaining = here.Distance(to)
-            let closing = held.Rate * (remaining - ahead.Distance(to)) / (step * remaining)
-            where double.IsFinite(closing)
-            select closing).IfNone(0d);
 }
 
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
@@ -91,14 +89,11 @@ internal sealed record Tweens {
     // --- [CHANNELS]
 
     private static readonly Func<LayoutNode, Option<Tween>> s_framed = static layout => Some(Tween.Of(layout));
-    private static readonly Func<LayoutNode, Option<Decomposition>> s_turned = static layout => layout.Transform.IfNone(Matrix4x4.Identity) switch {
+    private static readonly Func<LayoutNode, Option<Decomposition>> s_turned = static layout => layout.Transform.Map(static Matrix4x4 (turn) => (SKMatrix44)turn).IfNone(Matrix4x4.Identity) switch {
         { M14: 0f, M24: 0f, M34: 0f, M44: 1f } affine when Matrix4x4.Decompose(affine, out Vector3 scale, out Quaternion rotation, out Vector3 translation) => new Decomposition(scale, rotation, translation),
         _ => None,
     };
-    private static readonly Func<LayoutNode, Option<PlotPlane>> s_plotted = static layout => layout.View switch {
-        View.Plotted { Plane: var plane } => Some(plane),
-        View => None,
-    };
+    private static readonly Func<LayoutNode, Option<PlotPlane>> s_plotted = static layout => layout.View.Case<View.Plotted>().Map(static plotted => plotted.Plane);
     private static readonly Func<LayoutNode, Option<Figure>> s_traced = static layout => layout.View.Traced;
 
     // --- [DERIVED]
@@ -163,7 +158,7 @@ internal sealed record Tweens {
                         .Choose(layout => held.Places.Find(layout.Path).Map(place => (layout.Path, new Exit(layout, place,
                             new Morph<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Style.Opacity), Fraction.MinValue, now,
                                 layout.Style.Transition.IfNone(Timed(layout).Fade)))))))
-                    .AddOrUpdateRange(Departed(held, next, now)),
+                    .Union(Departed(held, next, now), static (_, _, departed) => departed),
             },
             None: () => this);
 
@@ -200,7 +195,8 @@ internal sealed record Tweens {
             Leaving = Leaving.AddOrUpdate(Seq(tree.Pane), new Exit(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), new Morph<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, curve))),
         };
 
-    internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
+    internal bool Closed(Key pane, NodaTime.Duration now)
+        => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
 
     private Option<Morph<Tween>> Transited(PaneTree prior, PaneTree next, LayoutNode layout, NodaTime.Duration now) {
         TimingCurve curve = layout.Style.Transition.IfNone(Timed(layout).Move);
@@ -289,6 +285,6 @@ internal sealed record Tweens {
             Transforms = Transforms.Filter(morph => !morph.Settled(now)),
             Planes = Planes.Filter(morph => !morph.Settled(now)),
             Figures = Figures.Filter(morph => !morph.Settled(now)),
-            Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count == 1 && path.Head.Exists(closing.Contains))),
+            Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count is 1 && path.Head.Exists(closing.Contains))),
         }, trees.Map(tree => Reach(tree, prior, now)));
 }

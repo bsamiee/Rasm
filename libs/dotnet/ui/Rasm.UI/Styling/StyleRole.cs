@@ -38,7 +38,7 @@ public sealed class StyleRole {
     public static readonly StyleRole Tag = new(Tooltip);
     public static readonly StyleRole Menu = new();
     public static readonly StyleRole Well = new();
-    public static readonly StyleRole Stack = new();
+    public static readonly StyleRole Flex = new();
     public static readonly StyleRole Wash = new();
 
     // --- [CONTROLS]

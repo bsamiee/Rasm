@@ -31,7 +31,7 @@ public sealed class Shaping : IDisposable {
     private readonly ThreadLocal<(HarfBuzzSharp.Buffer Buffer, Func<CultureInfo, BreakIterator> Breaks)> _scratch =
         new(static () => (new HarfBuzzSharp.Buffer(), memo<CultureInfo, BreakIterator>(BreakIterator.GetLineInstance)), trackAllValues: true);
     private readonly FastConcurrentLru<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Lazy<Option<SKTypeface>>> _fallbacks = new(4096);
-    private readonly ConcurrentDictionary<CultureInfo, Lazy<Language>> _languages = new();
+    private readonly ConcurrentDictionary<CultureInfo, Language> _languages = new();
     private readonly Seq<SKTypeface> _embedded;
 
     public Shaping(Seq<SKTypeface> embedded = default) {
@@ -45,7 +45,10 @@ public sealed class Shaping : IDisposable {
 
     internal BreakIterator LineBreaks(CultureInfo culture) => _scratch.Value.Breaks(culture);
 
-    internal Language LanguageOf(CultureInfo culture) => _languages.GetOrAdd(culture, static held => new Lazy<Language>(() => new Language(held.IetfLanguageTag))).Value;
+    internal Language LanguageOf(CultureInfo culture) {
+        using Lock.Scope locked = _gate.EnterScope();
+        return _languages.TryGetValue(culture, out Language? held) ? held : _languages[culture] = new Language(culture.IetfLanguageTag);
+    }
 
     // --- [TYPEFACES]
 
@@ -91,17 +94,17 @@ public sealed class Shaping : IDisposable {
     }
 
     private sealed class FontMapping(Shaping shaping) : FontMapper {
-        private readonly ConcurrentDictionary<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, bool IgnoreVariants), Lazy<SKTypeface>> _mapped = new();
+        private readonly Lock _gate = new();
+        private readonly ConcurrentDictionary<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, bool IgnoreVariants), SKTypeface> _mapped = new();
 
         private SKTypeface Resolve(TextStyle style, bool ignoreFontVariants)
             => shaping.Matching(style.FontFamily, (SKFontStyleWeight)style.FontWeight, style.FontWidth, Slant(style)).IfNone(() => base.TypefaceFromStyle(style, ignoreFontVariants));
 
         public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) {
             TextStyle stated = (TextStyle)style;
-            return stated.Fallback.IfNone(() => _mapped.GetOrAdd(
-                (stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic, ignoreFontVariants),
-                static (key, held) => new Lazy<SKTypeface>(() => held.Mapper.Resolve(held.Style, key.IgnoreVariants)),
-                (Mapper: this, Style: stated)).Value);
+            (string Family, int Weight, SKFontStyleWidth Width, bool Italic, bool IgnoreVariants) key = (stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic, ignoreFontVariants);
+            using Lock.Scope locked = _gate.EnterScope();
+            return stated.Fallback.IfNone(() => _mapped.TryGetValue(key, out SKTypeface? held) ? held : _mapped[key] = Resolve(stated, ignoreFontVariants));
         }
     }
 
@@ -131,18 +134,16 @@ public sealed class Shaping : IDisposable {
         internal Lazy<Font> Font { get; }
         internal Lazy<int> DarkPalette { get; }
 
-        public void Dispose() {
-            Some(Font).Filter(static held => held.IsValueCreated).Iter(static held => held.Value.Dispose());
-            Some(_face).Filter(static held => held.IsValueCreated).Iter(static held => held.Value.Dispose());
-            _clone.Iter(static held => held.Dispose());
-        }
+        public void Dispose()
+            => ((Font.IsValueCreated ? Seq<IDisposable>(Font.Value) : []) + (_face.IsValueCreated ? Seq<IDisposable>(_face.Value) : []) + _clone.ToSeq().Map(static IDisposable (held) => held))
+                .Iter(static held => held.Dispose());
     }
 
     // --- [RELEASE]
 
     public void Dispose() {
         lock (_gate) {
-            toSeq(_instances.Select(static entry => (IDisposable)entry.Value).Concat(_scratch.Values.Select(static held => held.Buffer)).Concat(_languages.Values.Where(static held => held.IsValueCreated).Select(static held => held.Value))).Strict().Iter(static held => held.Dispose());
+            toSeq(_instances.Select(static entry => (IDisposable)entry.Value).Concat(_scratch.Values.Select(static held => held.Buffer)).Concat(_languages.Values)).Strict().Iter(static held => held.Dispose());
             _clones.Dispose();
             _instances.Clear();
             _scratch.Dispose();

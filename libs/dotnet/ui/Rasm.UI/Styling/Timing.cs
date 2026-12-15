@@ -28,7 +28,9 @@ public sealed record Timing {
 
 [SmartEnum<int>]
 public sealed partial class MotionLevel {
-    public static readonly MotionLevel Full = new(2), Less = new(1), None = new(0);
+    public static readonly MotionLevel Full = new(2);
+    public static readonly MotionLevel Less = new(1);
+    public static readonly MotionLevel None = new(0);
 
     internal MotionLevel Lower(MotionLevel other) => Get(int.Min(Key, other.Key));
 }
@@ -47,7 +49,7 @@ public closed record TimingCurve {
 
     // --- [CASES]
 
-    internal static readonly Factor AtRest = new(0.001f);
+    internal static readonly Factor s_atRest = new(0.001f);
 
     public sealed record Instant : TimingCurve;
 
@@ -55,20 +57,21 @@ public closed record TimingCurve {
 
     public sealed record Spring(NodaTime.Duration Response) : TimingCurve {
         public float Bounce { get; init; }
-        public Factor Rest { get; init; } = AtRest;
+        public Factor Rest { get; init; } = s_atRest;
         public double Initial { get; init; }
     }
 
     public sealed record Decay(NodaTime.Duration HalfLife) : TimingCurve {
         private readonly Option<double> _initial;
 
-        public Factor Rest { get; init; } = AtRest;
+        public Factor Rest { get; init; } = s_atRest;
 
         public double Initial {
-            get => _initial.IfNone(() => Rate switch {
-                var rate when rate is > 0d and < double.PositiveInfinity => rate,
-                _ => 0d,
-            });
+            get
+                => _initial.IfNone(() => Rate switch {
+                    var rate when rate is > 0d and < double.PositiveInfinity => rate,
+                    _ => 0d,
+                });
             init => _initial = value;
         }
 

@@ -48,7 +48,8 @@ public sealed partial class ElementChange {
     [UseDelegateFromConstructor]
     internal partial bool Differs(AccessibilityNode prior, AccessibilityNode next);
 
-    private static HashSet<Key> Selected(AccessibilityNode node) => toHashSet(node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Map(static child => child.Key));
+    private static HashSet<Key> Selected(AccessibilityNode node)
+        => toHashSet(node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Map(static child => child.Key));
 }
 
 public closed record AccessibilityNotice {
@@ -70,10 +71,10 @@ public closed record AccessibilityNotice {
                 from change in toSeq(ElementChange.Items)
                 where change.Differs(before, pair.To)
                 select (AccessibilityNotice)new Changed(pair.To.Key, change))
-            + ((prior.Count != shown.Count || shown.Exists(static pair => pair.From.ForAll(from => from.Frame != pair.To.Frame))) switch {
+            + (prior.Count != shown.Count || shown.Exists(static pair => pair.From.ForAll(from => from.Frame != pair.To.Frame))) switch {
                 true => Seq<AccessibilityNotice>(new LayoutChanged(pane)),
                 false => [],
-            })
+            }
             + shown.Choose(pair =>
                 from interrupts in pair.To.Spoken.Interrupts
                 where pair.From.ForAll(before => before.Spoken.Label != pair.To.Spoken.Label || before.Spoken.Value != pair.To.Spoken.Value)
@@ -107,7 +108,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
             }).IfNone(Accessible.Derived), []),
             View.Text { Content: var content } when plain => (path, Accessible.Derived with { Role = AccessRole.Text, Label = content }, []),
             View.Glyph or View.Image when plain => (path, layout.View.Spoken.Label.Map(static _ => Accessible.Derived with { Role = AccessRole.Image }).IfNone(Accessible.Derived), []),
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted
+            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted
                 or View.Mark or View.Text or View.Glyph or View.Image or View.Component => (path, linked, []),
         };
         Accessible described = layout.View.Spoken

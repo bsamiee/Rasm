@@ -4,6 +4,7 @@ using NetTopologySuite.Algorithm.Locate;
 using NetTopologySuite.Geometries;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
@@ -14,6 +15,7 @@ using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using SuperLinq;
 using Topten.RichTextKit;
 using Wacton.Unicolour;
 
@@ -66,7 +68,7 @@ public closed record Part {
 
     internal Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
         => this switch {
-            Choose choose => choose.Watched(before, after),
+            Choose choose => choose.Reported(before, after),
             Press or Drag or Navigate or Trace or Select or Enter or Chord or Browse => [],
         };
 
@@ -131,19 +133,20 @@ public closed record Part {
         private View Member(View node, Key key, Option<StyleRole> row)
             => node with {
                 Key = key,
-                Style = node.Style with { Role = node.Style.Role | row, States = node.Style.States + Marks(key) },
+                Style = node.Style with {
+                    Role = node.Style.Role | row,
+                    States = node.Style.States
+                        + toHashSet(Seq((Holds: Chosen.Holds(key), Mark: StyleState.Chosen), (Holds: Highlighted.Contains(key), Mark: StyleState.Highlighted), (Holds: Keys.Position(key).IsNone, Mark: StyleState.Disabled))
+                            .Filter(static mark => mark.Holds).Map(static mark => mark.Mark)),
+                },
                 Spoken = node.Spoken.Combine(Accessible.Derived with { Role = Composite.Owns.IfNone(AccessRole.Radio) }),
             };
-
-        private HashSet<StyleState> Marks(Key key)
-            => toHashSet(Seq((Holds: Chosen.Holds(key), Mark: StyleState.Chosen), (Holds: Highlighted.Contains(key), Mark: StyleState.Highlighted), (Holds: Keys.Position(key).IsNone, Mark: StyleState.Disabled))
-                .Filter(static mark => mark.Holds).Map(static mark => mark.Mark));
 
         // --- [GESTURES]
 
         internal Option<Reply> Grasped(Gesture.Press press, HitTarget aim)
             => (Under(aim.Owner.Layout, aim.Hit).Filter(_ => Selection.IsSome || Reordering.IsSome || Lifted.IsSome).Map(hit => Picking(hit.Key, aim, Framed(aim)))
-                || (Selection.IsSome && Chosen is Parts.Selection.Many ? Some(Enclosing(aim, Framed(aim))) : None))
+                || (Selection.IsSome && Chosen is Selection.Many ? Some(Enclosing(aim, Framed(aim))) : None))
                 .Bind(tracking => tracking.Began(press));
 
         internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
@@ -161,7 +164,7 @@ public closed record Part {
                     select new Reply([held.Choose.Removed(removing, held.Choose.Moving(held.Choose.Chosen, key))], None),
                 selectAll: static held => held.Choose.Stepping(start => start.All(held.Choose.Keys)));
 
-        internal Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
+        internal Seq<IO<Unit>> Reported(Option<HoverState> before, HoverState after)
             => (from report in Hovered
                 let hovered = Hovering(after)
                 where before.Bind(Hovering) != hovered
@@ -191,12 +194,11 @@ public closed record Part {
 
         private Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Picking(Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
             => Tracking(Reordering.IsSome ? CursorShape.Grab : CursorShape.Default) with {
-                Step = (start, next) => next is Gesture.Press moved ? Some(Picked(start, moved, hit, aim, tiles)) : None,
+                Step = (start, next) => next is Gesture.Press moved
+                    ? Some(Reordered(start with { Value = start.Value.Pressed(Keys, hit, moved.Modifiers, moved.Clicked) }, moved, hit, aim, tiles))
+                    : None,
                 Lifted = state => Lifted.Map(lift => lift(Moving(state.Value, hit))),
             };
-
-        private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Picked((Selection Value, Seq<Key> Order, Option<Figure> Outline) start, Gesture.Press moved, Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
-            => Reordered(start with { Value = start.Value.Pressed(Keys, hit, moved.Modifiers, moved.Clicked) }, moved, hit, aim, tiles);
 
         private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Reordered((Selection Value, Seq<Key> Order, Option<Figure> Outline) picked, Gesture.Press moved, Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
             => picked with {
@@ -215,7 +217,8 @@ public closed record Part {
                     : None,
             };
 
-        private Option<Reply> Stepping(Func<Selection, Selection> next) => Selection.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
+        private Option<Reply> Stepping(Func<Selection, Selection> next)
+            => Selection.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
 
         private Option<Reply> Toward(HitTarget aim, Bearing toward, KeyModifiers modifiers)
             => toward.Granularity.Switch(
@@ -256,7 +259,8 @@ public closed record Part {
                let index = place > first ? slot + 1 : slot
                select rest.Take(index) + moving + rest.Skip(index);
 
-        private Option<Key> Hovering(HoverState sight) => sight.Hover.Filter(path => path.StartsWith(sight.Layout.Path)).Choose(path => Under(sight.Layout, path)).Head.Map(static tile => tile.Key);
+        private Option<Key> Hovering(HoverState sight)
+            => sight.Hover.Filter(path => path.StartsWith(sight.Layout.Path)).Choose(path => Under(sight.Layout, path)).Head.Map(static tile => tile.Key);
 
         private HashSet<Key> Seen(HoverState sight)
             => toHashSet(Tiles(sight.Layout).Filter(tile => sight.Tree.Bounds(tile.Layout.Path).Exists(static bounds => !bounds.IsEmpty)).Map(static tile => tile.Key));
@@ -290,20 +294,20 @@ public closed record Part {
         public Func<Key, Option<Vector2>> Span { get; init; } = static _ => None;
         public bool Snaps { get; init; }
 
-        private Selection Selected => Chosen.Bind(static chosen => chosen.Value).IfNone(Parts.Selection.Unselected);
+        private Selection Selected => Chosen.Bind(static chosen => chosen.Value).IfNone(Selection.Unselected);
 
         // --- [DRAWING]
 
         public View Drawn(PlotPlane plane, params Seq<View> ground)
             => new View.Layers(
                 new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node)))) { Key = s_ground }.Grown,
-                new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At, Gripped(grip, plane)) { Span = Span(grip.Key) })) { Key = s_layer }.Grown) {
+                new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At, Spoken(Changed(Face(grip.Key, grip.At)), grip, Selected.Holds(grip.Key), plane, plane.Dimensions is [var only] ? Some(only) : None)) {
+                    Span = Span(grip.Key),
+                })) { Key = s_layer }.Grown) {
                 Behavior = Behavior.None with { Part = this },
             };
 
         private View Changed(View node) => Value.Changed ? node.WithState(StyleState.Changed) : node;
-
-        private View Gripped(Grip grip, PlotPlane plane) => Spoken(Changed(Face(grip.Key, grip.At)), grip, Selected.Holds(grip.Key), plane, plane.Dimensions is [var only] ? Some(only) : None);
 
         private static View Spoken(View node, Grip grip, bool chosen, PlotPlane plane, Option<PlaneAxis> track)
             => node with {
@@ -373,7 +377,8 @@ public closed record Part {
 
         private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Origin(T current) => (current, Selected, None, None);
 
-        private Option<Reply> Stepped(T current, Func<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline), Option<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline)>> next) => Tracking(Origin(current), CursorShape.Default).Stepped(next);
+        private Option<Reply> Stepped(T current, Func<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline), Option<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline)>> next)
+            => Tracking(Origin(current), CursorShape.Default).Stepped(next);
 
         private Tracking<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline)> Pressed(T current, CursorShape cursor, Func<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline), Gesture.Press, (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline)> step)
             => Tracking(Origin(current), cursor) with { Step = (start, gesture) => gesture is Gesture.Press press ? Some(step(start, press)) : None };
@@ -407,40 +412,37 @@ public closed record Part {
         private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Grasping((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Gesture.Press press, Key key, HitTarget aim, PlotFrame frame)
             => press.Dragged.IsSome ? Dragged(start, press, key, Grips.Read(start.Value), aim, frame) : start;
 
-        private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Dragged((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Gesture.Press press, Key key, Seq<Grip> read, HitTarget aim, PlotFrame frame)
-            => Targeted(start, press, key, read.Filter(grip => start.Selection.Holds(key) ? start.Selection.Holds(grip.Key) : grip.Key == key).Map(grip => grip with { At = Snapped(frame.Plane.Constrained(grip.At + Travel(press, frame)), press, aim, frame) }),
+        private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Dragged((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Gesture.Press press, Key key, Seq<Grip> read, HitTarget aim, PlotFrame frame) {
+            Vector2 travel = (press.Modifiers.HasFlag(KeyModifiers.Option) ? Fine.Map(static fine => (float)fine).IfNone((float)Gear.Fine.Factor) : 1f) * Gearing
+                .Map(gearing => frame.Plane.Dimensions.Fold(Vector2.Zero, (moved, free) => free.Along.With(moved, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along))))
+                .IfNone(() => frame.Delta(press.From, press.At).IfNone(Vector2.Zero));
+            return Targeted(start, press, key, read.Filter(grip => start.Selection.Holds(key) ? start.Selection.Holds(grip.Key) : grip.Key == key).Map(grip => grip with { At = Snapped(frame.Plane.Constrained(grip.At + travel), press, aim, frame) }),
                 read.Filter(grip => start.Selection.Holds(key) ? !start.Selection.Holds(grip.Key) : grip.Key != key), aim, frame);
+        }
 
         private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Targeted((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Gesture.Press press, Key key, Seq<Grip> targets, Seq<Grip> still, HitTarget aim, PlotFrame frame)
             => (Grips.DraggedOut && !SKRect.Inflate(frame.Box, Style(aim, key)[StyleLength.Reach], Style(aim, key)[StyleLength.Reach]).Contains(press.At) ? Grips.Removed(start.Value, [key]) : None)
                 .Map(changed => Rebuilt(start, changed))
-                .IfNone(() => Detented(start, press, targets, Detent(targets, still, press, key, aim, frame)));
+                .IfNone(() => Detented(start, press, targets, press.Modifiers.HasFlag(KeyModifiers.Option) || targets is not [var only]
+                    ? None
+                    : Snap(only.At, (Value.Default.Map(Grips.Read).IfNone([]) + still).Map(static grip => grip.At), Style(aim, key)[StyleLength.Reach], frame)));
 
         private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Detented((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Gesture.Press press, Seq<Grip> targets, Option<Vector2> detent)
             => Moved(start, detent.Map(to => targets.Map(target => target with { At = to })).IfNone(targets), press.Modifiers) with { Detent = detent };
 
-        private Option<Vector2> Detent(Seq<Grip> targets, Seq<Grip> still, Gesture.Press press, Key key, HitTarget aim, PlotFrame frame)
-            => press.Modifiers.HasFlag(KeyModifiers.Option) || targets is not [var only]
-                ? None
-                : Snap(only.At, (Value.Default.Map(Grips.Read).IfNone([]) + still).Map(static grip => grip.At), Style(aim, key)[StyleLength.Reach], frame);
-
         private static Option<Vector2> Snap(Vector2 at, Seq<Vector2> detents, float reach, PlotFrame frame) => frame.Nearest(at, detents, reach).Bind(index => detents.At(index));
-
-        private Vector2 Travel(Gesture.Press press, PlotFrame frame)
-            => (press.Modifiers.HasFlag(KeyModifiers.Option) ? Fine.Map(static fine => (float)fine).IfNone((float)Gear.Fine.Factor) : 1f) * Gearing
-                .Map(gearing => frame.Plane.Dimensions.Fold(Vector2.Zero, (moved, free) => free.Along.With(moved, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along))))
-                .IfNone(() => frame.Delta(press.From, press.At).IfNone(Vector2.Zero));
 
         private Vector2 Snapped(Vector2 at, Gesture.Press press, HitTarget aim, PlotFrame frame)
             => press.Modifiers.HasFlag(KeyModifiers.Shift) == Snaps
                 ? at
                 : frame.Plane.Dimensions.Fold(at, (held, free) => frame.Stepped(held, free.Along, 0, aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]));
 
-        private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Moved((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Seq<Grip> targets, KeyModifiers modifiers) => Rebuilt(start, Grips.Moved(start.Value, targets, modifiers));
+        private (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Moved((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, Seq<Grip> targets, KeyModifiers modifiers)
+            => Rebuilt(start, Grips.Moved(start.Value, targets, modifiers));
 
         private Option<Tracking<(T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline)>> Moving(T current, HitTarget aim, PlotFrame frame)
             => from grip in Aimed(current, aim)
-               where !Navigated(aim)
+               where !aim.Owner.Path.Init.Inits.Exists(prefix => aim.Tree.Index.Find(prefix).Exists(static node => node.View.Behavior.Part.Exists(static part => part is Navigate)))
                select Tracking(Origin(current), DragCursor(frame)) with {
                    Step = (start, gesture) => gesture switch {
                        Gesture.Scroll scroll => Some(Scrolled(start, grip, scroll, frame, Extent(aim, grip.Key))),
@@ -466,7 +468,8 @@ public closed record Part {
 
         // --- [READS]
 
-        private static (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Rebuilt((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, (T Value, HashMap<Key, Option<Key>> Renames) changed) => (changed.Value, start.Selection.Renamed(changed.Renames), start.Detent, start.Outline);
+        private static (T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) Rebuilt((T Value, Selection Selection, Option<Vector2> Detent, Option<Figure> Outline) start, (T Value, HashMap<Key, Option<Key>> Renames) changed)
+            => (changed.Value, start.Selection.Renamed(changed.Renames), start.Detent, start.Outline);
 
         private Seq<Key> Removable(T current, HitTarget aim)
             => Grips.Read(current).Map(static grip => grip.Key).Filter(Selected.Holds) switch {
@@ -476,7 +479,8 @@ public closed record Part {
 
         private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(s_layer);
 
-        private static RoleStyle Style(HitTarget aim, Key key) => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
+        private static RoleStyle Style(HitTarget aim, Key key)
+            => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
 
         private static float Extent(HitTarget aim, Key key) => Style(aim, key)[StyleLength.Extent];
 
@@ -484,16 +488,15 @@ public closed record Part {
 
         private static Option<Key> HitKey(HitTarget aim) => aim.Hit.StartsWith(Layer(aim)) ? aim.Hit.At(Layer(aim).Count) : None;
 
-        private static bool Navigated(HitTarget aim)
-            => aim.Owner.Path.Init.Inits.Exists(prefix => aim.Tree.Index.Find(prefix).Exists(static node => node.View.Behavior.Part.Exists(static part => part is Navigate)));
-
         private static CursorShape DragCursor(PlotFrame frame) => frame.Plane is PlotPlane.Track track ? CursorShape.Resizing(track.Along) : CursorShape.Move;
 
-        private static Seq<(Key Key, SKRect Frame)> Tiles(Seq<Grip> read, PlotFrame frame) => toSeq(read.Zip(frame.Points(read.Map(static grip => grip.At)), static (grip, at) => (grip.Key, SKRect.Create(at, SKSize.Empty)))).Strict();
+        private static Seq<(Key Key, SKRect Frame)> Tiles(Seq<Grip> read, PlotFrame frame)
+            => toSeq(read.Zip(frame.Points(read.Map(static grip => grip.At)), static (grip, at) => (grip.Key, SKRect.Create(at, SKSize.Empty)))).Strict();
 
         private Option<Grip> Aimed(T current, HitTarget aim) => Picked(Grips.Read(current), aim);
 
-        private Option<Grip> Picked(Seq<Grip> read, HitTarget aim) => (HitKey(aim) || Selected.Lead || (read is [var only] ? Some(only.Key) : None)).Bind(key => read.Find(grip => grip.Key == key));
+        private Option<Grip> Picked(Seq<Grip> read, HitTarget aim)
+            => (HitKey(aim) || Selected.Lead || (read is [var only] ? Some(only.Key) : None)).Bind(key => read.Find(grip => grip.Key == key));
 
         private static Option<Key> Nearest(Seq<Grip> read, Vector2 target, PlotFrame frame)
             => frame.Nearest(target, read.Map(static grip => grip.At), float.PositiveInfinity).Bind(index => read.At(index)).Map(static grip => grip.Key);
@@ -510,7 +513,7 @@ public closed record Part {
         // --- [DRAWING]
 
         public View Zooms
-            => new View.Stack(PhysicalAxis.Horizontal, Seq<(StyleRole Glyph, Option<Part> Part)>(
+            => new View.Flex(PhysicalAxis.Horizontal, Seq<(StyleRole Glyph, Option<Part> Part)>(
                     (StyleRole.Add, Some(Stepped(-1))),
                     (StyleRole.Subtract, Some(Stepped(1))),
                     (StyleRole.Revert, Plane.Default.Filter(rest => Plane.Value != Some(rest)).Map(rest => (Part)new Press(_ => Plane.Write(EditPhase.Commit, rest)))))
@@ -526,7 +529,7 @@ public closed record Part {
             => (Plane.Default || Plane.Value).Match(
                 Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Plane).Drawn(rest)).Map(node => new Pinned(rest.Center, node))) {
                     Style = new(StyleRole.Well),
-                    Sizing = BoxSizing.Content with { Aspect = rest.Proportion },
+                    BoxSizing = BoxSizing.Content with { Aspect = rest.Proportion },
                 },
                 None: static () => new View.Layers());
 
@@ -536,11 +539,11 @@ public closed record Part {
         // --- [GESTURES]
 
         internal Option<Reply> Grasped(Gesture gesture, HitTarget aim)
-            => aim.Frame.Bind(frame => (gesture switch {
-                Gesture.Press { Clicks: >= 2 } => Tracking(frame, (start, next) => next is Gesture.Press ? Cycled(frame, start) : None),
-                Gesture.Press when Boxed => Boxing(frame),
-                Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing => Panning(frame, Extent(aim)),
-            }).Began(gesture));
+            => (gesture switch {
+                Gesture.Press { Clicks: >= 2 } => aim.Frame.Map(frame => Tracking(frame, (start, next) => next is Gesture.Press ? Cycled(frame, start) : None)),
+                Gesture.Press when Boxed => aim.Frame.Map(Boxing),
+                Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing => aim.Frame.Map(frame => Panning(frame, Extent(aim))),
+            }).Bind(tracking => tracking.Began(gesture));
 
         internal Option<Reply> Acted(Gesture gesture, HitTarget aim)
             => from frame in aim.Frame
@@ -726,15 +729,16 @@ public closed record Part {
             => new(effects + Selection.Map(bound => bound.Write(EditPhase.Preview, selection)).ToSeq(),
                 Some(new Track(_ => Session(aim, selection, []), static _ => [], () => [Text.Write(EditPhase.Commit, selection.Text)]) {
                     Cursor = CursorShape.Text,
-                    Entering = new TextSession(aim.Tree.Pane, new Key.Path(aim.Owner.Path), selection, Rules) { Bounds = (start, end) => Spanned(aim, start, end) },
+                    Entering = new TextSession(aim.Tree.Pane, new Key.Path(aim.Owner.Path), selection, Rules) {
+                        Bounds = (start, end) => aim.Owner.Layout.TextNode
+                            .Map(text => Placed(SKRect.Union(Caret(text, start), Caret(text, end)), aim.Owner.Bounds.Location + text.Origin)).IfNone(aim.Owner.Bounds),
+                    },
                 }));
-
-        private static SKRect Spanned(HitTarget aim, int start, int end)
-            => aim.Owner.Layout.TextNode.Map(text => Placed(SKRect.Union(Caret(text, start), Caret(text, end)), aim.Owner.Bounds.Location + text.Origin)).IfNone(aim.Owner.Bounds);
 
         private static SKRect Placed(SKRect span, SKPoint origin) => SKRect.Create(origin.X + span.Left, origin.Y + span.Top, span.Width, span.Height);
 
-        private static SKRect Caret(LayoutNode.Text text, int index) => text.Typeset.Source.GetCaretInfo(new CaretPosition(text.Typeset.Source.CharacterToCodePointIndex(index))).CaretRectangle;
+        private static SKRect Caret(LayoutNode.Text text, int index)
+            => text.Typeset.Source.GetCaretInfo(new CaretPosition(text.Typeset.Source.CharacterToCodePointIndex(index))).CaretRectangle;
     }
 
     public sealed record Chord(Bound<Shortcut> Value) : Part {
@@ -884,7 +888,9 @@ public closed record Transfer {
 
 [SmartEnum]
 public sealed partial class Placement {
-    public static readonly Placement Before = new(), Inside = new(), After = new();
+    public static readonly Placement Before = new();
+    public static readonly Placement Inside = new();
+    public static readonly Placement After = new();
 
     internal static Placement At(Fraction along, bool nests) => Banded(nests ? [Before, Inside, After] : [Before, After], along);
 
@@ -927,10 +933,10 @@ internal sealed record Tracking<TState>(TState Start, Seq<Receiver<TState>> Rece
     internal Option<Reply> Stepped(Gesture gesture) => Stepped(start => Step(start, gesture));
 
     internal Option<Reply> Stepped(Func<TState, Option<TState>> next)
-        => next(Start).Map(state => new Reply(Receivers.Filter(receiver => !receiver.Same(Start, state)).Choose(receiver => receiver.Emit(Edit<TState>.To(EditPhase.Commit, state))), None));
+        => next(Start).Map(state => new Reply(Receivers.Filter(receiver => !receiver.Same(Start, state)).Choose(receiver => receiver.Emit(Edit.To(EditPhase.Commit, state))), None));
 
     private Reply Continued(TState state, bool dragging)
-        => Advanced(Held.Map(held => Opened(held, held.Receiver.Same(Last, state) ? None : held.Receiver.Emit(Edit<TState>.To(held.Opened ? EditPhase.Preview : EditPhase.Begin, state)))).Strict(), state, dragging);
+        => Advanced(Held.Map(held => Opened(held, held.Receiver.Same(Last, state) ? None : held.Receiver.Emit(Edit.To(held.Opened ? EditPhase.Preview : EditPhase.Begin, state)))).Strict(), state, dragging);
 
     private Reply Advanced(Seq<(Receiver<TState> Receiver, bool Opened, Option<IO<Unit>> Effect)> moved, TState state, bool dragging)
         => new(moved.Choose(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Held = moved.Map(static held => (held.Receiver, held.Opened)).Strict() }).Track));
@@ -941,7 +947,7 @@ internal sealed record Tracking<TState>(TState Start, Seq<Receiver<TState>> Rece
     private Track Track
         => new(gesture => Step(Start, gesture).Match(Some: state => Continued(state, Drags(gesture)), None: () => Continued(Last, Dragging)),
             gesture => Ended(Released(Step(Start, gesture).IfNone(Last))),
-            () => Held.Filter(static held => held.Opened).Choose(held => held.Receiver.Emit(Edit<TState>.To(EditPhase.Cancel, Start)))) {
+            () => Held.Filter(static held => held.Opened).Choose(held => held.Receiver.Emit(Edit.To(EditPhase.Cancel, Start)))) {
             Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
             Detent = Detent(Last),
             Preview = Preview(Last),
@@ -950,8 +956,8 @@ internal sealed record Tracking<TState>(TState Start, Seq<Receiver<TState>> Rece
 
     private Seq<IO<Unit>> Ended(TState state)
         => Held.Choose(held => (Changed: !held.Receiver.Same(Start, state), held.Opened) switch {
-            (true, _) => held.Receiver.Emit(Edit<TState>.To(EditPhase.Commit, state)),
-            (false, true) => held.Receiver.Emit(Edit<TState>.To(EditPhase.Cancel, Start)),
+            (true, _) => held.Receiver.Emit(Edit.To(EditPhase.Commit, state)),
+            (false, true) => held.Receiver.Emit(Edit.To(EditPhase.Cancel, Start)),
             (false, false) => None,
         });
 
@@ -961,5 +967,5 @@ internal sealed record Tracking<TState>(TState Start, Seq<Receiver<TState>> Rece
 internal sealed record Receiver<TState>(Func<TState, TState, bool> Same, Func<Edit<TState>, Option<IO<Unit>>> Emit) where TState : notnull {
     internal static Receiver<TState> Of<TOut>(Func<TState, TOut> project, Func<Edit<TOut>, IO<Unit>> edited, TState start) where TOut : notnull
         => new((before, after) => EqDefault<TOut>.Equals(project(before), project(after)),
-            edit => edit.Change(start).ToOption().Map(state => edited(Edit<TOut>.To(edit.Phase, project(state)))));
+            edit => edit.Change(start).ToOption().Map(state => edited(Edit.To(edit.Phase, project(state)))));
 }

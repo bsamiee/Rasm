@@ -61,14 +61,16 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public Option<PlotPlane> Shifted(Vector2 delta) => Over((along, axis) => axis.Domain.Shifted(along.Of(delta)).Bind(axis.WithDomain));
 
-    public Option<PlotPlane> Scaled(Vector2 from, Vector2 to, Vector2 factors) => Over((along, axis) => axis.Domain.Scaled(along.Of(from), along.Of(to), along.Of(factors)).Bind(axis.WithDomain));
+    public Option<PlotPlane> Scaled(Vector2 from, Vector2 to, Vector2 factors)
+        => Over((along, axis) => axis.Domain.Scaled(along.Of(from), along.Of(to), along.Of(factors)).Bind(axis.WithDomain));
 
     public Option<PlotPlane> WithDomain(PhysicalAxis along, AxisRange domain) => Over((held, axis) => held == along ? axis.WithDomain(domain) : Some(axis));
 
     public Option<PlotPlane> Toward(PlotPlane to, float progress)
         => to.Over((along, _) => Dimension(along)).Filter(same => same == this).Bind(_ => Over((along, axis) => to.Dimension(along).Bind(other => axis.Toward(other, progress))));
 
-    public float Distance(PlotPlane to) => toSeq(PhysicalAxis.Items).Choose(along => from axis in Dimension(along) from other in to.Dimension(along) select axis.Distance(other)).Fold(0f, float.Hypot);
+    public float Distance(PlotPlane to)
+        => toSeq(PhysicalAxis.Items).Choose(along => from axis in Dimension(along) from other in to.Dimension(along) select axis.Distance(other)).Fold(0f, float.Hypot);
 
     internal float Bandwidth => Ruler(PhysicalAxis.Horizontal).Bandwidth;
 
@@ -173,8 +175,8 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         Lane(points, PhysicalAxis.Horizontal).CopyTo(room[..count]);
         Lane(points, PhysicalAxis.Vertical).CopyTo(room.Slice(count, count));
         map(this, room[..count], room.Slice(count, count), room.Slice(2 * count, count));
-        room[..count].CopyTo(Lane(points, PhysicalAxis.Horizontal));
-        room.Slice(count, count).CopyTo(Lane(points, PhysicalAxis.Vertical));
+        Lane(points, PhysicalAxis.Horizontal).TryCopyFrom(room[..count]);
+        Lane(points, PhysicalAxis.Vertical).TryCopyFrom(room.Slice(count, count));
     }
 
     internal static RefEnumerable<float> Lane(Span<Vector2> points, PhysicalAxis along)

@@ -14,7 +14,7 @@ namespace Rasm.UI.Controls;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ImageView(Content<ImageSource> Image) : View.Component {
+public sealed record ImageView(Content<ImageSource> Source) : View.Component {
     public Option<Bound<PlotPlane>> View { get; init; }
     public Option<string> Caption { get; init; }
     public Seq<View> Overlays { get; init; }
@@ -23,7 +23,7 @@ public sealed record ImageView(Content<ImageSource> Image) : View.Component {
     public Option<ColorRamp> Scale { get; init; }
     public Option<Func<Option<UnitPoint>, IO<Unit>>> Hovered { get; init; }
 
-    public Option<PlotPlane> Fit => Image.Current.Bind(static source => Framed(source.Info.Rect));
+    public Option<PlotPlane> Fit => Source.Current.Bind(static source => Framed(source.Info.Rect));
 
     public Option<float> Zoom(float across)
         => (View.Bind(static bound => bound.Value) || Fit).Bind(static view => view.Dimension(PhysicalAxis.Horizontal)).Map(axis => across / float.Abs(axis.Domain.Span));
@@ -31,25 +31,25 @@ public sealed record ImageView(Content<ImageSource> Image) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => Image.Drawn(source => Framed(source.Info.Rect).Match(Some: fit => Plotted(fit, source), None: () => new View.Layers())) with {
-            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = Caption, Help = Image.Message },
+        => Source.Drawn(source => Framed(source.Info.Rect).Match(Some: fit => Placed(fit, source), None: () => new Layers())) with {
+            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = Caption, Help = Source.Message },
         };
 
-    private View Plotted(PlotPlane fit, ImageSource source) {
+    private Layers Placed(PlotPlane fit, ImageSource source) {
         Vector2 extent = new(source.Info.Width, source.Info.Height);
-        View pictured = new View.Image(source) { Rules = new ImageRules { Rendering = ImageRendering.Pixelated, Scale = Scale } };
-        return new View.Layers(
-            new View.Plotted(View.Bind(static bound => bound.Value).IfNone(fit), Seq(new Pinned(Vector2.Zero, pictured) { Span = extent })
+        View pictured = new Image(source) { Rules = new ImageRules { Rendering = ImageRendering.Pixelated, Scale = Scale } };
+        return new(
+            new Plotted(View.Bind(static bound => bound.Value).IfNone(fit), Seq(new Pinned(Vector2.Zero, pictured) { Span = extent })
                 + Overlays.Map(overlay => new Pinned(Vector2.Zero, overlay) { Span = extent })
                 + Marks.Map(mark => new Pinned(Vector2.Zero, mark.Drawn(extent)) { Span = extent })
                 + Loupe.Map(loupe => new Pinned(loupe.Lens.Low.Vector * extent, loupe.Drawn(pictured)) { Span = (loupe.Lens.High.Vector - loupe.Lens.Low.Vector) * extent }).ToSeq()) {
-                Style = Style.None with { States = Image.States },
+                Style = Look.None with { States = Source.States },
                 Behavior = Behavior.None with { Part = View.Map(bound => (Part)new Part.Navigate(bound with { Default = bound.Default || Some(fit) }) { Natural = Vector2.One }) },
-                Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Validated(extent.X / extent.Y).ToOption() },
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Validated(extent.X / extent.Y).ToOption() },
                 Hovered = Hovered.Map<Func<Option<Vector2>, IO<Unit>>>(report => at => report(at.Bind(point =>
                     (Fraction.Validated(point.X / extent.X), Fraction.Validated(point.Y / extent.Y)).Apply(static (across, down) => new UnitPoint(across, down)).As().ToOption()))),
             },
-            new View.Stack(PhysicalAxis.Vertical, Caption.Map(static caption => (View)new View.Text(caption) { Style = new(StyleRole.OverlayCaption) }).ToSeq()) { Align = UnitPoint.Bottom }.Grown);
+            new Flex(PhysicalAxis.Vertical, Caption.Map(static caption => (View)new Text(caption) { Style = new(StyleRole.OverlayCaption) }).ToSeq()) { Align = UnitPoint.Bottom }.Grown);
     }
 
     private static Option<PlotPlane> Framed(SKRect pixels)
@@ -95,7 +95,7 @@ public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
     internal View Drawn(View image)
         => (from across in AxisRange.Validated(Lens.Low.X, Lens.High.X).ToOption()
             from down in AxisRange.Validated(Lens.High.Y, Lens.Low.Y).ToOption()
-            select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
+            select new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
                 Style = new(StyleRole.Ring) { Rules = new StyleSheet(HashMap((StyleRole.Ring, ViewStyle.Empty with { Filters = Seq<Filter>(Magnify) }))) },
             }.Grown).IfNone(() => new View.Layers());
 }

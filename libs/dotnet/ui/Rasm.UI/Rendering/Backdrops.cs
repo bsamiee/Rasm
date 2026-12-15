@@ -80,16 +80,15 @@ internal static class Backdrops {
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(at);
         FillContext held = new(pass, node, new PaintContext(canvas.TotalMatrix), SKRect.Create(node.Frame.Size), 0);
-        return pass.Outlined(node, held.Frame, 0f).Iter(shape => (backdrop, behind) switch {
-            (Backdrop.Blur blur, { IsSome: true }) => behind.Iter(image => Sampled(canvas, shape, image, under, Filter.Chained(Frosted(node, blur), held.Target, held.Frame))),
+        return pass.Outlined(node, held.Frame, 0f).IfSome(shape => (backdrop, behind) switch {
+            (Backdrop.Blur blur, { IsSome: true }) => behind.Iter(image => Sampled(canvas, shape, image, under, Filter.Chained(
+                Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(new Metric.Gaps(blur.Radius))), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
+                    .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
+                held.Target, held.Frame))),
             (Backdrop.Glass glass, { IsSome: true }) => behind.Iter(image => Glazed(canvas, held, shape, image, under, glass, scale)),
             (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _) => fun(() => shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
         });
     }
-
-    private static Seq<Filter> Frosted(LayoutNode node, Backdrop.Blur blur)
-        => Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme[new Length.Gaps(blur.Radius)]), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
-            .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters;
 
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKImage behind, SKRect under, Backdrop.Glass glass, float scale) {
         GlassOptics optics = GlassOptics.Of(glass.Style, held.Layout.Cascade.Theme.Dark);

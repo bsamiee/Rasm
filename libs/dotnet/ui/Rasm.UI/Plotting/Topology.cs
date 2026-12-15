@@ -60,7 +60,8 @@ public sealed record Hierarchy {
     public float Weight { get; }
     public Seq<Hierarchy> Members { get; }
 
-    public static Fin<Hierarchy> Leaf(Key key, float weight) => Fault.Unless(float.IsFinite(weight) && weight >= 0f, UIReason.Range, weight).Map(_ => new Hierarchy(key, weight, []));
+    public static Fin<Hierarchy> Leaf(Key key, float weight)
+        => Fault.Unless(float.IsFinite(weight) && weight >= 0f, UIReason.Range, weight).Map(_ => new Hierarchy(key, weight, []));
 
     public static Hierarchy Group(Key key, Seq<Hierarchy> members) => new(key, members.Sum(static member => member.Weight), members);
 }
@@ -78,7 +79,8 @@ public static class GeometryTopology {
             };
     }
 
-    private static Seq<Vector2> Vertices(LineString line) => toSeq(line.IsClosed ? line.Coordinates[..^1] : line.Coordinates).Map(static at => new Vector2((float)at.X, (float)at.Y));
+    private static Seq<Vector2> Vertices(LineString line)
+        => toSeq(line.IsClosed ? line.Coordinates[..^1] : line.Coordinates).Map(static at => new Vector2((float)at.X, (float)at.Y));
 }
 
 internal static class SkiaPointTopology {
@@ -88,8 +90,6 @@ internal static class SkiaPointTopology {
 }
 
 public static class Distributions {
-    private const float Slack = 1e-5f;
-
     public static Figure.Points Dodged(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor radius) {
         float reach = 2f * (float)radius;
         float[] placed = Positions(frame, along, values);
@@ -101,7 +101,7 @@ public static class Distributions {
                     Seq<(float At, float Offset)> near = held.Near.Filter(other => other.At > at - reach).Strict();
                     float offset = Cleared(from other in near
                                            let clear = MathF.Sqrt(float.Max(0f, reach * reach - (other.At - at) * (other.At - at)))
-                                           select (Low: other.Offset - clear, High: other.Offset + clear), Slack * reach);
+                                           select (Low: other.Offset - clear, High: other.Offset + clear), 1e-5f * reach);
                     return (float.IsFinite(at) ? near.Add((at, offset)) : near, index, offset);
                 })
             .Skip(1)
@@ -124,7 +124,8 @@ public static class Distributions {
         return new Figure.Points(frame.Valued([.. placed.Zip(offsets, (at, offset) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset), at))]).IfNone([]));
     }
 
-    private static float[] Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values) => System.Array.ConvertAll(frame.Placed(values.Map(value => along.With(Vector2.Zero, value))), at => along.Of(at));
+    private static float[] Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values)
+        => System.Array.ConvertAll(frame.Placed(values.Map(value => along.With(Vector2.Zero, value))), at => along.Of(at));
 }
 
 file sealed class Relief(PlotPlane plane, Figure.Field field) {
@@ -150,7 +151,7 @@ file sealed class Relief(PlotPlane plane, Figure.Field field) {
             .Rings
             .Map(ring => ring.Map(edge => Crossed(edge, threshold)).ToArray())
             .Map(static ring => (Ring: ring, Closed: (Coordinate[])[.. ring.Append(ring[0]).Select(static at => at.Coordinate)]))
-            .Map(static held => (held.Ring, held.Closed, Area: -Area.OfRingSigned(held.Closed)))
+            .Map(static held => (held.Ring, held.Closed, Area: -NetTopologySuite.Algorithm.Area.OfRingSigned(held.Closed)))
             .Filter(static held => held.Area is not 0d)];
         (SKPoint[] Ring, IndexedPointInAreaLocator Within)[] outers = [.. rings.Where(static held => held.Area > 0d).OrderBy(static held => held.Area)
             .Select(static held => (held.Ring, new IndexedPointInAreaLocator(GeometryFactory.Default.CreateLinearRing(held.Closed))))];
@@ -193,7 +194,7 @@ file sealed class Relief(PlotPlane plane, Figure.Field field) {
         });
     }
 
-    private Vector2 Center(int node) => new(((node % _width) - 0.5f) / _field.Columns, ((node / _width) - 0.5f) / _field.Rows);
+    private Vector2 Center(int node) => new((node % _width - 0.5f) / _field.Columns, (node / _width - 0.5f) / _field.Rows);
 
     private Seq<Vector2> Placed(SKPoint[] ring) => plane.Valued([.. ring.DistinctUntilChanged().Select(static at => (Vector2)at)]);
 }
@@ -227,8 +228,6 @@ public static class Densities {
 }
 
 public static class Flows {
-    private const int Relaxations = 6;
-
     public static Fin<Network> Sankey(PlotFrame frame, Seq<Flow> flows, Fraction width, Fraction gap) {
         BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph = flows.Map(static flow => new TaggedEdge<Key, Flow>(flow.Source, flow.Target, flow)).ToBidirectionalGraph<Key, TaggedEdge<Key, Flow>>();
         return flows switch {
@@ -268,7 +267,7 @@ public static class Flows {
                 _ => tops[column][slot],
             })]));
 
-        ImmutableArray<float[]> tops = Enumerable.Range(0, Relaxations).Select(static iteration => MathF.Pow(0.99f, iteration)).Aggregate(
+        ImmutableArray<float[]> tops = Enumerable.Range(0, 6).Select(static iteration => MathF.Pow(0.99f, iteration)).Aggregate(
             columns.Select(column => (float[])[.. SuperEnumerable.Scan(column, box.Top, (top, station) => top + station.Value * scale + spacing).Take(column.Length)]).ToImmutableArray(),
             (held, alpha) => Enumerable.Range(0, columns.Length).Aggregate(
                 Enumerable.Range(0, columns.Length).Reverse().Aggregate(held, (state, column) => Toward(state, column, static station => station.Leaving, alpha)),
@@ -415,7 +414,7 @@ public static class Meshes {
         DelaunayTriangulationBuilder mesh = new();
         mesh.SetSites(sited);
         return new Network(Meshed(frame, sited, mesh.GetTriangles), Meshed(frame, sited, mesh.GetEdges)) {
-            Hull = new ConvexHull(sited, GeometryFactory.Default).GetConvexHull().Paths.Head.Bind(path => frame.Valued(path)),
+            Hull = new ConvexHull(sited, GeometryFactory.Default).GetConvexHull().Paths.Head.Bind(frame.Valued),
         };
     }
 

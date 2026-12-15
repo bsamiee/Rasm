@@ -15,7 +15,6 @@ namespace Rasm.UI.Plotting;
 public sealed class Samples : IInterpolated<Samples> {
     private const int Shift = 6;
     private const int Block = 1 << Shift;
-    private const int Batch = 256;
 
     private readonly Lazy<bool[]> _finite;
     private readonly Lazy<double[]> _ordered;
@@ -149,11 +148,12 @@ public sealed class Samples : IInterpolated<Samples> {
         };
     }
 
-    private static (float Low, float High) Joined((float Low, float High) one, (float Low, float High) other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High));
+    private static (float Low, float High) Joined((float Low, float High) one, (float Low, float High) other)
+        => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High));
 
     private static (float[] Low, float[] High) Coarsened(ReadOnlyMemory<float> low, ReadOnlyMemory<float> high) {
         (float[] lows, float[] highs) = (new float[((low.Length - 1) >> Shift) + 1], new float[((low.Length - 1) >> Shift) + 1]);
-        ParallelHelper.For(0, lows.Length, new Coarsening(low, high, lows, highs), Batch);
+        ParallelHelper.For(0, lows.Length, new Coarsening(low, high, lows, highs), minimumActionsPerThread: 256);
         return (lows, highs);
     }
 
@@ -222,6 +222,5 @@ public sealed partial class Summary : IInterpolated<Summary> {
     public Option<Summary> Toward(Summary to, float progress)
         => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
 
-    public float Distance(Summary to)
-        => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
+    public float Distance(Summary to) => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
 }

@@ -74,7 +74,7 @@ internal sealed record Timers {
         Option<(Seq<Key> Node, NodaTime.Duration Wait)> resting, Option<(Seq<Key> Node, NodaTime.Duration Wait)> repeating, Option<(Seq<Key> Node, NodaTime.Duration Wait)> holding,
         Option<NodaTime.Duration> chord, NodaTime.Duration now)
         => this with {
-            Expiries = toHashMap(map.Panes.Bind(static pane => pane.Tree.Expiring.Map(layout => (Tree: pane.Tree, Layout: layout))).Choose(held => held.Layout.View.Behavior.Expires.Map(expiry => (held.Layout.Path,
+            Expiries = toHashMap(map.Panes.Bind(static pane => pane.Tree.Expiring.Map(layout => (pane.Tree, Layout: layout))).Choose(held => held.Layout.View.Behavior.Expires.Map(expiry => (held.Layout.Path,
                 Expiries.Find(held.Layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))
                     .Held(held: pointer.Exists(at => at.Pane == held.Tree.Pane && held.Tree.Visible(held.Layout.Path).Exists(shown => shown.Contains(at.At))), now))))),
             Hovers = hovering.Map((path, delay) => Hovers.Find(path).IfNone(() => Countdown.Started(delay, now))),

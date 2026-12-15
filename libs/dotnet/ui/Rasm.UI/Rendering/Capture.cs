@@ -74,8 +74,10 @@ public static class Capture {
         return Composed(canvas, composition, scale, info);
     }
 
-    private static Fin<Unit> Composed(SKCanvas canvas, Composition composition, float scale, SKImageInfo info)
-        => new PaintCache(new PaintDevice.Raster(), info, s_scaled).Using(cache => composition.Panes.Traverse(pane => Placed(canvas, cache, composition, pane, scale)).As().Map(static _ => unit));
+    private static Fin<Unit> Composed(SKCanvas canvas, Composition composition, float scale, SKImageInfo info) {
+        using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled);
+        return composition.Panes.Traverse(pane => Placed(canvas, cache, composition, pane, scale)).As().Map(static _ => unit);
+    }
 
     private static Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, Composition composition, (Painting Painting, SKRect Frame, float Opacity) pane, float scale) {
         using SKAutoCanvasRestore placed = new(canvas);

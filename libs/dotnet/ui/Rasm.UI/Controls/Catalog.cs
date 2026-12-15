@@ -28,7 +28,7 @@ public sealed record Specimen(
     FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
     public static Specimen Default { get; } = new(
         Switch: true,
-        Amount: (double)Fraction.Half,
+        Amount: Fraction.Half,
         Span: (0.25d, 0.75d),
         At: UnitPoint.Center,
         Line: new UnitLine(UnitPoint.Start, UnitPoint.Center),
@@ -36,7 +36,7 @@ public sealed record Specimen(
         Gear: Gear.Normal,
         Optional: Some((double)Fraction.Half),
         Gears: [Gear.Fine, Gear.Coarse],
-        Color: Colourmaps.Viridis.Map((double)Fraction.Half),
+        Color: Colourmaps.Viridis.Map(Fraction.Half),
         Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
         Curve: ToneCurve.Identity,
         Text: nameof(Specimen),
@@ -55,7 +55,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
     private static readonly Key s_catalog = new Key.Named(nameof(Catalog));
     private static readonly Func<string, Key> s_named = static item => new Key.Named(item);
     private static readonly Func<string, string> s_written = static item => item;
-    private static readonly Func<string, View> s_text = static item => new View.Text(item);
+    private static readonly Func<string, View> s_text = static item => new Text(item);
     private static readonly Func<string, Item<string>> s_face = static item => new Item<string>(item) { Note = item };
     private static readonly Func<Key, Item<Key>> s_tab = static key => new Item<Key>(key.Identifier);
     private static readonly Func<Key, IO<Unit>> s_refused = static key => IO.fail<Unit>(Fault.Of(UIReason.Derived, key));
@@ -76,9 +76,9 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
 
     public override View Drawn(Context context) {
         Seq<View> controls = Controls(Items.Value.IfNone([]));
-        return new View.Scroll(PhysicalAxis.Vertical, new View.Stack(PhysicalAxis.Vertical, Tiers.Map((tier, row) => (View)new View.Stack(PhysicalAxis.Horizontal,
-            States.Map((state, column) => (View)new View.Stack(PhysicalAxis.Vertical,
-                Seq<View>(new Form<Specimen>(Specimen, Group<Specimen>.Derived) { Layout = new SessionLayout(s_catalog) }) + controls) {
+        return new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, Tiers.Map((tier, row) => (View)new Flex(PhysicalAxis.Horizontal,
+            States.Map((state, column) => (View)new Flex(PhysicalAxis.Vertical,
+                Seq<View>(new Form<Specimen>(Specimen, Group.Derived<Specimen>()) { Layout = new SessionLayout(s_catalog) }) + controls) {
                 Key = new Key.Path([Grips.Keyed(row), Grips.Keyed(column)]),
                 Style = new(tier.Role) { States = [state] },
             })) {
@@ -100,19 +100,19 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
             + [
                 new Table<string>(new Content<Seq<string>>.Ready(items), s_named, [new Column<string>(s_catalog, nameof(Catalog)) { Text = s_written }]) { Chosen = chosen, Numbered = true },
                 new ToolPanel<Specimen>(s_interface, Specimen, Shown<Key>(nameof(ToolPanel<>), new Key.Named(nameof(Specimen)))),
-                new Strip<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },
+                new Strip<Specimen>(Group.Derived<Specimen>().Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },
                 new EdgeHandle(Shown<PanelState>(nameof(EdgeHandle), PanelState.Docked), Side.Near),
                 new Notices(keys.Zip(items.Map(static item => new Toast(item))).Map(static held => (held.First, held.Second, held.Second.Lifetime(s_waits))), s_refused),
-                new Menu<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen),
+                new Menu<Specimen>(Group.Derived<Specimen>().Bind(static group => group.Rows), Specimen),
                 new Tabs(keys, s_tab, opened),
-                new Steps(items.Map(static item => new Step(new Key.Named(item), item, new View.Text(item))), opened, s_refused(s_catalog)),
+                new Steps(items.Map(static item => new Step(new Key.Named(item), item, new Text(item))), opened, s_refused(s_catalog)),
                 new Breadcrumbs(keys, s_tab, s_refused),
                 new Split(PhysicalAxis.Horizontal, items.Map(s_text), Shown<Seq<Factor>>(nameof(Split), items.Map(static _ => Factor.Unit))),
-                new View.Stack(PhysicalAxis.Horizontal, Seq<Content<string>>(
+                new Flex(PhysicalAxis.Horizontal, Seq<Content<string>>(
                         new Content<string>.Pending(), new Content<string>.Ready(nameof(Catalog)), new Content<string>.Empty(nameof(Catalog)),
                         new Content<string>.Failed(Fault.Of(UIReason.Refused, nameof(Catalog))))
                     .Map(content => content.Drawn(s_text))),
-                new View.Stack(PhysicalAxis.Horizontal, Seq<Progress>(
+                new Flex(PhysicalAxis.Horizontal, Seq<Progress>(
                         new Progress.Waiting(), new Progress.Running(None), new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(),
                         new Progress.Failed(Fault.Of(UIReason.Refused, nameof(Catalog))))
                     .Bind(static progress => toSeq(ProgressStyle.Items).Map(style => (View)new ProgressIndicator(progress) { Form = style }))),

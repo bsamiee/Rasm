@@ -86,7 +86,8 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
 
         internal float Caret(int index) => Carets.Span[index - Text.Start] - Origin;
 
-        internal float Advance(int first, int last) => Direction is TextDirection.RTL ? Carets.Span[first - Text.Start] - Carets.Span[last - Text.Start] : Carets.Span[last - Text.Start] - Carets.Span[first - Text.Start];
+        internal float Advance(int first, int last)
+            => Direction is TextDirection.RTL ? Carets.Span[first - Text.Start] - Carets.Span[last - Text.Start] : Carets.Span[last - Text.Start] - Carets.Span[first - Text.Start];
 
         internal bool Cuts(int point) => point == Text.Start || point == End || (Clusters.Span.BinarySearch(point, Order) >= 0 && Unsafe.Span.BinarySearch(point, Order) < 0);
 
@@ -96,18 +97,21 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
                 ? Kind == kind ? this : this with { Kind = kind }
                 : this with { Text = Text.SubSlice(start - Text.Start, end - start), Glyphs = Glyphs[glyphs], Positions = Positions[glyphs], Clusters = Clusters[glyphs], Carets = Carets.Slice(start - Text.Start, end - start + 1), Kind = kind };
 
-            int Bound(int point) => (Clusters.Span.BinarySearch(point, Order), Direction) switch {
-                ( < 0 and var index, _) => ~index,
-                (var index, TextDirection.RTL) => Clusters.Span[index..].IndexOfAnyExcept(point) switch { < 0 => Clusters.Length, var after => index + after },
-                (var index, _) => Clusters.Span[..index].LastIndexOfAnyExcept(point) + 1,
-            };
+            int Bound(int point)
+                => (Clusters.Span.BinarySearch(point, Order), Direction) switch {
+                    ( < 0 and var index, _) => ~index,
+                    (var index, TextDirection.RTL) => Clusters.Span[index..].IndexOfAnyExcept(point) switch { < 0 => Clusters.Length, var after => index + after },
+                    (var index, _) => Clusters.Span[..index].LastIndexOfAnyExcept(point) + 1,
+                };
         }
     }
 
     internal sealed record Line(Seq<(Run Run, float X)> Runs, int End, float Y, float Width, (float Baseline, float Height) Metrics) {
         internal HitTestResult HitTest(float x)
             => Runs[^1] switch {
-                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } last, var at) when (last.Direction is TextDirection.LTR ? x >= at + last.Width : x < at)
+                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029], Direction: TextDirection.LTR } last, var at) when x >= at + last.Width
+                    => HitTestResult.None with { ClosestCodePointIndex = last.End - 1 },
+                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029], Direction: not TextDirection.LTR } last, var at) when x < at
                     => HitTestResult.None with { ClosestCodePointIndex = last.End - 1 },
                 _ => (Over(x) | Beside(x)).Map(hit => new HitTestResult { ClosestCodePointIndex = hit.Index, OverCodePointIndex = hit.Over, AltCaretPosition = hit.Index == End })
                     .IfNone(HitTestResult.None),

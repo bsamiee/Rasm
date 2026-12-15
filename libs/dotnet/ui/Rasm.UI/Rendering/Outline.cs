@@ -22,7 +22,8 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONSTRUCTION]
 
-    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
+    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset)
+        => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
 
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
 
@@ -85,19 +86,17 @@ internal abstract class Outline : IDisposable {
 
         internal override bool Contains(SKPoint at) => Path.Contains(at.X, at.Y);
 
-        public override void Dispose() {
-            Some(_inverted).Filter(static held => held.IsValueCreated).Iter(static held => held.Value.Dispose());
-            Path.Dispose();
-        }
+        public override void Dispose() => (_inverted.IsValueCreated ? Seq<IDisposable>(_inverted.Value, Path) : Seq<IDisposable>(Path)).Iter(static held => held.Dispose());
     }
 
     // --- [LOWERING]
 
     private static Fin<SKPath> Lowered(OutlineKey key)
         => key.Shape switch {
-            Shape.Rounded or Shape.Capsule => Radii(key.Corners, key.Frame, key.Offset).Using(radii => Built(key.Curve.Map<Action<SKPathBuilder>>(
-                circular: path => path.AddRoundRect(radii, SKPathDirection.Clockwise),
-                continuous: path => Continuous(path, radii)))),
+            Shape.Rounded or Shape.Capsule => Built(path => {
+                using SKRoundRect radii = Radii(key.Corners, key.Frame, key.Offset);
+                key.Curve.Map<Action<SKPathBuilder>>(circular: held => held.AddRoundRect(radii, SKPathDirection.Clockwise), continuous: held => Continuous(held, radii))(path);
+            }),
             Shape.Outlined outlined => Offset(Built(path => path.AddPath(outlined.Path, ImageFit.Mapping(outlined.Path.Bounds, key.Frame))), key.Offset),
             Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Set.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Set.Box.Size))),
             Shape.Placed placed => Lowered(key with {
@@ -109,7 +108,7 @@ internal abstract class Outline : IDisposable {
         };
 
     private static Fin<SKPath> Iconed(OutlineKey key, Shape.Icon icon, SKMatrix placed)
-        => Offset(Built(path => path.AddPath(icon.Outline.Path, placed)), key.Offset + icon.Set.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
+        => Offset(Built(path => path.AddPath(icon.Outline.Path, in placed)), key.Offset + icon.Set.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
 
     private static Fin<SKPath> Combined(OutlineKey key, Shape.Combined combined) {
         Fin<SKPath> first = Lowered(key with { Shape = combined.First, Offset = 0f });

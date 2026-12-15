@@ -44,7 +44,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         Seq<Sizing> columns = Sizes(grid.Columns, PerLine(layout, grid.Columns, PhysicalAxis.Horizontal, longest, longest));
         int count = int.Max(1, columns.Count);
         Seq<Seq<LayoutNode>> rows = toSeq(grid.Rows.Offsets(0, static (start, cells) => start + cells.Count, (cells, start) => layout.Members.Skip(start).Take(cells.Count))).Strict();
-        Seq<Cell> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.Sizing.Span.IsNone)
+        Seq<Cell> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.BoxSizing.Span.IsNone)
             ? rows.Map((row, line) => row.Map((cell, track) => new Cell(line, track, cell) { Across = track == row.Count - 1 ? count - track : 1 })).Flatten().Strict()
             : Spanned(rows, count);
         return new(layout, PhysicalAxis.Vertical, cells.Map(static cell => cell.Line + cell.Down).Max(0), None, columns, cells) { Shared = grid.Columns.Shared, Align = grid.Align };
@@ -53,13 +53,13 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     private static Seq<Cell> Spanned(Seq<Seq<LayoutNode>> rows, int count)
         => rows.Fold((Taken: HashSet<(int Line, int Track)>(), Cursor: (Line: 0, Track: 0), Cells: Seq<Cell>()),
             (held, row) => row.Map(static (cell, index) => (Cell: cell, Index: index)).Fold(held with { Cursor = held.Cursor.Track > 0 ? (held.Cursor.Line + 1, 0) : held.Cursor }, (state, member) => {
-                (int down, int across) = member.Cell.View.Sizing.Span.Map(span => (int.Max(1, span.Rows), int.Clamp(span.Columns, 1, count))).IfNone((1, 1));
+                (int down, int across) = member.Cell.View.BoxSizing.Span.Map(span => (int.Max(1, span.Rows), int.Clamp(span.Columns, 1, count))).IfNone((1, 1));
                 (int line, int track) = (from candidate in Enumerable.InfiniteSequence(state.Cursor.Line, 1)
                                          let first = candidate == state.Cursor.Line ? state.Cursor.Track : 0
                                          from column in Enumerable.Range(first, int.Max(0, count - across + 1 - first))
                                          where !Covered(candidate, column, down, across).Exists(state.Taken.Contains)
                                          select (candidate, column)).First();
-                int wide = member.Index == row.Count - 1 && member.Cell.View.Sizing.Span.IsNone
+                int wide = member.Index == row.Count - 1 && member.Cell.View.BoxSizing.Span.IsNone
                     ? Enumerable.Range(track, count - track).TakeWhile(column => !state.Taken.Contains((line, column))).Count()
                     : across;
                 return (state.Taken.Union(Covered(line, track, down, wide)), (line, track + wide), state.Cells.Add(new Cell(line, track, member.Cell) { Down = down, Across = wide }));
@@ -93,8 +93,9 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         => Cells.Map(cell => along == Axis ? (Index: cell.Line, Span: cell.Down, cell.Layout) : (Index: cell.Track, Span: cell.Across, cell.Layout));
 
     private static HashMap<int, float> Widest(Seq<(int Index, int Span, LayoutNode Layout)> spans, PhysicalAxis along)
-        => HashMap.createRange(spans.Filter(static span => span.Span is 1)
-            .AggregateBy(static span => span.Index, 0f, (most, span) => float.Max(most, Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along))));
+        => toHashMap(spans.Filter(static span => span.Span is 1)
+            .AggregateBy(static span => span.Index, 0f, (most, span) => float.Max(most, Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along)))
+            .Select(static entry => (entry.Key, entry.Value)));
 
     private Ruler Ruled(PhysicalAxis along, Seq<(int Index, int Span, LayoutNode Layout)> spans, float space, Func<int, float> floor)
         => Line.Filter(_ => along == Axis).Map(extent => Ruler.Uniform(Count, extent, Gap)).IfNone(() => {
@@ -128,11 +129,13 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         => Gutter.Shared(available, Gutter.Shared(available, Arranged(available), PhysicalAxis.Vertical, index => Cells[index].Line), PhysicalAxis.Horizontal, index => Cells[index].Track);
 
     internal static HashMap<(Key Grid, int Track), float> Columns(LayoutNode root)
-        => HashMap.createRange(root.Preorder.Bind(static layout => layout.View.Case<View.Grid>().ToSeq().Bind(grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))))
-            .Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal))
-                .Filter(entry => held.Lattice.Tracks.At(entry.Key).Exists(static size => size is Sizing.Fit))
-                .Map(entry => (Grid: held.Key, Track: entry.Key, Extent: entry.Value))))
-            .AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent)));
+        => toHashMap(root.Preorder.Bind(static layout => layout.View.Case<View.Grid>().ToSeq().Bind(grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))))
+            .Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal)
+                .Filter((track, _) => held.Lattice.Tracks.At(track).Exists(static size => size is Sizing.Fit))
+                .Map((track, extent) => (Grid: held.Key, Track: track, Extent: extent))
+                .Values)))
+            .AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent))
+            .Select(static entry => (entry.Key, entry.Value)));
 
     // --- [WINDOWS]
 
@@ -151,7 +154,7 @@ internal static partial class Layouts {
         Tracks across = list.Across.IfNone(() => new Tracks(Sizing.Fill));
         int perLine = Lattice.PerLine(layout, across, list.Axis.Cross, list.Keys.Count, 1);
         return new(layout, list.Axis, (list.Keys.Count + perLine - 1) / perLine,
-            Some(list.Extent.Map(extent => layout.Cascade.Theme[extent]).IfNone(() => layout.Within(list.Rows)[StyleLength.Extent])),
+            Some(list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[StyleLength.Extent])),
             Lattice.Sizes(across, perLine),
             layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)), static (member, at) => new Lattice.Cell(at.Quotient, at.Remainder, member))) { Align = list.Align };
     }

@@ -1,6 +1,5 @@
 using System.Numerics;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -21,7 +20,7 @@ public closed record ColorValue {
             Fixed { Color: var color } => Some(color),
             Mixed mixed => from start in mixed.From.Literal
                            from end in mixed.To.Literal
-                           select start.Mix(end, mixed.Space, (float)mixed.Amount, mixed.Hue),
+                           select start.Mix(end, mixed.Space, (float)mixed.Amount, mixed.Turn),
             Contrasting contrasting => from over in contrasting.Over.Literal
                                        from candidates in contrasting.Candidates.Traverse(static candidate => candidate.Literal).As()
                                        from strongest in Optional(candidates.MaxBy(candidate => candidate.ContrastOver(over)))
@@ -51,7 +50,7 @@ public closed record ColorValue {
 
     public sealed record Mixed(ColorValue From, ColorValue To, Fraction Amount) : ColorValue {
         public ColourSpace Space { get; init; } = ColourSpace.Oklab;
-        public HueSpan Hue { get; init; } = HueSpan.Shorter;
+        public HueSpan Turn { get; init; } = HueSpan.Shorter;
     }
 
     public sealed record Contrasting(ColorValue Over, Seq<ColorValue> Candidates) : ColorValue;
@@ -95,7 +94,10 @@ internal static class SkiaColors {
 
         internal double Contrast(SKColorF ground) => color.ToUnicolour().ContrastOver(ground.ToUnicolour());
 
-        internal SKColorFilter Tinting() => new SKRuntimeEffectUniforms(s_tint.Effect) { ["tint"] = color }.Using(static uniforms => s_tint.Effect.ToColorFilter(uniforms));
+        internal SKColorFilter Tinting() {
+            using SKRuntimeEffectUniforms uniforms = new(s_tint.Effect) { ["tint"] = color };
+            return s_tint.Effect.ToColorFilter(uniforms);
+        }
     }
 }
 

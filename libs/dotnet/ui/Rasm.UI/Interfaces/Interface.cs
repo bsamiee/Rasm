@@ -40,8 +40,8 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Fin<Interface<TState>> Checked
         => (Placed.Map(static rows => Within(rows).Choose(Chorded))
                 .Add(Within(Commands).Choose(Chorded)
-                    + Hide.Map(static keys => (keys.Spelled, nameof(Hide))).ToSeq()
-                    + Search.Map(static keys => (keys.Spelled, nameof(Search))).ToSeq())
+                    + Hide.Map(static keys => (Chord: keys.Spelled, Name: Some(nameof(Hide)))).ToSeq()
+                    + Search.Map(static keys => (Chord: keys.Spelled, Name: Some(nameof(Search)))).ToSeq())
                 .Bind(static scope => Repeated(scope))
             + Placed.Add(Commands)
                 .Bind(static rows => Within(rows)
@@ -59,7 +59,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             + Placed.Add(Commands)
                 .Bind(Within)
                 .Choose(static row => row switch {
-                    Field<TState> field => field.Form.Map(form => Fault.Unless(form.Takes(field.Read(s_opened).Shape), UIReason.Unfit, Named(field))),
+                    Field<TState> held => held.Form.Map(form => Fault.Unless(form.Takes(held.Read(s_opened).Shape), UIReason.Unfit, held.Name.IfNone(held.Property.Name))),
                     Command<TState> or Display<TState> or Group<TState> => Option<Fin<Unit>>.None,
                 }))
             .Traverse(static check => check).As()
@@ -78,23 +78,24 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     private static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
 
-    private static Option<(string Chord, string Name)> Chorded(Row<TState> row) => row.Keys.Map(keys => (keys.Spelled, Named(row)));
+    private static Option<(string Chord, Option<string> Name)> Chorded(Row<TState> row) => row.Keys.Map(keys => (keys.Spelled, Named(row)));
 
-    private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, string Name)> held) where TKey : notnull
+    private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, Option<string> Name)> held) where TKey : notnull
         => toSeq(held.GroupBy(static pair => pair.Key))
             .Filter(static same => same.Skip(1).Any())
-            .Map(static Fin<Unit> (same) => Fault.Of(UIReason.Repeated, (same.Key, toSeq(same).Map(static pair => pair.Name).Strict())));
+            .Map(static Fin<Unit> (same) => Fault.Of(UIReason.Repeated, (same.Key, toSeq(same).Choose(static pair => pair.Name).Strict())));
 
-    private static string Named(Row<TState> row)
+    private static Option<string> Named(Row<TState> row)
         => row switch {
-            Field<TState> field => field.Name.IfNone(field.Property.Name),
-            Command<TState> or Display<TState> or Group<TState> => row.Name.IfNone(string.Empty),
+            Field<TState> field => field.Name || Some(field.Property.Name),
+            Command<TState> or Display<TState> or Group<TState> => row.Name,
         };
 
     private sealed record Opened : FieldReader<TState, (StateShape Shape, Seq<Row<TState>> Inner)> {
         public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Field<TState, T> field) => (StateShape.Of<T>(), Seq<Row<TState>>());
 
-        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items) => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
+        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items)
+            => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
     }
 }
 
@@ -151,7 +152,9 @@ public closed record Place {
 
 [SmartEnum]
 public sealed partial class Region {
-    public static readonly Region Stage = new(), Active = new(), Each = new();
+    public static readonly Region Stage = new();
+    public static readonly Region Active = new();
+    public static readonly Region Each = new();
 }
 
 public sealed partial record Messages(Func<CultureInfo, string, Option<string>> Pattern) {
@@ -159,19 +162,21 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
     // --- [READING]
 
     private static readonly CultureInfo s_keys = CultureInfo.GetCultureInfo("en");
+    private static readonly MessageFormatter s_formatter = new();
     private static readonly AtomHashMap<Assembly, Messages> s_read = AtomHashMap<Assembly, Messages>();
     private static readonly Messages s_library = Read(typeof(Messages).Assembly);
 
-    public static Messages Of(Assembly assembly) => s_read.FindOrAdd(assembly, () => assembly == typeof(Messages).Assembly ? s_library : Read(assembly) | s_library);
+    public static Messages Of(Assembly assembly)
+        => s_read.Find(assembly).IfNone(() => s_read.FindOrAdd(assembly, assembly == typeof(Messages).Assembly ? s_library : Read(assembly) | s_library));
 
     public static Messages operator |(Messages first, Messages then) => new((culture, text) => first.Pattern(culture, text) || then.Pattern(culture, text));
 
     [GeneratedRegex(@"(?:^|[./])messages[./](?<culture>[\w-]+)\.json$", RegexOptions.CultureInvariant)]
-    private static partial Regex Resource();
+    private static partial Regex Resource { get; }
 
     private static Messages Read(Assembly assembly) {
         FrozenDictionary<string, FrozenDictionary<string, string>> tables = toSeq(assembly.GetManifestResourceNames())
-            .Choose(static name => Resource().Match(name) switch {
+            .Choose(static name => Resource.Match(name) switch {
                 { Success: true } found => Some((Name: name, Culture: found.Groups["culture"].Value)),
                 _ => None,
             })
@@ -188,7 +193,7 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
     // --- [WRITING]
 
     public string Write(CultureInfo culture, string text, params Seq<(string Name, double Count)> counts)
-        => MessageFormatter.Instance.FormatMessage(
+        => s_formatter.FormatMessage(
             toSeq(SuperEnumerable.Generate(culture, static held => held.Parent).TakeWhile(static held => !held.Equals(CultureInfo.InvariantCulture)).Append(s_keys))
                 .Choose(held => Pattern(held, text))
                 .Head

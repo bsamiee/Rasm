@@ -1,4 +1,3 @@
-using Rasm.UI.Rendering;
 using SkiaSharp;
 
 namespace Rasm.UI.Media;
@@ -64,8 +63,10 @@ public closed record ImageSource {
         public SKData Data { get; }
         public int FrameCount { get; }
 
-        public static Fin<Encoded> Validated(SKData data)
-            => Optional(SKCodec.Create(data)).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(read => read.Using(codec => new Encoded(data, codec)));
+        public static Fin<Encoded> Validated(SKData data) {
+            using SKCodec? codec = SKCodec.Create(data);
+            return Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(read => new Encoded(data, read));
+        }
 
         internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)
             => (origin, Transposed: new SKSizeI(stored.Height, stored.Width), Width: (float)stored.Width, Height: (float)stored.Height) switch {

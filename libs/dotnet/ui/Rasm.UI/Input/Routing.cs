@@ -58,7 +58,7 @@ internal closed record Latch {
 
     internal Seq<Key> Owner { get; }
 
-    internal bool Active
+    internal bool Live
         => this switch {
             Part { Active.IsSome: var live } => live,
             Scroll { Active.IsSome: var live } => live,

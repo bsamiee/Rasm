@@ -14,37 +14,37 @@ namespace Rasm.UI.Styling;
 
 [SmartEnum]
 public sealed partial class StyleState {
-    public static readonly StyleState Rest = new(tone: true, inherited: false),
-        Hovered = new(tone: true, inherited: false),
-        Pressed = new(tone: true, inherited: false),
-        Dragged = new(tone: true, inherited: false),
-        Disabled = new(tone: true, inherited: true);
+    public static readonly StyleState Rest = new(tone: true, inherited: false);
+    public static readonly StyleState Hovered = new(tone: true, inherited: false);
+    public static readonly StyleState Pressed = new(tone: true, inherited: false);
+    public static readonly StyleState Dragged = new(tone: true, inherited: false);
+    public static readonly StyleState Disabled = new(tone: true, inherited: true);
 
-    public static readonly StyleState Chosen = new(tone: false, inherited: false),
-        Changed = new(tone: false, inherited: false),
-        Mixed = new(tone: false, inherited: false),
-        Busy = new(tone: false, inherited: false),
-        Refused = new(tone: false, inherited: false),
-        Focused = new(tone: false, inherited: false),
-        FocusWithin = new(tone: false, inherited: false),
-        HoverWithin = new(tone: false, inherited: false),
-        Inactive = new(tone: false, inherited: false);
+    public static readonly StyleState Chosen = new(tone: false, inherited: false);
+    public static readonly StyleState Changed = new(tone: false, inherited: false);
+    public static readonly StyleState Mixed = new(tone: false, inherited: false);
+    public static readonly StyleState Busy = new(tone: false, inherited: false);
+    public static readonly StyleState Refused = new(tone: false, inherited: false);
+    public static readonly StyleState Focused = new(tone: false, inherited: false);
+    public static readonly StyleState FocusWithin = new(tone: false, inherited: false);
+    public static readonly StyleState HoverWithin = new(tone: false, inherited: false);
+    public static readonly StyleState Inactive = new(tone: false, inherited: false);
 
-    public static readonly StyleState Highlighted = new(tone: false, inherited: false),
-        Primary = new(tone: false, inherited: false),
-        Destructive = new(tone: false, inherited: false),
-        Pending = new(tone: false, inherited: false),
-        Descending = new(tone: false, inherited: false),
-        Good = new(tone: false, inherited: false),
-        Warning = new(tone: false, inherited: false),
-        Borderless = new(tone: false, inherited: true),
-        Compact = new(tone: false, inherited: true);
+    public static readonly StyleState Highlighted = new(tone: false, inherited: false);
+    public static readonly StyleState Primary = new(tone: false, inherited: false);
+    public static readonly StyleState Destructive = new(tone: false, inherited: false);
+    public static readonly StyleState Pending = new(tone: false, inherited: false);
+    public static readonly StyleState Descending = new(tone: false, inherited: false);
+    public static readonly StyleState Good = new(tone: false, inherited: false);
+    public static readonly StyleState Warning = new(tone: false, inherited: false);
+    public static readonly StyleState Borderless = new(tone: false, inherited: true);
+    public static readonly StyleState Compact = new(tone: false, inherited: true);
 
-    public static readonly StyleState Dark = new(tone: false, inherited: false),
-        MoreContrast = new(tone: false, inherited: false),
-        LessTransparency = new(tone: false, inherited: false),
-        LessMotion = new(tone: false, inherited: false),
-        WithoutColor = new(tone: false, inherited: false);
+    public static readonly StyleState Dark = new(tone: false, inherited: false);
+    public static readonly StyleState MoreContrast = new(tone: false, inherited: false);
+    public static readonly StyleState LessTransparency = new(tone: false, inherited: false);
+    public static readonly StyleState LessMotion = new(tone: false, inherited: false);
+    public static readonly StyleState WithoutColor = new(tone: false, inherited: false);
 
     public bool Tone { get; }
     internal bool Inherited { get; }
@@ -84,7 +84,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public required Option<float> Turn { get; init; }
     public required Option<Fraction> Opacity { get; init; }
     public required Option<Factor> Aspect { get; init; }
-    public required HashMap<StyleLength, Length> Lengths { get; init; }
+    public required HashMap<StyleLength, Metric> Lengths { get; init; }
     public required HashMap<StyleState, ViewStyle> States { get; init; }
     public required HashMap<StyleRole, ViewStyle> Within { get; init; }
 
@@ -116,25 +116,27 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 [SmartEnum]
 public sealed partial class StyleLength {
     public static readonly StyleLength Extent = new(inherited: false, @default: None);
-    public static readonly StyleLength Measure = new(inherited: false, @default: new Length.Points(float.PositiveInfinity));
+    public static readonly StyleLength Measure = new(inherited: false, @default: new Metric.Points(float.PositiveInfinity));
     public static readonly StyleLength Reach = new(inherited: false, @default: None);
     public static readonly StyleLength Inset = new(inherited: false, @default: None);
     public static readonly StyleLength Gap = new(inherited: false, @default: None);
     public static readonly StyleLength Radius = new(inherited: false, @default: None);
-    public static readonly StyleLength Stroke = new(inherited: false, @default: new Length.Stems(1f));
-    public static readonly StyleLength Icon = new(inherited: true, @default: new Length.Icons(1f));
-    public static readonly StyleLength Spacing = new(inherited: false, @default: new Length.Controls(4f / 3f));
-    public static readonly StyleLength Slop = new(inherited: false, @default: new Length.Gaps(Styling.Gap.Row));
+    public static readonly StyleLength Stroke = new(inherited: false, @default: new Metric.Stems(1f));
+    public static readonly StyleLength Icon = new(inherited: true, @default: new Metric.Icons(1f));
+    public static readonly StyleLength Spacing = new(inherited: false, @default: new Metric.Controls(4f / 3f));
+    public static readonly StyleLength Slop = new(inherited: false, @default: new Metric.Gaps(Styling.Gap.Row));
     public static readonly StyleLength EdgeFade = new(inherited: false, @default: None);
 
     internal bool Inherited { get; }
 
-    public Option<Length> Default { get; }
+    public Option<Metric> Default { get; }
 }
 
 [SmartEnum]
 public sealed partial class Channel {
-    public static readonly Channel Fill = new(inherited: false), Stroke = new(inherited: false), Text = new(inherited: true);
+    public static readonly Channel Fill = new(inherited: false);
+    public static readonly Channel Stroke = new(inherited: false);
+    public static readonly Channel Text = new(inherited: true);
 
     internal bool Inherited { get; }
 }
@@ -162,10 +164,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [LENGTHS]
 
-    private static readonly Length s_none = new Length.Controls(0f);
-    private static readonly Length s_control = new Length.Controls(1f);
-    private static readonly Length s_tall = new Length.Controls(7f / 6f);
-    private static readonly Length s_halfRow = new Measure(Gap.Row, 0.5f);
+    private static readonly Metric s_none = new Metric.Controls(0f);
+    private static readonly Metric s_control = new Metric.Controls(1f);
+    private static readonly Metric s_tall = new Metric.Controls(7f / 6f);
+    private static readonly Metric s_halfRow = new Measure(Gap.Row, 0.5f);
 
     // --- [FACES]
 
@@ -215,20 +217,20 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Tab, new ViewStyle { Fills = Seq<Material>(), Text = s_soft, Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)], States = s_tones + s_picked }),
         (StyleRole.Card, s_floating with { States = s_floating.States + Emphasized(s_ringed) + s_reached, Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Body, new ViewStyle { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq<Stroke>() })] }),
-        (StyleRole.Dialog, s_floating with { Lengths = [(StyleLength.Measure, new Length.Controls(18f))] }),
-        (StyleRole.Sheet, s_surface with { Lengths = [(StyleLength.Inset, new Measure(Gap.Cell, 2f)), (StyleLength.Gap, new Measure(Gap.Row, 2f)), (StyleLength.Measure, new Length.Controls(14f))] }),
+        (StyleRole.Dialog, s_floating with { Lengths = [(StyleLength.Measure, new Metric.Controls(18f))] }),
+        (StyleRole.Sheet, s_surface with { Lengths = [(StyleLength.Inset, new Measure(Gap.Cell, 2f)), (StyleLength.Gap, new Measure(Gap.Row, 2f)), (StyleLength.Measure, new Metric.Controls(14f))] }),
         (StyleRole.Hud, s_surface with {
             Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)],
-            Within = [(StyleRole.Well, new ViewStyle { Lengths = [(StyleLength.Extent, new Length.Controls(4f))] })],
+            Within = [(StyleRole.Well, new ViewStyle { Lengths = [(StyleLength.Extent, new Metric.Controls(4f))] })],
         }),
-        (StyleRole.Popover, s_surface with { Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row), (StyleLength.Measure, new Length.Controls(24f))] }),
-        (StyleRole.Tooltip, s_surface with { Type = TypeRole.Note, Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow), (StyleLength.Measure, new Length.Controls(12f))] }),
+        (StyleRole.Popover, s_surface with { Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row), (StyleLength.Measure, new Metric.Controls(24f))] }),
+        (StyleRole.Tooltip, s_surface with { Type = TypeRole.Note, Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow), (StyleLength.Measure, new Metric.Controls(12f))] }),
         (StyleRole.Tag, s_floating),
         (StyleRole.Menu, s_floating),
-        (StyleRole.Stack, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, new Measure(Gap.Cell, 2f))] }),
+        (StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, new Measure(Gap.Cell, 2f))] }),
         (StyleRole.Scrim, ViewStyle.Unpainted with { Fills = Solid(s_dark with { Alpha = new Fraction(0.32f) }) }),
         (StyleRole.Wash, ViewStyle.Unpainted with {
-            Fills = Seq(Material.Drawn.Validated(
+            Fills = Seq<Material>(Material.Drawn.Validated(
                 "uniform float2 size; layout(color) uniform half4 glow; uniform shader grain; half4 main(float2 p) { half rise = half(smoothstep(0.0, 1.0, p.y / max(size.y, 1.0))); half grained = half(grain.eval(p).r) - 0.5; half a = saturate(glow.a * rise * rise + grained * 0.012); return half4(glow.rgb * a, a); }",
                 colors: HashMap(("glow", s_accent)),
                 children: HashMap(("grain", (Material)new Material.Noise(Frequency: 0.9f, Octaves: 2)))).ThrowIfFail()),
@@ -257,13 +259,13 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Fills = Solid(s_fill),
             Strokes = Seq(new Stroke(s_mark)),
             Text = s_strong,
-            Lengths = [(StyleLength.Extent, new Length.Icons(1f))],
+            Lengths = [(StyleLength.Extent, new Metric.Icons(1f))],
             States = Checked(s_chosen),
         }),
         (StyleRole.Switch, new ViewStyle {
             Fills = Solid(s_mark),
             Shape = s_pill,
-            Lengths = [(StyleLength.Extent, new Length.Controls(3f / 4f)), (StyleLength.Inset, s_halfRow)],
+            Lengths = [(StyleLength.Extent, new Metric.Controls(3f / 4f)), (StyleLength.Inset, s_halfRow)],
             States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_accent) })],
             Within = [(StyleRole.Handle, ViewStyle.Unpainted with { Fills = Solid(s_ground), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Float)] })],
         }),
@@ -276,12 +278,12 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Chip, new ViewStyle {
             Fills = Solid(s_fill),
             Shape = s_pill,
-            Lengths = [(StyleLength.Extent, new Length.Controls(11f / 12f)), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row)],
+            Lengths = [(StyleLength.Extent, new Metric.Controls(11f / 12f)), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row)],
             States = s_picked,
             Within = [(StyleRole.Dismiss, new ViewStyle { Lengths = [(StyleLength.Icon, new Measure(Gap.Cell, 2f))] })],
         }),
         (StyleRole.Indicator, new ViewStyle { Fills = Solid(s_accent), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Cell)], States = Signals(static signal => new ViewStyle { Fills = Solid(signal) }) }),
-        (StyleRole.Divider, new ViewStyle { Fills = Solid(s_mark), Lengths = [(StyleLength.Extent, new Length.Stems(1f))] }),
+        (StyleRole.Divider, new ViewStyle { Fills = Solid(s_mark), Lengths = [(StyleLength.Extent, new Metric.Stems(1f))] }),
         (StyleRole.Scrollbar, new ViewStyle { Fills = Solid(s_mark), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Row)], States = [(StyleState.Hovered, new ViewStyle { Fills = Solid(s_soft) })] }),
         (StyleRole.Track, new ViewStyle {
             Strokes = Seq(new Stroke(s_mark)),
@@ -290,9 +292,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Lengths = [(StyleLength.Extent, Gap.Row)],
             States = [(StyleState.Busy, s_busy with { Fills = Seq(s_shimmer) })],
         }),
-        (StyleRole.Span, new ViewStyle { Fills = Solid(s_fill), Text = s_strong, Lengths = [(StyleLength.Reach, Gap.Row), (StyleLength.Radius, new Length.Controls(1f / 12f))] }),
+        (StyleRole.Span, new ViewStyle { Fills = Solid(s_fill), Text = s_strong, Lengths = [(StyleLength.Reach, Gap.Row), (StyleLength.Radius, new Metric.Controls(1f / 12f))] }),
         (StyleRole.Ring, s_outlined with { Lengths = [(StyleLength.Extent, new Measure(Gap.Cell, 2f)), (StyleLength.Reach, Gap.Cell)] }),
-        (StyleRole.Needle, s_outlined with { Lengths = [(StyleLength.Stroke, new Length.Stems(2f)), (StyleLength.Reach, Gap.Cell)] }),
+        (StyleRole.Needle, s_outlined with { Lengths = [(StyleLength.Stroke, new Metric.Stems(2f)), (StyleLength.Reach, Gap.Cell)] }),
         (StyleRole.Stop, s_outlined with {
             Fills = Solid(s_ground),
             Lengths = [(StyleLength.Extent, Gap.Inner), (StyleLength.Reach, Gap.Cell)],
@@ -307,9 +309,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Spinner, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_accent)),
             Shape = s_pill,
-            Lengths = [(StyleLength.Extent, new Length.Icons(1f)), (StyleLength.Stroke, new Length.Stems(2f))],
+            Lengths = [(StyleLength.Extent, new Metric.Icons(1f)), (StyleLength.Stroke, new Metric.Stems(2f))],
             States = [(StyleState.Busy, ViewStyle.Unpainted with {
-                Fills = Seq(Material.Drawn.Validated(
+                Fills = Seq<Material>(Material.Drawn.Validated(
                     "uniform float2 size; uniform float time; layout(color) uniform half4 tint; half4 main(float2 p) { float2 c = p - size * 0.5; float r = min(size.x, size.y) * 0.5; half ring = half(1.0 - smoothstep(r * 0.12, r * 0.12 + 1.0, abs(length(c) - r * 0.72))); half tail = half(fract(atan(c.y, c.x) * 0.15915494 - time)); half a = tint.a * ring * tail; return half4(tint.rgb * a, a); }",
                     colors: HashMap(("tint", s_inherited))).ThrowIfFail()),
             })],
@@ -317,7 +319,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Selection, new ViewStyle { Fills = Solid(s_accent with { Alpha = new Fraction(0.3f) }) }),
         (StyleRole.FocusRing, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_accent)),
-            Lengths = [(StyleLength.Stroke, new Length.Stems(2f))],
+            Lengths = [(StyleLength.Stroke, new Metric.Stems(2f))],
             States = [(StyleState.Inactive, new ViewStyle { Strokes = Seq<Stroke>() })],
         }),
         (StyleRole.Label, new ViewStyle { Type = TypeRole.Label, Lengths = [(StyleLength.Gap, Gap.Row)], States = s_edits + s_signaled }),
@@ -374,19 +376,19 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Fills = Solid(s_data),
             Strokes = Seq(new Stroke(s_ground)),
             Shape = s_pill,
-            Lengths = [(StyleLength.Extent, Gap.Inner), (StyleLength.Reach, Gap.Row), (StyleLength.Stroke, new Length.Stems(1.5f))],
+            Lengths = [(StyleLength.Extent, Gap.Inner), (StyleLength.Reach, Gap.Row), (StyleLength.Stroke, new Metric.Stems(1.5f))],
             States = Emphasized(s_ringed),
         }),
         (StyleRole.Wire, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_data)),
-            Lengths = [(StyleLength.Stroke, new Length.Stems(2f)), (StyleLength.Reach, Gap.Row)],
-            States = Emphasized(s_ringed with { Lengths = [(StyleLength.Stroke, new Length.Stems(2.5f))] }),
+            Lengths = [(StyleLength.Stroke, new Metric.Stems(2f)), (StyleLength.Reach, Gap.Row)],
+            States = Emphasized(s_ringed with { Lengths = [(StyleLength.Stroke, new Metric.Stems(2.5f))] }),
         }),
         (StyleRole.Group, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)], States = [(StyleState.Chosen, s_ringed)] }),
         (StyleRole.Grid, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_mark) { Cap = SKStrokeCap.Butt }) }),
         (StyleRole.GridFine, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_fill) { Cap = SKStrokeCap.Butt }) }),
-        (StyleRole.Trace, new ViewStyle { Lengths = [(StyleLength.Stroke, new Length.Stems(1.5f))] }),
-        (StyleRole.Series, new ViewStyle { Fills = Solid(s_data), Lengths = [(StyleLength.Stroke, new Length.Stems(1.5f))], States = [(StyleState.Highlighted, s_ringed)] }),
+        (StyleRole.Trace, new ViewStyle { Lengths = [(StyleLength.Stroke, new Metric.Stems(1.5f))] }),
+        (StyleRole.Series, new ViewStyle { Fills = Solid(s_data), Lengths = [(StyleLength.Stroke, new Metric.Stems(1.5f))], States = [(StyleState.Highlighted, s_ringed)] }),
         (StyleRole.Tick, s_quiet with { Type = TypeRole.Note, Lengths = [(StyleLength.Gap, Gap.Row)] }),
         (StyleRole.Legend, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, Gap.Inner)] }),
         (StyleRole.Crosshair, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_strong with { Alpha = Fraction.Half }) { Cap = SKStrokeCap.Butt }) }),
@@ -394,7 +396,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Fills = Solid(s_ground with { Alpha = new Fraction(0.85f) }),
             Text = s_strong,
             Type = TypeRole.Value,
-            Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Radius, new Length.Controls(1f / 6f))],
+            Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Radius, new Metric.Controls(1f / 6f))],
             States = s_signaled,
         }),
         (StyleRole.Icon, ViewStyle.Unpainted with { Fills = Solid(s_inherited) }),
@@ -428,11 +430,11 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Strokes = Seq(new Stroke(s_dark with { Alpha = Fraction.Half })),
             Text = s_wellText,
             Lengths = [
-                (StyleLength.Extent, new Length.Controls(3f / 4f)),
+                (StyleLength.Extent, new Metric.Controls(3f / 4f)),
                 (StyleLength.Reach, Gap.Cell),
-                (StyleLength.Inset, new Length.Controls(0.3f)),
+                (StyleLength.Inset, new Metric.Controls(0.3f)),
                 (StyleLength.Gap, Gap.Row),
-                (StyleLength.Radius, new Length.Controls(1f / 8f)),
+                (StyleLength.Radius, new Metric.Controls(1f / 8f)),
             ],
             Within = [
                 (StyleRole.Field, new ViewStyle { Fills = Solid(s_light with { Alpha = new Fraction(0.16f) }), Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.2f) })), Text = s_wellText }),
@@ -509,7 +511,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         => toHashMap(Seq((Tone: StyleState.Hovered, Amount: new Fraction(0.16f)), (Tone: StyleState.Pressed, Amount: new Fraction(0.24f)), (Tone: StyleState.Dragged, Amount: new Fraction(0.24f)))
             .Map(step => (step.Tone, new ViewStyle { Fills = Solid(new ColorValue.Mixed(from, to, step.Amount) { Space = ColourSpace.Rgb }) })));
 
-    private static HashMap<StyleState, ViewStyle> Checked(ViewStyle style) => toHashMap(Seq(StyleState.Chosen, StyleState.Mixed).Map(state => (state, style with { Strokes = Seq<Stroke>() })));
+    private static HashMap<StyleState, ViewStyle> Checked(ViewStyle style)
+        => toHashMap(Seq(StyleState.Chosen, StyleState.Mixed).Map(state => (state, style with { Strokes = Seq<Stroke>() })));
 
     private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => [(StyleState.Chosen, style), (StyleState.Highlighted, style)];
 

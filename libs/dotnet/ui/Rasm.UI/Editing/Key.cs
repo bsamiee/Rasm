@@ -1,4 +1,4 @@
-using System.Globalization;
+using SuperLinq;
 
 namespace Rasm.UI.Editing;
 
@@ -13,15 +13,14 @@ public closed record Key {
         => this switch {
             Named { Name: [Prefix, ..] name } => Escaped($"{Prefix}{name}"),
             Named { Name: var name } => Escaped(name),
-            Ordinal { Index: var index } => string.Create(CultureInfo.InvariantCulture, $"{Prefix}{index}"),
+            Ordinal { Index: var index } => $"{Prefix}{index}",
             Handle => $"{Prefix}handle",
-            Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => $"{Joint}{segment.Identifier}"))}",
+            Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => Joint + segment.Identifier))}",
         };
 
     public Key Under(Key outer) => new Path([outer, this]);
 
-    private static string Escaped(string name)
-        => name.Replace(Escape, $"{Escape}{Escape}", StringComparison.Ordinal).Replace(Joint, $"{Escape}{Joint}", StringComparison.Ordinal);
+    private static string Escaped(string name) => name.Replace(Escape, Escape + Escape, StringComparison.Ordinal).Replace(Joint, Escape + Joint, StringComparison.Ordinal);
 
     public sealed record Named(string Name) : Key;
 

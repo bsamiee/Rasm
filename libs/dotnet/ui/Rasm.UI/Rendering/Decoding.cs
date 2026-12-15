@@ -67,7 +67,7 @@ internal closed record LoadedMedia : IDisposable {
         SKRect bounds = Bounds;
         canvas.Concat(ImageFit.Mapping(bounds, into));
         return this switch {
-            Picture or Smil => Still.Iter(art => Painted(canvas, tint, art)),
+            Picture or Smil => Still.Iter(art => tint.Match(Some: washed => canvas.DrawRect(art.CullRect, washed), None: () => canvas.DrawPicture(art))),
             Lottie { Motion: var motion } => Played(canvas, tint, motion, bounds),
         };
     }
@@ -80,11 +80,6 @@ internal closed record LoadedMedia : IDisposable {
         };
         owned.Dispose();
     }
-
-    private static Unit Painted(SKCanvas canvas, Option<SKPaint> tint, SKPicture art)
-        => tint.Match(
-            Some: washed => fun(() => canvas.DrawRect(art.CullRect, washed))(),
-            None: () => fun(() => canvas.DrawPicture(art))());
 
     private static Unit Played(SKCanvas canvas, Option<SKPaint> tint, Animation motion, SKRect bounds) {
         tint.Iter(washed => canvas.SaveLayer(bounds, washed));
@@ -182,10 +177,11 @@ internal sealed class Reel : IDisposable {
                 : _frames.Map(static frame => frame.Shown))
             .Map(static shown => toSeq(shown.Offsets(NodaTime.Duration.Zero, static (end, frame) => end + frame, static (frame, start) => start + frame)).Strict());
 
-    internal Fin<SKImage> Frame(int index) => Pixels(index).Map(pixels => {
-        _surface.Canvas.DrawBitmap(pixels, 0f, 0f, SKSamplingOptions.Default, s_replace);
-        return _surface.Snapshot();
-    });
+    internal Fin<SKImage> Frame(int index)
+        => Pixels(index).Map(pixels => {
+            _surface.Canvas.DrawBitmap(pixels, 0f, 0f, SKSamplingOptions.Default, s_replace);
+            return _surface.Snapshot();
+        });
 
     private Fin<SKBitmap> Pixels(int index) {
         Seq<int> chain = toSeq(SuperEnumerable.Generate(index, at => _frames[at].Required).TakeUntil(at => _frames[at].Required < 0 || (_drawn >= _frames[at].Required && _drawn < at))).Strict().Rev();
@@ -202,7 +198,7 @@ internal sealed class Reel : IDisposable {
                select restores ? drawn : index;
     }
 
-    public void Dispose() => (Seq<IDisposable>(_surface, _canvas) + Some(_restored).Filter(static held => held.IsValueCreated).Map(static held => (IDisposable)held.Value).ToSeq()).Iter(static held => held.Dispose());
+    public void Dispose() => (Seq<IDisposable>(_surface, _canvas) + (_restored.IsValueCreated ? Seq<IDisposable>(_restored.Value) : [])).Iter(static held => held.Dispose());
 }
 
 internal sealed class Decoding {

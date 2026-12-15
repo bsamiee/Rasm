@@ -34,8 +34,6 @@ public sealed partial class Interpolation {
     [IgnoreMember]
     private Option<PhysicalAxis> Bump { get; init; }
 
-    private const int Overlap = 8;
-
     internal void Edges(SKPathBuilder path, SKPoint[] knots, Func<SKPoint[], double[]> at, float density, bool closed)
         => (Spline.Filter(_ => knots.Length >= 3).Map(spline => Fitted(knots, at, spline, closed)) || Bump.Filter(_ => knots.Length >= 2).Map(along => Bumped(knots, along))).Match(
             Some: controls => {
@@ -49,7 +47,7 @@ public sealed partial class Interpolation {
         => [.. Enumerable.Range(0, knots.Length).Select(index => (double)SKPoint.Distance(knots[int.Max(0, index - 1)], knots[index])).Scan(static (length, step) => length + step)];
 
     private static (Vector2 First, Vector2 Second)[] Fitted(SKPoint[] knots, Func<SKPoint[], double[]> at, Func<double[], double[], CubicSpline> spline, bool closed) {
-        int overlap = closed ? int.Min(knots.Length, Overlap) : 0;
+        int overlap = closed ? int.Min(knots.Length, 8) : 0;
         SKPoint[] wound = [.. knots[^overlap..], .. knots, .. knots[..overlap]];
         double[] along = at(wound);
         CubicSpline across = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.X));
@@ -225,7 +223,8 @@ public closed record Figure : IInterpolated<Figure> {
             });
 
     internal Option<Datum> Stepped(Option<Datum> from, Option<int> by, int sign) {
-        int Target(int count) => int.Clamp(from.Bind(held => by.Map(stride => held.Index + sign * stride)).IfNone(by.IsSome == (sign > 0) ? 0 : count - 1), 0, int.Max(0, count - 1));
+        int Target(int count)
+            => int.Clamp(from.Bind(held => by.Map(stride => held.Index + sign * stride)).IfNone(by.IsSome == (sign > 0) ? 0 : count - 1), 0, int.Max(0, count - 1));
         return Sampled.Match(Some: held => held.Values.Settled(held.Domain, Target(held.Values.Values.Length), sign), None: () => Data.At(Target(Data.Count)));
     }
 
@@ -254,7 +253,8 @@ public closed record Figure : IInterpolated<Figure> {
     private static Seq<Vector2[]> Unbroken(Vector2[] fractions)
         => new Samples(System.Array.ConvertAll(fractions, static at => Placeable(at) ? 0f : float.NaN)).Runs((0, fractions.Length)).Map(run => fractions[run.Start..run.End]);
 
-    private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T> => to.Map(target => from.Bind(source => source.Toward(target, progress)).IfNone(target));
+    private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T>
+        => to.Map(target => from.Bind(source => source.Toward(target, progress)).IfNone(target));
 
     private static float Turned(SKPoint from, SKPoint to) => float.RadiansToDegrees(MathF.Atan2(to.Y - from.Y, to.X - from.X));
 
@@ -324,7 +324,8 @@ public closed record Figure : IInterpolated<Figure> {
         public Option<AxisRange> First { get; init; }
         public Option<AxisRange> Second { get; init; }
 
-        internal override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
+        internal override Reach Reached(PhysicalAxis along)
+            => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
@@ -376,7 +377,8 @@ public closed record Figure : IInterpolated<Figure> {
                 });
             });
 
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => base.Hits(Shaping(frame, Pen.Hit) == Interpolation.Linear ? frame.Near(local, reach) : frame, local, reach);
+        internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
+            => base.Hits(Shaping(frame, Pen.Hit) == Interpolation.Linear ? frame.Near(local, reach) : frame, local, reach);
 
         private static Seq<Vector2[]> Levelled(Seq<Vector2[]> upper, float level) => upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]);
 
@@ -399,11 +401,10 @@ public closed record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Graph(AxisRange Domain, Func<float, float> Function) : Figure {
-        private const int Probes = 256;
+        internal Samples Probed(AxisRange domain) => new(Generate.LinearSpacedMap(256, domain.From, domain.To, at => Function((float)at)));
 
-        internal Samples Probed(AxisRange domain) => new(Generate.LinearSpacedMap(Probes, domain.From, domain.To, at => Function((float)at)));
-
-        internal override Reach Reached(PhysicalAxis along) => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed(graph.Domain).Reach);
+        internal override Reach Reached(PhysicalAxis along)
+            => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed(graph.Domain).Reach);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             Axis across = frame.Plane.Ruler(PhysicalAxis.Horizontal);
@@ -467,13 +468,15 @@ public closed record Figure : IInterpolated<Figure> {
             });
         }
 
-        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
+        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen)
+            => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
 
         internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. At.Map(along.Of)]);
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Closest(frame, local, None).Exists(held => held.Apart <= reach);
 
-        internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along) => Closest(frame, local, along).Map(held => new Datum(held.Index, At[held.Index]));
+        internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
+            => Closest(frame, local, along).Map(held => new Datum(held.Index, At[held.Index]));
 
         private Option<(int Index, float Apart)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
             => Some(frame.Plane).Filter(plane => plane.Separable && plane.Ruler(PhysicalAxis.Horizontal).Ordered && !along.Exists(static measured => measured == PhysicalAxis.Vertical))

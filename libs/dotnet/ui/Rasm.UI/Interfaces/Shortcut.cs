@@ -3,11 +3,21 @@ namespace Rasm.UI.Interfaces;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum KeyModifiers { None = 0, Primary = 1, Option = 2, Shift = 4, Control = 8 }
+public enum KeyModifiers { None = 0, Primary = 1, Option = 1 << 1, Shift = 1 << 2, Control = 1 << 3 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public union KeyName(char, ConsoleKey);
+public readonly union KeyName(char, ConsoleKey) : IEquatable<KeyName> {
+    public static bool operator ==(KeyName left, KeyName right) => left.Equals(right);
+
+    public static bool operator !=(KeyName left, KeyName right) => !left.Equals(right);
+
+    public bool Equals(KeyName other) => Equals(Value, other.Value);
+
+    public override bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] object? obj) => obj is KeyName other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Value);
+}
 
 public closed record Shortcut(KeyName Key) {
 
@@ -15,7 +25,7 @@ public closed record Shortcut(KeyName Key) {
 
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Primary;
 
-    internal bool Rests => (Modifiers & (KeyModifiers.Primary | KeyModifiers.Control | KeyModifiers.Option)) == KeyModifiers.None;
+    internal bool Rests => (Modifiers & (KeyModifiers.Primary | KeyModifiers.Control | KeyModifiers.Option)) is KeyModifiers.None;
 
     // --- [IDENTITY]
 
@@ -27,17 +37,18 @@ public closed record Shortcut(KeyName Key) {
 
     private KeyName Typed => Canonical(Key);
 
-    public virtual bool Equals(Shortcut? other) => other is not null && EqualityContract == other.EqualityContract && Modifiers == other.Modifiers && Typed.Equals(other.Typed);
+    public virtual bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Shortcut? other)
+        => other is not null && EqualityContract == other.EqualityContract && Modifiers == other.Modifiers && Typed == other.Typed;
 
     public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers, Typed);
 
-    internal bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key).Equals(Typed);
+    internal bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key) == Typed;
 
     internal static KeyName Canonical(KeyName key)
         => key switch {
             char glyph when char.IsControl(glyph) => s_controls.Find(glyph).Map(static KeyName (named) => named).IfNone(key),
             char glyph => char.ToLowerInvariant(glyph),
-            ConsoleKey named and (>= ConsoleKey.D0 and <= ConsoleKey.D9 or >= ConsoleKey.A and <= ConsoleKey.Z) => char.ToLowerInvariant((char)named),
+            ConsoleKey named and ((>= ConsoleKey.D0 and <= ConsoleKey.D9) or (>= ConsoleKey.A and <= ConsoleKey.Z)) => char.ToLowerInvariant((char)named),
             ConsoleKey named => s_written.Find(named).Map(static KeyName (glyph) => glyph).IfNone(key),
         };
 
@@ -59,7 +70,7 @@ public closed record Shortcut(KeyName Key) {
         };
 
     private string Chord
-        => string.Concat(s_modifiers.Filter(sign => (Modifiers & sign.Flag) != KeyModifiers.None).Map(static sign => sign.Sign))
+        => string.Concat(s_modifiers.Filter(sign => (Modifiers & sign.Flag) is not KeyModifiers.None).Map(static sign => sign.Sign))
             + s_named.Find(Typed).Map(static named => OperatingSystem.IsMacOS() ? named.Symbol : named.Name).IfNone(() => Typed switch {
                 char glyph => char.ToString(char.ToUpperInvariant(glyph)),
                 ConsoleKey key => key.ToString(),

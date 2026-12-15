@@ -152,7 +152,8 @@ internal sealed class PaintCache : IDisposable {
             return new SKPaint { IsAntialias = true, ColorF = held.Color, MaskFilter = blur };
         });
 
-    internal SKCanvasSaveLayerRecFlags Layer(Option<SKBlender> blend) => Precision | blend.Map(static _ => SKCanvasSaveLayerRecFlags.InitializeWithPrevious).IfNone(SKCanvasSaveLayerRecFlags.None);
+    internal SKCanvasSaveLayerRecFlags Layer(Option<SKBlender> blend)
+        => Precision | blend.Map(static _ => SKCanvasSaveLayerRecFlags.InitializeWithPrevious).IfNone(SKCanvasSaveLayerRecFlags.None);
 
     // --- [PAINTS]
 
@@ -179,7 +180,8 @@ internal sealed class PaintCache : IDisposable {
             }))
             : None;
 
-    internal SKPaint Solid(SKColorF color, Option<SKBlender> blend) => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
+    internal SKPaint Solid(SKColorF color, Option<SKBlender> blend)
+        => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
 
     internal Option<SKPicture> Glyph(OutlineKey key, SKColorF color)
         => Outline.Keyed(Outlines, key).ToOption().Map(outline => Glyphs.GetOrAdd((key, color), () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(color, None)))));
@@ -194,11 +196,12 @@ internal sealed class PaintCache : IDisposable {
 
     internal Option<SKImage> Rasterized(SKSize size, float scale, SKColorType type, Action<SKCanvas> draw) {
         SKSizeI pixels = Capture.Pixels(size, scale);
-        return Offscreen(new SKImageInfo(int.Max(1, pixels.Width), int.Max(1, pixels.Height), type, SKAlphaType.Premul, Space)).Map(surface => surface.Using(held => {
+        using SKSurface? surface = Offscreen(new SKImageInfo(int.Max(1, pixels.Width), int.Max(1, pixels.Height), type, SKAlphaType.Premul, Space));
+        return Optional(surface).Map(held => {
             held.Canvas.Scale(scale);
             draw(held.Canvas);
             return held.Snapshot();
-        }));
+        });
     }
 
     internal Option<SKShader> Rastered(SKShader drawn, SKRect frame, float scale) {
@@ -208,12 +211,12 @@ internal sealed class PaintCache : IDisposable {
             held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top))));
     }
 
-    private Option<SKSurface> Offscreen(SKImageInfo info)
-        => Optional(_device switch {
+    private SKSurface? Offscreen(SKImageInfo info)
+        => _device switch {
             PaintDevice.Raster => SKSurface.Create(info, _properties),
             PaintDevice.Ganesh { Context: var context } => SKSurface.Create(context, budgeted: true, info, _properties),
             PaintDevice.Graphite { Recorder: var recorder } => SKSurface.Create(recorder, info, _properties),
-        });
+        };
 
     // --- [RETENTION]
 
@@ -228,7 +231,7 @@ internal sealed class PaintCache : IDisposable {
         drawn.Iter(layout => Leaves.Find(layout));
         drawn.Choose(static layout => layout.TextNode).Bind(static text => text.Typeset.Lines).Bind(static line => line.Runs).Iter(held => TextBlobs.Find(held.Run));
         _sceneSlots.Iter(static slot => slot.Evict());
-        Decoding media = _media.GetValue(painting.Shaping, shaping => new Decoding(_target, shaping, Offscreen));
+        Decoding media = _media.GetValue(painting.Shaping, shaping => new Decoding(_target, shaping, info => Optional(Offscreen(info))));
         Seq<((LayoutNode Layout, Icon.Art Source) Shown, Fin<LoadedMedia> Media)> arts = (
             from layout in drawn
             from art in Icons(layout).Choose(static icon => icon switch {
@@ -239,10 +242,10 @@ internal sealed class PaintCache : IDisposable {
             select (Shown: (layout, art), Media: Arts.GetOrAdd(key, () => media.Load(key)))).Strict();
         Seq<(Seq<Key> Path, Fin<Decoded> Frames)> images = drawn.Choose(layout =>
             from image in layout.View.Case<View.Image>()
-            from encoded in (image.Source switch {
+            from encoded in image.Source switch {
                 ImageSource.Encoded held => Some(held),
                 ImageSource.Still => Option<ImageSource.Encoded>.None,
-            })
+            }
             let key = Decoding.Requested(layout, image, encoded, scale)
             select (layout.Path, Frames: Decoded.GetOrAdd(key, () => media.Decode(key)))).Strict();
         Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule))

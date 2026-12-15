@@ -21,7 +21,9 @@ public readonly record struct PointerSample(SKPoint At) {
 
 [SmartEnum]
 public sealed partial class PointerButton {
-    public static readonly PointerButton Primary = new(), Secondary = new(), Auxiliary = new();
+    public static readonly PointerButton Primary = new();
+    public static readonly PointerButton Secondary = new();
+    public static readonly PointerButton Auxiliary = new();
 }
 
 public closed record Target {
@@ -130,5 +132,5 @@ public sealed partial class Act {
                 .MaxItemsBy(static struck => struck.Held))
             .Head.Map(static struck => struck.Act);
 
-    private static Shortcut Chord(KeyName key, KeyModifiers held = KeyModifiers.None) => new Shortcut.Pressed(key) { Modifiers = held };
+    private static Shortcut.Pressed Chord(KeyName key, KeyModifiers held = KeyModifiers.None) => new(key) { Modifiers = held };
 }

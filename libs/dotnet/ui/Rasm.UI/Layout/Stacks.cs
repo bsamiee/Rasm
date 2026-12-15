@@ -33,7 +33,7 @@ internal static partial class Layouts {
 
     // --- [STACKS]
 
-    private static LayoutNode Stacked(AvailableSpace available, View.Stack stack) {
+    private static LayoutNode Stacked(AvailableSpace available, View.Flex stack) {
         Seq<(LayoutNode Child, int Line)> placed = ((stack.Wraps, available.Along == stack.Axis, stack.Axis == PhysicalAxis.Vertical) switch {
             (false, true, _) => Seq(Along(available, available.Layout.Members, stack.Align)),
             (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, stack.Baseline, available.Along.Of(stack.Align))),
@@ -55,7 +55,7 @@ internal static partial class Layouts {
             (var lines, var line, _) => lines.Add(line),
         };
 
-    private static Seq<(Seq<LayoutNode> Members, float Start, float Extent)> Lines(LayoutNode layout, View.Stack stack) {
+    private static Seq<(Seq<LayoutNode> Members, float Start, float Extent)> Lines(LayoutNode layout, View.Flex stack) {
         float gap = Gap(layout);
         Seq<(Seq<LayoutNode> Members, float Extent)> lines = Broken(layout.Members, stack.Axis, stack.Axis.Of(layout.Frame.Size), 2f * layout.Inset, gap)
             .Map(line => (Members: line, Extent: IntrinsicSize.MaxContent.Widest(line, stack.Axis.Cross))).Strict();
@@ -94,11 +94,6 @@ internal static partial class Layouts {
                             select held.Offset + text.Origin.Y + at);
         return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
     }
-
-    // --- [LAYERS]
-
-    private static LayoutNode Layered(AvailableSpace available, View.Layers layers)
-        => Shown(available.Layout, (available.Layout.Members.Take(1).Map(first => Filled(available, first)) + Across(available, available.Layout.Members.Tail, None, available.Along.Of(layers.Align))).Strict());
 
     // --- [PINS]
 
@@ -143,14 +138,6 @@ internal static partial class Layouts {
             : fit == IntrinsicSize.MaxContent ? Summed(items.Map(item => fit.Reach(item, along)), Gap(layout))
             : float.Min(Summed(items.Map(item => IntrinsicSize.MaxContent.Reach(item, along)), Gap(layout)), Summed(least.Map(item => fit.Reach(item, along)), Gap(layout)));
     }
-
-    private static LayoutNode Collapsed(AvailableSpace available, View.Overflowing view)
-        => (available.Along == view.Axis, available.Along == PhysicalAxis.Horizontal) switch {
-            (true, _) => available.Layout.Members.At(view.Views.Count).Map(rest => Fitted(available, view, available.Layout.Members.Take(view.Views.Count).Strict(), rest)).IfNone(available.Layout),
-            (false, true) when Across(available, available.Layout.Members, None, available.Along.Of(view.Align)) is var placed
-                => available.Layout with { Members = placed, Children = placed.Take(view.Views.Count).Strict() },
-            (false, _) => available.Layout with { Children = Across(available, available.Layout.Children, None, available.Along.Of(view.Align)) },
-        };
 
     private static LayoutNode Fitted(AvailableSpace available, View.Overflowing view, Seq<LayoutNode> items, LayoutNode rest) {
         (LayoutNode layout, PhysicalAxis along, float gap) = (available.Layout, available.Along, Gap(available.Layout));

@@ -82,7 +82,7 @@ public sealed record ToneCurve {
         => Fault.Unless(knots.Count >= 2 && knots.Zip(knots.Tail).ForAll(static pair => pair.First.X < pair.Second.X), UIReason.Order, knots)
             .Map(_ => new ToneCurve(knots.Strict(), knots.Map(static knot => (double)(float)knot.X).Strict(), knots.Map(static knot => (double)(float)knot.Y).Strict()));
 
-    public bool Equals(ToneCurve? other) => other is not null && Knots == other.Knots;
+    public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ToneCurve? other) => other is not null && Knots == other.Knots;
 
     public override int GetHashCode() => Knots.GetHashCode();
 }

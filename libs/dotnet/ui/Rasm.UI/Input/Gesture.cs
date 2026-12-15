@@ -6,6 +6,7 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI.Input;
 

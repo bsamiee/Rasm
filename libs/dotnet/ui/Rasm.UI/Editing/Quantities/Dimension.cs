@@ -1,0 +1,115 @@
+using System.Globalization;
+using NodaTime.Text;
+using UnitsNet.Units;
+
+namespace Rasm.UI.Editing.Quantities;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record Dimension {
+    internal Option<Enum> Shown
+        => this switch {
+            Angle { Unit: var unit } => unit,
+            Physical { Of: var unit } => unit,
+            Spatial { Power: 1 } => UnitsNet.Length.BaseUnit,
+            Spatial { Power: 2 } => UnitsNet.Area.BaseUnit,
+            Spatial { Power: 3 } => UnitsNet.Volume.BaseUnit,
+            Spatial or Number or Time => None,
+        };
+
+    internal Dimension Stepped(double step)
+        => step switch {
+            > 0d and < double.PositiveInfinity => (Shown.Map(unit => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase.Evaluate(step).ToDouble()) || Some(step))
+                .Bind(static shown => toSeq(Range(0, 16)).Find(places => (float)double.Round(shown, places, MidpointRounding.ToEven) == (float)shown))
+                .Map(places => this switch {
+                    Number number => number with { Places = places },
+                    Spatial spatial => spatial with { Places = places },
+                    Angle angle => angle with { Places = places },
+                    Physical unit => unit with { Places = places },
+                    Time => this,
+                })
+                .IfNone(this),
+            _ => this,
+        };
+
+    public sealed record Number(int Places = 2) : Dimension {
+        public string Suffix { get; init; } = "";
+    }
+
+    public sealed record Spatial(int Power = 1) : Dimension {
+        public Option<int> Places { get; init; }
+    }
+
+    public sealed record Angle(AngleUnit Unit = AngleUnit.Degree) : Dimension {
+        public Option<int> Places { get; init; }
+    }
+
+    public sealed record Time(NodaTime.Duration Smallest) : Dimension;
+
+    public sealed record Physical(Enum Of) : Dimension {
+        public Option<int> Places { get; init; }
+    }
+}
+
+public sealed record QuantityFormat(CultureInfo Culture) {
+    public Func<Dimension, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
+    public Func<Dimension, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
+
+    private DurationPattern Timed => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
+
+    public string Write(Dimension quantity, double value) {
+        (string figure, Option<string> unit) = Parts(quantity, value);
+        return unit.Fold(figure, static (text, held) => string.Join(' ', text, held));
+    }
+
+    public (string Figure, Option<string> Unit) Parts(Dimension quantity, double value)
+        => Written(quantity, value).IfNone(() => quantity switch {
+            Dimension.Number { Places: var places, Suffix: var suffix } => (string.Concat(Figure(value, places), suffix), None),
+            Dimension.Time { Smallest: var smallest } => (Timed.Format(Rounded(NodaTime.Duration.FromSeconds(value), smallest)), None),
+            Dimension.Spatial { Places: var places } => Labeled(quantity, value, places),
+            Dimension.Angle { Places: var places } => Labeled(quantity, value, places),
+            Dimension.Physical { Places: var places } => Labeled(quantity, value, places),
+        });
+
+    public Fin<double> Read(Dimension quantity, double current, string text) {
+        string held = text.Trim();
+        Option<UnitsNet.UnitInfo> unit = quantity.Shown.Map(static shown => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(shown));
+        return Parsed(quantity, text).IfNone(() => (unit.Bind(info => UnitsNet.Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out UnitsNet.IQuantity? parsed)
+                    ? Some(UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(parsed.UnitKey).ConversionToBase.Evaluate(parsed.Value).ToDouble())
+                    : None)
+                || quantity switch {
+                    Dimension.Time => Timed.Parse(held).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span) ? Some(span.TotalSeconds) : None,
+                    Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Physical => None,
+                }
+                || Portion(current, held)
+                || Evaluated(quantity switch {
+                    Dimension.Number { Suffix: { Length: > 0 } suffix } when held.EndsWith(suffix, StringComparison.Ordinal) => held[..^suffix.Length],
+                    Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Time or Dimension.Physical => held,
+                }).Map(number => unit.Map(info => info.ConversionToBase.Evaluate(number).ToDouble()).IfNone(number)))
+            .ToFin(Fault.Of(UIReason.Unreadable, text)));
+    }
+
+    private (string Figure, Option<string> Unit) Labeled(Dimension quantity, double value, Option<int> places)
+        => quantity.Shown
+            .Map(static unit => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit))
+            .Map(unit => (
+                Figure(unit.ConversionFromBase.Evaluate(value).ToDouble(), places),
+                Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, Culture)).Filter(static abbreviation => abbreviation.Length > 0)))
+            .IfNone(() => (Figure(value, places), None));
+
+    private string Figure(double value, Option<int> places)
+        => places.Map(held => value.ToString(string.Create(CultureInfo.InvariantCulture, $"F{held}"), Culture)).IfNone(() => value.ToString(Culture));
+
+    private Option<double> Portion(double current, string text)
+        => text.EndsWith(Culture.NumberFormat.PercentSymbol, StringComparison.Ordinal)
+            ? Evaluated(text[..^Culture.NumberFormat.PercentSymbol.Length]).Map(percent => current * percent / 100d)
+            : None;
+
+    private Option<double> Evaluated(string text) => Try.lift(() => new NCalc.Expression(text, Culture).Evaluate<double>(CancellationToken.None)).Run().ToOption();
+
+    private static NodaTime.Duration Rounded(NodaTime.Duration span, NodaTime.Duration smallest)
+        => smallest.TotalTicks switch {
+            > 0d => smallest * double.Round(span / smallest, MidpointRounding.ToEven),
+            _ => span,
+        };
+}

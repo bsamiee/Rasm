@@ -56,7 +56,6 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
 public closed record Axis : IInterpolated<Axis> {
     private const float Resolution = 0.01f;
     private const float Tolerance = 1e-4f;
-    private const float Beyond = 1e3f;
     private const double Densest = 1e6d;
     internal const int Pocket = 16;
 
@@ -65,7 +64,7 @@ public closed record Axis : IInterpolated<Axis> {
     private Axis(AxisRange domain) => Domain = domain;
 
     public AxisRange Domain { get; private protected init; }
-    public Option<Quantity> Quantity { get; init; }
+    public Option<Dimension> Dimension { get; init; }
 
     public int Decimals => (Places || Nice(Resolution * MathF.Abs(Domain.Span)).Map(static held => held.Places)).IfNone(0);
 
@@ -77,16 +76,17 @@ public closed record Axis : IInterpolated<Axis> {
 
     public string Spoken(float value, QuantityFormat format) => Formatter(format)(value);
 
-    public static Func<Reach, Fin<Axis>> Over(Scale scale) => reach => Curved(scale, reach).Map(axis => axis with { Quantity = scale.Quantity });
+    public static Func<Reach, Fin<Axis>> Over(Scale scale) => reach => Curved(scale, reach).Map(axis => axis with { Dimension = scale.Dimension });
 
     public virtual Option<Axis> WithDomain(AxisRange range) => Some(this with { Domain = range });
 
-    public Option<Axis> Toward(Axis to, float progress) => Some(to with { Domain = Domain }).Filter(same => same == this).Bind(_ => Domain.Toward(to.Domain, progress)).Bind(WithDomain);
+    public Option<Axis> Toward(Axis to, float progress)
+        => Some(to with { Domain = Domain }).Filter(same => same == this).Bind(_ => Domain.Toward(to.Domain, progress)).Bind(WithDomain);
 
     public float Distance(Axis to) => Domain.Distance(to.Domain);
 
     public Fin<float> Parsed(AxisRange band, float current, string text, QuantityFormat format)
-        => from read in format.Read(Quantity.IfNone(() => new Editing.Quantities.Quantity.Number(Decimals)), current, text)
+        => from read in format.Read(Dimension.IfNone(() => new Dimension.Number(Decimals)), current, text)
            let parsed = (float)read
            from _ in Fault.Unless(Contains(band, parsed), UIReason.Range, parsed)
            select parsed;
@@ -130,7 +130,12 @@ public closed record Axis : IInterpolated<Axis> {
     internal static (float Low, float High)[] Between(float start, float end)
         => float.IsNaN(start) || float.IsNaN(end) ? [] : [(Bounded(float.Min(start, end)), Bounded(float.Max(start, end)))];
 
-    internal static float Bounded(float fraction) => float.IsInfinity(fraction) ? MathF.CopySign(Beyond, fraction) : fraction;
+    internal static float Bounded(float fraction)
+        => fraction switch {
+            float.PositiveInfinity => 1e3f,
+            float.NegativeInfinity => -1e3f,
+            _ => fraction,
+        };
 
     internal static Option<(double Step, int Divisions, int Places)> Nice(float least)
         => Some(Math.Floor(Math.Log10(least))).Filter(double.IsFinite).Map(static held => (int)held)
@@ -146,13 +151,13 @@ public closed record Axis : IInterpolated<Axis> {
 
     internal virtual Func<float, string> Formatter(QuantityFormat format) {
         string pattern = Pattern(Decimals);
-        return Quantity.Match<Func<float, string>>(Some: quantity => value => format.Write(quantity, value), None: () => value => value.ToString(pattern, format.Culture));
+        return Dimension.Match<Func<float, string>>(Some: quantity => value => format.Write(quantity, value), None: () => value => value.ToString(pattern, format.Culture));
     }
 
     private Option<int> Places
-        => Quantity.Bind(static quantity => quantity switch {
-            Editing.Quantities.Quantity.Number { Places: var places } => Some(places),
-            Editing.Quantities.Quantity.Length or Editing.Quantities.Quantity.Angle or Editing.Quantities.Quantity.Time or Editing.Quantities.Quantity.Unit => Option<int>.None,
+        => Dimension.Bind(static quantity => quantity switch {
+            Dimension.Number { Places: var places } => Some(places),
+            Editing.Quantities.Dimension.Spatial or Editing.Quantities.Dimension.Angle or Editing.Quantities.Dimension.Time or Editing.Quantities.Dimension.Physical => Option<int>.None,
         });
 
     private static Fin<Axis> Curved(Scale scale, Reach reach)
@@ -273,13 +278,12 @@ public closed record Axis : IInterpolated<Axis> {
     }
 
     public sealed record Log : Axis {
-        private const string Superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
-
         private Log(AxisRange domain, float @base) : base(domain) => Base = @base;
 
         public float Base { get; }
 
-        public static Fin<Log> Validated(AxisRange domain, float @base) => Fault.Unless(domain.Low > 0f && @base > 1f && float.IsFinite(@base), UIReason.Range, (domain, @base)).Map(_ => new Log(domain, @base));
+        public static Fin<Log> Validated(AxisRange domain, float @base)
+            => Fault.Unless(domain.Low > 0f && @base > 1f && float.IsFinite(@base), UIReason.Range, (domain, @base)).Map(_ => new Log(domain, @base));
 
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Base).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
@@ -302,10 +306,12 @@ public closed record Axis : IInterpolated<Axis> {
             string radix = Base.ToString(format.Culture);
             return value => (value, Power: MathF.Log(value, Base)) switch {
                 ( > 0f and < float.PositiveInfinity, var power) when MathF.Abs(power - MathF.Round(power, MidpointRounding.ToEven)) <= Tolerance
-                    => string.Concat(radix, string.Concat(((int)MathF.Round(power, MidpointRounding.ToEven)).ToString(CultureInfo.InvariantCulture).Select(static digit => digit switch {
-                        '-' => '⁻',
-                        _ => Superscripts[digit - '0'],
-                    }))),
+                    => string.Concat(radix, string.Concat(
+                        from digit in ((int)MathF.Round(power, MidpointRounding.ToEven)).ToString(CultureInfo.InvariantCulture)
+                        select digit switch {
+                            '-' => '⁻',
+                            _ => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0'],
+                        })),
                 ( > 0f and < float.PositiveInfinity, _) => value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), format.Culture),
                 _ => plain(value),
             };
@@ -341,7 +347,8 @@ public closed record Axis : IInterpolated<Axis> {
             => Fault.Unless(domain.Low - Margin >= (Instant.MinValue - origin).TotalSeconds && domain.High + Margin <= (Instant.MaxValue - origin).TotalSeconds, UIReason.Range, (domain, origin))
                 .Map(_ => new Time(domain, origin, zone));
 
-        public static Func<Reach, Fin<Axis>> Over(Instant origin, DateTimeZone zone) => reach => Validated(reach.Range.IfNone(AxisRange.Unit), origin, zone).Map(static time => (Axis)time);
+        public static Func<Reach, Fin<Axis>> Over(Instant origin, DateTimeZone zone)
+            => reach => Validated(reach.Range.IfNone(AxisRange.Unit), origin, zone).Map(static time => (Axis)time);
 
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Origin, Zone).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
@@ -423,7 +430,8 @@ public closed record Axis : IInterpolated<Axis> {
         public override Seq<Tick> Ticks(float least)
             => least > 0f ? toSeq(Range(0, int.CreateSaturating(MathF.Floor(1f / least) + 1f))).Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => new Tick(at, Major: true)) : [];
 
-        internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)).Map(static held => held.Step));
+        internal override float Snapped(float value, int steps, float least)
+            => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)).Map(static held => held.Step));
 
         private protected override void Transformed(Span<double> values, Span<double> room) => Applied(values, Forward);
 

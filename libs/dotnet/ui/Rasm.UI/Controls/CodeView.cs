@@ -52,7 +52,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => Listed(context, toSeq(Enumerable.Except(Spanned(0..Lines.Count), Clamped.Filter(fold => Shut.Contains(Grips.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End))))
+        => Listed(context, toSeq(Spanned(0..Lines.Count).Except(Clamped.Filter(fold => Shut.Contains(Grips.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End))))
             .Map(static line => Some(line)), None);
 
     internal View Listed(Context context, Seq<Option<int>> shown, Option<Seq<Key>> follows) {
@@ -62,39 +62,39 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             .Strict();
         HashMap<Key, (Key Key, Option<int> Line, Seq<LineMark> Marks)> keyed = toHashMap(rows.Map(static row => (row.Key, row)));
         Seq<Key> keys = rows.Map(static row => row.Key);
-        View.List list = new Part.Choose(keys, Chosen).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key]));
-        View vertical = new View.Scroll(PhysicalAxis.Vertical, list with {
+        List list = new Part.Choose(keys, Chosen).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key]));
+        View vertical = new Scroll(PhysicalAxis.Vertical, list with {
             Behavior = list.Behavior with { Lift = Lift.Text(key => keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at])) },
         }) {
             Rules = new ScrollRules { Follows = follows },
         }.Grown;
-        return Wrap ? vertical : new View.Scroll(PhysicalAxis.Horizontal, vertical).Grown;
+        return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical).Grown;
     }
 
-    private View Lined(Context context, (Key Key, Option<int> Line, Seq<LineMark> Marks) row)
-        => new View.Stack(PhysicalAxis.Horizontal,
-            new View.Stack(PhysicalAxis.Horizontal,
+    private Flex Lined(Context context, (Key Key, Option<int> Line, Seq<LineMark> Marks) row)
+        => new(PhysicalAxis.Horizontal,
+            new Flex(PhysicalAxis.Horizontal,
                 (Numbered ? Seq(Numbers(Lines.Count, context.Format.Culture)(row.Line.Map(static at => at + 1))) : [])
                 + (Marks.Exists(static mark => mark.Glyph.IsSome)
-                    ? Seq(row.Marks.Find(static mark => mark.Glyph.IsSome).Map(static mark => (View)new View.Layers { Style = new(mark.Glyph) { States = mark.States } })
-                        .IfNone(static () => new View.Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } }))
+                    ? Seq(row.Marks.Find(static mark => mark.Glyph.IsSome).Map(static mark => (View)new Layers { Style = new(mark.Glyph) { States = mark.States } })
+                        .IfNone(static () => new Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } }))
                     : [])
                 + (Folds.IsEmpty
                     ? []
-                    : Seq(Outline.Chevron(
+                    : Seq(Outliner.Chevron(
                         row.Line.Filter(line => Clamped.Exists(fold => fold.Start.Value == line)).Map(_ => !Shut.Contains(row.Key)),
                         row.Line.Bind(_ => Closed.Filter(static closed => closed.Settable)).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
                 Style = new(StyleRole.Gutter) { States = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? [StyleState.Chosen] : [] },
-                Sizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },
+                BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },
             },
-            new View.Text(row.Line.Map(at => Lines[at])
+            new Text(row.Line.Map(at => Lines[at])
                 .Map(text => Find.Marked(text, Tokens(text), row.Marks.Choose(mark => mark.Range.Map(range => (Bounded(range, text.Length), mark.Role, mark.States))), context.Format.Culture))
                 .IfNone([])) {
                 Role = TypeRole.Code,
                 Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) },
             }.Stretched(PhysicalAxis.Horizontal)) {
             Style = new(StyleRole.Line) { States = toHashSet(row.Marks.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))) },
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Help = Accessible.Joined(row.Marks.Choose(static mark => mark.Help)) },
         };
 
@@ -108,18 +108,18 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     internal static Seq<int> Spanned(System.Range lines) => lines.End.Value > lines.Start.Value ? toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value)) : [];
 
     internal static Func<Option<int>, View> Numbers(int count, CultureInfo culture)
-        => number => new View.Layers(
-            new View.Text(count.ToString(culture)) { Style = Style.None with { Opacity = Fraction.MinValue } },
-            new View.Stack(PhysicalAxis.Horizontal, number.Map(at => (View)new View.Text(at.ToString(culture))).ToSeq()) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown);
+        => number => new Layers(
+            new Text(count.ToString(culture)) { Style = Look.None with { Opacity = Fraction.MinValue } },
+            new Flex(PhysicalAxis.Horizontal, number.Map(at => (View)new Text(at.ToString(culture))).ToSeq()) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown);
 }
 
 public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Range Original, System.Range Modified)> Hunks) : View.Component {
     public override View Drawn(Context context) => Paired(context, Aligned(Edges(Original.Lines.Count, Modified.Lines.Count)));
 
     private View Paired(Context context, Seq<(Option<int> Left, Option<int> Right)> rows)
-        => new View.Stack(PhysicalAxis.Horizontal,
+        => new Flex(PhysicalAxis.Horizontal,
             Changed(Original, static hunk => hunk.Original, StyleState.Refused).Listed(context, rows.Map(static row => row.Left), Key.Map(static key => Seq(key))),
-            View.Divider(PhysicalAxis.Horizontal),
+            Divider(PhysicalAxis.Horizontal),
             Changed(Modified, static hunk => hunk.Modified, StyleState.Good).Listed(context, rows.Map(static row => row.Right), Key.Map(static key => Seq(key)))) {
             Gap = Gap.Row,
         }.Grown;
@@ -133,7 +133,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             .Add((originals..originals, modifieds..modifieds)).Strict();
 
     private static Seq<(Option<int> Left, Option<int> Right)> Aligned(Seq<(System.Range Original, System.Range Modified)> edges)
-        => toSeq(edges.AsEnumerable().Pairwise(static (before, after) => Matched(before.Original.End..after.Original.Start, before.Modified.End..after.Modified.Start) + Matched(after.Original, after.Modified))).Flatten().Strict();
+        => edges.Zip(edges.Tail, static (before, after) => Matched(before.Original.End..after.Original.Start, before.Modified.End..after.Modified.Start) + Matched(after.Original, after.Modified)).Flatten().Strict();
 
     private static System.Range After(System.Range before, System.Range hunk) => int.Max(before.End.Value, hunk.Start.Value)..int.Max(before.End.Value, hunk.End.Value);
 
@@ -158,18 +158,18 @@ public sealed record DocumentView(string Markdown) : View.Component {
     public override View Drawn(Context context) => Stacked(MarkdownParser.Parse(Markdown, s_pipeline), context.Format.Culture);
 
     private View Stacked(ContainerBlock container, CultureInfo culture)
-        => new View.Stack(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => block switch {
-            HeadingBlock heading => Some<View>(new View.Text(Inlines(heading.Inline, culture)) {
+        => new Flex(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => block switch {
+            HeadingBlock heading => Some<View>(new Text(Inlines(heading.Inline, culture)) {
                 Key = Optional(heading.GetAttributes().Id).Map(static id => (Key)new Key.Named(id)),
                 Role = heading.Level > 1 ? TypeRole.Heading : TypeRole.Title,
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             }),
-            ParagraphBlock paragraph => Some<View>(new View.Text(Inlines(paragraph.Inline, culture)).Stretched(PhysicalAxis.Horizontal)),
+            ParagraphBlock paragraph => Some(new Text(Inlines(paragraph.Inline, culture)).Stretched(PhysicalAxis.Horizontal)),
             CodeBlock code => Some(Fenced(code)),
-            HtmlBlock html => Some<View>(new View.Text(html.Lines.ToString()) { Role = TypeRole.Code }.Stretched(PhysicalAxis.Horizontal)),
-            ThematicBreakBlock => Some(View.Divider(PhysicalAxis.Vertical)),
+            HtmlBlock html => Some(new Text(html.Lines.ToString()) { Role = TypeRole.Code }.Stretched(PhysicalAxis.Horizontal)),
+            ThematicBreakBlock => Some(Divider(PhysicalAxis.Vertical)),
             LinkReferenceDefinition or Abbreviation => None,
-            LeafBlock leaf => Some<View>(new View.Text(Inlines(leaf.Inline, culture)).Stretched(PhysicalAxis.Horizontal)),
+            LeafBlock leaf => Some(new Text(Inlines(leaf.Inline, culture)).Stretched(PhysicalAxis.Horizontal)),
             AlertBlock alert => Some(Quoted(alert, alert.Kind.ToString() switch {
                 "TIP" => Some(StyleState.Good),
                 "IMPORTANT" => Some(StyleState.Highlighted),
@@ -179,11 +179,11 @@ public sealed record DocumentView(string Markdown) : View.Component {
             }, culture)),
             QuoteBlock quote => Some(Quoted(quote, None, culture)),
             ListBlock list => Some(Listed(list, culture)),
-            Table table => Some(Tabled(table, culture)),
+            Table table => Some<View>(Tabled(table, culture)),
             LinkReferenceDefinitionGroup => None,
-            FootnoteGroup footnotes => Some<View>(new View.Stack(PhysicalAxis.Vertical, View.Divider(PhysicalAxis.Vertical), Stacked(footnotes, culture)).Stretched(PhysicalAxis.Horizontal)),
-            Footnote footnote => Some<View>(new View.Stack(PhysicalAxis.Horizontal,
-                new View.Text(string.Create(culture, $"{footnote.Order}.")) { Role = TypeRole.Note },
+            FootnoteGroup footnotes => Some(new Flex(PhysicalAxis.Vertical, Divider(PhysicalAxis.Vertical), Stacked(footnotes, culture)).Stretched(PhysicalAxis.Horizontal)),
+            Footnote footnote => Some(new Flex(PhysicalAxis.Horizontal,
+                new Text(string.Create(culture, $"{footnote.Order}.")) { Role = TypeRole.Note },
                 Stacked(footnote, culture)) {
                 Key = Optional(footnote.Label).Map(static label => (Key)new Key.Named(label)),
             }.Stretched(PhysicalAxis.Horizontal)),
@@ -192,7 +192,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         })).Stretched(PhysicalAxis.Horizontal);
 
     private View Fenced(CodeBlock code)
-        => new View.Stack(PhysicalAxis.Vertical, new View.Text(toSeq(code.Lines.Lines.Take(code.Lines.Count))
+        => new Flex(PhysicalAxis.Vertical, new Text(toSeq(code.Lines.Lines.Take(code.Lines.Count))
             .Map(line => Tokens(code is FencedCodeBlock { Info: { Length: > 0 } info } ? Some(info) : None, line.Slice.ToString()))
             .Intersperse([new Span("\n")])
             .Flatten()) {
@@ -202,26 +202,26 @@ public sealed record DocumentView(string Markdown) : View.Component {
         }.Stretched(PhysicalAxis.Horizontal);
 
     private View Quoted(QuoteBlock quote, Option<StyleState> state, CultureInfo culture)
-        => new View.Stack(PhysicalAxis.Horizontal,
-            state.Map(static held => View.Divider(PhysicalAxis.Horizontal).WithState(held)).IfNone(static () => View.Divider(PhysicalAxis.Horizontal)),
+        => new Flex(PhysicalAxis.Horizontal,
+            state.Map(static held => Divider(PhysicalAxis.Horizontal).WithState(held)).IfNone(static () => Divider(PhysicalAxis.Horizontal)),
             Stacked(quote, culture)).Stretched(PhysicalAxis.Horizontal);
 
     private View Listed(ListBlock list, CultureInfo culture)
-        => new View.Stack(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => (View)new View.Stack(PhysicalAxis.Horizontal,
-            new View.Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"),
+        => new Flex(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => new Flex(PhysicalAxis.Horizontal,
+            new Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"),
             Stacked(item, culture)) {
             Spoken = Accessible.Derived with { Role = AccessRole.ListItem },
         }.Stretched(PhysicalAxis.Horizontal))) {
             Spoken = Accessible.Derived with { Role = AccessRole.List },
         }.Stretched(PhysicalAxis.Horizontal);
 
-    private View Tabled(Table table, CultureInfo culture)
-        => new View.Grid(new Tracks(toSeq(table.ColumnDefinitions).Map(static column => column.Width switch {
-            > 0f and var width => (Sizing)new Sizing.Share(Fraction.Clamped(width / 100f)),
+    private Grid Tabled(Table table, CultureInfo culture)
+        => new(new Tracks(toSeq(table.ColumnDefinitions).Map(static column => column.Width switch {
+            > 0f and var width => new Sizing.Share(Fraction.Clamped(width / 100f)),
             _ => Sizing.Content,
-        })), toSeq(table.OfType<TableRow>()).Map(row => toSeq(row.OfType<TableCell>()).Map(cell => (View)new View.Stack(PhysicalAxis.Vertical, Stacked(cell, culture)) {
+        })), toSeq(table.OfType<TableRow>()).Map(row => toSeq(row.OfType<TableCell>()).Map(cell => (View)new Flex(PhysicalAxis.Vertical, Stacked(cell, culture)) {
             Style = new(row.IsHeader ? StyleRole.Header : StyleRole.Cell),
-            Sizing = BoxSizing.Content with { Span = new CellSpan(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan)) },
+            BoxSizing = BoxSizing.Content with { Span = new CellSpan(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan)) },
             Align = new UnitPoint(Optional(table.ColumnDefinitions.ElementAtOrDefault(cell.ColumnIndex)).Map(static column => column.Alignment switch {
                 TableColumnAlign.Center => Fraction.Half,
                 TableColumnAlign.Right => Fraction.MaxValue,
@@ -234,33 +234,28 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
     // --- [INLINES]
 
-    private Seq<Span> Inlines(ContainerInline? container, CultureInfo culture) => Optional(container).Map(held => Inlined(held, new Span(string.Empty), culture)).IfNone([]);
+    private Seq<Span> Inlines(ContainerInline? container, CultureInfo culture) => Optional(container).Map(held => Inlined(held, Span.FromString, culture)).IfNone([]);
 
-    private Seq<Span> Inlined(ContainerInline container, Span style, CultureInfo culture)
+    private Seq<Span> Inlined(ContainerInline container, Func<string, Span> styled, CultureInfo culture)
         => toSeq(container.AsEnumerable()).Bind(inline => inline switch {
-            LiteralInline literal => Seq(style with { Text = literal.Content.ToString() }),
-            CodeInline code => Seq(style with { Text = code.Content, Role = StyleRole.Code }),
-            MathInline math => Seq(style with { Text = math.Content.ToString(), Role = StyleRole.Code }),
-            TaskList task => Seq(style with { Text = task.Checked ? "\u2611 " : "\u2610 " }),
-            FootnoteLink footnote => Seq(style with {
-                Text = footnote.IsBackLink ? "\u21a9" : string.Create(culture, $"[{footnote.Footnote.Order}]"),
+            LiteralInline literal => Seq(styled(literal.Content.ToString())),
+            CodeInline code => Seq(styled(code.Content) with { Role = StyleRole.Code }),
+            MathInline math => Seq(styled(math.Content.ToString()) with { Role = StyleRole.Code }),
+            TaskList task => Seq(styled(task.Checked ? "\u2611 " : "\u2610 ")),
+            FootnoteLink footnote => Seq(styled(footnote.IsBackLink ? "\u21a9" : string.Create(culture, $"[{footnote.Footnote.Order}]")) with {
                 Role = StyleRole.Link,
                 States = footnote.IsBackLink ? [] : [StyleState.Highlighted],
             }),
-            AbbreviationInline abbreviation => Optional(abbreviation.Abbreviation).Bind(static held => Optional(held.Label)).Map(label => Seq(style with { Text = label })).IfNone([]),
-            EmphasisInline emphasis => Inlined(emphasis, style with {
-                Role = (emphasis.DelimiterChar, emphasis.DelimiterCount) switch {
-                    ('=', _) => StyleRole.Mark,
-                    ('*' or '_', > 1) => StyleRole.Strong,
-                    _ => StyleRole.Emphasis,
-                },
-            }, culture),
-            LinkInline link => Inlined(link, Linked(style, link.Url), culture),
-            AutolinkInline automatic => Seq(Linked(style with { Text = automatic.Url }, automatic.Url)),
-            LineBreakInline line => Seq(style with { Text = line.IsHard ? "\n" : " " }),
-            HtmlEntityInline entity => Seq(style with { Text = entity.Transcoded.ToString() }),
-            HtmlInline html => Seq(style with { Text = html.Tag }),
-            ContainerInline nested => Inlined(nested, style, culture),
+            AbbreviationInline abbreviation => Optional(abbreviation.Abbreviation).Bind(static held => Optional(held.Label)).Map(label => Seq(styled(label))).IfNone([]),
+            EmphasisInline { DelimiterChar: '=' } emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Mark }, culture),
+            EmphasisInline { DelimiterChar: '*' or '_', DelimiterCount: > 1 } emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Strong }, culture),
+            EmphasisInline emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Emphasis }, culture),
+            LinkInline link => Inlined(link, text => Linked(styled(text), link.Url), culture),
+            AutolinkInline automatic => Seq(Linked(styled(automatic.Url), automatic.Url)),
+            LineBreakInline line => Seq(styled(line.IsHard ? "\n" : " ")),
+            HtmlEntityInline entity => Seq(styled(entity.Transcoded.ToString())),
+            HtmlInline html => Seq(styled(html.Tag)),
+            ContainerInline nested => Inlined(nested, styled, culture),
             _ => Seq<Span>(),
         });
 

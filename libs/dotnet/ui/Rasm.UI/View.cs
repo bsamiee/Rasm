@@ -23,21 +23,21 @@ public closed record View {
     // --- [FACTS]
 
     public Option<Key> Key { get; init; }
-    public BoxSizing Sizing { get; init; } = BoxSizing.Content;
-    public Style Style { get; init; } = Style.None;
+    public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
+    public Look Style { get; init; } = Look.None;
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = new Entrance.Fade();
     public Accessible Spoken { get; init; } = Accessible.Derived;
 
     public View WithState(StyleState state) => this with { Style = Style with { States = Style.States.TryAdd(state) } };
 
-    public View Grown => this with { Sizing = Sizing with { Width = Layout.Sizing.Fill, Height = Layout.Sizing.Fill } };
+    public View Grown => this with { BoxSizing = BoxSizing with { Width = Sizing.Fill, Height = Sizing.Fill } };
 
     public View Stretched(PhysicalAxis along)
         => along.Switch(
             this,
-            horizontal: static view => view with { Sizing = view.Sizing with { Width = Layout.Sizing.Fill, Height = Layout.Sizing.Content } },
-            vertical: static view => view with { Sizing = view.Sizing with { Width = Layout.Sizing.Content, Height = Layout.Sizing.Fill } });
+            horizontal: static view => view with { BoxSizing = view.BoxSizing with { Width = Sizing.Fill, Height = Sizing.Content } },
+            vertical: static view => view with { BoxSizing = view.BoxSizing with { Width = Sizing.Content, Height = Sizing.Fill } });
 
     internal static View Divider(PhysicalAxis container)
         => new Layers { Style = new(StyleRole.Divider), Spoken = Accessible.Derived with { Role = AccessRole.Separator } }.Stretched(container.Cross);
@@ -47,55 +47,55 @@ public closed record View {
     internal Option<TCase> Case<TCase>() where TCase : View
         => this switch {
             TCase held => held,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
         };
 
     internal bool AcceptsBackground
         => this switch {
             Mark or Image => false,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Text or Glyph or Native or Component => true,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Text or Glyph or Native or Component => true,
         };
 
     internal bool Covers
         => this switch {
             Mark or Text or Glyph or Image or Native => true,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Component => false,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Component => false,
         };
 
     internal bool Shrinks
         => this switch {
             Grid or List or Scroll or Plotted or Image => true,
-            Stack or Layers or Fitted or Overflowing or Opening or Mark or Text or Glyph or Native or Component => false,
+            Flex or Layers or Fitted or Overflowing or Opening or Mark or Text or Glyph or Native or Component => false,
         };
 
     internal bool InheritsStates
         => Style.Role.IsNone || this switch {
             Text or Glyph => true,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Image or Native or Component => false,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Image or Native or Component => false,
         };
 
     internal bool Animated
         => this switch {
             Glyph { Icon: Icon.Art { Animated: true } } or Image { Source: ImageSource.Encoded { FrameCount: > 1 } } => true,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => false,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => false,
         };
 
     internal bool Hovers
         => this switch {
             Plotted { Hovered.IsSome: true } => true,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => false,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => false,
         };
 
     internal Option<Text> Written
         => this switch {
             Mark { Figure: Figure.Label { Spans: var spans } } => new Text(spans),
             Text text => text,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Glyph or Image or Native or Component => None,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Glyph or Image or Native or Component => None,
         };
 
     internal Option<PhysicalAxis> MainAxis
         => this switch {
-            Stack { Axis: var axis } => axis,
+            Flex { Axis: var axis } => axis,
             List { Axis: var axis } => axis,
             Scroll { Axis: var axis } => axis,
             Overflowing { Axis: var axis } => axis,
@@ -109,12 +109,12 @@ public closed record View {
         => this switch {
             Scroll => true,
             Plotted => child is Mark,
-            Stack or Grid or List or Layers or Fitted or Overflowing or Opening or Mark or Text or Glyph or Image or Native or Component => false,
+            Flex or Grid or List or Layers or Fitted or Overflowing or Opening or Mark or Text or Glyph or Image or Native or Component => false,
         };
 
     // --- [CASES]
 
-    public sealed record Stack(PhysicalAxis Axis, params Seq<View> Views) : View {
+    public sealed record Flex(PhysicalAxis Axis, params Seq<View> Views) : View {
         public Gap Gap { get; init; } = Gap.Cell;
         public UnitPoint Align { get; init; } = UnitPoint.Start;
         public bool Wraps { get; init; }
@@ -126,7 +126,7 @@ public closed record View {
     }
 
     public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
-        public Option<Length> Extent { get; init; }
+        public Option<Metric> Extent { get; init; }
         public Option<Tracks> Across { get; init; }
         public UnitPoint Align { get; init; } = UnitPoint.Start;
         public StyleRole Rows { get; init; } = StyleRole.ListRow;
@@ -217,8 +217,8 @@ public sealed record ImageRules {
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width);
 
-public sealed record Style(Option<StyleRole> Role) {
-    public static Style None { get; } = new(Option<StyleRole>.None);
+public sealed record Look(Option<StyleRole> Role) {
+    public static Look None { get; } = new(Option<StyleRole>.None);
 
     public HashSet<StyleState> States { get; init; }
     public Option<Hue> Tint { get; init; }

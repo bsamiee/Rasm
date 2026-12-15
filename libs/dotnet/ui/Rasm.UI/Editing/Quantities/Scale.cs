@@ -1,3 +1,4 @@
+using MathNet.Numerics;
 using Rasm.UI.Editing.Values;
 using UnitsNet.Units;
 
@@ -5,14 +6,14 @@ namespace Rasm.UI.Editing.Quantities;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Scale(Quantity Quantity) {
-    public static Scale Free { get; } = new(new Quantity.Number());
-    public static Scale Count { get; } = new(new Quantity.Number()) { Step = 1d };
-    public static Scale Percent { get; } = new(new Quantity.Unit(RatioUnit.Percent)) { Low = 0d, High = 1d, Step = 0.01d };
-    public static Scale Length { get; } = new(new Quantity.Length());
-    public static Scale Angle { get; } = new(new Quantity.Angle()) { Step = double.DegreesToRadians(1d) };
+public sealed record Scale(Dimension Dimension) {
+    public static Scale Free { get; } = new(new Dimension.Number());
+    public static Scale Count { get; } = new(new Dimension.Number()) { Step = 1d };
+    public static Scale Percent { get; } = new(new Dimension.Physical(RatioUnit.Percent)) { Low = 0d, High = 1d, Step = 0.01d };
+    public static Scale Length { get; } = new(new Dimension.Spatial());
+    public static Scale Angle { get; } = new(new Dimension.Angle()) { Step = double.DegreesToRadians(1d) };
 
-    public Quantity Quantity { get => field.Stepped(Step); init; } = Quantity;
+    public Dimension Dimension { get => field.Stepped(Step); init; } = Dimension;
 
     public double Low { get; init; } = double.NegativeInfinity;
     public double High { get; init; } = double.PositiveInfinity;
@@ -67,7 +68,7 @@ public closed record ScaleCurve {
         => this switch {
             Linear or Periodic => value,
             Log { Base: var radix } => double.Log(value, radix),
-            SymmetricLog { Threshold: var threshold } => double.CopySign(double.LogP1(double.Abs(value) / threshold), value),
+            SymmetricLog { Threshold: var threshold } => double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / threshold), value),
             Power { Exponent: var exponent } => double.CopySign(double.Pow(double.Abs(value), exponent), value),
         };
 
@@ -75,7 +76,7 @@ public closed record ScaleCurve {
         => this switch {
             Linear or Periodic => warped,
             Log { Base: var radix } => double.Pow(radix, warped),
-            SymmetricLog { Threshold: var threshold } => double.CopySign(threshold * double.ExpM1(double.Abs(warped)), warped),
+            SymmetricLog { Threshold: var threshold } => double.CopySign(threshold * SpecialFunctions.Expm1(double.Abs(warped)), warped),
             Power { Exponent: var exponent } => double.CopySign(double.Pow(double.Abs(warped), 1d / exponent), warped),
         };
 

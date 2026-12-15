@@ -53,7 +53,7 @@ public closed record Sizing {
 
     internal Option<float> Definite(SolvedTheme theme)
         => this switch {
-            Fixed { Extent: var extent } => Limits.Clamped(theme[extent], theme),
+            Fixed { Extent: var extent } => Limits.Clamped(theme.Points(extent), theme),
             Fit or Grow or Share => None,
         };
 
@@ -64,12 +64,12 @@ public closed record Sizing {
 
     internal float Based(float fit, float space, SolvedTheme theme)
         => Limits.Clamped(this switch {
-            Fixed { Extent: var extent } => theme[extent],
+            Fixed { Extent: var extent } => theme.Points(extent),
             Share { Of: var of } when float.IsFinite(space) => (float)of * space,
             Fit or Grow or Share => fit,
         }, theme);
 
-    public sealed record Fixed(Length Extent) : Sizing;
+    public sealed record Fixed(Metric Extent) : Sizing;
 
     public sealed record Fit : Sizing;
 
@@ -86,12 +86,12 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
     public Option<PhysicalAxis> Sticks { get; init; }
 }
 
-public readonly record struct Limits(Option<Length> Min, Option<Length> Max) {
+public readonly record struct Limits(Option<Metric> Min, Option<Metric> Max) {
     public static Limits Open { get; }
 
     internal (float Least, float Most) Solved(SolvedTheme theme) {
-        float least = Min.Map(length => theme[length]).IfNone(0f);
-        return (least, float.Max(least, Max.Map(length => theme[length]).IfNone(float.PositiveInfinity)));
+        float least = Min.Map(theme.Points).IfNone(0f);
+        return (least, float.Max(least, Max.Map(theme.Points).IfNone(float.PositiveInfinity)));
     }
 
     internal float Clamped(float value, SolvedTheme theme) {

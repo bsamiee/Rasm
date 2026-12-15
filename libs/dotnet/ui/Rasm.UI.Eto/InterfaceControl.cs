@@ -65,7 +65,7 @@ public sealed class InterfaceControl : Panel {
 
     public IO<InterfaceSession<TState>> Show<TState>(Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared) where TState : notnull
         => from closed in Closed
-           from opened in InterfaceSession<TState>.Open(Host.Hosted, store, layout, declared, _clock)
+           from opened in InterfaceSession.Open(Host.Hosted, store, layout, declared, _clock)
            from kept in IO.lift(() => ignore(_shown = Some<IDisposable>(opened)))
            select opened;
 

@@ -26,14 +26,14 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
 
     // --- [PANES]
 
-    internal Option<PaneTree> Tree(Seq<Key> path) => path.Head.Bind(pane => _panes.Find(pane)).Map(static pane => pane.Tree);
+    internal Option<PaneTree> Tree(Seq<Key> path) => path.Head.Bind(_panes.Find).Map(static pane => pane.Tree);
 
     internal Option<PaneFrame> Frame(Key pane) => _panes.Find(pane).Map(static held => held.Frame);
 
     internal bool Inert(Key pane) => !_live.Contains(pane);
 
     internal Option<SKRect> Staged(Seq<Key> path)
-        => from pane in path.Head.Bind(pane => _panes.Find(pane))
+        => from pane in path.Head.Bind(_panes.Find)
            from frame in pane.Tree.Frame(path)
            select SKRect.Create(frame.Location + pane.Frame.Frame.Location, frame.Size);
 
@@ -120,7 +120,8 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
 
     internal Option<PartOwner> Owner(Seq<Key> path) => Owners(path).Head;
 
-    internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits) => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
+    internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
+        => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
     internal Seq<Scroller> Scrollers(Seq<Seq<Key>> hits, Vector2 delta)
         => hits.Head.Map(static hit => hit.Inits.Rev()).IfNone([]).Choose(path => Tree(path).Bind(tree => tree.ScrollerAt(path))).Filter(scroller => scroller.Scrolls(delta));

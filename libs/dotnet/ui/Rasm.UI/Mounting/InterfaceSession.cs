@@ -20,7 +20,9 @@ namespace Rasm.UI.Mounting;
 
 [SmartEnum]
 public sealed partial class PanelState {
-    public static readonly PanelState Docked = new(), Undocked = new(), Collapsed = new();
+    public static readonly PanelState Docked = new();
+    public static readonly PanelState Undocked = new();
+    public static readonly PanelState Collapsed = new();
 }
 
 public sealed record SessionLayout(Key Tool) {
@@ -39,6 +41,13 @@ public sealed record SessionState(SessionLayout Layout) {
     public Option<Key> Hovered { get; init; }
     public Option<Key> Focused { get; init; }
     public Option<Spot> Spot { get; init; }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class InterfaceSession {
+    public static IO<InterfaceSession<TState>> Open<TState>(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
+        where TState : notnull => InterfaceSession<TState>.Opened(host, store, layout, declared, clock);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -99,7 +108,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [LIFETIME]
 
-    public static IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
+    internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => from checkd in IO.lift(() => declared.Checked)
            from stage in host.Stage
            from appearance in host.Appearance
@@ -137,7 +146,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     public IO<Unit> Show(Func<SessionState, SessionState> change) => Stepped(held => Reshown(held, change(held.State))).Map(static _ => unit);
 
     public IO<Option<TAnswer>> Ask<TAnswer>(Question<TAnswer> question) where TAnswer : notnull
-        => from store in Store<TAnswer>.Open(StateSource.Held(question.Initial))
+        => from store in Store.Open(StateSource.Held(question.Initial))
            let answered = new TaskCompletionSource<Option<TAnswer>>(TaskCreationOptions.RunContinuationsAsynchronously)
            from first in store.Now
            from shown in Stepped(held => Reshown(held with { Question = Some(Questioned(question, first, answered, held)) }, held.State))
@@ -165,14 +174,14 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private (PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question, Snapshot<TAnswer> snapshot, TaskCompletionSource<Option<TAnswer>> answered, Held held) where TAnswer : notnull {
         IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
-        return (new PaneContent(s_question, new Place.Modal(), Tier.Modal, new View.Stack(PhysicalAxis.Vertical,
+        return (new PaneContent(s_question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
             new View.Text(question.Title) { Role = TypeRole.Title },
             new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid, Pictures = held.Pictured },
-            new Strip<TAnswer>(Seq(
-                Row<TAnswer>.Run(_messages.Write(held.Mount.Theme.Host.Format.Culture, "Cancel"), _ => Fin<IO<Unit>>.Succ(dismissed)),
-                Row<TAnswer>.Run(question.Accept.IfNone(() => _messages.Write(held.Mount.Theme.Host.Format.Culture, "OK")), state => Fin<IO<Unit>>.Succ(snapshot.Refused.Keys.ToSeq().Head.Match(
+            new Strip<TAnswer>(Seq<Row<TAnswer>>(
+                Row.Run<TAnswer>(_messages.Write(held.Mount.Theme.Host.Format.Culture, "Cancel"), _ => dismissed),
+                Row.Run<TAnswer>(question.Accept.IfNone(() => _messages.Write(held.Mount.Theme.Host.Format.Culture, "OK")), state => snapshot.Refused.Keys.ToSeq().Head.Match(
                     Some: refused => Show(shown => shown with { Focused = Some(refused) }),
-                    None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state))))))) with { Emphasis = question.Emphasis }), snapshot) { Axis = PhysicalAxis.Horizontal }) {
+                    None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = question.Emphasis }), snapshot) { Axis = PhysicalAxis.Horizontal }) {
             Spoken = Accessible.Derived with { Label = question.Title },
         }) {
             Entrance = Some<Entrance>(new Entrance.Fade()),
@@ -196,7 +205,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             HostSignal.Pointed pointed => Show(state => state with { Spot = pointed.Spot }).Map(static _ => false),
             HostSignal.Ticked ticked => Stepped(held => Settled(held, held.Mount.Advance(ticked.Target))).Map(static _ => false),
             HostSignal.Closed closed => Stepped(held => (closed.Pane == s_tools, closed.Pane == s_question, closed.Pane == s_search) switch {
-                (true, _, _) => Ran(held, Relaid(layout => layout with { Panel = _declared.Collapses ? PanelState.Collapsed : layout.Panel })),
+                (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Collapsed })),
+                (true, _, _) => Ran(held, Relaid(identity)),
                 (false, true, _) => held.Question.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
                 (false, false, true) => Reshown(held with { Search = None }, held.State),
                 (false, false, false) => Unchanged(held),
@@ -214,7 +224,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                (InputEvent.Released lifted, false) => released.Next.Holding.Find(Shortcut.Canonical(lifted.Key))
                    .Map(holding => Ran(released.Next with { Holding = released.Next.Holding.Remove(Shortcut.Canonical(lifted.Key)) }, holding.Released))
                    .IfNone(() => Unchanged(released.Next)),
-               (InputEvent, bool) => Unchanged(released.Next),
+               (InputEvent.Pressed or InputEvent.Released, true)
+                   or (InputEvent.Pointer or InputEvent.Hover or InputEvent.Scroll or InputEvent.Magnify or InputEvent.Rotate or InputEvent.Composed or InputEvent.Inserted
+                       or InputEvent.Unfocused or InputEvent.Drop or InputEvent.Perform or InputEvent.Pasted or InputEvent.Picked, _) => Unchanged(released.Next),
            }
            select (answered.Next, settled.Output.Combine(released.Output).Combine(answered.Output));
 
@@ -230,14 +242,20 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                         Holding = binding.Released.Fold(held.Holding, (holding, released) => holding.AddOrUpdate(Shortcut.Canonical(pressed.Key), (pressed.Modifiers, released))),
                     }),
                 })
-            || Escaped(held, pressed))
+            || (pressed.Key is ConsoleKey.Escape, held.Search.IsSome, held.Question) switch {
+                (false, _, _) => None,
+                (true, true, _) => Some(Reshown(held with { Search = None }, held.State)),
+                (true, false, { IsSome: true } question) => question.Map(open => Ran(held, open.Dismissed)),
+                (true, false, _) => _declared.Panes.Rev().Find(pane => pane.Open.IsSome && Opened(held.Snapshot, pane)).Bind(static pane => pane.Open)
+                    .Map(open => Ran(held, open.Member.In(held.Snapshot).Write(EditPhase.Commit, value: false))),
+            })
             .Map(static struck => struck.Map(static done => (done.Next, done.Output with { Taken = true })));
 
     private Seq<Binding> Bindings(Held held, Func<Shortcut, bool> struck)
         => _declared.Hide.Filter(struck).Map(keys => new Binding(keys, next => Reshown(next, next.State with { Hidden = !next.State.Hidden }))).ToSeq()
             + _declared.Search.Filter(struck).Map(keys => new Binding(keys, next => Searched(next, _declared.Commands))).ToSeq()
             + toSeq(Interface<TState>.Within(_declared.Commands)
-                    .Choose(row => (held.State.Layout.Keys.Find(row.Key).Map(static keys => (Keys: keys, Kept: true)) | row.Keys.Map(static keys => (Keys: keys, Kept: false)))
+                    .Choose(row => (row.Key.Bind(held.State.Layout.Keys.Find).Map(static keys => (Keys: keys, Kept: true)) | row.Keys.Map(static keys => (Keys: keys, Kept: false)))
                         .Filter(bound => struck(bound.Keys))
                         .Map(bound => (Row: row, bound.Keys, bound.Kept)))
                     .OrderByDescending(static bound => bound.Kept))
@@ -251,21 +269,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             Field<TState, bool> flag => flag.Member.In(snapshot) switch {
                 { Settable: false } => None,
                 var bound => keys switch {
-                    Shortcut.Held => Some(new Binding(keys, next => Ran(next, bound.Write(EditPhase.Commit, true))) { Released = Some(bound.Write(EditPhase.Commit, false)) }),
-                    Shortcut.Pressed => Some(new Binding(keys, next => Ran(next, bound.Write(EditPhase.Commit, !bound.Value.IfNone(false))))),
+                    Shortcut.Held => Some(new Binding(keys, next => Ran(next, bound.Write(EditPhase.Commit, value: true))) { Released = Some(bound.Write(EditPhase.Commit, value: false)) }),
+                    Shortcut.Pressed => Some(new Binding(keys, next => Ran(next, bound.Write(EditPhase.Commit, !bound.Value.IfNone(noneValue: false))))),
                 },
             },
             Group<TState> group => Some(new Binding(keys, next => Searched(next, group.Rows))),
             Field<TState> or Display<TState> => None,
-        };
-
-    private Option<Fin<(Held Next, Output Output)>> Escaped(Held held, InputEvent.Pressed pressed)
-        => (pressed.Key is ConsoleKey.Escape, held.Search.IsSome, held.Question) switch {
-            (false, _, _) => None,
-            (true, true, _) => Some(Reshown(held with { Search = None }, held.State)),
-            (true, false, { IsSome: true } question) => question.Map(open => Ran(held, open.Dismissed)),
-            (true, false, _) => _declared.Panes.Rev().Find(pane => pane.Open.IsSome && Opened(held.Snapshot, pane)).Bind(static pane => pane.Open)
-                .Map(open => Ran(held, open.Member.In(held.Snapshot).Write(EditPhase.Commit, false))),
         };
 
     private static (Held Next, Output Output) Unheld(Held held, Func<KeyName, KeyModifiers, bool> ends)
@@ -281,12 +290,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Fin<(Held Next, Output Output)> Reshown(Held held, SessionState state)
         => from shown in held.Mount.Show(Panes(held, state), Now)
            let focused = (state.Focused == held.State.Focused) switch {
-               true => (shown.Next, Output.Empty),
+               true => (shown.Next, Output: Output.Empty),
                false => shown.Next.Focus(state.Focused, Now),
            }
            select (held with { Mount = focused.Next, State = state }, shown.Output.Combine(focused.Output));
 
-    private Fin<(Held Next, Output Output)> Searched(Held held, Seq<Row<TState>> rows) => Reshown(held with { Search = Some((string.Empty, rows)) }, held.State);
+    private Fin<(Held Next, Output Output)> Searched(Held held, Seq<Row<TState>> rows) => Reshown(held with { Search = Some(("", rows)) }, held.State);
 
     private Seq<PaneContent> Panes(Held held, SessionState state)
         => state.Hidden switch {
@@ -296,19 +305,19 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                     new Key.Named(pane.Name),
                     pane.Place,
                     pane.Tier.IfNone(Tier.Card),
-                    new Form<TState>(held.Snapshot, pane.Groups.IsEmpty ? Group<TState>.Derived : pane.Groups) { Layout = state.Layout, Relaid = Relaid, Arrangement = pane.Arrangement, Pictures = held.Pictured }) {
+                    new Form<TState>(held.Snapshot, pane.Groups.IsEmpty ? Group.Derived<TState>() : pane.Groups) { Layout = state.Layout, Relaid = Relaid, Arrangement = pane.Arrangement, Pictures = held.Pictured }) {
                     Width = pane.Width,
                     Entrance = pane.Entrance,
                     Captured = pane.Captured,
                 }, state.Layout))
-                + (held.Toasts.IsEmpty switch {
+                + held.Toasts.IsEmpty switch {
                     true => [],
                     false => Seq(new PaneContent(s_notices, _declared.NoticesAt, Tier.Card,
                         new Notices(held.Toasts, key => Stepped(next => Reshown(next with { Toasts = next.Toasts.Filter(toast => toast.Key != key) }, next.State)).Map(static _ => unit)))),
-                })
+                }
                 + held.Question.Map(static question => question.Pane).ToSeq()
                 + held.Search.Map(search => new PaneContent(s_search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(search.Rows), Closing(held.Snapshot)) {
-                    Query = Some(new Bound<string>(s_search, nameof(Interface<TState>.Search), Some(search.Query), edit => Stepped(next => Reshown(next with {
+                    Query = Some(new Bound<string>(s_search, nameof(Interface<>.Search), Some(search.Query), edit => Stepped(next => Reshown(next with {
                         Search = (edit.Phase == EditPhase.Cancel) switch {
                             true => None,
                             false => next.Search.Map(open => edit.Change(open.Query).Map(query => open with { Query = query }).IfFail(open)),
@@ -325,10 +334,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 (Session: this, Shown: shown, Layout: layout),
                 docked: static held => new PaneContent(s_tools, held.Session._declared.ToolsAt, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)),
                 undocked: static held => held.Session.Kept(new PaneContent(s_tools, new Place.Floating(UnitPoint.Center) { Movable = true }, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)), held.Layout),
-                collapsed: static held => new PaneContent(s_tools, new Place.Beside(), Tier.Strip, new View.Stack(PhysicalAxis.Vertical,
+                collapsed: static held => new PaneContent(s_tools, new Place.Beside(), Tier.Strip, new View.Flex(PhysicalAxis.Vertical,
                     new EdgeHandle(held.Session.Bounded(new Key.Named(nameof(SessionLayout.Panel)), held.Layout.Panel, static (next, panel) => next with { Panel = panel }), Side.Near),
-                    new Strip<TState>(held.Session._declared.Tools.Filter(tool => held.Shown.Snapshot.Targets.Head.Map(tool.Shown).IfNone(true)).Map(tool => (Row<TState>)(Row<TState>.Run(tool.Name, _ => Fin<IO<Unit>>.Succ(
-                        held.Session.Relaid(next => next with { Tool = new Key.Named(tool.Name), Panel = PanelState.Docked }))) with { Icon = tool.Icon, Help = tool.Help })), held.Shown.Snapshot))))],
+                    new Strip<TState>(held.Session._declared.Tools.Filter(tool => held.Shown.Snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true)).Map(tool => (Row<TState>)(Row.Run<TState>(tool.Name, _ =>
+                        held.Session.Relaid(next => next with { Tool = new Key.Named(tool.Name), Panel = PanelState.Docked })) with { Icon = tool.Icon, Help = tool.Help })), held.Shown.Snapshot))))],
         };
 
     private ToolPanel<TState> Paneled(Held shown, SessionLayout layout)
@@ -341,7 +350,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => content.Place switch {
             Place.Floating { Movable: true } floating => content with {
                 Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = at })).IfNone(floating),
-                Width = layout.Sized.Find(content.Pane).Map(static width => (Sizing)new Sizing.Fixed(new Length.Points(width))).IfNone(content.Width),
+                Width = layout.Sized.Find(content.Pane).Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(content.Width),
                 Relaid = Relaid,
             },
             Place.Floating or Place.Panel or Place.Beside or Place.Pointer or Place.Modal => content,
@@ -376,12 +385,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private Seq<Row<TState>> Closing(Seq<Row<TState>> rows)
         => rows.Map(row => row switch {
-            Effect<TState> effect => effect with { Run = state => effect.Run(state).Map(run => run.Bind(_ => Unsearched)) },
+            Operation<TState> operation => operation with { Effect = state => operation.Effect(state).Map(run => run.Bind(_ => Unsearched)) },
             Group<TState> group => group with { Rows = Closing(group.Rows) },
             Field<TState> or Command<TState> or Display<TState> => row,
         });
 
-    private static bool Opened(Snapshot<TState> snapshot, Pane<TState> pane) => pane.Open.ForAll(open => snapshot.Targets.Head.Bind(open.Member.Read).IfNone(false));
+    private static bool Opened(Snapshot<TState> snapshot, Pane<TState> pane) => pane.Open.ForAll(open => snapshot.Targets.Head.Bind(open.Member.Read).IfNone(noneValue: false));
 
     // --- [RUN]
 
@@ -424,11 +433,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         return (stepped.Next with { Pictures = pictures, Pictured = released ? Answered(pictures) : stepped.Next.Pictured },
             stepped.Output with {
                 Effects = stepped.Output.Effects + laid.Filter(held => stepped.Next.Pictures.Find(held.Picture.Identity).ForAll(kept => kept.Size != held.Size))
-                    .Map(held => Posted(from shown in held.Picture.Render(held.Size)
-                                            .Map(static image => FinSucc<ImageSource>(new ImageSource.Still(image)))
-                                            .Catch(static error => IO.pure(FinFail<ImageSource>(error))).As()
-                                        from landed in Stepped(next => Landed(next, held.Picture.Identity, held.Size, shown))
-                                        select landed)),
+                    .Map(held => Posted(held.Picture.Render(held.Size)
+                        .Map(static image => Fin.Succ<ImageSource>(new ImageSource.Still(image)))
+                        .Catch(static error => IO.pure(Fin.Fail<ImageSource>(error))).As()
+                        .Bind(shown => Stepped(next => Landed(next, held.Picture.Identity, held.Size, shown))))),
             });
     }
 

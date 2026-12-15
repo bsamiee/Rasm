@@ -26,7 +26,7 @@ public closed record ColorRamp {
 
     public ColorRamp WithStops(Seq<Stop> stops)
         => this switch {
-            Smooth smooth => new Smooth(stops) { Space = smooth.Space, Hue = smooth.Hue, Easing = smooth.Easing },
+            Smooth smooth => new Smooth(stops) { Space = smooth.Space, Turn = smooth.Turn, Easing = smooth.Easing },
             Stepped => new Stepped(stops),
             Mapped => new Smooth(stops),
         };
@@ -44,8 +44,6 @@ public closed record ColorRamp {
 
     // --- [DENSITY]
 
-    private const double JustNoticeable = 0.02d;
-
     internal virtual Option<Seq<(Fraction At, SKColorF Color)>> Dense(Func<ColorValue, Option<SKColorF>> resolve, ColourSpace blend)
         => Subdivided(Stops.Map(static stop => stop.At), at => At(at).Bind(resolve), blend);
 
@@ -59,7 +57,7 @@ public closed record ColorRamp {
             var at when at == low.At || at == high.At => Some(Seq<Sample>()),
             var at => from held in color(at)
                       let middle = new Sample(at, held, held.ToUnicolour())
-                      from inner in low.Perceived.Mix(high.Perceived, blend, premultiplyAlpha: false).Difference(middle.Perceived, DeltaE.Ok) <= JustNoticeable
+                      from inner in low.Perceived.Mix(high.Perceived, blend, premultiplyAlpha: false).Difference(middle.Perceived, DeltaE.Ok) <= 0.02d
                           ? Some(Seq<Sample>())
                           : from left in Split(color, blend, low, middle)
                             from right in Split(color, blend, middle, high)
@@ -73,7 +71,7 @@ public closed record ColorRamp {
 
     public sealed record Smooth(Seq<Stop> Stops) : ColorRamp(Stops) {
         public ColourSpace Space { get; init; } = ColourSpace.Oklab;
-        public HueSpan Hue { get; init; } = HueSpan.Shorter;
+        public HueSpan Turn { get; init; } = HueSpan.Shorter;
         public Easing Easing { get; init; } = Easing.Linear;
 
         public override Option<ColorValue> At(Fraction at)
@@ -82,7 +80,7 @@ public closed record ColorRamp {
         private Option<ColorValue> Mixed(Stop low, Stop high, Fraction at)
             => from eased in Easing.At(new Fraction(((float)at - (float)low.At) / ((float)high.At - (float)low.At))).Map(static sampled => (float)sampled.Progress)
                select Fraction.Validated(eased).Match(
-                   Succ: amount => new ColorValue.Mixed(low.Color, high.Color, amount) { Space = Space, Hue = Hue },
+                   Succ: amount => new ColorValue.Mixed(low.Color, high.Color, amount) { Space = Space, Turn = Turn },
                    Fail: _ => eased < 0f ? low.Color : high.Color);
     }
 

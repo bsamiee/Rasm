@@ -69,10 +69,10 @@ internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane, Side N
 
 internal static class PaneLayout {
     internal static (Seq<PaneFrame> Frames, HashMap<Key, Error> Closed) Of(Stage stage, SolvedTheme theme, CultureInfo culture, Seq<PaneAsk> asks) {
-        float margin = theme[Gap.Float];
+        float margin = theme.Points(Gap.Float);
         float near = Side.Near.Share(stage, culture);
         SKRect inner = SKRect.Inflate(stage.Bounds, -margin, -margin);
-        (float Strip, HashMap<Key, PaneFrame> Laid) strip = asks.Filter(static ask => ask.Place is Place.Panel or Place.Beside { Source.IsNone: true }).Fold(
+        (float strip, HashMap<Key, PaneFrame> anchored) = asks.Filter(static ask => ask.Place is Place.Panel or Place.Beside { Source.IsNone: true }).Fold(
             (Strip: 0f, Laid: HashMap<Key, PaneFrame>()),
             (held, ask) => stage.Panel.Filter(_ => ask.Place is Place.Panel)
                 .Map(panel => held with { Laid = held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, panel.Frame, PanePlane.Docked, Side.Near)) })
@@ -80,33 +80,38 @@ internal static class PaneLayout {
                     .Map(size => SKRect.Create(new SKPoint(float.Lerp(inner.Left + held.Strip, inner.Right - held.Strip - size.Width, near), inner.Top), size))
                     .Map(frame => (Strip: held.Strip + frame.Width + margin, Laid: held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, frame, PanePlane.Above, Side.Near))))
                     .IfNone(held)));
-        SKRect room = new(inner.Left + strip.Strip * (1f - near), inner.Top, inner.Right - strip.Strip * near, inner.Bottom);
+        SKRect room = new(inner.Left + strip * (1f - near), inner.Top, inner.Right - strip * near, inner.Bottom);
         Seq<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied)> whole = [(None, room, stage.Regions.Bind(static region => region.Occupied))];
         Seq<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied)> each = stage.Regions
             .Map(region => (Region: Some(region.Key), Room: SKRect.Intersect(SKRect.Inflate(region.Frame, -margin, -margin), room), region.Occupied)).Strict();
-        HashMap<Key, Seq<PaneFrame>> floated = asks.Fold(
-            (Stacked: HashMap<(UnitPoint At, Option<Key> Region), float>(), Laid: HashMap<Key, Seq<PaneFrame>>()),
-            (held, ask) => ask.Place switch {
-                Place.Floating floating => floating.Region.Map(stage: whole, active: each.Head.Map(static first => Seq(first)).IfNone(whole), each: each).Fold(held, (state, target) => (
-                    from size in Sized(ask, theme, target.Room.Width, target.Room.Height)
-                    let at = ask.Moved.Filter(_ => floating.Movable).IfNone(floating.At)
-                    let offset = state.Stacked.Find((at, target.Region)).IfNone(0f)
+        HashMap<Key, Seq<PaneFrame>> floated = asks
+            .Bind(ask => ask.Place switch {
+                Place.Floating floating => floating.Region.Map(stage: whole, active: each.Head.Map(static first => Seq(first)).IfNone(whole), each: each)
+                    .Map(target => (Ask: ask, Floating: floating, Target: target)),
+                Place.Panel or Place.Beside or Place.Pointer or Place.Modal => [],
+            })
+            .Fold(
+                (Stacked: HashMap<(UnitPoint At, Option<Key> Region), float>(), Laid: HashMap<Key, Seq<PaneFrame>>()),
+                (state, row) => (
+                    from size in Sized(row.Ask, theme, row.Target.Room.Width, row.Target.Room.Height)
+                    let at = row.Ask.Moved.Filter(_ => row.Floating.Movable).IfNone(row.Floating.At)
+                    let offset = state.Stacked.Find((at, row.Target.Region)).IfNone(0f)
                     let rise = (float)at.Y switch { > 0.5f => -1f, _ => 1f }
-                    let placed = SKRect.Create(target.Room.Left + (target.Room.Width - size.Width) * (float)at.X, target.Room.Top + (target.Room.Height - size.Height) * (float)at.Y + rise * offset, size.Width, size.Height)
-                    let cleared = toSeq(target.Occupied.OrderBy(occupied => rise * occupied.Top)).Fold(placed, (moved, occupied) => moved.IntersectsWith(occupied) switch {
-                        true => SKRect.Create(moved.Left, rise switch { < 0f => occupied.Top - margin - moved.Height, _ => occupied.Bottom + margin }, moved.Width, moved.Height),
-                        false => moved,
+                    let placed = SKRect.Create(row.Target.Room.Left + (row.Target.Room.Width - size.Width) * (float)at.X,
+                        row.Target.Room.Top + (row.Target.Room.Height - size.Height) * (float)at.Y + rise * offset, size.Width, size.Height)
+                    let cleared = toSeq(row.Target.Occupied.OrderBy(occupied => rise * occupied.Top)).Fold(placed, (moved, occupied) => (moved.IntersectsWith(occupied), rise) switch {
+                        (true, < 0f) => SKRect.Create(moved.Left, occupied.Top - margin - moved.Height, moved.Width, moved.Height),
+                        (true, _) => SKRect.Create(moved.Left, occupied.Bottom + margin, moved.Width, moved.Height),
+                        (false, _) => moved,
                     })
                     let frame = SKRect.Create(
-                        float.Clamp(cleared.Left, target.Room.Left, float.Max(target.Room.Left, target.Room.Right - size.Width)),
-                        float.Clamp(cleared.Top, target.Room.Top, float.Max(target.Room.Top, target.Room.Bottom - size.Height)), size.Width, size.Height)
-                    let pane = new PaneFrame(ask.Pane, frame, PanePlane.Above, Nearest(frame, stage, culture)) { Region = target.Region, Room = target.Room }
-                    select (Stacked: state.Stacked.AddOrUpdate((at, target.Region), offset + size.Height + margin), Laid: state.Laid.AddOrUpdate(ask.Pane, frames => frames.Add(pane), Seq(pane))))
-                    .IfNone(state)),
-                Place.Panel or Place.Beside or Place.Pointer or Place.Modal => held,
-            }).Laid;
+                        float.Clamp(cleared.Left, row.Target.Room.Left, float.Max(row.Target.Room.Left, row.Target.Room.Right - size.Width)),
+                        float.Clamp(cleared.Top, row.Target.Room.Top, float.Max(row.Target.Room.Top, row.Target.Room.Bottom - size.Height)), size.Width, size.Height)
+                    let pane = new PaneFrame(row.Ask.Pane, frame, PanePlane.Above, Nearest(frame, stage, culture)) { Region = row.Target.Region, Room = row.Target.Room }
+                    select (Stacked: state.Stacked.AddOrUpdate((at, row.Target.Region), offset + size.Height + margin), Laid: state.Laid.AddOrUpdate(row.Ask.Pane, frames => frames.Add(pane), Seq(pane))))
+                    .IfNone(state)).Laid;
         Seq<(Key Pane, Option<Seq<PaneFrame>> Laid)> laid = asks.Map(ask => (ask.Pane, ask.Place switch {
-            Place.Panel or Place.Beside { Source.IsNone: true } => strip.Laid.Find(ask.Pane).Map(static frame => Seq(frame)),
+            Place.Panel or Place.Beside { Source.IsNone: true } => anchored.Find(ask.Pane).Map(static frame => Seq(frame)),
             Place.Beside => Beside(stage, theme, culture, ask).Map(static frame => Seq(frame)),
             Place.Floating => floated.Find(ask.Pane),
             Place.Pointer => Beside(stage, theme, culture, ask with { Side = new(Fraction.MaxValue, Fraction.MaxValue), Flips = true }).Map(static frame => Seq(frame)),
@@ -118,7 +123,7 @@ internal static class PaneLayout {
     }
 
     private static Option<PaneFrame> Beside(Stage stage, SolvedTheme theme, CultureInfo culture, PaneAsk ask) {
-        float margin = theme[Gap.Float];
+        float margin = theme.Points(Gap.Float);
         SKRect source = ask.Source.IfNone(SKRect.Create(stage.Bounds.MidX, stage.Bounds.MidY, 0f, 0f));
         Option<SKRect> docked = stage.Panel.Map(static panel => panel.Frame).Filter(frame => frame.Contains(source));
         SKRect area = SKRect.Inflate(docked.Map(frame => SKRect.Union(stage.Bounds, frame)).IfNone(stage.Bounds), -margin, -margin);
@@ -128,8 +133,8 @@ internal static class PaneLayout {
         };
         return Sized(ask, theme, area.Width, area.Height)
             .Map(size => SKRect.Create(new SKPoint(
-                Start(PhysicalAxis.Horizontal, ask, source, size, area, theme[ask.Gap], culture.TextInfo.IsRightToLeft ? 1f : 0f),
-                Start(PhysicalAxis.Vertical, ask, source, size, area, theme[ask.Gap], 0f)), size))
+                Start(PhysicalAxis.Horizontal, ask, source, size, area, theme.Points(ask.Gap), culture.TextInfo.IsRightToLeft ? 1f : 0f),
+                Start(PhysicalAxis.Vertical, ask, source, size, area, theme.Points(ask.Gap), 0f)), size))
             .Map(frame => new PaneFrame(ask.Pane, frame, (target.IsSome, docked.Exists(panel => !panel.Contains(frame))) switch {
                 (true, _) => PanePlane.Framed,
                 (false, true) => PanePlane.Window,

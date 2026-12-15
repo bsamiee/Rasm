@@ -42,7 +42,8 @@ public sealed record PlotFrame {
     internal Vector2 Ended(Vector2 held, PhysicalAxis along, int sign)
         => Free(along).Map(free => free.Along.With(held, sign > 0 ? free.Axis.Domain.To : free.Axis.Domain.From)).IfNone(held);
 
-    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) => Closest(detents.AsSpan(), Point(raw), None).Filter(held => held.Apart <= reach).Map(static held => held.Index);
+    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach)
+        => Closest(detents.AsSpan(), Point(raw), None).Filter(held => held.Apart <= reach).Map(static held => held.Index);
 
     internal Option<(int Index, float Apart)> Closest(ReadOnlySpan<Vector2> values, SKPoint local, Option<PhysicalAxis> along) {
         int count = values.Length;

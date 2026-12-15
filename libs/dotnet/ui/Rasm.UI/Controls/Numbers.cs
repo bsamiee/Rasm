@@ -14,7 +14,6 @@ using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
-using Thinktecture.Internal;
 
 namespace Rasm.UI.Controls;
 
@@ -33,34 +32,36 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context)
-        => Numbers<T>.Derived.Match(Some: numbers => Shown(numbers, context), None: () => new Reading<T>(Value).Drawn(context));
+    public override View Drawn(Context context) => Numbers<T>.Derived.Match(Some: numbers => Shown(numbers, context), None: () => new Reading<T>(Value).Drawn(context));
 
     private View Shown(Numbers<T> numbers, Context context) {
         Option<Seq<double>> values = Value.Value.Map(numbers.Read);
         Scale scale = Widened(Numbers<T>.Scaled(Value.Domain), values.IfNone([]));
-        Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(scale.Quantity, held)));
+        Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(scale.Dimension, held)));
         NodaTime.Duration repeat = context.Theme.Host.Repeat;
         View text = Value.Mixed
             ? Reading.Dash
-            : values.Map(shown => (View)new View.Text(Presets.Find(preset => Value.Value.Exists(held => held.Equals(preset.Value))).Map(static preset => preset.Name).IfNone(() => listed(shown))) {
+            : values.Map(shown => (View)new Text(Presets.Find(preset => Value.Value.Exists(held => held.Equals(preset.Value))).Map(static preset => preset.Name).IfNone(() => listed(shown))) {
                 Role = TypeRole.Value,
                 Layout = new() { MaxLines = 1 },
             }).IfNone(Reading.Dash);
-        View entry = new View.Opening(text, new Lazy<View>(() => new TextField(Controls.Form.Focused(Value, Value.Key, Value.Name,
+        View entry = new Opening(text, new Lazy<View>(() => new TextField(Controls.Form.Focused(Value, Value.Key, Value.Name,
             held => Some(listed(numbers.Read(held))),
             (held, typed) => Parsed(scale, numbers.Read(held), typed, context).Bind(parsed => numbers.Written(held, parsed)))))) {
             Trigger = new Trigger.Typed(),
             Side = UnitPoint.Center,
         };
-        View face = Form switch {
-            var form when form == ControlForm.Scrub => Scrubbed(numbers, scale, entry),
-            var form when form == ControlForm.Stepper => new View.Stack(PhysicalAxis.Horizontal,
-                Arrow(numbers, values, repeat, -1),
-                entry with { Sizing = entry.Sizing with { Width = Sizing.Fill } },
-                Arrow(numbers, values, repeat, 1)),
-            var form => Arrowed(numbers, scale, values, repeat, Barred(numbers, scale, values, form == ControlForm.Meter ? None : Some(entry))),
-        };
+        View face = Form.SwitchPartially(
+            (Bar: this, Numbers: numbers, Scale: scale, Values: values, Repeat: repeat, Entry: entry),
+            @default: static (held, _) => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
+                held.Bar.Barred(held.Numbers, held.Scale, held.Values, Some(held.Entry))),
+            scrub: static held => held.Bar.Scrubbed(held.Numbers, held.Scale, held.Entry),
+            stepper: static held => new Flex(PhysicalAxis.Horizontal,
+                held.Bar.Arrow(held.Numbers, held.Values, held.Repeat, -1),
+                held.Entry with { BoxSizing = held.Entry.BoxSizing with { Width = Sizing.Fill } },
+                held.Bar.Arrow(held.Numbers, held.Values, held.Repeat, 1)),
+            meter: static held => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
+                held.Bar.Barred(held.Numbers, held.Scale, held.Values, None)));
         return (face with {
             Style = new(Filled ? StyleRole.Field : StyleRole.Track) { States = Reading.Marks(Value) },
             Behavior = face.Behavior with { Help = Form == ControlForm.Meter ? Some(text) : face.Behavior.Help },
@@ -71,17 +72,17 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 Orientation = Along,
                 Value = values.Bind(shown => shown.Count switch {
                     1 => shown.Head.Map(held => (AccessValue)new AccessValue.Ranged(held, scale.Low, scale.High)),
-                    _ => Some<AccessValue>(new AccessValue.Text(Value.Text)),
+                    _ => Value.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
                 }),
             },
         }).Stretched(Along);
     }
 
-    private View Barred(Numbers<T> numbers, Scale scale, Option<Seq<double>> values, Option<View> label) {
+    private Layers Barred(Numbers<T> numbers, Scale scale, Option<Seq<double>> values, Option<View> label) {
         Seq<int> indices = toSeq(Range(0, values.Map(static shown => shown.Count).IfNone(1))).Strict();
         Seq<View> tracks = numbers.Ordered || Ends ? [Track(numbers, scale, indices, values)] : indices.Map(index => Track(numbers, scale, [index], values));
-        return new View.Layers((tracks.Count == 1 ? tracks : Seq<View>(new View.Stack(Along, tracks) { Gap = Gap.Row })) + label.ToSeq()) {
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+        return new Layers((tracks.Count is 1 ? tracks : Seq<View>(new Flex(Along, tracks) { Gap = Gap.Row })) + label.ToSeq()) {
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
     }
 
@@ -91,22 +92,22 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             at => value => Moved(numbers, scale, value, index, Along.Of(at)))))) {
             Fine = Fine,
         }.Drawn(PlotPlane.Track.Unit(Along), Behind
-            + (Filled ? [] : Seq<View>(new View.Layers { Style = new(StyleRole.Track) }.Stretched(Along)))
+            + (Filled ? [] : Seq(new Layers { Style = new(StyleRole.Track) }.Stretched(Along)))
             + values.Bind(shown => Spanned(scale, held.Choose(index => shown.At(index)))).ToSeq());
 
-    private View Scrubbed(Numbers<T> numbers, Scale scale, View entry)
-        => new View.Grid(new Tracks(Sizing.Content, Sizing.Fill), Seq(
+    private Grid Scrubbed(Numbers<T> numbers, Scale scale, View entry)
+        => new(new Tracks(Sizing.Content, Sizing.Fill), Seq(
             new Part.Drag<T>(Value, Grips.Along(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Lens<T, float>.New(
                 value => (float)scale.Share(numbers.Read(value).Head.IfNone(scale.Origin)),
                 share => value => Moved(numbers, scale, value, 0, share)))) {
                 Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)),
                 Fine = Fine,
-            }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), new View.Text(Value.Name) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 } }),
+            }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), new Text(Value.Name) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 } }),
             entry));
 
     private View Arrowed(Numbers<T> numbers, Scale scale, Option<Seq<double>> values, NodaTime.Duration repeat, View bar)
         => scale.Step > 0d || numbers.Ordered
-            ? new View.Stack(PhysicalAxis.Horizontal, Arrow(numbers, values, repeat, -1), bar, Arrow(numbers, values, repeat, 1)) { Gap = Gap.Row }
+            ? new Flex(PhysicalAxis.Horizontal, Arrow(numbers, values, repeat, -1), bar, Arrow(numbers, values, repeat, 1)) { Gap = Gap.Row }
             : bar;
 
     private View Arrow(Numbers<T> numbers, Option<Seq<double>> values, NodaTime.Duration repeat, int sign)
@@ -127,26 +128,26 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         => values.Filter(_ => numbers.Ordered)
             .Bind(static shown => from first in shown.Head from last in shown.Last select last - first)
             .Match(
-                Some: span => Value.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Written(current, numbers.Read(current).Map(held => held + (sign * span))))),
+                Some: span => Value.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Written(current, numbers.Read(current).Map(held => held + sign * span)))),
                 None: () => Value.Stepped(sign, Gear.Normal));
 
     private static Fin<Seq<double>> Parsed(Scale scale, Seq<double> now, string typed, Context context) {
         Seq<string> parts = toSeq(typed.Split(context.Format.Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
         return parts.Count == now.Count
-            ? parts.Zip(now).Traverse(part => context.Format.Read(scale.Quantity, part.Second, part.First)).As()
+            ? parts.Zip(now).Traverse(part => context.Format.Read(scale.Dimension, part.Second, part.First)).As()
             : Fault.Of(UIReason.Unreadable, typed);
     }
 
     // --- [PLACES]
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
-        => Reach.Of([.. (shown.Count == 1 ? shown.Add(scale.Origin) : shown).Map(held => (float)scale.Share(held))]).Range
-            .Map(span => (View)new View.Mark(Along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span })) {
+        => Reach.Of([.. (shown.Count is 1 ? shown.Add(scale.Origin) : shown).Map(held => (float)scale.Share(held))]).Range
+            .Map(span => (View)new Mark(Along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span })) {
                 Style = new(StyleRole.Span),
             });
 
     private static Scale Widened(Scale scale, Seq<double> values)
-        => (scale.Usual || (double.IsFinite(scale.Low) && double.IsFinite(scale.High) ? Some((Low: scale.Low, High: scale.High)) : None))
+        => (scale.Usual || (double.IsFinite(scale.Low) && double.IsFinite(scale.High) ? Some((scale.Low, scale.High)) : None))
             .Map(ends => scale with { Usual = Some((Low: Enumerable.Min(values.Add(ends.Low)), High: Enumerable.Max(values.Add(ends.High)))) })
             .IfNone(scale);
 }
@@ -158,7 +159,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
-        Seq<View> ground = Behind.Add(new View.Mark(new Figure.Region()) { Style = new(StyleRole.Well) });
+        Seq<View> ground = Behind.Add(new Mark(new Figure.Region()) { Style = new(StyleRole.Well) });
         View shown = Value switch {
             Bound<UnitPoint> point => new Part.Drag<UnitPoint>(point, Grips.Point).Drawn(PlotPlane.Cartesian.Unit, ground),
             Bound<UnitLine> line => new Part.Drag<UnitLine>(line, Grips.Line).Drawn(PlotPlane.Cartesian.Unit, ground),
@@ -171,8 +172,8 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         };
         return shown with {
             Style = shown.Style with { States = shown.Style.States.Union(Reading.Marks(Value)) },
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
-            Spoken = Accessible.Derived with { Role = AccessRole.Slider, Label = Value.Name, Help = Value.Help, Value = Some<AccessValue>(new AccessValue.Text(Value.Text)) },
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
+            Spoken = Accessible.Derived with { Role = AccessRole.Slider, Label = Value.Name, Help = Value.Help, Value = Value.Text.Map<AccessValue>(static text => new AccessValue.Text(text)) },
         };
     }
 
@@ -197,12 +198,12 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                 _ => Vector2.Zero,
             },
             at => value => numbers.Read(value) switch {
-                [_, _, var z, ..] held => numbers.Written(value, held.Map((axis, index) => index switch {
-                    0 => at.Y * double.Cos(at.X * double.Tau),
-                    1 => at.Y * double.Sin(at.X * double.Tau),
-                    2 => double.CopySign(double.Sqrt(double.Max(1d - double.Pow(at.Y, 2d), 0d)), z),
-                    _ => axis,
-                })).IfFail(value),
+                [_, _, var z, ..] held => numbers.Written(value, [
+                    at.Y * double.Cos(at.X * double.Tau),
+                    at.Y * double.Sin(at.X * double.Tau),
+                    double.CopySign(double.Sqrt(double.Max(1d - double.Pow(at.Y, 2d), 0d)), z),
+                    .. held.Skip(3),
+                ]).IfFail(value),
                 _ => value,
             }));
 }
@@ -233,13 +234,13 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
                     Fraction.Clamped(float.Min((float)scale.Share(scale.Origin), (float)scale.Share(number))),
                     Fraction.Clamped(float.Max((float)scale.Share(scale.Origin), (float)scale.Share(number))),
                     StyleRole.Span, None, [])))
-                .Add(held.Map(number => start - (float)sweep * (float)scale.Share(number)).Map(at => (View)new View.Mark(new Figure.Path([new Vector2(at, 0f), new Vector2(at, 1f)])) {
+                .Add(held.Map(number => start - (float)sweep * (float)scale.Share(number)).Map(at => (View)new Mark(new Figure.Path([new Vector2(at, 0f), new Vector2(at, 1f)])) {
                     Style = new(StyleRole.Needle),
                 }))
                 .Somes());
         return drawn with {
             Style = drawn.Style with { States = drawn.Style.States.Union(Reading.Marks(Value)) },
-            Sizing = BoxSizing.Content with { Aspect = plane.Aspect },
+            BoxSizing = BoxSizing.Content with { Aspect = plane.Aspect },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Slider,
                 Label = Value.Name,
@@ -265,7 +266,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
         => domain switch {
             Domain<T>.Measured { Scale: var scale } => scale,
             Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File
-                => (StateShape.Of<T>() is StateShape.Value { Quantity: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
+                => (StateShape.Of<T>() is StateShape.Value { Dimension: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
         };
 
     internal Fin<T> Linked(T before, T after) {
@@ -273,7 +274,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
         return was.Zip(Read(after)).Map(static (pair, index) => (Pair: pair, Index: index))
             .Find(static row => row.Pair.First != row.Pair.Second)
             .Bind(static row => row.Pair.First is 0d ? None : Some(row.Pair.Second / row.Pair.First))
-            .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => FinSucc(after));
+            .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
     }
 
     private static Option<Numbers<T>> Single()
@@ -283,16 +284,16 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
 
     private static Option<Numbers<T>> Listed()
         => typeof(T) == typeof(Seq<double>)
-            ? Some(new Numbers<T>(static value => value is Seq<double> held ? held : [], static (_, numbers) => numbers is T made ? FinSucc(made) : Fault.Of(UIReason.Derived, numbers)) { Ordered = true })
+            ? Some(new Numbers<T>(static value => value is Seq<double> held ? held : [], static (_, numbers) => numbers is T made ? made : Fault.Of(UIReason.Derived, numbers)) { Ordered = true })
             : None;
 
     private static Option<Numbers<T>> Composed()
         => from members in StateShape.Of<T>() is StateShape.Record { Members: { Count: >= 2 and <= 4 } held } ? Some(held) : None
            from parts in members.Traverse(static member =>
-               from info in member.Info
+               from read in member.Read
                from written in member.Written
                from scalar in Scalar(member.Shape.Type)
-               select (Read: StateShape.Held(info), Written: written, Scalar: scalar)).As()
+               select (Read: read, Written: written, Scalar: scalar)).As()
            select new Numbers<T>(
                value => parts.Choose(part => Optional(part.Read(value)).Map(part.Scalar.Read)),
                (value, numbers) => parts.Zip(numbers).FoldM((object)value, static (owner, pair) =>
@@ -304,45 +305,48 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
            };
 
     private static Option<(Func<object, double> Read, Func<object, double, Fin<object>> Written)> Scalar(Type type)
-        => (type, MetadataLookup.Find(type)) switch {
-            ( { IsEnum: false } number, _) when number != typeof(char) && toSeq(number.GetInterfaces()).Exists(static held => held.IsGenericType && held.GetGenericTypeDefinition() == typeof(INumber<>))
-                => s_numeric.MakeGenericMethod(number).Invoke(null, null) switch {
-                    ValueTuple<Func<object, double>, Func<object, Fin<object>>> numeric => Some((Read: numeric.Item1, Written: numeric.Item2)),
+        => type switch {
+            { IsEnum: false } number when number != typeof(char) && toSeq(number.GetInterfaces()).Exists(static held => held.IsGenericType && held.GetGenericTypeDefinition() == typeof(INumber<>))
+                => s_numeric.MakeGenericMethod(number).Invoke(null, parameters: null) switch {
+                    ValueTuple<Func<object, double>, Func<object, double, Fin<object>>> numeric => Some((Read: numeric.Item1, Written: numeric.Item2)),
                     _ => None,
                 },
-            (_, Metadata.Keyed.ValueObject { KeyType: var key, ConvertToKeyExpression: var keyed })
-                => from inner in Scalar(key)
-                   from made in Made(type, key)
-                   let read = Keyed(type, keyed)
-                   select (Read: (Func<object, double>)(held => inner.Read(read(held))), Written: (Func<object, double, Fin<object>>)((current, number) => inner.Written(read(current), number).Bind(made))),
-            ( { } quantity, _) when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
+            { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
                 => Some((Read: (Func<object, double>)(static held => Based((UnitsNet.IQuantity)held)), Written: (Func<object, double, Fin<object>>)(static (current, number) => Unitized((UnitsNet.IQuantity)current, number)))),
-            _ => None,
+            { } wrapped
+                => from keyed in StateShape.Keyed(wrapped)
+                   from inner in Scalar(keyed.Key)
+                   from made in Made(wrapped, keyed.Key)
+                   let read = Expression.Lambda<Func<object, object>>(
+                       Expression.Convert(Expression.Call(Expression.Convert(s_held, wrapped), keyed.Read), typeof(object)), s_held).Compile()
+                   select (
+                       Read: (Func<object, double>)(held => inner.Read(read(held))),
+                       Written: (Func<object, double, Fin<object>>)((current, number) => inner.Written(read(current), number).Bind(made))),
         };
 
     private static (Func<object, double> Read, Func<object, double, Fin<object>> Written) Numeric<TNumber>() where TNumber : INumber<TNumber>
-        => (static held => double.CreateChecked((TNumber)held), static (_, number) => FinSucc<object>(TNumber.CreateSaturating(number)));
-
-    private static Func<object, object> Keyed(Type type, LambdaExpression keyed)
-        => Expression.Lambda<Func<object, object>>(Expression.Convert(Expression.Invoke(keyed, Expression.Convert(s_held, type)), typeof(object)), s_held).Compile();
+        => (static held => double.CreateChecked((TNumber)held), static (_, number) => TNumber.CreateSaturating(number));
 
     private static Option<Func<object, Fin<object>>> Made(Type type, Type key)
         => Optional(type.GetMethod(nameof(Fraction.Validated), BindingFlags.Public | BindingFlags.Static, [key]))
                 .Filter(factory => factory.ReturnType == typeof(Fin<>).MakeGenericType(type))
                 .Map(factory => Expression.Lambda<Func<object, Fin<object>>>(
-                    Expression.Call(typeof(Numbers<T>), nameof(Boxed), [type], Expression.Call(factory, Expression.Convert(s_held, key))), s_held).Compile())
+                    Expression.Call(
+                        ((Func<Fin<object>, Fin<object>>)Boxed).Method.GetGenericMethodDefinition().MakeGenericMethod(type),
+                        Expression.Call(factory, Expression.Convert(s_held, key))),
+                    s_held).Compile())
             || StateShape.Factored(type, key).Map<Func<object, Fin<object>>>(static validate => held => validate(held).ToFin(Fault.Of(UIReason.Range, held)));
 
     private static double Based(UnitsNet.IQuantity quantity)
-        => UnitsNet.QuantityInfoExtensions.ConvertValueToBaseUnit(quantity.QuantityInfo[quantity.UnitKey], quantity.Value).ToDouble();
+        => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(quantity.UnitKey).ConversionToBase.Evaluate(quantity.Value).ToDouble();
 
     private static Fin<object> Unitized(UnitsNet.IQuantity current, double number)
-        => Try.lift(() => current.QuantityInfo[current.UnitKey])
-            .Map(unit => (object)unit.From(UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(unit, number)))
+        => Try.lift(() => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(current.UnitKey))
+            .Map(unit => (object)unit.From(unit.ConversionFromBase.Evaluate(number)))
             .Run()
             .MapFail(_ => Fault.Of(UIReason.Range, number));
 
     private static Fin<object> Boxed<TMade>(Fin<TMade> made) where TMade : notnull => made.Map(static object (held) => held);
 
-    private static Fin<T> Typed(object made) => made is T typed ? FinSucc(typed) : Fault.Of(UIReason.Derived, made);
+    private static Fin<T> Typed(object made) => made is T typed ? typed : Fault.Of(UIReason.Derived, made);
 }

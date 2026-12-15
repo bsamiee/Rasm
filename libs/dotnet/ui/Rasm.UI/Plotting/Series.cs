@@ -25,17 +25,17 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 
     public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
         => from cuts in edges.Match(
-               Some: static stated => Fin.Succ(stated),
+               Some: static stated => stated,
                None: () => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length).Map(_ => samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Values.Length) + 1d))))
            let bins = cuts.Zip(cuts.Tail).Strict()
            from _ in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), UIReason.Order, cuts)
-           let ranks = cuts.Tail.Cons(MathF.BitDecrement(cuts[0])).Map(edge => Rank(samples.Ordered, edge)).Strict()
+           let ranks = MathF.BitDecrement(cuts[0]).Cons(cuts.Tail).Map(edge => Rank(samples.Ordered, edge)).Strict()
            let counts = ranks.Zip(ranks.Tail, static (low, high) => (float)(high - low)).Strict()
            let width = cuts[1] - cuts[0]
            from figure in bins.ForAll(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
                ? AxisRange.Validated(cuts[0] + width / 2f, cuts[0] + width / 2f + width * int.Max(1, counts.Count - 1)).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts.ToArray())))
-               : Fin.Succ<Figure>(new Figure.Path(bins.Zip(counts, static (bin, count) => Seq(new Vector2(bin.First, count), new Vector2(bin.Second, count))).Bind(static step => step)
-                   .Cons(new Vector2(cuts[0], 0f)).Add(new Vector2(cuts[cuts.Count - 1], 0f))) { Closed = true })
+               : new Figure.Path(new Vector2(cuts[0], 0f).Cons(bins.Zip(counts, static (bin, count) => Seq(new Vector2(bin.First, count), new Vector2(bin.Second, count))).Bind(static step => step))
+                   .Add(new Vector2(cuts[cuts.Count - 1], 0f))) { Closed = true }
            select new Series(key, label, figure);
 
     public static Fin<Series> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256)
@@ -43,8 +43,8 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
            let ordered = samples.Ordered
            let deviation = ArrayStatistics.StandardDeviation(ordered)
            let spread = ((double[])[double.MinNumber(deviation, SortedArrayStatistics.InterquartileRange(ordered) / 1.34d), deviation, Math.Abs(ordered[0]), 1d]).First(static held => held > 0d)
-           from smoothing in bandwidth.Match(Some: static held => Fin.Succ(held), None: () => Factor.Validated((float)(0.9d * spread * Math.Pow(ordered.Length, -0.2d))))
-           from across in domain.Match(Some: static held => Fin.Succ(held), None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
+           from smoothing in bandwidth.Match(Some: static held => held, None: () => Factor.Validated((float)(0.9d * spread * Math.Pow(ordered.Length, -0.2d))))
+           from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
            select new Series(key, label, new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, at => (float)Estimated(ordered, at, (float)smoothing)))) {
                Fill = new Floor.Baseline(0f),
                Interpolation = Interpolation.Monotone,
@@ -99,8 +99,8 @@ public sealed partial class Stacking {
 
     private static Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)> Layered(Series series)
         => series.Figure switch {
-            Figure.Curve curve => (curve.Domain, curve.Samples.Values, (Samples baseline, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })),
-            Figure.Bars bars => (bars.Domain, bars.Values.Values, (Samples baseline, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(baseline) })),
+            Figure.Curve curve => (curve.Domain, curve.Samples.Values, (baseline, upper) => (curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })),
+            Figure.Bars bars => (bars.Domain, bars.Values.Values, (baseline, upper) => (bars with { Values = upper, Floor = new Floor.Lower(baseline) })),
             Figure.Path or Figure.Region or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, series.Key),
         };
 

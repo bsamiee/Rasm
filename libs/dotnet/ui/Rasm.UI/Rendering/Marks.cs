@@ -7,7 +7,6 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
-using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
 
@@ -46,16 +45,20 @@ internal static class Marks {
 
     private static Unit Marked(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Option<SKColorF> lead)
         => key.Figure switch {
-            Figure.Points points => Points(canvas, pass, layout, context, key, points, lead),
-            Figure.Field field => Field(canvas, pass, layout, key, field, lead),
+            Figure.Points points => (points is { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }
+                    ? Some(Dots(pass, layout, context, key, points))
+                    : lead.Bind(color => Sprites(pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen))))
+                .Iter(picture => canvas.DrawPicture(picture)),
+            Figure.Field field => pass.Cache.Fields.GetOrAdd((layout, key, lead), () => {
+                Seq<Option<SKColorF>> stops = Stops(layout.Style.Cascaded.Scale.Match(
+                    Some: scale => Resolved(layout, scale),
+                    None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
+                return key.Frame.Plane.Separable
+                    ? Ramp(stops).Map(ramp => Gridded(ramp, field, key.Frame, pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen)))))
+                    : Levelled(stops, pass.Cache.Levels.GetOrAdd(key, () => Levels(field, key.Frame)));
+            }).Iter(picture => canvas.DrawPicture(picture)),
             Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label => Traced(canvas, pass, layout, context, key, lead),
         };
-
-    private static Unit Points(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Figure.Points points, Option<SKColorF> lead)
-        => (points is { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }
-            ? Some(Dots(pass, layout, context, key, points))
-            : lead.Bind(color => Sprites(pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen))))
-            .Iter(picture => canvas.DrawPicture(picture));
 
     private static SKPicture Dots(PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Figure.Points points) {
         Seq<SKPaint> paints = Edged(pass, layout, context, key);
@@ -144,16 +147,6 @@ internal static class Marks {
     }
 
     // --- [FIELDS]
-
-    private static Unit Field(SKCanvas canvas, PaintPass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead)
-        => pass.Cache.Fields.GetOrAdd((layout, key, lead), () => {
-            Seq<Option<SKColorF>> stops = Stops(layout.Style.Cascaded.Scale.Match(
-                Some: scale => Resolved(layout, scale),
-                None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
-            return key.Frame.Plane.Separable
-                ? Ramp(stops).Map(ramp => Gridded(ramp, field, key.Frame, pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen)))))
-                : Levelled(stops, pass.Cache.Levels.GetOrAdd(key, () => Levels(field, key.Frame)));
-        }).Iter(picture => canvas.DrawPicture(picture));
 
     private static SKPicture Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline.Traced interior) {
         float[] fractions = Fractions(field);

@@ -1,7 +1,6 @@
 using MathNet.Numerics.RootFinding;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
-using Rasm.UI.Media;
 using Rasm.UI.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -21,18 +20,18 @@ public sealed record SolvedTheme {
     // --- [SOLVED]
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, Unicolour ground, HashMap<Ink, Unicolour> inks, Unicolour accent,
-        (double Rest, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem) {
+        (double Resting, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem) {
         (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
-        Fills = [(StyleState.Rest, fills.Rest), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
+        Fills = [(StyleState.Rest, fills.Resting), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
         Control = theme.Metrics.Control;
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) switch {
             true => MotionLevel.Less,
             false => MotionLevel.Full,
         });
         Timing = theme.Timing.At(Motion);
-        Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Oklch switch {
-            { IsAchromatic: true } => (accent.Oklch.L, 0d, 0d),
-            var hued => (accent.Oklch.L, accent.Oklch.C, hued.H),
+        Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Rgb.Byte255 switch {
+            { R: var red, G: var green, B: var blue } when red == green && green == blue => (accent.Oklch.L, 0d, 0d),
+            _ => (accent.Oklch.L, accent.Oklch.C, colour.Oklch.H),
         }).MapToRgbGamut()).Strict();
         Ordered = Arranged(hues.Take(1), hues.Skip(1));
     }
@@ -55,20 +54,18 @@ public sealed record SolvedTheme {
 
     // --- [VALUES]
 
-    public float this[Gap gap] => Theme.Metrics[gap];
-
-    public float this[Length length]
+    public float Points(Metric length)
         => length switch {
-            Length.Gaps { Measure: var measure } => this[measure.Gap] * measure.Times,
-            Length.Controls { Times: var times } => Control * times,
-            Length.Icons { Times: var times } => Control * (float)Theme.Metrics.Icon * times,
-            Length.Stems { Times: var times } => Stem * times,
-            Length.Points { Value: var value } => value,
+            Metric.Gaps { Measure: var measure } => Theme.Metrics.Points(measure.Gap) * measure.Times,
+            Metric.Controls { Times: var times } => Control * times,
+            Metric.Icons { Times: var times } => Control * (float)Theme.Metrics.Icon * times,
+            Metric.Stems { Times: var times } => Stem * times,
+            Metric.Points { Value: var value } => value,
         };
 
-    public SolvedType this[TypeRole role] => Types[role];
+    public SolvedType Typed(TypeRole role) => Types[role];
 
-    public TierStyle this[Tier tier]
+    public TierStyle Tiered(Tier tier)
         => Theme.Tiers.Find(tier).IfNone(() => TierStyle.Standard[tier]) switch {
             var style when Host.Choices.Contains(DisplayChoice.LessTransparency) => style with { Backdrop = new Backdrop.Solid() },
             var style => style,
@@ -79,7 +76,7 @@ public sealed record SolvedTheme {
     // --- [PANES]
 
     public PaneColors Over(Tier tier, Option<(Unicolour Darkest, Unicolour Lightest)> beneath) {
-        TierStyle style = this[tier];
+        TierStyle style = Tiered(tier);
         Unicolour ground = tier == Tier.Panel ? Host.Palette.Ground.ConvertToConfiguration(Theme.Palette.Gamut).MapToRgbGamut() : Ground;
         double opacity = (Panel: tier == Tier.Panel, style.Backdrop, beneath.IsSome, Clear: Kept(ground, 0d, beneath), Opaque: Kept(ground, 1d, beneath)) switch {
             (true, _, _, _, _) or (_, Backdrop.Solid, _, _, _) or (_, _, false, _, _) => 1d,
@@ -103,7 +100,7 @@ public sealed record SolvedTheme {
     }
 
     private double Kept(Unicolour ground, double opacity, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
-        => Enumerable.Min(Composited(ground, opacity, beneath), under => Inks[Ink.Strong].Contrast(under)) - Floors.Soft;
+        => Composited(ground, opacity, beneath).Min(under => Inks[Ink.Strong].Contrast(under)) - Floors.Soft;
 
     private Seq<Unicolour> Composited(Unicolour ground, double opacity, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
         => beneath.Match(
@@ -127,8 +124,11 @@ public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracki
                 .Filter(static width => width > 0f)
                 .ToFin(Fault.Of(UIReason.Missing, family)));
 
-    private Option<float> Measured(SKTypeface typeface)
-        => new SKFont(typeface, Size).Using(static font => Optional(font.GetGlyphPath(font.GetGlyph('l'))).Map(static path => path.Using(static outline => outline.TightBounds.Width)));
+    private Option<float> Measured(SKTypeface typeface) {
+        using SKFont font = new(typeface, Size);
+        using SKPath? outline = font.GetGlyphPath(font.GetGlyph('l'));
+        return Optional(outline).Map(static path => path.TightBounds.Width);
+    }
 }
 
 public sealed record PaneColors {
@@ -153,9 +153,9 @@ public sealed record PaneColors {
 
     // --- [COLORS]
 
-    public Unicolour this[Ink ink] => Inks[ink];
+    public Unicolour Inked(Ink ink) => Inks[ink];
 
-    public Unicolour this[Hue hue] => new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees).MapToRgbGamut();
+    public Unicolour Hued(Hue hue) => new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees).MapToRgbGamut();
 
     public Unicolour Fill(StyleState tone) => new(Gamut, ColourSpace.Rgb, Inks[Ink.Strong].Rgb.Tuple, Fills.Find(tone).IfNone(() => Fills[StyleState.Rest]));
 
@@ -167,7 +167,7 @@ public sealed record PaneColors {
 
     internal static (Unicolour Shade, double Reached) Raised(Unicolour color, Seq<Unicolour> grounds, double ratio, Configuration gamut) {
         Unicolour held = color.ConvertToConfiguration(gamut).MapToRgbGamut();
-        Func<Unicolour, double> reached = shade => Enumerable.Min(grounds, ground => shade.Contrast(ground));
+        Func<Unicolour, double> reached = shade => grounds.Min(ground => shade.Contrast(ground));
         Func<double, Unicolour> lit = lightness => new Unicolour(gamut, ColourSpace.Oklch, lightness, held.Oklch.C, held.Oklch.H, held.Alpha.A).MapToRgbGamut();
         Seq<(double From, double To)> spans = (held.Oklch.L - Enumerable.Average(grounds, static ground => ground.Oklch.L)) switch {
             >= 0d => [(held.Oklch.L, 1d), (held.Oklch.L, 0d)],
@@ -175,7 +175,7 @@ public sealed record PaneColors {
         };
         Unicolour shade = (reached(held) - ratio) switch {
             >= 0d => held,
-            _ => spans.Find(span => reached(lit(span.To)) - ratio - Accuracy >= 0d)
+            _ => spans.Find(span => reached(lit(span.To)) - ratio >= Accuracy)
                 .Bind(span => Brent.TryFindRoot(lightness => reached(lit(lightness)) - ratio - Accuracy, span.From, span.To, Accuracy, Iterations, out double root) ? Some(lit(root)) : None)
                 .IfNone(() => spans.Map(span => lit(span.To)).OrderByDescending(reached).First()),
         };

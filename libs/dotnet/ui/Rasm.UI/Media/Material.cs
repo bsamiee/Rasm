@@ -56,32 +56,36 @@ public closed record Material {
     }
 
     public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
-        internal SKPaint Lined(SKColorF color, Option<SKBlender> blend)
-            => SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle)))
-                .Using(lines => new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.ValueUnsafe() });
+        internal SKPaint Lined(SKColorF color, Option<SKBlender> blend) {
+            using SKPathEffect lines = SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle)));
+            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.ValueUnsafe() };
+        }
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => target.Resolve(Color).Map(color => Lined(color, None).Using(paint => Pictured(target.Frame, canvas => canvas.DrawRect(target.Frame, paint))));
     }
 
     public sealed record Skin(SKImage Source, SKRectI Center) : Material {
-        internal override Option<SKShader> Shader(PaintTarget target) => Pictured(target.Frame, canvas => canvas.DrawImageNinePatch(Source, Center, target.Frame, SKFilterMode.Linear));
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => Pictured(target.Frame, canvas => canvas.DrawImageNinePatch(Source, Center, target.Frame, SKFilterMode.Linear));
     }
 
     public sealed record Noise(float Frequency, int Octaves) : Material {
         public float Seed { get; init; }
         public bool Turbulent { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target)
-            => (Turbulent ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed) : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed))
-                .Using(noise => noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top)));
+        internal override Option<SKShader> Shader(PaintTarget target) {
+            using SKShader noise = Turbulent ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed) : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed);
+            return noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
+        }
     }
 
     public sealed record Image(SKImage Source) : Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, new SKSamplingOptions(SKFilterMode.Linear), Placed(target.Frame, Source.Info.Rect, Transform));
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => Source.ToShader(Tile, Tile, new SKSamplingOptions(SKFilterMode.Linear), Placed(target.Frame, Source.Info.Rect, Transform));
     }
 
     public sealed record Art(Icon Icon) : Material {

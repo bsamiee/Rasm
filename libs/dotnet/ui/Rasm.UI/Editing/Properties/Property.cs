@@ -66,7 +66,7 @@ public abstract record Bound(Key Key, string Name) {
 
     public abstract bool Changed { get; }
 
-    public abstract string Text { get; }
+    public abstract Option<string> Text { get; }
 
     public abstract IO<Unit> Reset { get; }
 
@@ -79,16 +79,17 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
 
-    public override string Text => Value.Map(value => Domain.Written(Format, value)).IfNone("");
+    public override Option<string> Text => Value.Map(value => Domain.Written(Format, value));
 
     public override IO<Unit> Reset => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO);
 
     public override IO<Unit> Stepped(int steps, Gear gear)
         => Value.Bind(value => Domain.Nudged(value, steps, gear)).Map(moved => IO.lift(moved).Bind(next => Write(EditPhase.Step, next))).IfNone(unitIO);
 
-    public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit<T>.To(phase, value));
+    public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
 
-    public bool Equals(Bound<T>? other) => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain;
+    public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)
+        => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain;
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Value, Default, Domain);
 }
@@ -102,7 +103,8 @@ public static class Property {
 
     public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull {
         Seq<MemberExpression> chain = Chain(member.Body);
-        return Property<TState, T>.s_kept.FindOrAdd(Keyed(chain), () => Made(member, chain));
+        Key key = Keyed(chain);
+        return Property<TState, T>.s_kept.Find(key).IfNone(() => Property<TState, T>.s_kept.FindOrAdd(key, Made(member, chain, key)));
     }
 
     public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, T, Fin<TState>> write) where TState : notnull where T : notnull
@@ -110,7 +112,7 @@ public static class Property {
 
     public static Property<TState, T> Of<TState, T>(params Seq<MemberInfo> chain) where TState : notnull where T : notnull {
         ParameterExpression state = Expression.Parameter(typeof(TState));
-        return Of(Expression.Lambda<Func<TState, T>>(chain.Fold<Expression>(state, Expression.MakeMemberAccess), state));
+        return Of(Expression.Lambda<Func<TState, T>>(chain.Fold(state, static Expression (owner, member) => Expression.MakeMemberAccess(owner, member)), state));
     }
 
     public static Property<TState, T> Of<TState, TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member)
@@ -130,9 +132,9 @@ public static class Property {
         => shape switch {
             StateShape.Record { Members: var members } => members.Bind(member => member.Info.ToSeq().Bind(info => member.Shape switch {
                 StateShape.Record => Leaves<TState>(member.Shape, chain.Add(info)),
-                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => [member.Shape.Read(new Leaf<TState>(chain.Add(info)))],
+                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(chain.Add(info)))],
             })),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => [],
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
         };
 
     // --- [CHAINS]
@@ -163,15 +165,14 @@ public static class Property {
 
     // --- [FACTS]
 
-    private static Property<TState, T> Made<TState, T>(Expression<Func<TState, T>> member, Seq<MemberExpression> chain) where TState : notnull where T : notnull {
-        Key key = Keyed(chain);
+    private static Property<TState, T> Made<TState, T>(Expression<Func<TState, T>> member, Seq<MemberExpression> chain, Key key) where TState : notnull where T : notnull {
         Func<TState, T> read = member.Compile();
         Seq<(Type Type, Func<TState, Option<object>> Read)> owners = Owners<TState>(member.Parameters[0], chain);
-        Option<(StateShape Shape, Seq<StateShape.Member> Members)> facts = Facts(typeof(TState), chain);
-        Option<StateShape.Member> last = facts.Bind(static held => held.Members.Last);
+        Option<(StateShape Shape, Seq<StateMember> Members)> facts = Facts(typeof(TState), chain);
+        Option<StateMember> last = facts.Bind(static held => held.Members.Last);
         Option<Func<TState, Option<Domain<T>>>> ruled = Ruled<TState, T>(chain, owners);
         Domain<T> typical = facts.Map(held => Typical<T>(held.Shape, last.Bind(static member => member.Range))).IfNone(() => new Domain<T>.Any());
-        return new(key, last.Map(static held => held.Name).IfNone(() => chain.Last.Map(static link => StateShape.Worded(link.Member.Name)).IfNone("")), state => Optional(read(state))) {
+        return new(key, last.Map(static held => held.Name).IfNone(() => chain.Last.Map(static link => StateShape.Worded(link.Member.Name)).IfNone(static () => StateShape.Worded(typeof(TState).Name))), state => Optional(read(state))) {
             Help = last.Bind(static held => held.Help),
             Write = facts
                 .Bind(static held => held.Members.Traverse(static fact => fact.Written).As())
@@ -180,18 +181,18 @@ public static class Property {
                     .Rev()
                     .FoldM((object)value, (next, link) => link.Second.Read(state).ToFin(Fault.Of(UIReason.Missing, key)).Bind(owner => link.First(owner, next)))
                     .As()
-                    .Bind(made => made is TState whole ? FinSucc(whole) : Fault.Of(UIReason.Derived, made))),
+                    .Bind(made => made is TState whole ? Fin.Succ(whole) : Fault.Of(UIReason.Derived, made))),
             Domain = state => ruled.Bind(rule => rule(state)).IfNone(typical),
             Default = last.Bind(static held => held.Default).Bind(static rest => rest is T held ? Some(held) : None).Map<Func<TState, T>>(static rest => _ => rest),
         };
     }
 
-    private static Option<(StateShape Shape, Seq<StateShape.Member> Members)> Facts(Type root, Seq<MemberExpression> chain)
-        => chain.FoldM((Shape: StateShape.Of(root), Members: Seq<StateShape.Member>()), static (held, link) => held.Shape switch {
+    private static Option<(StateShape Shape, Seq<StateMember> Members)> Facts(Type root, Seq<MemberExpression> chain)
+        => chain.FoldM((Shape: StateShape.Of(root), Members: Seq<StateMember>()), static (held, link) => held.Shape switch {
             StateShape.Record { Members: var members } => members
                 .Find(member => member.Key == new Key.Named(link.Member.Name))
-                .Map(member => (Shape: member.Shape, Members: held.Members.Add(member))),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => None,
+                .Map(member => (member.Shape, Members: held.Members.Add(member))),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => None,
         }).As();
 
     private static Option<Func<TState, Option<Domain<T>>>> Ruled<TState, T>(Seq<MemberExpression> chain, Seq<(Type Type, Func<TState, Option<object>> Read)> owners)
@@ -203,13 +204,13 @@ public static class Property {
 
     private static Domain<T> Typical<T>(StateShape shape, Option<(double Low, double High)> range) where T : notnull
         => shape switch {
-            StateShape.Value { Quantity: var quantity }
-                => (quantity.Map(static held => s_presets.Find(preset => preset.Quantity == held).IfNone(() => new Scale(held))) || range.Map(static _ => Scale.Free))
+            StateShape.Value { Dimension: var quantity }
+                => (quantity.Map(static held => s_presets.Find(preset => preset.Dimension == held).IfNone(() => new Scale(held))) || range.Map(static _ => Scale.Free))
                     .Map(scale => range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
                     .Map<Domain<T>>(static scale => new Domain<T>.Measured(scale))
                     .IfNone(() => new Domain<T>.Any()),
             StateShape.Choice { Items: var items } => new Domain<T>.Offered(items.Choose(static item => item.Item is T offered ? Some(offered) : None)),
             StateShape.Cases { Instances: var instances } => new Domain<T>.Offered(instances.Choose(static item => item is T offered ? Some(offered) : None)),
-            StateShape.Record or StateShape.Sequence or StateShape.Optional => new Domain<T>.Any(),
+            StateShape.Record or StateShape.Sequence or StateShape.Maybe => new Domain<T>.Any(),
         };
 }

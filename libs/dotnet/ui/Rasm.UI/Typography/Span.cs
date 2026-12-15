@@ -24,9 +24,9 @@ public sealed record Span(string Text) {
 
     public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets) {
         Set<int> cuts = toSet(offsets);
-        return toSeq(runs.Offsets(0, static (start, run) => start + run.Text.Length, (run, start) => cuts.Filter(at => at > start && at < start + run.Text.Length).AsEnumerable()
-                .Prepend(start).Append(start + run.Text.Length).Window(2, edges => run with { Text = run.Text[(edges[0] - start)..(edges[1] - start)] }))
-            .SelectMany(identity).Where(static run => run.Text.Length > 0)).Strict();
+        return runs.Offsets(0, static (start, run) => start + run.Text.Length, (run, start) => toSeq(start.Cons(toSeq(cuts.Filter(at => at > start && at < start + run.Text.Length))).Add(start + run.Text.Length)
+                .Window(2, edges => run with { Text = run.Text[(edges[0] - start)..(edges[1] - start)] })))
+            .Flatten().Filter(static run => run.Text.Length > 0).Strict();
     }
 }
 
@@ -83,14 +83,14 @@ public sealed record TextFace : Monoid<TextFace> {
             Weight = rhs.Weight | Weight,
             Width = rhs.Width | Width,
             Italic = rhs.Italic | Italic,
-            Variations = Variations.AddOrUpdateRange(rhs.Variations),
+            Variations = Variations.Union(rhs.Variations, static (_, _, stated) => stated),
             LetterSpacing = rhs.LetterSpacing | LetterSpacing,
             LineHeight = rhs.LineHeight | LineHeight,
             Underline = rhs.Underline | Underline,
             StrikeThrough = rhs.StrikeThrough | StrikeThrough,
             Variant = rhs.Variant | Variant,
-            Features = Features.AddOrUpdateRange(rhs.Features),
-            Palette = Palette.AddOrUpdateRange(rhs.Palette),
+            Features = Features.Union(rhs.Features, static (_, _, stated) => stated),
+            Palette = Palette.Union(rhs.Palette, static (_, _, stated) => stated),
             Background = rhs.Background | Background,
             Halo = rhs.Halo | Halo,
             Stroked = rhs.Stroked | Stroked,

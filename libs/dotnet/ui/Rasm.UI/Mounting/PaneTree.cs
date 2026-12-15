@@ -26,9 +26,10 @@ internal sealed record PaneTree {
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
     private readonly Lazy<Seq<(ItemPicture.Live Picture, SKSize Size)>> _pictured;
 
-    internal PaneTree(Key pane, Tier tier, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode layout, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments) {
-        (Pane, Tier, _pass, Outlines, Layout, Places, Fragments) = (pane, tier, pass, outlines, layout, places, fragments);
-        _swept = new Lazy<Unit>(fun(outlines.Evict));
+    internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
+        Option<Slot<OutlineKey, Outline>> outlines = default) {
+        (Pane, Tier, _pass, Outlines, Layout, Places, Fragments) = (pane, tier, pass, outlines.IfNone(static () => new Slot<OutlineKey, Outline>(static value => value.Dispose())), layout, places, fragments);
+        _swept = new Lazy<Unit>(fun(Outlines.Evict));
         _pictured = new(() => Index.Values.ToSeq().Choose(static layout => layout.View.Case<LivePicture>().Map(slot => (slot.Picture, layout.Frame.Size))).Strict());
         SolvedTheme theme = layout.Cascade.Theme;
         (RgbConfiguration gamut, RgbConfiguration standard) = (theme.Theme.Palette.Gamut.Rgb, RgbConfiguration.StandardRgb);
@@ -62,7 +63,7 @@ internal sealed record PaneTree {
     internal PaneColors Colors => Layout.Cascade.Colors;
     internal SKRect Window => SKRect.Create(Layout.Frame.Size);
     internal HashMap<Seq<Key>, LayoutNode> Index => Places.Index;
-    internal Seq<LayoutNode> Drawn => (Layout.Cons(Fragments.Values.ToSeq())).Strict();
+    internal Seq<LayoutNode> Drawn => Layout.Cons(Fragments.Values.ToSeq()).Strict();
     internal Seq<LayoutNode> Timed => Bearing(NodeTrait.Timed);
     internal Seq<LayoutNode> Expiring => Bearing(NodeTrait.Expiring);
     internal Seq<LayoutNode> Pointing => Bearing(NodeTrait.Pointing).Rev();
@@ -134,8 +135,7 @@ internal sealed record PaneTree {
 
     internal PaneTree Flown(Key pane, LayoutNode node) {
         LayoutNode rooted = (node with { Frame = SKRect.Create(node.Frame.Size) }).Cornered();
-        return new PaneTree(pane, Tier, _pass, new Slot<OutlineKey, Outline>(static value => value.Dispose()), rooted,
-            new Placements(toHashMap(rooted.Preorder.Map(static held => (held.Path, held))), [], SKRect.Create(rooted.Frame.Size)), [], []);
+        return new PaneTree(pane, Tier, _pass, rooted, new Placements(toHashMap(rooted.Preorder.Map(static held => (held.Path, held))), [], SKRect.Create(rooted.Frame.Size)), [], []);
     }
 
     internal static LayoutNode Fragmented(LayoutPass pass, LayoutNode plot, View overlay, Option<LayoutNode> held)
@@ -153,7 +153,8 @@ internal sealed record PaneTree {
 
     internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));
 
-    internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
+    internal Option<SKRect> Visible(Seq<Key> path)
+        => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
 
     internal SKSize Preferred(SKSize offered) => Layouts.Preferred(_pass with { Prior = [] }, Layout, offered);
 
@@ -166,7 +167,7 @@ internal sealed record PaneTree {
         });
 
     internal SKPoint Shift(LayoutNode parent, LayoutNode child)
-        => child.View.Sizing.Sticks.Bind(_ => Places.Find(parent.Path)).Map(place => place.Within(parent, child, Offsets).Origin - NodePlace.Absolute(parent.Frame, place.Origin).Location)
+        => child.View.BoxSizing.Sticks.Bind(_ => Places.Find(parent.Path)).Map(place => place.Within(parent, child, Offsets).Origin - NodePlace.Absolute(parent.Frame, place.Origin).Location)
             .IfNone(() => NodePlace.Scrolled(parent, child, Offsets));
 
     internal bool Owned(Seq<Key> path) => Owner(path).IsSome;
@@ -195,16 +196,16 @@ internal sealed record PaneTree {
         SolvedTheme theme = Layout.Cascade.Theme;
         return (
             hosting.Choose(held => held.Layout.Style.Backdrop.Map(backdrop => backdrop switch {
-                Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme[new Length.Gaps(blur.Radius)] },
-                Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Spacing = theme[new Length.Gaps(glass.Spacing)] },
+                Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme.Points(new Metric.Gaps(blur.Radius)) },
+                Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Spacing = theme.Points(new Metric.Gaps(glass.Spacing)) },
                 Backdrop.Solid => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground),
             })).Strict(),
             toHashMap(hosting.Choose(static held => held.Layout.View.Case<View.Native>().Map(native => (native.Control, (held.Frame, held.Place.Clip))))),
             hosting.Choose(held =>
                 from backdrop in held.Layout.Style.Backdrop
                 from reach in backdrop switch {
-                    Backdrop.Glass glass => Some(glass.Refraction.IfNone(0f) + theme[new Length.Gaps(glass.Spacing)]),
-                    Backdrop.Blur blur => Some(theme[new Length.Gaps(blur.Radius)]),
+                    Backdrop.Glass glass => Some(glass.Refraction.IfNone(0f) + theme.Points(new Metric.Gaps(glass.Spacing))),
+                    Backdrop.Blur blur => Some(theme.Points(new Metric.Gaps(blur.Radius))),
                     Backdrop.Solid => None,
                 }
                 from bounds in Bounds(held.Layout.Path)
@@ -229,8 +230,8 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
             new WalkState(offsets, prior.Exists(held => !held.Layout.Cascade.Theme.Equals(main.Cascade.Theme)), Covered: false, prior.Map(static held => held.Index).IfNone([]), []));
         Seq<(Seq<Key> Plot, Option<SKRect> Was, LayoutNode Laid)> fragments = prior.Map(held => toSeq(held.Fragments.AsIterable()).Choose(entry =>
             walked.Index.Find(entry.Key).Map(plot => (entry.Key, Damage.Reached(held, entry.Key, entry.Value), PaneTree.Fragmented(pass, plot, entry.Value.View, Some(entry.Value)))))).IfNone([]).Strict();
-        PaneTree tree = new(content.Pane, content.Tier, pass, prior.Map(static held => held.Outlines).IfNone(() => new Slot<OutlineKey, Outline>(static value => value.Dispose())), main,
-            new Placements(walked.Index, offsets, window), offsets, toHashMap(fragments.Map(static held => (held.Plot, held.Laid))));
+        PaneTree tree = new(content.Pane, content.Tier, pass, main, new Placements(walked.Index, offsets, window), offsets, toHashMap(fragments.Map(static held => (held.Plot, held.Laid))),
+            prior.Map(static held => held.Outlines));
         return new(tree, new Damage(walked.Damage + fragments.Bind(held => Damage.Reached(tree, held.Plot, held.Laid) switch {
             var now when now == held.Was => Seq<SKRect>(),
             var now => held.Was.ToSeq() + now.ToSeq(),

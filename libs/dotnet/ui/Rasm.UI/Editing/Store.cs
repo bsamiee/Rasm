@@ -9,11 +9,14 @@ namespace Rasm.UI.Editing;
 
 [SmartEnum]
 public sealed partial class EditPhase {
-    public static readonly EditPhase Begin = new(), Preview = new(), Step = new(), Commit = new(), Cancel = new();
+    public static readonly EditPhase Begin = new();
+    public static readonly EditPhase Preview = new();
+    public static readonly EditPhase Step = new();
+    public static readonly EditPhase Commit = new();
+    public static readonly EditPhase Cancel = new();
 }
 
 public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : notnull {
-    public static Edit<T> To(EditPhase phase, T value) => new(phase, _ => value);
 
     public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull
         => new(Phase, outer => read(outer).ToFin(Fault.Of(UIReason.Missing, typeof(T))).Bind(Change).Bind(next => write(outer, next)));
@@ -32,6 +35,14 @@ public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+public static class Edit {
+    public static Edit<T> To<T>(EditPhase phase, T value) where T : notnull => new(phase, _ => value);
+}
+
+public static class Store {
+    public static IO<Store<T>> Open<T>(StateSource<T> source) where T : notnull => Store<T>.Opened(source);
+}
+
 public static class StateSource {
 
     // --- [SOURCES]
@@ -47,23 +58,21 @@ public static class StateSource {
     }
 
     public static StateSource<T> Deferred<T>(StateSource<T> source, Source<bool> applied) where T : notnull {
-        Atom<Seq<Commit<T>>> draft = Atom(Seq<Commit<T>>());
+        Atom<(Seq<Commit<T>> Pending, Seq<Commit<T>> Taken)> draft = Atom((Pending: Seq<Commit<T>>(), Taken: Seq<Commit<T>>()));
         Conduit<Unit, Unit> drafted = Conduit.make(Buffer<Unit>.Newest(1));
+        IO<Seq<Commit<T>>> taken = draft.SwapIO(static held => (Pending: Seq<Commit<T>>(), Taken: held.Pending)).Map(static held => held.Taken);
         IO<Seq<T>> read =
             from targets in source.Read
             from held in draft.ValueIO
-            select held.Fold(targets, static (shown, commit) => shown.Traverse(commit.Change).As().IfFail(shown));
+            select held.Pending.Fold(targets, static (shown, commit) => shown.Traverse(commit.Change).As().IfFail(shown));
         return new(
             read,
             Source.merge(source.Changed, drafted.Source, new Source<Unit>(applied.runSource.Bind(flag =>
-                from held in draft.ValueIO
-                from _ in draft.SwapIO(now => now.Skip(held.Count))
-                from __ in when(flag, held.MapM(source.Write).Map(static _ => unit)).As()
-                select unit))),
+                taken.Bind(held => when(flag, held.MapM(source.Write).Map(static _ => unit)).As())))),
             commit =>
                 from shown in read
                 from _ in IO.lift(() => shown.Traverse(commit.Change).As())
-                from __ in draft.SwapIO(held => held.Add(commit))
+                from __ in draft.SwapIO(held => (held.Pending.Add(commit), held.Taken))
                 from ___ in drafted.Post(unit)
                 select unit);
     }
@@ -143,7 +152,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     // --- [LIFETIME]
 
-    public static IO<Store<T>> Open(StateSource<T> source)
+    internal static IO<Store<T>> Opened(StateSource<T> source)
         => from targets in source.Read
            let store = new Store<T>(source, targets)
            from following in source.Changed.ReduceIO(unit, (_, _) => store.Followed.Map(static done => Reduced.Continue(done))).Fork()
@@ -153,7 +162,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
     public void Dispose()
         => ignore((
             from held in _held.SwapIO(Ended)
-            from _ in held.Writes.MapM(write => Written(write))
+            from _ in held.Writes.MapM(Written)
             from following in _following.ValueIO
             from __ in following.Map(static fork => fork.Cancel).IfNone(unitIO)
             from ___ in _changes.Complete()
@@ -163,11 +172,11 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private IO<Unit> Edited(Property<T> property, Edit<T> edit)
         => from held in _held.SwapIO(held => Next(held, property.Key, property.Name, edit))
-           from _ in held.Writes.MapM(write => Written(write))
-           from __ in (held.Writes switch {
+           from _ in held.Writes.MapM(Written)
+           from __ in held.Writes switch {
                { IsEmpty: true } => _changes.Post(Shown(held)),
                _ => Followed,
-           })
+           }
            select unit;
 
     private IO<Unit> Written((Key Key, Commit<T> Commit) write)

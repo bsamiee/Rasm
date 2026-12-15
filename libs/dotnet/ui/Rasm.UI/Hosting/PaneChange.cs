@@ -16,13 +16,16 @@ namespace Rasm.UI.Hosting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum Touches { None = 0, Press = 1, Menu = 2, Scroll = 4, Magnify = 8 }
+public enum Touches { None = 0, Press = 1, Menu = 1 << 1, Scroll = 1 << 2, Magnify = 1 << 3 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class PanePlane {
-    public static readonly PanePlane Docked = new(), Above = new(), Window = new(), Framed = new();
+    public static readonly PanePlane Docked = new();
+    public static readonly PanePlane Above = new();
+    public static readonly PanePlane Window = new();
+    public static readonly PanePlane Framed = new();
 }
 
 public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes) {

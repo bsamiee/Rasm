@@ -17,8 +17,6 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
     // --- [CONSTANTS]
 
     private const float AlignWeight = 5f;
-    private const float HorizontalOrthogonalWeight = 30f;
-    private const float VerticalOrthogonalWeight = 2f;
 
     // --- [ORDER]
 
@@ -87,7 +85,7 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
         float overlap = float.Min(exit.Right, entry.Right) - float.Max(exit.Left, entry.Left);
         float aligned = float.Min(exit.Bottom, entry.Bottom) - float.Max(exit.Top, entry.Top);
         float gap = float.Max(0f, float.Max(entry.Top - exit.Bottom, exit.Top - entry.Bottom));
-        float weight = toward.Along.Map(horizontal: HorizontalOrthogonalWeight, vertical: VerticalOrthogonalWeight);
+        float weight = toward.Along.Map(horizontal: 30f, vertical: 2f);
         float ahead = float.Hypot(float.Max(0f, entry.Left - exit.Right), gap);
         return (Ahead: entry.Left >= exit.Right || (entry.Left >= exit.Left && entry.Right > exit.Right && aligned > 0f), Aligned: aligned, Overlap: overlap) switch {
             (false, _, _) => None,

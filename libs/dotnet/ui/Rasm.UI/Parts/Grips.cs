@@ -148,7 +148,8 @@ public static class Grips {
 
     private static UnitPoint Unit(Vector2 at) => new(Fraction.Clamped(at.X), Fraction.Clamped(at.Y));
 
-    private static UnitLine Slid(UnitLine line, Vector2 by) => Translated(line, Vector2.Clamp(by, -Vector2.Min(line.From.Vector, line.To.Vector), Vector2.One - Vector2.Max(line.From.Vector, line.To.Vector)));
+    private static UnitLine Slid(UnitLine line, Vector2 by)
+        => Translated(line, Vector2.Clamp(by, -Vector2.Min(line.From.Vector, line.To.Vector), Vector2.One - Vector2.Max(line.From.Vector, line.To.Vector)));
 
     private static UnitLine Translated(UnitLine line, Vector2 kept) => new(Unit(line.From.Vector + kept), Unit(line.To.Vector + kept));
 

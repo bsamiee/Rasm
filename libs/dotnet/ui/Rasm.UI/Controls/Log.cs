@@ -45,9 +45,9 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         Seq<Key> keys = runs.Map(static run => run.Entry.Key).Strict();
         Func<Key, View> lined = key => Line(culture, found, stamp, keyed[key]);
         Part.Choose choose = new(keys, Chosen);
-        View listed = Wrap ? choose.Drawn(member => new View.Stack(PhysicalAxis.Vertical, keys.Map(key => member(lined(key), key)))) : choose.Listed(PhysicalAxis.Vertical, lined);
-        return new View.Stack(PhysicalAxis.Vertical,
-            Bar(culture).ToSeq().Add(new View.Scroll(PhysicalAxis.Vertical, listed with {
+        View listed = Wrap ? choose.Drawn(member => new Flex(PhysicalAxis.Vertical, keys.Map(key => member(lined(key), key)))) : choose.Listed(PhysicalAxis.Vertical, lined);
+        return new Flex(PhysicalAxis.Vertical,
+            Bar(culture).ToSeq().Add(new Scroll(PhysicalAxis.Vertical, listed with {
                 Behavior = listed.Behavior with {
                     Lift = Lift.Text(key => keyed.Find(key).Map(run => string.Join(' ', Stamped(stamp, run.Entry).ToSeq() + run.Entry.Source.ToSeq() + Seq(run.Entry.Message)))),
                 },
@@ -65,43 +65,42 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
 
     private Option<string> Stamped(Option<LocalTimePattern> stamp, LogEntry entry) => stamp.Map(pattern => pattern.Format(entry.At.InZone(Zone).TimeOfDay));
 
-    private View Line(CultureInfo culture, Search found, Option<LocalTimePattern> stamp, (LogEntry Entry, int Count) run)
-        => new View.Stack(PhysicalAxis.Horizontal,
-            Stamped(stamp, run.Entry).Map(static text => (View)new View.Text(text) { Role = TypeRole.Code }).ToSeq()
-            + Seq<View>(new View.Layers { Style = new(StyleRole.Status) { States = Signal(run.Entry.Level), Opacity = Signal(run.Entry.Level).IsEmpty ? Fraction.MinValue : Fraction.MaxValue } })
-            + run.Entry.Source.Map(source => (View)new View.Text(found.Marked(source, culture)) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
-            + Seq<View>(new View.Text(found.Marked(run.Entry.Message, culture)) { Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) } }.Stretched(PhysicalAxis.Horizontal))
-            + run.Entry.Fields.ToSeq().Map(static field => (View)new View.Stack(PhysicalAxis.Horizontal, new View.Text(field.Key) { Role = TypeRole.Note }, new View.Text(field.Value) { Role = TypeRole.Code }) { Style = new(StyleRole.Chip) })
-            + (run.Count > 1 ? Seq<View>(new View.Text(run.Count.ToString(culture)) { Style = new(StyleRole.Badge) }) : [])) {
-            Style = Style.None with { States = Signal(run.Entry.Level) },
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+    private Flex Line(CultureInfo culture, Search found, Option<LocalTimePattern> stamp, (LogEntry Entry, int Count) run)
+        => new(PhysicalAxis.Horizontal,
+            Stamped(stamp, run.Entry).Map(static text => (View)new Text(text) { Role = TypeRole.Code }).ToSeq()
+            + Seq<View>(new Layers { Style = new(StyleRole.Status) { States = Signal(run.Entry.Level), Opacity = Signal(run.Entry.Level).IsEmpty ? Fraction.MinValue : Fraction.MaxValue } })
+            + run.Entry.Source.Map(source => (View)new Text(found.Marked(source, culture)) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
+            + Seq(new Text(found.Marked(run.Entry.Message, culture)) { Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) } }.Stretched(PhysicalAxis.Horizontal))
+            + run.Entry.Fields.ToSeq().Map(static field => (View)new Flex(PhysicalAxis.Horizontal, new Text(field.Key) { Role = TypeRole.Note }, new Text(field.Value) { Role = TypeRole.Code }) { Style = new(StyleRole.Chip) })
+            + (run.Count > 1 ? Seq<View>(new Text(run.Count.ToString(culture)) { Style = new(StyleRole.Badge) }) : [])) {
+            Style = Look.None with { States = Signal(run.Entry.Level) },
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
 
     private Option<View> Bar(CultureInfo culture)
-        => (Levels.Map(levels => Level(culture, levels)).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Form = ControlForm.Search }).ToSeq()) switch {
+        => (Levels.Map(levels => toSeq(Entries.CountBy(static entry => entry.Level).OrderBy(static group => group.Key))
+                    .Map(static group => (Level: group.Key, Name: group.Key.ToString(), Count: group.Value))
+                    .Map(group => (View)new Toggle(new Bound<bool>(new Key.Named(group.Name), group.Name, levels.Value.Map(shown => shown.Contains(group.Level)), edit => levels.Edited(edit.In<HashSet<EventLevel>>(
+                        shown => Some(shown.Contains(group.Level)),
+                        (shown, on) => on ? shown.TryAdd(group.Level) : shown.Remove(group.Level)))) {
+                        Settable = levels.Settable,
+                    }) {
+                        Form = ControlForm.Button,
+                        Content = [
+                            new Layers { Style = new(StyleRole.Status) { States = Signal(group.Level) } },
+                            new Text(Messages.Of(typeof(View).Assembly).Write(culture, group.Name)),
+                            new Text(group.Count.ToString(culture)) { Role = TypeRole.Note },
+                        ],
+                    }))
+                .IfNone([])
+            + Query.Map(static query => (View)new TextField(query) { Form = ControlForm.Search }).ToSeq()) switch {
             { IsEmpty: true } => None,
-            var bar => Some<View>(new View.Stack(PhysicalAxis.Horizontal, bar) {
-                Style = new(StyleRole.Toolbar),
-                Sizing = BoxSizing.Content with { Width = Sizing.Fill },
-                Spoken = Accessible.Derived with { Role = AccessRole.Toolbar },
-            }),
-        };
-
-    private Seq<View> Level(CultureInfo culture, Bound<HashSet<EventLevel>> levels)
-        => toSeq(Entries.CountBy(static entry => entry.Level).OrderBy(static group => group.Key))
-            .Map(static group => (Level: group.Key, Name: group.Key.ToString(), Count: group.Value))
-            .Map(group => (View)new Toggle(new Bound<bool>(new Key.Named(group.Name), group.Name, levels.Value.Map(shown => shown.Contains(group.Level)), edit => levels.Edited(edit.In<HashSet<EventLevel>>(
-                shown => Some(shown.Contains(group.Level)),
-                (shown, on) => on ? shown.TryAdd(group.Level) : shown.Remove(group.Level)))) {
-                Settable = levels.Settable,
-            }) {
-                Form = ControlForm.Button,
-                Content = [
-                    new View.Layers { Style = new(StyleRole.Status) { States = Signal(group.Level) } },
-                    new View.Text(Messages.Of(typeof(View).Assembly).Write(culture, group.Name)),
-                    new View.Text(group.Count.ToString(culture)) { Role = TypeRole.Note },
-                ],
-            });
+                var bar => Some<View>(new Flex(PhysicalAxis.Horizontal, bar) {
+                    Style = new(StyleRole.Toolbar),
+                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                    Spoken = Accessible.Derived with { Role = AccessRole.Toolbar },
+                }),
+            };
 
     private static HashSet<StyleState> Signal(EventLevel level)
         => level switch {

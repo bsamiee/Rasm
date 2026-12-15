@@ -2,7 +2,6 @@ using System.Linq.Expressions;
 using System.Reflection;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Thinktecture.Internal;
 
 namespace Rasm.UI.Editing.Properties;
 
@@ -22,36 +21,38 @@ public closed record Domain<T> where T : notnull {
     private static readonly ParameterExpression s_current = Expression.Parameter(typeof(Option<T>));
     private static readonly ParameterExpression s_given = Expression.Parameter(typeof(double));
     private static readonly Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> s_number = Crossing();
-    private static readonly Quantity s_quantity = StateShape.Of<T>() switch {
-        StateShape.Value { Quantity: var quantity } => quantity.IfNone(Scale.Free.Quantity),
-        StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Optional => Scale.Free.Quantity,
+    private static readonly Dimension s_quantity = StateShape.Of<T>() switch {
+        StateShape.Value { Dimension: var quantity } => quantity.IfNone(Scale.Free.Dimension),
+        StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => Scale.Free.Dimension,
     };
 
-    public static Option<double> Number(T value) => s_number.Map(number => number.Read(value));
+    internal static Option<double> Number(T value) => s_number.Map(number => number.Read(value));
 
-    public static Option<Fin<T>> Numbered(Option<T> current, double number) => s_number.Map(crossing => crossing.Written(current, number));
+    internal static Option<Fin<T>> Numbered(Option<T> current, double number) => s_number.Map(crossing => crossing.Written(current, number));
 
     private static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossing()
-        => (typeof(T), MetadataLookup.Find(typeof(T))) switch {
-            ( { IsEnum: false } number, _) when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
+        => typeof(T) switch {
+            { IsEnum: false } number when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
                 => (Reading(Expression.Convert(s_held, typeof(double))), Guarded(Making<T>(Cast(number)))),
-            ( { } wrapped, Metadata.Keyed.ValueObject { KeyType: var key, ConvertToKeyExpression: var keyed })
-                when Type.GetTypeCode(key) is >= TypeCode.SByte and <= TypeCode.Decimal
-                && wrapped.GetMethod(nameof(Fraction.Validated), BindingFlags.Public | BindingFlags.Static, [key]) is { } factory && factory.ReturnType == typeof(Fin<T>)
-                => (Reading(Expression.Convert(Expression.Invoke(keyed, s_held), typeof(double))), Checked(Making<Fin<T>>(Expression.Call(factory, Cast(key))))),
-            ( { } quantity, _) when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
+            { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
                 => (Reading(Expression.Call(((Func<UnitsNet.IQuantity, double>)Based).Method, Expression.Convert(s_held, typeof(UnitsNet.IQuantity)))), Guarded(Unitized)),
-            ( { } span, _) when span == typeof(NodaTime.Duration)
-                => (Reading(Expression.Property(s_held, nameof(NodaTime.Duration.TotalSeconds))),
+            { } span when span == typeof(NodaTime.Duration)
+                => (Reading(Expression.Invoke((Expression<Func<NodaTime.Duration, double>>)(static held => held.TotalSeconds), s_held)),
                     Guarded(Making<T>(Expression.Call(((Func<double, NodaTime.Duration>)NodaTime.Duration.FromSeconds).Method, s_given)))),
-            _ => None,
+            { } wrapped => StateShape.Keyed(wrapped)
+                .Filter(static keyed => Type.GetTypeCode(keyed.Key) is >= TypeCode.SByte and <= TypeCode.Decimal)
+                .Bind(keyed => Optional(wrapped.GetMethod(nameof(Fraction.Validated), BindingFlags.Public | BindingFlags.Static, [keyed.Key]))
+                    .Filter(static factory => factory.ReturnType == typeof(Fin<T>))
+                    .Map(factory => (
+                        Reading(Expression.Convert(Expression.Call(s_held, keyed.Read), typeof(double))),
+                        Guarded(Making<Fin<T>>(Expression.Call(factory, Cast(keyed.Key))))))),
         };
 
     private static Func<T, double> Reading(Expression body) => Expression.Lambda<Func<T, double>>(body, s_held).Compile();
 
     private static Func<Option<T>, double, TMade> Making<TMade>(Expression body) => Expression.Lambda<Func<Option<T>, double, TMade>>(body, s_current, s_given).Compile();
 
-    private static Expression Cast(Type target)
+    private static UnaryExpression Cast(Type target)
         => Type.GetTypeCode(target) switch {
             >= TypeCode.SByte and <= TypeCode.UInt64
                 => Expression.ConvertChecked(
@@ -62,17 +63,17 @@ public closed record Domain<T> where T : notnull {
     private static Func<Option<T>, double, Fin<T>> Guarded(Func<Option<T>, double, T> made)
         => (current, number) => Try.lift(() => made(current, number)).Run().MapFail(_ => Fault.Of(UIReason.Range, number));
 
-    private static Func<Option<T>, double, Fin<T>> Checked(Func<Option<T>, double, Fin<T>> made)
-        => (current, number) => Try.lift(() => made(current, number)).Run().MapFail(_ => Fault.Of(UIReason.Range, number)).Bind(static held => held);
+    private static Func<Option<T>, double, Fin<T>> Guarded(Func<Option<T>, double, Fin<T>> made)
+        => (current, number) => Try.lift(() => made(current, number)).Run().MapFail(_ => Fault.Of(UIReason.Range, number));
 
-    private static double Based(UnitsNet.IQuantity quantity) => UnitsNet.QuantityInfoExtensions.ConvertValueToBaseUnit(quantity.QuantityInfo[quantity.UnitKey], quantity.Value).ToDouble();
+    private static double Based(UnitsNet.IQuantity quantity)
+        => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(quantity.UnitKey).ConversionToBase.Evaluate(quantity.Value).ToDouble();
 
     private static T Unitized(Option<T> current, double number) {
         UnitsNet.UnitInfo unit = current
-            .Map(static held => (UnitsNet.IQuantity)held)
-            .Map(static held => held.QuantityInfo[held.UnitKey])
+            .Map(static held => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(((UnitsNet.IQuantity)held).UnitKey))
             .IfNone(static () => UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(typeof(T)).BaseUnitInfo);
-        return (T)unit.From(UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(unit, number));
+        return (T)unit.From(unit.ConversionFromBase.Evaluate(number));
     }
 
     // --- [VALUES]
@@ -81,7 +82,7 @@ public closed record Domain<T> where T : notnull {
         => Number(value)
             .Map(number => format.Write(
                 this switch {
-                    Measured { Scale.Quantity: var quantity } => quantity,
+                    Measured { Scale: var scale } => scale.Dimension,
                     Any or Offered or Text or File => s_quantity,
                 },
                 number))
@@ -98,7 +99,7 @@ public closed record Domain<T> where T : notnull {
             Measured { Scale: { Ends: ( > double.NegativeInfinity and var low, < double.PositiveInfinity) } scale }
                 => Fraction.Partition(count).Choose(share => Numbered(current, scale.Moved(low, (float)share, Gear.Normal)).Bind(static made => made.ToOption())),
             Measured => [],
-            Offered { Items: var items } => Fraction.Partition(count).Choose(share => items.At((int)float.Round((float)share * int.Max(items.Count - 1, 0)))).Distinct(),
+            Offered { Items: var items } => Fraction.Partition(count).Choose(share => items.At((int)float.Round((float)share * int.Max(items.Count - 1, 0), MidpointRounding.ToEven))).Distinct(),
             Any or Text or File => [],
         };
 
@@ -126,7 +127,9 @@ public sealed record TextRules {
 
 [SmartEnum]
 public sealed partial class FileChoice {
-    public static readonly FileChoice Open = new(), Save = new(), Folder = new();
+    public static readonly FileChoice Open = new();
+    public static readonly FileChoice Save = new();
+    public static readonly FileChoice Folder = new();
 }
 
 public sealed record FileRules(FileChoice Choice) {
@@ -141,6 +144,12 @@ public sealed record DomainRule<TState> where TState : notnull {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Domain {
+    public static Option<double> Number<T>(T value) where T : notnull => Domain<T>.Number(value);
+
+    public static Option<Fin<T>> Numbered<T>(Option<T> current, double number) where T : notnull => Domain<T>.Numbered(current, number);
+}
 
 public static class DomainRule {
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Scale> scale) where TState : notnull where T : notnull
@@ -159,8 +168,7 @@ public static class DomainRule {
         => new(Property.Keyed(member), state => new Domain<T>.File(file(state)));
 
     public static Seq<DomainRule<TState>> Each<TState, TMember, T>(Expression<Func<TState, TMember>> member, Func<TState, Scale> scale, params Seq<Expression<Func<TMember, T>>> channels)
-        where TState : notnull where T : notnull
-        => channels.Map(channel => Of(Expression.Lambda<Func<TState, T>>(Grafted(channel.Body, member.Body), member.Parameters), scale));
+        where TState : notnull where T : notnull => channels.Map(channel => Of(Expression.Lambda<Func<TState, T>>(Grafted(channel.Body, member.Body), member.Parameters), scale));
 
     private static Expression Grafted(Expression channel, Expression member)
         => channel switch {

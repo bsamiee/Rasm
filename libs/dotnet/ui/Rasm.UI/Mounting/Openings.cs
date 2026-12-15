@@ -1,8 +1,10 @@
 using Rasm.UI.Editing;
+using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI.Mounting;
 
@@ -38,7 +40,8 @@ internal sealed record Openings {
                 Trigger = new Trigger.Secondary(),
                 Tier = Tier.Menu,
             })),
-            View => None,
+            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted or View.Mark or View.Text or View.Glyph or View.Image
+                or View.Native or View.Component => None,
         }).Strict();
 
     internal Seq<OpenedView> Layers(HitMap map) => Triggered(map).Filter(held => Open.ContainsKey(held.Anchor));

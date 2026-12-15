@@ -11,12 +11,12 @@ namespace Rasm.UI.Hosting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public interface IPaneHost : IDisposable {
-    IO<Stage> Stage { get; }
-    IO<HostAppearance> Appearance { get; }
+    public IO<Stage> Stage { get; }
+    public IO<HostAppearance> Appearance { get; }
 
-    IO<Unit> Listen(Func<HostSignal, IO<bool>> answer);
-    IO<Unit> Apply(Seq<PaneChange> changes);
-    IO<Unit> Run(bool frames);
+    public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer);
+    public IO<Unit> Apply(Seq<PaneChange> changes);
+    public IO<Unit> Run(bool frames);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -39,7 +39,10 @@ public closed record HostSignal {
 
 [SmartEnum]
 public sealed partial class DisplayChoice {
-    public static readonly DisplayChoice MoreContrast = new(), LessTransparency = new(), LessMotion = new(), WithoutColor = new();
+    public static readonly DisplayChoice MoreContrast = new();
+    public static readonly DisplayChoice LessTransparency = new();
+    public static readonly DisplayChoice LessMotion = new();
+    public static readonly DisplayChoice WithoutColor = new();
 }
 
 public sealed record HostAppearance(Palette Palette, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, Shaping Shaping) {

@@ -20,7 +20,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         return new(
             host.Palette,
             new Metrics(host.ControlHeight),
-            scale with { Stated = [(TypeRole.Code, scale[TypeRole.Code] with { Face = host.CodeFace })] },
+            scale with { Stated = [(TypeRole.Code, scale.Styled(TypeRole.Code) with { Face = host.CodeFace })] },
             new Rounding(host.CornerShare));
     }
 
@@ -58,7 +58,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         (float Size, double Scale, float Control, double Steps, float Share, float Most) tokens = (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share, Rounding.Most);
         Unicolour ground = Palette.Ground.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         Unicolour ink = Palette.Ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
-        HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale[role]))));
+        HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
         return (
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity, >= 0f),
                 UIReason.Range, tokens),
@@ -75,7 +75,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
                 ground,
                 held.Inks.Add(Ink.Faint, new Unicolour(Palette.Gamut, ColourSpace.Rgb, ink.Rgb.Tuple, (float)Palette.Faint)),
                 held.Accent,
-                (Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Rest), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Hover), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Press)),
+                (Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Resting), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Hover), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Press)),
                 types,
                 held.Stem));
     }
@@ -113,7 +113,7 @@ public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) 
     public (double Strong, double Soft, double Mark) Contrast { get; init; } = (7d, 4.5d, 3d);
     public (double Strong, double Soft, double Mark) MoreContrast { get; init; } = (10d, 7d, 4.5d);
     public double Distinction { get; init; } = 0.02d;
-    public (int Rest, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
+    public (int Resting, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
     public Fraction Faint { get; init; } = new(0.38f);
     public Configuration Gamut { get; init; } = Configuration.Default;
 
@@ -124,12 +124,19 @@ public readonly record struct Hue(double Degrees);
 
 [SmartEnum]
 public sealed partial class PaletteHue {
-    public static readonly PaletteHue Accent = new(), Changed = new(), Good = new(), Warning = new(), Failed = new();
+    public static readonly PaletteHue Accent = new();
+    public static readonly PaletteHue Changed = new();
+    public static readonly PaletteHue Good = new();
+    public static readonly PaletteHue Warning = new();
+    public static readonly PaletteHue Failed = new();
 }
 
 [SmartEnum]
 public sealed partial class Ink {
-    public static readonly Ink Strong = new(), Soft = new(), Mark = new(), Faint = new();
+    public static readonly Ink Strong = new();
+    public static readonly Ink Soft = new();
+    public static readonly Ink Mark = new();
+    public static readonly Ink Faint = new();
 }
 
 public sealed record Metrics(float Control, double Ratio = 1.5d) {
@@ -139,30 +146,36 @@ public sealed record Metrics(float Control, double Ratio = 1.5d) {
     public double Compact { get; init; } = 0.8d;
     public HashMap<Gap, float> Stated { get; init; }
 
-    public float this[Gap gap] => Stated.Find(gap).IfNone(() => float.Round((float)(Control * First * double.Pow(Ratio, gap.Step))));
+    public float Points(Gap gap) => Stated.Find(gap).IfNone(() => float.Round((float)(Control * First * double.Pow(Ratio, gap.Step)), MidpointRounding.ToEven));
 }
 
 [SmartEnum]
 public sealed partial class Gap {
-    public static readonly Gap Row = new(0), Cell = new(1), Inner = new(2), Float = new(3), Inset = new(4), Group = new(4), Margin = new(5);
+    public static readonly Gap Row = new(0);
+    public static readonly Gap Cell = new(1);
+    public static readonly Gap Inner = new(2);
+    public static readonly Gap Float = new(3);
+    public static readonly Gap Inset = new(4);
+    public static readonly Gap Group = new(4);
+    public static readonly Gap Margin = new(5);
 
     public int Step { get; }
 }
 
-public closed record Length {
-    public sealed record Gaps(Measure Measure) : Length;
+public closed record Metric {
+    public sealed record Gaps(Measure Measure) : Metric;
 
-    public sealed record Controls(float Times) : Length;
+    public sealed record Controls(float Times) : Metric;
 
-    public sealed record Icons(float Times) : Length;
+    public sealed record Icons(float Times) : Metric;
 
-    public sealed record Stems(float Times) : Length;
+    public sealed record Stems(float Times) : Metric;
 
-    public sealed record Points(float Value) : Length;
+    public sealed record Points(float Value) : Metric;
 
-    public static implicit operator Length(Gap gap) => new Gaps(gap);
+    public static implicit operator Metric(Gap gap) => new Gaps(gap);
 
-    public static implicit operator Length(Measure measure) => new Gaps(measure);
+    public static implicit operator Metric(Measure measure) => new Gaps(measure);
 }
 
 public sealed record Rounding(float Share) {
@@ -174,7 +187,8 @@ public sealed record Rounding(float Share) {
 
 [SmartEnum]
 public sealed partial class CornerCurve {
-    public static readonly CornerCurve Circular = new(), Continuous = new();
+    public static readonly CornerCurve Circular = new();
+    public static readonly CornerCurve Continuous = new();
 }
 
 public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
@@ -192,12 +206,12 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
 
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
-    public TypeStyle this[TypeRole role] => Stated.Find(role).IfNone(() => s_standard[role]);
+    public TypeStyle Styled(TypeRole role) => Stated.Find(role).IfNone(() => s_standard[role]);
 
     internal SolvedType Solved(TypeStyle style)
         => new(
             Face.Combine(new TextFace { Weight = (SKFontStyleWeight)style.Weight }).Combine(style.Face),
-            (float)(double.Round(Size * double.Pow(Ratio, style.Step) * 2d) / 2d),
+            (float)(double.Round(Size * double.Pow(Ratio, style.Step) * 2d, MidpointRounding.ToEven) / 2d),
             style.Ink,
             style.Tracking,
             style.Case,
@@ -213,23 +227,33 @@ public sealed record TypeStyle(int Step, int Weight, Ink Ink) {
 
 [SmartEnum]
 public sealed partial class TypeRole {
-    public static readonly TypeRole Title = new(), Heading = new(), Label = new(), Body = new(), Value = new(), Note = new(), Reading = new(), Figure = new(), Code = new();
+    public static readonly TypeRole Title = new();
+    public static readonly TypeRole Heading = new();
+    public static readonly TypeRole Label = new();
+    public static readonly TypeRole Body = new();
+    public static readonly TypeRole Value = new();
+    public static readonly TypeRole Note = new();
+    public static readonly TypeRole Reading = new();
+    public static readonly TypeRole Figure = new();
+    public static readonly TypeRole Code = new();
 }
 
 [SmartEnum]
 public sealed partial class TextCase {
-    public static readonly TextCase Written = new(), Upper = new(), Lower = new();
+    public static readonly TextCase Written = new();
+    public static readonly TextCase Upper = new();
+    public static readonly TextCase Lower = new();
 }
 
 [SmartEnum]
 public sealed partial class Tier {
-    public static readonly Tier Panel = new(StyleRole.Panel),
-        Card = new(StyleRole.Card),
-        Strip = new(StyleRole.Strip),
-        Tag = new(StyleRole.Tag),
-        Menu = new(StyleRole.Menu),
-        Modal = new(StyleRole.Dialog),
-        Body = new(StyleRole.Body);
+    public static readonly Tier Panel = new(StyleRole.Panel);
+    public static readonly Tier Card = new(StyleRole.Card);
+    public static readonly Tier Strip = new(StyleRole.Strip);
+    public static readonly Tier Tag = new(StyleRole.Tag);
+    public static readonly Tier Menu = new(StyleRole.Menu);
+    public static readonly Tier Modal = new(StyleRole.Dialog);
+    public static readonly Tier Body = new(StyleRole.Body);
 
     public StyleRole Role { get; }
 }
@@ -268,5 +292,6 @@ public closed record Backdrop {
 
 [SmartEnum]
 public sealed partial class GlassStyle {
-    public static readonly GlassStyle Regular = new(), Clear = new();
+    public static readonly GlassStyle Regular = new();
+    public static readonly GlassStyle Clear = new();
 }
