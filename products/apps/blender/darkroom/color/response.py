@@ -8,8 +8,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
-from expression import NOTHING, Ok, Option, option, snd, Some, try_downcast
-from expression.collections import Block
+from expression import NOTHING, Ok, Option, option, snd, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -19,7 +18,7 @@ from rasm.blender.data import Acquisitions, Handle, Identity, Key, Resource, roo
 from rasm.blender.render import Job, Latest, PreviewFeed, PreviewScene, Rank
 from rasm.blender.settings import Attachment
 from rasm.blender.ui import Append, AreaQuery, Chart, DrawingPart, GRID, image_type, Label, Layer, Layout, Member, Metrics, overlaid, Property, ruled, Signal, TRACE
-from rasm.imaging.color.processors import GRAY
+from rasm.imaging.color.processors import GRAY, staged
 from rasm.imaging.files.buffers import applied
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
@@ -94,9 +93,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         def queued(request: _Request) -> Outcome[tuple[Job, ...]]:
             slot = request.sampling.scene.uid
             changed, token, value = latest.wanting(slot, request, same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
-            return (signal.fired() if changed else Ok(None)).map(
-                lambda _: () if value.is_some() else (Job(place=slot, key=token, rank=Rank.SHOWN, run=partial(self.rendered, signal, identity, request, token)),)
-            )
+            return signal.fired(changed=changed).map(lambda _: () if value.is_some() else (Job(place=slot, key=token, rank=Rank.SHOWN, run=partial(self.rendered, signal, identity, request, token)),))
 
         def requested(scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], window: tuple[float, float], guide: PyOpenColorIO.Processor) -> Outcome[tuple[Job, ...]]:
             codes = tuple(map(float, applied(guide.getDefaultCPUProcessor(), numpy.repeat(numpy.asarray(self.levels, dtype=numpy.float32)[:, None], 3, axis=1)).mean(axis=1)))
@@ -105,20 +102,13 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         def prepared(windows: tuple[bpy.types.Window, ...]) -> Outcome[tuple[Job, ...]]:
             active = tuple((scene, entries) for scene in dict.fromkeys(window.scene for window in windows) for entries, left in (selected(identity, scene, Some(self.kinds)),) if entries and not left)
             wanted = frozenset(Handle.of(scene) for scene, _ in active)
-            return (signal.fired() if latest.cleared(lambda request: request.sampling.scene not in wanted) else Ok(None)).bind(
+            return signal.fired(changed=latest.cleared(lambda request: request.sampling.scene not in wanted)).bind(
                 lambda _: (
                     paired(
                         option
                         .of_optional(config.getColorSpace(PyOpenColorIO.ROLE_COMPOSITING_LOG))
                         .map(lambda space: space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE))
-                        .bind(
-                            lambda transform: (
-                                Block
-                                .of_seq(tuple(transform) if isinstance(transform, PyOpenColorIO.GroupTransform) else (transform,))
-                                .choose(lambda member: option.of_optional(try_downcast(PyOpenColorIO.AllocationTransform, member)))
-                                .try_head()
-                            )
-                        )
+                        .bind(lambda transform: staged(PyOpenColorIO.AllocationTransform, transform))
                         .map(PyOpenColorIO.AllocationTransform.getVars)
                         .map(lambda bounds: (bounds[0] - math.log2(GRAY), bounds[1] - math.log2(GRAY)))
                         .to_result_with(partial(Fault.of, Reason.ABSENT, PyOpenColorIO.ROLE_COMPOSITING_LOG, member=PyOpenColorIO.AllocationTransform)),
@@ -159,7 +149,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
             request.sampling
             .sampled(identity, numpy.repeat(levels[None, :, None], 3, axis=2))
             .map(plotted)
-            .bind(lambda chart: signal.fired() if _LATEST[identity].published(request.sampling.scene.uid, token, chart) else Ok(None))
+            .bind(lambda chart: signal.fired(changed=_LATEST[identity].published(request.sampling.scene.uid, token, chart)))
         )
 
     # --- [REGISTRATION]

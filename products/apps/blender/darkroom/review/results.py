@@ -134,7 +134,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
         match bpy.context.screen, bpy.context.scene:
             case bpy.types.Screen() as screen, bpy.types.Scene() as scene:
                 return FrameCharts.switches.read(identity, screen).bind(
-                    lambda switches: option.of_optional(frames.get(Handle.of(scene))).map(partial(drawn, switches)).default_value(Ok(NOTHING)) if on(switches) else Ok(NOTHING)
+                    lambda switches: Some(switches).filter(on).bind(lambda held: option.of_optional(frames.get(Handle.of(scene))).map(partial(drawn, held))).default_value(Ok(NOTHING))
                 )
             case _:
                 return Ok(NOTHING)
@@ -196,10 +196,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _charts: Final = FrameCharts()
-history: Final = HistoryBrowser(
-    icon="SPLIT_VERTICAL",
-    view=lambda identity, scene: paired(current_view(identity, scene), gain(identity, scene)).map(lambda parts: msgspec.structs.replace(parts[0], exposure=parts[0].exposure + parts[1])),
-)
+history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=lambda identity, scene: paired(current_view(identity, scene), gain(identity, scene)).map(lambda found: DisplayView.exposed(*found)))
 rows: Final = (
     _charts,
     Append(target=IMAGE_PT_view_histogram, rows=(_charts.clips,)),

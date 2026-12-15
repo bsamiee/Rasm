@@ -3,20 +3,20 @@
 from collections.abc import Callable
 from functools import cache, partial
 from math import cos, exp2, floor, pi, sin, tau
-from typing import Annotated, Final, get_args, override
+from typing import Annotated, Final, override
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 from scipy.spatial import cKDTree
 
 from rasm.blender.data import Identity
 from rasm.blender.nodes import decoded, fielded, Interface, InterfacePanel, item_key, POSITION, sampled, textures, W
-from rasm.blender.render import chosen, Clock, CompositorEffect, CompositorRecord, lenses, Mix, origin, precise, Prepared, rate, Shutter, Stage, toggled
+from rasm.blender.render import Clock, CompositorEffect, CompositorRecord, lenses, Mix, origin, precise, Prepared, rate, Shutter, Stage, toggled
 from rasm.imaging.files.buffers import located, pixels
 from rasm.imaging.geometry.frames import Region
 from rasm.imaging.geometry.lenses import Aperture, fringed
@@ -24,7 +24,7 @@ from rasm.imaging.sampling.integration import Estimate, Population, Precision, t
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
 from rasm.records import accumulated, AtLeastOne, Fault, Finite, NonNegative, Outcome, paired, Positive, Reason, Unit
 
-from .bases import bases, Basis, drawn, Perlin, TEXTURE, Voronoi
+from .bases import based, bases, Basis, drawn, Perlin, Voronoi
 from .emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -113,18 +113,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
 
     @property
     def reach(self) -> Outcome[float]:
-        """Largest wind displacement either side of the cut's middle as a share of the sway, zero without turbulence."""
-        return (
-            Ok(0.0)
-            if self.turbulence == 0.0
-            else (
-                paired(self.wind.cut.bounds(), self.wind.feature_cells.color_bounds()).map(
-                    lambda spans: (float((products := numpy.multiply.outer(*spans, dtype=numpy.float32)).min()), float(products.max()))
-                )
-                if isinstance(self.wind, Voronoi) and self.wind.cell_color
-                else self.wind.cut.bounds()
-            ).map(lambda span: max(abs(2.0 * value - 1.0) for value in span))
-        )
+        """Largest wind displacement either side of the cut's middle as a share of the sway, zero without turbulence, cell color scaling the cut where it sets density."""
+        match self.turbulence, self.wind:
+            case 0.0, _:
+                return Ok(0.0)
+            case _, Voronoi(cell_color=True) as wind:
+                return paired(wind.cut.bounds(), wind.feature_cells.color_bounds()).map(lambda spans: _swing(numpy.multiply.outer(*spans, dtype=numpy.float32)))
+            case _, wind:
+                return wind.cut.bounds().map(_swing)
 
     # --- [INTEGRATION]
 
@@ -258,11 +254,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                             )
                             numpy.add.at(observation, (rows, columns), (covered + glowing) * (weight[index] / samples * temporal * transmittance)[:, None])
 
+                        def spread(occluding: NDArray[numpy.float64], twinkling: NDArray[numpy.float64]) -> None:
+                            seq.iter(partial(scatter, numpy.split(occluding, numpy.cumsum(pairs)[:-1]), numpy.split(twinkling, numpy.cumsum(sizes)[:-1])))(enumerate(active))
+
                         return (
                             paired(
                                 moved(numpy.concatenate(list(map(numpy.repeat, nearer, sizes))), numpy.concatenate([numpy.tile(held_times, len(near)) for near, held_times in zip(nearer, kept)])),
                                 modulated(numpy.repeat(active, sizes), numpy.concatenate(kept)),
-                            ).map(lambda found: seq.iter(partial(scatter, numpy.split(found[0], numpy.cumsum(pairs)[:-1]), numpy.split(found[1], numpy.cumsum(sizes)[:-1])))(enumerate(active)))
+                            ).map(lambda found: spread(*found))
                             if len(active)
                             else Ok(None)
                         )
@@ -308,18 +307,13 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                 lambda: colored(stage.values, light.spectrum, _EMISSION, SPECTRUM).bind(lambda held: decoded(msgspec.structs.replace(light, spectrum=held), stage.values, _EMISSION.key)),
                 _EMISSION,
             )
-            wind = (
-                chosen(stage.values, get_args(Basis.__value__), _WIND, TEXTURE)
-                .map(lambda kind: self.wind if isinstance(self.wind, kind) else kind())
-                .bind(
-                    lambda case: paired(
-                        decoded(case.texture, stage.values, item_key(_WIND.key, type(case), type(case).texture)), decoded(case.cut, stage.values, item_key(_WIND.key, type(case), type(case).cut))
-                    ).bind(lambda parts: decoded(msgspec.structs.replace(case, texture=parts[0], cut=parts[1]), stage.values, item_key(_WIND.key, type(case))))
-                )
-            )
+
+            def assembled(record: Particles, coverage: Option[Spectrum], light: Option[Emission], wind: Basis) -> Particles:
+                return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=light.to_optional(), wind=wind)
+
             return (
-                paired(decoded(self, stage.values), covered, lit, wind)
-                .map(lambda parts: msgspec.structs.replace(parts[0], coverage=parts[1].to_optional(), emission=parts[2].to_optional(), wind=parts[3]))
+                paired(decoded(self, stage.values), covered, lit, based(stage.values, self.wind, _WIND))
+                .map(lambda found: assembled(*found))
                 .bind(
                     lambda particles: particles.applied(
                         stage.identity,
@@ -336,6 +330,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             )
 
         return prepared
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _swing(values: ArrayLike) -> float:
+    """Largest distance of cut values from the cut's middle, as a share of half the cut's range."""
+    return float(numpy.abs(2.0 * numpy.asarray(values, dtype=numpy.float64) - 1.0).max())
 
 
 # --- [INTERFACES] -----------------------------------------------------------------------

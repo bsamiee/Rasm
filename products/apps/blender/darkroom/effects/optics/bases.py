@@ -1,6 +1,6 @@
 """Procedural texture bases cut to density over greater frame sides: their cases, the panel declaring them, and their node form."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from math import pi, tau
 from types import MemberDescriptorType
 from typing import Annotated, Final, get_args
@@ -10,9 +10,9 @@ from expression import Option, Some
 import msgspec
 
 from rasm.blender.data import Key, Value
-from rasm.blender.nodes import Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, Scalar, Socket, switched, Term, textures, vector, xyz
-from rasm.blender.render import GraphInputs, origin
-from rasm.records import Case, Positive
+from rasm.blender.nodes import decoded, Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, Scalar, Socket, switched, Term, textures, vector, xyz
+from rasm.blender.render import chosen, GraphInputs, origin, path_key, Step
+from rasm.records import Case, Outcome, paired, Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ class White(Case, frozen=True, kw_only=True):
 # --- [INTERFACES] -----------------------------------------------------------------------
 
 _KINDS: Final = get_args(Basis.__value__)
-TEXTURE: Final = Socket(key="texture", kind=bpy.types.NodeSocketMenu, description="Texture case", items=MenuItems.of(Basis).items)
+_TEXTURE: Final = Socket(key="texture", kind=bpy.types.NodeSocketMenu, description="Texture case", items=MenuItems.of(Basis).items)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -98,8 +98,32 @@ def bases(key: Key, chosen: Basis, description: str) -> InterfacePanel:
         cut = InterfacePanel.of(item_key(type(case), type(case).cut), Interface(inputs=case.cut.sockets), name="Density", description="Density the texture value maps to")
         return msgspec.structs.replace(own, inputs=(*texture, *own.inputs), panels=(cut,))
 
-    menu = msgspec.structs.replace(TEXTURE, default_value=MenuItem.of(type(chosen)).name)
+    menu = msgspec.structs.replace(_TEXTURE, default_value=MenuItem.of(type(chosen)).name)
     return InterfacePanel.of(key, Interface(inputs=(menu,), panels=tuple(map(panel, cased(_KINDS, chosen)))), description=description)
+
+
+def based(values: Mapping[Key, Value], current: Basis, /, *path: Step) -> Outcome[Basis]:
+    """Returns the case a basis panel's texture menu selects, the current case keeping its settings and every other at its defaults, its texture, cut, and own fields decoded from entry values.
+
+    Args:
+        values: Entry input values by item key.
+        current: Basis whose settings stay with its case.
+        *path: Path to a panel `bases` declared, such as `(panel,)`.
+
+    Returns:
+        `Ok` of the held basis, or the faults of its menu and field decodes.
+    """
+    prefix = path_key(*path)
+
+    def read(case: Basis) -> Outcome[Basis]:
+        def rebuilt(texture: msgspec.Struct, cut: textures.MapRange) -> Outcome[Basis]:
+            return decoded(msgspec.structs.replace(case, texture=texture, cut=cut), values, item_key(prefix, type(case)))
+
+        return paired(decoded(case.texture, values, item_key(prefix, type(case), type(case).texture)), decoded(case.cut, values, item_key(prefix, type(case), type(case).cut))).bind(
+            lambda found: rebuilt(*found)
+        )
+
+    return chosen(values, _KINDS, *path, _TEXTURE).map(lambda kind: current if isinstance(current, kind) else kind()).bind(read)
 
 
 # --- [NODES]
@@ -128,7 +152,7 @@ def textured(
         read = Some(lambda *path: shell.input(panel.socket(type(case), *path)))
         return tuple(part for stream in streams for part in drawn(case, point, time, origin(seed, float(stream)), read, loss))
 
-    columns: tuple[Expr, ...] = menus(shell.input(panel, TEXTURE), {MenuItem.of(type(case)): streamed(case) for case in cased(_KINDS, chosen)})
+    columns: tuple[Expr, ...] = menus(shell.input(panel, _TEXTURE), {MenuItem.of(type(case)): streamed(case) for case in cased(_KINDS, chosen)})
     return tuple(zip(columns[::2], columns[1::2]))
 
 
@@ -171,4 +195,4 @@ def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, read: Option[Cal
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TEXTURE", "Basis", "Gabor", "Magic", "Perlin", "Voronoi", "Wave", "White", "bases", "cased", "drawn", "textured"]
+__all__ = ["Basis", "Gabor", "Magic", "Perlin", "Voronoi", "Wave", "White", "based", "bases", "cased", "drawn", "textured"]

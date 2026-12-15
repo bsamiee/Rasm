@@ -174,18 +174,18 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         time = clocked(read, _STARBURST.panel(CLOCK.key))
         spoke = vector("SCALE", vector("NORMALIZE", offset), read(_STARBURST, _STREAK_DENSITY) / tau)
         ((streak, _),) = textured(shell, _STARBURST.panel(_STREAKS), self.starburst_basis, spoke, time, seed, streams=(stream(LensFlare.starburst_basis),))
+        disc_tone, _ = ramped(rho, radius)
         star_tone, star_falloff = ramped(rho, read(_STARBURST, _STREAK_LENGTH))
         turned = rotated(offset, read(_ANAMORPHIC, _SQUEEZE_ANGLE), inverted=True)
         bar_tone, bar_falloff = ramped(abs(turned["X"]), read(_ANAMORPHIC, _BAR_LENGTH))
         delta = vector("LENGTH", frame.point - vector("MULTIPLY_ADD", axis, read(_HALO, _MAGNIFICATION), center)) - read(_HALO, _RING_RADIUS)
         width, thickness = read(_HALO, _RING_WIDTH), read(_ANAMORPHIC, _THICKNESS)
         sections = (
-            (_HOTSPOT, self.hotspot_emission, coverage(edge, diameter, read(_HOTSPOT, _EDGE), pixel), ramped(rho, radius)[0]),
+            (_HOTSPOT, self.hotspot_emission, coverage(edge, diameter, read(_HOTSPOT, _EDGE), pixel), disc_tone),
             (_STARBURST, self.starburst_emission, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** read(_STARBURST, _SHARPNESS) * star_falloff, star_tone),
             (_ANAMORPHIC, self.anamorphic_emission, coverage(math("MULTIPLY_ADD", thickness, -0.5, abs(turned["Y"])), Some(thickness), 0.0, pixel) * bar_falloff, bar_tone),
             (_HALO, self.halo_emission, coverage(math("MULTIPLY_ADD", width, -0.5, abs(delta)), Some(width), read(_HALO, _RING_EDGE), pixel), math("ADD", delta / width, 0.5, clamp=True)),
         )
-        iris = self.iris
         first, last, variation = read(_GHOSTS, _FIRST), read(_GHOSTS, _LAST), read(_GHOSTS, _VARIATION)
 
         def imaged(index: int) -> tuple[Expr, Expr]:
@@ -196,18 +196,18 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             flipped = vector("SCALE", frame.point - vector("MULTIPLY_ADD", axis, magnification, center), math("MULTIPLY_ADD", magnification < 0.0, -2.0, 1.0))
             point = xyz(flipped["X"] * read(_GHOSTS, _SQUEEZE), flipped["Y"] * -1.0)
             bearing, reach = math("ARCTAN2", point["Y"], point["X"]), vector("LENGTH", point)
-            outer, inner = iris.radial(bearing, EXPRESSIONS), iris.radial(bearing, EXPRESSIONS, iris.obstruction)
+            outer, inner = self.iris.radial(bearing, EXPRESSIONS), self.iris.radial(bearing, EXPRESSIONS, self.iris.obstruction)
             size = read(_GHOSTS, _GHOST_RADIUS) * shrink
             ramp = read(_GHOSTS, _GHOST_EDGE) * size + pixel
 
             def channel(factor: Expr) -> Expr:
                 extent = size * factor
                 kept = math("SUBTRACT", 0.5, (reach - extent * outer) / ramp, clamp=True)
-                held = math("MINIMUM", kept, math("ADD", 1.0, (reach - extent * inner) / ramp, clamp=True)) if iris.obstruction > 0.0 else kept
+                held = math("MINIMUM", kept, math("ADD", 1.0, (reach - extent * inner) / ramp, clamp=True)) if self.iris.obstruction > 0.0 else kept
                 return switched(extent > 0.0, 0.0, held)
 
             channels = xyz(*map(channel, fringed(read(_GHOSTS, _FRINGE), EXPRESSIONS)))
-            return (vector("SCALE", channels, 1.0 / (shrink * shrink)) if iris.obstruction < 1.0 else xyz()), slot
+            return (vector("SCALE", channels, 1.0 / (shrink * shrink)) if self.iris.obstruction < 1.0 else xyz()), slot
 
         images = tuple(map(imaged, range(self.count)))
         along = vector("DOT_PRODUCT", frame.point - center, axis) / vector("DOT_PRODUCT", axis, axis)
@@ -217,8 +217,8 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         def summed(lights: tuple[tuple[tuple[Expr, ...], ...], tuple[Expr, ...]]) -> Expr:
             section_lights, ghost_lights = lights
             first_light, *lighted = (switched(read(panel), (0.0, 0.0, 0.0), vector("SCALE", light, weight)) for (panel, _, weight, _), (light, *_) in zip(sections, section_lights))
-            glow = tuple(vector("MULTIPLY", mask, light) for (mask, _), light in zip(images, ghost_lights))
-            total = sum((*lighted, switched(read(_GHOSTS), (0.0, 0.0, 0.0), sum(glow[1:], glow[0]))), first_light)
+            first_glow, *glows = (vector("MULTIPLY", mask, light) for (mask, _), light in zip(images, ghost_lights))
+            total = sum((*lighted, switched(read(_GHOSTS), (0.0, 0.0, 0.0), sum(glows, first_glow))), first_light)
             return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
 
         return paired(
@@ -282,11 +282,16 @@ def _source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bp
     """Refuses a bound object source without an object or under a camera that cannot project it."""
 
     def bound(held: bpy.types.SceneCompositorEffect, kind: _Kind, reading: _Reading) -> Outcome[None]:
-        present = entry_input(identity, held, _SOURCE, _BOUND).bind(
-            lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
-        )
-        camera = camera_type(*(("PERSP",) if reading is _Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene))
-        return paired(present, camera).map(lambda _: None) if kind is _Kind.OBJECT else Ok(None)
+        match kind:
+            case _Kind.FRAME_POSITION:
+                return Ok(None)
+            case _Kind.OBJECT:
+                return paired(
+                    entry_input(identity, held, _SOURCE, _BOUND).bind(
+                        lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
+                    ),
+                    camera_type(*(("PERSP",) if reading is _Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
+                ).map(lambda _: None)
 
     def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         return (

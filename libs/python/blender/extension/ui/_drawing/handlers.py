@@ -164,9 +164,9 @@ class Signal:
             stack.callback(self.refreshes.remove, refresh)
             yield Ok(None)
 
-    def fired(self) -> Outcome[None]:
-        """Refreshes every following drawing, accumulating failures."""
-        return accumulated(refresh() for refresh in self.refreshes).map(lambda _: None)
+    def fired(self, *, changed: bool = True) -> Outcome[None]:
+        """Refreshes every following drawing once its state `changed`, accumulating failures."""
+        return accumulated(refresh() for refresh in self.refreshes if changed).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

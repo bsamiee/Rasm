@@ -353,7 +353,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         for editor, group in itertools.groupby(plans, key=lambda plan: plan[1].editor)
                     }
                     changed, state.cells = cells != state.cells, cells
-                    return (self.signal.fired() if changed else Ok(None)).map(
+                    return self.signal.fired(changed=changed).map(
                         lambda _: tuple(
                             Job(place=target, key=demand, rank=rank, run=partial(self.thumbnailed, identity, target, demand, size, kept, settings.limit, light, world), playback=settings.frames)
                             for _socket, target, size, demand, rank in plans

@@ -195,7 +195,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             .samples()
             .bind(partial(request.sampled, identity))
             .bind(lambda formed: processor(config, PyOpenColorIO.GroupTransform([lattice.transform(formed)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
-            .bind(lambda built: _SIGNAL[identity].fired() if _INVERSES[identity].published(request.scene.uid, token, built.getDefaultCPUProcessor()) else Ok(None))
+            .bind(lambda built: _SIGNAL[identity].fired(changed=_INVERSES[identity].published(request.scene.uid, token, built.getDefaultCPUProcessor())))
         )
 
     @staticmethod
@@ -229,9 +229,13 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             following, readings = frozenset(Handle.of(at.window.scene) for at in located), _READINGS[identity]
             seq.iter(partial(delitem, readings))(readings.keys() - following)
             sampled = frozenset(Handle.of(scene) for scene, _ in active)
-            return (_SIGNAL[identity].fired() if held.cleared(lambda request: request.scene not in sampled) else Ok(None)).bind(
-                lambda _: accumulated(Sampling.of(config, scene, entries, Some(viewed(scene))).map(queued) for scene, entries in active).map(
-                    lambda batches: tuple(job for jobs in batches for job in jobs)
+            return (
+                _SIGNAL[identity]
+                .fired(changed=held.cleared(lambda request: request.scene not in sampled))
+                .bind(
+                    lambda _: accumulated(Sampling.of(config, scene, entries, Some(viewed(scene))).map(queued) for scene, entries in active).map(
+                        lambda batches: tuple(job for jobs in batches for job in jobs)
+                    )
                 )
             )
 

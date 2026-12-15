@@ -50,14 +50,12 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Scatters toward the mip mean and lights camera-space lens dirt from a coverage field generated at camera resolution."""
-        specks = self.specks
 
         def built(camera: Raster) -> Expr:
-            content = content_hash(Specks, specks, camera.shape, providers=(numpy,))
+            content = content_hash(Specks, self.specks, camera.shape, providers=(numpy,))
 
             def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
-                coverage = specks.field(camera.shape)
-                return Ok(Some(numpy.broadcast_to(coverage[..., None], (*coverage.shape, 3))))
+                return Ok(Some(numpy.broadcast_to((coverage := self.specks.field(camera.shape))[..., None], (*coverage.shape, 3))))
 
             field = Expr(
                 kind=bpy.types.CompositorNodeImage,
@@ -84,14 +82,14 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Applies the photopic veil, then signed spectral diffraction through a pupil kernel over the actual data and camera rasters."""
-        pupil = self.pupil
-
         veil = switched(shell.input(_VEIL), shell.color, glared(shell.color, "Fog Glow", ("Size", _spread(shell, shell.input(_VEIL, _VEIL_SIZE)))))
 
         def built(rasters: tuple[Raster, Raster]) -> Expr:
             data, camera = rasters
-            content = content_hash(Pupil, pupil, shell.config.getCacheID(), data, camera, providers=(numpy, scipy, PyOpenColorIO))
-            kernel = Generated(ownership=_KERNELS, content=content, name="Spectral Pupil", plane=partial(pupil.kernel, shell.config, data, camera=camera), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))
+            content = content_hash(Pupil, self.pupil, shell.config.getCacheID(), data, camera, providers=(numpy, scipy, PyOpenColorIO))
+            kernel = Generated(
+                ownership=_KERNELS, content=content, name="Spectral Pupil", plane=partial(self.pupil.kernel, shell.config, data, camera=camera), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA))
+            )
             return switched(shell.input(_APERTURE), veil, filters.convolved(veil, kernel))
 
         return Ok(shell.rasters.map(built).default_value(veil))

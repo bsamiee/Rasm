@@ -1,7 +1,7 @@
 """RGB and HSY grading curves of OCIO's linear curve grades, sampled into compositor curve tables beside native curve editors whose knots the entry takes back, with knots inserted from covered frames."""
 
 from bisect import bisect_left
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from itertools import chain
 from typing import ClassVar, Final, override
@@ -304,14 +304,14 @@ def _editors(record: Grades) -> tuple[Expr, ...]:
 # --- [COMMANDS]
 
 
-def _owner(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> tuple[CompositorEffect, type[Curves] | type[HueCurves]]:
-    """Curve effect owning an entry both effects' commands read."""
-    return (curves, Curves) if entry in curves.entries(identity, scene) else (hue_curves, HueCurves)
+def _revised(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[Grades], Outcome[Grades]], /) -> Outcome[bool]:
+    """Writes `change` of an entry's record through the curve effect owning it, answering whether the entry changed."""
+    effect, form = (curves, Curves) if entry in curves.entries(identity, scene) else (hue_curves, HueCurves)
+    return effect.revised(identity, scene, entry, change, form=form)
 
 
 def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Insert curve knots at the stage input's covered mean."""
-    effect, form = _owner(identity, scene, entry)
     config = PyOpenColorIO.GetCurrentConfig()
 
     def inserted(record: Grades, held: Mapping[Key, Points], at: Mapping[Key, float]) -> Outcome[Grades]:
@@ -330,7 +330,7 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
         Samples
         .of(config, file.pixels)
         .bind(lambda samples: samples.mean().to_result_with(partial(unread, entry)))
-        .bind(lambda mean: effect.revised(identity, scene, entry, partial(change, mean.astype(numpy.float32)), form=form))
+        .bind(lambda mean: _revised(identity, scene, entry, partial(change, mean.astype(numpy.float32))))
     )
 
 
@@ -357,12 +357,7 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
         )
 
     def taken(scene: bpy.types.Scene) -> Outcome[bool]:
-        return (
-            curves
-            .named(identity, scene, name)
-            .or_else_with(lambda _: hue_curves.named(identity, scene, name))
-            .bind(lambda entry: (owner := _owner(identity, scene, entry))[0].revised(identity, scene, entry, partial(change, entry), form=owner[1]))
-        )
+        return curves.named(identity, scene, name).or_else_with(lambda _: hue_curves.named(identity, scene, name)).bind(lambda entry: _revised(identity, scene, entry, partial(change, entry)))
 
     return rooted(bpy.types.Scene, call.context).bind(taken).map(lambda changed: Done() if changed else Unchanged(reason=f"{name} holds its editors' knots"))
 

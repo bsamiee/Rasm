@@ -193,7 +193,7 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
             return linear, travel / wavelength + phase, amplitude, xyz(-along["Y"], along["X"])
 
         crests = tuple(map(crest, range(count)))
-        first, *rest = (cycles for held in crests for cycles in held[:2])
+        first, *rest = (cycles for linear, radial, _, _ in crests for cycles in (linear, radial))
         profiles = profiled(wave, (first, *rest))
         swings = tuple(
             (amplitude * (straight * 2.0 - 1.0), amplitude * (round_ * 2.0 - 1.0) * envelope, normal) for straight, round_, (_, _, amplitude, normal) in zip(profiles[::2], profiles[1::2], crests)
@@ -255,7 +255,7 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
         x, y, drop_radius, gain = placement(
             (site["X"], site["Y"]), draws, EXPRESSIONS.exp2, spacing=spacing, diameter=spacing * drops(Population.size), variation=drops(Population.variation), spread=drops(Population.spread)
         )
-        present = draws[0] < drops(Population.density)
+        present = primary["Red"] < drops(Population.density)
         from_drop = falling_point - xyz(x, y)
 
         def edged(distance: Expr) -> Expr:

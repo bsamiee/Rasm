@@ -4,7 +4,7 @@ from collections.abc import Callable
 from itertools import chain
 from typing import Annotated, Final, Self
 
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
+from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, Seq
 import msgspec
 import numpy
@@ -77,6 +77,10 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True):
     def inverse_gamma(self) -> float:
         """Exponent of the display gamma, a zero gamma held at the smallest float32 step."""
         return 1.0 / max(self.gamma, float(numpy.spacing(numpy.float32(1))))
+
+    def exposed(self, stops: float, /) -> Self:
+        """Returns the view brightened by `stops` beyond its own exposure."""
+        return msgspec.structs.replace(self, exposure=self.exposure + stops)
 
     def colorspace(self, config: PyOpenColorIO.Config) -> Option[PyOpenColorIO.ColorSpace]:
         """Returns view colorspace, resolving shared view display-name token."""
@@ -245,6 +249,15 @@ def pq(space: PyOpenColorIO.ColorSpace) -> bool:
     return space.getInteropID().rpartition(":")[2].startswith("pq_")
 
 
+def staged[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform, /) -> Option[T]:
+    """First stage of `kind` in a transform, read depth-first through nested group transforms."""
+    match transform:
+        case PyOpenColorIO.GroupTransform():
+            return Seq.of_iterable(transform).try_pick(lambda stage: staged(kind, stage))
+        case _:
+            return option.of_optional(try_downcast(kind, transform))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
@@ -265,5 +278,6 @@ __all__ = [
     "pq",
     "processor",
     "rendering_basis",
+    "staged",
     "xyz",
 ]
