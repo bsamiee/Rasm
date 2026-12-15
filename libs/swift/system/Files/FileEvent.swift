@@ -159,8 +159,10 @@ public struct FileEvent: Equatable, Sendable {
         return events
     }
 
-    public static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileError>, Never> & Sendable {
-        events(of: [file]).map { delivery in delivery.flatMap { _ in Result { () throws(FileError) in try FileError.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } } }
+    public static func presence(of file: URL, selfEvents: SelfEvents = .include) -> some AsyncSequence<Result<Bool, FileError>, Never> & Sendable {
+        events(of: [file], selfEvents: selfEvents).map { delivery in
+            delivery.flatMap { _ in Result { () throws(FileError) in try FileError.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
+        }
     }
 
     public static func written<Value, Failure: Error>(_ files: [URL], during work: () async throws(Failure) -> Value) async throws(Failure) -> (value: Value, written: Result<[URL], FileError>) {
