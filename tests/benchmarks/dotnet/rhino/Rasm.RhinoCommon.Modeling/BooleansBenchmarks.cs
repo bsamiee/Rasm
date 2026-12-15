@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Modeling.Booleans;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks;
 
@@ -18,7 +19,7 @@ public sealed record BooleansCase(string Name, SetOperation Operation, int Solid
 public class BooleansBenchmarks {
     private const double Bay = 10d;
     private Seq<Brep> _blocks = [];
-    private Boolean<Brep>? _operation;
+    private Operands<Brep>? _operands;
     private ulong _expected;
 
     [ParamsSource(nameof(Cases))]
@@ -40,14 +41,14 @@ public class BooleansBenchmarks {
             return (Brep.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(Bay, Bay, Bay * (1 + index % 3)))), next);
         }).Items;
         _blocks = toSeq(blocks);
-        _operation = Case.Operation == SetOperation.Union
-            ? new Boolean<Brep>(SetOperation.Union, _blocks, [])
-            : new Boolean<Brep>(Case.Operation, toSeq(blocks.Where(static (_, index) => int.IsEvenInteger(index))).Strict(), toSeq(blocks.Where(static (_, index) => int.IsOddInteger(index))).Strict());
+        _operands = Case.Operation == SetOperation.Union
+            ? new Operands<Brep>(_blocks)
+            : new Operands<Brep>(toSeq(blocks.Where(static (_, index) => int.IsEvenInteger(index))).Strict(), toSeq(blocks.Where(static (_, index) => int.IsOddInteger(index))).Strict());
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(Solid()));
     }
 
     [Benchmark]
-    public Seq<Grouped<Brep, int>> Solid() => RhinoBenchHost.Run(Booleans.Solid(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_operation), manifoldOnly: true));
+    public Shapes<Brep> Solid() => RhinoBenchHost.Run(new SolidBoolean(Case.Operation).Run(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_operands)));
 
     [GlobalCleanup]
     public void Verify() {
@@ -58,8 +59,8 @@ public class BooleansBenchmarks {
         }
     }
 
-    private static ulong Digest(Seq<Grouped<Brep, int>> grouped) {
-        DigestValidator.Require("booleans-solid", !grouped.IsEmpty && grouped.ForAll(static group => group.Value.IsValid && group.Value.IsSolid));
-        return DigestValidator.HashSpan([grouped.Count, ModelingFixtures.Faces(grouped.Map(static group => group.Value)), .. grouped.Bind(static group => group.From)]);
+    private static ulong Digest(Shapes<Brep> made) {
+        DigestValidator.Require("booleans-solid", !made.Values.IsEmpty && made.Values.ForAll(static piece => piece.IsValid && piece.IsSolid));
+        return DigestValidator.HashSpan([made.Values.Count, ModelingFixtures.Faces(made.Values), .. made.Sources.Bind(static from => from)]);
     }
 }
