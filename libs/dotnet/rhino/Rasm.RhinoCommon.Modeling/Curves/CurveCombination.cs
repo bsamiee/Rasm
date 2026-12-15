@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
-using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -125,12 +125,13 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
             BySurface { Surface: var surface } => Products.Many(() => curve.Split(surface, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             ByBrep { Brep: var brep } => Products.Many(() => curve.Split(brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             ByCurves { Curves: var cutters } =>
-                (from events in cutters.Map(cutter => Products.Acquired(Products.Of(() => Intersection.CurveCurve(curve, cutter, conditions.Tolerances.Absolute, conditions.Tolerances.Absolute)))
-                         .Map(found => toSeq(found).Bind(static crossing => crossing.IsOverlap ? Seq(crossing.OverlapA.T0, crossing.OverlapA.T1) : Seq(crossing.ParameterA)).Strict()))
-                     .Traverse(identity)
-                     .As()
-                 from pieces in Products.Many(() => curve.Split(toSeq(events.Bind(identity).Distinct().Order())))
-                 select pieces).Bracket(),
+                from crossed in cutters.Map(cutter => new CurveCrossing.WithCurve(cutter).Run(conditions, curve)).Traverse(identity).As()
+                let stations = crossed.Bind(static events => events.Events).Bind(static found => found switch {
+                    CurveEvent.Touch touch => Seq(touch.Parameter),
+                    CurveEvent.Overlap overlap => Seq(overlap.Domain.T0, overlap.Domain.T1),
+                })
+                from pieces in Products.Many(() => curve.Split(toSeq(stations.Distinct().Order())))
+                select pieces,
             Segments => Products.Many(curve.DuplicateSegments),
             Beziers { CubicAccuracy: var accuracy } =>
                 (from beziers in Products.Acquired(Products.Many(() => accuracy.Match(
