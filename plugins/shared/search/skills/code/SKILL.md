@@ -9,7 +9,7 @@ argument-hint: "[question, package, or repository]"
 Open every library question with `scripts/library.sh`, settle each signature on installed files, and take a later section for what stays open. Commands run from this skill's folder unless a comment names another, and `<dir>` is a folder git ignores.
 
 [SCRIPTS]:
-- [01]-[LIBRARY](scripts/library.sh): Documentation, signatures, call sites, issues, and release notes of one library at one version
+- [01]-[LIBRARY](scripts/library.sh): Cited answer, signatures, call sites, documentation, issues, and release notes of one library at one version
 - [02]-[GITHUB](scripts/github.sh): `gh` under a GitHub App's token, for every read of public repositories
 - [03]-[EXPORTS](scripts/exports.ts): Every export of a TypeScript package with its declaration span
 
@@ -17,7 +17,7 @@ Rules for every step:
 - Version: a fact holds for one version, so each read names the tag or version its project resolves
 - Branch: default branches run ahead of releases, and a signature read there can differ from the one a project compiles against
 - Installed: package files on disk decide over a tag, as a local patch, a build target, or a generator changes what a project sees
-- Generated: wiki answers and documentation summaries are model text, and code they quote comes from the file behind them
+- Generated: answers and documentation summaries are model text, and code they quote is settled by the file its `[n]` or `Source:` names
 - Quota: tokens of one GitHub account share a pool that parallel agents drain to HTTP 403, so `scripts/github.sh` reads and `gh` writes
 - Stdin: `xh` takes `-I` on every call, as it sends piped or redirected stdin as a body and turns a GET into a POST
 - Ignored: `rg` takes `--no-ignore` under `node_modules`, `.venv`, and other ignored folders, which read as empty without it
@@ -45,15 +45,16 @@ scripts/library.sh '<question naming the members>' '<owner>/<repo>@<version>' '<
 - Package: type is `nuget`, `npm`, `pypi`, `cargo`, `golang`, or `maven`, and its registry entry leads to the repository and tag
 - Repository: libraries outside a registry, and tools, take `<owner>/<repo>`
 - Version: left out, a package reads at its stable release and a repository at its default branch
-- Member: written as a call site writes it (`Schedule.exponential(`), since call sites match that text exactly and its last name finds the definition
+- Member: written as a call site writes it (`Schedule.exponential(`), as call sites match that text and its qualified name finds the definition
 
 3. Read the digest, its parts in order:
     - Heading: tag read, publish date, stable and latest releases, and advisories against this version
-    - `Documentation`: passages for this version, a `Version note` line naming the release served in its place
-    - `Definition`: signature at the tag, with a `read:` path and line span
-    - `Wiki answer`: how parts fit together, generated from the default branch
-    - `Public code`: call sites in this repository and others
+    - `Answer`: cited text for this version, `[n]` naming files, issues, and pages of its repository and documentation site
+    - `<member> at <tag>`: each `definition` as signature with file and line span, then each `call site` from tests and examples at the tag
+    - `Public code holding <member>`: one call site per repository, most relevant first
+    - `Documentation`: passages under a `Library:` line naming the release served, current where a tag carries a package prefix
     - `Issues and pull requests`, `Release notes`: reports and changes naming a member
+    - Absent part: nothing found, as an empty part prints no heading
 4. Open source behind a signature, its callers, or an error message at the tag:
 
 ```bash
@@ -64,7 +65,7 @@ ctx7 code '/<owner>/<repo>' '<literal>' -F -C 3 -g '<glob>' --tag '<tag>'
 
 5. Settle each signature a change compiles against on installed files, and ask again in names the digest taught for what stays open
 
-Registry errors of 404 mean no such name or version is published. `ctx7` exits 75 while it indexes a tag, and the same command answers after the wait it prints.
+Registry errors of 404 mean no such name or version is published. `ctx7` exits 75 while it indexes a tag, and the same command answers after the wait it prints. `ctx7` counts source reads per minute across parallel agents, and a member part reading `Too many source code requests` answers after that minute.
 
 ## [02]-[INSTALLED]
 
@@ -189,7 +190,7 @@ Public code and repositories compared across many owners:
 
 ```bash
 # Literal or pattern across public code, (?s) letting . cross lines
-xh -I -b POST https://mcp.grep.app 'Accept:application/json, text/event-stream' jsonrpc=2.0 id:=1 method=tools/call 'params[name]=searchGitHub' \
+xh -I -b POST https://mcp.grep.app 'Accept:application/json, text/event-stream' jsonrpc=2.0 id="$EPOCHREALTIME" method=tools/call 'params[name]=searchGitHub' \
     'params[arguments][query]=(?s)<term>.*<term>' 'params[arguments][useRegexp]:=true' 'params[arguments][language][]=<Language>' \
     | jq -Rr 'ltrimstr("data: ") | fromjson? | .result.content[]?.text'
 
@@ -210,6 +211,7 @@ scripts/github.sh api graphql --paginate -f q='<words> topic:<topic> language:<l
 ctx7 search '<question>' --library '<library>' --library '<library>' --language '<language>'
 ```
 
+- Public code search answers one request among concurrent ones sharing an `id` and times out its siblings, so each call sends its own `id`
 - Repository search returns at most 1000 rows per query, so a wider topic splits by star range or creation date
 - Commits since a date tell an active repository, as a push to any branch moves `pushedAt`
 - Sourcegraph leaves out forks and archived repositories until a query adds `fork:yes` or `archived:yes`
