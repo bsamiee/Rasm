@@ -1,0 +1,214 @@
+using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using MessagePack;
+using NodaTime;
+
+namespace Rasm.Data.Documents;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[MessagePackObject(true)]
+[UnionTag(typeof(Stored<>.Current), 0), UnionTag(typeof(Stored<>.Newer), 1)]
+public closed record Stored<T>(string Key, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion) {
+    public sealed record Current(string Key, T Value, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion)
+        : Stored<T>(Key, Revision, UpdatedAt, ByteCount, SchemaVersion);
+
+    public sealed record Newer(string Key, int Version, EncodedBytes Content, Revision Revision, Instant UpdatedAt, long ByteCount)
+        : Stored<T>(Key, Revision, UpdatedAt, ByteCount, Version);
+}
+
+public closed record MergeOutcome<T> {
+    public sealed record Merged(T Value) : MergeOutcome<T>;
+
+    public sealed record Conflicted(T Draft, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts) : MergeOutcome<T>;
+}
+
+public sealed record KeyRule<T> {
+    internal KeyRule(Func<JsonTypeInfo, Fin<(string Pointer, string Key)>> resolve) => Resolve = resolve;
+
+    internal Func<JsonTypeInfo, Fin<(string Pointer, string Key)>> Resolve { get; }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class KeyRule {
+    public static KeyRule<T> Of<T, TItem, TKey>(Expression<Func<T, IEnumerable<TItem>>> array, Expression<Func<TItem, TKey>> key)
+        => new(info => from path in Members(array.Body).Filter(static path => !path.IsEmpty).ToFin(Fault.Of(DataReason.Invalid, (Rule: typeof(T), Array: array.ToString())))
+                       from found in path.FoldM(
+                               (Info: info, Pointer: string.Empty),
+                               (held, member) => Named(held.Info, member).Map(property => (Info: info.Options.GetTypeInfo(property.PropertyType), Pointer: $"{held.Pointer}/{Escaped(property.Name)}")))
+                           .As()
+                       from member in Members(key.Body).Filter(static path => path.Count is 1).Bind(static path => path.Head)
+                           .ToFin(Fault.Of(DataReason.Invalid, (Rule: typeof(TItem), Key: key.ToString())))
+                       from named in Named(info.Options.GetTypeInfo(typeof(TItem)), member)
+                       select (found.Pointer, named.Name));
+
+    internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+
+    private static Option<Seq<MemberInfo>> Members(Expression? node)
+        => node switch {
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Operand: var inner } => Members(inner),
+            MemberExpression { Member: var member, Expression: var owner } => Members(owner).Map(path => path.Add(member)),
+            ParameterExpression => Some(Seq<MemberInfo>()),
+            _ => None,
+        };
+
+    private static Fin<JsonPropertyInfo> Named(JsonTypeInfo owner, MemberInfo member)
+        => toSeq(owner.Properties)
+            .Find(property => property.AttributeProvider is MemberInfo declared && declared.HasSameMetadataDefinitionAs(member))
+            .ToFin(Fault.Of(DataReason.Invalid, (owner.Type, Member: member.Name)));
+}
+
+public static class Document {
+
+    // --- [OPERATIONS]
+
+    public static Op<Option<Stored<T>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
+        => new Planned<Option<Stored<T>>>(true, (target, _) => target.GetDocument(collection, key, maxSchemaVersion).Then(found => IO.lift(found
+            .Traverse(Fin<Stored<T>> (stored) => stored switch {
+                Stored<EncodedBytes>.Current current => codec.Decode(current.Value)
+                    .Map(Stored<T> (value) => new Stored<T>.Current(current.Key, value, current.Revision, current.UpdatedAt, current.ByteCount, current.SchemaVersion)),
+                Stored<EncodedBytes>.Newer newer => new Stored<T>.Newer(newer.Key, newer.Version, newer.Content, newer.Revision, newer.UpdatedAt, newer.ByteCount),
+            })
+            .As())));
+
+    public static Op<Revision> Put<T>(string collection, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<int> schemaVersion = default)
+        => codec.Encode(value).Hooked<Revision>(when.IsNone, (target, content) => target.PutDocument(collection, key, content, schemaVersion, when));
+
+    public static Op<Revision> Put(string collection, string key, EncodedBytes content, Option<Precondition> when = default, Option<int> schemaVersion = default)
+        => new Planned<Revision>(when.IsNone, (target, _) => target.PutDocument(collection, key, content, schemaVersion, when));
+
+    public static Op<bool> Delete(string collection, string key, Option<Precondition> when = default)
+        => new Planned<bool>(when.IsNone, (target, _) => target.DeleteDocument(collection, key, when));
+
+    public static Op<Seq<Stored<Unit>>> List(string collection, Option<string> prefix = default, Option<int> limit = default)
+        => new Planned<Seq<Stored<Unit>>>(true, (target, _) => target.ListDocuments(collection, prefix, limit));
+
+    // --- [MERGES]
+
+    public static Fin<MergeOutcome<T>> Merge<T>(T ancestor, T local, T remote, JsonTypeInfo<T> info, Seq<KeyRule<T>> keyRules = default)
+        => from rules in keyRules.Traverse(rule => rule.Resolve(info)).As().Map(static resolved => toMap(resolved))
+           from trees in Try.lift(() => (Ancestor: JsonSerializer.SerializeToNode(ancestor, info), Local: JsonSerializer.SerializeToNode(local, info),
+                   Remote: JsonSerializer.SerializeToNode(remote, info)))
+               .Run()
+               .MapFail(error => Fault.Of(DataReason.Invalid, typeof(T), inner: error))
+           let merged = Merged(rules, string.Empty, Some(string.Empty), new Side.Held(trees.Ancestor), new Side.Held(trees.Local), new Side.Held(trees.Remote)).Run()
+           from draft in Try.lift(() => Optional(JsonSerializer.Deserialize(merged.Value.Node, info)))
+               .Run()
+               .MapFail(error => Fault.Of(DataReason.Unreadable, typeof(T), inner: error))
+               .Bind(found => found.ToFin(Fault.Of(DataReason.Unreadable, typeof(T))))
+           select merged.Output switch {
+               { IsEmpty: true } => (MergeOutcome<T>)new MergeOutcome<T>.Merged(draft),
+               var conflicts => new MergeOutcome<T>.Conflicted(draft, conflicts),
+           };
+
+    private static Writer<Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)>, Side> Merged(
+        Map<string, string> rules, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
+        => (Keyed(schema.Bind(rules.Find), ancestor, local, remote) || Fields(schema, ancestor, local, remote))
+            .Map(split => split.Children
+                .Traverse(child => Merged(rules, $"{pointer}/{KeyRule.Escaped(child.Name)}", split.Schema.Map(path => $"{path}/{KeyRule.Escaped(child.Name)}"),
+                        child.Ancestor, child.Local, child.Remote)
+                    .Map(draft => (child.Name, Draft: draft)))
+                .As()
+                .Map(Side (drafts) => new Side.Held(split.Rebuild(drafts.Choose(static draft => draft.Draft switch {
+                    Side.Held { Value: var value } => Some((draft.Name, Node: value)),
+                    Side.Absent => None,
+                })))))
+            .IfNone(() => Writer.write<Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)>, Side>(
+                (local.Same(ancestor), remote.Same(ancestor) || remote.Same(local)) switch {
+                    (_, true) => (local.Cloned, []),
+                    (true, false) => (remote.Cloned, []),
+                    (false, false) => (local.Cloned, [(pointer, ancestor.Text, local.Text, remote.Text)]),
+                }));
+
+    private static Option<Split> Keyed(Option<string> key, Side ancestor, Side local, Side remote)
+        => from name in key
+           from held in Elements(ancestor.Node, name)
+           from mine in Elements(local.Node, name)
+           from theirs in Elements(remote.Node, name)
+           select new Split(Aligned((mine + theirs + held).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs)), None, static drafts => new JsonArray([.. drafts.Map(static draft => draft.Node)]));
+
+    private static Option<Split> Fields(Option<string> schema, Side ancestor, Side local, Side remote)
+        => from held in Properties(ancestor.Node)
+           from mine in Properties(local.Node)
+           from theirs in Properties(remote.Node)
+           let children = Aligned((held + mine + theirs).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs))
+           where children.Filter(static child => child.Name.StartsWith('$')).ForAll(static child => child.Ancestor.Same(child.Local) && child.Local.Same(child.Remote))
+           select new Split(children, schema, static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))));
+
+    private static Option<Seq<(string Name, Side Child)>> Elements(JsonNode? node, string key)
+        => node switch {
+            JsonArray elements => toSeq(elements)
+                .Traverse(element => element is JsonObject keyed && keyed.TryGetPropertyValue(key, out JsonNode? id)
+                    ? Some((Name: id?.ToJsonString() ?? "null", Child: (Side)new Side.Held(keyed)))
+                    : None)
+                .As()
+                .Filter(static rows => rows.Map(static row => row.Name).Distinct().Count == rows.Count),
+            _ => None,
+        };
+
+    private static Option<Seq<(string Name, Side Child)>> Properties(JsonNode? node)
+        => node switch {
+            JsonObject fields => Some(toSeq(fields).Map(static field => (Name: field.Key, Child: (Side)new Side.Held(field.Value)))),
+            _ => None,
+        };
+
+    private static Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Aligned(Seq<string> names, HashMap<string, Side> ancestor, HashMap<string, Side> local,
+        HashMap<string, Side> remote)
+        => names.Distinct().Map(name => (name, Found(ancestor, name), Found(local, name), Found(remote, name)));
+
+    private static Side Found(HashMap<string, Side> side, string name) => side.Find(name).IfNone(static () => new Side.Absent());
+
+    // --- [TREES]
+
+    private closed record Side {
+        internal JsonNode? Node
+            => this switch {
+                Held { Value: var value } => value,
+                Absent => null,
+            };
+
+        internal Side Cloned
+            => this switch {
+                Held { Value: var value } => new Held(value?.DeepClone()),
+                Absent absent => absent,
+            };
+
+        internal Option<string> Text
+            => this switch {
+                Held { Value: var value } => Some(value?.ToJsonString() ?? "null"),
+                Absent => None,
+            };
+
+        internal bool Same(Side other)
+            => (this, other) switch {
+                (Held { Value: var left }, Held { Value: var right }) => JsonNode.DeepEquals(left, right),
+                (Absent, Absent) => true,
+                (Held, Absent) or (Absent, Held) => false,
+            };
+
+        internal sealed record Held(JsonNode? Value) : Side;
+
+        internal sealed record Absent : Side;
+    }
+
+    private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Option<string> Schema,
+        Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild);
+}
+
+public static class KeyValue {
+    public static Op<Option<T>> Get<T>(string scope, string key, StoreCodec<T> codec)
+        => new Planned<Option<T>>(true, (target, _) => target.GetValue(scope, key).Then(found => IO.lift(found.Traverse(codec.Decode).As())));
+
+    public static Op<Unit> Set<T>(string scope, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
+        => codec.Encode(value).Hooked<Unit>(when.IsNone, (target, bytes) => target.SetValue(scope, key, bytes, when, expiry));
+
+    public static Op<bool> Remove(string scope, string key, Option<Precondition> when = default) => new Planned<bool>(when.IsNone, (target, _) => target.RemoveValue(scope, key, when));
+
+    public static Op<Seq<string>> Scan(string scope, Option<string> prefix = default, Option<int> limit = default)
+        => new Planned<Seq<string>>(true, (target, _) => target.ScanValues(scope, prefix, limit));
+}

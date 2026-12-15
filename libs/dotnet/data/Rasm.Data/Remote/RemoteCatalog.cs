@@ -1,18 +1,84 @@
+using System.Buffers;
+using System.Globalization;
 using System.IO.Pipelines;
 using System.Reflection;
-using System.Threading.Channels;
+using System.Runtime.CompilerServices;
 using MessagePack;
-using Rasm.Data.Blobs;
 using Rasm.Data.Documents;
-using Rasm.Data.Events;
-using Rasm.Data.Queues;
+using Rasm.Data.Files;
 using Rasm.Data.Records;
-using Rasm.Data.Search;
-using Rasm.Traversals;
 
 namespace Rasm.Data.Remote;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+[MessagePackObject(true)]
+[UnionTag<RemoteFrame.Hello>(0), UnionTag<RemoteFrame.Welcome>(1), UnionTag<RemoteFrame.Run>(2), UnionTag<RemoteFrame.Ran>(3)]
+[UnionTag<RemoteFrame.Open>(4), UnionTag<RemoteFrame.Chunk>(5), UnionTag<RemoteFrame.Noticed>(6), UnionTag<RemoteFrame.Closed>(7)]
+internal closed record RemoteFrame {
+    internal const int Version = 1;
+
+    internal static MessagePackSerializerOptions Options { get; } = StoreCodec.MessagePackOptions().WithFraming();
+
+    internal Fin<TFrame> Expect<TFrame>() where TFrame : RemoteFrame
+        => this switch {
+            TFrame expected => expected,
+            Closed { Refusals: var refusals } => RemoteRefusal.Raised(refusals),
+            Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fault.Of(DataReason.Unreadable, (Expected: typeof(TFrame), Frame: GetType())),
+        };
+
+    internal IO<Unit> Written(PipeWriter output) => IO.liftAsync(env => MessagePackSerializer.SerializeAsync(output, this, Options, env.Token).ToUnit());
+
+    internal static async IAsyncEnumerable<RemoteFrame> Chunks(Stream content, [EnumeratorCancellation] CancellationToken token = default) {
+        PipeReader reader = PipeReader.Create(content);
+        try {
+            for (ReadResult read = await reader.ReadAsync(token).ConfigureAwait(false); !read.IsCompleted || !read.Buffer.IsEmpty; read = await reader.ReadAsync(token).ConfigureAwait(false)) {
+                yield return new Chunk(read.Buffer.ToArray());
+                reader.AdvanceTo(read.Buffer.End);
+            }
+        } finally {
+            await reader.CompleteAsync().ConfigureAwait(false);
+        }
+    }
+
+    internal sealed record Hello(int Version) : RemoteFrame;
+
+    internal sealed record Welcome(Seq<string> Hooks, Seq<string> Types, Seq<Scope> Scopes) : RemoteFrame;
+
+    internal sealed record Run(Option<Scope> Scope, Seq<RemoteCall> Calls) : RemoteFrame;
+
+    internal sealed record Ran(Seq<RemoteReply> Replies) : RemoteFrame;
+
+    internal sealed record Open(RemoteCall Call) : RemoteFrame;
+
+    internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : RemoteFrame;
+
+    internal sealed record Noticed(ChangeNotice Notice) : RemoteFrame;
+
+    internal sealed record Closed(Seq<RemoteRefusal> Refusals) : RemoteFrame;
+}
+
+[MessagePackObject(true)]
+internal sealed record RemoteCall(string Hook, Option<string> Type, ReadOnlyMemory<byte> Arguments);
+
+[MessagePackObject(true)]
+internal sealed record RemoteRefusal(DataReason Reason, string Subject, Option<int> Index) {
+    internal static Seq<RemoteRefusal> Of(Error error)
+        => toSeq(error.AsIterable()).Map(static leaf => leaf switch {
+            Fault<DataReason> fault => new RemoteRefusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
+            _ => new RemoteRefusal(DataReason.Unavailable, leaf.Message, None),
+        });
+
+    internal static Error Raised(Seq<RemoteRefusal> refusals) => Error.Many(refusals.Map<Error>(static refusal => Fault.Of(refusal.Reason, refusal.Subject, refusal.Index)));
+}
+
+[MessagePackObject(true)]
+[UnionTag<RemoteReply.Done>(0), UnionTag<RemoteReply.Refused>(1)]
+internal closed record RemoteReply {
+    internal sealed record Done(ReadOnlyMemory<byte> Value) : RemoteReply;
+
+    internal sealed record Refused(Seq<RemoteRefusal> Refusals) : RemoteReply;
+}
 
 internal sealed record RemoteHook<TArgs, TResult>(string Name) {
     internal Fin<RemoteCall> Call(TArgs arguments, Option<string> type)
@@ -20,20 +86,21 @@ internal sealed record RemoteHook<TArgs, TResult>(string Name) {
             .Run()
             .MapFail(error => Fault.Of(DataReason.Invalid, (Hook: Name, Arguments: typeof(TArgs)), inner: error));
 
-    internal Fin<TArgs> Arguments(RemoteCall call) => Decoded<TArgs>(call.Arguments);
-
-    internal ReadOnlyMemory<byte> Encoded(TResult value) => MessagePackSerializer.Serialize(value, RemoteFrame.Options);
-
-    internal Fin<TResult> Read(RemoteReply reply)
-        => reply switch {
+    internal Fin<TResult> Read(Seq<RemoteReply> replies, int index)
+        => replies.At(index).ToFin(Fault.Of(DataReason.Unreadable, (Hook: Name, Index: index))).Bind(reply => reply switch {
             RemoteReply.Done { Value: var value } => Decoded<TResult>(value),
             RemoteReply.Refused { Refusals: var refusals } => RemoteRefusal.Raised(refusals),
-        };
+        });
 
-    internal (string Name, Func<StoreInterpreter, ReadOnlyMemory<byte>, Option<Scope>, Fin<IO<IO<ReadOnlyMemory<byte>>>>> Serve) Served(Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TResult>>>> run)
-        => (Name, (target, arguments, scope) => Decoded<TArgs>(arguments)
-            .Bind(decoded => run(target, decoded, scope))
-            .Map(stage => stage.Map(read => read.Map(Encoded))));
+    internal RemoteFrame Done(TResult value) => new RemoteFrame.Ran([new RemoteReply.Done(Encoded(value))]);
+
+    internal Op<TValue> Planned<TValue>(ReadOnlyMemory<byte> arguments, Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TValue>>>> run)
+        => new Planned<TValue>(false, (target, scope) => Decoded<TArgs>(arguments).Bind(decoded => run(target, decoded, scope)));
+
+    internal (string Name, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>> Serve) Served(Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TResult>>>> run)
+        => (Name, arguments => Planned(arguments, run).Map(Encoded));
+
+    private ReadOnlyMemory<byte> Encoded(TResult value) => MessagePackSerializer.Serialize(value, RemoteFrame.Options);
 
     private Fin<TValue> Decoded<TValue>(ReadOnlyMemory<byte> bytes)
         => Try.lift(() => MessagePackSerializer.Deserialize<TValue>(bytes.Span, RemoteFrame.Options))
@@ -44,6 +111,8 @@ internal sealed record RemoteHook<TArgs, TResult>(string Name) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class RemoteCatalog {
+    private static readonly Seq<Scope> s_scopes = [new Scope.ReadTransaction(), new Scope.WriteTransaction(), new Scope.Batch()];
+
     private readonly HashMap<string, Entry> _entries;
 
     private RemoteCatalog(HashMap<string, Entry> entries) => _entries = entries;
@@ -60,96 +129,50 @@ public sealed class RemoteCatalog {
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
         => IO.liftVAsync(env => MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(input, RemoteFrame.Options, env.Token).FirstOrDefaultAsync(env.Token))
-            .Bind(first => Optional(first).Match(Some: frame => Answered(target.Interpreter, frame, input), None: () => IO.pure(AsyncEnumerable.Empty<RemoteFrame>())))
-            .Bind(answers => IO.liftAsync(env => MessagePackSerializer.SerializeMessagesAsync(output, answers, RemoteFrame.Options, env.Token).ToUnit()));
+            .Bind(first => Optional(first).Match(
+                Some: frame => Answered(target, frame, input, output),
+                None: static () => IO.fail<Unit>(Fault.Of(DataReason.Unreadable, typeof(RemoteFrame)))))
+            .IfFail(error => new RemoteFrame.Closed(RemoteRefusal.Of(error)).Written(output));
 
-    private IO<IAsyncEnumerable<RemoteFrame>> Answered(StoreInterpreter target, RemoteFrame frame, PipeReader input)
+    private IO<Unit> Answered(Store target, RemoteFrame frame, PipeReader input, PipeWriter output)
         => frame switch {
-            RemoteFrame.Hello { Version: RemoteFrame.Version } => IO.lift(() => Seq<RemoteFrame>(Welcomed(target)).ToAsyncEnumerable()),
-            RemoteFrame.Run run => Ran(target, run).Map(static answer => Seq(answer).ToAsyncEnumerable()),
-            RemoteFrame.Open { Call: var call } => Opened(target, call, input)
-                .IfFail(static error => Seq<RemoteFrame>(new RemoteFrame.Ran([new RemoteReply.Refused(RemoteRefusal.Of(error))])).ToAsyncEnumerable()),
+            RemoteFrame.Hello { Version: RemoteFrame.Version } => Welcomed(target.Interpreter).Written(output),
+            RemoteFrame.Run run => target.Run(run.Scope.Fold(run.Calls.Traverse(call => Planned(call)).As(), static (calls, scope) => calls.In(scope)))
+                .Map(RemoteFrame (values) => new RemoteFrame.Ran(values.Map<RemoteReply>(static value => new RemoteReply.Done(value))))
+                .IfFail(error => new RemoteFrame.Ran(run.Calls.Map<RemoteReply>(_ => new RemoteReply.Refused(RemoteRefusal.Of(error)))))
+                .Bind(ran => ran.Written(output)),
+            RemoteFrame.Open { Call: var call } => IO.lift(RemoteHooks.Streamed.Find(call.Hook).ToFin(Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))))
+                .Bind(open => open(target, call.Arguments, input, output)),
             RemoteFrame.Hello or RemoteFrame.Welcome or RemoteFrame.Ran or RemoteFrame.Chunk or RemoteFrame.Noticed or RemoteFrame.Closed
-                => IO.pure(Seq<RemoteFrame>(new RemoteFrame.Closed([new RemoteRefusal(DataReason.Unsupported, $"{frame}", None)])).ToAsyncEnumerable()),
+                => IO.fail<Unit>(Fault.Of(DataReason.Unsupported, frame)),
         };
 
-    private RemoteFrame Welcomed(StoreInterpreter target) {
-        Seq<string> overridden = toSeq(target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-            .Filter(static method => method.DeclaringType != typeof(StoreInterpreter) && method.GetBaseDefinition().DeclaringType == typeof(StoreInterpreter))
-            .Map(static method => method.Name)
-            .Distinct();
-        return new RemoteFrame.Welcome(
-            overridden.Exists(static name => name is nameof(StoreInterpreter.Connection))
-                ? overridden + Seq(nameof(StoreInterpreter.SelectRows), nameof(StoreInterpreter.WriteRows), nameof(StoreInterpreter.UpdateRows), nameof(StoreInterpreter.DeleteRows))
-                : overridden,
+    private RemoteFrame Welcomed(StoreInterpreter target)
+        => new RemoteFrame.Welcome(
+            toSeq(target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                .Filter(static method => method.DeclaringType != typeof(StoreInterpreter) && method.GetBaseDefinition().DeclaringType == typeof(StoreInterpreter))
+                .Bind(static method => method.Name is nameof(StoreInterpreter.Connection)
+                    ? Seq(nameof(StoreInterpreter.SelectRows), nameof(StoreInterpreter.WriteRows), nameof(StoreInterpreter.UpdateRows), nameof(StoreInterpreter.DeleteRows))
+                    : Seq(method.Name))
+                .Distinct(),
             Types,
-            Seq<Scope>(new Scope.ReadTransaction(), new Scope.WriteTransaction(), new Scope.Batch()).Filter(scope => target.Accepts(scope).IsSucc));
-    }
+            s_scopes.Filter(scope => target.Accepts(scope).IsSucc));
 
-    private IO<RemoteFrame> Ran(StoreInterpreter target, RemoteFrame.Run run)
-        => IO.lift(run.Calls.Traverse(call => Planned(target, call, run.Scope)).As())
-            .Bind(plans => run.Scope.Match(
-                Some: scope => target.RunScope(scope, scoped => run.Calls.Traverse(call => Planned(scoped, call, run.Scope)).As().Map(Sequenced)),
-                None: () => Sequenced(plans).Bind(static read => read)))
-            .Map(RemoteFrame (values) => new RemoteFrame.Ran(values.Map<RemoteReply>(static value => new RemoteReply.Done(value))))
-            .IfFail(error => new RemoteFrame.Ran(run.Calls.Map<RemoteReply>(_ => new RemoteReply.Refused(RemoteRefusal.Of(error)))));
-
-    private Fin<IO<IO<ReadOnlyMemory<byte>>>> Planned(StoreInterpreter target, RemoteCall call, Option<Scope> scope)
+    private Op<ReadOnlyMemory<byte>> Planned(RemoteCall call)
         => call.Type
             .Match(Some: type => _entries.Find(type).Bind(entry => entry.Hooks.Find(call.Hook)), None: () => RemoteHooks.Served.Find(call.Hook))
-            .ToFin(Fault.Of(DataReason.Unsupported, (call.Hook, call.Type)))
-            .Bind(serve => serve(target, call.Arguments, scope));
-
-    private static IO<IO<Seq<ReadOnlyMemory<byte>>>> Sequenced(Seq<IO<IO<ReadOnlyMemory<byte>>>> plans)
-        => plans.MapM(static stage => stage).Map(static reads => reads.MapM(static read => read));
-
-    private static IO<IAsyncEnumerable<RemoteFrame>> Opened(StoreInterpreter target, RemoteCall call, PipeReader input)
-        => call.Hook switch {
-            nameof(StoreInterpreter.Watch) => IO.lift(RemoteHooks.Watch.Arguments(call).Bind(arguments => target.Watch(arguments.Channel, arguments.Prefix)))
-                .Bind(static stage => stage)
-                .Bind(static read => read)
-                .Bind(source => from channel in IO.lift(static () => Channel.CreateUnbounded<RemoteFrame>(new UnboundedChannelOptions { SingleReader = true }))
-                                from pumped in source
-                                    .ReduceIO(unit, (state, notice) => IO.lift(() => channel.Writer.TryWrite(new RemoteFrame.Noticed(notice)) ? Reduced.Continue(state) : Reduced.Done(state)))
-                                    .Map(static _ => Seq<RemoteRefusal>())
-                                    .IfFail(RemoteRefusal.Of)
-                                    .Map(refusals => channel.Writer.TryWrite(new RemoteFrame.Closed(refusals)) && channel.Writer.TryComplete())
-                                    .Fork()
-                                from closed in IO.liftVAsync(env => MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(input, RemoteFrame.Options, env.Token).CountAsync(env.Token))
-                                    .Bind(_ => pumped.Cancel)
-                                    .Bind(_ => IO.lift(() => channel.Writer.TryComplete()))
-                                    .Fork()
-                                select Seq<RemoteFrame>(new RemoteFrame.Ran([new RemoteReply.Done(RemoteHooks.Watch.Encoded(unit))])).ToAsyncEnumerable().Concat(channel.Reader.ReadAllAsync())),
-            nameof(StoreInterpreter.ReadBlob) => IO.lift(RemoteHooks.ReadBlob.Arguments(call).Bind(arguments => target.ReadBlob(arguments.Key, arguments.Read)))
-                .Bind(static stage => stage)
-                .Bind(static read => read)
-                .Map(static found => Seq<RemoteFrame>(new RemoteFrame.Ran([new RemoteReply.Done(RemoteHooks.ReadBlob.Encoded(found.Map(static held => held.Meta)))])).ToAsyncEnumerable()
-                    .Concat(found.Match(Some: static held => RemoteFrame.Chunks(held.Content), None: AsyncEnumerable.Empty<RemoteFrame>))),
-            nameof(StoreInterpreter.WriteBlob) => IO.lift(RemoteHooks.WriteBlob.Arguments(call).Bind(arguments => target.WriteBlob(
-                    arguments.Target,
-                    new BlobSource.Writer(destination => IO.liftVAsync(env => MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(input, RemoteFrame.Options, env.Token)
-                        .OfType<RemoteFrame.Chunk>()
-                        .AggregateAsync(unit, async (state, chunk, token) => {
-                            await destination.WriteAsync(chunk.Bytes, token).ConfigureAwait(false);
-                            return state;
-                        }, env.Token))),
-                    arguments.Headers,
-                    arguments.When)))
-                .Bind(static stage => stage)
-                .Bind(static read => read)
-                .Map(static outcome => Seq<RemoteFrame>(new RemoteFrame.Ran([new RemoteReply.Done(RemoteHooks.WriteBlob.Encoded(outcome))])).ToAsyncEnumerable()),
-            _ => IO.fail<IAsyncEnumerable<RemoteFrame>>(Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))),
-        };
+            .Map(serve => serve(call.Arguments))
+            .IfNone(() => new Planned<ReadOnlyMemory<byte>>(false, (_, _) => Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))));
 
     private abstract record Entry {
-        internal abstract HashMap<string, Func<StoreInterpreter, ReadOnlyMemory<byte>, Option<Scope>, Fin<IO<IO<ReadOnlyMemory<byte>>>>>> Hooks { get; }
+        internal abstract HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Hooks { get; }
     }
 
     private sealed record Entry<T>(StoreCodec<T> Codec) : Entry where T : class {
-        internal override HashMap<string, Func<StoreInterpreter, ReadOnlyMemory<byte>, Option<Scope>, Fin<IO<IO<ReadOnlyMemory<byte>>>>>> Hooks { get; } = toHashMap(Seq(
+        internal override HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Hooks { get; } = toHashMap(Seq(
             RemoteHooks.SelectRows<T>().Served((target, arguments, scope) => target
                 .SelectRows(arguments.Where, arguments.Order, arguments.Limit, scope)
-                .Map(stage => stage.Map(read => read.Bind(rows => IO.lift(rows.Traverse(Codec.Encode).As()))))),
+                .Then(rows => IO.lift(rows.Traverse(Codec.Encode).As()))),
             RemoteHooks.WriteRows.Served((target, arguments, scope) => arguments.Rows.Traverse(Codec.Decode).As().Bind(rows => target.WriteRows(arguments.Mode, rows, scope))),
             RemoteHooks.UpdateRows<T>().Served(static (target, arguments, scope) => target.UpdateRows(arguments.Where, arguments.Updates, scope)),
             RemoteHooks.DeleteRows<T>().Served(static (target, where, scope) => target.DeleteRows(where, scope)),
@@ -159,14 +182,14 @@ public sealed class RemoteCatalog {
                 .Bind(events => target.AppendEvents(arguments.Stream, events, arguments.When, arguments.Tags))),
             RemoteHooks.ReadEvents.Served((target, arguments, _) => target
                 .ReadEvents<T>(arguments.Stream, arguments.Tags, arguments.FromSequence, arguments.Limit)
-                .Map(stage => stage.Map(read => read.Bind(events => IO.lift(events
+                .Then(events => IO.lift(events
                     .Traverse(recorded => Codec.Encode(recorded.Data).Map(data => new RecordedEvent<EncodedBytes>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags)))
-                    .As()))))),
+                    .As()))),
             RemoteHooks.QueryIndex<T>().Served((target, arguments, _) => target
                 .QueryIndex(arguments.Mode, arguments.Filter, arguments.Limit)
-                .Map(stage => stage.Map(read => read.Bind(hits => IO.lift(hits
+                .Then(hits => IO.lift(hits
                     .Traverse(hit => Codec.Encode(hit.Value).Map(value => new Hit<EncodedBytes>(value, hit.Score, hit.Highlights)))
-                    .As()))))),
+                    .As()))),
             RemoteHooks.RebuildIndex.Served(static (target, _, _) => target.RebuildIndex<T>())));
     }
 }
@@ -217,7 +240,7 @@ internal static class RemoteHooks {
     internal static readonly RemoteHook<(string Channel, Option<string> Prefix), Unit> Watch = new(nameof(StoreInterpreter.Watch));
     internal static readonly RemoteHook<(string Channel, string Message), Option<long>> Publish = new(nameof(StoreInterpreter.Publish));
 
-    internal static readonly HashMap<string, Func<StoreInterpreter, ReadOnlyMemory<byte>, Option<Scope>, Fin<IO<IO<ReadOnlyMemory<byte>>>>>> Served = toHashMap(Seq(
+    internal static readonly HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Served = toHashMap(Seq(
         GetDocument.Served(static (target, arguments, _) => target.GetDocument(arguments.Collection, arguments.Key, arguments.MaxVersion)),
         PutDocument.Served(static (target, arguments, _) => target.PutDocument(arguments.Collection, arguments.Key, arguments.Content, arguments.Version, arguments.When)),
         DeleteDocument.Served(static (target, arguments, _) => target.DeleteDocument(arguments.Collection, arguments.Key, arguments.When)),
@@ -249,6 +272,30 @@ internal static class RemoteHooks {
         EvictKey.Served(static (target, arguments, _) => target.EvictKey(arguments.Region, arguments.Key)),
         EvictTag.Served(static (target, arguments, _) => target.EvictTag(arguments.Region, arguments.Tag)),
         Publish.Served(static (target, arguments, _) => target.Publish(arguments.Channel, arguments.Message))));
+
+    internal static readonly HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<Unit>>> Streamed =
+        HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<Unit>>>(
+            (Watch.Name, static (target, arguments, _, output) => target
+                .Run(Watch.Planned(arguments, static (interpreter, watched, _) => interpreter.Watch(watched.Channel, watched.Prefix)))
+                .Bind(source => Watch.Done(unit).Written(output)
+                    .Bind(_ => source.ReduceIO(unit, (_, notice) => new RemoteFrame.Noticed(notice).Written(output).Map(static held => Reduced.Continue(held))))
+                    .Bind(_ => new RemoteFrame.Closed([]).Written(output)))),
+            (ReadBlob.Name, static (target, arguments, _, output) => target
+                .Run(ReadBlob.Planned(arguments, static (interpreter, read, _) => interpreter.ReadBlob(read.Key, read.Read)))
+                .Bind(found => ReadBlob.Done(found.Map(static held => held.Meta)).Written(output)
+                    .Bind(_ => found
+                        .Traverse(held => IO.liftAsync(env => MessagePackSerializer.SerializeMessagesAsync(output, RemoteFrame.Chunks(held.Content), RemoteFrame.Options, env.Token).ToUnit()))
+                        .As())
+                    .Map(static _ => unit))),
+            (WriteBlob.Name, static (target, arguments, input, output) => target
+                .Run(WriteBlob.Planned(arguments, (interpreter, written, _) => interpreter.WriteBlob(
+                    written.Target,
+                    new BlobSource.Writer(destination => Source
+                        .lift(MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(input, RemoteFrame.Options).OfType<RemoteFrame.Chunk>())
+                        .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()).Map(static held => Reduced.Continue(held)))),
+                    written.Headers,
+                    written.When)))
+                .Bind(outcome => WriteBlob.Done(outcome).Written(output))));
 
     internal static RemoteHook<(Option<Filter<T>> Where, Seq<(ColumnRef<T> Column, SortOrder Order)> Order, Option<int> Limit), Seq<EncodedBytes>> SelectRows<T>() where T : class
         => new(nameof(StoreInterpreter.SelectRows));
