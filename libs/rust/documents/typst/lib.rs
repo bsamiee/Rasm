@@ -1,4 +1,4 @@
-#![feature(deref_patterns, error_iter, error_reporter, explicit_tail_calls, float_conversions, iterator_try_collect, nonzero_strict_ops, try_blocks_heterogeneous)]
+#![feature(deref_patterns, error_iter, error_reporter, explicit_tail_calls, float_conversions, nonzero_strict_ops, try_blocks_heterogeneous)]
 #![expect(incomplete_features, reason = "explicit_tail_calls lowers `become` through the incomplete tail-call backend")]
 
 use core::any::Any;
@@ -319,13 +319,17 @@ where
         .into_par_iter()
         .enumerate()
         .map(|(index, data)| {
-            let refused = |face: u32| move |source: Option<ReadError>| TypesetError::Font { index, face, source };
+            let refused = |face: u32, source: Option<ReadError>| TypesetError::Font { index, face, source };
             FileRef::new(&data)
-                .map_err(|source| refused(0)(Some(source)))?
+                .map_err(|source| refused(0, Some(source)))?
                 .fonts()
                 .zip(0_u32..)
-                .map(|(read, face)| read.map_err(|source| refused(face)(Some(source))).and_then(|_| Font::new(data.clone(), face).ok_or_else(|| refused(face)(None))))
-                .try_collect::<Vec<_>>()
+                .map(|(read, face)| match (read, Font::new(data.clone(), face)) {
+                    (Err(source), _) => Err(refused(face, Some(source))),
+                    (Ok(_), None) => Err(refused(face, None)),
+                    (Ok(_), Some(font)) => Ok(font),
+                })
+                .collect::<Result<Vec<_>, _>>()
         })
         .collect::<Validated<Vec<_>, _>>()
         .map(|buffers| {
@@ -393,7 +397,7 @@ where
         .into_par_iter()
         .map_init(Vec::new, |encoded, record| {
             library(&record, project.library.features.clone(), encoded)
-                .and_then(|library| compile::<T>(&Project { library, fonts: Arc::clone(&project.fonts), files: &*project.files, main: project.main, now: project.now.clone() }))
+                .and_then(|library| compile::<T>(&Project { library, fonts: project.fonts.clone(), files: &*project.files, main: project.main, now: project.now.clone() }))
         })
         .collect()
 }
@@ -517,7 +521,7 @@ pub fn template(packages: &SystemPackages, spec: &PackageSpec) -> Result<(HashMa
                 }
             }
         });
-        itertools::Itertools::flatten_ok(found).try_collect()
+        itertools::Itertools::flatten_ok(found).collect()
     }
     let project = |path| RootedPath::new(VirtualRoot::Project, path).intern();
     let instantiated = try bikeshed FileResult<_> {

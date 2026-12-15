@@ -83,7 +83,7 @@ where
         evidence: Vec<(FileId, RenderEvidence)>,
         failures: HashMap<FileId, RenderError>,
     }
-    fn accessed(files: &mut FileStore<Files>, main: FileId) -> Vec<FileId> { files.dependencies().1.filter(|id| *id != main).chain(iter::once(main)).collect() }
+    fn accessed(files: &mut FileStore<Files>, main: FileId) -> Vec<FileId> { files.dependencies().1.filter(|&id| id != main).chain(iter::once(main)).collect() }
     fn present(files: &FileStore<Files>, main: FileId, sources: Vec<FileId>) -> HashMap<FileId, String> {
         let read = |id: FileId| files.source(id).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = id.vpath().get_without_slash(), "diagram source refused")).ok();
         sources
@@ -121,7 +121,7 @@ where
         let table = current
             .iter()
             .filter(|&(id, _)| files.diagrams.contains_key(id))
-            .sorted_unstable_by_key(|(id, text)| (*text, id.vpath().get_with_slash()))
+            .sorted_unstable_by_key(|&(id, text)| (text, id.vpath().get_with_slash()))
             .format_with("", |(id, text), row| row(&format_args!("({}, {}),", text.repr(), id.vpath().get_with_slash().repr())));
         let text = format!(
             "#let diagrams = ({table}).to-dict()\n\
