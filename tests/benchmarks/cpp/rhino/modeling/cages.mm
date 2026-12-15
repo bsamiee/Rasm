@@ -1,4 +1,4 @@
-#include "rhino/modeling/cages.h"
+#include "rhino/modeling/deformation/cages.h"
 
 #include <benchmark/state.h>
 
@@ -18,7 +18,8 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/core/runtime.h"
+#include "rhino/values/errors.h"
+#include "rhino/values/geometry.h"
 
 namespace rasm::bench::modeling {
 
@@ -58,18 +59,23 @@ auto knots_into(ON_NurbsCage& cage, std::span<const double> knots) -> bool {
 }
 
 auto cage_of(int side, Deterministic_lcg& lcg) -> std::optional<Cage_fixture> {
+    const ON_BoundingBox box{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}};
     std::array<ON_3dPoint, 8> corners{};
-    const bool cornered = ON_BoundingBox{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}}.GetCorners(corners.data());
+    const bool cornered = box.GetCorners(corners.data());
     const auto at = [side](int step) { return -cage_extent + (2.0 * cage_extent * static_cast<double>(step) / static_cast<double>(side - 1)); };
     Cage_fixture fixture{
-        .dimensions = {.box_corners = {}, .order = {cage_order, cage_order, cage_order}, .cv_count = {side, side, side}, .rational = false, .reserved = {}},
+        .dimensions =
+            {.unit_to_world = std::bit_cast<rasm_rhino_xform>(ON_Xform::TranslationTransformation(box.m_min - ON_3dPoint::Origin) * ON_Xform::DiagonalTransformation(box.Diagonal())),
+                .order = {cage_order, cage_order, cage_order},
+                .cv_count = {side, side, side},
+                .rational = false,
+                .reserved = {}},
         .homogeneous_points = std::views::indices(side * side * side) | std::views::transform([&](int index) {
             const auto [dx, dy, dz] = lcg.next_perturbation(0.25);
             return std::array{at(index / side / side) + dx, at((index / side) % side) + dy, at(index % side) + dz, 1.0};
         }) | std::views::join | std::ranges::to<std::vector>(),
         .cage = {}
     };
-    std::ranges::transform(corners, std::span{fixture.dimensions.box_corners}.begin(), std::bit_cast<rasm_rhino_point, ON_3dPoint>);
     const bool created = cornered && fixture.cage.Create(corners.data(), cage_order, cage_order, cage_order, side, side, side) && lattice_into(fixture.cage, fixture.homogeneous_points);
     return created && fixture.cage.IsValid() ? std::optional{std::move(fixture)} : std::nullopt;
 }
@@ -112,10 +118,10 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
         rasm_rhino_cage cage{};
         ON_SimpleArray<double> points;
         ON_SimpleArray<double> knots;
-        const auto last = measure(state, [&] { return rasm_rhino_cages_cage_refine(&definition, axis, knot, 1, &cage, &points, &knots); });
+        const auto last = measure(state, [&] { return rasm_rhino_cage_refine(&definition, axis, knot, 1, &cage, &points, &knots); });
         verify_oracle(state,
             last == rasm_rhino_status_done && std::span{cage.cv_count}[static_cast<std::size_t>(axis)] == side + 1 && deviation_of(fixture.cage, cage, points, knots) <= ON_SQRT_EPSILON * cage_extent,
-            "rasm_rhino_cages_cage_refine changed the cage shape or inserted no control plane");
+            "rasm_rhino_cage_refine changed the cage shape or inserted no control plane");
         const auto vertices = static_cast<std::int64_t>(side) * side * side;
         processed(state, vertices, vertices * static_cast<std::int64_t>(sizeof(rasm_rhino_point)));
     });

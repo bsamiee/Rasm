@@ -1,4 +1,4 @@
-#include "rhino/modeling/morphs.h"
+#include "rhino/modeling/deformation/morphs.h"
 
 #include <benchmark/state.h>
 
@@ -14,8 +14,9 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/core/runtime.h"
 #include "rhino/runtime.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/geometry.h"
 
 namespace rasm::bench::modeling {
 
@@ -76,8 +77,12 @@ auto points_of(std::size_t count, Deterministic_lcg& lcg) -> std::vector<rasm_rh
     const auto created = rasm_rhino_morph_create(&definition, std::out_ptr(morph));
     const auto points = points_of(count, lcg);
     std::vector<rasm_rhino_point> morphed(count);
+    const rasm_rhino_morph_subjects subjects{.kind = rasm_rhino_morph_subject_kind_points, .reserved = 0U, .data = {.points = morphed.data()}, .count = morphed.size()};
     verify_oracle(state, created == rasm_rhino_status_done, "rasm_rhino_morph_create refused the lattice");
-    const auto last = measure(state, [&] { return rasm_rhino_points_morph(morph.get(), points.data(), points.size(), morphed.data()); });
+    const auto last = measure(state, [&] {
+        std::ranges::copy(points, morphed.begin());
+        return rasm_rhino_morph_apply(morph.get(), {.tolerance = 0.0, .preserve_structure = false, .quick_preview = false, .reserved = {}}, &subjects, nullptr);
+    });
     const ON_BezierCage reference = bezier_of(lattice);
     const bool agrees = std::ranges::equal(points, morphed, [&](const rasm_rhino_point& point, const rasm_rhino_point& placed) {
         return reference.PointAt(world_to_unit * std::bit_cast<ON_3dPoint>(point)).DistanceTo(std::bit_cast<ON_3dPoint>(placed)) <= ON_SQRT_EPSILON * half_extent;

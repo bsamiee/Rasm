@@ -1,4 +1,4 @@
-#include "rhino/modeling/morphs.h"
+#include "rhino/modeling/deformation/morphs.h"
 
 #include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
@@ -8,11 +8,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
-#include <memory_resource>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -20,12 +21,14 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/core/status.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/outcomes.hpp"
 
-namespace rasm::rhino::modeling {
+namespace rhino::modeling {
 
 namespace {
 
@@ -174,6 +177,8 @@ struct Sequence_morph final : Batched_morph {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CHECKS]
+
 auto valid_points(const auto& points) -> bool {
     return std::transform_reduce(
         points.begin(), points.end(), true, std::bit_and<bool>{}, [](const auto& point) static { return ON_IS_VALID(point.x) && ON_IS_VALID(point.y) && ON_IS_VALID(point.z); });
@@ -181,74 +186,76 @@ auto valid_points(const auto& points) -> bool {
 
 // --- [DEFINITIONS]
 
-auto bend(const rasm_rhino_morph_bend& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    return build_from(
+auto bend(const rasm_rhino_morph_bend& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
+    return values::build_from(
         [&](ON_Line spine, ON_3dPoint through) {
             auto morph = std::make_unique<CRhinoBendSpaceMorph>();
             morph->m_bStraightEnd = args.straight;
             morph->m_bSymmetric = args.symmetric;
             morph->SetNonAttenuated(args.non_attenuated);
-            return require(morph->SetSpine(spine) && morph->SetArc(through, args.angle_degrees) && morph->IsValid(), Refusal::invalid).transform([&] {
+            return values::require(morph->SetSpine(spine) && morph->SetArc(through, args.angle_degrees) && morph->IsValid(), values::Rhino_error::invalid).transform([&] {
                 return std::unique_ptr<ON_SpaceMorph>{std::move(morph)};
             });
         },
-        line_of(args.spine),
-        point_of(args.through));
+        values::line_of(args.spine),
+        values::point_of(args.through));
 }
 
-auto flow(const rasm_rhino_morph_flow& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    const auto surface = decode_optional(borrowed(static_cast<const ON_Geometry*>(args.surface)), cast<ON_Surface>);
-    return build_from(
+auto flow(const rasm_rhino_morph_flow& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
+    const auto surface = values::decode_optional(values::borrowed(static_cast<const ON_Object*>(args.surface)), [](const ON_Object& lent) { return values::as<ON_Surface>(lent); });
+    return values::build_from(
         [&](const ON_Curve& from, const ON_Curve& to, std::optional<std::reference_wrapper<const ON_Surface>> on) {
             auto morph = std::make_unique<CRhinoFlowSpaceMorph>();
             morph->FlowInit(&from, args.reverse_origin, &to, args.reverse_target, args.prevent_stretching, on ? &on->get() : nullptr);
             morph->m_bStairlike = args.stairlike;
             const auto radii = std::bit_cast<ON_Interval>(args.radii);
-            return require(
+            return values::require(
                 morph->m_fastflow_crv_from && morph->m_fastflow_crv_to && (!on || morph->m_fastflow_srf_to)
                     && (radii == ON_Interval(ON_UNSET_VALUE, ON_UNSET_VALUE) || (radii.IsValid() && radii.IsIncreasing() && ON_IsValidPositiveNumber(radii[0]) && morph->SetRadii(radii[0], radii[1]))),
-                Refusal::invalid)
+                values::Rhino_error::invalid)
                 .transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
         },
-        geometry_of<ON_Curve>(args.origin),
-        geometry_of<ON_Curve>(args.target),
+        values::as<ON_Curve>(args.origin),
+        values::as<ON_Curve>(args.target),
         surface);
 }
 
-auto held_control(const ON_MorphControl& control) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
+auto held_control(const ON_MorphControl& control) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
     auto morph = std::make_unique<Control_morph>(control);
-    return require(morph->control.GetCageMorph(*morph), Refusal::invalid).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
+    return values::require(morph->control.GetCageMorph(*morph), values::Rhino_error::invalid).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
 }
 
-auto lattice(const rasm_rhino_morph_lattice& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
+auto lattice(const rasm_rhino_morph_lattice& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
     const auto counts = std::to_array(args.cv_count);
     const auto transform = std::bit_cast<ON_Xform>(args.world_to_unit);
     int value_count{};
-    return require(std::ranges::min(counts) >= 2 && transform.IsAffine(), Refusal::invalid)
-        .and_then([&] { return require(!ckd_mul(&value_count, counts[0], counts[1]) && !ckd_mul(&value_count, value_count, counts[2]), Refusal::out_of_range); })
-        .and_then([&] { return require(std::cmp_equal(value_count, args.count), Refusal::mismatched); })
-        .and_then([&] { return elements_of(args.points, args.count); })
+    return values::require(std::ranges::min(counts) >= 2 && transform.IsAffine(), values::Rhino_error::invalid)
+        .and_then([&] { return values::require(!ckd_mul(&value_count, counts[0], counts[1]) && !ckd_mul(&value_count, value_count, counts[2]), values::Rhino_error::out_of_range); })
+        .and_then([&] { return values::require(std::cmp_equal(value_count, args.count), values::Rhino_error::mismatched); })
+        .and_then([&] { return values::elements_of(args.points, args.count); })
         .and_then([&](std::span<const rasm_rhino_point> points) {
-            return require(valid_points(points), Refusal::invalid).transform([&] { return std::make_unique<Lattice_morph>(transform, counts, points); });
+            return values::require(valid_points(points), values::Rhino_error::invalid).transform([&] { return std::make_unique<Lattice_morph>(transform, counts, points); });
         })
         .and_then([](std::unique_ptr<Lattice_morph> morph) {
-            return require(valid_points(morph->weighted), Refusal::out_of_range).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
+            return values::require(valid_points(morph->weighted), values::Rhino_error::out_of_range).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
         });
 }
 
-auto sequence(const rasm_rhino_morph_sequence& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
-    return elements_of(args.morphs, args.count)
-        .and_then([](std::span<const void* const> parts) { return decode_each(parts, [](const void* raw) { return present(static_cast<const ON_SpaceMorph*>(raw), Refusal::invalid); }); })
+auto sequence(const rasm_rhino_morph_sequence& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
+    return values::elements_of(args.morphs, args.count)
+        .and_then([](std::span<const void* const> parts) {
+            return values::traverse(parts, [](const void* raw) { return values::present(static_cast<const ON_SpaceMorph*>(raw), values::Rhino_error::invalid); });
+        })
         .transform([](std::vector<std::reference_wrapper<const ON_SpaceMorph>> parts) -> std::unique_ptr<ON_SpaceMorph> { return std::make_unique<Sequence_morph>(std::move(parts)); });
 }
 
-auto make(const rasm_rhino_morph_definition& definition) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
+auto make(const rasm_rhino_morph_definition& definition) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
     const auto& source = definition.source;
-    return visit_enumerator(definition.kind,
-        Overloaded{
+    return values::visit_enumerator(definition.kind,
+        values::Overloaded{
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_bend>) { return bend(source.bend); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_flow>) { return flow(source.flow); },
-            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_control>) { return geometry_of<ON_MorphControl>(source.control).and_then(held_control); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_control>) { return values::as<ON_MorphControl>(source.control).and_then(held_control); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_lattice>) { return lattice(source.lattice); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_sequence>) { return sequence(source.sequence); }
         });
@@ -256,58 +263,21 @@ auto make(const rasm_rhino_morph_definition& definition) -> std::expected<std::u
 
 // --- [SUBJECTS]
 
-auto morph_object(const CRhinoObject& subject, const ON_SpaceMorph& source, rasm_rhino_object_morph options) -> std::expected<rasm_rhino_uuid, Refusal> {
-    return build_from(
-        [&](CRhinoDoc& doc, rasm_rhino_object_morph_mode mode) {
-            const auto* const brep = ON_Brep::Cast(subject.Geometry());
-            auto settings = options.settings;
-            settings.preserve_structure = settings.preserve_structure && ON_Extrusion::Cast(subject.Geometry()) == nullptr && (brep == nullptr || brep->m_F.Count() == 1);
-            const Configured morph{source, settings};
-            const bool rigid = mode == rasm_rhino_object_morph_mode_rigid || CRhinoInstanceObject::Cast(&subject) != nullptr;
-            const auto place = [&] {
-                ON_Plane frame;
-                return subject.GetFrame(frame) ? frame : ON_Plane{subject.BoundingBox().Center(), ON_3dVector::ZAxis};
-            };
-            const auto transformed = [&] -> std::expected<std::reference_wrapper<CRhinoObject>, Refusal> {
-                const auto rest = place();
-                auto moved = rest;
-                return require(moved.Morph(morph), Refusal::declined).and_then([&] {
-                    return present(doc.TransformObject(&subject, ON_Xform::RotationTransformation(rest, moved), true, options.replace, false, false), Refusal::declined);
-                });
-            };
-            return (rigid ? transformed() : present(doc.MorphObject(&subject, morph, true, options.replace), Refusal::declined)).transform([](const CRhinoObject& changed) {
-                return std::bit_cast<rasm_rhino_uuid>(changed.ModelObjectId());
-            });
-        },
-        document_of(subject.DocumentRuntimeSerialNumber()),
-        enumerator_of(options.mode));
-}
-
-auto morph_geometry(const ON_SpaceMorph& source, rasm_rhino_morph_settings settings, std::span<void* const> objects, std::size_t& refused) -> std::expected<void, Refusal> {
+auto morph_geometry(const ON_SpaceMorph& source, rasm_rhino_morph_settings settings, std::span<void* const> objects, std::size_t& refused) -> std::expected<void, values::Rhino_error> {
     const auto index_of = [&](auto found) { return static_cast<std::size_t>(std::ranges::distance(objects.begin(), found)); };
     const auto missing = std::ranges::find(objects, nullptr);
     refused = index_of(missing);
-    return require(ON_IsValid(settings.tolerance) && missing == objects.end(), Refusal::invalid).and_then([&] {
+    return values::require(ON_IsValid(settings.tolerance) && missing == objects.end(), values::Rhino_error::invalid).and_then([&] {
         const Configured configured{source, settings};
         const auto unmorphed = std::ranges::find_if_not(objects, [&](void* raw) { return static_cast<ON_Geometry*>(raw)->Morph(configured); });
         refused = index_of(unmorphed);
-        return require(unmorphed == objects.end(), Refusal::declined);
+        return values::require(unmorphed == objects.end(), values::Rhino_error::declined);
     });
 }
 
-auto morph_points(const ON_SpaceMorph& morph, std::span<const rasm_rhino_point> input, std::span<rasm_rhino_point> output) -> std::expected<void, Refusal> {
-    return require(valid_points(input), Refusal::invalid).and_then([&] {
-        std::array<std::byte, 2U * lanes * sizeof(ON_3dPoint)> inline_points{};
-        std::pmr::monotonic_buffer_resource arena{inline_points.data(), inline_points.size()};
-        std::pmr::vector<ON_3dPoint> points{std::from_range, input | std::views::transform(std::bit_cast<ON_3dPoint, rasm_rhino_point>), &arena};
-        morph_points(morph, points);
-        return require(valid_points(points), Refusal::invalid).transform([&] { std::ranges::transform(points, output.begin(), std::bit_cast<rasm_rhino_point, ON_3dPoint>); });
-    });
-}
-
-auto morph_plane(const ON_SpaceMorph& morph, const rasm_rhino_plane& plane) -> std::expected<rasm_rhino_plane, Refusal> {
-    return plane_of(plane).and_then([&](ON_Plane value) {
-        return require(value.Morph(morph) && value.IsValid(), Refusal::declined).transform([&] {
+auto morph_plane(const ON_SpaceMorph& morph, const rasm_rhino_plane& plane) -> std::expected<rasm_rhino_plane, values::Rhino_error> {
+    return values::plane_of(plane).and_then([&](ON_Plane value) {
+        return values::require(value.Morph(morph) && value.IsValid(), values::Rhino_error::declined).transform([&] {
             const auto& equation = value.plane_equation;
             return rasm_rhino_plane{
                 .origin = std::bit_cast<rasm_rhino_point>(value.origin),
@@ -325,57 +295,49 @@ auto morph_plane(const ON_SpaceMorph& morph, const rasm_rhino_plane& plane) -> s
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_morph_create(const rasm_rhino_morph_definition* definition, void* _Nullable* _Nonnull morph) noexcept {
-    return boundary(borrowed(morph), make, borrowed(definition));
+    return values::boundary(values::borrowed(morph), make, values::borrowed(definition));
 }
 
 extern "C" void rasm_rhino_morph_destroy(void* _Nullable morph) noexcept { const std::unique_ptr<ON_SpaceMorph> destroyed{static_cast<ON_SpaceMorph*>(morph)}; }
 
-extern "C" rasm_rhino_status rasm_rhino_morph_apply(const void* morph, rasm_rhino_morph_settings settings, void* _Nullable const* _Nullable geometries, size_t count, size_t* refused) noexcept {
-    return boundary(
-        [=](const ON_SpaceMorph& source, size_t& index) {
-            index = count;
-            return elements_of(geometries, count).and_then([&](std::span<void* const> objects) { return morph_geometry(source, settings, objects, index); });
+extern "C" rasm_rhino_status rasm_rhino_morph_apply(const void* morph, rasm_rhino_morph_settings settings, const rasm_rhino_morph_subjects* subjects, size_t* _Nullable refused) noexcept {
+    std::size_t unreported{};
+    return values::boundary(
+        [settings](const ON_SpaceMorph& source, const rasm_rhino_morph_subjects& given, std::size_t& index) {
+            index = given.count;
+            return values::visit_enumerator(given.kind,
+                values::Overloaded{
+                    [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_points>) {
+                        return values::elements_of(reinterpret_cast<ON_3dPoint*>(given.data.points), given.count).and_then([&](std::span<ON_3dPoint> points) {
+                            return values::require(valid_points(points), values::Rhino_error::invalid).transform([&] { morph_points(source, points); }).and_then([&] {
+                                return values::require(valid_points(points), values::Rhino_error::invalid);
+                            });
+                        });
+                    },
+                    [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_planes>) {
+                        return values::build_from(
+                            [&](double, std::span<rasm_rhino_plane> planes) {
+                                const Configured configured{source, settings};
+                                return values::each(std::views::indices(planes.size()), [&](std::size_t at) {
+                                    return morph_plane(configured, planes[at])
+                                        .transform([&](const rasm_rhino_plane& morphed) { planes[at] = morphed; })
+                                        .transform_error([&](values::Rhino_error refusal) {
+                                            index = at;
+                                            return refusal;
+                                        });
+                                });
+                            },
+                            values::valid(settings.tolerance),
+                            values::elements_of(given.data.planes, given.count));
+                    },
+                    [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_geometries>) {
+                        return values::elements_of(given.data.geometries, given.count).and_then([&](std::span<void* const> objects) { return morph_geometry(source, settings, objects, index); });
+                    }
+                });
         },
-        borrowed(static_cast<const ON_SpaceMorph*>(morph)),
-        borrowed(refused));
-}
-
-extern "C" rasm_rhino_status rasm_rhino_points_morph(const void* morph, const rasm_rhino_point* _Nullable points, size_t count, rasm_rhino_point* _Nullable morphed) noexcept {
-    return boundary(
-        [=](const ON_SpaceMorph& source) {
-            return build_from([&](std::span<const rasm_rhino_point> input, std::span<rasm_rhino_point> output) { return morph_points(source, input, output); },
-                elements_of(points, count),
-                elements_of(morphed, count));
-        },
-        borrowed(static_cast<const ON_SpaceMorph*>(morph)));
-}
-
-extern "C" rasm_rhino_status rasm_rhino_planes_morph(
-    const void* morph, rasm_rhino_morph_settings settings, const rasm_rhino_plane* _Nullable planes, size_t count, rasm_rhino_plane* _Nullable morphed) noexcept {
-    return boundary(
-        [=](const ON_SpaceMorph& source) {
-            return build_from(
-                [&](double, std::span<const rasm_rhino_plane> input, std::span<rasm_rhino_plane> output) {
-                    const Configured configured{source, settings};
-                    return decode_each(input, [&](const rasm_rhino_plane& plane) { return morph_plane(configured, plane); }).transform([&](const std::vector<rasm_rhino_plane>& values) {
-                        std::ranges::copy(values, output.begin());
-                    });
-                },
-                valid(settings.tolerance),
-                elements_of(planes, count),
-                elements_of(morphed, count));
-        },
-        borrowed(static_cast<const ON_SpaceMorph*>(morph)));
-}
-
-extern "C" rasm_rhino_status rasm_rhino_objects_morph(rasm_rhino_object object, const void* morph, rasm_rhino_object_morph options, rasm_rhino_uuid* id) noexcept {
-    return boundary(
-        borrowed(id),
-        [=](const ON_SpaceMorph& source) {
-            return object_of(object).and_then(
-                [&](const CRhinoObject& found) { return require(ON_IsValid(options.settings.tolerance), Refusal::invalid).and_then([&] { return morph_object(found, source, options); }); });
-        },
-        borrowed(static_cast<const ON_SpaceMorph*>(morph)));
+        values::borrowed(static_cast<const ON_SpaceMorph*>(morph)),
+        values::borrowed(subjects),
+        std::optional<std::size_t&>{refused == nullptr ? unreported : *refused});
 }
 
 }
