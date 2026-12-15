@@ -8,13 +8,13 @@ workflows:
         - 'actions/setup-dotnet@v6.1.0'
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'bsamiee/parametric_forge@4d858b7afec89d0bc52d19f509339ddf3cf09ca3'
+        - 'bsamiee/parametric_forge@31dbc1175546a749f1da070e329b68a81f3d43db'
         - 'mcneel/setup-rhino3d@v4.0.0'
         - 'pnpm/action-setup@v6.1.1'
         - 'runs-on/cache@v5.0.7'
     '.github/workflows/deploy.yml':
         - 'actions/checkout@v7.0.1'
-        - 'bsamiee/parametric_forge@4d858b7afec89d0bc52d19f509339ddf3cf09ca3'
+        - 'bsamiee/parametric_forge@31dbc1175546a749f1da070e329b68a81f3d43db'
         - 'google-github-actions/auth@v3.0.0'
         - 'runs-on/cache@v5.0.7'
     '.github/workflows/release.yml':
@@ -23,7 +23,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'apple-actions/import-codesign-certs@v7.2.0'
-        - 'bsamiee/parametric_forge@4d858b7afec89d0bc52d19f509339ddf3cf09ca3'
+        - 'bsamiee/parametric_forge@31dbc1175546a749f1da070e329b68a81f3d43db'
         - 'google-github-actions/auth@v3.0.0'
         - 'nuget/login@v1.2.0'
         - 'runs-on/cache@v5.0.7'
@@ -69,9 +69,9 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
-    'bsamiee/parametric_forge@4d858b7afec89d0bc52d19f509339ddf3cf09ca3':
+    'bsamiee/parametric_forge@31dbc1175546a749f1da070e329b68a81f3d43db':
         ref: 'main'
-        commit: 'sha1-4d858b7afec89d0bc52d19f509339ddf3cf09ca3'
+        commit: 'sha1-31dbc1175546a749f1da070e329b68a81f3d43db'
         owner_id: 155845508
         repo_id: 1044457900
         uses:
