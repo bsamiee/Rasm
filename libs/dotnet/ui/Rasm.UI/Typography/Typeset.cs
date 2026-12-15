@@ -25,18 +25,18 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
     internal float Width => width;
     internal Seq<Line> Lines => lines;
     internal bool Truncated => truncated;
-    internal SKSize Size { get; } = new(lines.Fold(0f, static (widest, line) => float.MaxNumber(widest, line.Width)), lines.Last.Map(static line => line.Y + line.Metrics.Height).IfNone(0f));
-    internal Map<int, Seq<(Slice<int> Text, SKRect Bounds)>> Parts { get; } = (
-        from line in lines
-        from held in line.Runs
-        where held.Run.Kind is FontRunKind.Normal
-        from head in held.Run.Style.Part.ToSeq()
-        select (Head: head, Laid: (held.Run.Text, Bounds: SKRect.Create(held.X, line.Y, held.Run.Width, line.Metrics.Height))))
-        .Fold(Map<int, Seq<(Slice<int> Text, SKRect Bounds)>>(), static (parts, run) => parts.AddOrUpdate(run.Head, Some: laid => laid.Add(run.Laid), None: () => [run.Laid]));
+    internal SKSize Size { get; } = new(lines.Map(static line => line.Width).Max(0f), lines.Last.Map(static line => line.Y + line.Metrics.Height).IfNone(0f));
+    internal Map<int, Seq<(Slice<int> Text, SKRect Bounds)>> Parts { get; } = toMap(
+        (from line in lines.AsEnumerable()
+         from held in line.Runs.AsEnumerable()
+         where held.Run.Kind is FontRunKind.Normal
+         from head in held.Run.Style.Part.ToSeq().AsEnumerable()
+         select (Head: head, Laid: (held.Run.Text, Bounds: SKRect.Create(held.X, line.Y, held.Run.Width, line.Metrics.Height))))
+        .GroupBy(static run => run.Head, static run => run.Laid)
+        .Select(static part => (part.Key, toSeq(part).Strict())));
 
-    internal SKRect Overhang => Overhung(_bounds.Value);
-
-    private SKRect Overhung(SKRect bounds) => new(float.Max(0f, -bounds.Left), float.Max(0f, -bounds.Top), float.Max(0f, bounds.Right - Size.Width), float.Max(0f, bounds.Bottom - Size.Height));
+    internal SKRect Overhang
+        => new(float.Max(0f, -_bounds.Value.Left), float.Max(0f, -_bounds.Value.Top), float.Max(0f, _bounds.Value.Right - Size.Width), float.Max(0f, _bounds.Value.Bottom - Size.Height));
 
     internal Option<float> At(Baseline baseline)
         => from line in Lines.Skip(baseline.Line.GetOffset(Lines.Count)).Head
@@ -44,11 +44,12 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
            select line.Y + line.Metrics.Baseline - rise;
 
     internal Option<int> PartAt(SKPoint local)
-        => from _ in Some(unit).Filter(_ => !Parts.IsEmpty)
-           let over = HitTest(local).OverCodePointIndex
-           where over >= 0
-           from head in ((TextStyle)Source.GetStyleAtOffset(over + 1)).Part
-           select head;
+        => Parts.IsEmpty
+            ? None
+            : HitTest(local).OverCodePointIndex switch {
+                >= 0 and var over => ((TextStyle)Source.GetStyleAtOffset(over + 1)).Part,
+                _ => None,
+            };
 
     internal HitTestResult HitTest(SKPoint at)
         => (from row in toSeq(Lines.AsEnumerable().Index().TakeUntil(row => at.Y < row.Item.Y + row.Item.Metrics.Height)).Last
@@ -68,6 +69,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         internal float Width => Advance(Text.Start, End);
         internal float Origin => Direction is TextDirection.RTL ? Carets.Span[^1] : Carets.Span[0];
         internal float FontSize => Style.FontSize * Em;
+        internal float Leading => ((Metrics.Descent - Metrics.Ascent) * (Style.LineHeight - 1f) + Metrics.Leading) / 2f;
         internal Seq<int> Stops => toSeq(MemoryMarshal.ToEnumerable(Clusters).Append(Text.Start).Append(End).Distinct().Order());
 
         public bool Equals([NotNullWhen(true)] Run? other) => other is not null && Glyphs.Equals(other.Glyphs) && Positions.Equals(other.Positions);
@@ -98,12 +100,13 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         internal float Width { get; } = Typesetting.Width(Runs.Map(static held => held.Run));
         internal (float Baseline, float Height) Metrics { get; } = Measure(Runs.Map(static held => held.Run));
 
-        internal HitTestResult HitTest(float x) {
-            (Run last, float lastX) = Runs[^1];
-            bool broken = last is { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } && (last.Direction is TextDirection.LTR ? x >= lastX + last.Width : x < lastX);
-            return broken ? HitTestResult.None with { ClosestCodePointIndex = last.End - 1 } : (Over(x) | Beside(x)).Map(hit =>
-                new HitTestResult { ClosestCodePointIndex = hit.Index, OverCodePointIndex = hit.Over, AltCaretPosition = hit.Index == End }).IfNone(HitTestResult.None);
-        }
+        internal HitTestResult HitTest(float x)
+            => Runs[^1] switch {
+                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } last, var at) when last.Direction is TextDirection.LTR ? x >= at + last.Width : x < at
+                    => HitTestResult.None with { ClosestCodePointIndex = last.End - 1 },
+                _ => (Over(x) | Beside(x)).Map(hit => new HitTestResult { ClosestCodePointIndex = hit.Index, OverCodePointIndex = hit.Over, AltCaretPosition = hit.Index == End })
+                    .IfNone(HitTestResult.None),
+            };
 
         private Option<(int Index, int Over)> Over(float x)
             => from held in Runs.Find(held => held.Run.Kind is not FontRunKind.Ellipsis && x >= held.X && x < held.X + held.Run.Width)
@@ -118,12 +121,10 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
                 .Select(held => (Index: (x < held.X) == (held.Run.Direction is TextDirection.LTR) ? held.Run.Text.Start : held.Run.End, X: x < held.X ? held.X : held.X + held.Run.Width))
                 .OrderBy(edge => MathF.Abs(edge.X - x)).Select(static edge => Some((edge.Index, -1))).FirstOrDefault();
 
-        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs) {
-            (float baseline, float descent) = runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
-                float leading = ((run.Metrics.Descent - run.Metrics.Ascent) * (run.Style.LineHeight - 1f) + run.Metrics.Leading) / 2f;
-                return (float.MaxNumber(held.Baseline, -run.Metrics.Ascent + run.Rise + leading), float.MaxNumber(held.Descent, run.Metrics.Descent - run.Rise + leading));
-            });
-            return (baseline, baseline + descent);
-        }
+        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs)
+            => runs.Aggregate(
+                (Baseline: 0f, Descent: 0f),
+                static (held, run) => (float.MaxNumber(held.Baseline, run.Leading - run.Metrics.Ascent + run.Rise), float.MaxNumber(held.Descent, run.Leading + run.Metrics.Descent - run.Rise)),
+                static held => (held.Baseline, held.Baseline + held.Descent));
     }
 }

@@ -9,6 +9,7 @@ using HarfBuzzSharp;
 using ICU4N;
 using ICU4N.Globalization;
 using Rasm.UI.Layout;
+using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -18,6 +19,36 @@ using Topten.RichTextKit.Utils;
 namespace Rasm.UI.Typography;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record TextStyle : IStyle {
+    public required string FontFamily { get; init; }
+    public float FontSize { get; init; }
+    public int FontWeight { get; init; }
+    public SKFontStyleWidth FontWidth { get; init; }
+    public bool FontItalic { get; init; }
+    public float LineHeight { get; init; }
+    UnderlineStyle IStyle.Underline => UnderlineStyle.None;
+    StrikeThroughStyle IStyle.StrikeThrough => StrikeThroughStyle.None;
+    SKColor IStyle.TextColor => SKColors.Transparent;
+    SKColor IStyle.BackgroundColor => SKColors.Transparent;
+    SKColor IStyle.HaloColor => SKColors.Transparent;
+    float IStyle.HaloWidth => 0f;
+    float IStyle.HaloBlur => 0f;
+    public float LetterSpacing { get; init; }
+    public FontVariant FontVariant => FontVariant.Normal;
+    public TextDirection TextDirection { get; init; }
+    public char ReplacementCharacter { get; init; }
+    public Seq<Feature> Features { get; init; }
+    public Option<FontVariant> Variant { get; init; }
+    public HashMap<Tag, float> Variations { get; init; }
+    public Seq<SKFontPaletteOverride> Palette { get; init; }
+    public bool Dark { get; init; }
+    public Option<SKTypeface> Fallback { get; init; }
+    public Option<CultureInfo> Language { get; init; }
+    public Option<float> Cell { get; init; }
+    public Option<int> Ordinal { get; init; }
+    public Option<int> Part { get; init; }
+}
 
 internal sealed record GlyphInk(SKColorF Color, UnderlineStyle Underline, StrikeThroughStyle StrikeThrough, Option<SKColorF> Ground, Option<(SKColorF Color, float Width, float Blur)> Halo);
 
@@ -38,31 +69,35 @@ internal static class Typesetting {
 
     internal static (Passage Passage, Inking Inking) Composed(Shaping shaping, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture) {
         RoleStyle style = cascade.Enclosing;
-        (TextStyle face, GlyphInk ink) = Resolved(shaping, style);
-        Seq<(string Text, TextStyle Style, GlyphInk Ink)> spans = text.Layout.Placeholder.Filter(_ => text.Content.Length is 0).Match(
-            Some: placeholder => Seq((Cased(placeholder, style.Type.Case), face with { Ordinal = 0 }, ink with { Color = Colored(cascade.Resolve(StyleRole.Placeholder, States(style))) })),
-            None: () => Headed(text.Spans).Map((held, index) => held.Span is { Role.IsNone: true, States.IsEmpty: true }
-                ? Spanned(held.Span, held.Head, index, style, (face, ink))
-                : Restyled(shaping, held.Span, held.Head, index, cascade.Resolve(held.Span.Role.IfNone(style.Role), held.Span.States.Union(States(style)))))).Strict();
-        return (new Passage(shaping, culture, face, spans.Map(static span => (span.Text, span.Style)).Strict(), text.Layout.Alignment, text.Layout.MaxLines, text.Layout.MaxHeight, text.Layout.Truncation),
-            new Inking(ink, spans.Map(static span => span.Ink).Strict(), style.Type.Face.Combine(style.Face).Stroked,
+        (TextStyle Face, GlyphInk Ink, TextCase Case) plain = Resolved(shaping, style);
+        Seq<(string Text, TextStyle Style, GlyphInk Ink)> spans = text.Layout.Placeholder.Filter(_ => text.Spans.ForAll(static span => span.Text.Length is 0)).Match(
+            Some: placeholder => Seq((Cased(placeholder, plain.Case), plain.Face with { Ordinal = 0, ReplacementCharacter = s_plain.ReplacementCharacter },
+                plain.Ink with { Color = Colored(cascade.Resolve(StyleRole.Placeholder, States(style))) })),
+            None: () => Headed(text.Spans, selection.Bind(static held => held.Marked)).Map((held, index) => Spanned(held, index, held.Span is { Role.IsNone: true, States.IsEmpty: true }
+                ? plain
+                : Resolved(shaping, cascade.Resolve(held.Span.Role.IfNone(style.Role), held.Span.States.Union(States(style))))))).Strict();
+        return (new Passage(shaping, culture, plain.Face, spans.Map(static span => (span.Text, span.Style)).Strict(), text.Layout.Alignment, text.Layout.MaxLines, text.Layout.MaxHeight,
+                text.Layout.Truncation),
+            new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.Type.Face.Combine(style.Face).Stroked,
                 from held in selection
                 let chosen = cascade.Resolve(StyleRole.Selection, [])
                 from fill in chosen.Solid
                 from color in chosen.Color(fill)
-                select (Pointed([with(text.Content)], held.Range), color)));
+                select (Pointed([with(held.Text)], held.Range), color)));
     }
 
-    private static Seq<(Span Span, int Head)> Headed(Seq<Span> spans)
-        => spans.Fold(Seq<(Span Span, int Head)>(), static (held, span) =>
-            held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))));
+    private static Seq<(Span Span, int Head, bool Marked)> Headed(Seq<Span> spans, Option<(int Start, int End)> marked)
+        => toSeq(spans.Fold(Seq<(Span Span, int Head)>(), static (held, span) =>
+                held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))))
+            .Offsets(0, static (start, held) => start + held.Span.Text.Length, (held, start) => Span.Cut([held.Span], marked.ToSeq().Bind(static range => Seq(range.Start, range.End)).Map(at => at - start))
+                .Offsets(start, static (at, piece) => at + piece.Text.Length, (piece, at) => (Span: piece, held.Head, Marked: marked.Exists(range => at >= range.Start && at < range.End))))
+            .SelectMany(identity)).Strict();
 
-    private static (string Text, TextStyle Style, GlyphInk Ink) Restyled(Shaping shaping, Span span, int head, int index, RoleStyle style) => Spanned(span, head, index, style, Resolved(shaping, style));
+    private static (string Text, TextStyle Style, GlyphInk Ink) Spanned((Span Span, int Head, bool Marked) held, int index, (TextStyle Face, GlyphInk Ink, TextCase Case) resolved)
+        => (Cased(held.Span.Text, resolved.Case), resolved.Face with { Language = held.Span.Language, Ordinal = index, Part = held.Span.Part.Map(_ => held.Head) },
+            held.Marked ? resolved.Ink with { Underline = UnderlineStyle.ImeInput } : resolved.Ink);
 
-    private static (string Text, TextStyle Style, GlyphInk Ink) Spanned(Span span, int head, int index, RoleStyle style, (TextStyle Face, GlyphInk Ink) resolved)
-        => (Cased(span.Text, style.Type.Case), resolved.Face with { Language = span.Language, Ordinal = index, Part = span.Part.Map(_ => head) }, resolved.Ink);
-
-    private static (TextStyle Style, GlyphInk Ink) Resolved(Shaping shaping, RoleStyle style) {
+    private static (TextStyle Face, GlyphInk Ink, TextCase Case) Resolved(Shaping shaping, RoleStyle style) {
         TextFace face = (style.Type.Tabular ? TextFace.Tabular : TextFace.Empty).Combine(style.Type.Face).Combine(style.Face);
         TextStyle resolved = new() {
             FontFamily = face.Family.IfNone(s_plain.FontFamily),
@@ -87,7 +122,7 @@ internal static class Typesetting {
                     select font.GetHorizontalGlyphAdvance(zero) * PerUnit(primary, resolved.FontSize)).Filter(static width => width > 0f),
         }, new GlyphInk(Colored(style), face.Underline.IfNone(s_plain.Underline), face.StrikeThrough.IfNone(s_plain.StrikeThrough),
             face.Background.Bind(color => style.Color(color)),
-            face.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))));
+            face.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))), style.Type.Case);
     }
 
     private static SKColorF Colored(RoleStyle style) => style.Color(style.Text).IfNone(SKColors.Transparent);
@@ -153,7 +188,7 @@ internal static class Typesetting {
     private static Seq<(int Start, int End)> Graphemes(string text)
         => toSeq(StringInfo.ParseCombiningCharacters(text).Append(text.Length).Window(2, static pair => (pair[0], pair[1]))).Strict();
 
-    internal static float Width(Seq<Typeset.Run> runs) => runs.Fold(0f, static (sum, run) => run.Kind is FontRunKind.TrailingWhitespace ? sum : sum + run.Width);
+    internal static float Width(Seq<Typeset.Run> runs) => runs.Filter(static run => run.Kind is not FontRunKind.TrailingWhitespace).Sum(static run => run.Width);
 
     internal static float Alignment(TextAlignment alignment, TextDirection direction) => (alignment, direction) switch {
         (TextAlignment.Center, _) => 0.5f,
@@ -227,11 +262,13 @@ internal static class Typesetting {
     // --- [OUTLINES]
 
     internal static SKRect Bounds(Paragraph paragraph, Seq<Typeset.Line> lines)
-        => toSeq(GlyphRuns(paragraph, lines)).Map(static held => {
-            (Vector2 least, Vector2 most) = MemoryMarshal.ToEnumerable(held.Run.Positions).Aggregate((Least: new Vector2(float.PositiveInfinity), Most: new Vector2(float.NegativeInfinity)), static (reach, at) => (Vector2.Min(reach.Least, at), Vector2.Max(reach.Most, at)));
-            SKFontMetrics metrics = held.Run.Metrics;
-            return new SKRect(held.Origin.X + least.X + metrics.XMin, held.Origin.Y + least.Y + metrics.Top, held.Origin.X + most.X + metrics.XMax, held.Origin.Y + most.Y + metrics.Bottom);
-        }).Fold(Option<SKRect>.None, static (held, bounds) => Some(held.Map(reach => SKRect.Union(reach, bounds)).IfNone(bounds))).IfNone(SKRect.Empty);
+        => GlyphRuns(paragraph, lines).Select(static held => MemoryMarshal.ToEnumerable(held.Run.Positions).Aggregate(
+                (Least: new Vector2(float.PositiveInfinity), Most: new Vector2(float.NegativeInfinity)),
+                static (reach, at) => (Vector2.Min(reach.Least, at), Vector2.Max(reach.Most, at)),
+                reach => new SKRect(held.Origin.X + reach.Least.X + held.Run.Metrics.XMin, held.Origin.Y + reach.Least.Y + held.Run.Metrics.Top,
+                    held.Origin.X + reach.Most.X + held.Run.Metrics.XMax, held.Origin.Y + reach.Most.Y + held.Run.Metrics.Bottom)))
+            .DefaultIfEmpty(SKRect.Empty)
+            .Aggregate(SKRect.Union);
 
     internal static SKPath Outline(Typeset set) {
         using SKPathBuilder builder = new();
