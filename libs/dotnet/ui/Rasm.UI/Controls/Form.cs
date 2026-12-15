@@ -269,7 +269,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
 
     private Option<Bound<string>> Query(Key key)
         => Layout.Map(layout => new Bound<string>(new Key.Named(nameof(SessionLayout.Queries)).Under(key), nameof(SessionLayout.Queries), layout.Queries.Find(key),
-            edit => IO.lift(() => layout.Queries.Find(key).Match(Some: edit.Change, None: () => edit.Change(""))).Bind(text => Relaid(held => held with { Queries = held.Queries.AddOrUpdate(key, text) }))) {
+            edit => IO.lift(() => edit.From(layout.Queries.Find(key))).Bind(text => Relaid(held => held with { Queries = held.Queries.AddOrUpdate(key, text) }))) {
             Settable = true,
         });
 

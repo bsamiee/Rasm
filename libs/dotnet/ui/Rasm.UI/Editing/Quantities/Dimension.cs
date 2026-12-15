@@ -75,7 +75,7 @@ public sealed record QuantityFormat(CultureInfo Culture) {
         string held = text.Trim();
         Option<UnitsNet.UnitInfo> unit = quantity.Shown.Map(static shown => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(shown));
         return Parsed(quantity, text).IfNone(() => (unit.Bind(info => UnitsNet.Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out UnitsNet.IQuantity? parsed)
-                    ? Some(UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(parsed.UnitKey).ConversionToBase.Evaluate(parsed.Value).ToDouble())
+                    ? Some(parsed.Based)
                     : None)
                 || quantity switch {
                     Dimension.Time => Timed.Parse(held).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span) ? Some(span.TotalSeconds) : None,
@@ -112,4 +112,12 @@ public sealed record QuantityFormat(CultureInfo Culture) {
             > 0d => smallest * double.Round(span / smallest, MidpointRounding.ToEven),
             _ => span,
         };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class QuantityBases {
+    extension(UnitsNet.IQuantity quantity) {
+        internal double Based => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(quantity.UnitKey).ConversionToBase.Evaluate(quantity.Value).ToDouble();
+    }
 }

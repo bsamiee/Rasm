@@ -17,9 +17,12 @@ public sealed partial class EditPhase {
 }
 
 public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : notnull {
+    public Option<T> Value { get; init; }
+
+    public Fin<T> From(Option<T> current) => (current || Value).ToFin(Fault.Of(UIReason.Missing, typeof(T))).Bind(Change);
 
     public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull
-        => new(Phase, outer => read(outer).ToFin(Fault.Of(UIReason.Missing, typeof(T))).Bind(Change).Bind(next => write(outer, next)));
+        => new(Phase, outer => From(read(outer)).Bind(next => write(outer, next)));
 }
 
 public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<Unit>> Edited) where T : notnull {
@@ -36,7 +39,7 @@ public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Edit {
-    public static Edit<T> To<T>(EditPhase phase, T value) where T : notnull => new(phase, _ => value);
+    public static Edit<T> To<T>(EditPhase phase, T value) where T : notnull => new(phase, _ => value) { Value = value };
 }
 
 public static class Store {

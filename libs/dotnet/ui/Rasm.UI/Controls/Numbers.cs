@@ -311,8 +311,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
                     ValueTuple<Func<object, double>, Func<object, double, Fin<object>>> numeric => Some((Read: numeric.Item1, Written: numeric.Item2)),
                     _ => None,
                 },
-            { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
-                => Some((Read: (Func<object, double>)(static held => Based((UnitsNet.IQuantity)held)), Written: (Func<object, double, Fin<object>>)(static (current, number) => Unitized((UnitsNet.IQuantity)current, number)))),
+            { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity)) => StateShape.Of(quantity).Read(new Crossing()),
             { } wrapped
                 => from keyed in StateShape.Keyed(wrapped)
                    from inner in Scalar(keyed.Key)
@@ -337,16 +336,14 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
                     s_held).Compile())
             || StateShape.Factored(type, key).Map<Func<object, Fin<object>>>(static validate => held => validate(held).ToFin(Fault.Of(UIReason.Range, held)));
 
-    private static double Based(UnitsNet.IQuantity quantity)
-        => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(quantity.UnitKey).ConversionToBase.Evaluate(quantity.Value).ToDouble();
-
-    private static Fin<object> Unitized(UnitsNet.IQuantity current, double number)
-        => Try.lift(() => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(current.UnitKey))
-            .Map(unit => (object)unit.From(unit.ConversionFromBase.Evaluate(number)))
-            .Run()
-            .MapFail(_ => Fault.Of(UIReason.Range, number));
-
     private static Fin<object> Boxed<TMade>(Fin<TMade> made) where TMade : notnull => made.Map(static object (held) => held);
 
     private static Fin<T> Typed(object made) => made is T typed ? typed : Fault.Of(UIReason.Derived, made);
+
+    private sealed record Crossing : IShapeReader<Option<(Func<object, double> Read, Func<object, double, Fin<object>> Written)>> {
+        public Option<(Func<object, double> Read, Func<object, double, Fin<object>> Written)> Read<TScalar>() where TScalar : notnull
+            => Domain<TScalar>.Crossed.Map(static number => (
+                Read: (Func<object, double>)(held => number.Read((TScalar)held)),
+                Written: (Func<object, double, Fin<object>>)((current, given) => number.Written(Some((TScalar)current), given).Map(static object (made) => made))));
+    }
 }

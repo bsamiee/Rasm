@@ -71,6 +71,8 @@ public abstract record Bound(Key Key, string Name) {
     public abstract IO<Unit> Reset { get; }
 
     public abstract IO<Unit> Stepped(int steps, Gear gear);
+
+    public abstract TResult Read<TResult>(IShapeReader<TResult> reader);
 }
 
 public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T>, IO<Unit>> Edited) : Bound(Key, Name) where T : notnull {
@@ -87,6 +89,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
         => Value.Bind(value => Domain.Nudged(value, steps, gear)).Map(moved => IO.lift(moved).Bind(next => Write(EditPhase.Step, next))).IfNone(unitIO);
 
     public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
+
+    public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
     public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)
         => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain;

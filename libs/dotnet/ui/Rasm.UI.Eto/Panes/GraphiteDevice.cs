@@ -45,9 +45,11 @@ public sealed class GraphiteDevice : IDisposable {
     private static Fin<GraphiteDevice> Made()
         => from device in Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(UIReason.Missing, nameof(MTLDevice.SystemDefault)))
            from queue in Optional(device.CreateCommandQueue()).ToFin(Fault.Of(UIReason.Refused, device.Name))
-           from context in Optional(Metal(device, queue)).ToFin(Fault.Of(UIReason.Refused, device.Name))
+           from context in Optional(Metal(device, queue)).ToFin(Fault.Of(UIReason.Refused, device.Name)).MapFail(refusal => fun(queue.Dispose)().Return(refusal))
            let images = new SKGraphiteImageCache()
-           from recorder in Optional(context.CreateRecorder(-1, images.FindOrCreate, images.Dispose)).ToFin(Fault.Of(UIReason.Refused, nameof(SKGraphiteContext.CreateRecorder)))
+           from recorder in Optional(context.CreateRecorder(-1, images.FindOrCreate, images.Dispose))
+               .ToFin(Fault.Of(UIReason.Refused, nameof(SKGraphiteContext.CreateRecorder)))
+               .MapFail(refusal => Seq<IDisposable>(images, context, queue).Iter(static held => held.Dispose()).Return(refusal))
            select new GraphiteDevice(device, queue, context, recorder);
 
     private static SKGraphiteContext? Metal(IMTLDevice device, IMTLCommandQueue queue) {

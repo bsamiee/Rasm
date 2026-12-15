@@ -128,7 +128,7 @@ public closed partial record StateShape {
     [GeneratedRegex(@"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})")]
     private static partial Regex Boundaries { get; }
 
-    internal static string Worded(string name) => Boundaries.Replace(name, " ");
+    public static string Worded(string name) => Boundaries.Replace(name, " ");
 
     internal Option<string> Named(object value)
         => this switch {
@@ -251,7 +251,7 @@ public closed partial record StateShape {
     public sealed record Record(Seq<StateMember> Members) : StateShape;
 
     public sealed record Cases(Seq<(string Name, StateShape Shape)> Variants) : StateShape {
-        internal Seq<object> Instances { get; init; }
+        public Seq<object> Instances { get; internal init; }
     }
 
     public sealed record Sequence(StateShape Element) : StateShape;

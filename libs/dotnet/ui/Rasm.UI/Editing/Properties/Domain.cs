@@ -20,22 +20,23 @@ public closed record Domain<T> where T : notnull {
     private static readonly ParameterExpression s_held = Expression.Parameter(typeof(T));
     private static readonly ParameterExpression s_current = Expression.Parameter(typeof(Option<T>));
     private static readonly ParameterExpression s_given = Expression.Parameter(typeof(double));
-    private static readonly Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> s_number = Crossing();
     private static readonly Dimension s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Dimension: var quantity } => quantity.IfNone(Scale.Free.Dimension),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => Scale.Free.Dimension,
     };
 
-    internal static Option<double> Number(T value) => s_number.Map(number => number.Read(value));
+    internal static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossed { get; } = Crossing();
 
-    internal static Option<Fin<T>> Numbered(Option<T> current, double number) => s_number.Map(crossing => crossing.Written(current, number));
+    internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));
+
+    internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
 
     private static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossing()
         => typeof(T) switch {
             { IsEnum: false } number when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
                 => (Reading(Expression.Convert(s_held, typeof(double))), Guarded(Making<T>(Cast(number)))),
             { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
-                => (Reading(Expression.Call(((Func<UnitsNet.IQuantity, double>)Based).Method, Expression.Convert(s_held, typeof(UnitsNet.IQuantity)))), Guarded(Unitized)),
+                => (static held => ((UnitsNet.IQuantity)held).Based, Guarded(Unitized)),
             { } span when span == typeof(NodaTime.Duration)
                 => (Reading(Expression.Invoke((Expression<Func<NodaTime.Duration, double>>)(static held => held.TotalSeconds), s_held)),
                     Guarded(Making<T>(Expression.Call(((Func<double, NodaTime.Duration>)NodaTime.Duration.FromSeconds).Method, s_given)))),
@@ -65,9 +66,6 @@ public closed record Domain<T> where T : notnull {
 
     private static Func<Option<T>, double, Fin<T>> Guarded(Func<Option<T>, double, Fin<T>> made)
         => (current, number) => Try.lift(() => made(current, number)).Run().MapFail(_ => Fault.Of(UIReason.Range, number));
-
-    private static double Based(UnitsNet.IQuantity quantity)
-        => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(quantity.UnitKey).ConversionToBase.Evaluate(quantity.Value).ToDouble();
 
     private static T Unitized(Option<T> current, double number) {
         UnitsNet.UnitInfo unit = current
