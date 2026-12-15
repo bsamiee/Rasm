@@ -183,7 +183,7 @@ struct RelayAlignmentTests {
         expectNoDifference(Array(distinctUsage.windows.keys), [.weekly, .interval(minutes: 20_160)])
         expectNoDifference(distinctUsage.windows[.weekly]?.percent, 40)
         expectNoDifference(distinctUsage.windows[.interval(minutes: 20_160)]?.percent, 75)
-        expectNoDifference(distinctUsage.displayedWindows(at: epoch).map(\.kind), [.weekly, .interval(minutes: 20_160)])
+        expectNoDifference(distinctUsage.displayedWindows(at: epoch).map(\.kind), [.interval(minutes: 20_160)])
 
         let duplicateDurationJSON = """
             {
@@ -367,7 +367,7 @@ struct RelayAlignmentTests {
         let pixels = try PixelBuffer(image: renderer.image(of: host))
 
         let bars = pixels.meterTrackBands(minimumRunWidth: 400)
-        expectNoDifference(bars.count, 8)
+        expectNoDifference(bars.count, 7)
 
         let firstBar = try #require(bars.first)
         bars.forEach { bar in

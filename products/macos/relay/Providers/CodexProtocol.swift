@@ -274,6 +274,12 @@ nonisolated enum CodexProtocol {
     }
 }
 
+nonisolated struct CodexLogin: ProviderLogin {
+    let data: Data
+    let identity: AccountIdentity
+    let renewed: Date?
+}
+
 nonisolated enum CodexAuthFile {
     private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
@@ -285,6 +291,7 @@ nonisolated enum CodexAuthFile {
 
         let authMode: String?
         let tokens: Tokens?
+        let lastRefresh: AccountUsage.Reported<Date>?
     }
 
     private struct Claims: Decodable, Sendable {
@@ -309,22 +316,26 @@ nonisolated enum CodexAuthFile {
 
     static func file(in home: URL) -> URL { home.appending(path: "auth.json") }
 
-    static func read(in home: URL) throws(AccountError) -> (data: Data, identity: AccountIdentity?)? {
-        let url = file(in: home)
-        return try url.contents().map { data throws(AccountError) in
-            let document = try AccountError.catching { try decoder.decode(Document.self, from: data) }
-            switch (document.authMode, document.tokens, document.tokens?.idToken) {
-            case (let mode?, _, _) where mode != CodexProtocol.authMode: return (data, nil)
-            case (_, nil, _): return (data, nil)
-            case (_, _, nil): throw AccountError(.identityUnconfirmed)
-            case (_, let tokens?, let token?):
-                let claims = try decodeClaims(token)
-                let auth = claims.auth
-                switch (auth?.chatgptUserId ?? auth?.userId, tokens.accountId) {
-                case (let person?, let workspace?):
-                    return (data, try AccountIdentity(accountID: person, organizationID: workspace, email: claims.email ?? claims.profile?.email, plan: auth?.chatgptPlanType))
-                default: throw AccountError(.identityUnconfirmed)
-                }
+    static func read(in home: URL) throws(AccountError) -> StoredLogin<CodexLogin> {
+        switch try file(in: home).contents() {
+        case nil: .ended(.missing, of: nil)
+        case let data?: try login(in: data, try AccountError.catching { try decoder.decode(Document.self, from: data) })
+        }
+    }
+
+    private static func login(in data: Data, _ document: Document) throws(AccountError) -> StoredLogin<CodexLogin> {
+        switch (document.authMode, document.tokens, document.tokens?.idToken) {
+        case (let mode?, _, _) where mode != CodexProtocol.authMode: return .unidentified(AccountError(.unmanagedActiveLogin))
+        case (_, nil, _): return .unidentified(AccountError(.unmanagedActiveLogin))
+        case (_, _, nil): throw AccountError(.identityUnconfirmed)
+        case (_, let tokens?, let token?):
+            let claims = try decodeClaims(token)
+            let auth = claims.auth
+            switch (auth?.chatgptUserId ?? auth?.userId, tokens.accountId) {
+            case (let person?, let workspace?):
+                let identity = try AccountIdentity(accountID: person, organizationID: workspace, email: claims.email ?? claims.profile?.email, plan: auth?.chatgptPlanType)
+                return .held(CodexLogin(data: data, identity: identity, renewed: document.lastRefresh?.value))
+            default: throw AccountError(.identityUnconfirmed)
             }
         }
     }

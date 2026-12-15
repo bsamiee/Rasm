@@ -19,7 +19,6 @@ nonisolated struct FileLocations: Sendable {
     }
 
     var accountsFile: URL { stateDirectory.appending(path: "accounts.json") }
-    var claudePendingSwitchFile: URL { stateDirectory.appending(path: "claude-selection.json") }
     var accountsDirectory: URL { stateDirectory.appending(path: "Accounts", directoryHint: .isDirectory) }
 
     func accountDirectory(_ id: UUID, under accounts: URL? = nil) -> URL { (accounts ?? accountsDirectory).appending(path: id.uuidString, directoryHint: .isDirectory) }

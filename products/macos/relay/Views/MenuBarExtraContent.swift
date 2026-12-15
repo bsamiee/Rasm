@@ -73,12 +73,8 @@ private struct AccountMenuItems: View {
     let remove: () -> Void
 
     var body: some View {
-        switch store.accounts.index(id: model.id) {
-        case let index?:
-            Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(!store.canReorderAccounts || index == store.accounts.startIndex)
-            Button("Move Down") { store.moveAccount(model, toward: .bottom) }.disabled(!store.canReorderAccounts || index == store.accounts.endIndex - 1)
-        case nil: EmptyView()
-        }
+        Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(store.neighbor(of: model, toward: .top) == nil)
+        Button("Move Down") { store.moveAccount(model, toward: .bottom) }.disabled(store.neighbor(of: model, toward: .bottom) == nil)
         Divider()
         Button("Remove Account", role: .destructive, action: remove).disabled(!store.canRemove(model))
         Divider()
@@ -91,6 +87,7 @@ struct MenuBarExtraContent: View {
     @Environment(\.panelAvailableSize) private var available
     @Environment(\.relayPopoverMetrics) private var popoverMetrics
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @AppStorage("provider") private var provider = Provider.claude
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
     let store: @MainActor () -> Result<AccountStore, ProcessError>?
@@ -100,29 +97,28 @@ struct MenuBarExtraContent: View {
     var body: some View {
         let current = store()
         let activeStore = current?[case: \.success]
-        let hasFooter = activeStore.map { active in !active.accounts.isEmpty || active.authentication != nil } == true
         let limit = available.map { max(0, $0.height) }
         let preferredWidth = popoverMetrics.preferredWidth * textScale
         let observedAt = signInObservedAt()
         let presented = isPresented()
         ActivityTimelineView(.everyMinute) { context in
             let scroll = ScrollView(.vertical) {
-                accounts(current, at: context.date, signInObservedAt: observedAt).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(
-                    .bottom, hasFooter ? theme.spacing.xs : theme.spacing.lg
-                ).frame(maxWidth: .infinity, alignment: .leading)
-            }.scrollPosition($scrollPosition).scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).concentricScrollIndicators(edges: hasFooter ? .top : .vertical)
+                accounts(current, at: context.date, signInObservedAt: observedAt).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(
+                    maxWidth: .infinity, alignment: .leading)
+            }.scrollPosition($scrollPosition).scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all)
 
             Group {
-                switch activeStore {
-                case let store? where hasFooter:
-                    scroll.safeAreaBar(edge: .bottom, spacing: 0) {
-                        StatusRow(store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
+                switch activeStore.map({ store in (store, store.storageState) }) {
+                case (let store, .available)?:
+                    scroll.safeAreaBar(edge: .top, spacing: 0) { ProviderTabs(provider: $provider).padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
+                        StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
                     }
-                default: scroll
+                default: scroll.concentricScrollIndicators(edges: .vertical)
                 }
             }.fittedScrollHeight(maxHeight: limit)
-        }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(store: { activeStore }) }.onChange(of: presented) {
-            wasVisible, visible in
+        }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(store: { activeStore }) }.onChange(of: provider) {
+            scrollPosition.scrollTo(edge: .top)
+        }.onChange(of: presented) { wasVisible, visible in
             switch (wasVisible, visible) {
             case (true, false): scrollPosition.scrollTo(edge: .top)
             default: break
@@ -134,8 +130,7 @@ struct MenuBarExtraContent: View {
         switch store {
         case .success(let store):
             switch store.storageState {
-            case .available where store.accounts.isEmpty: AddAccountMenu(store: store).fixedSize().frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item)
-            case .available: AccountCards(accounts: store.accounts, store: store, now: now, signInObservedAt: signInObservedAt)
+            case .available: AccountCards(accounts: store.accounts.filter { $0.provider == provider }, store: store, now: now, signInObservedAt: signInObservedAt).id(provider)
             case .loading: loading
             case .unavailable(let error): ContentUnavailableView("Accounts Could Not Be Loaded", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
             }
@@ -147,9 +142,20 @@ struct MenuBarExtraContent: View {
     private var loading: some View { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item) }
 }
 
+private struct ProviderTabs: View {
+    @Environment(\.theme) private var theme
+    @Binding var provider: Provider
+
+    var body: some View {
+        TabRow("Providers", items: Provider.allCases.map { OptionItem(id: $0, title: "\($0.name)", icon: .resource($0.symbol)) }, selection: .single($provider)).labelStyle(.iconOnly).tabRowStyle(
+            TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
+    }
+}
+
 private struct StatusRow: View {
     @Environment(\.theme) private var theme
 
+    let provider: Provider
     let store: AccountStore
 
     var body: some View {
@@ -161,7 +167,9 @@ private struct StatusRow: View {
             Spacer(minLength: 0)
             switch store.authentication?.phase {
             case .pending?, .cancelling?: EmptyView()
-            case .refused?, .connected?, nil: AddAccountMenu(store: store).menuStyle(.button).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .capsule)).fixedSize()
+            case .refused?, .connected?, nil:
+                Button("Add Account", systemImage: "person.badge.plus") { store.addAccount(provider) }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).fixedSize()
+                    .disabled(!store.canAddAccount)
             }
         }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
     }
@@ -179,7 +187,7 @@ private struct StatusRow: View {
             isRunning ? store.cancelAuthentication() : store.dismissAuthentication()
         } label: {
             Image(systemName: "xmark").accessibilityHidden(true)
-        }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
+        }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
     private func description(of pending: AuthenticationPresentation) -> String {
@@ -308,7 +316,7 @@ struct AccountCard: View {
                     AccountMenuItems(store: store, model: model, remove: remove)
                 } label: {
                     Image(systemName: "ellipsis").accessibilityHidden(true)
-                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).controlSize(.small).fixedSize().accessibilityLabel(
+                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).controlSize(.small).fixedSize().accessibilityLabel(
                     Text("Actions for \(accountLabel)")
                 ).help("Account actions")
             }
@@ -341,7 +349,7 @@ struct AccountCard: View {
                     needsLogin ? store.signIn(model.id) : store.activate(model.id)
                 } label: {
                     mark
-                }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).pointerStyle(enabled ? .link : nil).disabled(!enabled).accessibilityLabel(
+                }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).pointerStyle(enabled ? .link : nil).disabled(!enabled).accessibilityLabel(
                     Text("\(Text(title)) for \(account)")
                 ).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
             }

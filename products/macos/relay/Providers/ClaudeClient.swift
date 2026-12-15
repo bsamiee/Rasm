@@ -14,13 +14,6 @@ internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-nonisolated struct ClaudePendingSwitch: Codable, Sendable {
-    let incoming: UUID
-    let outgoing: UUID?
-
-    var copies: [UUID] { [incoming, outgoing].compactMap(\.self) }
-}
-
 private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     enum Meter: String, Sendable {
         case weeklyAll = "weekly_all"
@@ -50,13 +43,15 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
 
     struct RateLimits: Decodable, Sendable { let limits: [Limit]? }
 
+    let rateLimitsAvailable: Bool?
     let rateLimits: RateLimits?
 
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
-        switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
-        case nil: throw AccountError(.usageUnavailable(.claude))
-        case let windows? where windows.isEmpty: throw AccountError(.weeklyUsageMissing)
-        case let windows?:
+        switch (rateLimitsAvailable, rateLimits?.limits?.compactMap { limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
+        case (false?, _): throw AccountError(.weeklyUsageMissing)
+        case (_, nil): throw AccountError(.usageUnavailable(.claude))
+        case (_, let windows?) where windows.isEmpty: throw AccountError(.weeklyUsageMissing)
+        case (_, let windows?):
             return try AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
                 try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt)
             }
@@ -64,20 +59,27 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     }
 }
 
-private nonisolated struct ClaudeStreamMessage: Decodable { let usageReport: ClaudeUsageReport? }
+private nonisolated struct ClaudeStreamMessage: Decodable, Sendable {
+    struct Reply: Decodable, Sendable { let response: ClaudeUsageReport? }
+
+    let response: Reply?
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 actor ClaudeClient: ProviderClient {
     // --- [STATE]
 
-    nonisolated let active: ClaudeCredentialStore
-    private let locations: FileLocations
+    nonisolated static let provider: Provider = .claude
+
+    var remembered: ClaudeCredential?
+    private var lockedItems: [LoginStore: JSONDocument<ClaudeCredentialItem>?] = [:]
+    private nonisolated let active: ClaudeCredentialStore
+    private nonisolated let locations: FileLocations
     private let environment: [Environment.Key: String]
-    private let username: String
+    private nonisolated let username: String
+    private let children = TurnQueue<Provider>()
     private let logger = Logger(label: String(reflecting: ClaudeClient.self))
-    private var lastCredential: ClaudeCredential?
-    private let reports = TurnQueue<Provider>()
 
     private static let output = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
@@ -89,300 +91,257 @@ actor ClaudeClient: ProviderClient {
         active = ClaudeCredentialStore(home: locations.home, environment: environment, username: username)
     }
 
-    private func credentials(of account: Account, in store: LoginStore) -> ClaudeCredentialStore {
+    private nonisolated func credentials(in store: LoginStore, under accounts: URL? = nil) -> ClaudeCredentialStore {
         switch store {
         case .active: active
-        case .saved: privateStore(account.id)
+        case .saved(let id): ClaudeCredentialStore(home: locations.home, environment: ["CLAUDE_CONFIG_DIR": locations.claudeDirectory(id, under: accounts).filePath.string], username: username)
         }
     }
 
-    private nonisolated func privateStore(_ id: UUID, under accounts: URL? = nil) -> ClaudeCredentialStore {
-        let directory = locations.claudeDirectory(id, under: accounts).filePath.string
-        return ClaudeCredentialStore(home: locations.home, environment: ["CLAUDE_CONFIG_DIR": directory], username: username)
+    // --- [STORES]
+
+    private func stored(in store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
+        let credentials = credentials(in: store)
+        let current = { @Sendable () async throws(AccountError) in try await credentials.login(in: credentials.readItem()) }
+        let stored = try await current()
+        switch stored {
+        case .ended(.missing, of: .some), .ended(.ended, of: .some): return try await ClaudeCredentialStore.withLock(directories: [credentials.directory], current)
+        case .held, .unidentified, .ended: return stored
+        }
     }
 
-    func reconcileStores(_ accounts: [Account], movedFrom previous: URL?) async -> Bool {
-        let moves = previous.map { directory in accounts.map { account in (id: account.id, source: privateStore(account.id, under: directory)) } } ?? []
-        let reconciled = await Array(
-            moves.async.map { @Sendable [self] move in
-                let (id, source) = move
-                let store = privateStore(id)
-                let outcome = await Result { () async throws(AccountError) in
-                    try await ClaudeCredentialStore.withLock(directories: [store.directory]) { () async throws(AccountError) in try await source.moveItems(to: store) }
+    func read(_ store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
+        switch lockedItems[store] {
+        case let held?: return try credentials(in: store).login(in: held)
+        case nil:
+            let current = try await stored(in: store)
+            switch (store, current) {
+            case (.active, .unidentified):
+                try await identify([store])
+                return try await stored(in: store)
+            default: return current
+            }
+        }
+    }
+
+    func write(_ login: ClaudeCredential, to store: LoginStore) async throws(AccountError) {
+        let written = try await credentials(in: store).write(login, over: lockedItems[store].flatMap(\.self))
+        lockedItems.updateValue(written, forKey: store)
+    }
+
+    func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
+        do throws(AccountError) { return try await holding(stores, work) } catch where error.cause.reason.is(\.accountEntryMissing) {
+            try await identify(stores)
+            return try await holding(stores, work)
+        }
+    }
+
+    private func holding<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
+        try await ClaudeCredentialStore.withLock(directories: stores.map { store in credentials(in: store).directory }) { () async throws(AccountError) in
+            try await self.hold(stores)
+            switch await Result(catching: { () async throws(AccountError) in try await work() }) {
+            case .success(let value):
+                switch await withTaskCancellationShield(operation: { await self.finish(stores, rereading: []) }) {
+                case .success: break
+                case .failure(let error): self.logger.error("saved copy of the active Claude login not deleted", error: error)
                 }
-                switch outcome {
-                case .success(true):
-                    logger.notice("moved Claude login", metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)", "to": "\(store.service, privacy: .public)"]))
-                    return true
-                case .success(false): return true
-                case .failure(let error):
-                    logger.error("Claude login move failed", error: error, metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)"]))
-                    return false
-                }
-            })
-        let held = await Result { () async throws(AccountError) in try await active.read() }[case: \.success]?[case: \.credential]?.identity
-        await accounts.async.forEach { account in
-            let store = held.map(account.identity.isSameAccount(as:)) == true ? active : privateStore(account.id)
-            let fields = Provider.claude.metadata(account.id, ["service": "\(store.service, privacy: .public)"])
-            do throws(AccountError) {
-                let content = try await store.read()
-                let loginLabel: String =
-                    switch content {
-                    case .signedOut: "signedOut"
-                    case .unidentified: "unidentified"
-                    case .credential: "credential"
+                return value
+            case .failure(let error): throw error.releasing(await withTaskCancellationShield { await self.finish(stores, rereading: stores) })
+            }
+        }
+    }
+
+    private func hold(_ stores: [LoginStore]) async throws(AccountError) { lockedItems = try await items(in: stores) }
+
+    private func finish(_ stores: [LoginStore], rereading changed: [LoginStore]) async -> Result<Void, AccountError> {
+        defer { lockedItems = [:] }
+        return await Result { () async throws(AccountError) in
+            let reread = try await items(in: changed)
+            lockedItems = lockedItems.merging(reread) { _, current in current }
+            try await deleteCopies(among: stores)
+        }
+    }
+
+    private func deleteCopies(among stores: [LoginStore]) async throws(AccountError) {
+        switch try ClaudeCredentialStore.accessToken(in: lockedItems[.active].flatMap(\.self)) {
+        case let current?:
+            try await stores.filter { store in store != .active }.async.forEach { store async throws(AccountError) in
+                let (copy, item) = (credentials(in: store), lockedItems[store].flatMap(\.self))
+                switch try ClaudeCredentialStore.accessToken(in: item) {
+                case current:
+                    switch (try copy.readAccount(), try copy.identity(), try active.identity()) {
+                    case (let account?, let named?, let shown) where shown.map(named.isSameAccount(as:)) != true: try await active.writeAccount(account)
+                    default: break
                     }
-                let facts: [String: Logger.MetadataValue?] = [
-                    "login": "\(loginLabel, privacy: .public)", "cause": content[case: \.signedOut].map { (cause: SignInCause) -> Logger.MetadataValue in "\(cause, privacy: .public)" },
-                    "tokenExpires": content.token?.expires.map { (expiry: Date) -> Logger.MetadataValue in "\(expiry.formatted(.iso8601), privacy: .public)" },
-                    "loginEnds": content.token?.loginEnds.map { (end: Date) -> Logger.MetadataValue in "\(end.formatted(.iso8601), privacy: .public)" }
-                ]
-                logger.info("read Claude store", metadata: fields.merging(facts.compactMapValues(\.self)) { stated, _ in stated })
-            } catch { logger.error("Claude store read failed", error: error, metadata: fields) }
-        }
-        return reconciled.allSatisfy(\.self) && !Task.isCancelled
-    }
-
-    // --- [ACTIVE_ACCOUNT]
-
-    func activeIdentity(active account: Account?) async throws(AccountError) -> AccountIdentity? {
-        let content = try await active.read()
-        let identity: AccountIdentity? =
-            switch content {
-            case .credential(let held): held.identity
-            case .signedOut, .unidentified: try active.identity()
-            }
-        switch (account, lastCredential) {
-        case (let account?, let saved?) where saved.identity.isSameAccount(as: account.identity) && identity.map(saved.identity.isSameAccount(as:)) != true:
-            let store = privateStore(account.id)
-            let written = try await ClaudeCredentialStore.withLock(directories: [store.directory]) { () async throws(AccountError) -> Bool in
-                let item = try await store.readItem()
-                let stored = try item?.known.claudeAiOauth.flatMap(ClaudeOAuthToken.init)?.expires
-                switch stored {
-                case let expiry? where saved.token.expires.map({ $0 > expiry }) != true: return false
-                default:
-                    try await store.write(saved, over: item)
-                    return true
-                }
-            }
-            logger.notice(
-                written ? "saved credential to private store after outside sign-in" : "kept newer private store credential after outside sign-in",
-                metadata: Provider.claude.metadata(account.id, ["service": "\(store.service, privacy: .public)"]))
-        default: break
-        }
-        lastCredential = content[case: \.credential]
-        return identity
-    }
-
-    nonisolated func pendingSwitch() throws(AccountError) -> ClaudePendingSwitch? {
-        try locations.claudePendingSwitchFile.contents().flatMap { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(ClaudePendingSwitch?.self, from: data) } }
-    }
-
-    func completePendingSwitch(_ pending: ClaudePendingSwitch) async throws(AccountError) {
-        try await ClaudeCredentialStore.withLock(directories: ([active] + pending.copies.map { id in privateStore(id) }).map(\.directory)) { () async throws(AccountError) in
-            try await self.finish(pending)
-        }
-    }
-
-    private nonisolated func finish(_ pending: ClaudePendingSwitch) async throws(AccountError) {
-        let current = try await active.read().token?.accessToken
-        try await AccountError.catching {
-            try await pending.copies.async.forEach { id in
-                let copy = privateStore(id)
-                switch try await copy.read() {
-                case .credential(let duplicate) where duplicate.token.accessToken == current:
-                    try await active.writeAccount(duplicate.account)
-                    try await copy.deleteItem()
-                    logger.notice("restored active account file from duplicate, deleted duplicate", metadata: Provider.claude.metadata(id))
+                    try await copy.deleteItem(overflowing: item?.known.keychainOverflow != nil)
                 default: break
                 }
             }
-            try Task.checkCancellation()
+        case nil: break
         }
-        try await writePendingSwitch(nil)
     }
 
-    private nonisolated func writePendingSwitch(_ pending: ClaudePendingSwitch?) async throws(AccountError) {
-        let file = locations.claudePendingSwitchFile
-        try await AccountError.catching { try JSONEncoder().encode(pending) }.write(to: file)
+    private nonisolated func items(in stores: [LoginStore]) async throws(AccountError) -> [LoginStore: JSONDocument<ClaudeCredentialItem>?] {
+        Dictionary(
+            try await stores.concurrentMap { store async throws(AccountError) -> (LoginStore, JSONDocument<ClaudeCredentialItem>?) in (store, try await self.credentials(in: store).readItem()) }
+        ) { first, _ in first }
     }
 
-    // --- [SWITCHES]
+    func releaseStore(id: UUID) async throws(AccountError) { try await credentials(in: .saved(id)).deleteItem() }
 
-    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity {
-        do throws(AccountError) { return try await exchange(account, outgoing: outgoing) } catch where error.reason.is(\.accountEntryMissing) {
-            try await [active, privateStore(account.id)].async.forEach { store async throws(AccountError) in
-                switch try await store.read() {
-                case .unidentified(let token): _ = try await report(of: store, holding: token)
-                case .signedOut, .credential: break
-                }
+    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] {
+        [
+            FileEvent.changes(of: [active.configFile]) { [active] () throws(AccountError) in try active.identity() },
+            FileEvent.presence(of: ClaudeCredentialStore.storageWriteLockfile(in: active.directory), selfEvents: .ignore).map { present in try present.get() }.filter { present in !present }.map { _ in
+                ()
             }
-            return try await exchange(account, outgoing: outgoing)
-        }
+        ]
     }
 
-    private func exchange(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity {
-        let incoming = privateStore(account.id)
-        let outgoingStore = outgoing.map { outgoing in privateStore(outgoing.id) }
-        let pending = ClaudePendingSwitch(incoming: account.id, outgoing: outgoing?.id)
-        let last = lastCredential
-        let credential = try await ClaudeCredentialStore.withLock(directories: [active, incoming, outgoingStore].compactMap(\.self).map(\.directory)) { () async throws(AccountError) in
-            let items = try await [self.active, incoming, outgoingStore].concurrentMap { store throws(AccountError) in try await store?.readItem() }
-            let (current, held) = (try self.active.content(of: items[0]), try incoming.content(of: items[1]))
-            let activeCredential = current[case: \.credential].flatMap { held in held.identity.isSameAccount(as: account.identity) ? held : nil }
-            let outgoingCredential = outgoing.flatMap { outgoing in [current[case: \.credential], last].lazy.compactMap(\.self).first { held in held.identity.isSameAccount(as: outgoing.identity) } }
-            let entering: ClaudeCredential =
-                switch (current, activeCredential ?? held[case: \.credential], held) {
-                case (.unidentified, _, _): throw AccountError(.accountEntryMissing)
-                case (_, let credential?, _) where credential.identity.isSameAccount(as: account.identity): credential
-                case (_, _, .signedOut(let cause)): throw AccountError(.signInRequired(.claude, cause))
-                case (_, _, .unidentified): throw AccountError(.accountEntryMissing)
-                case (_, _, .credential): throw AccountError(.signInRequired(.claude, .otherAccount))
-                }
-            switch current.token {
-            case let token? where ![activeCredential, outgoingCredential].contains(where: { $0?.token.accessToken == token.accessToken }): throw AccountError(.activeAccountChanged(.claude))
-            default: break
+    // --- [LAUNCH]
+
+    func reconcile(_ accounts: [Account], movedFrom previous: URL?) async -> Bool {
+        let moved = await Array((previous == nil ? [] : accounts).async.map { @Sendable [self] account in await moveStore(of: account, from: previous) }).allSatisfy(\.self)
+        let (shown, items) = await (readItem(of: .active), accounts.concurrentMap { account in await self.readItem(of: .saved(account.id)) })
+        let token = accessToken(in: shown)
+        let current = shown[case: \.success].flatMap { item in Result { () throws(AccountError) in try active.login(in: item) }[case: \.success]?.login?.identity }
+        zip(accounts, items).forEach { account, saved in
+            let isActive = current?.isSameAccount(as: account.identity) == true
+            log(isActive ? shown : saved, in: isActive ? .active : .saved(account.id), of: account)
+        }
+        let copies: [LoginStore] = zip(accounts, items).compactMap { account, saved in token != nil && accessToken(in: saved) == token ? .saved(account.id) : nil }
+        switch copies.first {
+        case .some: do throws(AccountError) { try await locking([.active] + copies) {} } catch { logger.error("interrupted Claude switch not finished", error: error) }
+        case nil: break
+        }
+        return moved && !Task.isCancelled
+    }
+
+    private nonisolated func accessToken(in item: Result<JSONDocument<ClaudeCredentialItem>?, AccountError>) -> String? {
+        Result { () throws(AccountError) in try ClaudeCredentialStore.accessToken(in: item.get()) }[case: \.success]?.flatMap(\.self)
+    }
+
+    private nonisolated func readItem(of store: LoginStore) async -> Result<JSONDocument<ClaudeCredentialItem>?, AccountError> {
+        await Result { () async throws(AccountError) in try await credentials(in: store).readItem() }
+    }
+
+    private func moveStore(of account: Account, from previous: URL?) async -> Bool {
+        let (source, destination) = (credentials(in: .saved(account.id), under: previous), credentials(in: .saved(account.id)))
+        do throws(AccountError) {
+            try await ClaudeCredentialStore.withLock(directories: [destination.directory]) { () async throws(AccountError) in try await source.moveItems(to: destination) }.forEach { moved in
+                logger.notice("moved Claude login", metadata: account.metadata(["from": "\(moved.service, privacy: .public)", "to": "\(destination.service, privacy: .public)"]))
             }
-            try await self.writePendingSwitch(pending)
-            do throws(AccountError) {
-                switch outgoingCredential {
-                case let saved?: try await outgoingStore?.write(saved, over: items[2])
-                case nil: break
-                }
-                switch activeCredential {
-                case nil: try await self.active.write(entering, over: items[0])
-                case .some: break
-                }
-                try await incoming.deleteItem()
-                try await self.writePendingSwitch(nil)
-            } catch { throw error.releasing(await Result { () async throws(AccountError) in try await self.finish(pending) }) }
-            self.logger.notice(
-                "switched active store to account",
-                metadata: Provider.claude.metadata(account.id, ["outgoingSaved": .stringConvertible(outgoingCredential != nil), "activeItemReplaced": .stringConvertible(activeCredential == nil)]))
-            return entering
+            return true
+        } catch {
+            logger.error("Claude login move failed", error: error, metadata: account.metadata(["from": "\(source.service, privacy: .public)"]))
+            return false
         }
-        lastCredential = credential
-        return credential.identity
     }
 
-    func relaunchApplications(using _: Account) -> [RunningApplication] { [] }
+    private func log(_ item: Result<JSONDocument<ClaudeCredentialItem>?, AccountError>, in store: LoginStore, of account: Account) {
+        let credentials = credentials(in: store)
+        let service: Logger.MetadataValue = "\(credentials.service, privacy: .public)"
+        do throws(AccountError) {
+            let facts: [String: Logger.MetadataValue?] =
+                switch try credentials.login(in: item.get()) {
+                case .held(let login):
+                    [
+                        "login": "credential", "tokenExpires": login.token.expires.map { expiry in "\(expiry.formatted(.iso8601), privacy: .public)" },
+                        "loginEnds": login.token.loginEnds.map { end in "\(end.formatted(.iso8601), privacy: .public)" }
+                    ]
+                case .unidentified: ["login": "unidentified"]
+                case .ended(let cause, _): ["login": "signedOut", "cause": "\(cause, privacy: .public)"]
+                }
+            logger.info("read Claude store", metadata: account.metadata(facts.compactMapValues(\.self).merging(["service": service]) { stated, _ in stated }))
+        } catch { logger.error("Claude store read failed", error: error, metadata: account.metadata(["service": service])) }
+    }
 
     // --- [SIGN_IN]
 
-    func signIn(id: UUID, as expected: AccountIdentity?) async throws(AccountError) -> AccountIdentity {
-        let store = privateStore(id)
+    func authenticate(id: UUID, as expected: AccountIdentity?) async throws(AccountError) {
+        let store = LoginStore.saved(id)
         let email: [String] = expected?.email.map { ["--email", $0] } ?? []
-        try await run(Arguments(["auth", "login", "--claudeai"] + email), store: store, within: .seconds(300), output: .discarded)
-        return try await credential(in: store).identity
-    }
-
-    func renew(_ account: Account, in store: LoginStore, from id: UUID) async throws(AccountError) {
-        let (source, destination) = (privateStore(id), credentials(of: account, in: store))
-        let renewed = try await ClaudeCredentialStore.withLock(directories: [source, destination].map(\.directory)) { () async throws(AccountError) in
-            switch (try await source.read(), store == .active ? try destination.identity() : nil) {
-            case (_, let current?) where !current.isSameAccount(as: account.identity): throw AccountError(.activeAccountChanged(.claude))
-            case (.credential(let held), _) where held.identity.isSameAccount(as: account.identity):
-                try await destination.write(held, over: destination.readItem())
-                return held
-            default: throw AccountError(.identityUnconfirmed)
-            }
+        try await run(Arguments(["auth", "login", "--claudeai"] + email), in: store, within: .seconds(300), output: .discarded)
+        switch try await stored(in: store) {
+        case .unidentified: try await identify([store])
+        case .held, .ended: break
         }
-        lastCredential = store == .active ? renewed : lastCredential
     }
 
-    func signOut(_ account: Account, in store: LoginStore) async throws(AccountError) {
-        lastCredential = store == .active ? nil : lastCredential
-        try await run(["auth", "logout"], store: credentials(of: account, in: store), within: .seconds(60), output: .discarded)
-    }
-
-    func deletePrivateStore(id: UUID) async throws(AccountError) { try await privateStore(id).deleteItem() }
+    func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) { try await run(["auth", "logout"], in: store, within: .seconds(60), output: .discarded) }
 
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        let credentials = credentials(of: account, in: store)
-        return { () async throws(AccountError) in
-            let held = try await self.credential(in: credentials)
-            return switch held.identity {
-            case let identity where identity.isSameAccount(as: account.identity): (identity, try await self.readUsage(of: credentials, holding: held))
-            default: throw AccountError(store == .active ? .activeAccountChanged(.claude) : .signInRequired(.claude, .otherAccount))
+        { () async throws(AccountError) in
+            try await self.children.perform(for: .claude, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in try await self.readUsage(of: account, in: store) }
+        }
+    }
+
+    private func readUsage(of account: Account, in store: LoginStore) async throws(AccountError) -> (AccountIdentity, AccountUsage) {
+        let held = try await identified(store).login(of: account, in: store)
+        do throws(AccountError) {
+            let usage = try await report(from: store, holding: held.token).usage(observedAt: .now, signInExpiresAt: held.token.loginEnds)
+            switch try credentials(in: store).identity() {
+            case let current? where current.isSameAccount(as: account.identity): return (held.identity, usage)
+            case .some, nil: throw AccountError(.activeAccountChanged(.claude))
+            }
+        } catch where !error.isCancellation {
+            switch await Result(catching: { () async throws(AccountError) in try await stored(in: store).login(of: account, in: store) }) {
+            case .failure(let ended) where ended.signIn != nil || ended.cause.reason.is(\.activeAccountChanged): throw ended
+            case .success, .failure: throw error
             }
         }
     }
 
-    private func readUsage(of store: ClaudeCredentialStore, holding held: ClaudeCredential) async throws(AccountError) -> AccountUsage {
-        let outcome = await Result { () async throws(AccountError) in try await report(of: store, holding: held.token) }
-        let report: ClaudeUsageReport
-        switch outcome {
-        case .success(let usage?): report = usage
-        case .failure, .success(nil):
-            let current = await Result { () async throws(AccountError) in try await store.read() }
-            switch (current, outcome) {
-            case (.success(.signedOut(let cause)), _): throw AccountError(.signInRequired(.claude, cause))
-            case (_, .failure(let error)): throw error
-            case (_, .success): throw AccountError(.usageUnavailable(.claude))
-            }
+    private func identify(_ stores: [LoginStore]) async throws(AccountError) {
+        try await children.perform(for: .claude, cancelled: AccountError(.cancelled)) { () async throws(AccountError) in
+            try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) }
         }
-        switch try await store.read() {
-        case .credential(let credential) where credential.identity.isSameAccount(as: held.identity): return try report.usage(observedAt: Date(), signInExpiresAt: credential.token.loginEnds)
-        case .signedOut(let cause): throw AccountError(.signInRequired(.claude, cause))
-        case .credential, .unidentified: throw AccountError(.activeAccountChanged(.claude))
+    }
+
+    private func identified(_ store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
+        let current = try await stored(in: store)
+        switch current {
+        case .held, .ended: return current
+        case .unidentified:
+            _ = try await report(from: store, holding: nil)
+            return try await stored(in: store)
         }
     }
 
     // --- [CHILDREN]
 
-    private func credential(in store: ClaudeCredentialStore) async throws(AccountError) -> ClaudeCredential {
-        let first = try await store.read()
-        let identified: ClaudeStoreContent
-        switch first {
-        case .unidentified(let token):
-            _ = try await report(of: store, holding: token)
-            identified = try await store.read()
-        case .credential, .signedOut: identified = first
-        }
-        switch identified {
-        case .credential(let held): return held
-        case .unidentified: throw AccountError(.accountEntryMissing)
-        case .signedOut(let cause): throw AccountError(.signInRequired(.claude, cause))
-        }
-    }
+    private static let usageRequest: String = #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}"# + "\n"
 
-    private func report(of store: ClaudeCredentialStore, holding token: ClaudeOAuthToken) async throws(AccountError) -> ClaudeUsageReport? {
-        let shield = token.refreshesSoon
-        let policy: CancellationPolicy = shield ? .shield : .propagate
-        return try await withTaskCancellationHandler { () async throws(AccountError) in
-            try await reports.perform(for: .claude, cancelled: AccountError(.cancelled), cancellation: policy) { () async throws(AccountError) -> ClaudeUsageReport? in
-                switch try await store.read().token {
-                case let current? where current.accessToken == token.accessToken:
-                    let printed: Data = try await self.run(
-                        ["-p", "/usage", "--safe-mode", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], store: store, within: shield ? .seconds(180) : .seconds(60),
-                        output: .data(limit: Configuration.outputByteLimit))
-                    let reports = try printed.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) -> ClaudeUsageReport? in
-                        try AccountError.catching { try Self.output.decode(ClaudeStreamMessage.self, from: line).usageReport }
-                    }
-                    return reports.firstNonNil(\.self)
-                default: throw AccountError(.activeAccountChanged(.claude))
-                }
-            }
-        } onCancel: { [logger] in
-            switch policy {
-            case .propagate: break
-            case .shield: logger.debug("usage read near token expiry runs past cancel", metadata: ["service": "\(store.service, privacy: .public)"])
-            }
+    private func report(from store: LoginStore, holding token: ClaudeOAuthToken?) async throws(AccountError) -> ClaudeUsageReport {
+        func printed(within limit: Duration) async throws(AccountError) -> Data {
+            try await run(
+                ["-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], in: store, within: limit,
+                input: .string(Self.usageRequest), output: .data(limit: Configuration.outputByteLimit))
+        }
+        let output =
+            token?.refreshesSoon == false ? try await printed(within: .seconds(60)) : try await withTaskCancellationShield { () async throws(AccountError) in try await printed(within: .seconds(180)) }
+        let reports = try output.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) in
+            try AccountError.catching { try Self.output.decode(ClaudeStreamMessage.self, from: line).response?.response }
+        }
+        switch reports.firstNonNil(\.self) {
+        case let report?: return report
+        case nil: throw AccountError(.usageUnavailable(.claude))
         }
     }
 
     @discardableResult private func run<Output: OutputProtocol>(
-        _ arguments: Arguments, store: ClaudeCredentialStore, within timeout: Duration, output: Output
+        _ arguments: Arguments, in store: LoginStore, within timeout: Duration, input: some InputProtocol = .none, output: Output
     ) async throws(AccountError) -> Output.OutputType {
-        try store.directory.createDirectory()
+        let credentials = credentials(in: store)
+        try credentials.directory.createDirectory()
         let invocation = Configuration(
             executable: .name("claude"), arguments: arguments,
-            environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(store.variables),
+            environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(credentials.variables),
             platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) { return try await invocation.run(input: .none, output: output, error: .string(limit: Configuration.outputByteLimit), within: timeout) { _ in }.standardOutput } catch {
-            throw AccountError(.claude, child: error)
-        }
+        do throws(ProcessError) {
+            return try await invocation.run(input: input, output: output, error: .string(limit: Configuration.outputByteLimit), within: timeout, clock: SuspendingClock()) { _ in }.standardOutput
+        } catch { throw AccountError(.claude, child: error) }
     }
 }

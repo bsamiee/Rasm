@@ -68,38 +68,6 @@ nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, 
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-nonisolated enum LoginStore: Sendable { case active, saved }
-
-nonisolated protocol ProviderClient: Sendable {
-    func activeIdentity(active account: Account?) async throws(AccountError) -> AccountIdentity?
-    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity
-    func relaunchApplications(using account: Account) async throws(AccountError) -> [RunningApplication]
-    func signIn(id: UUID, as expected: AccountIdentity?) async throws(AccountError) -> AccountIdentity
-    func renew(_ account: Account, in store: LoginStore, from id: UUID) async throws(AccountError)
-    func signOut(_ account: Account, in store: LoginStore) async throws(AccountError)
-    func deletePrivateStore(id: UUID) async throws(AccountError)
-    func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage)
-}
-
-nonisolated extension Provider {
-    func relaunchDesktop(within limit: Duration = .seconds(10), whileClosed work: () async throws(AccountError) -> Void = {}) async throws(AccountError) -> [RunningApplication] {
-        switch desktopBundleIdentifier {
-        case nil:
-            try await work()
-            return []
-        case let identifier?:
-            let closed = await Result { () async throws(ApplicationError) -> (value: Result<Void, AccountError>, reopened: [RunningApplication]) in
-                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
-            }
-            let (outcome, reopened) = try closed.mapError { (error: ApplicationError) -> AccountError in AccountError(error.reason == .refused ? .desktopRunning(self) : .application(error)) }.get()
-            try outcome.get()
-            return reopened
-        }
-    }
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
@@ -306,4 +274,13 @@ nonisolated extension AccountError {
     var signIn: SignInCause? { cause.reason[case: \.signInRequired]?.1 }
 
     var isCancellation: Bool { cause.reason.is(\.cancelled) }
+
+    var isTransient: Bool {
+        switch cause.reason {
+        case .usageUnavailable, .timedOut: true
+        case .process(let failure): failure.reason.is(\.timedOut)
+        case .rpc(let failure): failure.reason.is(\.timedOut) || failure.reason[case: \.refused]?.code == JSONRPCError.ErrorObject.Code.internalError
+        default: false
+        }
+    }
 }

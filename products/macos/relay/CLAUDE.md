@@ -6,7 +6,7 @@ Relay shows Claude, OpenAI, and Antigravity subscription usage and switches acco
 
 One store owns every trigger and account state change, views call it and provider clients return results to it:
 - Views hold presentation state alone, the store holds sign-in state
-- `ProviderClient` holds every provider operation, so add, switch, renew, remove, and usage take one path in the store for all providers
+- `ProviderClient` implements switch, renew, sign-out, and active store reads once, over stores, locks, and usage each provider states
 - Sign-in takes no pasted code: Claude Code, `codex app-server`, and `agy` each catch their browser callback on a loopback port
 - Sign-ins write a fresh private store outside any turn, then one turn registers a new account or renews the account with the same identity
 - Temporary stores of refused, canceled, and renewing sign-ins are deleted, and a wrong account leaves every saved login alone
@@ -23,9 +23,17 @@ One store owns every trigger and account state change, views call it and provide
 - Failures needing a new sign-in mark the account for sign-in and its reading stale, every other failure logs and leaves its card connected
 - Accounts marked for sign-in read no usage until their own store holds a matching login that has not expired
 - Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
+- Active store reads mark an account named beside an ended login, and a new login in that store starts a usage read to clear its mark
 - Active stores holding another account move the active account and mark none
+- Failed active store reads keep the active account and hold their provider's usage reads, as its private store would read as signed out
+- Outside sign-ins replace the active login, and Relay saves the login of its last active store read into the outgoing private store
+- Outgoing private stores keep a login renewed later than the one Relay last read
 - Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
-- Usage reads are spaced 3 minutes for an active account and 30 minutes for an inactive account, or until its next window reset
+- Usage reads follow their last attempt by 3 minutes for an active account, 30 minutes for an inactive one, or at its next window reset
+- Timeouts, replies without rate limits, and Codex internal errors are due again after 3 minutes, and a second one in a row dims the reading
+- Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
+- Store watches compare the login before taking a turn and skip Relay's own file writes
+- Saves write `accounts.json` once after a group of usage reads, and only when its content changed
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
 - Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
@@ -39,23 +47,26 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Keychain item names end in 8 hex digits of the store directory path's SHA-256, so a login's address includes that path
 - Claude Code reports no login when its 2-second Keychain read times out, so `claude auth status` decides no sign-in state
 - Logins end at the item's `refreshTokenExpiresAt`, which neither a refresh nor a sign-in from a refresh token moves later
-- `claude -p "/usage" --safe-mode --output-format stream-json --verbose --no-session-persistence` reports a store's usage
+- `get_usage` control requests on standard input of `claude -p --input-format stream-json` report a store's usage
+- `skip_behaviors` in a request leaves out the transcript scan of `/usage`, which reads every session of the last 7 days
 - Claude Code alone refreshes tokens, since refresh tokens are single use and a second refresher revokes the token family
-- Print-mode `/usage` starts no Remote Control bridge, so a read creates no claude.ai session
+- Usage requests start no Remote Control bridge, so a read creates no claude.ai session
 - Usage reads serialize across Claude stores, running one `claude` at a time
 - Claude Code reads its login again under its refresh lock, so a login moved under that lock ends a running read and revokes nothing
 - Claude Code refreshes a token within 5 minutes of expiry and waits 2 seconds for a refresh in progress at `SIGTERM`
 - Usage reads starting on a token expiring within 10 minutes run under a 180-second limit, every other read under 60 seconds
 - Cancel and quit signal a running usage read only while its token expires over 10 minutes out, and a canceled queued read starts no `claude`
-- `/usage` rows are the usage endpoint reply or Claude Code's snapshot under 60 seconds old, and null while the fetch fails
+- `limits` rows are the usage endpoint reply or Claude Code's snapshot under 60 seconds old, and a reply without `limits` means the fetch failed
 - Print-mode runs fill a missing account entry from Claude Code's profile fetch
-- Switches read their stores once under lock, and run usage first only for a store missing its account entry
+- Switches read their stores once under lock, and run usage once and retry only for a store missing its account entry
+- Reads finding no login or a blanked one beside an account entry repeat under Claude Code's locks before they count
 - Keychain items trust `/usr/bin/security` alone, reads and writes go through the `security` CLI, never Security framework calls
 - `security find-generic-password -w` prints an item holding a non-ASCII or control byte as hex, which Relay decodes before reading or moving it
 - Security framework writes stamp the item's partition list with Relay's signature, and every later `claude` and Claude Desktop read prompts
 - Writes pass `security -i` lines up to 4032 bytes, Claude Code's limit, and longer items as `add-generic-password -X` arguments
 - Writes to an item or account file replace Relay's fields and keep the rest (`mcpOAuth` MCP server logins)
 - Claude Code can seal item sections into `-overflow-a` and `-overflow-b` items, which Relay moves and deletes with their item
+- Switches delete overflow items only where `keychainOverflow` in an item names them, removals always delete them
 - Stores with a login sealed in an overflow item fail their read, never reading as signed out
 - Claude Code signs out by revoking the refresh token and deleting the item, and ends a refused login by blanking the item's tokens
 - `claude` children point at one store and drop variables that redirect their credential or API
@@ -64,9 +75,9 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Claude Code writes `.credentials.json` when a Keychain write fails and reads it only while the item is absent
 - While `.credentials.json` exists, running sessions detect outside writes by its mtime alone, Relay's Keychain writes delete it
 - Switch holds Claude Code's locks on every store it touches and runs no `claude` child inside
-- Switch records its target after reading every store it moves, a failed move and launch finish a recorded switch
-- Outside sign-ins replace the active credential, Relay saves the credential of its last active store read into the outgoing private store
-- Outgoing private stores keep a credential expiring later than the one Relay last read
+- Switches save the outgoing login before they write the active store, and no cancel stops a switch between both writes
+- Private copies holding the active store's token are leftovers of a switch, deleted after each switch and at launch
+- Account entries of a leftover copy replace an active entry naming another account before the copy is deleted
 
 ## [03]-[CODEX]
 
@@ -83,7 +94,7 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Usage reads prefer weekly limits:
   - Partial responses keep omitted meters as previous readings for the same user and workspace
   - Responses missing every window leave the whole reading stale
-- Each quota retains its reported duration. An exhausted shorter window stays visible beside a longer window in its bucket
+- Each quota retains its reported duration, and each bucket shows one meter: its most restrictive current window
 - Quotas from a different workspace leave existing meters stale and never mark the login invalid
 - Lines read with no length limit, since a `config/read` reply holds the whole effective configuration and outgrows the 128 KiB Subprocess default
 
@@ -100,7 +111,7 @@ Relay drives `agy` through one-shot commands, each inactive account under its ow
 - Usage reads of the active account first copy its login into the account's home
 - `agy usage` exits 1 with one message both offline and signed out, so `invalid_grant` in `cli.log` alone marks a login as ended
 - `disabled` buckets show no meter, and an epoch reset timestamp means no reset is scheduled
-- Each model group shows its weekly window, and its five-hour window only while exhausted
+- Each model group shows one meter: its weekly window, or its five-hour window while that one is exhausted
 - Antigravity's desktop app rewrites the shared login while it runs, so a switch writes the login again between its quit and reopen
 - Removing the active account runs `agy logout`, and an inactive account's removal deletes its home alone
 - Relay sends no request to Google and calls no Antigravity endpoint
@@ -116,18 +127,25 @@ Relay spawns one login shell at launch and drives each provider through its nati
 ## [06]-[INTERFACE]
 
 Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfaceDelegate`) with `WindowRoot` and a fitted native `ScrollView` (`.safeAreaBar`, `.scrollEdgeEffectStyle(.soft)`, concentric scroll indicators):
-- Cards name their provider after the email, as one email can hold a Claude and an OpenAI account
-- Gauges dim after a failed usage read. A stored reading loads as current unless the account requires sign-in
+- Clicks and accessibility presses on the status item open the menu and close it again
+- Dragging the menu pins it open through focus changes and outside clicks until Escape or the status item closes it
+- Hidden menus lay out at launch and after each account change, so opening shows a finished window
+- Provider tabs (`TabRow`) list one provider's accounts at a time, and defaults key `provider` holds the selected tab
+- Tab switches keep the tab row and footer in place, replace the cards, and return the scroll position to the top
+- Cards name their provider and plan after the email
+- Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
+- Stored readings load as current unless the account requires sign-in
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
-- Populated menus keep Add Account in the footer, available whenever no sign-in runs
+- Add Account in the footer starts sign-in for the selected provider in one click, available whenever no sign-in runs
 - Sign-in progress, refusal, or confirmation shows beside Add Account
 - Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
 - Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
+- Move Up, Move Down, and drags reorder a card among its provider's accounts
 - Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
 
 ## [07]-[TELEMETRY]
@@ -138,8 +156,11 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - Launch logs each Claude account's store by Keychain service, login state, token expiry, and login end, and each login moved from another directory
 - `account marked for sign-in` and `account connected` state each sign-in change with its cause
 - Records hold every value whole in a file readable by its owner alone, and OTLP log export writes `<private>` for each value not marked public
-- Failed account operations log once per account, operation, and cause, and `account failure cleared` states repeats once a usage read succeeds
+- Failed account operations log one error per account, operation, and cause, and `account failure cleared` states repeats once a usage read succeeds
+- First failures of a timeout, a reply without rate limits, or a Codex internal error log at `info`, and a second in a row logs the error
+- Sign-in failures log as `account marked for sign-in` alone, once per change
 - Account operations run in a span and an Instruments signpost interval named by the operation
+- Main thread stalls over half a second log their stack when the limit passes and their whole length once the thread answers
 - MetricKit hang, CPU exception, disk write, and launch reports log pid, bundle id, and version
 - Daily MetricKit reports log those fields and the whole report under `report`
 - Crash reports of `app.rasm.relay` written since the last launch log one `FATAL` record each at launch

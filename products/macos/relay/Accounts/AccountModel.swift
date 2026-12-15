@@ -28,6 +28,7 @@ enum StorageState: Sendable {
     var isActive: Bool = false
     var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
     var failure: FailureRecord?
+    @ObservationIgnored var usageReadAt: Date?
 
     init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn) }
 
@@ -59,7 +60,7 @@ enum StorageState: Sendable {
         }
     }
 
-    var loginStore: LoginStore { isActive ? .active : .saved }
+    var loginStore: LoginStore { isActive ? .active : .saved(id) }
     var isBusy: Bool { running != nil }
     var isConnected: Bool { signInPresentation(at: .now).cause == nil }
     var acceptsOperation: Bool { running.map { running in running.kind == .refresh } ?? true }
@@ -75,16 +76,17 @@ enum StorageState: Sendable {
         }
     }
 
-    var usageReadAfter: Date? {
-        usage.usage.flatMap { usage in
-            let spaced = usage.observedAt.addingTimeInterval((isActive ? Self.usageReadSpacing.active : Self.usageReadSpacing.inactive) / .seconds(1))
-            return usage.nextReset.map { reset in min(reset, spaced) } ?? spaced
+    private var usageReadAfter: Date? {
+        [usage.usage?.observedAt, usageReadAt].compactMap(\.self).max().map { read in
+            let spacing = isActive || failure?.cause.isTransient == true ? Self.usageReadSpacing.active : Self.usageReadSpacing.inactive
+            let spaced = read.addingTimeInterval(spacing / .seconds(1))
+            return usage.usage?.nextReset.flatMap { reset in reset > read ? min(reset, spaced) : nil } ?? spaced
         }
     }
 
     func recordUsage(_ reading: AccountUsage) { usage = .current(reading.retainingWindows(from: usage.usage)) }
 
-    func needsUsage(at now: Date) -> Bool { !isBusy && (signInPresentation(at: now).cause != nil || usageReadAfter.map { $0 <= now } ?? true) }
+    func needsUsage(at now: Date) -> Bool { !isBusy && usageReadAfter.map { due in due <= now } ?? true }
 }
 
 struct FailureRecord {
@@ -95,6 +97,16 @@ struct FailureRecord {
     init(operation: AccountOperation, cause: AccountError, after previous: Self?) {
         self.operation = operation
         self.cause = cause
-        repeats = previous.map { previous in previous.operation == operation && previous.cause.reason.wireCase == cause.reason.wireCase ? previous.repeats + 1 : 0 } ?? 0
+        repeats =
+            previous.map { previous in
+                let recurs = previous.cause.reason.wireCase == cause.reason.wireCase || previous.cause.isTransient && cause.isTransient
+                return previous.operation == operation && recurs ? previous.repeats + 1 : 0
+            } ?? 0
     }
+
+    private var confirming: Int { operation == .refresh && cause.isTransient ? 1 : 0 }
+
+    var isConfirmed: Bool { repeats >= confirming }
+
+    var isNews: Bool { repeats == confirming }
 }

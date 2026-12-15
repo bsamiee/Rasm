@@ -10,9 +10,12 @@ internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private nonisolated struct AntigravityLogin: Sendable {
+nonisolated struct AntigravityLogin: ProviderLogin {
     private struct Fields: Decodable {
-        struct Token: Decodable { let refreshToken: String? }
+        struct Token: Decodable {
+            let refreshToken: String?
+            let expiry: AccountUsage.Reported<Date>?
+        }
 
         let idTokenEmail: String?
         let token: Token?
@@ -24,6 +27,7 @@ private nonisolated struct AntigravityLogin: Sendable {
     let document: Data
     let refreshToken: String
     let identity: AccountIdentity
+    let renewed: Date?
 
     var password: Data { Data((Self.keyringPrefix + document.base64EncodedString()).utf8) }
 
@@ -32,7 +36,7 @@ private nonisolated struct AntigravityLogin: Sendable {
         switch fields.token?.refreshToken {
         case let token? where !token.isEmpty:
             identity = try AccountIdentity(accountID: fields.idTokenEmail?.lowercased(), organizationID: nil, email: fields.idTokenEmail, plan: nil)
-            (self.document, refreshToken) = (document, token)
+            (self.document, refreshToken, renewed) = (document, token, fields.token?.expiry?.value)
         default: return nil
         }
     }
@@ -96,7 +100,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
                     }
                 return try RateLimitWindow(
                     kind: .metered(id: entry.group, minutes: window?.minutes), percent: 100 - entry.remaining * 100,
-                    resetsAt: entry.bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time })
+                    resetsAt: entry.bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, bucketName: entry.group.replacing(#/\s+models$/#.ignoresCase(), with: ""))
             }
         }
     }
@@ -104,73 +108,73 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-nonisolated struct AntigravityClient: ProviderClient {
+actor AntigravityClient: ProviderClient {
     // --- [STATE]
 
+    nonisolated static let provider: Provider = .antigravity
     private static let usageLimit: Duration = .seconds(30)
     private static let signInLimit: Duration = .seconds(300)
     private static let activeItem = KeychainItem(service: "gemini", account: "antigravity")
 
+    var remembered: AntigravityLogin?
     private let locations: FileLocations
     private let environment: [Subprocess.Environment.Key: String]
 
     init(locations: FileLocations, environment: [Subprocess.Environment.Key: String]) { (self.locations, self.environment) = (locations, environment) }
 
-    var activeLoginFile: URL { Self.loginFile(in: locations.home) }
-
     private static func dataDirectory(in home: URL) -> URL { home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory) }
     private static func loginFile(in home: URL) -> URL { dataDirectory(in: home).appending(path: "antigravity-oauth-token") }
 
-    // --- [ACTIVE_ACCOUNT]
-
-    private func activeLogin() async throws(AccountError) -> AntigravityLogin? {
-        switch try await Self.activeItem.read() {
-        case let password?: try AntigravityLogin(password: password, of: Self.activeItem)
-        case nil: try activeLoginFile.contents().flatMap(AntigravityLogin.init)
+    private func home(of store: LoginStore) -> URL {
+        switch store {
+        case .active: locations.home
+        case .saved(let id): locations.antigravityHome(id)
         }
     }
 
-    private func savedLogin(for account: Account) throws(AccountError) -> AntigravityLogin {
-        switch try Self.loginFile(in: locations.antigravityHome(account.id)).contents().flatMap(AntigravityLogin.init) {
-        case let login? where login.identity.isSameAccount(as: account.identity): login
-        case .some: throw AccountError(.signInRequired(.antigravity, .otherAccount))
-        case nil: throw AccountError(.signInRequired(.antigravity, .missing))
-        }
+    // --- [STORES]
+
+    func read(_ store: LoginStore) async throws(AccountError) -> StoredLogin<AntigravityLogin> {
+        let login: AntigravityLogin? =
+            switch store == .active ? try await Self.activeItem.read() : nil {
+            case let password?: try AntigravityLogin(password: password, of: Self.activeItem)
+            case nil: try Self.loginFile(in: home(of: store)).contents().flatMap(AntigravityLogin.init)
+            }
+        return login.map(StoredLogin.held) ?? .ended(.missing, of: nil)
     }
 
-    private func save(_ login: AntigravityLogin, for id: UUID) async throws(AccountError) { try await login.document.write(to: Self.loginFile(in: locations.antigravityHome(id))) }
-
-    private func publish(_ login: AntigravityLogin) async throws(AccountError) {
+    func write(_ login: AntigravityLogin, to store: LoginStore) async throws(AccountError) {
+        let file = Self.loginFile(in: home(of: store))
         try await withTaskCancellationShield { () async throws(AccountError) in
-            try await Self.activeItem.write(login.password)
-            try await login.document.write(to: activeLoginFile)
+            switch store {
+            case .active: try await Self.activeItem.write(login.password)
+            case .saved: break
+            }
+            try await login.document.write(to: file)
         }
     }
 
-    func activeIdentity(active _: Account?) async throws(AccountError) -> AccountIdentity? { try await activeLogin()?.identity }
+    func activeLoginChanges() async throws(AccountError) -> [any AsyncSequence<Void, any Error> & Sendable] {
+        [
+            FileEvent.contentChanges(of: Self.loginFile(in: locations.home)),
+            FileEvent.changes(of: try await KeychainItem.userKeychains(), latency: .seconds(1)) { () async throws(AccountError) in try await Self.activeItem.read() }
+        ]
+    }
 
     // --- [SWITCHES]
 
-    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity {
-        switch (try await activeLogin(), outgoing) {
-        case (let current?, _) where current.identity.isSameAccount(as: account.identity): return current.identity
-        case (let current?, let outgoing?) where current.identity.isSameAccount(as: outgoing.identity): try await save(current, for: outgoing.id)
-        case (nil, _): break
-        case (.some, _): throw AccountError(.activeAccountChanged(.antigravity))
-        }
-        let incoming = try savedLogin(for: account)
-        try await publish(incoming)
-        return incoming.identity
-    }
-
-    func relaunchApplications(using account: Account) async throws(AccountError) -> [RunningApplication] {
-        try await Provider.antigravity.relaunchDesktop { () async throws(AccountError) in
-            switch try await activeLogin() {
-            case let current? where current.identity.isSameAccount(as: account.identity): break
-            default:
-                try AccountError.catching { try Task.checkCancellation() }
-                try await publish(savedLogin(for: account))
-            }
+    func desktopClosed(using account: Account) async throws(AccountError) {
+        switch try await read(.active).login {
+        case let current? where current.belongs(to: account): break
+        case .some, nil:
+            try AccountError.catching { try Task.checkCancellation() }
+            let saved = LoginStore.saved(account.id)
+            let entering: AntigravityLogin =
+                switch remembered {
+                case let login? where login.belongs(to: account): login
+                case .some, nil: try await read(saved).login(of: account, in: saved)
+                }
+            try await write(entering, to: .active)
         }
     }
 
@@ -194,7 +198,7 @@ nonisolated struct AntigravityClient: ProviderClient {
 
     private struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
 
-    func signIn(id: UUID, as _: AccountIdentity?) async throws(AccountError) -> AccountIdentity {
+    func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.antigravityHome(id)
         let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
             AccountError(.antigravity, child: ProcessError(.subprocess(failure)))
@@ -210,44 +214,24 @@ nonisolated struct AntigravityClient: ProviderClient {
                 }
             })
         try response.value.get()
-        return switch try Self.loginFile(in: home).contents().flatMap(AntigravityLogin.init) {
-        case let login?: login.identity
-        case nil: throw AccountError(.signInRequired(.antigravity, .missing))
-        }
     }
 
-    func renew(_ account: Account, in store: LoginStore, from id: UUID) async throws(AccountError) {
-        let renewed = try savedLogin(for: Account(id: id, provider: .antigravity, identity: account.identity))
-        try await save(renewed, for: account.id)
-        switch store {
-        case .active: try await publish(renewed)
-        case .saved: break
-        }
-    }
-
-    func signOut(_: Account, in store: LoginStore) async throws(AccountError) {
+    func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) {
         switch store {
         case .active: _ = try await output(of: invocation(["logout"]), within: Self.usageLimit)
         case .saved: break
         }
     }
 
-    func deletePrivateStore(id: UUID) throws(AccountError) { try locations.antigravityHome(id).remove() }
-
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        let home = locations.antigravityHome(account.id)
-        switch store == .active ? try await activeLogin() : nil {
-        case let current? where current.identity.isSameAccount(as: account.identity):
-            switch try Self.loginFile(in: home).contents().flatMap(AntigravityLogin.init)?.refreshToken {
-            case current.refreshToken: break
-            default: try await save(current, for: account.id)
-            }
-        case .some: throw AccountError(.activeAccountChanged(.antigravity))
-        case nil: _ = try savedLogin(for: account)
+        let (login, saved) = (try await read(store).login(of: account, in: store), LoginStore.saved(account.id))
+        switch store == .active ? try await read(saved).login?.refreshToken : login.refreshToken {
+        case login.refreshToken: break
+        default: try await write(login, to: saved)
         }
-        return { () async throws(AccountError) in (account.identity, try await report(in: home)) }
+        return { () async throws(AccountError) in (account.identity, try await self.report(in: self.home(of: saved))) }
     }
 
     private func report(in home: URL) async throws(AccountError) -> AccountUsage {
@@ -263,7 +247,7 @@ nonisolated struct AntigravityClient: ProviderClient {
 
     private static let executable: Executable = .name("agy")
 
-    private func invocation(_ arguments: Arguments, in home: URL? = nil, executable: Executable = Self.executable) throws(AccountError) -> Configuration {
+    private func invocation(_ arguments: Arguments, in home: URL? = nil, executable: Executable = AntigravityClient.executable) throws(AccountError) -> Configuration {
         try home?.createDirectory(permissions: .ownerReadWriteExecute)
         let isolation: [Subprocess.Environment.Key: String?] = home.map { home in ["HOME": home.filePath.string, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] } ?? [:]
         return Configuration(
@@ -273,8 +257,9 @@ nonisolated struct AntigravityClient: ProviderClient {
 
     private func output(of invocation: Configuration, within limit: Duration) async throws(AccountError) -> Data {
         do throws(ProcessError) {
-            return try await invocation.run(input: .none, output: .data(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: limit) { _ in }
-                .standardOutput
+            return try await invocation.run(
+                input: .none, output: .data(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: limit, clock: SuspendingClock()
+            ) { _ in }.standardOutput
         } catch { throw AccountError(.antigravity, child: error) }
     }
 }

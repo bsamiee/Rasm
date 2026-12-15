@@ -264,12 +264,19 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {
         let longBuckets = Dictionary(currentWindows.lazy.filter { $0.kind.weeklyOrLonger == true }.map { ($0.kind.bucket, !$0.hasReset(at: now)) }, uniquingKeysWith: { lhs, rhs in lhs || rhs })
-        return windows.values.filter { window in
+        let shown = windows.values.lazy.filter { window in
             switch (window.kind.weeklyOrLonger, longBuckets[window.kind.bucket]) {
             case (false?, let active?): !retainedWindows.contains(window.kind) && (active ? window.blocks(at: now) : !window.hasReset(at: now))
             default: true
             }
         }
+        return OrderedDictionary(shown.map { window in (window.kind.bucket, window) }) { lhs, rhs in
+            switch (retainedWindows.contains(lhs.kind), retainedWindows.contains(rhs.kind)) {
+            case (true, false): rhs
+            case (false, true): lhs
+            case (false, false), (true, true): RateLimitWindow.moreRestrictive(lhs, rhs, observedAt: now)
+            }
+        }.values.elements
     }
 
     func retainingWindows(from previous: Self?) -> Self {

@@ -24,10 +24,12 @@ actor CodexClient: ProviderClient {
 
     // --- [STATE]
 
+    nonisolated static let provider: Provider = .openAI
     private static let signInLimit: Duration = .seconds(300)
     private static let daemonRestartLimit: Duration = .seconds(330)
 
-    nonisolated let activeHome: URL
+    var remembered: CodexLogin?
+    private nonisolated let activeHome: URL
     private let locations: FileLocations
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
@@ -42,31 +44,48 @@ actor CodexClient: ProviderClient {
             ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
     }
 
-    nonisolated var activeAuthFile: URL { CodexAuthFile.file(in: activeHome) }
-
-    private nonisolated func home(of account: Account, in store: LoginStore) -> URL {
+    private nonisolated func home(of store: LoginStore) -> URL {
         switch store {
         case .active: activeHome
-        case .saved: locations.codexHome(account.id)
+        case .saved(let id): locations.codexHome(id)
         }
     }
 
-    private nonisolated func identity(at home: URL, matching expected: AccountIdentity? = nil) throws(AccountError) -> AccountIdentity {
-        switch try CodexAuthFile.read(in: home)?.identity {
-        case let current? where expected.map({ current.isSameAccount(as: $0) }) ?? true: current
-        case _ where home == activeHome: throw AccountError(.activeAccountChanged(.openAI))
-        case .some: throw AccountError(.signInRequired(.openAI, .otherAccount))
-        case nil: throw AccountError(.signInRequired(.openAI, .missing))
+    // --- [STORES]
+
+    func read(_ store: LoginStore) throws(AccountError) -> StoredLogin<CodexLogin> {
+        switch (store, try CodexAuthFile.read(in: home(of: store))) {
+        case (.saved, .unidentified): .ended(.missing, of: nil)
+        case (_, let stored): stored
         }
     }
 
-    // --- [ACTIVE_ACCOUNT]
+    func write(_ login: CodexLogin, to store: LoginStore) throws(AccountError) { try login.data.writeAtomically(to: CodexAuthFile.file(in: home(of: store)), permissions: .ownerReadWrite) }
 
-    func activeIdentity(active _: Account?) throws(AccountError) -> AccountIdentity? { try CodexAuthFile.read(in: activeHome)?.identity }
+    func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
+        await withTaskCancellationShield { _ = await stores.filter { store in store != .active }.concurrentMap { store in await self.stopServer(self.home(of: store)) } }
+        switch (stores.contains(.active), loginStorage) {
+        case (false, _): return try await work()
+        case (true, .unchecked): try await checkSwitch()
+        case (true, .file): break
+        }
+        let lock = activeHome.appending(path: "auth.lock")
+        return try await AccountError.catching {
+            try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
+                { descriptor async throws(AccountError) in
+                    try await AccountError.catching { try await descriptor.lock(.exclusive) }
+                    return try await work()
+                }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
+        }
+    }
+
+    func releaseStore(id: UUID) async throws(AccountError) { await stopServer(locations.codexHome(id)) }
+
+    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: CodexAuthFile.file(in: activeHome))] }
 
     // --- [SWITCHES]
 
-    func preconditions() async throws(AccountError) {
+    func checkSwitch() async throws(AccountError) {
         loginStorage = .unchecked
         let response = try await connection(for: activeHome).request(.configRead, params: CodexProtocol.ConfigReadParams(includeLayers: false), returning: CodexProtocol.EffectiveConfig.self)
         let store = response.config.cliAuthCredentialsStore ?? .known(.file)
@@ -77,56 +96,9 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    private func replacingActiveLogin<Value>(_ work: (_ held: (data: Data, identity: AccountIdentity?)?) throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        switch loginStorage {
-        case .file: break
-        case .unchecked: try await preconditions()
-        }
-        let lock = activeHome.appending(path: "auth.lock")
-        return try await AccountError.catching {
-            try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
-                { descriptor async throws(AccountError) in
-                    try await AccountError.catching { try await descriptor.lock(.exclusive) }
-                    return try work(CodexAuthFile.read(in: activeHome))
-                }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
-        }
-    }
+    func switchConditionChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: activeHome.appending(path: "config.toml"))] }
 
-    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity {
-        let incoming = locations.codexHome(account.id)
-        await withTaskCancellationShield { await stopServer(incoming) }
-        return try await replacingActiveLogin { held throws(AccountError) in
-            switch (held, held?.identity, outgoing) {
-            case (_, let current?, _) where current.isSameAccount(as: account.identity): return current
-            case (let held?, let current?, let outgoing?) where current.isSameAccount(as: outgoing.identity):
-                try held.data.writeAtomically(to: CodexAuthFile.file(in: locations.codexHome(outgoing.id)), permissions: .ownerReadWrite)
-            case (nil, _, _): break
-            case (.some, nil, _): throw AccountError(.unmanagedActiveLogin)
-            default: throw AccountError(.activeAccountChanged(.openAI))
-            }
-            let login = try savedLogin(in: incoming, for: account)
-            try login.data.writeAtomically(to: activeAuthFile, permissions: .ownerReadWrite)
-            logger.notice("installed account auth file in active CODEX_HOME", metadata: Provider.openAI.metadata(account.id, ["outgoingSaved": .stringConvertible(held != nil)]))
-            return login.identity
-        }
-    }
-
-    private nonisolated func savedLogin(in home: URL, for account: Account) throws(AccountError) -> (data: Data, identity: AccountIdentity) {
-        switch try CodexAuthFile.read(in: home) {
-        case (let data, let identity?)? where identity.isSameAccount(as: account.identity): (data, identity)
-        case (_, .some)?: throw AccountError(.signInRequired(.openAI, .otherAccount))
-        case (_, nil)?, nil: throw AccountError(.signInRequired(.openAI, .missing))
-        }
-    }
-
-    func relaunchApplications(using _: Account) async throws(AccountError) -> [RunningApplication] {
-        async let daemon = Result { () async throws(AccountError) in try await restartDaemon() }
-        let desktop = await Result { () async throws(AccountError) in try await Provider.openAI.relaunchDesktop() }
-        try await daemon.get()
-        return try desktop.get()
-    }
-
-    private func restartDaemon() async throws(AccountError) {
+    func restartServices() async throws(AccountError) {
         let executable = try await resolveExecutable()
         switch await Result(catching: { () async throws(AccountError) in try await daemon("version", executable: executable, within: .seconds(15)) }) {
         case .success: try await daemon("restart", executable: executable, within: Self.daemonRestartLimit)
@@ -144,11 +116,11 @@ actor CodexClient: ProviderClient {
 
     // --- [SIGN_IN]
 
-    func signIn(id: UUID, as _: AccountIdentity?) async throws(AccountError) -> AccountIdentity {
+    func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.codexHome(id)
         let connection = try await connection(for: home)
         defer { await withTaskCancellationShield { await stopServer(home) } }
-        return try await Task.withTimeout(Self.signInLimit, expired: AccountError(.timedOut(.openAI, Self.signInLimit))) { () async throws(AccountError) in
+        try await Task.withTimeout(Self.signInLimit, expired: AccountError(.timedOut(.openAI, Self.signInLimit))) { () async throws(AccountError) in
             let completions = connection.subscribe(.accountLoginCompleted, to: CodexProtocol.LoginCompleted.self)
             let started = try await connection.request(.accountLoginStart, params: CodexProtocol.LoginStartParams(), returning: CodexProtocol.LoginStarted.self)
             do throws(AccountError) {
@@ -162,7 +134,7 @@ actor CodexClient: ProviderClient {
                 switch try completion?.get() {
                 case nil: throw AccountError(.cancelled)
                 case let completed? where !completed.success: throw AccountError(.signInRefused(reason: completed.error))
-                case .some: return try self.identity(at: home)
+                case .some: break
                 }
             } catch {
                 let cancellation = await withTaskCancellationShield {
@@ -173,43 +145,19 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    func renew(_ account: Account, in store: LoginStore, from id: UUID) async throws(AccountError) {
-        let login = try savedLogin(in: locations.codexHome(id), for: account)
-        switch store {
-        case .active:
-            try await replacingActiveLogin { held throws(AccountError) in
-                switch held?.identity {
-                case let current? where current.isSameAccount(as: account.identity): try login.data.writeAtomically(to: activeAuthFile, permissions: .ownerReadWrite)
-                default: throw AccountError(.activeAccountChanged(.openAI))
-                }
-            }
-        case .saved:
-            let home = locations.codexHome(account.id)
-            await stopServer(home)
-            try login.data.writeAtomically(to: CodexAuthFile.file(in: home), permissions: .ownerReadWrite)
-        }
-    }
-
-    func signOut(_ account: Account, in store: LoginStore) async throws(AccountError) {
-        let home = home(of: account, in: store)
+    func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
+        let home = home(of: store)
         defer { await stopServer(home) }
         let server = try await connection(for: home)
-        _ = try identity(at: home, matching: account.identity)
+        _ = try read(store).login(of: account, in: store)
         try await server.request(.accountLogout)
-    }
-
-    func deletePrivateStore(id: UUID) async throws(AccountError) {
-        let home = locations.codexHome(id)
-        await stopServer(home)
-        try home.remove()
     }
 
     // --- [USAGE]
 
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        let home = home(of: account, in: store)
-        _ = try identity(at: home, matching: account.identity)
-        let connection = try await connection(for: home)
+        _ = try read(store).login(of: account, in: store)
+        let connection = try await connection(for: home(of: store))
         return { () async throws(AccountError) in
             async let profile = Result { () async throws(AccountError) in
                 try await connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
@@ -217,7 +165,7 @@ actor CodexClient: ProviderClient {
             let report = try await connection.request(
                 .accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
             let info = await profile[case: \.success]
-            let current = try self.identity(at: home, matching: account.identity)
+            let current = try await self.read(store).login(of: account, in: store).identity
             return (info?.enrich(current) ?? current, try report.usage(identity: current, observedAt: Date()))
         }
     }
@@ -252,7 +200,7 @@ actor CodexClient: ProviderClient {
     }
 
     private func connection(for home: URL) async throws(AccountError) -> Connection<CodexProtocol.Method, AccountError> {
-        let identity = try CodexAuthFile.read(in: home)?.identity
+        let identity = try CodexAuthFile.read(in: home).login?.identity
         switch servers[home] {
         case let server? where server.identity == identity && !server.connection.isClosed: return server.connection
         default: await stopServer(home)

@@ -58,24 +58,12 @@ nonisolated struct ClaudeAccountFile: Codable, Sendable {
     let hasCompletedOnboarding: Bool?
 }
 
-nonisolated struct ClaudeCredential: Sendable {
+nonisolated struct ClaudeCredential: ProviderLogin {
     let token: ClaudeOAuthToken
     let account: JSONDocument<ClaudeOAuthAccount>
     let identity: AccountIdentity
-}
 
-@CasePathable nonisolated enum ClaudeStoreContent: Sendable {
-    case signedOut(SignInCause)
-    case unidentified(ClaudeOAuthToken)
-    case credential(ClaudeCredential)
-
-    var token: ClaudeOAuthToken? {
-        switch self {
-        case .signedOut: nil
-        case .unidentified(let token): token
-        case .credential(let credential): credential.token
-        }
-    }
+    var renewed: Date? { token.expires }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -104,42 +92,46 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     private var credentialFile: URL { directory.appending(path: ".credentials.json") }
 
-    // --- [STORE_CONTENT]
+    // --- [STORED_LOGIN]
 
-    func read() async throws(AccountError) -> ClaudeStoreContent { try content(of: await readItem()) }
+    static func accessToken(in item: JSONDocument<ClaudeCredentialItem>?) throws(AccountError) -> String? { try item?.known.claudeAiOauth.flatMap(ClaudeOAuthToken.init)?.accessToken }
 
-    func content(of document: JSONDocument<ClaudeCredentialItem>?) throws(AccountError) -> ClaudeStoreContent {
-        let item = document?.known
-        let oauth = item?.claudeAiOauth
+    func login(in item: JSONDocument<ClaudeCredentialItem>?) throws(AccountError) -> StoredLogin<ClaudeCredential> {
+        let oauth = item?.known.claudeAiOauth
         let token = try oauth.flatMap(ClaudeOAuthToken.init)
         switch (token, token?.loginEnds) {
-        case (nil, _) where oauth != nil: return .signedOut(.ended)
-        case (nil, _) where item?.keychainOverflow != nil: throw AccountError(.sealed(self.item(service)))
-        case (nil, _): return .signedOut(.missing)
-        case (.some, let end?) where end <= .now: return .signedOut(.expired(end))
+        case (nil, _) where oauth != nil: return .ended(.ended, of: try identity())
+        case (nil, _) where item?.known.keychainOverflow != nil: throw AccountError(.sealed(self.item(service)))
+        case (nil, _): return .ended(.missing, of: try identity())
+        case (.some, let end?) where end <= .now: return .ended(.expired(end), of: try identity())
         case (let token?, _):
             return try readAccount().map { account throws(AccountError) in
-                .credential(ClaudeCredential(token: token, account: account, identity: try account.known.identity(plan: token.document.known.subscriptionType)))
-            } ?? .unidentified(token)
+                .held(ClaudeCredential(token: token, account: account, identity: try account.known.identity(plan: token.document.known.subscriptionType)))
+            } ?? .unidentified(AccountError(.accountEntryMissing))
         }
     }
 
-    func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) {
-        try await writeOAuth(credential.token.document, over: item)
-        try await writeAccount(credential.account)
+    func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) -> JSONDocument<ClaudeCredentialItem> {
+        let written = JSONDocument(fields: item?.fields ?? [:], known: ClaudeCredentialItem(claudeAiOauth: credential.token.document, keychainOverflow: nil))
+        let encoded = try AccountError.catching { try JSONEncoder().encode(written) }
+        async let account = Result { () async throws(AccountError) in try await writeAccount(credential.account) }
+        try await self.item(service).write(encoded)
+        try credentialFile.remove()
+        try await account.get()
+        return written
     }
 
     // --- [ACCOUNT_FILE]
 
     func identity() throws(AccountError) -> AccountIdentity? { try readAccount()?.known.identity(plan: nil) }
 
-    func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? { try Self.read(existingConfigFile)?.known.oauthAccount }
+    func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? { try Self.decode(ClaudeAccountFile.self, from: existingConfigFile)?.oauthAccount }
 
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
         try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(AccountError) in
-            let fields = try Self.read(file)?.fields ?? [:]
+            let fields = try Self.decode(JSONDocument<ClaudeAccountFile>.self, from: file)?.fields ?? [:]
             let mode = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: file.filePath))) }) { () throws(Errno) in
                 try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }
             }
@@ -157,8 +149,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         }
     }
 
-    private static func read(_ file: URL) throws(AccountError) -> JSONDocument<ClaudeAccountFile>? {
-        try file.contents().map { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(JSONDocument<ClaudeAccountFile>.self, from: data) } }
+    private static func decode<Value: Decodable>(_ type: Value.Type, from file: URL) throws(AccountError) -> Value? {
+        try file.contents().map { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(type, from: data) } }
     }
 
     // --- [KEYCHAIN_ITEM]
@@ -176,24 +168,18 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         return try password.map { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data) } }
     }
 
-    func writeOAuth(_ oauth: JSONDocument<ClaudeOAuthToken.Attributes>, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) {
-        let known = ClaudeCredentialItem(claudeAiOauth: oauth, keychainOverflow: nil)
-        let document = JSONDocument(fields: item?.fields ?? [:], known: known)
-        try await self.item(service).write(AccountError.catching { try JSONEncoder().encode(document) })
+    func deleteItem(overflowing: Bool = true) async throws(AccountError) {
+        let suffixes = overflowing ? Self.itemSuffixes : Array(Self.itemSuffixes.prefix(1))
+        try await withTaskCancellationShield { () async throws(AccountError) in _ = try await suffixes.concurrentMap { suffix throws(AccountError) in try await item(service + suffix).delete() } }
         try credentialFile.remove()
     }
 
-    func deleteItem() async throws(AccountError) {
-        try await AccountError.catching { try await withTaskCancellationShield { _ = try await Self.itemSuffixes.concurrentMap { suffix in try await item(service + suffix).delete() } } }
-        try credentialFile.remove()
-    }
-
-    func moveItems(to destination: Self) async throws(AccountError) -> Bool {
+    func moveItems(to destination: Self) async throws(AccountError) -> [KeychainItem] {
         try await AccountError.catching {
             let moves = try await Array(Self.itemSuffixes.async.compactMap { suffix in try await moveItem(suffix: suffix, to: destination) })
             try Task.checkCancellation()
             try await moves.async.forEach { try await $0.source.delete() }
-            return moves.contains(where: \.copied)
+            return moves.filter(\.copied).map(\.source)
         }
     }
 
