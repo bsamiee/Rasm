@@ -30,8 +30,7 @@ const CommandSession = {
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-commands-' });
         const timed = TIMED[mode];
         const fixed = { ...Record.filter(env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
-        const hyperfine = <E>(row: Row<E>, flags: Pick<Flags, 'runs' | 'warmup' | 'output'>, added: Record.ReadonlyRecord<string, string> = {}) =>
-            Hyperfine.measure(row.argv, { ...Struct.pick(row, ['name', 'setup', 'prepare', 'input']), ...flags, cwd: scratch, env: { ...fixed, ...added } });
+        const hyperfine = <E>(row: Row<E>, flags: Pick<Flags, 'runs' | 'warmup' | 'output'>, added: Record.ReadonlyRecord<string, string> = {}) => Hyperfine.measure(row.argv, { ...Struct.pick(row, ['name', 'setup', 'prepare', 'input']), ...flags, cwd: scratch, env: { ...fixed, ...added } });
         const traced = Effect.fnUntraced(function* <E>(row: Row<E>) {
             const output = join(scratch, 'oracle', `${slug(row.name)}.txt`);
             yield* fs.makeDirectory(dirname(output), { recursive: true });

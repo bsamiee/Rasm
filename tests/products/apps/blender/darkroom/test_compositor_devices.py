@@ -23,10 +23,7 @@ _STACKS = (
 
 @pytest.mark.parametrize("stack", _STACKS)
 def test_gpu_compositor_matches_cpu_compositor(
-    darkroom: SimpleNamespace,
-    camera_scene: bpy.types.Scene,
-    sampler: PreviewSampler,
-    stack: Callable[[SimpleNamespace], tuple[tuple[object, Mapping[object, object] | None], ...]],
+    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stack: Callable[[SimpleNamespace], tuple[tuple[object, Mapping[object, object] | None], ...]]
 ) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
     entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in stack(darkroom.catalog))
