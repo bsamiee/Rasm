@@ -24,6 +24,12 @@ typedef struct rasm_rhino_glyph_mesh_metrics {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_text_mesh_create(const void* font, rasm_rhino_text text, double height, double tolerance, void* mesh, rasm_rhino_glyph_mesh_metrics* metrics);
 
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rasm_rhino_rows names);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_dimension_layer_read(uint32_t document, rasm_rhino_uuid* layer);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_dimension_layer_set(uint32_t document, rasm_rhino_uuid layer);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

@@ -31,8 +31,8 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/document/annotation/dimension_layers.h"
-#include "rhino/document/objects/attributes.h"
+#include "rhino/document/annotation.h"
+#include "rhino/document/objects.h"
 #include "rhino/document/state.hpp"
 #include "rhino/events/watchers.hpp"
 #include "rhino/interactive/gumball/drags.h"

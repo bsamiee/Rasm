@@ -26,6 +26,8 @@ typedef enum rasm_rhino_history_value_kind : uint32_t {
     rasm_rhino_history_value_kind_subd_edge_chains
 } rasm_rhino_history_value_kind;
 
+typedef enum rasm_rhino_history_action : uint32_t { rasm_rhino_history_action_command, rasm_rhino_history_action_drag } rasm_rhino_history_action;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_curve_proxy {
@@ -54,11 +56,36 @@ typedef struct rasm_rhino_subd_edge_chain {
     size_t count;
 } rasm_rhino_subd_edge_chain;
 
+typedef struct rasm_rhino_history_relation {
+    bool missing_antecedents;
+    bool descendant;
+    bool antecedent;
+    uint8_t reserved;
+} rasm_rhino_history_relation;
+
+typedef struct rasm_rhino_undo_result {
+    size_t remaining_bytes;
+    int32_t records_removed;
+    uint32_t reserved;
+} rasm_rhino_undo_result;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_read(const void* record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_write(void* record, rasm_rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_relation_read(rasm_rhino_object object, rasm_rhino_uuid other, rasm_rhino_history_relation* relation);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_breaks_count(bool resets, int32_t* count);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_breaks_report(uint32_t document, rasm_rhino_history_action action, rasm_rhino_uuid command);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_replay(uint32_t document);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_result_update(void* results, int32_t index, const void* geometry);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rasm_rhino_undo_result* result);
 
 #pragma clang assume_nonnull end
 

@@ -12,7 +12,7 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/document/annotation/text_meshes.h"
+#include "rhino/document/annotation.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 
