@@ -160,8 +160,8 @@ auto solve(const ON_Surface& surface, std::span<const rasm_rhino_surface_node> n
                                && std::ranges::adjacent_find(nodes, std::ranges::greater_equal{}, &rasm_rhino_surface_node::parameter) == nodes.end(),
         values::Rhino_error::invalid)
         .and_then([&] {
-            return values::require(
-                levels >= 1 && nodes.size() - 1U <= static_cast<std::size_t>(std::numeric_limits<int>::max() >> std::min(levels, std::numeric_limits<int>::digits)), values::Rhino_error::out_of_range);
+            return values::require(levels >= 1 && nodes.size() - 1U <= std::size_t{std::numeric_limits<int>::max()} >> static_cast<unsigned int>(std::min(levels, std::numeric_limits<int>::digits)),
+                values::Rhino_error::out_of_range);
         })
         .and_then([&] {
             const auto fixed = std::views::indices(static_cast<int>(nodes.size()))

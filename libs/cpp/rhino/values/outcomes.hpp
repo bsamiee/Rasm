@@ -11,6 +11,7 @@
 #include <new>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -83,6 +84,6 @@ auto boundary(std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent
 
 // --- [ROWS]
 
-auto deliver(const rasm_rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void { receiver.receive(receiver.context, std::ranges::data(rows), std::ranges::size(rows)); }
+auto deliver(const rasm_rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void { receiver.receive(receiver.context, std::as_bytes(std::span{rows}).data(), std::ranges::size(rows)); }
 
 }

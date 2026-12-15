@@ -303,7 +303,8 @@ auto validate(const Rows& rows) -> std::expected<void, values::Rhino_error> {
 
 auto check_image(const decltype(viewport::State::drawings)& drawings, const rasm_rhino_style& style) -> std::expected<void, values::Rhino_error> {
     return style.shadow.image.pool == 0U ? std::expected<void, values::Rhino_error>{} : drawings.find(style.shadow.image).and_then([](const auto& drawing) {
-        return values::require(std::holds_alternative<viewport::Bitmap>(drawing.get()), values::Rhino_error::mismatched);
+        return values::require(
+            drawing.get().visit(values::Overloaded{[](const viewport::Bitmap&) static { return true; }, [](const viewport::Path&) static { return false; }}), values::Rhino_error::mismatched);
     });
 }
 

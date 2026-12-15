@@ -166,8 +166,8 @@ auto read_cage(const ON_NurbsCage& cage, rasm_rhino_cage description, ON_SimpleA
             points.SetCount(capacity);
             const auto read = std::views::counted(points.Array(), capacity);
             std::ranges::for_each(std::views::indices(cage.CVCount()), [&](int index) {
-                const auto [x, y, z, w] = grid_point(cage, grid_of(counts, index));
-                std::ranges::copy(std::array{x, y, z, w}, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).begin());
+                const ON_4dPoint control = grid_point(cage, grid_of(counts, index));
+                std::ranges::copy(std::array{control.x, control.y, control.z, control.w}, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).begin());
             });
             std::ranges::for_each(std::views::zip(axes, std::span{cage.m_knot}), [&](const auto& axis) { parameters.Append(cage.KnotCount(std::get<0>(axis)), std::get<1>(axis)); });
             coordinates = std::move(points);

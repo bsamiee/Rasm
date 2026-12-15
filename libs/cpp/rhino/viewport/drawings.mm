@@ -27,25 +27,28 @@
 #include "rhino/values/records.h"
 #include "rhino/viewport/state.hpp"
 
-extern "C" auto create_native_path() -> CRhino2dDisplayPath* _Nonnull asm("_CRhino2dDisplayPath_New");
+extern "C" auto create_native_path() noexcept -> CRhino2dDisplayPath* _Nonnull asm("_CRhino2dDisplayPath_New");
 
 extern "C" auto destroy_native_path(CRhino2dDisplayPath* _Nonnull path) noexcept -> void asm("_CRhino2dDisplayPath_Delete");
 
-extern "C" auto start_native_figure(CRhino2dDisplayPath* _Nonnull path) -> void asm("_CRhino2dDisplayPath_StartFigure");
+extern "C" auto start_native_figure(CRhino2dDisplayPath* _Nonnull path) noexcept -> void asm("_CRhino2dDisplayPath_StartFigure");
 
-extern "C" auto close_native_figure(CRhino2dDisplayPath* _Nonnull path) -> void asm("_CRhino2dDisplayPath_CloseFigure");
+extern "C" auto close_native_figure(CRhino2dDisplayPath* _Nonnull path) noexcept -> void asm("_CRhino2dDisplayPath_CloseFigure");
 
-extern "C" auto move_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint point) -> void asm("_CRhino2dDisplayPath_MoveTo");
+extern "C" auto move_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint point) noexcept -> void asm("_CRhino2dDisplayPath_MoveTo");
 
-extern "C" auto line_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint end) -> void asm("_CRhino2dDisplayPath_LineTo");
+extern "C" auto line_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint end) noexcept -> void asm("_CRhino2dDisplayPath_LineTo");
 
-extern "C" auto quadratic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint control, ON_2dPoint end) -> void asm("_CRhino2dDisplayPath_QuadraticBezierTo");
+extern "C" auto quadratic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint control, ON_2dPoint end) noexcept -> void asm("_CRhino2dDisplayPath_QuadraticBezierTo");
 
-extern "C" auto cubic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint control1, ON_2dPoint control2, ON_2dPoint end) -> void asm("_CRhino2dDisplayPath_CubicBezierTo");
+extern "C" auto cubic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint control1, ON_2dPoint control2, ON_2dPoint end) noexcept -> void asm("_CRhino2dDisplayPath_CubicBezierTo");
 
-extern "C" auto fill_native_path(
-    CRhinoDisplayPipeline* _Nonnull pipeline, const CRhino2dDisplayPath* _Nonnull path, std::int32_t argb, bool has_transform, const ON_Xform2d* _Nonnull transform, CRhinoCacheHandle* _Nullable cache)
-    -> void asm("_CRhinoDisplayPipeline_Fill2dDisplayPath");
+extern "C" auto fill_native_path(CRhinoDisplayPipeline* _Nonnull pipeline,
+    const CRhino2dDisplayPath* _Nonnull path,
+    std::int32_t argb,
+    bool has_transform,
+    const ON_Xform2d* _Nonnull transform,
+    CRhinoCacheHandle* _Nullable cache) noexcept -> void asm("_CRhinoDisplayPipeline_Fill2dDisplayPath");
 
 extern "C" auto shade_native_path(CRhinoDisplayPipeline* _Nonnull pipeline,
     const CRhino2dDisplayPath* _Nonnull path,
@@ -58,7 +61,7 @@ extern "C" auto shade_native_path(CRhinoDisplayPipeline* _Nonnull pipeline,
     float repeat,
     bool has_transform,
     const ON_Xform2d* _Nonnull transform,
-    CRhinoCacheHandle* _Nullable cache) -> void asm("_CRhinoDisplayPipeline_Fill2dDisplayPathGradient");
+    CRhinoCacheHandle* _Nullable cache) noexcept -> void asm("_CRhinoDisplayPipeline_Fill2dDisplayPathGradient");
 
 namespace rhino::viewport {
 
@@ -205,7 +208,14 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
 auto texture_of(decltype(State::drawings)& drawings, const rasm_rhino_path_texture& texture) -> std::expected<Path::Fill, values::Rhino_error> {
     return values::build_from(
         [&texture](std::unique_ptr<CRhinoDib> image, const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
-        drawings.find(texture.bitmap).and_then([](Drawing& found) static { return values::present(std::get_if<Bitmap>(&found), values::Rhino_error::missing); }).and_then(image_of),
+        drawings.find(texture.bitmap)
+            .and_then([](Drawing& found) static {
+                return found.visit(values::Overloaded{
+                    [](Bitmap& bitmap) static -> std::expected<std::reference_wrapper<Bitmap>, values::Rhino_error> { return bitmap; },
+                    [](const Path&) static -> std::expected<std::reference_wrapper<Bitmap>, values::Rhino_error> { return std::unexpected{values::Rhino_error::missing}; }
+                });
+            })
+            .and_then(image_of),
         values::check(std::bit_cast<ON_Xform>(texture.placement)));
 }
 
@@ -269,8 +279,8 @@ auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& 
 
 auto zebra_of(const rasm_rhino_zebra_preview& settings) -> std::expected<CRhinoZebraAnalysisSettings, values::Rhino_error> {
     CRhinoZebraAnalysisSettings zebra = CRhinoZebraAnalysisSettings::Default;
-    zebra.m_stripe_direction = settings.vertical;
-    zebra.m_show_isoparms = settings.isocurves;
+    zebra.m_stripe_direction = settings.vertical ? BYTE{1} : BYTE{0};
+    zebra.m_show_isoparms = settings.isocurves ? BYTE{1} : BYTE{0};
     zebra.m_stripe_color = values::color_of(settings.stripe);
     zebra.m_stripe_thickness = settings.thickness;
     zebra.Validate();

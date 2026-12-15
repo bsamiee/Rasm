@@ -282,23 +282,23 @@ auto renderer_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<CRhi
 }
 
 auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rasm_rhino_render_region_output output, const rasm_rhino_render_request& asked) -> std::expected<CRhinoCommand::result, values::Rhino_error> {
-    const auto [x, y, width, height] = asked.area;
+    const auto [left, top, width, height] = asked.area;
     CRhinoCommandContext context{doc};
     context.m_style = asked.scripted ? CRhinoCommandContext::script_ui : CRhinoCommandContext::interactive_ui;
-    return asked.view == 0U
-               ? values::require(x == 0 && y == 0 && width == 0 && height == 0 && output == rasm_rhino_render_region_output_window, values::Rhino_error::unsupported).transform([&] {
-                     return renderer.Render(context, asked.preview);
-                 })
-               : values::view_of(asked.view).and_then([&](CRhinoView& view) {
-                     const auto port = view.ActiveViewport().VP().ScreenPortSize();
-                     RECT rectangle{.left = x, .top = y, .right = long{x} + width, .bottom = long{y} + height};
-                     return values::all(values::require(view.DocumentRuntimeSerialNumber() == context.m_rhino_doc_sn, values::Rhino_error::mismatched),
-                         values::require(x >= 0 && y >= 0 && width >= region_minimum && height >= region_minimum && width <= port.cx - x && height <= port.cy - y, values::Rhino_error::out_of_range))
-                         .transform([&] {
-                             return renderer.RenderWindow(
-                                 context, asked.preview, &view, &rectangle, output == rasm_rhino_render_region_output_viewport, output == rasm_rhino_render_region_output_enlarged);
-                         });
-                 });
+    return asked.view == 0U ? values::require(left == 0 && top == 0 && width == 0 && height == 0 && output == rasm_rhino_render_region_output_window, values::Rhino_error::unsupported).transform([&] {
+        return renderer.Render(context, asked.preview);
+    })
+                            : values::view_of(asked.view).and_then([&](CRhinoView& view) {
+                                  const auto port = view.ActiveViewport().VP().ScreenPortSize();
+                                  RECT rectangle{.left = left, .top = top, .right = long{left} + width, .bottom = long{top} + height};
+                                  return values::all(values::require(view.DocumentRuntimeSerialNumber() == context.m_rhino_doc_sn, values::Rhino_error::mismatched),
+                                      values::require(left >= 0 && top >= 0 && width >= region_minimum && height >= region_minimum && width <= port.cx - left && height <= port.cy - top,
+                                          values::Rhino_error::out_of_range))
+                                      .transform([&] {
+                                          return renderer.RenderWindow(
+                                              context, asked.preview, &view, &rectangle, output == rasm_rhino_render_region_output_viewport, output == rasm_rhino_render_region_output_enlarged);
+                                      });
+                              });
 }
 
 auto session_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {

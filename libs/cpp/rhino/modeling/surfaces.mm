@@ -74,7 +74,7 @@ constexpr values::Correspondence crossing_kinds{
 
 // --- [LOFTS]
 
-auto loft_curve_of(const rasm_rhino_loft_section& section) -> std::expected<std::unique_ptr<CRhinoLoftCurve>, values::Rhino_error> {
+auto loft_curve_of(const rasm_rhino_loft_section& section) -> std::expected<std::unique_ptr<const CRhinoLoftCurve>, values::Rhino_error> {
     return values::build_from(
         [&](const ON_Curve& curve, std::optional<std::reference_wrapper<ON_BrepTrim>> trim, std::optional<ON_Plane> plane) {
             const auto seam = ON_IsValid(section.seam) ? std::optional{section.seam} : std::nullopt;
@@ -153,10 +153,10 @@ auto make_loft(std::span<const rasm_rhino_loft_section> sections, CArgsRhinoLoft
     const auto discard = boost::scope::scope_exit{[&made] { std::ranges::for_each(made, std::default_delete<ON_Geometry>{}); }};
     return values::require(sections.size() >= 2U, values::Rhino_error::out_of_range)
         .and_then([&] { return values::traverse(sections, loft_curve_of); })
-        .and_then([&](const std::vector<std::unique_ptr<CRhinoLoftCurve>>& curves) {
+        .and_then([&](const std::vector<std::unique_ptr<const CRhinoLoftCurve>>& curves) {
             arguments.SetAllowStartTangent(curves.front()->m_trim != nullptr);
             arguments.SetAllowEndTangent(curves.back()->m_trim != nullptr);
-            return values::simple_array_of(curves, [](const std::unique_ptr<CRhinoLoftCurve>& curve) static -> const CRhinoLoftCurve* { return curve.get(); });
+            return values::simple_array_of(curves, &std::unique_ptr<const CRhinoLoftCurve>::get);
         })
         .and_then([&](ON_SimpleArray<const CRhinoLoftCurve*> inputs) { return values::require(RhinoSdkLoftEx(arguments, inputs, made) && made.Count() > 0, values::Rhino_error::declined); })
         .transform([&] { geometries = std::move(made); });

@@ -180,8 +180,7 @@ extern "C" rasm_rhino_status rasm_rhino_block_keep(uint32_t document, rasm_rhino
             [definition](CRhinoDoc& found, const std::optional<ON_wString>& kept) {
                 auto& table = found.m_instance_definition_table;
                 return definition_index(table, definition).and_then([&](int index) {
-                    return values::require(
-                        table.PromoteTenuousInstanceDefinition(index, kept.transform([](const ON_wString& held) static { return held.Array(); }).value_or(nullptr)), values::Rhino_error::declined);
+                    return values::require(table.PromoteTenuousInstanceDefinition(index, kept ? kept->Array() : nullptr), values::Rhino_error::declined);
                 });
             },
             values::document_of(document),

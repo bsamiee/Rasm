@@ -42,7 +42,7 @@ extern "C" auto create_native_pen(std::int32_t color,
     float taper_position,
     float taper_thickness,
     float end_thickness,
-    float halo_thickness) -> CRhinoDisplayPen* _Nonnull asm("_CRhinoDisplayPen_New");
+    float halo_thickness) noexcept -> CRhinoDisplayPen* _Nonnull asm("_CRhinoDisplayPen_New");
 
 extern "C" auto destroy_native_pen(CRhinoDisplayPen* _Nonnull pen) noexcept -> void asm("_CRhinoDisplayPen_Delete");
 

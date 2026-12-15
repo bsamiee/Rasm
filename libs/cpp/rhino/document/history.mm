@@ -34,6 +34,13 @@ struct Input_request {
     rasm_rhino_rows receiver;
 };
 
+struct Input_update {
+    std::reference_wrapper<CRhinoHistory> history;
+    int slot;
+    const void* _Nullable rows;
+    std::size_t count;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COPIES]
@@ -232,8 +239,10 @@ auto write_subd_edge_chains(CRhinoHistory& history, int slot, std::span<const ra
 }
 
 template <typename Element, auto Write>
-auto write_rows(CRhinoHistory& history, int slot, const void* _Nullable rows, std::size_t count) -> std::expected<void, values::Rhino_error> {
-    return values::elements_of(static_cast<const Element*>(rows), count).and_then([&](std::span<const Element> stated) { return std::invoke(Write, history, slot, stated); });
+auto write_rows(const Input_update& update) -> std::expected<void, values::Rhino_error> {
+    return values::elements_of(static_cast<const Element*>(update.rows), update.count).and_then([&update](std::span<const Element> stated) {
+        return std::invoke(Write, update.history.get(), update.slot, stated);
+    });
 }
 
 constexpr values::Correspondence writers{
@@ -286,7 +295,7 @@ auto replace_history_result(CRhinoObjectPair& result, const ON_Geometry& geometr
 
 extern "C" rasm_rhino_status rasm_rhino_history_values_read(const void* record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values) noexcept {
     return values::boundary(
-        [=](const auto&, const CRhinoHistoryRecord& source) {
+        [kind, slot, values](const auto&, const CRhinoHistoryRecord& source) {
             return readers.decode(kind).and_then([&](auto read) { return read(Input_request{.record = source, .slot = slot, .receiver = values}); });
         },
         values::borrowed(values.receive),
@@ -300,7 +309,7 @@ extern "C" rasm_rhino_status rasm_rhino_history_values_write(void* record, rasm_
                 .and_then([kind] { return values::enumerator_of(kind); })
                 .and_then(
                     [](rasm_rhino_history_value_kind stated) static { return writers.decode(stated).transform_error([](values::Rhino_error) static { return values::Rhino_error::unsupported; }); })
-                .and_then([&](auto write) { return write(history, slot, values, count); });
+                .and_then([&](auto write) { return write(Input_update{.history = history, .slot = slot, .rows = values, .count = count}); });
         },
         values::borrowed(static_cast<CRhinoHistory*>(record)));
 }
@@ -325,9 +334,12 @@ extern "C" rasm_rhino_status rasm_rhino_history_relation_read(rasm_rhino_object 
 extern "C" rasm_rhino_status rasm_rhino_history_breaks_count(bool resets, int32_t* count) noexcept {
     return values::boundary(values::borrowed(count), [resets] {
         return values::present(RhinoHistoryManager(), values::Rhino_error::missing).transform([resets](CRhinoHistoryManager& manager) {
-            const std::int32_t broken{manager.BrokenRecordCount()};
-            std::ranges::for_each(resets ? std::optional<CRhinoHistoryManager&>{manager} : std::nullopt, &CRhinoHistoryManager::ZeroBrokenRecordCounter);
-            return broken;
+            const auto zeroed = [](CRhinoHistoryManager& held) static {
+                const std::int32_t broken{held.BrokenRecordCount()};
+                held.ZeroBrokenRecordCounter();
+                return broken;
+            };
+            return resets ? zeroed(manager) : std::int32_t{manager.BrokenRecordCount()};
         });
     });
 }

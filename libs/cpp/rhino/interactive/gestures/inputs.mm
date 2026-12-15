@@ -161,16 +161,6 @@ auto guide_cancel(CRhinoGetCancel& getter, const rasm_rhino_getter_guide& guide)
     });
 }
 
-// --- [KINDS]
-
-template <typename Getter>
-auto guided(void* getter, const rasm_rhino_getter_guide& guide, auto (*set)(Getter&, const rasm_rhino_getter_guide&)->std::expected<void, values::Rhino_error>)
-    -> std::expected<void, values::Rhino_error> {
-    return values::present(static_cast<Getter*>(getter), values::Rhino_error::invalid).and_then([&](Getter& held) {
-        return fits(guide, kind_fields[guide.kind]).and_then([&] { return set(held, guide); });
-    });
-}
-
 // --- [SNAPS]
 
 auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::Rhino_error> {
@@ -183,7 +173,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::R
     CRhinoObjRef picked;
     double edge_parameter{};
     const ON_BrepTrim* trim{};
-    const auto edge = values::borrowed(getter.PointOnObject(picked) ? getter.PointOnEdge(&edge_parameter, trim) : nullptr);
+    const auto edge = values::borrowed(getter.PointOnObject(picked) != 0 ? getter.PointOnEdge(&edge_parameter, trim) : nullptr);
     const auto line = [](const ON_Line& held) { return rasm_rhino_line{.from = std::bit_cast<rasm_rhino_point>(held.from), .to = std::bit_cast<rasm_rhino_point>(held.to)}; };
     return values::require(event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || tab_locked || edge || elevating, values::Rhino_error::declined).transform([&] {
         return rasm_rhino_snap{
@@ -203,7 +193,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::R
             .edge_parameter = edge_parameter,
             .mode = static_cast<std::uint32_t>(event.m_snap_mode),
             .secondary = event.SecondarySnapModes(),
-            .trim = edge.and_then([trim](const ON_BrepEdge&) { return values::borrowed(trim); }).transform([](const ON_BrepTrim& held) { return held.m_trim_index; }).value_or(-1),
+            .trim = (edge ? values::borrowed(trim) : std::nullopt).transform([](const ON_BrepTrim& held) { return held.m_trim_index; }).value_or(-1),
             .added_point = event.m_snap_point_index,
             .smart_point = event.m_smart_point_index,
             .inference = static_cast<rasm_rhino_inference_flags>(event.m_type),
@@ -289,12 +279,17 @@ auto track_edges(rasm_rhino_edge_slider& slider, const ON_3dPoint& point, rasm_r
 extern "C" rasm_rhino_status rasm_rhino_getter_guide_set(void* getter, const rasm_rhino_getter_guide* guide) noexcept {
     return values::boundary(
         [getter](const rasm_rhino_getter_guide& stated) {
+            const auto guided = [&]<typename Getter>(auto (*set)(Getter&, const rasm_rhino_getter_guide&)->std::expected<void, values::Rhino_error>) {
+                return values::present(static_cast<Getter*>(getter), values::Rhino_error::invalid).and_then([&](Getter& held) {
+                    return fits(stated, kind_fields[stated.kind]).and_then([&] { return set(held, stated); });
+                });
+            };
             return values::flag_set_of(stated.flags).and_then([&](rasm_rhino_guide_flags) {
                 return values::visit_enumerator(stated.kind,
                     values::Overloaded{
-                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_point>) { return guided(getter, stated, guide_point); },
-                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_object>) { return guided(getter, stated, guide_object); },
-                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_cancel>) { return guided(getter, stated, guide_cancel); }
+                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_point>) { return guided(guide_point); },
+                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_object>) { return guided(guide_object); },
+                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_cancel>) { return guided(guide_cancel); }
                     });
             });
         },
@@ -326,7 +321,7 @@ extern "C" rasm_rhino_status rasm_rhino_snap_read(void* getter, rasm_rhino_snap*
 
 extern "C" rasm_rhino_status rasm_rhino_held_keys_read(rasm_rhino_key_flags* keys) noexcept {
     return values::boundary(values::borrowed(keys), [] {
-        constexpr auto down = [](int key) static { return (RhinoGetAsyncKeyState(key) & 0x8000) != 0; };
+        constexpr auto down = [](int key) static { return RhinoGetAsyncKeyState(key) < 0; };
         return std::expected<rasm_rhino_key_flags, values::Rhino_error>{values::held_flags(std::array{
             values::Row{.encoded = rasm_rhino_key_flags_shift, .decoded = down(VK_SHIFT)},
             values::Row{.encoded = rasm_rhino_key_flags_command, .decoded = down(VK_CONTROL)},
@@ -355,7 +350,7 @@ extern "C" rasm_rhino_status rasm_rhino_edge_slider_create(const void* geometry,
     });
 }
 
-extern "C" void rasm_rhino_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable slider) noexcept { values::destroy_on_main_thread(slider); }
+extern "C" void rasm_rhino_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable slider) noexcept { values::Release_on_main_thread<rasm_rhino_edge_slider>{}(slider); }
 
 extern "C" rasm_rhino_status rasm_rhino_edge_slider_track(rasm_rhino_edge_slider* slider, rasm_rhino_point point, rasm_rhino_edge_slide slide, rasm_rhino_edge_slide_track* track) noexcept {
     return values::boundary(values::borrowed(track), [&] {

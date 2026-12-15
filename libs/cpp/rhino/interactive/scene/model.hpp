@@ -304,8 +304,8 @@ struct State {
     State(const ON_UUID& product, std::shared_ptr<viewport::State> viewport, std::uint32_t first_pool);
     ~State();
 
-    auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
-    auto close() noexcept -> void;
+    auto release(rasm_rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error>;
+    auto close() const noexcept -> void;
 
     std::shared_ptr<hosts::Widgets> widgets;
     std::shared_ptr<hosts::Grips> grips;
@@ -400,12 +400,14 @@ inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> boo
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
-    return values::borrowed(std::get_if<Shape>(&primitive.shape));
+    return primitive.shape.visit(
+        values::Overloaded{[](const Shape& held [[clang::lifetimebound]]) static { return std::optional<const Shape&>{held}; }, [](const auto&) static { return std::optional<const Shape&>{}; }});
 }
 
 template <std::derived_from<ON_Geometry> Derived>
 auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<const Derived&> {
-    return values::borrowed(std::get_if<std::shared_ptr<const Derived>>(&geometry)).and_then([](const std::shared_ptr<const Derived>& held) { return values::borrowed(held.get()); });
+    return geometry.visit(
+        values::Overloaded{[](const std::shared_ptr<const Derived>& held) static { return values::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }});
 }
 
 inline auto frame_of(const rasm_rhino_plane& plane) -> ON_Plane {

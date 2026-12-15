@@ -181,13 +181,8 @@ auto Watcher::ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> laye
     });
 }
 
-namespace {
-
-[[clang::no_destroy]] constinit std::weak_ptr<Continuous_loop> running_loop{};
-
-}
-
 auto Continuous_loop::begin() -> std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error> {
+    [[clang::no_destroy]] static constinit std::weak_ptr<Continuous_loop> running_loop{};
     return values::require_main_thread().and_then([] {
         auto running = running_loop.lock();
         return running ? std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error>{std::move(running)}
@@ -252,21 +247,25 @@ auto State::watch(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks call
         values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
         .and_then([&] { return targets(watch); })
         .and_then([&](const std::vector<std::shared_ptr<Source>>& held) {
-            const auto subscription = std::make_shared<Subscription>(watch, callbacks, open_);
+            auto subscription = std::make_shared<Subscription>(watch, callbacks, open_);
             const auto published =
                 held | std::views::transform([&subscription](const std::shared_ptr<Source>& source) { return source->watcher->listeners_with(subscription); }) | std::ranges::to<std::vector>();
             const auto created = held | std::views::filter([this](const std::shared_ptr<Source>& source) { return !std::ranges::contains(sources_, source); }) | std::ranges::to<std::vector>();
             sources_.reserve(sources_.size() + created.size());
-            return subscriptions_.add([&subscription](rasm_rhino_handle) { return subscription; }).transform([&](rasm_rhino_handle handle) {
-                subscription->adopt();
-                sources_.append_range(created);
-                std::ranges::for_each(std::views::zip(held, published), [](const auto& target) static {
-                    const auto& [source, listeners] = target;
-                    source->watcher->publish(listeners);
-                    source->watcher->enable(true);
+            return subscriptions_
+                .add([&subscription](rasm_rhino_handle) {
+                    subscription->adopt();
+                    return std::move(subscription);
+                })
+                .transform([&](rasm_rhino_handle handle) {
+                    sources_.append_range(created);
+                    std::ranges::for_each(std::views::zip(held, published), [](const auto& target) static {
+                        const auto& [source, listeners] = target;
+                        source->watcher->publish(listeners);
+                        source->watcher->enable(true);
+                    });
+                    return handle;
                 });
-                return handle;
-            });
         });
 }
 

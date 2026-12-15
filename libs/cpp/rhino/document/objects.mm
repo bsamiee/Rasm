@@ -430,7 +430,7 @@ extern "C" rasm_rhino_status rasm_rhino_captive_change_apply(const rasm_rhino_ca
 
 extern "C" rasm_rhino_status rasm_rhino_grips_commit(uint32_t document, const rasm_rhino_uuid* objects, size_t count, bool copies, bool regroups, rasm_rhino_rows ids) noexcept {
     return values::boundary(
-        [=](const auto&) {
+        [objects, count, ids, document, copies, regroups](const auto&) {
             ON_2dexMap groups;
             return values::require_main_thread()
                 .and_then([&] { return values::elements_of(objects, count); })

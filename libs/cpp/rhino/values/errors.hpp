@@ -14,7 +14,7 @@ namespace rhino::values {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Rhino_error : std::uint32_t {
+enum class Rhino_error : std::uint8_t {
     declined = rasm_rhino_status_declined,
     missing = rasm_rhino_status_missing,
     invalid = rasm_rhino_status_invalid,

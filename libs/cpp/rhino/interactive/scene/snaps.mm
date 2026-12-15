@@ -171,14 +171,14 @@ auto beziers_of(const ON_Curve& curve, const ON_Xform& placed) -> std::vector<ON
     return std::views::indices(spans)
            | std::views::transform([&](int span) {
                  ON_BezierCurve bezier;
-                 return nurbs.ConvertSpanToBezier(span, bezier) && bezier.Transform(placed) ? std::optional{std::move(bezier)} : std::nullopt;
+                 return nurbs.ConvertSpanToBezier(span, bezier) && bezier.Transform(placed) ? std::optional{bezier} : std::nullopt;
              })
            | std::views::join
            | std::ranges::to<std::vector>();
 }
 
 auto snap_curve(const Reader& reader, const rasm_rhino_snap_curve& row, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
-    const int inference = static_cast<int>(std::to_underlying(row.inference));
+    const auto inference = static_cast<int>(std::to_underlying(row.inference));
     const bool inferring = row.inference != rasm_rhino_inference_flags_none;
     const auto updates = [&](CRhinoSnapEvent hit) {
         hit.m_bInferred = inferring;

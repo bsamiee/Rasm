@@ -36,7 +36,7 @@ extern "C" auto convert_wide_to_utf16(int test_byte_order,
     unsigned int* _Nullable error_status,
     unsigned int error_mask,
     ON__UINT32 error_code_point,
-    const wchar_t* _Nullable* _Nullable next) -> int asm("__Z25ON_ConvertWideCharToUTF16iPKwiPciPjjjPS0_");
+    const wchar_t* _Nullable* _Nullable next) noexcept -> int asm("__Z25ON_ConvertWideCharToUTF16iPKwiPciPjjjPS0_");
 
 namespace rhino::values {
 
@@ -165,10 +165,12 @@ inline auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 &&
 inline auto require_main_thread() noexcept -> std::expected<void, Rhino_error> { return require(on_main_thread(), Rhino_error::declined); }
 
 template <typename Owned>
-auto destroy_on_main_thread(Owned* _Nullable owned) noexcept -> void {
-    constexpr auto destroy = [](void* _Nullable address) static noexcept { contain([address] { const std::unique_ptr<Owned> adopted{static_cast<Owned*>(address)}; }); };
-    owned == nullptr || on_main_thread() ? destroy(owned) : dispatch_async_f(dispatch_get_main_queue(), owned, destroy);
-}
+struct Release_on_main_thread {
+    static auto operator()(Owned* _Nullable owned) noexcept -> void {
+        constexpr auto destroy = [](void* _Nullable address) static noexcept { contain([address] { const std::unique_ptr<Owned> adopted{static_cast<Owned*>(address)}; }); };
+        owned == nullptr || on_main_thread() ? destroy(owned) : dispatch_async_f(dispatch_get_main_queue(), owned, destroy);
+    }
+};
 
 // --- [LOOKUPS]
 

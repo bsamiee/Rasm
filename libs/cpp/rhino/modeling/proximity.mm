@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -65,7 +66,8 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         .and_then([&] {
             const auto radius = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE) ? search_radius() : limit;
             return values::require(ON_IsValid(radius) && radius >= 0.0, values::Rhino_error::invalid).and_then([&] {
-                return values::require(ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, found.a.weights, &found.b.face, found.b.weights), values::Rhino_error::declined);
+                return values::require(
+                    ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)), values::Rhino_error::declined);
             });
         })
         .and_then([&] {

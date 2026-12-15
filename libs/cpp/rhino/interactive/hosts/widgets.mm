@@ -777,7 +777,7 @@ auto add_object(scene::Scene& display, Widgets& widgets, const Grips& grips, ras
     return attach(display, widgets, grips, list, object_host, Defined_widget::insert);
 }
 
-auto widgets_of(State& state, const CRhinoObject& object) -> std::vector<rasm_rhino_handle> {
+auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rasm_rhino_handle> {
     ON_SimpleArray<CRhinoWidget*> found;
     RhFindWidgetsAssociatedWithObject(object, found);
     return found

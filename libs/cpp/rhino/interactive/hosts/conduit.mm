@@ -132,6 +132,12 @@ auto channels_of(const Settings& spec, bool draws) -> UINT {
     return list | attributes | spec.look_channels;
 }
 
+constexpr auto refresh_frame = [](const CRhinoViewport& viewport) static {
+    std::ranges::for_each(values::borrowed(viewport.DisplayPipeline()), [](CRhinoDisplayPipeline& pipeline) static { pipeline.ForceFrameBufferUpdate(); });
+};
+
+constexpr auto redraw = [](const CRhinoViewport& viewport) static { std::ranges::for_each(values::borrowed(viewport.ParentView()), [](CRhinoView& view) static { view.Redraw(); }); };
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Conduit final : public CRhinoDisplayConduit, public scene::Host {
@@ -145,13 +151,16 @@ public:
         std::ranges::for_each(viewports, [&](const CRhinoViewport& viewport) { bind(*this, viewport); });
         narrow();
         Enable(settings_.document);
-        invalidate(false);
+        invalidate(refresh_frame);
     }
 
     ~Conduit() override {
         values::contain([this] {
             Disable();
-            invalidate(true);
+            invalidate([](const CRhinoViewport& viewport) static {
+                refresh_frame(viewport);
+                redraw(viewport);
+            });
         });
     }
 
@@ -172,7 +181,9 @@ public:
         return values::require(ReplaceBinding(from, to), values::Rhino_error::declined).transform([&] {
             settings_.viewports.erase(from.RuntimeSerialNumber());
             settings_.viewports.insert(to.RuntimeSerialNumber());
-            std::ranges::for_each(std::array{std::cref(from), std::cref(to)}, [this](const CRhinoViewport& viewport) { refresh(viewport, true); });
+            const std::array viewports{std::cref(from), std::cref(to)};
+            std::ranges::for_each(viewports | std::views::take(settings_.look_channels == 0U ? 0UZ : viewports.size()), refresh_frame);
+            std::ranges::for_each(viewports, redraw);
         });
     }
 
@@ -180,13 +191,7 @@ private:
     std::weak_ptr<scene::Scene> state_;
     Settings settings_;
 
-    auto refresh(const CRhinoViewport& viewport, bool redrawn) const -> void {
-        std::ranges::for_each(
-            values::borrowed(settings_.look_channels == 0U ? nullptr : viewport.DisplayPipeline()), [](CRhinoDisplayPipeline& pipeline) static { pipeline.ForceFrameBufferUpdate(); });
-        std::ranges::for_each(values::borrowed(redrawn ? viewport.ParentView() : nullptr), [](CRhinoView& view) static { view.Redraw(); });
-    }
-
-    auto invalidate(bool redrawn) const -> void {
+    auto invalidate(std::invocable<const CRhinoViewport&> auto refresh) const -> void {
         ON_SimpleArray<unsigned int> serials;
         const auto count = settings_.look_channels == 0U ? 0U : CRhinoViewport::GetViewportList(settings_.document, 0U, serials);
         auto visible = serials
@@ -194,7 +199,7 @@ private:
                        | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); })
                        | std::views::join
                        | std::views::filter([this](const CRhinoViewport& viewport) { return shows(viewport); });
-        std::ranges::for_each(visible, [this, redrawn](const CRhinoViewport& viewport) { refresh(viewport, redrawn); });
+        std::ranges::for_each(visible, refresh);
     }
 
     auto narrow() -> void {

@@ -266,7 +266,7 @@ Pick_filters::Pick_filters(std::uint32_t serial)
 auto Pick_filters::add(const rasm_rhino_pick_filter& described, rasm_rhino_pick_filter_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
     return decode_rule(described).and_then([this, callbacks](Pick_rule rule) {
         auto filter = std::make_unique<Defined_pick_filter>(std::move(rule), callbacks, open_);
-        return dispatcher().attach(std::shared_ptr<Defined_pick_filter>{filter.release(), values::destroy_on_main_thread<Defined_pick_filter>}, filters_);
+        return dispatcher().attach(std::shared_ptr<Defined_pick_filter>{filter.release(), values::Release_on_main_thread<Defined_pick_filter>{}}, filters_);
     });
 }
 

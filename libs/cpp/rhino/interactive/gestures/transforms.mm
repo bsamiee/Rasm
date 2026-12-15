@@ -362,8 +362,8 @@ public:
                 const scene::Reader base{active.base.snapshot, active.base.evaluation, active.part};
                 const std::vector<double> currents = scene::values_of(*list_, &scene::Value::current);
                 const ON_Xform factors = motion_of(base, motion, scene::slice(currents, motion.components)) * start.inverse;
-                const auto& [x, y, z] = start.frame.directions;
-                return std::array{(factors * x) * x, (factors * y) * y, (factors * z) * z};
+                const auto& [x_axis, y_axis, z_axis] = start.frame.directions;
+                return std::array{(factors * x_axis) * x_axis, (factors * y_axis) * y_axis, (factors * z_axis) * z_axis};
             };
             return scaled == motions.end() ? std::nullopt : std::optional{solved(*scaled, active.motions[static_cast<std::size_t>(std::ranges::distance(motions.begin(), scaled))])};
         });

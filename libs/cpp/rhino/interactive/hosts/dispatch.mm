@@ -32,13 +32,13 @@ State::State(const ON_UUID& product, std::shared_ptr<viewport::State> viewport, 
 
 State::~State() = default;
 
-auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+auto State::release(rasm_rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error> {
     return scene::release(*scene, handle).or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
         return error == values::Rhino_error::mismatched ? filters->release(handle) : std::unexpected{error};
     });
 }
 
-auto State::close() noexcept -> void { filters->close(); }
+auto State::close() const noexcept -> void { filters->close(); }
 
 }
 
@@ -57,7 +57,7 @@ auto add(State& state, rasm_rhino_handle list, const rasm_rhino_host& host, scen
         });
 }
 
-auto rebind(State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
+auto rebind(const State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
     return values::build_from([](const std::shared_ptr<scene::Host>& held, const CRhinoViewport& old_viewport, const CRhinoViewport& new_viewport) { return held->rebind(old_viewport, new_viewport); },
         state.scene->hosts.find(host),
         values::present(CRhinoViewport::FromViewportId(from), values::Rhino_error::missing),
