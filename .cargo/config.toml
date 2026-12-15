@@ -35,7 +35,8 @@ PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"
 # --- [RESOLVER] -------------------------------------------------------------------------
 
 [resolver]
-feature-unification = "workspace" # One feature set per dependency whatever packages a command selects, so per-package tasks share builds
+feature-unification        = "workspace" # One feature set per dependency whatever packages a command selects, so per-package tasks share builds
+incompatible-rust-versions = "allow"     # The pinned nightly builds every member, so a fixture's rust-version never holds dependencies back
 
 # --- [UNSTABLE] -------------------------------------------------------------------------
 
@@ -51,6 +52,7 @@ gitoxide            = true
 public-dependency   = true
 
 # --- [BUILD]
+
 # `fine-grain-locking` stays unset: concurrent Nx checks of one workspace deadlock on it (cargo#17508, whose design upstream calls unsound), until that issue closes
 
 checksum-freshness         = true

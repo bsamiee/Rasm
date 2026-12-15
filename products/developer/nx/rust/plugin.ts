@@ -296,17 +296,13 @@ const plugin = Plugin({
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
             const drivers = linted ? [{ variable: 'DYLINT_HOME', directory: 'drivers' }] : [];
-            const cleanMeta = { description: `Removes the build and target folders of the workspace${drivers.map(({ variable }) => ` and the Dylint drivers under ${variable}`).join('')}, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`, help: Plugin.help('cargo clean --help', '--dry-run') };
-            const clean = {
-                cwd,
-                commands: [['cargo', 'clean'] as const],
-                cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }],
-                folders: drivers,
-                parallelism: false,
-                metadata: cleanMeta,
+            const cleanMeta = {
+                description: `Removes the build and target folders of the workspace${drivers.map(({ variable }) => ` and the Dylint drivers under ${variable}`).join('')}, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`,
+                help: Plugin.help('cargo clean --help', '--dry-run'),
             };
+            const clean = { cwd, commands: [['cargo', 'clean'] as const], cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }], folders: drivers, parallelism: false, metadata: cleanMeta };
             const baseUpgrade = [
-                { apply: ['cargo', 'upgrade', '--incompatible', 'allow'] as const, preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--dry-run'] as const },
+                { apply: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'] as const, preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false', '--dry-run'] as const },
                 { apply: ['cargo', 'update'] as const, preview: ['cargo', 'update', '--dry-run'] as const },
             ] as const;
             const upgradeCommands = linted ? ([{ apply: ['cargo', 'dylint', 'upgrade', '--quiet'] as const }, ...baseUpgrade] as const) : baseUpgrade;
@@ -317,7 +313,12 @@ const plugin = Plugin({
                           { verb: 'fix', ...(crated ? { tool: 'rust' } : { merge: true }), target: shear(['--fix']) },
                       ]
                     : []),
-                context.upgrade({ options: { cwd, commands: upgradeCommands, cacheCommands: [['cargo', 'clean']] }, inputs: graphInputs, description: 'Upgrades Cargo dependency requirements and the lockfile, then removes the build and target folders every unit of which the moved toolchain and versions left stale', help: 'cargo upgrade --help' }),
+                context.upgrade({
+                    options: { cwd, commands: upgradeCommands, cacheCommands: [['cargo', 'clean']] },
+                    inputs: graphInputs,
+                    description: 'Upgrades Cargo dependency requirements and the lockfile, then removes the build and target folders every unit of which the moved toolchain and versions left stale',
+                    help: 'cargo upgrade --help',
+                }),
             ];
             const manifestRoots = [...normalizedAll.map((at) => NxWorkspace.normalizeRoot(posix.dirname(at))), ...roots];
             const projects = Record.fromIterableWith(crates, (crate): readonly [string, Plugin['ProjectDefinition']] => {
