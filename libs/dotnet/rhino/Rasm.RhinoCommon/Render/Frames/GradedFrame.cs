@@ -113,15 +113,16 @@ public sealed class GradedFrame : IDisposable {
     public IO<IMTLTexture> Run(EffectChain stack, PixelExtent size)
         => Latest((from graph in (_run with { Stack = stack }).Graph(Extent, size, Held)
                    from target in IO.lift(() => Target(size, None))
-                   from encoded in Encoded(graph.Root, target)
-                   from measured in Measure(target, size, graph.Context.Encoding)
-                   select encoded));
+                   from asked in IO.lift(() => Asked.Value)
+                   from measured in Encoded(graph.Root, target, asked)
+                   from published in IO.lift(() => _measured.Swap(_ => measured))
+                   select target));
 
     public IO<IMTLTexture> Shown(RenderChannel channel, PixelExtent size)
         => from source in IO.lift(Plane(channel))
            from target in IO.lift(() => Target(size, Some(channel.Id)))
-           from encoded in Encoded(StackRun.Scaled(source.Pass, Extent, size, source.Sampling), target)
-           select encoded;
+           from encoded in Encoded(StackRun.Scaled(source.Pass, Extent, size, source.Sampling), target, [])
+           select target;
 
     public IO<Unit> Keep(FilePath layers, int longSide)
         => from bound in IO.lift(PixelExtent.Validated(longSide, longSide))
@@ -170,20 +171,14 @@ public sealed class GradedFrame : IDisposable {
         return fresh.Token;
     }
 
-    private IO<IMTLTexture> Encoded(PixelPass pass, IMTLTexture target)
-        => (from buffer in use(_encoder.Encode(pass, new FrameTextures(_rgba, target, _guides.ToFrozenDictionary(static guide => guide.Role, static guide => guide.Texture))))
+    private IO<HashMap<Measurement, MeasuredValue>> Encoded(PixelPass pass, IMTLTexture target, Seq<Measurement> asked)
+        => (from buffer in use(_encoder.Encode(
+                pass, new FrameTextures(_rgba, target, _guides.ToFrozenDictionary(static guide => guide.Role, static guide => guide.Texture)), measurements: asked))
             from environment in IO.env
             from live in IO.lift(environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit)
             from completed in IO.lift(() => StackRun.Completed(buffer, typeof(GradedFrame)))
-            select target).Bracket();
-
-    private IO<Unit> Measure(IMTLTexture target, PixelExtent size, ColorEncoding encoding)
-        => from asked in IO.lift(() => Asked.Value)
-           from values in asked.IsEmpty
-               ? IO.pure(Seq<(Measurement, MeasuredValue)>())
-               : IO.lift(() => Downloaded(target, size, encoding)).Bind(frame => asked.MapM(measurement => PassEncoder.Measure(PixelPass.Of(frame), measurement).Map(value => (measurement, value))))
-           from published in IO.lift(() => _measured.Swap(_ => toHashMap(values)))
-           select unit;
+            from measured in IO.lift(() => PassEncoder.Measured(buffer))
+            select measured).Bracket();
 
     private Fin<IMTLTexture> Target(PixelExtent size, Option<Guid> shown) {
         lock (_gate)
@@ -236,12 +231,6 @@ public sealed class GradedFrame : IDisposable {
             texture.ReplaceRegion(new MTLRegion(new MTLOrigin(0, 0, 0), new MTLSize(frame.Size.Width, frame.Size.Height, 1)), 0, (nint)first, (nuint)(frame.Size.Width * 4 * sizeof(float)));
         return texture;
     }
-
-    private static unsafe PixelFrame Downloaded(IMTLTexture texture, PixelExtent size, ColorEncoding encoding)
-        => new(default, size, size, new PixelContent.Colors(AlphaConvention.Associated, encoding), block => {
-            fixed (float* first = block)
-                texture.GetBytes((nint)first, (nuint)(size.Width * 4 * sizeof(float)), new MTLRegion(new MTLOrigin(0, 0, 0), new MTLSize(size.Width, size.Height, 1)), 0);
-        });
 
     // --- [RELEASE]
 
