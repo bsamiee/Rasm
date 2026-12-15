@@ -33,10 +33,10 @@ const THEME_CONFIG = 'theme.config.ts';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
 const DARWIN_RUNTIME = /\b(?:sw_vers|swift|xcodebuild|xcrun)\b/v;
 const MANAGER_ROWS = {
-    pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'] },
-    npm: { lock: [['install'], ['dedupe']], pending: [['rebuild']], prune: ['cache', 'verify'] },
-    yarn: { lock: [['install'], ['dedupe']], pending: [], prune: ['cache', 'clean'] },
-    bun: { lock: [['install'], ['dedupe']], pending: [['install', '--force', '--frozen-lockfile']], prune: ['pm', 'cache', 'rm'] },
+    pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'], exact: true },
+    npm: { lock: [['install'], ['dedupe']], pending: [['rebuild']], prune: ['cache', 'verify'], exact: true },
+    yarn: { lock: [['install'], ['dedupe']], pending: [], prune: ['cache', 'clean'], exact: false },
+    bun: { lock: [['install'], ['dedupe']], pending: [['install', '--force', '--frozen-lockfile']], prune: ['pm', 'cache', 'rm'], exact: false },
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -533,13 +533,14 @@ const plugin = Plugin({
                                                 options: { ...(context.options.supported !== undefined && { supported: context.options.supported }), lock: row.lock.map(Array.prepend(manager)), unscripted: [managerCommands.ignoreScriptsFlag ?? '--mode=skip-build'], pending: row.pending.map(Array.prepend(manager)) },
                                             },
                                         ],
+                                        ...(row.exact && { cacheCommands: [prune] }),
                                     },
                                     inputs: [],
-                                    description: `Upgrades exact dependency pins and updates the ${manager} lockfile`,
+                                    description: `Upgrades exact dependency pins and updates the ${manager} lockfile${row.exact ? `, then removes store packages no registered lockfile reads` : ''}`,
                                     help: `${context.exec()} nx run --help`,
                                 }),
                             ],
-                            clean: { cacheCommands: [prune], metadata: { description: `Under configuration cache, removes ${manager} store packages no project hard-links, every package where installs clone files`, help: Plugin.help(`${prune.join(' ')} --help`) } },
+                            clean: { cacheCommands: [prune], metadata: { description: `Under configuration cache, runs ${prune.join(' ')}`, help: Plugin.help(`${prune.join(' ')} --help`) } },
                         },
                     },
                     sources: Array.dedupe([

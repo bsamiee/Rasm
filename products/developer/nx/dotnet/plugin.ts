@@ -130,7 +130,7 @@ const plugin = Plugin({
                             projects: {
                                 [root]: {
                                     name: context.readProjectName(root, posix.parse(file).name),
-                                    clean: { cacheCommands: [{ command: ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const, cwd: root }] },
+                                    clean: { cacheCommands: [{ command: ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] as const, cwd: root }] },
                                     targets: [
                                         {
                                             verb: 'check',
@@ -138,9 +138,9 @@ const plugin = Plugin({
                                             target: { executor: 'nx:run-commands', options: { command: ['dotnet', 'restore', solution], cwd: root }, cache: true, inputs: [...declared, { runtime: 'dotnet --version' }], metadata: { description: `Restores NuGet packages for ${solution}, writing its lock files outside CI` } },
                                         },
                                         context.upgrade({
-                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
+                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                             inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
-                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
+                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then restores the moved versions into an emptied package folder and updates lock files`,
                                         }),
                                     ],
                                 },

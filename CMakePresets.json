@@ -17,7 +17,7 @@
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "CMAKE_JOB_POOLS": "link=4;tidy=4",
                 "CMAKE_JOB_POOL_LINK": "link",
-                "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
+                "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
             }
         },
         {

@@ -295,7 +295,7 @@ const plugin = Plugin({
             const targetScopes = Array.dedupe([...Array.fromNullishOr(HOST_TRIPLES[`${process.platform}:${process.arch}`]), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
-            const cleanMeta = { description: 'Removes the build folder of the workspace, and under configuration cache every registry and git download of CARGO_HOME', help: Plugin.help('cargo clean --help', '--dry-run') };
+            const cleanMeta = { description: 'Removes the build and target folders of the workspace, and under configuration cache every registry and git download of CARGO_HOME', help: Plugin.help('cargo clean --help', '--dry-run') };
             const clean = {
                 cwd,
                 commands: [['cargo', 'clean'] as const],
@@ -316,7 +316,7 @@ const plugin = Plugin({
                           { verb: 'fix', ...(crated ? { tool: 'rust' } : { merge: true }), target: shear(['--fix']) },
                       ]
                     : []),
-                context.upgrade({ options: { cwd, commands: upgradeCommands }, inputs: graphInputs, description: 'Upgrades Cargo dependency requirements and the lockfile', help: 'cargo upgrade --help' }),
+                context.upgrade({ options: { cwd, commands: upgradeCommands, cacheCommands: [['cargo', 'clean']] }, inputs: graphInputs, description: 'Upgrades Cargo dependency requirements and the lockfile, then removes the build and target folders every unit of which the moved toolchain and versions left stale', help: 'cargo upgrade --help' }),
             ];
             const manifestRoots = [...normalizedAll.map((at) => NxWorkspace.normalizeRoot(posix.dirname(at))), ...roots];
             const projects = Record.fromIterableWith(crates, (crate): readonly [string, Plugin['ProjectDefinition']] => {
