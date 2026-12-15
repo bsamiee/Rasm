@@ -3,9 +3,11 @@ using Grasshopper2.Data.Meta;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Conversion;
 using GrasshopperIO.DataBase;
+using Rasm.Data.Files;
 using Rasm.Grasshopper.Data;
-using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Document.Files;
+using Rasm.Grasshopper.Types;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Data;
@@ -20,11 +22,11 @@ public sealed class DataTypesAndMetaTests {
     [Fact]
     public async Task WritingOneMetaEntryReplacesOnlyThatEntryAndReadsOnlyTheRequestedType() {
         (Option<int> prior, Option<int> updatedCount, Option<string> updatedLabel, Option<string> wrongType) = await RhinoHost.RunAsync(IO.lift(static () => {
-            MetaName countKey = MetaName.Create("Count");
-            MetaName labelKey = MetaName.Create("Label");
-            MetaData initial = countKey.Write(new MetaData(), 7).Bind(one => labelKey.Write(one, "joint")).ThrowIfFail();
-            MetaData updated = countKey.Write(initial, 19).ThrowIfFail();
-            return (countKey.Read<int>(initial), countKey.Read<int>(updated), labelKey.Read<string>(updated), countKey.Read<string>(updated));
+            MetaField<int> count = new("Count");
+            MetaField<string> label = new("Label");
+            MetaData initial = count.Write(new MetaData(), 7).Bind(one => label.Write(one, "joint")).ThrowIfFail();
+            MetaData updated = count.Write(initial, 19).ThrowIfFail();
+            return (count.Read(initial), count.Read(updated), label.Read(updated), new MetaField<string>("Count").Read(updated));
         }));
         Assert.Equal(Some(7), prior);
         Assert.Equal(Some(19), updatedCount);
@@ -58,7 +60,7 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public async Task IntegerKeyConversionRoundsHalfAwayFromZeroAndRejectsOverflow() {
-        await RhinoHost.RunAsync(DataTypes.Number<SequenceNumber, int, Fault<RhinoReason>>());
+        await RhinoHost.RunAsync(SequenceType.Definition.Registered(typeof(SequenceType)));
         (Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
             Seq(0.49, 0.5, 1.5, int.MaxValue - 0.49)
                 .Map(static value => (ConversionServer.ConvertTQ(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
@@ -70,11 +72,11 @@ public sealed class DataTypesAndMetaTests {
     // --- [PERSISTENCE]
 
     [Fact]
-    public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys() => await RhinoHost.RunAsync((DataTypes.Value<OutputVersion, int, Fault<RhinoReason>>() >> IO.lift(static () => {
+    public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys() => await RhinoHost.RunAsync((VersionType.Definition.Registered(typeof(VersionType)) >> IO.lift(static () => {
         ITypeAssistant<OutputVersion>? assistant = TypeAssistantServer.Find<OutputVersion>();
         Assert.NotNull(assistant);
         Node archive = Node.Create(nameof(OutputVersion));
-        Assert.True(assistant.Write(archive, "Version", OutputVersion.Validated(37).ThrowIfFail()));
+        Assert.True(assistant.Write(archive, "Version", OutputVersion.From(37).ThrowIfFail()));
         archive.Integer32("Invalid", 0);
         GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
         Assert.Equal(37, read.Integer32("Version"));
@@ -82,5 +84,15 @@ public sealed class DataTypesAndMetaTests {
         Assert.Equal(37, (int)restored);
         Assert.False(assistant.Read(read, "Invalid", out _));
         Assert.False(assistant.Read(read, "Missing", out _));
-    })).OnUiThread());
+    })).As().OnMainThread);
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+file sealed class SequenceType : IDefined<TypeDefinition> {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<SequenceNumber>(new("127db764-ce60-40a9-b3b7-b4c7012826e3"));
+}
+
+file sealed class VersionType : IDefined<TypeDefinition> {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<OutputVersion>(new("042e9735-ba86-4335-b1b8-673eae3b4d8e"));
 }
