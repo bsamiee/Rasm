@@ -294,6 +294,39 @@ auto morph_plane(const ON_SpaceMorph& morph, const rasm_rhino_plane& plane) -> s
     });
 }
 
+auto morph_subjects(const ON_SpaceMorph& source, rasm_rhino_morph_settings settings, const rasm_rhino_morph_subjects& given, std::size_t& refused) -> std::expected<void, values::Rhino_error> {
+    const auto refusal_at = [&refused](std::size_t at) {
+        return [&refused, at](values::Rhino_error refusal) {
+            refused = at;
+            return refusal;
+        };
+    };
+    const auto configured = [&](auto rows, auto step) {
+        return values::build_from([&](double, auto held) { return std::invoke(step, Configured{source, settings}, held); }, values::valid(settings.tolerance), std::move(rows));
+    };
+    refused = given.count;
+    return values::visit_enumerator(given.kind,
+        values::Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_points>) {
+                return values::elements_of(given.data.points, given.count).and_then([&](std::span<rasm_rhino_point> points) {
+                    const auto finite = [points] { return values::require(valid_points(points), values::Rhino_error::invalid); };
+                    return finite().transform([&] { Batched_morph::morph_points(source, points); }).and_then(finite);
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_planes>) {
+                return configured(values::elements_of(given.data.planes, given.count), [&](const ON_SpaceMorph& configured_morph, std::span<rasm_rhino_plane> planes) {
+                    return values::each(std::views::indices(planes.size()), [&](std::size_t at) {
+                        return morph_plane(configured_morph, planes[at]).transform([&](const rasm_rhino_plane& morphed) { planes[at] = morphed; }).transform_error(refusal_at(at));
+                    });
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_geometries>) {
+                return configured(values::elements_of(given.data.geometries, given.count),
+                    [&](const ON_SpaceMorph& configured_morph, std::span<void* const> objects) { return morph_geometry(configured_morph, objects, refusal_at); });
+            }
+        });
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -306,39 +339,7 @@ extern "C" void rasm_rhino_morph_destroy(void* _Nullable morph) noexcept { std::
 
 extern "C" rasm_rhino_status rasm_rhino_morph_apply(const void* morph, rasm_rhino_morph_settings settings, const rasm_rhino_morph_subjects* subjects, size_t* _Nullable refused) noexcept {
     std::size_t unreported{};
-    return values::boundary(
-        [settings](const ON_SpaceMorph& source, const rasm_rhino_morph_subjects& given, std::size_t& index) {
-            const auto refusal_at = [&index](std::size_t at) {
-                return [&index, at](values::Rhino_error refusal) {
-                    index = at;
-                    return refusal;
-                };
-            };
-            const auto configured = [&](auto rows, auto step) {
-                return values::build_from([&](double, auto held) { return std::invoke(step, Configured{source, settings}, held); }, values::valid(settings.tolerance), std::move(rows));
-            };
-            index = given.count;
-            return values::visit_enumerator(given.kind,
-                values::Overloaded{
-                    [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_points>) {
-                        return values::elements_of(given.data.points, given.count).and_then([&](std::span<rasm_rhino_point> points) {
-                            const auto finite = [points] { return values::require(valid_points(points), values::Rhino_error::invalid); };
-                            return finite().transform([&] { Batched_morph::morph_points(source, points); }).and_then(finite);
-                        });
-                    },
-                    [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_planes>) {
-                        return configured(values::elements_of(given.data.planes, given.count), [&](const ON_SpaceMorph& configured_morph, std::span<rasm_rhino_plane> planes) {
-                            return values::each(std::views::indices(planes.size()), [&](std::size_t at) {
-                                return morph_plane(configured_morph, planes[at]).transform([&](const rasm_rhino_plane& morphed) { planes[at] = morphed; }).transform_error(refusal_at(at));
-                            });
-                        });
-                    },
-                    [&](magic_enum::enum_constant<rasm_rhino_morph_subject_kind_geometries>) {
-                        return configured(values::elements_of(given.data.geometries, given.count),
-                            [&](const ON_SpaceMorph& configured_morph, std::span<void* const> objects) { return morph_geometry(configured_morph, objects, refusal_at); });
-                    }
-                });
-        },
+    return values::boundary([settings](const ON_SpaceMorph& source, const rasm_rhino_morph_subjects& given, std::size_t& index) { return morph_subjects(source, settings, given, index); },
         values::borrowed(static_cast<const ON_SpaceMorph*>(morph)),
         values::borrowed(subjects),
         std::optional<std::size_t&>{refused == nullptr ? unreported : *refused});

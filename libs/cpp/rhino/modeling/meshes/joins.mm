@@ -47,7 +47,8 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first, std::optional<const ON
     ON_SimpleArray<ON_Mesh*> made;
     bool changed{};
     values::Cancellation asked{request.cancellation};
-    ON_Terminator* const terminator = asked.terminator().transform([](ON_Terminator& held) static { return &held; }).value_or(nullptr);
+    const auto stop = asked.terminator();
+    auto* const cancel = stop ? &*stop : nullptr;
     const MxBooleanOptions options{
         .m_open_cut_ends = &open_cut_ends,
         .m_unmerged_output_pairs = &unmerged_pairs,
@@ -56,11 +57,11 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first, std::optional<const ON
         .m_complete_open_cuts = request.completes_open_cuts,
         .m_resolve_self_intersections = request.resolves_self_intersections
     };
-    const auto discard = boost::scope::scope_exit{[&made] { std::ranges::for_each(made, [](ON_Mesh* mesh) static { const std::unique_ptr<ON_Mesh> released{mesh}; }); }};
+    const auto discard = boost::scope::scope_exit{[&made] { std::ranges::for_each(made, std::default_delete<ON_Mesh>{}); }};
     return values::build_from(
         [&](double tolerance, double overlap) {
             const auto ran = [&](auto run, const auto&... sets) {
-                return values::require(run(sets..., tolerance, overlap, &changed, made, nullptr, nullptr, nullptr, terminator, nullptr, nullptr, &options), values::Rhino_error::declined);
+                return values::require(run(sets..., tolerance, overlap, &changed, made, nullptr, nullptr, nullptr, cancel, nullptr, nullptr, &options), values::Rhino_error::declined);
             };
             const auto paired = [&](auto run) {
                 return second.transform([&](const ON_SimpleArray<const ON_Mesh*>& other) { return ran(run, first, other); }).value_or(std::unexpected{values::Rhino_error::invalid});
@@ -82,7 +83,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first, std::optional<const ON
                         return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanSplit(std::forward<decltype(arguments)>(arguments)...); });
                     }
                 })
-                .and_then([&] { return values::require(!ON_Terminator::TerminationRequested(terminator), values::Rhino_error::declined); })
+                .and_then([&] { return values::require(!ON_Terminator::TerminationRequested(cancel), values::Rhino_error::declined); })
                 .transform([&] {
                     const auto facts_of = [](rasm_rhino_mesh_boolean_fact_kind kind, const auto& found) static {
                         return found | std::views::transform(std::bind_front(fact_of, kind)) | std::ranges::to<std::vector>();

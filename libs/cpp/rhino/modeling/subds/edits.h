@@ -121,6 +121,8 @@ typedef struct rasm_rhino_subd_edit {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_subd_edit_apply(void* staged, const rasm_rhino_subd_edit* edit, rasm_rhino_rows added);
 
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_subd_preview_set(rasm_rhino_object object, const void* _Nullable staged);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

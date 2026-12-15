@@ -62,6 +62,8 @@ auto knot_offsets(const rasm_rhino_cage& dimensions) -> std::array<std::size_t, 
     return {0U, knots(0), knots(0) + knots(1), knots(0) + knots(1) + knots(2)};
 }
 
+auto grid_of(std::array<int, 3> counts, int index) -> std::array<int, 3> { return {index / counts[2] / counts[1], (index / counts[2]) % counts[1], index % counts[2]}; }
+
 auto grid_point(const ON_NurbsCage& cage, std::array<int, 3> at) -> ON_4dPoint {
     ON_4dPoint point{ON_4dPoint::Nan};
     return cage.GetCV(at[0], at[1], at[2], point) ? point : ON_4dPoint::Nan;
@@ -133,18 +135,23 @@ auto lattice_of(const rasm_rhino_cage& dimensions, std::span<const double> point
 
 auto write_lattice(ON_NurbsCage& cage, const Lattice& lattice) -> std::expected<void, values::Rhino_error> {
     const auto [order0, order1, order2] = std::to_array(lattice.dimensions.order);
-    const auto [count0, count1, count2] = std::to_array(lattice.dimensions.cv_count);
-    return values::require(cage.Create(3, lattice.dimensions.rational, order0, order1, order2, count0, count1, count2), values::Rhino_error::out_of_memory).transform([&] {
-        const auto size = static_cast<std::size_t>(cage.CVSize());
-        const auto written = std::views::counted(cage.m_cv, static_cast<std::ptrdiff_t>(cage.CVCount()) * static_cast<std::ptrdiff_t>(size));
-        std::ranges::for_each(std::views::indices(static_cast<std::size_t>(cage.CVCount())),
-            [&](std::size_t index) { std::ranges::copy(lattice.points.subspan(index * coordinates_per_point, size), written.subspan(index * size).begin()); });
-        const auto offsets = knot_offsets(lattice.dimensions);
-        std::ranges::for_each(std::views::zip(std::span{cage.m_knot}, offsets, offsets | std::views::drop(1)), [&](const auto& axis) {
-            const auto& [knots, first, last] = axis;
-            std::ranges::copy(std::span{lattice.knots}.subspan(first, last - first), knots);
+    const auto counts = std::to_array(lattice.dimensions.cv_count);
+    return values::require(cage.Create(3, lattice.dimensions.rational, order0, order1, order2, counts[0], counts[1], counts[2]), values::Rhino_error::out_of_memory)
+        .and_then([&] {
+            return values::require(std::ranges::all_of(std::views::indices(cage.CVCount()),
+                                       [&](int index) {
+                                           const auto [at_u, at_v, at_w] = grid_of(counts, index);
+                                           return cage.SetCV(at_u, at_v, at_w, ON_4dPoint{lattice.points.subspan(static_cast<std::size_t>(index) * coordinates_per_point).data()});
+                                       }),
+                values::Rhino_error::failed);
+        })
+        .transform([&] {
+            const auto offsets = knot_offsets(lattice.dimensions);
+            std::ranges::for_each(std::views::zip(std::span{cage.m_knot}, offsets, offsets | std::views::drop(1)), [&](const auto& axis) {
+                const auto& [knots, first, last] = axis;
+                std::ranges::copy(std::span{lattice.knots}.subspan(first, last - first), knots);
+            });
         });
-    });
 }
 
 auto read_cage(const ON_NurbsCage& cage, rasm_rhino_cage description, ON_SimpleArray<double>& coordinates, ON_SimpleArray<double>& knots) -> std::expected<rasm_rhino_cage, values::Rhino_error> {
@@ -156,7 +163,7 @@ auto read_cage(const ON_NurbsCage& cage, rasm_rhino_cage description, ON_SimpleA
             points.SetCount(capacity);
             const auto read = std::views::counted(points.Array(), capacity);
             std::ranges::for_each(std::views::indices(cage.CVCount()), [&](int index) {
-                const auto [x, y, z, w] = grid_point(cage, {index / counts[2] / counts[1], (index / counts[2]) % counts[1], index % counts[2]});
+                const auto [x, y, z, w] = grid_point(cage, grid_of(counts, index));
                 std::ranges::copy(std::array{x, y, z, w}, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).begin());
             });
             std::ranges::for_each(std::views::zip(axes, std::span{cage.m_knot}), [&](const auto& axis) { parameters.Append(cage.KnotCount(std::get<0>(axis)), std::get<1>(axis)); });

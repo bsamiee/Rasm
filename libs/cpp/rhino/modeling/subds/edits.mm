@@ -9,6 +9,7 @@
 #include <concepts>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -39,13 +40,6 @@ auto component_of(const ON_SubD& subd, rasm_rhino_subd_component row) -> std::ex
 auto edges_of(std::span<const ON_SubDComponentPtr> components) -> std::expected<ON_SimpleArray<ON_SubDEdgePtr>, values::Rhino_error> {
     return values::require(!components.empty() && std::ranges::all_of(components, [](ON_SubDComponentPtr component) { return component.EdgePtr().IsNotNull(); }), values::Rhino_error::mismatched)
         .and_then([&] { return values::simple_array_of(components, &ON_SubDComponentPtr::EdgePtr); });
-}
-
-auto visit_components(const ON_SubD& subd, std::invocable<ON_SubDComponentPtr> auto visit) -> void {
-    ON_SubDComponentIterator components{subd};
-    const auto first = components.FirstComponent();
-    const auto count = subd.VertexCount() + subd.EdgeCount() + subd.FaceCount();
-    std::ranges::for_each(std::views::indices(count), [&](unsigned int index) { std::invoke(visit, index == 0U ? first : components.NextComponent()); });
 }
 
 // --- [EDITS]
@@ -193,15 +187,31 @@ auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<con
 auto edit_topology(ON_SubD& subd, const rasm_rhino_subd_edit& request, std::span<const rasm_rhino_subd_component> rows) -> std::expected<std::vector<rasm_rhino_component_index>, values::Rhino_error> {
     return values::traverse(rows, [&](rasm_rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         const ON_SubDComponentMarksClearAndRestore marks{subd};
-        visit_components(subd, [](ON_SubDComponentPtr component) static { component.SetMark(); });
+        const auto unmarked = [&subd] {
+            ON_SimpleArray<ON_SubDComponentPtr> components;
+            subd.GetMarkedComponents(false, 0, true, true, true, components);
+            return components;
+        };
+        std::ranges::for_each(unmarked(), [](ON_SubDComponentPtr component) static { component.SetMark(); });
         return perform_edit(subd, request, selected).transform([&] {
-            ON_SimpleArray<ON_SubDComponentPtr> added;
-            subd.GetMarkedComponents(false, 0, true, true, true, added);
+            const auto added = unmarked();
             return added
                    | std::views::transform([](ON_SubDComponentPtr component) static { return std::bit_cast<rasm_rhino_component_index>(component.ComponentIndex()); })
                    | std::ranges::to<std::vector>();
         });
     });
+}
+
+// --- [PREVIEWS]
+
+auto show_subd(const CRhinoSubDObject& target, CRhinoDoc& doc, std::optional<std::reference_wrapper<const ON_SubD>> geometry) -> void {
+    const auto dynamic_preview = [&] {
+        ON_SubDRef held;
+        held.CopySubD(geometry->get());
+        target.SetDynamicDisplayForExperts(held);
+    };
+    geometry ? dynamic_preview() : target.ClearDynamicDisplayForExperts();
+    doc.Regen();
 }
 
 }
@@ -218,6 +228,17 @@ extern "C" rasm_rhino_status rasm_rhino_subd_edit_apply(void* staged, const rasm
         },
         values::borrowed(static_cast<ON_Object*>(staged)),
         values::borrowed(edit));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_subd_preview_set(rasm_rhino_object object, const void* _Nullable staged) noexcept {
+    return values::boundary([=] {
+        return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([=] {
+            return values::build_from(show_subd,
+                values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
+                values::document_of(object.document),
+                values::decode_optional(values::borrowed(static_cast<const ON_Object*>(staged)), [](const ON_Object& lent) static { return values::as<ON_SubD>(lent); }));
+        });
+    });
 }
 
 }

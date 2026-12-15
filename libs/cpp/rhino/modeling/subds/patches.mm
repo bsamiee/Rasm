@@ -24,8 +24,7 @@ namespace {
 
 auto patches_of(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, ON_SimpleArray<int>& regions, ON_SimpleArray<ON_Geometry*>& surfaces) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
-    const auto clear =
-        boost::scope::scope_exit{[&] { std::ranges::for_each(patches, [](const ON_SubDFaceRegionAndNurbs& patch) { const std::unique_ptr<ON_NurbsSurface> released{patch.m_nurbs_surface}; }); }};
+    const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
     const auto count = subd.GetSurfaceNurbs(kind, patches);
     constexpr auto stride = 2U + ON_SubDComponentRegionIndex::IndexCapacity;
     const auto valid_patch = [](const ON_SubDFaceRegionAndNurbs& patch) {

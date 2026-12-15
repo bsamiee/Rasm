@@ -52,6 +52,8 @@ typedef struct rasm_rhino_curve_edit {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_curve_edit_apply(const void* curve, const rasm_rhino_curve_edit* edit, void* _Nullable* _Nonnull result);
 
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, rasm_rhino_rows planes);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

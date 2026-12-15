@@ -1,6 +1,7 @@
 #include "rhino/modeling/proximity/trees.h"
 
 #include <expected>
+#include <optional>
 
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
@@ -15,11 +16,12 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto build_tree(const ON_Object& geometry, ON_Terminator* _Nullable terminator) -> std::expected<void, values::Rhino_error> {
+auto build_tree(const ON_Object& geometry, std::optional<ON_Terminator&> stop) -> std::expected<void, values::Rhino_error> {
+    auto* const cancel = stop ? &*stop : nullptr;
     return values::as<ON_Mesh>(geometry)
-        .transform([terminator](const ON_Mesh& mesh) { return mesh.MeshTree(true, terminator) != nullptr; })
+        .transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; })
         .or_else([&](values::Rhino_error) {
-            return values::as<ON_Curve>(geometry).transform([terminator](const ON_Curve& curve) { return !ON_Terminator::TerminationRequested(terminator) && curve.SharedCurveTree() != nullptr; });
+            return values::as<ON_Curve>(geometry).transform([cancel](const ON_Curve& curve) { return !ON_Terminator::TerminationRequested(cancel) && curve.SharedCurveTree() != nullptr; });
         })
         .and_then([](bool built) static { return values::require(built, values::Rhino_error::declined); });
 }
@@ -32,7 +34,7 @@ extern "C" rasm_rhino_status rasm_rhino_search_tree_build(const void* geometry, 
     return values::boundary(
         [=](const ON_Object& lent) {
             values::Cancellation asked{cancellation};
-            return build_tree(lent, asked.terminator().transform([](ON_Terminator& held) static { return &held; }).value_or(nullptr));
+            return build_tree(lent, asked.terminator());
         },
         values::borrowed(static_cast<const ON_Object*>(geometry)));
 }
