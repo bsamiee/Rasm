@@ -115,13 +115,26 @@ function(set_member_options)
             list(APPEND packaged ${target})
         endif()
         if(type STREQUAL SHARED_LIBRARY)
-            get_property(direct_sources TARGET ${target} PROPERTY SOURCES)
-            if(direct_sources)
-                set_target_properties(
-                    ${target}
-                    PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default
-                )
-            endif()
+            set(exposed ${target})
+            set(pending ${target})
+            while(pending)
+                list(POP_FRONT pending holder)
+                get_property(linked TARGET ${holder} PROPERTY LINK_LIBRARIES)
+                list(TRANSFORM linked REPLACE "^\\$<BUILD_LOCAL_INTERFACE:(.+)>$" "\\1")
+                foreach(item IN LISTS linked)
+                    if(TARGET ${item} AND NOT item IN_LIST exposed)
+                        get_property(kind TARGET ${item} PROPERTY TYPE)
+                        if(kind STREQUAL OBJECT_LIBRARY)
+                            list(APPEND exposed ${item})
+                            list(APPEND pending ${item})
+                        endif()
+                    endif()
+                endforeach()
+            endwhile()
+            set_target_properties(
+                ${exposed}
+                PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default
+            )
         endif()
         if(lto_cache AND type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
             target_link_options(${target} PRIVATE ${lto_cache})

@@ -64,7 +64,7 @@ Diagnostics:
     MissingIncludes: Strict
     Includes:
         AnalyzeAngledIncludes: true
-        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
+        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
 ---
 If:
     PathMatch: ['.*\.metal', '.*/Metal/.*\.h']

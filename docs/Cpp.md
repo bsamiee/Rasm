@@ -78,7 +78,7 @@ Shells and setup steps:
 - Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes
 - Shell `ci-cpp` composes `native-build`, `cpp-llvm`, and `cpp`, adding `cpp-format` on Linux
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
-- The default shell links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
+- Shell `default` links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Nix and vcpkg ownership:
 - `flake.lock` pins CMake, Ninja, LLVM, vcpkg and its scripts, gersemi, lldb, and the Rhino C++ SDK through Forge
@@ -234,6 +234,7 @@ Clang tooling:
 - `.clangd` routes Swift package C, Objective-C++, and headers to `/usr/bin/clang` without a database, and the Swift plugin lints them
 - `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
 - `.clangd` sets the fixture C++ dialect and template ARC, leaves Metal sources to metal-analyzer, and skips `.hpp` background indexing
+- `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
 ## [05]-[TARGETS]
@@ -293,7 +294,8 @@ Hand runs from the flake shell use the same trees: `cmake --preset <preset>`, `c
 
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
 - `rasm-test-catch2` supplies string makers and matchers, and `rasm_test` links it with Catch2's own `main`
-- `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels, failing a case that asserts nothing
+- `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>`, with tags as labels
+- Registered cases that assert nothing fail
 - `rasm_test` runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - `rasm_test_metallib(<target> [DEFINITION <macro>] SOURCES <files> ...)` compiles Metal with `.config/metal.cfg` into `<target>.metallib`

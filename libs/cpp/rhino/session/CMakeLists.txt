@@ -25,11 +25,6 @@ foreach(subsystem IN LISTS subsystems)
     list(APPEND public_headers ${headers})
     target_sources(rasm-rhino-objects INTERFACE $<TARGET_OBJECTS:${subsystem}>)
 endforeach()
-set_target_properties(
-    ${subsystems}
-    rasm-rhino-objects
-    PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default
-)
 target_compile_definitions(rasm-rhino-objects PRIVATE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 target_link_libraries(
     rasm-rhino-objects
