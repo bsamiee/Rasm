@@ -66,11 +66,10 @@ extension ApplicationSession {
                 under: opener.map { entry in [root.id: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole))]
                 } ?? [:], windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
-            let drawn: Bool = row != nil || root.frame != nil
             _ = try tree.containers.map { container throws(AutomationError) in
-                let appeared: Bool = open.updateValue(container, forKey: container.ref) == nil
+                let held: Container? = open.updateValue(container, forKey: container.ref)
                 openedBy[container.ref] = opener
-                switch appeared && drawn ? container : nil {
+                switch !container.closed && (held?.closed ?? true) ? container : nil {
                 case let container?: emit(InstanceEvent.Change(opened: container, secure: nil, activation: nil))
                 case nil: ()
                 }
@@ -85,7 +84,7 @@ extension ApplicationSession {
     }
 
     func drawnMenus() throws(AutomationError) -> [InterfaceTree] {
-        try open.values.filter { held in held.kind == .menu && held.parent == nil && usable(held) }.map { menu throws(AutomationError) in try tracked(menu) }.compactMap(\.self)
+        try open.values.filter { held in held.kind == .menu && held.parent == nil && drawn(held) }.map { menu throws(AutomationError) in try tracked(menu) }.compactMap(\.self)
     }
 
     // --- [PRESENTATION]
@@ -159,9 +158,14 @@ extension ApplicationSession {
         case .unreachable(let failure): throw failure
         case .step(let ref, let index):
             switch opener(along: handleStore.locators[ref].steps, at: index, by: opening).map({ opener in
-                (opener, opener.terminal ? nil : open.values.first { held in held.anchored(under: opener.control) && usable(held) })
+                (opener, open.values.first { held in held.anchored(under: opener.control) && (opener.terminal ? drawn(held) : usable(held)) })
             }) {
             case nil: []
+            case (let opener, let standing?)? where opener.terminal:
+                switch try await cancel(standing.ref, clock: clock) {
+                case .some: []
+                case nil: throw AutomationError(.unansweredMayHaveRun)
+                }
             case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false)]
             case (let opener, nil)?: [try await popUp(opener.control, by: opener.action, terminal: opener.terminal, keeping: keeping, clock: clock)]
             }
@@ -184,24 +188,25 @@ extension ApplicationSession {
         case nil: ()
         }
         let events = live.stream()
-        let existing = Set(open.filter { _, held in usable(held) }.keys)
+        let existing = Set(open.filter { _, held in drawn(held) }.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
+        let standing: Set<Int> = try terminal ? Set(presented(by: control, collapsed: collapsed).filter { held in drawn(held) }.map(\.ref)) : []
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == process }
-        let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> (Container?, Result<AXError, AutomationError>) in
+        let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> ([Container]?, Result<AXError, AutomationError>) in
             async let pressed = { () async -> Result<AXError, AutomationError> in
                 let answer = await Result { () async throws(AutomationError) -> AXError in try await self.press(element, action: action) }
                 reply.yield(answer)
                 reply.finish()
                 return answer
             }()
-            let readback: Container? = try await Task.withTimeout(self.policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> Container in
+            let readback: [Container]? = try await Task.withTimeout(self.policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> [Container] in
                 let wakes = chain(
                     [Result<AXError, AutomationError>?.none].async,
                     merge(events.filter { message in message.is(\.state) }.map { _ in Result<AXError, AutomationError>?.none }, replies.map(Optional.some)))
-                let settled: Result<Container, AutomationError>? = await wakes.compactMap { wake async -> Result<Container, AutomationError>? in
-                    switch (await Result(catching: { () async throws(AutomationError) in try await self.opened(by: control, after: existing, collapsed: collapsed) }), wake) {
-                    case (.success(let opened?), _): .success(opened)
+                let settled: Result<[Container], AutomationError>? = await wakes.compactMap { wake async -> Result<[Container], AutomationError>? in
+                    switch (await Result(catching: { () async throws(AutomationError) in try await self.changed(by: control, from: standing, after: existing, collapsed: collapsed) }), wake) {
+                    case (.success(let now?), _): .success(now)
                     case (.failure(let failure), _), (.success(nil), .failure(let failure)): .failure(failure)
                     case (.success(nil), .success(let code)) where code != .success && code != .cannotComplete: .failure(AutomationError(code, process: self.instance.process, call: .action))
                     case (.success(nil), .success), (.success(nil), nil): nil
@@ -218,14 +223,14 @@ extension ApplicationSession {
             case (nil, .success(let held)): held
             }
         let activation: ActivationState = instance.isActive ? .foreground : .background
-        let reached: Container? =
+        let reached: [Container]? =
             switch readback {
-            case let container?: container
-            case nil: try opened(by: control, after: existing, collapsed: collapsed)
+            case let now?: now
+            case nil: try changed(by: control, from: standing, after: existing, collapsed: collapsed)
             }
-        let container: Container =
+        let container: Container? =
             switch reached {
-            case let container?: container
+            case let now?: now.first
             case nil:
                 throw try pressed.map { answer in
                     switch answer {
@@ -234,10 +239,10 @@ extension ApplicationSession {
                     }
                 }.get()
             }
-        return Level(container: container, activation: activation, keeping: keeping && terminal)
+        return Level(container: container, activation: activation, keeping: keeping && terminal && container != nil)
     }
 
-    private func opened(by opener: Control, after existing: Set<Int>, collapsed: Bool) throws(AutomationError) -> Container? {
+    private func presented(by opener: Control, collapsed: Bool) throws(AutomationError) -> [Container] {
         let shown: AccessibilityElement? =
             switch handleStore.element(opener.ref).map({ element in (element, read(element)) }) {
             case (let element, (.apiDisabled, _))?: throw element.failure(.apiDisabled)
@@ -249,13 +254,17 @@ extension ApplicationSession {
         let menus = related.compactMap { id in handleStore.handles[id] }.filter { element in element.role == .menu || (collapsed && shown?.flag(.expanded) == true && element.role == .popover) }
         _ = try menus.map { menu throws(AutomationError) in try track(menu, openedBy: opener) }
         let presenting: Bool = bars.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
-        let ready = open.values.filter { held in
-            !existing.contains(held.ref) && usable(held)
-                && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
+        return open.values.filter { held in
+            usable(held) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
         }
-        return switch ready.count {
-        case 0: nil
-        case 1: ready.first
+    }
+
+    private func changed(by opener: Control, from standing: Set<Int>, after existing: Set<Int>, collapsed: Bool) throws(AutomationError) -> [Container]? {
+        let shown = try presented(by: opener, collapsed: collapsed)
+        let ready = shown.filter { held in !existing.contains(held.ref) }
+        return switch (ready.count, standing.isSubset(of: shown.map(\.ref))) {
+        case (0, true): nil
+        case (0, false), (1, _): ready
         default: throw .init(.refused)
         }
     }
@@ -267,6 +276,8 @@ extension ApplicationSession {
             container.window.map { number in InstanceState.Window.described(number, in: connection)?.onScreen == true } ?? true
         }
     }
+
+    private func drawn(_ container: Container) -> Bool { container.kind == .menu ? handleStore.element(container.ref)?.frame?.isEmpty == false : usable(container) }
 
     private func opener(along steps: [Locator.Step], at index: Int, by opening: NSAccessibility.Action?) -> (control: Control, action: NSAccessibility.Action, terminal: Bool)? {
         let next: Locator.Step.Role? = steps.dropFirst(index + 1).first?.role
