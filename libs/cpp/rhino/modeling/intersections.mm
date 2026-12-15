@@ -20,23 +20,19 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr Correspondence crossing_kinds{
-    Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rasm_rhino_surface_crossing_kind_transverse},
+constexpr Correspondence crossing_kinds{Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rasm_rhino_surface_crossing_kind_transverse},
     Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rasm_rhino_surface_crossing_kind_tangent},
     Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rasm_rhino_surface_crossing_kind_overlap},
     Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rasm_rhino_surface_crossing_kind_transverse_point},
-    Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rasm_rhino_surface_crossing_kind_tangent_point},
-};
+    Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rasm_rhino_surface_crossing_kind_tangent_point}};
 
 auto crossing_of(const ON_SSX_EVENT& event, int curve_index) -> rasm_rhino_surface_crossing {
     const bool is_point = event.IsPointEvent();
-    return {
-        .point = is_point ? std::bit_cast<rasm_rhino_point>(event.m_point3d) : rasm_rhino_point{},
+    return {.point = is_point ? std::bit_cast<rasm_rhino_point>(event.m_point3d) : rasm_rhino_point{},
         .uv_a = is_point ? rasm_rhino_vector2d{.x = event.m_pointA.x, .y = event.m_pointA.y} : rasm_rhino_vector2d{},
         .uv_b = is_point ? rasm_rhino_vector2d{.x = event.m_pointB.x, .y = event.m_pointB.y} : rasm_rhino_vector2d{},
         .kind = crossing_kinds.decode(event.m_type).value_or(rasm_rhino_surface_crossing_kind_unknown),
-        .curve_index = event.IsCurveEvent() ? curve_index : -1,
-    };
+        .curve_index = event.IsCurveEvent() ? curve_index : -1};
 }
 
 auto intersection(const ON_Surface& first,

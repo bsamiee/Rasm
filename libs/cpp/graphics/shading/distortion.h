@@ -18,6 +18,7 @@ typedef struct rasm_metal_lens_distortion_parameters {
 static_assert(sizeof(rasm_metal_lens_distortion_parameters) == 24U && alignof(rasm_metal_lens_distortion_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto radial(const rasm_metal_lens_distortion_parameters lens, const float squared) -> float2 {

@@ -38,28 +38,25 @@ using test::metal::Render_pass;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array gpu_metrics{
-    Metric{.name = "*_ns", .unit = Unit::nanoseconds},
+constexpr std::array gpu_metrics{Metric{.name = "*_ns", .unit = Unit::nanoseconds},
     Metric{.name = "*_bytes", .budget = Budget::ceiling, .unit = Unit::bytes},
     Metric{.name = "pipeline_*_instructions", .budget = Budget::instructions},
     Metric{.name = "residency_allocations", .budget = Budget::ceiling},
     Metric{.name = "max_threads_per_threadgroup", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "occupancy_ratio", .polarity = Polarity::higher, .sampling = Sampling::context},
-    Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .unit = Unit::megapixels_per_second},
-};
+    Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .unit = Unit::megapixels_per_second}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto digest_of(const Compute_harness& harness, const std::variant<id<MTLBuffer>, id<MTLTexture>>& output) -> std::expected<std::uint64_t, std::string> {
-    const Overloaded digested{
-        [&harness](id<MTLBuffer> buffer) -> std::expected<std::uint64_t, std::string> {
-            return buffer != nil && buffer.device == harness.device() && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0
-                       ? std::expected<std::uint64_t, std::string>{digest(test::metal::buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)))}
-                       : std::expected<std::uint64_t, std::string>{std::unexpect, "Expected a shared GPU output buffer on the dispatch device"};
-        },
-        [&harness](id<MTLTexture> texture) { return harness.read_texture<std::byte>(texture).transform_error(described).transform([](const std::vector<std::byte>& bytes) { return digest(bytes); }); },
-    };
+    const Overloaded digested{[&harness](id<MTLBuffer> buffer) -> std::expected<std::uint64_t, std::string> {
+                                  return buffer != nil && buffer.device == harness.device() && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0
+                                             ? std::expected<std::uint64_t, std::string>{digest(test::metal::buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)))}
+                                             : std::expected<std::uint64_t, std::string>{std::unexpect, "Expected a shared GPU output buffer on the dispatch device"};
+                              },
+        [&harness](
+            id<MTLTexture> texture) { return harness.read_texture<std::byte>(texture).transform_error(described).transform([](const std::vector<std::byte>& bytes) { return digest(bytes); }); }};
     return output.visit(digested);
 }
 
@@ -107,8 +104,7 @@ auto Gpu_case::open(const Compute_harness& harness,
                 const Overloaded copied_source{
                     [](const Copy& copy, id<MTLBuffer> buffer) { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : static_cast<id<MTLBuffer>>(nil); },
                     [](const auto&, id<MTLBuffer>) { return static_cast<id<MTLBuffer>>(nil); },
-                    [](const auto&, id<MTLTexture>) { return static_cast<id<MTLBuffer>>(nil); },
-                };
+                    [](const auto&, id<MTLTexture>) { return static_cast<id<MTLBuffer>>(nil); }};
                 return test::metal::collected(compiled | std::views::transform([&](const auto& frame) {
                     const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;
                     return source != nil ? digest_of(harness, source)
@@ -124,15 +120,7 @@ auto Gpu_case::open(const Compute_harness& harness,
                                                      : options.inspector ? options.inspector->get().inspect_graph(compiled.front())
                                                                          : Pipeline_inspector::open(harness).inspect_graph(compiled.front());
                     return distinct ? std::expected<Gpu_case, std::string>{Gpu_case{
-                                          harness,
-                                          std::move(compiled),
-                                          std::move(output),
-                                          std::move(expected),
-                                          std::move(clock),
-                                          std::move(residency),
-                                          metrics,
-                                          options,
-                                      }}
+                                          harness, std::move(compiled), std::move(output), std::move(expected), std::move(clock), std::move(residency), metrics, options}}
                                     : std::unexpected{std::string{"Alternating frames produced equal output digests, so a skipped dispatch would pass the oracle"}};
                 });
             });
@@ -216,14 +204,13 @@ auto Gpu_case::record_counters(benchmark::State& state, const Totals& totals, NS
     std::ranges::for_each(totals.spans, [&, kind = options_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
         state.counters[std::format("{}_{}_ns", kind, span.first)] = benchmark::Counter{span.second / frames_divisor};
     });
-    const std::array workloads{
-        std::pair{options_.pixels,
-            +[](benchmark::State& measured, std::size_t pixels) {
-                measured.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(measured.iterations()) * static_cast<double>(pixels) / 1.0e6, benchmark::Counter::kIsRate};
-            }},
+    const std::array workloads{std::pair{options_.pixels,
+                                   +[](benchmark::State& measured, std::size_t pixels) {
+                                       measured.counters["mpix_per_sec"] =
+                                           benchmark::Counter{static_cast<double>(measured.iterations()) * static_cast<double>(pixels) / 1.0e6, benchmark::Counter::kIsRate};
+                                   }},
         std::pair{options_.bytes, +[](benchmark::State& measured, std::size_t bytes) { measured.SetBytesProcessed(measured.iterations() * static_cast<std::int64_t>(bytes)); }},
-        std::pair{options_.complexity, +[](benchmark::State& measured, std::size_t complexity) { measured.SetComplexityN(static_cast<benchmark::ComplexityN>(complexity)); }},
-    };
+        std::pair{options_.complexity, +[](benchmark::State& measured, std::size_t complexity) { measured.SetComplexityN(static_cast<benchmark::ComplexityN>(complexity)); }}};
     std::ranges::for_each(workloads | std::views::filter([](const auto& row) { return row.first > 0U; }), [&state](const auto& row) { row.second(state, row.first); });
 }
 
@@ -279,15 +266,13 @@ auto record_gpu_context() -> void {
         IOObjectRelease(accelerator);
         const auto name = std::format("{}", gpu.name.UTF8String);
         const Counter_capabilities caps = test::metal::query_counter_capabilities(gpu);
-        return std::vector<std::pair<std::string, std::string>>{
-            {"gpu", cores.transform([&name](long long count) { return std::format("{} {}-core", name, count); }).value_or(name)},
+        return std::vector<std::pair<std::string, std::string>>{{"gpu", cores.transform([&name](long long count) { return std::format("{} {}-core", name, count); }).value_or(name)},
             {"gpu_arch", gpu.architecture.name.UTF8String},
             {"gpu_max_working_set_bytes", std::to_string(gpu.recommendedMaxWorkingSetSize)},
             {"gpu_max_threadgroup_bytes", std::to_string(gpu.maxThreadgroupMemoryLength)},
             {"gpu_timestamp_hz", std::to_string([gpu queryTimestampFrequency])},
             {"gpu_counter_sets", counter_sets_summary(caps)},
-            {"gpu_counter_sampling", sampling_points_summary(caps)},
-        };
+            {"gpu_counter_sampling", sampling_points_summary(caps)}};
     };
     std::ranges::for_each(test::metal::select_device().transform(described_by).value_or({}), [](const auto& row) { benchmark::AddCustomContext(row.first, row.second); });
 }

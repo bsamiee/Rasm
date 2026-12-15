@@ -19,15 +19,11 @@
 
 namespace rasm::rhino::viewport {
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Depth_buffer : std::uint8_t {
-    unchanged,
-    clear_and_restore,
-    clear_in_place,
-};
+enum class Depth_buffer : std::uint8_t { unchanged, clear_and_restore, clear_in_place };
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 // --- [FRAMES]
 
@@ -84,7 +80,7 @@ struct State {
     data::handles::Pool<Image, rasm_rhino_handle, Refusal> images;
 };
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static_assert(magic_enum::enum_count<CRhinoDisplayEngine::PixelFormat>() == 4U);
 

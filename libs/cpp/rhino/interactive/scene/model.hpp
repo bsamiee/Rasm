@@ -40,19 +40,9 @@ namespace rasm::rhino::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Operand : std::uint8_t {
-    leaf,
-    component,
-    placed,
-    state,
-    binary,
-};
+enum class Operand : std::uint8_t { leaf, component, placed, state, binary };
 
-enum class Program : std::uint8_t {
-    unread,
-    relative,
-    shared,
-};
+enum class Program : std::uint8_t { unread, relative, shared };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -389,10 +379,8 @@ auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
 
 template <std::derived_from<ON_Geometry> Derived>
 auto cast(const Geometry& geometry [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
-    return geometry.visit<std::expected<std::reference_wrapper<const Derived>, Refusal>>(Overloaded{
-        [](const std::shared_ptr<const Derived>& held) { return std::cref(*held); },
-        [](const auto&) { return std::unexpected{Refusal::mismatched}; },
-    });
+    return geometry.visit<std::expected<std::reference_wrapper<const Derived>, Refusal>>(
+        Overloaded{[](const std::shared_ptr<const Derived>& held) { return std::cref(*held); }, [](const auto&) { return std::unexpected{Refusal::mismatched}; }});
 }
 
 // --- [SCALARS]

@@ -34,13 +34,7 @@ using rasm::test::Test_error;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Command : std::uint8_t {
-    accept,
-    decline,
-    remove,
-    take,
-    throwing,
-};
+enum class Command : std::uint8_t { accept, decline, remove, take, throwing };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -64,9 +58,7 @@ struct Call {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Factory_fault : std::uint8_t {
-    thrown,
-};
+enum class Factory_fault : std::uint8_t { thrown };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,14 +73,12 @@ auto wanted(const Model& model, Handle handle) -> std::expected<int, Test_error>
 
 auto candidates(const Model& model, Handle handle) -> std::array<Handle, 6> {
     const std::uint32_t past = model.issued.empty() ? 0U : model.issued.rbegin()->first.index + 1U;
-    return std::array{
-        handle,
+    return std::array{handle,
         Handle{.index = handle.index, .generation = handle.generation, .pool = serial + 1U},
         Handle{.index = handle.index, .generation = handle.generation + 1U, .pool = serial},
         Handle{.index = handle.index, .generation = handle.generation - 1U, .pool = serial},
         Handle{.index = past, .generation = handle.generation, .pool = serial},
-        Handle{.index = past, .generation = handle.generation, .pool = serial + 1U},
-    };
+        Handle{.index = past, .generation = handle.generation, .pool = serial + 1U}};
 }
 
 auto probe(const Model& model, Handle handle, std::size_t step) -> std::optional<std::string> {

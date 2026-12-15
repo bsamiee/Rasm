@@ -19,14 +19,10 @@ typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
     shader_layer_effect_flags_inner_glow = 1U << 3U,
     shader_layer_effect_flags_stroke = 1U << 4U,
     shader_layer_effect_flags_bevel = 1U << 5U,
-    shader_layer_effect_flags_satin = 1U << 6U,
+    shader_layer_effect_flags_satin = 1U << 6U
 } shader_layer_effect_flags;
 
-typedef enum shader_stroke_position : uint32_t {
-    shader_stroke_position_inside = 0U,
-    shader_stroke_position_center = 1U,
-    shader_stroke_position_outside = 2U,
-} shader_stroke_position;
+typedef enum shader_stroke_position : uint32_t { shader_stroke_position_inside = 0U, shader_stroke_position_center = 1U, shader_stroke_position_outside = 2U } shader_stroke_position;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

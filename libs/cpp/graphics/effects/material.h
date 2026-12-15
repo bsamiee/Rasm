@@ -16,12 +16,10 @@ typedef enum shader_material_channels : uint32_t {
     shader_material_channels_lit,
     shader_material_channels_properties,
     shader_material_channels_normal,
-    shader_material_channels_base,
+    shader_material_channels_base
 } shader_material_channels;
 
-enum {
-    shader_weave_words = 8,
-};
+enum { shader_weave_words = 8 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

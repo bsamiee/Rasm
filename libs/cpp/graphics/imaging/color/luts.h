@@ -4,15 +4,12 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Lut_interpolation_code {
-    lut_interpolation_code_trilinear,
-    lut_interpolation_code_tetrahedral,
-} Lut_interpolation_code;
+typedef enum Lut_interpolation_code { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
 
 typedef enum __attribute__((flag_enum)) Channel_curve_flags : uint32_t {
     channel_curve_flag_none = 0U,
     channel_curve_flag_half_domain = 1U << 0U,
-    channel_curve_flag_inverted = 1U << 1U,
+    channel_curve_flag_inverted = 1U << 1U
 } Channel_curve_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------

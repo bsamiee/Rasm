@@ -97,13 +97,7 @@ auto joined(std::expected<Values, test::metal::Compute_error>... parts) -> std::
 auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::invocable<const test::metal::Compute_harness&> auto build) -> void {
     const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& held) {
         return build(held->harness).transform_error(described).and_then([&](Gpu_workload workload) {
-            const Gpu_case_options options{
-                .inspector = std::ref(held->inspector),
-                .pixels = workload.pixels,
-                .bytes = workload.bytes,
-                .complexity = workload.complexity,
-                .mode = workload.mode,
-            };
+            const Gpu_case_options options{.inspector = std::ref(held->inspector), .pixels = workload.pixels, .bytes = workload.bytes, .complexity = workload.complexity, .mode = workload.mode};
             return Gpu_case::open(held->harness, workload.frames, workload.output, held->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
         });
     });

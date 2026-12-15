@@ -55,14 +55,7 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
             std::ranges::for_each(moved, [&](std::uint32_t component) {
                 Value& value = list.values[component];
                 const double target = values[component - first];
-                value = Value{
-                    .current = transition.seconds > 0.0 ? value.current : target,
-                    .initial = target,
-                    .requested = target,
-                    .from = value.current,
-                    .changed = now,
-                    .transition = transition,
-                };
+                value = Value{.current = transition.seconds > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition};
             });
             const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, transition.seconds))};
             std::ranges::for_each(settled, [&list](Clock::time_point at) {
@@ -91,29 +84,21 @@ auto hold(List& list) noexcept -> void {
 }
 
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
-    return Drag_base{
-        .snapshot =
-            List_snapshot{
-                .rows = list.rows,
-                .values = list.values | std::views::transform([](const Value& value) {
-                    return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current};
-                }) | std::ranges::to<std::vector>(),
-                .interaction = list.interaction,
-            },
-        .evaluation =
-            Evaluation{
-                .memos = std::vector<Memo>(evaluation.memos.size()),
-                .stack = std::vector<double>(evaluation.stack.size()),
-                .placements = evaluation.placements,
-                .cell_inverses = evaluation.cell_inverses,
-                .tracks = decltype(Evaluation::tracks)(evaluation.tracks.size()),
-                .screen = evaluation.screen,
-                .revision = evaluation.revision,
-                .dpi = evaluation.dpi,
-                .point_size = evaluation.point_size,
-                .viewport = evaluation.viewport,
-            },
-    };
+    return Drag_base{.snapshot = List_snapshot{.rows = list.rows,
+                         .values = list.values | std::views::transform([](const Value& value) {
+                             return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current};
+                         }) | std::ranges::to<std::vector>(),
+                         .interaction = list.interaction},
+        .evaluation = Evaluation{.memos = std::vector<Memo>(evaluation.memos.size()),
+            .stack = std::vector<double>(evaluation.stack.size()),
+            .placements = evaluation.placements,
+            .cell_inverses = evaluation.cell_inverses,
+            .tracks = decltype(Evaluation::tracks)(evaluation.tracks.size()),
+            .screen = evaluation.screen,
+            .revision = evaluation.revision,
+            .dpi = evaluation.dpi,
+            .point_size = evaluation.point_size,
+            .viewport = evaluation.viewport}};
 }
 
 auto restore(List& list) noexcept -> void {

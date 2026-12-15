@@ -51,12 +51,10 @@ auto is_named_key(unsigned int key) -> bool {
 }
 
 auto key_of(unsigned int key, unsigned int flags) -> std::expected<Key, Refusal> {
-    constexpr auto adjustments = Correspondence{
-        Row{.encoded = static_cast<unsigned int>(NSUpArrowFunctionKey), .decoded = 1.0},
+    constexpr auto adjustments = Correspondence{Row{.encoded = static_cast<unsigned int>(NSUpArrowFunctionKey), .decoded = 1.0},
         Row{.encoded = static_cast<unsigned int>(NSRightArrowFunctionKey), .decoded = 1.0},
         Row{.encoded = static_cast<unsigned int>(NSDownArrowFunctionKey), .decoded = -1.0},
-        Row{.encoded = static_cast<unsigned int>(NSLeftArrowFunctionKey), .decoded = -1.0},
-    };
+        Row{.encoded = static_cast<unsigned int>(NSLeftArrowFunctionKey), .decoded = -1.0}};
     const auto adjust = [&] { return adjustments.decode(key).transform([flags](double steps) { return Key{Adjust{.steps = steps * input::gear_of(flags)}}; }); };
     return (flags & NSEventModifierFlagCommand) != 0U       ? std::unexpected{Refusal::declined}
            : key == NSTabCharacter                          ? std::expected<Key, Refusal>{Traverse{(flags & NSEventModifierFlagShift) != 0U ? Direction::backward : Direction::forward}}
@@ -82,13 +80,11 @@ auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int fl
     const unsigned int key = control_alias || translated_chord ? *unmodified : binding_key(character);
     const bool navigation = is_named_key(unmodified.value_or(key)) || key == ' ';
     const bool delivered = !key_down || navigation || native_character || translated_chord;
-    return delivered ? std::optional{Key_stroke{
-                           .event = from_event ? event : nil,
+    return delivered ? std::optional{Key_stroke{.event = from_event ? event : nil,
                            .key = key,
                            .unmodified = unmodified != key ? unmodified : std::nullopt,
                            .modifiers = modifiers,
-                           .navigation = navigation ? key_of(key, modifiers) : std::unexpected{Refusal::declined},
-                       }}
+                           .navigation = navigation ? key_of(key, modifiers) : std::unexpected{Refusal::declined}}}
                      : std::nullopt;
 }
 
@@ -158,16 +154,14 @@ auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase> {
 auto key_action_of(const scene::List& list, const Target&, std::uint32_t part, Activate) -> std::optional<Key_action> {
     const rasm_rhino_input& input = list.rows->parts[part].input;
     return visit_enumerator(input.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_input_kind_press>) { return std::expected<std::optional<Key_action>, Refusal>{Key_raise{input.edit}}; },
+        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_input_kind_press>) { return std::expected<std::optional<Key_action>, Refusal>{Key_raise{input.edit}}; },
             [&](magic_enum::enum_constant<rasm_rhino_input_kind_choose>) {
                 return std::expected<std::optional<Key_action>, Refusal>{Key_commit{.part = part, .component = input.component, .value = input.choice}};
             },
             [](One_of<magic_enum::enum_constant<rasm_rhino_input_kind_passive>,
                 magic_enum::enum_constant<rasm_rhino_input_kind_hold>,
                 magic_enum::enum_constant<rasm_rhino_input_kind_enclose>,
-                magic_enum::enum_constant<rasm_rhino_input_kind_carry>> auto) { return std::expected<std::optional<Key_action>, Refusal>{}; },
-        })
+                magic_enum::enum_constant<rasm_rhino_input_kind_carry>> auto) { return std::expected<std::optional<Key_action>, Refusal>{}; }})
         .value_or(std::nullopt);
 }
 

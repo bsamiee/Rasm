@@ -11,10 +11,7 @@ extern "C" {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-enum {
-    rasm_bench_site_capacity = 8192,
-    rasm_bench_stack_depth = 4,
-};
+enum { rasm_bench_site_capacity = 8192, rasm_bench_stack_depth = 4 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

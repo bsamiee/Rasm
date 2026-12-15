@@ -59,19 +59,15 @@ auto pixels_of(Extent extent, std::uint32_t frame, Content content) -> std::vect
     case Content::flat:
         return generated(extent, [level = 0.25F * (shift + 1.0F)](const Texel_at&) { return std::array{level, level, level, 1.0F}; });
     case Content::depth:
-        return generated(extent, [bias = 1.0F + (0.35F * shift)](const Texel_at& at) {
-            const float radius_squared = std::pow((at.across * 2.0F) - 1.0F, 2.0F) + std::pow((at.down * 2.0F) - 1.0F, 2.0F);
+        return generated(extent, [bias = 1.0F + (0.35F * shift), center = 1.0F + (0.2F * shift)](const Texel_at& at) {
+            const float radius_squared = std::pow((at.across * 2.0F) - center, 2.0F) + std::pow((at.down * 2.0F) - 1.0F, 2.0F);
             const float depth = radius_squared < 0.36F ? (2.0F * bias) + (1.5F * radius_squared) : (12.0F * bias) + (4.0F * at.down);
             return std::array{depth, depth, depth, 1.0F};
         });
     case Content::normals:
         return generated(extent, [twist = 0.25F * (shift + 1.0F), fold = (extent.width / 2UZ) + (frame * 19UZ)](const Texel_at& at) {
             const float sign = at.column >= fold ? -1.0F : 1.0F;
-            const std::array normal{
-                sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>)+twist),
-                std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>)-twist),
-                1.25F,
-            };
+            const std::array normal{sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>)+twist), std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>)-twist), 1.25F};
             const float inverse = 1.0F / std::hypot(normal[0], normal[1], normal[2]);
             return std::array{normal[0] * inverse, normal[1] * inverse, normal[2] * inverse, 1.0F};
         });
@@ -127,12 +123,10 @@ auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> 
 }
 
 auto quadrature_rule_of(const test::metal::Compute_harness& harness) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
-    constexpr std::array<std::array<float, 4>, 4> nodes{
-        std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
+    constexpr std::array<std::array<float, 4>, 4> nodes{std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
         std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
         std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
-        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F},
-    };
+        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F}};
     return texels_of(harness, MTLSizeMake(4U, 1U, 1U), nodes);
 }
 
@@ -144,55 +138,34 @@ auto generator_of(const test::metal::Compute_harness& harness,
     std::size_t passes) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(std::move(first), std::move(second), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
         const auto& [opening, closing, output] = held;
-        const auto frame = [&](id<MTLBuffer> settings) -> test::metal::Dispatch {
-            test::metal::Dispatch bound = shape;
-            bound.grid = extent.size();
-            bound.buffers.push_back({.index = 0, .buffer = settings});
-            bound.textures.push_back({.index = 0, .texture = output});
-            return bound;
+        const auto frame = [&](id<MTLBuffer> settings) {
+            return shape.over(extent.size(), std::array{test::metal::Texture_binding{.index = 0, .texture = output}}, std::array{test::metal::Buffer_binding{.index = 0, .buffer = settings}});
         };
         return Gpu_workload{
-            .frames = {{frame(opening)}, {frame(closing)}},
-            .output = output,
-            .pixels = extent.pixels(),
-            .bytes = extent.pixels() * texel_bytes,
-            .complexity = extent.pixels() * passes,
-        };
+            .frames = {{frame(opening)}, {frame(closing)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels() * passes};
     });
 }
 
 auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U, content), image_of(harness, extent, 1U, content)).transform([&](const auto& held) {
         const auto& [output, first, second] = held;
-        const auto frame = [&](id<MTLTexture> source) -> test::metal::Dispatch {
-            test::metal::Dispatch bound = shape;
-            bound.grid = extent.size();
-            bound.textures.append_range(std::array{test::metal::Texture_binding{.index = 0, .texture = output}, test::metal::Texture_binding{.index = 1, .texture = source}});
-            return bound;
+        const auto frame = [&](id<MTLTexture> source) {
+            return shape.over(extent.size(), std::array{test::metal::Texture_binding{.index = 0, .texture = output}, test::metal::Texture_binding{.index = 1, .texture = source}});
         };
-        return Gpu_workload{
-            .frames = {{frame(first)}, {frame(second)}},
-            .output = output,
-            .pixels = extent.pixels(),
-            .bytes = extent.pixels() * texel_bytes * 2U,
-            .complexity = extent.pixels(),
-        };
+        return Gpu_workload{.frames = {{frame(first)}, {frame(second)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 2U, .complexity = extent.pixels()};
     });
 }
 
-auto stitched_of(
-    const test::metal::Compute_harness& harness, Extent extent, std::vector<std::string> steps, std::span<const std::byte> records, std::vector<id<MTLAllocation>> indirect, Content content)
-    -> std::expected<Gpu_workload, test::metal::Compute_error> {
+auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    const auto records = steps | std::views::transform(&Program_step::record) | std::views::join | std::ranges::to<std::vector>();
     return joined(uploaded(harness, records), uploaded_value(harness, rasm_metal_grid_origin{})).and_then([&](const auto& held) {
         const auto& [program, origin] = held;
         return filter_of(harness,
             extent,
-            {
-                .entry = "color_program",
+            {.entry = "color_program",
                 .buffers = {{.index = 0, .buffer = program}, {.index = 1, .buffer = origin}},
-                .indirect_resources = std::move(indirect),
-                .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(steps)},
-            },
+                .indirect_resources = steps | std::views::transform(&Program_step::reads) | std::views::join | std::ranges::to<std::vector>(),
+                .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = steps | std::views::transform(&Program_step::function) | std::ranges::to<std::vector>()}},
             content);
     });
 }
@@ -222,24 +195,15 @@ auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
 auto field_program_of(std::uint32_t shapes) -> Field_program {
     const auto instructions = std::views::indices(std::max(1U, shapes)) | std::views::transform([](std::uint32_t idx) {
         const float shift = -0.3F + (0.12F * static_cast<float>(idx));
-        const rasm_metal_field_instruction_parameters shape{
-            .code = idx % 2U == 0U ? rasm_metal_distance_field_code_box : rasm_metal_distance_field_code_ellipse,
+        const rasm_metal_field_instruction_parameters shape{.code = idx % 2U == 0U ? rasm_metal_distance_field_code_box : rasm_metal_distance_field_code_ellipse,
             .frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {shift, -shift * 0.5F}}},
             .first = {0.22F, 0.18F, 0.04F, 0.0F},
-            .second = {0.0F, 0.0F, 0.0F, 0.0F},
-        };
+            .second = {0.0F, 0.0F, 0.0F, 0.0F}};
         const rasm_metal_field_instruction_parameters combine{
-            .code = rasm_metal_distance_field_code_union,
-            .frame = identity_frame(),
-            .first = {0.03F, 0.0F, 0.0F, 0.0F},
-            .second = {0.0F, 0.0F, 0.0F, 0.0F},
-        };
+            .code = rasm_metal_distance_field_code_union, .frame = identity_frame(), .first = {0.03F, 0.0F, 0.0F, 0.0F}, .second = {0.0F, 0.0F, 0.0F, 0.0F}};
         return idx == 0U ? record_bytes(shape) : concat_records(std::array{record_bytes(shape), record_bytes(combine)});
     }) | std::ranges::to<std::vector>();
-    return Field_program{
-        .layout = {.count = (2U * static_cast<std::uint32_t>(instructions.size())) - 1U, .depth = instructions.size() > 1U ? 2U : 1U},
-        .steps = concat_records(instructions),
-    };
+    return Field_program{.layout = {.count = (2U * static_cast<std::uint32_t>(instructions.size())) - 1U, .depth = instructions.size() > 1U ? 2U : 1U}, .steps = concat_records(instructions)};
 }
 
 }

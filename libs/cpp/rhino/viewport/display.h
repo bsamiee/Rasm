@@ -11,21 +11,15 @@ RASM_RHINO_BEGIN
 
 typedef uint32_t rasm_rhino_bitmap_format;
 
-typedef enum rasm_rhino_image_kind : uint32_t {
-    rasm_rhino_image_kind_svg,
-    rasm_rhino_image_kind_bitmap,
-} rasm_rhino_image_kind;
+typedef enum rasm_rhino_image_kind : uint32_t { rasm_rhino_image_kind_svg, rasm_rhino_image_kind_bitmap } rasm_rhino_image_kind;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_bitmap_flags : uint32_t {
-    rasm_rhino_bitmap_flags_none = 0U,
-    rasm_rhino_bitmap_flags_bottom_up = 1U << 0U,
-} rasm_rhino_bitmap_flags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_bitmap_flags : uint32_t { rasm_rhino_bitmap_flags_none = 0U, rasm_rhino_bitmap_flags_bottom_up = 1U << 0U } rasm_rhino_bitmap_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_frame_flags : uint32_t {
     rasm_rhino_frame_flags_none = 0U,
     rasm_rhino_frame_flags_thick_display_active = 1U << 0U,
     rasm_rhino_frame_flags_display_precision_error_greater = 1U << 1U,
-    rasm_rhino_frame_flags_requires_complete_draw = 1U << 2U,
+    rasm_rhino_frame_flags_requires_complete_draw = 1U << 2U
 } rasm_rhino_frame_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_frame_push_flags : uint32_t {
@@ -34,7 +28,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_frame_push_flags : uint32_t {
     rasm_rhino_frame_push_flags_saves_attributes = 1U << 1U,
     rasm_rhino_frame_push_flags_saves_back_buffer = 1U << 2U,
     rasm_rhino_frame_push_flags_disables_color_write = 1U << 3U,
-    rasm_rhino_frame_push_flags_clears_depth_in_place = 1U << 4U,
+    rasm_rhino_frame_push_flags_clears_depth_in_place = 1U << 4U
 } rasm_rhino_frame_push_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------

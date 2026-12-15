@@ -15,14 +15,10 @@ typedef enum rasm_rhino_localizer_kind : uint32_t {
     rasm_rhino_localizer_kind_cylinder,
     rasm_rhino_localizer_kind_box,
     rasm_rhino_localizer_kind_plane,
-    rasm_rhino_localizer_kind_convex,
+    rasm_rhino_localizer_kind_convex
 } rasm_rhino_localizer_kind;
 
-typedef enum rasm_rhino_control_kind : uint32_t {
-    rasm_rhino_control_kind_cage,
-    rasm_rhino_control_kind_curves,
-    rasm_rhino_control_kind_surfaces,
-} rasm_rhino_control_kind;
+typedef enum rasm_rhino_control_kind : uint32_t { rasm_rhino_control_kind_cage, rasm_rhino_control_kind_curves, rasm_rhino_control_kind_surfaces } rasm_rhino_control_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

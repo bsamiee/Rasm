@@ -26,8 +26,8 @@ public static partial class RhinoProcess {
 
     private static string Alerts => Path.Combine(Home, "alerts.log");
 
-    private static partial DirectoryInfo? CreateProfile() =>
-        Environment.GetEnvironmentVariable(Scratch) is null ? Directory.CreateTempSubdirectory("rhino-test-") : null;
+    private static partial DirectoryInfo? CreateProfile()
+        => Environment.GetEnvironmentVariable(Scratch) is null ? Directory.CreateTempSubdirectory("rhino-test-") : null;
 
     private static partial void Prepare(string application, DirectoryInfo? profile) {
         if (profile is not null)
@@ -101,14 +101,14 @@ public static partial class RhinoProcess {
 
     // --- [DOCUMENTS]
 
-    private static partial RhinoDoc Untitled() =>
-        NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error) is NSDocument window
+    private static partial RhinoDoc Untitled()
+        => NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error) is NSDocument window
         && RhinoDoc.FromRuntimeSerialNumber(Serial(window)) is { } doc
             ? doc
             : throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error}.");
 
-    private static partial void Close(RhinoDoc doc) =>
-        NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>().Single(window => Serial(window) == doc.RuntimeSerialNumber).Close();
+    private static partial void Close(RhinoDoc doc)
+        => NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>().Single(window => Serial(window) == doc.RuntimeSerialNumber).Close();
 
     private static uint Serial(NSDocument window) {
         using NSString key = new("runtimeSerialNumber");

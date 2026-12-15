@@ -8,20 +8,11 @@ namespace rasm::bench::interactive {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Program : std::uint8_t {
-    arithmetic,
-    trig_placed,
-};
+enum class Program : std::uint8_t { arithmetic, trig_placed };
 
-enum class Motion : std::uint8_t {
-    settled,
-    animating,
-};
+enum class Motion : std::uint8_t { settled, animating };
 
-enum class Projection : std::uint8_t {
-    perspective,
-    parallel,
-};
+enum class Projection : std::uint8_t { perspective, parallel };
 
 struct Pick_query {
     Projection projection;

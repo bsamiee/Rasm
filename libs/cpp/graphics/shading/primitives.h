@@ -68,7 +68,7 @@ typedef enum Blending_mode_code : uint32_t {
     blending_mode_code_lighter_color,
     blending_mode_code_vivid_light,
     blending_mode_code_pin_light,
-    blending_mode_code_hard_mix,
+    blending_mode_code_hard_mix
 } Blending_mode_code;
 
 typedef enum Pixel_alpha_composition_mode_code : uint32_t {
@@ -84,7 +84,7 @@ typedef enum Pixel_alpha_composition_mode_code : uint32_t {
     pixel_alpha_composition_mode_code_dest_out,
     pixel_alpha_composition_mode_code_clear,
     pixel_alpha_composition_mode_code_xor,
-    pixel_alpha_composition_mode_code_plus,
+    pixel_alpha_composition_mode_code_plus
 } Pixel_alpha_composition_mode_code;
 
 static_assert(sizeof(Blending_mode_code) == 4U);

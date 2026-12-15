@@ -73,12 +73,10 @@ auto surface_of(float across, float down) noexcept -> Surface {
     const std::array<float, 3> albedo = sphere ? std::array{0.82F, 0.76F, 0.68F} : wall_albedo(across);
     const float key = std::ranges::max(0.12F, (nx * 0.45F) + (ny * 0.62F) + (nz * 0.64F));
     const float light = (std::fabs(dx) < 0.22F && down < 0.14F) ? 3.2F : 0.0F;
-    return Surface{
-        .clean = {(albedo[0] * key * 1.45F) + light, (albedo[1] * key * 1.38F) + (light * 0.94F), (albedo[2] * key * 1.25F) + (light * 0.82F), 1.0F},
+    return Surface{.clean = {(albedo[0] * key * 1.45F) + light, (albedo[1] * key * 1.38F) + (light * 0.94F), (albedo[2] * key * 1.25F) + (light * 0.82F), 1.0F},
         .albedo = {albedo[0], albedo[1], albedo[2], 1.0F},
         .normal = {nx * inverse_norm, ny * inverse_norm, nz * inverse_norm, 0.0F},
-        .noise = 0.26F * (0.4F + (0.6F * key)),
-    };
+        .noise = 0.26F * (0.4F + (0.6F * key))};
 }
 
 auto target_texel(const Surface& surface, Fixture_spec spec) noexcept -> std::array<float, 4> {
@@ -156,8 +154,7 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
             return held;
         });
         const std::size_t total_res_bytes = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLBuffer> buf) { return sum + buf.allocatedSize; });
-        return Scene{
-            .clean = std::move(clean),
+        return Scene{.clean = std::move(clean),
             .frames = std::views::zip(std::views::iota(3UZ, planes.size()), squared) | std::views::transform([&](const auto& frame) {
                 const auto [at, error] = frame;
                 return Frame{.color = plane(at), .initial_mse = error / static_cast<double>(pixels * 3U)};
@@ -170,8 +167,7 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
             .bytes_per_pixel = bpp,
             .width = width,
             .height = height,
-            .spec = spec,
-        };
+            .spec = spec};
     });
 }
 
@@ -190,8 +186,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
 }
 
 auto request_of(const Scene& scene, const Frame& frame) noexcept -> rasm_metal_denoise_request {
-    return rasm_metal_denoise_request{
-        .image_buffer = (__bridge void*)frame.color,
+    return rasm_metal_denoise_request{.image_buffer = (__bridge void*)frame.color,
         .output_buffer = (__bridge void*)scene.output,
         .albedo_buffer = guided(scene.spec) ? (__bridge void*)scene.albedo : nullptr,
         .normal_buffer = guided(scene.spec) ? (__bridge void*)scene.normal : nullptr,
@@ -202,8 +197,7 @@ auto request_of(const Scene& scene, const Frame& frame) noexcept -> rasm_metal_d
         .kind = scene.spec.kind,
         .quality = scene.spec.quality,
         .flags = scene.spec.flags,
-        .reserved = 0U,
-    };
+        .reserved = 0U};
 }
 
 auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, std::string> {
@@ -220,12 +214,6 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
                : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
 }
 
-auto sync(const Session& session) -> std::expected<void, std::string> {
-    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
-    const auto status = rasm_metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
-    return checked_status(status, error, "rasm_metal_denoiser_sync failed");
-}
-
 auto execute_request(const Session& session, const rasm_metal_denoise_request& request) -> std::expected<void, std::string> {
     std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
     const auto status = rasm_metal_denoiser_execute(session.denoiser.get(), &request, std::out_ptr(error));
@@ -236,34 +224,39 @@ auto execute_request(const Session& session, const rasm_metal_denoise_request& r
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto submit(Fixture& fixture) -> std::expected<void, std::string> {
-    return execute_request(fixture.session, fixture.requests[fixture.submitted % fixture.requests.size()]).transform([&fixture] { ++fixture.submitted; });
+auto submit(Fixture& fixture) -> std::expected<NSArray<id<MTLCommandBuffer>>* _Nonnull, std::string> {
+    return execute_request(fixture.session, fixture.requests[fixture.submitted % fixture.requests.size()]).transform([&fixture] {
+        ++fixture.submitted;
+        return [fixture.session.queue drainCommands];
+    });
 }
 
-auto timing_of(const Session& session) -> std::expected<Queue_timing, std::string> {
-    return sync(session).and_then([&] -> std::expected<Queue_timing, std::string> {
-        constexpr Gpu_interval empty{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
-        const auto widened = [](Gpu_interval held, double start, double end) { return Gpu_interval{.start = std::min(held.start, start), .end = std::max(held.end, end)}; };
-        const auto commands = [session.queue drainCommands];
-        const auto submitted = std::views::indices(commands.count);
-        const bool complete = !submitted.empty() && std::ranges::all_of(submitted, [commands](NSUInteger index) {
-            const auto command = commands[index];
-            return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime > command.GPUStartTime && std::isfinite(command.GPUEndTime)
-                   && command.kernelStartTime > 0.0 && command.kernelEndTime > command.kernelStartTime && std::isfinite(command.kernelEndTime);
-        });
-        const auto folded = std::ranges::fold_left(submitted, Timing_fold{.gpu = empty, .schedule = empty, .previous_end = 0.0, .stall = 0.0}, [&](Timing_fold held, NSUInteger index) {
-            const auto command = commands[index];
-            const double gap = held.previous_end > 0.0 && command.GPUStartTime > held.previous_end ? command.GPUStartTime - held.previous_end : 0.0;
-            return Timing_fold{
-                .gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime),
-                .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime),
-                .previous_end = std::max(held.previous_end, command.GPUEndTime),
-                .stall = held.stall + gap,
-            };
-        });
-        return complete ? std::expected<Queue_timing, std::string>{Queue_timing{.gpu = folded.gpu, .schedule = folded.schedule, .stall_seconds = folded.stall}}
-                        : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
+auto sync(const Session& session) -> std::expected<void, std::string> {
+    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
+    const auto status = rasm_metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
+    return checked_status(status, error, "rasm_metal_denoiser_sync failed");
+}
+
+auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string> {
+    constexpr Gpu_interval empty{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
+    const auto widened = [](Gpu_interval held, double start, double end) { return Gpu_interval{.start = std::min(held.start, start), .end = std::max(held.end, end)}; };
+    const auto submitted = std::views::indices(commands.count);
+    std::ranges::for_each(submitted, [commands](NSUInteger index) { [commands[index] waitUntilCompleted]; });
+    const bool complete = !submitted.empty() && std::ranges::all_of(submitted, [commands](NSUInteger index) {
+        const auto command = commands[index];
+        return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime > command.GPUStartTime && std::isfinite(command.GPUEndTime)
+               && command.kernelStartTime > 0.0 && command.kernelEndTime > command.kernelStartTime && std::isfinite(command.kernelEndTime);
     });
+    const auto folded = std::ranges::fold_left(submitted, Timing_fold{.gpu = empty, .schedule = empty, .previous_end = previous_end, .stall = 0.0}, [&](Timing_fold held, NSUInteger index) {
+        const auto command = commands[index];
+        const double gap = held.previous_end > 0.0 && command.GPUStartTime > held.previous_end ? command.GPUStartTime - held.previous_end : 0.0;
+        return Timing_fold{.gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime),
+            .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime),
+            .previous_end = std::max(held.previous_end, command.GPUEndTime),
+            .stall = held.stall + gap};
+    });
+    return complete ? std::expected<Queue_timing, std::string>{Queue_timing{.gpu = folded.gpu, .schedule = folded.schedule, .stall_seconds = folded.stall}}
+                    : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
 }
 
 auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expected<Fixture, std::string> {
@@ -281,9 +274,8 @@ auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expect
         })
         .and_then([](Fixture fixture) {
             return test::metal::collected(fixture.scene.frames | std::views::transform([&fixture](const Frame& frame) {
-                return submit(fixture).and_then([&] { return sync(fixture.session); }).and_then([&] { return oracle_of(fixture.scene, frame); });
+                return submit(fixture).and_then([&](NSArray<id<MTLCommandBuffer>>*) { return sync(fixture.session); }).and_then([&] { return oracle_of(fixture.scene, frame); });
             })).and_then([&](std::vector<Oracle> expected) -> std::expected<Fixture, std::string> {
-                [fixture.session.queue clearCommands];
                 const bool distinct = std::ranges::adjacent_find(expected, {}, &Oracle::digest) == expected.end() && expected.front().digest != expected.back().digest;
                 fixture.expected = std::move(expected);
                 return distinct ? std::expected<Fixture, std::string>{std::move(fixture)}
@@ -293,7 +285,7 @@ auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expect
 }
 
 auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration, std::size_t alloc_before) -> void {
-    const auto settled = sync(fixture.session).transform([&] { [fixture.session.queue clearCommands]; });
+    const auto settled = sync(fixture.session);
     const auto last = oracle_of(fixture.scene, fixture.scene.frames[(fixture.submitted - 1U) % fixture.scene.frames.size()]);
     const bool matched = settled && last && last->digest == fixture.expected[(fixture.submitted - 1U) % fixture.expected.size()].digest;
     verify_oracle(state, matched, "OIDN output differs from the digest its frame produced before the loop");
@@ -342,10 +334,6 @@ auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_ite
     NSArray<id<MTLCommandBuffer>>* const drained = self.commands;
     self.commands = [NSMutableArray new];
     return drained;
-}
-
-- (void)clearCommands {
-    [self.commands removeAllObjects];
 }
 
 - (id<MTLCommandBuffer>)commandBuffer {

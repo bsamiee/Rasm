@@ -9,8 +9,7 @@
 constexpr constant uint jpeg_samples = 4U * 2U * jpeg_block_samples;
 constexpr constant uint jpeg_coded_samples = jpeg_samples + 2U * jpeg_block_samples;
 
-constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {
-    uint4(0U, 0U, 1U, 1U),
+constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {uint4(0U, 0U, 1U, 1U),
     uint4(0U, 0U, 3U, 1U),
     uint4(1U, 0U, 3U, 1U),
     uint4(1U, 1U, 3U, 1U),
@@ -18,8 +17,7 @@ constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {
     uint4(2U, 1U, 3U, 1U),
     uint4(0U, 0U, 3U, 0U),
     uint4(0U, 0U, 4U, 0U),
-    uint4(0U, 0U, 4U, 1U),
-};
+    uint4(0U, 0U, 4U, 1U)};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

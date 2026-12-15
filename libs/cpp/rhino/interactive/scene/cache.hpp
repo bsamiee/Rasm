@@ -33,29 +33,13 @@ struct Clock : std::chrono::steady_clock {
     static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
 };
 
-enum class Claim : std::uint8_t {
-    label,
-    tick,
-    readout,
-    handle,
-};
+enum class Claim : std::uint8_t { label, tick, readout, handle };
 
-enum class Verdict : std::uint8_t {
-    pending,
-    accepted,
-    refused,
-};
+enum class Verdict : std::uint8_t { pending, accepted, refused };
 
-enum class Depth : std::uint8_t {
-    every,
-    tested,
-    front,
-};
+enum class Depth : std::uint8_t { every, tested, front };
 
-enum class Source : std::uint8_t {
-    current,
-    initial,
-};
+enum class Source : std::uint8_t { current, initial };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

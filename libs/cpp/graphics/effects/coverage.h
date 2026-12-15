@@ -15,7 +15,7 @@ typedef enum shader_texture_channel : uint32_t {
     shader_texture_channel_red = 0U,
     shader_texture_channel_green = 1U,
     shader_texture_channel_blue = 2U,
-    shader_texture_channel_alpha = 3U,
+    shader_texture_channel_alpha = 3U
 } shader_texture_channel;
 
 typedef enum shader_coverage_kind : uint32_t {
@@ -24,7 +24,7 @@ typedef enum shader_coverage_kind : uint32_t {
     shader_coverage_kind_rounded = 2U,
     shader_coverage_kind_stretched = 3U,
     shader_coverage_kind_contained = 4U,
-    shader_coverage_kind_covering = 5U,
+    shader_coverage_kind_covering = 5U
 } shader_coverage_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -115,9 +115,11 @@ CheckOptions:
     misc-include-cleaner.IgnoreHeaders: '<assert\.h>;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
+    modernize-use-ranges.UseReversePipe: true
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
-    # clang-format owns enum commas. Counting a separator after an empty {} as its trailing comma removes required syntax.
+    # A trailing comma pins clang-format to one element per line, so lists end without one and wrap by width. Counting a separator after an empty {} as its trailing comma removes required syntax.
+    readability-trailing-comma.MultiLineCommaPolicy: Remove
     readability-trailing-comma.SingleLineCommaPolicy: Ignore
     # C's `&&` and `||` yield `int`, which `static_assert` in a shared header converts
     readability-implicit-bool-conversion.AllowLogicalOperatorConversion: true
@@ -738,10 +740,14 @@ CustomChecks:
             Message: 'Fallback is built while the value is present, build it in the arm of a conditional that reads it'
     - Name: tested-optional
       Query: |-
-          let engaged cxxMemberCallExpr(callee(cxxMethodDecl(anyOf(hasName("has_value"), cxxConversionDecl()))), onImplicitObjectArgument(ignoringParenImpCasts(declRefExpr(to(varDecl(hasType(qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::optional")))))))).bind("held"))))))
+          let optional qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::optional"))))))
+          let expected qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::expected"))))))
+          let engaged cxxMemberCallExpr(callee(cxxMethodDecl(anyOf(hasName("has_value"), cxxConversionDecl()))), onImplicitObjectArgument(ignoringParenImpCasts(declRefExpr(to(varDecl().bind("held"))))))
           let read cxxOperatorCallExpr(hasAnyOverloadedOperatorName("*", "->"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(equalsBoundNode("held")))))))
-          let none expr(hasType(qualType(hasDeclaration(namedDecl(hasName("::std::nullopt_t"))))))
-          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(ignoringParenImpCasts(engaged)), hasTrueExpression(hasDescendant(read)), hasFalseExpression(expr(anyOf(none, hasDescendant(none))))).bind("choice")
+          let nullopt expr(hasType(qualType(hasDeclaration(namedDecl(hasName("::std::nullopt_t"))))))
+          let unexpected expr(hasType(qualType(hasDeclaration(namedDecl(hasName("::std::unexpected"))))))
+          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(ignoringParenImpCasts(cxxMemberCallExpr(engaged, onImplicitObjectArgument(hasType(optional))))), hasTrueExpression(hasDescendant(read)), hasFalseExpression(expr(anyOf(nullopt, hasDescendant(nullopt))))).bind("choice")
+          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(ignoringParenImpCasts(cxxMemberCallExpr(engaged, onImplicitObjectArgument(hasType(expected))))), hasTrueExpression(hasDescendant(read)), hasFalseExpression(expr(anyOf(unexpected, hasDescendant(unexpected))))).bind("choice")
       Diagnostic:
           - BindName: choice
-            Message: 'Optional tested and then read, use `transform` or `and_then`'
+            Message: 'Optional or expected tested and then read, use `transform` or `and_then`'

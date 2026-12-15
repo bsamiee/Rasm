@@ -27,18 +27,9 @@ constexpr std::uint32_t metal_fat_cigam = 0xBEBA'FECBU;
 
 constexpr std::array<std::string_view, 4> stage_sections{"__compute", "__vertex", "__fragment", "__mesh"};
 
-constexpr std::array<std::string_view, 7> memory_opcodes{
-    "load",
-    "store",
-    "getelementptr",
-    "atomicrmw",
-    "cmpxchg",
-    "fence",
-    "alloca",
-};
+constexpr std::array<std::string_view, 7> memory_opcodes{"load", "store", "getelementptr", "atomicrmw", "cmpxchg", "fence", "alloca"};
 
-constexpr std::array<std::string_view, 36> alu_opcodes{
-    "fadd",
+constexpr std::array<std::string_view, 36> alu_opcodes{"fadd",
     "fsub",
     "fmul",
     "fdiv",
@@ -73,8 +64,7 @@ constexpr std::array<std::string_view, 36> alu_opcodes{
     "extractelement",
     "insertelement",
     "shufflevector",
-    "extractvalue",
-};
+    "extractvalue"};
 
 constexpr std::array<std::string_view, 6> texture_calls{"texture", "sample", "read_", "write_", "get_width", "get_height"};
 
@@ -288,12 +278,7 @@ auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor*
 }
 
 auto sum_air(Air_counts lhs, Air_counts rhs) noexcept -> Air_counts {
-    return Air_counts{
-        .total = lhs.total + rhs.total,
-        .alu = lhs.alu + rhs.alu,
-        .texture = lhs.texture + rhs.texture,
-        .memory = lhs.memory + rhs.memory,
-    };
+    return Air_counts{.total = lhs.total + rhs.total, .alu = lhs.alu + rhs.alu, .texture = lhs.texture + rhs.texture, .memory = lhs.memory + rhs.memory};
 }
 
 }
@@ -305,11 +290,7 @@ auto parse_metal_archive_sizes(std::span<const std::byte> archive_bytes) -> Bina
     const Binary_sizes summed = std::ranges::fold_left(slices, Binary_sizes{}, [&](Binary_sizes held, Slice_range range) {
         const bool valid = range.offset <= archive_bytes.size() && range.size <= archive_bytes.size() - range.offset;
         const Binary_sizes piece = valid ? parse_gpu_slice(archive_bytes.subspan(range.offset, range.size)) : Binary_sizes{};
-        return Binary_sizes{
-            .archive_bytes = 0ULL,
-            .binary_bytes = held.binary_bytes + piece.binary_bytes,
-            .code_bytes = held.code_bytes + piece.code_bytes,
-        };
+        return Binary_sizes{.archive_bytes = 0ULL, .binary_bytes = held.binary_bytes + piece.binary_bytes, .code_bytes = held.code_bytes + piece.code_bytes};
     });
     return Binary_sizes{.archive_bytes = archive_bytes.size(), .binary_bytes = summed.binary_bytes, .code_bytes = summed.code_bytes};
 }
@@ -351,8 +332,7 @@ auto Pipeline_inspector::inspect_kernel(const Kernel& kernel) -> Pipeline_metric
     const NSUInteger dynamic_tg = std::ranges::fold_left(dispatch.threadgroup_memory, NSUInteger{0U}, [](NSUInteger sum, const Threadgroup_memory& item) { return sum + item.length; });
     const NSUInteger max_threads = kernel.pipeline.maxTotalThreadsPerThreadgroup;
     const NSUInteger device_max = harness_.device().maxThreadsPerThreadgroup.width;
-    return Pipeline_metrics{
-        .occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
+    return Pipeline_metrics{.occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
         .max_threads_per_threadgroup = max_threads,
         .simd_width = kernel.pipeline.threadExecutionWidth,
         .threadgroup_bytes = kernel.pipeline.staticThreadgroupMemoryLength + dynamic_tg,
@@ -362,8 +342,7 @@ auto Pipeline_inspector::inspect_kernel(const Kernel& kernel) -> Pipeline_metric
         .binary_bytes = sizes.binary_bytes,
         .code_bytes = sizes.code_bytes,
         .air = std::ranges::fold_left(
-            dispatch.stitched.value_or(Stitched_graph{}).steps, air_of(dispatch.entry), [this](Air_counts held, const std::string& step) { return sum_air(held, air_of(step)); }),
-    };
+            dispatch.stitched.value_or(Stitched_graph{}).steps, air_of(dispatch.entry), [this](Air_counts held, const std::string& step) { return sum_air(held, air_of(step)); })};
 }
 
 auto Pipeline_inspector::inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics {
@@ -380,8 +359,7 @@ auto Pipeline_inspector::inspect_draw(const Compiled_draw& compiled_draw) -> Pip
     });
     const NSUInteger max_threads = pipeline.maxTotalThreadsPerThreadgroup;
     const NSUInteger device_max = harness_.device().maxThreadsPerThreadgroup.width;
-    return Pipeline_metrics{
-        .occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
+    return Pipeline_metrics{.occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
         .max_threads_per_threadgroup = max_threads,
         .simd_width = pipeline.meshThreadExecutionWidth,
         .threadgroup_bytes = 0U,
@@ -390,25 +368,21 @@ auto Pipeline_inspector::inspect_draw(const Compiled_draw& compiled_draw) -> Pip
         .archive_bytes = sizes.archive_bytes,
         .binary_bytes = sizes.binary_bytes,
         .code_bytes = sizes.code_bytes,
-        .air = sum_air(air_of(draw.vertex_entry), air_of(draw.fragment_entry)),
-    };
+        .air = sum_air(air_of(draw.vertex_entry), air_of(draw.fragment_entry))};
 }
 
 auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> Pipeline_metrics {
     std::map<std::string, Pipeline_metrics, std::less<>> pipelines{};
-    const Overloaded inspect{
-        [&](const Kernel& kernel) { pipelines.insert_or_assign(pipeline_key(kernel.dispatch), inspect_kernel(kernel)); },
+    const Overloaded inspect{[&](const Kernel& kernel) { pipelines.insert_or_assign(pipeline_key(kernel.dispatch), inspect_kernel(kernel)); },
         [&](const Compiled_render& render) {
             std::ranges::for_each(
                 render.draws, [&](const Compiled_draw& compiled_draw) { pipelines.insert_or_assign(pipeline_key(compiled_draw.draw, compiled_draw.color_formats), inspect_draw(compiled_draw)); });
         },
         [](const Fill&) {},
-        [](const Copy&) {},
-    };
+        [](const Copy&) {}};
     std::ranges::for_each(commands, [&inspect](const auto& command) { command.visit(inspect); });
     const auto joined = [](const Pipeline_metrics& held, const Pipeline_metrics& item) {
-        return Pipeline_metrics{
-            .occupancy_ratio = std::min(held.occupancy_ratio, item.occupancy_ratio),
+        return Pipeline_metrics{.occupancy_ratio = std::min(held.occupancy_ratio, item.occupancy_ratio),
             .max_threads_per_threadgroup = std::min(held.max_threads_per_threadgroup, item.max_threads_per_threadgroup),
             .simd_width = std::min(held.simd_width, item.simd_width),
             .threadgroup_bytes = std::max(held.threadgroup_bytes, item.threadgroup_bytes),
@@ -417,8 +391,7 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
             .archive_bytes = held.archive_bytes + item.archive_bytes,
             .binary_bytes = held.binary_bytes + item.binary_bytes,
             .code_bytes = held.code_bytes + item.code_bytes,
-            .air = sum_air(held.air, item.air),
-        };
+            .air = sum_air(held.air, item.air)};
     };
     return std::ranges::fold_left(pipelines | std::views::values, std::optional<Pipeline_metrics>{}, [&joined](const std::optional<Pipeline_metrics>& held, const Pipeline_metrics& item) {
         return std::optional{held ? joined(*held, item) : item};

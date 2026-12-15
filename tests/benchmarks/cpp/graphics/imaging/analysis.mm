@@ -51,29 +51,17 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
             .transform([&](const auto& held) {
                 const auto& [settings, origin, bins, counts, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
-                    return {
-                        Fill{.buffer = bins},
-                        Dispatch{
-                            .entry = "histogram_accumulate",
+                    return {Fill{.buffer = bins},
+                        Dispatch{.entry = "histogram_accumulate",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
-                            .textures = {{.index = 0, .texture = source}},
-                        },
-                        Dispatch{
-                            .entry = "histogram_counts",
+                            .textures = {{.index = 0, .texture = source}}},
+                        Dispatch{.entry = "histogram_counts",
                             .grid = MTLSizeMake(histogram_bins, 1U, 1U),
                             .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
-                            .textures = {{.index = 0, .texture = counts}},
-                        },
-                    };
+                            .textures = {{.index = 0, .texture = counts}}}};
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = counts,
-                    .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes,
-                    .complexity = extent.pixels(),
-                };
+                return Gpu_workload{.frames = {frame(first), frame(second)}, .output = counts, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
             });
     });
 }
@@ -83,14 +71,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     const Extent padded{.width = std::bit_ceil(extent.width), .height = extent.height};
     const auto network = sort_network_of(extent.width);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const Spans_parameters parameters{
-            .axis = {.x = 0.0F, .y = 0.0F, .z = 1.0F},
-            .style = default_style(),
-            .luminance = rec709_luminance,
-            .low = 0.2F,
-            .high = 0.8F,
-            .descending = 0U,
-        };
+        const Spans_parameters parameters{.axis = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .style = default_style(), .luminance = rec709_luminance, .low = 0.2F, .high = 0.8F, .descending = 0U};
         return joined(uploaded_value(harness, parameters),
             uploaded(harness, network),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -104,29 +85,23 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                 const auto frame = [&](id<MTLTexture> source) {
                     return std::views::indices(network.size() + 1U)
                            | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
-                                 return pass == 0U ? Dispatch{
-                                                .entry = "spans",
-                                                .grid = extent.size(),
-                                                .buffers = {{.index = 0, .buffer = settings}},
-                                                .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = source}},
-                                            }
-                                          : Dispatch{
-                                                .entry = "image_row_sort",
-                                                .grid = padded.size(),
-                                                .buffers = {{.index = 0, .buffer = stages, .offset = (pass - 1U) * sizeof(Row_sort_stage)}},
-                                                .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}},
-                                                .threadgroup = sort_group_of(extent.width),
-                                            };
+                                 return pass == 0U ? Dispatch{.entry = "spans",
+                                                         .grid = extent.size(),
+                                                         .buffers = {{.index = 0, .buffer = settings}},
+                                                         .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = source}}}
+                                                   : Dispatch{.entry = "image_row_sort",
+                                                         .grid = padded.size(),
+                                                         .buffers = {{.index = 0, .buffer = stages, .offset = (pass - 1U) * sizeof(Row_sort_stage)}},
+                                                         .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}},
+                                                         .threadgroup = sort_group_of(extent.width)};
                              })
                            | std::ranges::to<std::vector>();
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = network.empty() ? keys : pair[(network.size() - 1U) % 2U],
                     .pixels = extent.pixels(),
                     .bytes = ((extent.pixels() * 2U) + (padded.pixels() * 3U * network.size())) * texel_bytes,
-                    .complexity = extent.pixels(),
-                };
+                    .complexity = extent.pixels()};
             });
     });
 }
@@ -137,18 +112,9 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
         return joined(harness.buffer(NSUInteger{4U * sizeof(std::uint32_t)}), image_of(harness, extent, 0U), image_of(harness, extent, 1U)).transform([&](const auto& held) {
             const auto& [sums, first, second] = held;
             const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
-                return {
-                    Fill{.buffer = sums},
-                    Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.index = 0, .buffer = sums}}, .textures = {{.index = 0, .texture = source}}},
-                };
+                return {Fill{.buffer = sums}, Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.index = 0, .buffer = sums}}, .textures = {{.index = 0, .texture = source}}}};
             };
-            return Gpu_workload{
-                .frames = {frame(first), frame(second)},
-                .output = sums,
-                .pixels = extent.pixels(),
-                .bytes = extent.pixels() * texel_bytes,
-                .complexity = extent.pixels(),
-            };
+            return Gpu_workload{.frames = {frame(first), frame(second)}, .output = sums, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
         });
     });
 }
@@ -179,21 +145,17 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                 const auto& [quads, first, second, reduced] = held;
                 const auto frame = [&](id<MTLTexture> source) {
                     return std::views::indices(levels.size()) | std::views::transform([&](std::size_t at) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
-                        return Dispatch{
-                            .entry = "image_minimum",
+                        return Dispatch{.entry = "image_minimum",
                             .grid = levels[at].size(),
                             .buffers = {{.index = 0, .buffer = quads}},
-                            .textures = {{.index = 0, .texture = reduced[at]}, {.index = 1, .texture = at == 0U ? source : reduced[at - 1U]}},
-                        };
+                            .textures = {{.index = 0, .texture = reduced[at]}, {.index = 1, .texture = at == 0U ? source : reduced[at - 1U]}}};
                     }) | std::ranges::to<std::vector>();
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = reduced.back(),
                     .pixels = extent.pixels(),
                     .bytes = ((2U * reduced_pixels) - extent.pixels() - levels.back().pixels()) * sizeof(float),
-                    .complexity = extent.pixels(),
-                };
+                    .complexity = extent.pixels()};
             });
     });
 }

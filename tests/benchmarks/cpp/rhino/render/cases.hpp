@@ -8,10 +8,7 @@ namespace rasm::bench::render {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Transfer : std::uint8_t {
-    write,
-    read,
-};
+enum class Transfer : std::uint8_t { write, read };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

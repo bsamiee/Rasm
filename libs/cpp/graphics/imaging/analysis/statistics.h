@@ -4,11 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Reduction {
-    reduction_mean,
-    reduction_minimum,
-    reduction_maximum,
-} Reduction;
+typedef enum Reduction { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

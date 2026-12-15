@@ -118,8 +118,7 @@ auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type ==
 
 auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now) -> Pointer {
     double number = ON_UNSET_VALUE;
-    return {
-        .point = point,
+    return {.point = point,
         .ray = ray,
         .screen = screen,
         .snap = getter.and_then([](const CRhinoGetPoint& held) {
@@ -129,8 +128,7 @@ auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray
         .typed = getter && getter->NumberPreview(&number) ? std::optional{number} : std::nullopt,
         .pressure = pressure_of(event),
         .at = now,
-        .modifiers = modifiers_of(event),
-    };
+        .modifiers = modifiers_of(event)};
 }
 
 auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now)
@@ -200,12 +198,7 @@ auto Defined_drag::get(decltype(scene::Clock::now)& clock) -> std::expected<Drag
         contain([&] { ResetGrips(false); });
     }};
     const CRhinoGet::result result = GetPoint(nullptr, true);
-    const Drag_result ended{
-        .result = result,
-        .command = CommandResult(),
-        .number = result == CRhinoGet::number ? std::optional{Number()} : std::nullopt,
-        .view = borrowed(View()),
-    };
+    const Drag_result ended{.result = result, .command = CommandResult(), .number = result == CRhinoGet::number ? std::optional{Number()} : std::nullopt, .view = borrowed(View())};
     const auto complete = [&](CRhinoViewport& viewport) {
         const ON_2iPoint window = Point2d();
         return sample(viewport, Point(), borrowed(window == ON_2iPoint::Unset ? nullptr : &window), clock()).and_then([&](const Sampled& final) {
@@ -414,11 +407,9 @@ public:
     auto pane() const -> std::optional<Pane> override {
         return component().transform([this](std::uint32_t component) {
             const rasm_rhino_format& format = format_of(*list_, component);
-            return Pane{
-                .value = list_->values[component].current * scene::scale_of(format),
+            return Pane{.value = list_->values[component].current * scene::scale_of(format),
                 .distance = format.kind == rasm_rhino_format_kind_length,
-                .drawn = drag().transform([this](const Drag& held) { return list_->rows->parts[held.part].readout.count != 0U; }).value_or(false),
-            };
+                .drawn = drag().transform([this](const Drag& held) { return list_->rows->parts[held.part].readout.count != 0U; }).value_or(false)};
         });
     }
 
@@ -682,12 +673,7 @@ Gestures::Gestures(std::weak_ptr<scene::List> list,
     std::uint32_t document,
     std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered,
     std::function<void(Hold held, scene::Clock::time_point now)> ended)
-    : gesture_(std::make_shared<Gesture>(Gesture{
-          .list = std::move(list),
-          .entered = std::move(entered),
-          .ended = std::move(ended),
-          .document = document,
-      })) {
+    : gesture_(std::make_shared<Gesture>(Gesture{.list = std::move(list), .entered = std::move(entered), .ended = std::move(ended), .document = document})) {
     const std::shared_ptr<Gesture> gesture = gesture_;
     monitor_ = monitor_of(NSEventMaskRotate | NSEventMaskMagnify | NSEventMaskPressure, [gesture](NSEvent* event, scene::Clock::time_point now) { return handle_event(*gesture, event, now); });
 }
@@ -741,8 +727,7 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optio
 namespace {
 
 auto encode(const Event& event, std::span<const double> values) -> rasm_rhino_display_event {
-    return {
-        .values = values.data(),
+    return {.values = values.data(),
         .text = event.text.data(),
         .replacement = event.replacement ? &*event.replacement : nullptr,
         .value_count = values.size(),
@@ -754,8 +739,7 @@ auto encode(const Event& event, std::span<const double> values) -> rasm_rhino_di
         .kind = event.kind,
         .reserved = 0U,
         .parts = nullptr,
-        .part_count = 0U,
-    };
+        .part_count = 0U};
 }
 
 auto values_for(const scene::List& list, rasm_rhino_display_event_kind kind) -> std::vector<double> {
@@ -830,9 +814,9 @@ auto hold(scene::State&, const std::shared_ptr<scene::List>& list, std::uint32_t
         });
         Hold moved = subject.release();
         const auto close = [&](const Drag_result& ended) { return accepts(ended.result) ? result_of(drop(std::move(moved), subject.last_at())) : ended.command; };
-        return answer ? close(*answer) : result_of(std::unexpected{answer.error()});
+        return answer.transform(close).or_else([](Refusal refusal) { return std::expected<CRhinoCommand::result, Refusal>{result_of(std::unexpected{refusal})}; });
     };
-    const auto outcome = present(mouse.Viewport(), Refusal::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, viewport, pointer, serial); }).transform(run);
+    const auto outcome = present(mouse.Viewport(), Refusal::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, viewport, pointer, serial); }).and_then(run);
     return outcome ? *outcome : outcome.error() == Refusal::declined ? CRhinoCommand::nothing : CRhinoCommand::failure;
 }
 
@@ -925,14 +909,12 @@ struct Route {
     decltype(&ignore) run;
 };
 
-constexpr std::array routes{
-    Route{.kind = rasm_rhino_input_kind_passive, .run = ignore},
+constexpr std::array routes{Route{.kind = rasm_rhino_input_kind_passive, .run = ignore},
     Route{.kind = rasm_rhino_input_kind_press, .run = ignore},
     Route{.kind = rasm_rhino_input_kind_choose, .run = ignore},
     Route{.kind = rasm_rhino_input_kind_hold, .run = hold},
     Route{.kind = rasm_rhino_input_kind_enclose, .run = enclose},
-    Route{.kind = rasm_rhino_input_kind_carry, .run = carry},
-};
+    Route{.kind = rasm_rhino_input_kind_carry, .run = carry}};
 
 static_assert(scene::indexed(routes, &Route::kind));
 
@@ -1009,11 +991,9 @@ namespace {
 
 auto snap_reference(const CRhinoObjRef& reference) -> rasm_rhino_point_reference {
     const ON_COMPONENT_INDEX component = reference.GeometryComponentIndex();
-    return {
-        .target = {.document = reference.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(reference.ObjectUuid())},
+    return {.target = {.document = reference.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(reference.ObjectUuid())},
         .component_kind = static_cast<std::int32_t>(component.m_type),
-        .component_index = component.m_index,
-    };
+        .component_index = component.m_index};
 }
 
 auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, Refusal> {
@@ -1022,8 +1002,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, Refusal> 
     int tab_mode{};
     const bool tab_locked = getter.GetTabModeSettings(&tab_mode, &locked) && tab_mode != 0 && locked.IsValid();
     return require(event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || tab_locked, Refusal::declined).transform([&] {
-        return rasm_rhino_snap{
-            .point = std::bit_cast<rasm_rhino_point>(event.m_snap___point),
+        return rasm_rhino_snap{.point = std::bit_cast<rasm_rhino_point>(event.m_snap___point),
             .near_point = std::bit_cast<rasm_rhino_point>(event.m_near_point),
             .on = snap_reference(event.m_objref),
             .across = snap_reference(event.m_second_objref),
@@ -1038,8 +1017,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, Refusal> 
             .construction = event.m_bConstructionPointSnap,
             .inferred = event.m_bInferred,
             .tab_locked = tab_locked,
-            .reserved = 0U,
-        };
+            .reserved = 0U};
     });
 }
 

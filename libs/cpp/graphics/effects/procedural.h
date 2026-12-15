@@ -9,17 +9,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_field_basis : uint32_t {
-    shader_field_basis_gradient,
-    shader_field_basis_voronoi,
-    shader_field_basis_wave,
-} shader_field_basis;
+typedef enum shader_field_basis : uint32_t { shader_field_basis_gradient, shader_field_basis_voronoi, shader_field_basis_wave } shader_field_basis;
 
-typedef enum shader_grid_pattern : uint32_t {
-    shader_grid_pattern_grid,
-    shader_grid_pattern_dots,
-    shader_grid_pattern_checker,
-} shader_grid_pattern;
+typedef enum shader_grid_pattern : uint32_t { shader_grid_pattern_grid, shader_grid_pattern_dots, shader_grid_pattern_checker } shader_grid_pattern;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

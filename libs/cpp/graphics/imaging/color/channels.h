@@ -12,7 +12,7 @@ typedef enum Channel_source_code : uint32_t {
     channel_source_code_source_red,
     channel_source_code_source_green,
     channel_source_code_source_blue,
-    channel_source_code_source_alpha,
+    channel_source_code_source_alpha
 } Channel_source_code;
 
 // --- [MODELS] --------------------------------------------------------------------------

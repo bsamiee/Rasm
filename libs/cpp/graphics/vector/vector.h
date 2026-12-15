@@ -13,10 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_vector_fill_rule : uint16_t {
-    rasm_vector_fill_rule_non_zero = 0U,
-    rasm_vector_fill_rule_even_odd = 1U,
-} rasm_vector_fill_rule;
+typedef enum rasm_vector_fill_rule : uint16_t { rasm_vector_fill_rule_non_zero = 0U, rasm_vector_fill_rule_even_odd = 1U } rasm_vector_fill_rule;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

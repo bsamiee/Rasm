@@ -9,18 +9,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Grading_style_code {
-    grading_style_code_log,
-    grading_style_code_linear,
-    grading_style_code_video,
-} Grading_style_code;
+typedef enum Grading_style_code { grading_style_code_log, grading_style_code_linear, grading_style_code_video } Grading_style_code;
 
-typedef enum Zone_curve_code {
-    zone_curve_code_identity,
-    zone_curve_code_forward,
-    zone_curve_code_inverse,
-    zone_curve_code_tailed,
-} Zone_curve_code;
+typedef enum Zone_curve_code { zone_curve_code_identity, zone_curve_code_forward, zone_curve_code_inverse, zone_curve_code_tailed } Zone_curve_code;
 
 typedef enum Hue_curve_kind_code {
     hue_curve_kind_code_hue_hue,
@@ -30,7 +21,7 @@ typedef enum Hue_curve_kind_code {
     hue_curve_kind_code_sat_sat,
     hue_curve_kind_code_lum_lum,
     hue_curve_kind_code_sat_lum,
-    hue_curve_kind_code_hue_fx,
+    hue_curve_kind_code_hue_fx
 } Hue_curve_kind_code;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

@@ -73,8 +73,7 @@ auto rasm::bench::stop_trace() noexcept -> void { Tracing::record.store(&untrace
 
 auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
-    return {
-        .alloc_count = 0.0,
+    return {.alloc_count = 0.0,
         .alloc_bytes = 0.0,
         .live_bytes = 0.0,
         .peak_bytes = 0.0,
@@ -82,8 +81,7 @@ auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
         .objc_retain = unread,
         .objc_release = unread,
         .objc_autorelease = unread,
-        .objc_msg_send = unread,
-    };
+        .objc_msg_send = unread};
 }
 
 // --- [OPERATORS] -----------------------------------------------------------------------

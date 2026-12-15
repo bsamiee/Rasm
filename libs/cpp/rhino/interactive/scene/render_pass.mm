@@ -33,12 +33,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Pass : std::uint8_t {
-    occluded,
-    tested,
-    front,
-    cell,
-};
+enum class Pass : std::uint8_t { occluded, tested, front, cell };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -77,8 +72,6 @@ constinit thread_local std::optional<Cell_frame> Cell_frame::composed{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PASSES]
-
 auto paint_all(std::ranges::input_range auto&& entries, auto paint) -> std::expected<void, Refusal> {
     return std::ranges::fold_left(entries, std::expected<void, Refusal>{}, [&](std::expected<void, Refusal> prior, const auto& entry) {
         const auto drawn = pooled_catch(outcome_of, [&] { return std::invoke(paint, entry); });
@@ -103,13 +96,11 @@ auto with_depth(CRhinoDisplayPipeline& pipeline, Pass pass, std::invocable auto 
         const bool clipping = pipeline.EnableClippingPlanes(false);
         pipeline.PushDepthWriting(projected || pass == Pass::front);
         pipeline.SetDepthMode(projected ? DM_NEUTRAL : DM_ALWAYS_IN_FRONT);
-        const boost::scope::scope_exit restored{
-            [&pipeline, mode, clipping] noexcept {
-                pipeline.SetDepthMode(mode);
-                pipeline.PopDepthWriting();
-                pipeline.EnableClippingPlanes(clipping);
-            },
-        };
+        const boost::scope::scope_exit restored{[&pipeline, mode, clipping] noexcept {
+            pipeline.SetDepthMode(mode);
+            pipeline.PopDepthWriting();
+            pipeline.EnableClippingPlanes(clipping);
+        }};
         return std::invoke(drawn);
     };
     return pass == Pass::tested ? std::invoke(drawn) : overridden();
@@ -332,11 +323,9 @@ private:
             const Reader initial = reader.at(Source::initial);
             const auto ghost = [&] { return Layer{.reader = initial, .placed = canvas.prefix * part_frame_of(initial, canvas.view).sized, .look = fade(look, row.ghosted_opacity)}; };
             const auto focus = [&] { return Layer{.reader = reader, .placed = placed, .look = look_with(reader, part.style, rasm_rhino_style_state_focused, now)}; };
-            return std::array{
-                list_.get().interaction.held() == reader.part() && row.ghosted_opacity > 0.0 ? std::optional{ghost()} : std::nullopt,
+            return std::array{list_.get().interaction.held() == reader.part() && row.ghosted_opacity > 0.0 ? std::optional{ghost()} : std::nullopt,
                 list_.get().interaction.focused == reader.part() ? std::optional{focus()} : std::nullopt,
-                std::optional{Layer{.reader = reader, .placed = placed, .look = look}},
-            };
+                std::optional{Layer{.reader = reader, .placed = placed, .look = look}}};
         };
         const auto layers = pass_ == Pass::occluded ? obscured() : stacked();
         std::ranges::for_each(layers | std::views::join, [&](const Layer& layer) { draw_primitives(layer, canvas.view); });

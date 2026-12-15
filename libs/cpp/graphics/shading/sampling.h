@@ -10,15 +10,10 @@ typedef enum rasm_metal_wrap_mode_code {
     rasm_metal_wrap_mode_code_black,
     rasm_metal_wrap_mode_code_clamp,
     rasm_metal_wrap_mode_code_periodic,
-    rasm_metal_wrap_mode_code_mirror,
+    rasm_metal_wrap_mode_code_mirror
 } rasm_metal_wrap_mode_code;
 
-typedef enum rasm_metal_sampling_code {
-    rasm_metal_sampling_code_nearest,
-    rasm_metal_sampling_code_linear,
-    rasm_metal_sampling_code_cubic,
-    rasm_metal_sampling_code_lanczos,
-} rasm_metal_sampling_code;
+typedef enum rasm_metal_sampling_code { rasm_metal_sampling_code_nearest, rasm_metal_sampling_code_linear, rasm_metal_sampling_code_cubic, rasm_metal_sampling_code_lanczos } rasm_metal_sampling_code;
 
 #ifdef __METAL_VERSION__
 

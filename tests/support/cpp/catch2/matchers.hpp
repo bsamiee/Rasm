@@ -77,28 +77,24 @@ inline constexpr auto expected_refusal = [](auto error) static { return Expected
 template <std::ranges::input_range Range>
     requires(std::same_as<std::ranges::range_value_t<Range>, float> || std::same_as<std::ranges::range_value_t<Range>, double>)
 auto approx_vec(Range&& expected, double absolute, double relative) {
-    return Approx_vector_matcher{
-        std::ranges::to<std::vector>(std::forward<Range>(expected)),
+    return Approx_vector_matcher{std::ranges::to<std::vector>(std::forward<Range>(expected)),
         [absolute, relative]<typename Actual>(Actual actual, std::ranges::range_value_t<Range> wanted)
             requires(std::same_as<Actual, float> || std::same_as<Actual, double>)
         {
             return std::isfinite(actual) && std::isfinite(wanted)
                    && (Catch::Matchers::WithinAbs(static_cast<double>(wanted), absolute) || Catch::Matchers::WithinRel(static_cast<double>(wanted), relative)).match(static_cast<double>(actual));
         },
-        std::format("absolute <= {} or relative <= {}", absolute, relative),
-        };
+        std::format("absolute <= {} or relative <= {}", absolute, relative)};
 }
 
 template <std::ranges::input_range Range>
     requires(std::same_as<std::ranges::range_value_t<Range>, float> || std::same_as<std::ranges::range_value_t<Range>, double>)
 auto approx_vec(Range&& expected, std::uint64_t ulps) {
-    return Approx_vector_matcher{
-        std::ranges::to<std::vector>(std::forward<Range>(expected)),
+    return Approx_vector_matcher{std::ranges::to<std::vector>(std::forward<Range>(expected)),
         [ulps](std::same_as<std::ranges::range_value_t<Range>> auto actual, std::ranges::range_value_t<Range> wanted) {
             return std::isfinite(actual) && std::isfinite(wanted) && Catch::Matchers::WithinULP(wanted, ulps).match(static_cast<double>(actual));
         },
-        std::format("ULP distance <= {}", ulps),
-    };
+        std::format("ULP distance <= {}", ulps)};
 }
 
 }

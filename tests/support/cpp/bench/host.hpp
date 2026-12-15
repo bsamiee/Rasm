@@ -10,12 +10,7 @@ namespace rasm::bench {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Thermal : std::uint8_t {
-    nominal,
-    fair,
-    serious,
-    critical,
-};
+enum class Thermal : std::uint8_t { nominal, fair, serious, critical };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

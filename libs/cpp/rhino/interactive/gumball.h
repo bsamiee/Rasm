@@ -35,7 +35,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_control_flags : uint3
     rasm_rhino_gumball_control_flags_scale_z = 1U << 13U,
     rasm_rhino_gumball_control_flags_extrude_x = 1U << 14U,
     rasm_rhino_gumball_control_flags_extrude_y = 1U << 15U,
-    rasm_rhino_gumball_control_flags_extrude_z = 1U << 16U,
+    rasm_rhino_gumball_control_flags_extrude_z = 1U << 16U
 } rasm_rhino_gumball_control_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_menu : uint32_t {
@@ -50,7 +50,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_menu : uint32_t {
     rasm_rhino_gumball_menu_drag_strength = 1U << 11U,
     rasm_rhino_gumball_menu_drag_strength_popup = 1U << 12U,
     rasm_rhino_gumball_menu_auto_reset = 1U << 13U,
-    rasm_rhino_gumball_menu_align_view = 1U << 15U,
+    rasm_rhino_gumball_menu_align_view = 1U << 15U
 } rasm_rhino_gumball_menu;
 
 // --- [MODELS] --------------------------------------------------------------------------

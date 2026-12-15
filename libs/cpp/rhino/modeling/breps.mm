@@ -104,20 +104,19 @@ auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_
 auto edit_topology(const ON_Brep& source, const rasm_rhino_brep_topology_edit& edit) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     const auto& shape = edit.edit;
     return visit_enumerator(edit.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_brep_topology_kind_collapse_edge>) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-                const auto& [edge, vertex, close_gap, _] = shape.collapse;
-                return require(
-                    source.Edge({ON_COMPONENT_INDEX::brep_edge, edge}) != nullptr && (vertex == -1 || source.Vertex({ON_COMPONENT_INDEX::brep_vertex, vertex}) != nullptr), Refusal::out_of_range)
-                    .and_then([&] {
-                        return staged(source, [&](ON_Brep& edited) {
-                            const bool collapsed = edited.CollapseEdge(edge, close_gap, vertex);
-                            edited.Compact();
-                            edited.SetTolerancesBoxesAndFlags(true, true);
-                            return collapsed;
-                        });
-                    });
-            },
+        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_brep_topology_kind_collapse_edge>) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+                       const auto& [edge, vertex, close_gap, _] = shape.collapse;
+                       return require(source.Edge({ON_COMPONENT_INDEX::brep_edge, edge}) != nullptr && (vertex == -1 || source.Vertex({ON_COMPONENT_INDEX::brep_vertex, vertex}) != nullptr),
+                           Refusal::out_of_range)
+                           .and_then([&] {
+                               return staged(source, [&](ON_Brep& edited) {
+                                   const bool collapsed = edited.CollapseEdge(edge, close_gap, vertex);
+                                   edited.Compact();
+                                   edited.SetTolerancesBoxesAndFlags(true, true);
+                                   return collapsed;
+                               });
+                           });
+                   },
             [&](magic_enum::enum_constant<rasm_rhino_brep_topology_kind_disconnect_edge>) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
                 return require(source.Edge({ON_COMPONENT_INDEX::brep_edge, shape.edge}) != nullptr, Refusal::out_of_range).and_then([&] {
                     return staged(source, [&](ON_Brep& edited) { return edited.DisconnectEdgeFaces(shape.edge); });
@@ -129,8 +128,7 @@ auto edit_topology(const ON_Brep& source, const rasm_rhino_brep_topology_edit& e
                         return edited.RemoveNesting(shape.unnest.extract_single_segments, curves != rasm_rhino_unnest_curves_trims, curves != rasm_rhino_unnest_curves_edges);
                     });
                 });
-            },
-        });
+            }});
 }
 
 }

@@ -21,7 +21,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_pick_flags : uint32_t {
     rasm_rhino_pick_flags_pick_groups = 1U << 1U,
     rasm_rhino_pick_flags_ignore_selection = 1U << 2U,
     rasm_rhino_pick_flags_ignore_layer_locking = 1U << 3U,
-    rasm_rhino_pick_flags_ignore_layer_visibility = 1U << 4U,
+    rasm_rhino_pick_flags_ignore_layer_visibility = 1U << 4U
 } rasm_rhino_pick_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -55,15 +55,10 @@ typedef enum rasm_rhino_write_destination : uint32_t {
     rasm_rhino_write_destination_document,
     rasm_rhino_write_destination_export,
     rasm_rhino_write_destination_template,
-    rasm_rhino_write_destination_clipboard,
+    rasm_rhino_write_destination_clipboard
 } rasm_rhino_write_destination;
 
-typedef enum rasm_rhino_write_state : uint32_t {
-    rasm_rhino_write_state_idle,
-    rasm_rhino_write_state_writing,
-    rasm_rhino_write_state_succeeded,
-    rasm_rhino_write_state_failed,
-} rasm_rhino_write_state;
+typedef enum rasm_rhino_write_state : uint32_t { rasm_rhino_write_state_idle, rasm_rhino_write_state_writing, rasm_rhino_write_state_succeeded, rasm_rhino_write_state_failed } rasm_rhino_write_state;
 
 typedef struct rasm_rhino_document_write {
     rasm_rhino_write_destination destination;
@@ -108,7 +103,7 @@ typedef enum rasm_rhino_decal_operation : uint32_t {
     rasm_rhino_decal_operation_show,
     rasm_rhino_decal_operation_order,
     rasm_rhino_decal_operation_remove,
-    rasm_rhino_decal_operation_cull,
+    rasm_rhino_decal_operation_cull
 } rasm_rhino_decal_operation;
 
 typedef struct rasm_rhino_decal_edit {
@@ -146,7 +141,7 @@ typedef enum rasm_rhino_snapshot_operation : uint32_t {
     rasm_rhino_snapshot_operation_delete,
     rasm_rhino_snapshot_operation_user_text,
     rasm_rhino_snapshot_operation_client_enabled,
-    rasm_rhino_snapshot_operation_client_partial,
+    rasm_rhino_snapshot_operation_client_partial
 } rasm_rhino_snapshot_operation;
 
 typedef struct rasm_rhino_snapshot_change {
@@ -191,7 +186,7 @@ typedef enum rasm_rhino_history_value : uint32_t {
     rasm_rhino_history_value_points,
     rasm_rhino_history_value_vectors,
     rasm_rhino_history_value_colors,
-    rasm_rhino_history_value_strings,
+    rasm_rhino_history_value_strings
 } rasm_rhino_history_value;
 
 typedef struct rasm_rhino_history_input {

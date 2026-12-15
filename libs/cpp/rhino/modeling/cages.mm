@@ -31,11 +31,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Control_kind : std::uint8_t {
-    curves = 1,
-    surfaces = 2,
-    cage = 3,
-};
+enum class Control_kind : std::uint8_t { curves = 1, surfaces = 2, cage = 3 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -266,8 +262,7 @@ auto add_localizer(ON_MorphControl& control, const rasm_rhino_localizer& localiz
     const auto& [kind, _, support, falloff, shape] = localizer;
     const auto add = [&] {
         return visit_enumerator(kind,
-            Overloaded{
-                [&](magic_enum::enum_constant<rasm_rhino_localizer_kind_control>) -> std::expected<bool, Refusal> { return control.AddControlLocalizer(support, falloff); },
+            Overloaded{[&](magic_enum::enum_constant<rasm_rhino_localizer_kind_control>) -> std::expected<bool, Refusal> { return control.AddControlLocalizer(support, falloff); },
                 [&](magic_enum::enum_constant<rasm_rhino_localizer_kind_sphere>) -> std::expected<bool, Refusal> {
                     return point_of(shape.center).transform([&](ON_3dPoint point) { return control.AddSphereLocalizer(point, support, falloff); });
                 },
@@ -285,8 +280,7 @@ auto add_localizer(ON_MorphControl& control, const rasm_rhino_localizer& localiz
                         .and_then([](std::span<const rasm_rhino_plane> planes) { return decode_each(planes, plane_of); })
                         .and_then([](const std::vector<ON_Plane>& planes) { return simple_array_of(planes); })
                         .transform([&](const ON_SimpleArray<ON_Plane>& planes) { return planes.Count() > 0 && control.AddConvexPolygonLocalizer(planes, support, falloff); });
-                },
-            });
+                }});
     };
     return require(ON_IsValid(support) && support >= 0.0 && ON_IsValidPositiveNumber(falloff) && ON_IsValid(support + falloff), Refusal::invalid).and_then(add).and_then([](bool accepted) static {
         return require(accepted, Refusal::invalid);
@@ -351,8 +345,7 @@ auto shape_volume(ON_MorphControl& control, const rasm_rhino_cage_definition& de
 auto shape_control(ON_MorphControl& control, const rasm_rhino_control_definition& definition) -> std::expected<void, Refusal> {
     const auto& geometry = definition.geometry;
     return visit_enumerator(definition.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_control_kind_cage>) -> std::expected<void, Refusal> { return shape_volume(control, geometry.cage); },
+        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_control_kind_cage>) -> std::expected<void, Refusal> { return shape_volume(control, geometry.cage); },
             [&](magic_enum::enum_constant<rasm_rhino_control_kind_curves>) -> std::expected<void, Refusal> {
                 return build_from(
                     [&](const ON_NurbsCurve& origin, const ON_NurbsCurve& target) {
@@ -375,8 +368,7 @@ auto shape_control(ON_MorphControl& control, const rasm_rhino_control_definition
                     },
                     geometry_of<ON_Surface>(geometry.pair.origin),
                     geometry_of<ON_Surface>(geometry.pair.target));
-            },
-        });
+            }});
 }
 
 auto install_control(const CRhinoMorphControl& original, const ON_MorphControl& shape, bool grips) -> std::expected<rasm_rhino_uuid, Refusal> {

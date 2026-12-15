@@ -11,11 +11,7 @@ namespace rasm::rhino::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Parse_error : std::uint8_t {
-    invalid,
-    divide_by_zero,
-    overflow,
-};
+enum class Parse_error : std::uint8_t { invalid, divide_by_zero, overflow };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

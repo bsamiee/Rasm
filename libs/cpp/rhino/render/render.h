@@ -10,18 +10,14 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_bake_state : uint32_t {
-    rasm_rhino_bake_state_written,
-    rasm_rhino_bake_state_submitted,
-    rasm_rhino_bake_state_canceled,
-} rasm_rhino_bake_state;
+typedef enum rasm_rhino_bake_state : uint32_t { rasm_rhino_bake_state_written, rasm_rhino_bake_state_submitted, rasm_rhino_bake_state_canceled } rasm_rhino_bake_state;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_render_stage : uint32_t {
     rasm_rhino_render_stage_none = 0U,
     rasm_rhino_render_stage_early = 1U << 0U,
     rasm_rhino_render_stage_tone_mapping = 1U << 1U,
     rasm_rhino_render_stage_late = 1U << 2U,
-    rasm_rhino_render_stage_gamma = 1U << 3U,
+    rasm_rhino_render_stage_gamma = 1U << 3U
 } rasm_rhino_render_stage;
 
 typedef enum rasm_rhino_effect_context : uint32_t {
@@ -29,7 +25,7 @@ typedef enum rasm_rhino_effect_context : uint32_t {
     rasm_rhino_effect_context_realtime,
     rasm_rhino_effect_context_viewport,
     rasm_rhino_effect_context_thumbnail,
-    rasm_rhino_effect_context_hdr,
+    rasm_rhino_effect_context_hdr
 } rasm_rhino_effect_context;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_effect_histogram : uint32_t {
@@ -37,7 +33,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_effect_histogram : uint32_t {
     rasm_rhino_effect_histogram_before_early = 1U << 0U,
     rasm_rhino_effect_histogram_before_tone_mapping = 1U << 1U,
     rasm_rhino_effect_histogram_after_tone_mapping = 1U << 2U,
-    rasm_rhino_effect_histogram_after_late = 1U << 3U,
+    rasm_rhino_effect_histogram_after_late = 1U << 3U
 } rasm_rhino_effect_histogram;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_overlay_feature : uint32_t {
@@ -51,13 +47,10 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_overlay_feature : uint32_t {
     rasm_rhino_overlay_feature_annotations = 1U << 7U,
     rasm_rhino_overlay_feature_subd_wires = 1U << 8U,
     rasm_rhino_overlay_feature_section_fill = 1U << 9U,
-    rasm_rhino_overlay_feature_section_boundary = 1U << 10U,
+    rasm_rhino_overlay_feature_section_boundary = 1U << 10U
 } rasm_rhino_overlay_feature;
 
-typedef enum rasm_rhino_overlay_format : uint32_t {
-    rasm_rhino_overlay_format_rgba,
-    rasm_rhino_overlay_format_coverage,
-} rasm_rhino_overlay_format;
+typedef enum rasm_rhino_overlay_format : uint32_t { rasm_rhino_overlay_format_rgba, rasm_rhino_overlay_format_coverage } rasm_rhino_overlay_format;
 
 typedef enum rasm_rhino_render_file_result : uint32_t {
     rasm_rhino_render_file_result_success,
@@ -67,7 +60,7 @@ typedef enum rasm_rhino_render_file_result : uint32_t {
     rasm_rhino_render_file_result_write_fail,
     rasm_rhino_render_file_result_read_exception,
     rasm_rhino_render_file_result_write_exception,
-    rasm_rhino_render_file_result_wrong_renderer,
+    rasm_rhino_render_file_result_wrong_renderer
 } rasm_rhino_render_file_result;
 
 // --- [MODELS] --------------------------------------------------------------------------

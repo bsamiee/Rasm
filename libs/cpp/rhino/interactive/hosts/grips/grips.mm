@@ -248,12 +248,10 @@ public:
                 std::ranges::for_each(live(shown.list->rows), [&](const Defined_grip& grip) {
                     const CRhinoGripStatus* const status = settings.m_grip_status.At(grip.m_grip_index);
                     const scene::Mark_state marked = status == nullptr ? scene::Mark_state{.hidden = grip.IsHidden()}
-                                                                       : scene::Mark_state{
-                                                                             .selected = status->m_bHighlighted,
+                                                                       : scene::Mark_state{.selected = status->m_bHighlighted,
                                                                              .locked = status->m_bLocked,
                                                                              .hidden = !status->IsVisible(),
-                                                                             .tint = status->m_bAffectedBySoftTransform ? std::optional{settings.m_soft_transform_color} : std::nullopt,
-                                                                         };
+                                                                             .tint = status->m_bAffectedBySoftTransform ? std::optional{settings.m_soft_transform_color} : std::nullopt};
                     scene::mark(*shown.list, grip.part(), marked);
                 });
                 shown.draw(settings.m_dp, {.inputs = inputs_}, now);
@@ -289,8 +287,7 @@ public:
                     const auto parts = deleted | std::views::transform([&](int index) { return grips_[static_cast<std::size_t>(index)].part(); }) | std::ranges::to<std::vector>();
                     void* replacement = nullptr;
                     const auto accepted = !parts.empty() && m_owner_object != nullptr
-                                          && shown.list->registration.ask(rasm_rhino_display_event{
-                                              .values = nullptr,
+                                          && shown.list->registration.ask(rasm_rhino_display_event{.values = nullptr,
                                               .text = nullptr,
                                               .replacement = &replacement,
                                               .value_count = 0U,
@@ -302,8 +299,7 @@ public:
                                               .kind = rasm_rhino_display_event_kind_grips_deleted,
                                               .reserved = 0U,
                                               .parts = parts.data(),
-                                              .part_count = parts.size(),
-                                          });
+                                              .part_count = parts.size()});
                     return std::unique_ptr<CRhinoObject>{accepted ? static_cast<CRhinoObject*>(replacement) : nullptr};
                 })
                 .value_or(nullptr);
@@ -602,14 +598,12 @@ auto enable(const CRhinoObject& object,
 namespace {
 
 auto attach_grips(scene::State& scene_state, State& grips, rasm_rhino_handle list, const CRhinoObject& found, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal> {
-    const Grip_owner owner{
-        .display = scene_state.weak_from_this(),
+    const Grip_owner owner{.display = scene_state.weak_from_this(),
         .grips = grips.weak_from_this(),
         .list = list,
         .document = found.DocumentRuntimeSerialNumber(),
         .object = found.ModelObjectId(),
-        .token = grips.allocate_token(),
-    };
+        .token = grips.allocate_token()};
     return add_host(scene_state, [&](rasm_rhino_handle) {
         grips.reserve_owner();
         auto grips_host = std::make_unique<Grips_host>(owner, grips.weak_from_this());

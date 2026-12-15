@@ -50,14 +50,7 @@ namespace rasm::bench::imaging {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Content : std::uint8_t {
-    natural,
-    flat,
-    depth,
-    normals,
-    identities,
-    luma_ramp,
-};
+enum class Content : std::uint8_t { natural, flat, depth, normals, identities, luma_ramp };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -75,6 +68,12 @@ inline constexpr std::array<std::int64_t, 2> full_hd{1920, 1080};
 struct Field_program {
     rasm_metal_field_program_parameters layout;
     std::vector<std::byte> steps;
+};
+
+struct Program_step {
+    std::string function;
+    std::vector<std::byte> record;
+    std::vector<id<MTLAllocation>> reads{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,12 +101,8 @@ auto generator_of(const test::metal::Compute_harness& harness,
 
 auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content = Content::natural) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
-auto stitched_of(const test::metal::Compute_harness& harness,
-    Extent extent,
-    std::vector<std::string> steps,
-    std::span<const std::byte> records,
-    std::vector<id<MTLAllocation>> indirect = {},
-    Content content = Content::natural) -> std::expected<Gpu_workload, test::metal::Compute_error>;
+auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Content content = Content::natural)
+    -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
 auto filter_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::string entry, Content content) -> void;
 
@@ -129,6 +124,16 @@ auto record_bytes(const Payload& payload, std::span<const std::byte> trailing = 
 
 inline auto concat_records(std::span<const std::vector<std::byte>> records) -> std::vector<std::byte> { return records | std::views::join | std::ranges::to<std::vector>(); }
 
+inline auto step(std::string function, std::vector<id<MTLAllocation>> reads = {}) -> Program_step {
+    return {.function = std::move(function), .record = empty_record_bytes(), .reads = std::move(reads)};
+}
+
+template <typename Payload>
+    requires std::is_trivially_copyable_v<Payload>
+auto step(std::string function, const Payload& payload, std::vector<id<MTLAllocation>> reads = {}) -> Program_step {
+    return {.function = std::move(function), .record = record_bytes(payload), .reads = std::move(reads)};
+}
+
 constexpr auto identity_frame() noexcept -> rasm_metal_packed_float3x2 { return {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}}; }
 
 constexpr auto identity_mat4() noexcept -> rasm_metal_packed_float4x4 { return {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}; }
@@ -140,8 +145,7 @@ constexpr auto default_seed(std::uint32_t frame) noexcept -> rasm_metal_seed_par
 constexpr auto default_projection(
     Extent extent, rasm_metal_projection_code kind = rasm_metal_projection_code_rectilinear, std::optional<rasm_metal_lens_distortion_parameters> distortion = {}) noexcept
     -> rasm_metal_projection_parameters {
-    return rasm_metal_projection_parameters{
-        .kind = kind,
+    return rasm_metal_projection_parameters{.kind = kind,
         .upright = 1U,
         .width = extent.width,
         .height = extent.height,
@@ -154,15 +158,13 @@ constexpr auto default_projection(
         .sweep = 2.2F,
         .focal_ratio = 0.5F,
         .panini = {1.2F, 0.0F},
-        .alpha = 0.5F,
-    };
+        .alpha = 0.5F};
 }
 
 constexpr auto default_camera(Extent extent) noexcept -> rasm_metal_camera_parameters { return {.view_to_world = identity_mat4(), .lens = default_projection(extent)}; }
 
 constexpr auto default_noise(rasm_metal_noise_basis_code basis = rasm_metal_noise_basis_code_perlin) noexcept -> rasm_metal_noise_source_parameters {
-    return rasm_metal_noise_source_parameters{
-        .scale_x = 6.0F,
+    return rasm_metal_noise_source_parameters{.scale_x = 6.0F,
         .scale_y = 6.0F,
         .drift_x = 0.1F,
         .drift_y = 0.2F,
@@ -175,36 +177,28 @@ constexpr auto default_noise(rasm_metal_noise_basis_code basis = rasm_metal_nois
         .voronoi = {.feature = rasm_metal_voronoi_feature_code_f1, .exponent = 0.5F, .randomness = 1.0F, .smoothness = 0.25F},
         .gabor = {.frequency = 0.5F, .anisotropy = 0.5F, .orientation = 0.25F},
         .magic = {.depth = 2U},
-        .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0.5F, .detail_scale = 2.0F},
-    };
+        .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0.5F, .detail_scale = 2.0F}};
 }
 
 constexpr auto default_style() noexcept -> Grading_style_parameters {
-    return Grading_style_parameters{
-        .saturation_scale = 1.0F,
+    return Grading_style_parameters{.saturation_scale = 1.0F,
         .style = grading_style_code_video,
-        .encoding =
-            {
-                .log2_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
-                .log_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
-                .lin_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
-                .lin_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
-                .has_camera = 0U,
-                .lin_side_break = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
-                .linear_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
-            },
-    };
+        .encoding = {.log2_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .log_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .lin_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .lin_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .has_camera = 0U,
+            .lin_side_break = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .linear_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}};
 }
 
 constexpr auto centered(std::uint32_t width, std::uint32_t height) noexcept -> Convolution {
-    return Convolution{
-        .width = width,
+    return Convolution{.width = width,
         .height = height,
         .origin_x = -static_cast<std::int32_t>(width / 2U),
         .origin_y = -static_cast<std::int32_t>(height / 2U),
         .across = rasm_metal_wrap_mode_code_clamp,
-        .down = rasm_metal_wrap_mode_code_clamp,
-    };
+        .down = rasm_metal_wrap_mode_code_clamp};
 }
 
 auto sort_group_of(std::uint32_t width) -> MTLSize;

@@ -260,11 +260,10 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopObjectColor(); }};
         std::invoke(drawn);
     };
-    geometry.visit(Overloaded{
-        [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
-            std::ranges::for_each(
-                point_style(look, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
-        },
+    geometry.visit(Overloaded{[&](const std::shared_ptr<const ON_PointCloud>& cloud) {
+                                  std::ranges::for_each(point_style(look, outline.has_value()),
+                                      [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
+                              },
         [&](const std::shared_ptr<const ON_Mesh>& mesh) {
             std::ranges::for_each(
                 material, [&](const CDisplayPipelineMaterial& prepared) { pipeline.DrawShadedMeshes(std::array{mesh.get()}.data(), 1, &prepared, std::array{&built.filled}.data()); });
@@ -286,8 +285,7 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         [&](const std::shared_ptr<const ON_Light>& light) { pipeline.DrawLight(*light, stroke); },
         [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
         [&]<One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
-        []<One_of<ON_Curve, ON_Hatch, ON_Viewport> Built>(const std::shared_ptr<const Built>&) {},
-    });
+        []<One_of<ON_Curve, ON_Hatch, ON_Viewport> Built>(const std::shared_ptr<const Built>&) {}});
 }
 
 }
@@ -296,11 +294,10 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
 
 auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
-    list.rows->primitives[primitive].shape.visit(Overloaded{
-        [&](const rasm_rhino_geometry_primitive& geometry) {
-            draw_cache(state, reader, primitive, look, view, pipeline);
-            draw_geometry(pipeline, reader, list.rows->geometries[geometry.geometry], built, look);
-        },
+    list.rows->primitives[primitive].shape.visit(Overloaded{[&](const rasm_rhino_geometry_primitive& geometry) {
+                                                                draw_cache(state, reader, primitive, look, view, pipeline);
+                                                                draw_geometry(pipeline, reader, list.rows->geometries[geometry.geometry], built, look);
+                                                            },
         [&](const rasm_rhino_label&) {
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill != nullptr; });
             std::ranges::for_each(accepted_labels(reader, primitive), [&](const Candidate& candidate) {
@@ -319,8 +316,7 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
             });
         },
         [&](const rasm_rhino_place& point) { draw(pipeline, std::array{place_of(reader, point)}, look); },
-        [&](const One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); },
-    });
+        [&](const One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }});
 }
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void {

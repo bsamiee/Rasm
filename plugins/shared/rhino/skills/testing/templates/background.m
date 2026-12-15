@@ -214,8 +214,7 @@ static void refuse_window(NSString* kind, NSWindow* window) {
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void* replacement;
     const void* original;
-} interposed[] = {
-    {(const void*)copy_app_value, (const void*)CFPreferencesCopyAppValue},
+} interposed[] = {{(const void*)copy_app_value, (const void*)CFPreferencesCopyAppValue},
     {(const void*)set_app_value, (const void*)CFPreferencesSetAppValue},
     {(const void*)app_synchronize, (const void*)CFPreferencesAppSynchronize},
     {(const void*)get_app_boolean_value, (const void*)CFPreferencesGetAppBooleanValue},
@@ -224,8 +223,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     {(const void*)set_value, (const void*)CFPreferencesSetValue},
     {(const void*)synchronize, (const void*)CFPreferencesSynchronize},
     {(const void*)copy_key_list, (const void*)CFPreferencesCopyKeyList},
-    {(const void*)transform_process_type, (const void*)TransformProcessType},
-};
+    {(const void*)transform_process_type, (const void*)TransformProcessType}};
 
 static void exchange(Class owner, SEL original, SEL replacement) {
     Method from = class_getInstanceMethod(owner, original);

@@ -22,12 +22,10 @@ typedef enum rasm_metal_distance_field_code {
     rasm_metal_distance_field_code_union,
     rasm_metal_distance_field_code_difference,
     rasm_metal_distance_field_code_intersection,
-    rasm_metal_distance_field_code_morph,
+    rasm_metal_distance_field_code_morph
 } rasm_metal_distance_field_code;
 
-typedef enum rasm_metal_field_limit {
-    rasm_metal_field_limit_stack = 8,
-} rasm_metal_field_limit;
+typedef enum rasm_metal_field_limit { rasm_metal_field_limit_stack = 8 } rasm_metal_field_limit;
 
 typedef enum rasm_metal_spot_function_code {
     rasm_metal_spot_function_code_round,
@@ -36,7 +34,7 @@ typedef enum rasm_metal_spot_function_code {
     rasm_metal_spot_function_code_square,
     rasm_metal_spot_function_code_line,
     rasm_metal_spot_function_code_wavy_line,
-    rasm_metal_spot_function_code_cross,
+    rasm_metal_spot_function_code_cross
 } rasm_metal_spot_function_code;
 
 // --- [MODELS] --------------------------------------------------------------------------

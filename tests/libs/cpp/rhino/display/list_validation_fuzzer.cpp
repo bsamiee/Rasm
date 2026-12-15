@@ -35,16 +35,9 @@ using rasm::rhino::scene::validate_list_rows;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Scenario : std::uint8_t {
-    characters,
-    postfix,
-};
+enum class Scenario : std::uint8_t { characters, postfix };
 
-enum class Token : std::uint8_t {
-    literal,
-    add,
-    unknown,
-};
+enum class Token : std::uint8_t { literal, add, unknown };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -65,11 +58,9 @@ struct Scenario_row {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-constexpr std::array token_rows{
-    Token_row{.token = Token::literal, .kind = rasm_rhino_operation_kind_constant},
+constexpr std::array token_rows{Token_row{.token = Token::literal, .kind = rasm_rhino_operation_kind_constant},
     Token_row{.token = Token::add, .kind = rasm_rhino_operation_kind_add},
-    Token_row{.token = Token::unknown, .kind = std::bit_cast<rasm_rhino_operation_kind>(99U)},
-};
+    Token_row{.token = Token::unknown, .kind = std::bit_cast<rasm_rhino_operation_kind>(99U)}};
 static_assert(indexed(token_rows, &Token_row::token));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -137,10 +128,7 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     return valid ? (stack_matches ? std::nullopt : std::optional<std::string_view>{"postfix maximum stack and deduplication"}) : std::optional<std::string_view>{"postfix grammar"};
 }
 
-constexpr std::array scenarios{
-    Scenario_row{.scenario = Scenario::characters, .run = &characters},
-    Scenario_row{.scenario = Scenario::postfix, .run = &programs},
-};
+constexpr std::array scenarios{Scenario_row{.scenario = Scenario::characters, .run = &characters}, Scenario_row{.scenario = Scenario::postfix, .run = &programs}};
 static_assert(indexed(scenarios, &Scenario_row::scenario));
 
 }

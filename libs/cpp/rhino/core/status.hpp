@@ -22,7 +22,7 @@ enum class Refusal : std::uint8_t {
     mismatched = rasm_rhino_status_mismatched,
     unsupported = rasm_rhino_status_unsupported,
     out_of_memory = rasm_rhino_status_out_of_memory,
-    failed = rasm_rhino_status_failed,
+    failed = rasm_rhino_status_failed
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

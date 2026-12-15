@@ -8,10 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Lower_segment_code {
-    lower_segment_code_logarithmic,
-    lower_segment_code_power,
-} Lower_segment_code;
+typedef enum Lower_segment_code { lower_segment_code_logarithmic, lower_segment_code_power } Lower_segment_code;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

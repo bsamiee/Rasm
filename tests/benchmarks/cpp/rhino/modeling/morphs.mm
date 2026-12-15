@@ -60,20 +60,12 @@ auto points_of(std::size_t count, Deterministic_lcg& lcg) -> std::vector<rasm_rh
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(count)};
     const auto lattice = lattice_of(lcg);
     const auto world_to_unit = ON_Xform::TranslationTransformation(0.5, 0.5, 0.5) * ON_Xform::DiagonalTransformation(0.5 / half_extent);
-    const rasm_rhino_morph_definition definition{
-        .kind = rasm_rhino_morph_kind_lattice,
+    const rasm_rhino_morph_definition definition{.kind = rasm_rhino_morph_kind_lattice,
         .reserved = 0U,
-        .source =
-            {
-                .lattice =
-                    {
-                        .world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
-                        .cv_count = {lattice_side, lattice_side, lattice_side},
-                        .count = static_cast<std::uint32_t>(lattice.size()),
-                        .points = lattice.data(),
-                    },
-            },
-    };
+        .source = {.lattice = {.world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
+                       .cv_count = {lattice_side, lattice_side, lattice_side},
+                       .count = static_cast<std::uint32_t>(lattice.size()),
+                       .points = lattice.data()}}};
     std::unique_ptr<void, Releases<rasm_rhino_morph_destroy>> morph;
     const auto created = rasm_rhino_morph_create(&definition, std::out_ptr(morph));
     const auto points = points_of(count, lcg);

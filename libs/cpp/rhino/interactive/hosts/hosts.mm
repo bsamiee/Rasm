@@ -12,13 +12,11 @@ namespace rasm::rhino::hosts {
 auto add(scene::State& scene, ui::State& ui, widgets::State& widgets, grips::State& grips, rasm_rhino_handle list, const rasm_rhino_host& spec, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, Refusal> {
     return visit_enumerator(spec.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_overlay>) { return ui::add_ui_object(scene, ui, list, spec.data.overlay, now); },
+        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_host_kind_overlay>) { return ui::add_ui_object(scene, ui, list, spec.data.overlay, now); },
             [&](magic_enum::enum_constant<rasm_rhino_host_kind_widget>) { return widgets::add_object(scene, widgets, grips, list, spec.data.widget); },
             [&](magic_enum::enum_constant<rasm_rhino_host_kind_phantom>) { return widgets::add_phantom(scene, widgets, grips, list, spec.data.phantom); },
             [&](magic_enum::enum_constant<rasm_rhino_host_kind_grips>) { return grips::attach_grips(scene, grips, list, spec.data.grips, now); },
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_conduit>) { return scene::add_conduit(scene, list, spec.data.conduit); },
-        });
+            [&](magic_enum::enum_constant<rasm_rhino_host_kind_conduit>) { return scene::add_conduit(scene, list, spec.data.conduit); }});
 }
 
 }

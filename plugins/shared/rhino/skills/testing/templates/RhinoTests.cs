@@ -17,8 +17,8 @@ public sealed class SlabTests {
 
     private const double Tolerance = 0.001;
 
-    private static Brep Slab(double width, double depth, double height) =>
-        Assert.IsType<Brep>(Slabs.Extrude(new Rectangle3d(Plane.WorldXY, width, depth).ToNurbsCurve(), height, Tolerance));
+    private static Brep Slab(double width, double depth, double height)
+        => Assert.IsType<Brep>(Slabs.Extrude(new Rectangle3d(Plane.WorldXY, width, depth).ToNurbsCurve(), height, Tolerance));
 
     // --- [GEOMETRY]
 

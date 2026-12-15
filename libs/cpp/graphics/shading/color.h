@@ -12,7 +12,7 @@ typedef enum rasm_metal_display_encoding : uint32_t {
     rasm_metal_display_encoding_linear_srgb,
     rasm_metal_display_encoding_linear_display_p3,
     rasm_metal_display_encoding_display_p3,
-    rasm_metal_display_encoding_srgb,
+    rasm_metal_display_encoding_srgb
 } rasm_metal_display_encoding;
 
 static_assert(sizeof(rasm_metal_display_encoding) == 4U);

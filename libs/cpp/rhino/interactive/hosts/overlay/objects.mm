@@ -75,8 +75,7 @@ auto Defined_user_interface_object<Base>::port_at(const CRhinoMouseEventArgs& mo
 template <std::derived_from<CRhinoUserInterfaceObject> Base>
 auto Defined_user_interface_object<Base>::hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current, std::optional<ON_4iRect> port) -> std::optional<Part> {
     const auto pick = [&] {
-        const Mouse_key key{
-            .viewport = borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(0U),
+        const Mouse_key key{.viewport = borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(0U),
             .frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
             .revision = std::ranges::fold_left(current,
                 owner.layout_revision,
@@ -84,14 +83,10 @@ auto Defined_user_interface_object<Base>::hit(const Overlay& owner, const CRhino
                     const std::shared_ptr<scene::List> list = owner.list_of(target.list);
                     return scene::mixed(digest, list == nullptr ? 0U : list->revision);
                 }),
-            .at = mouse.MousePositionDP(),
-        };
+            .at = mouse.MousePositionDP()};
         return scene::current(last_hit_, key, [&](const Mouse_key&) { return locate_in(owner, mouse, current, port); }).part;
     };
-    const bool solving = owner.gesture.visit(Overloaded{
-        [](const Solving&) { return true; },
-        [](const One_of<std::monostate, Waiting, Running, Pressing, Stepping> auto&) { return false; },
-    });
+    const bool solving = owner.gesture.visit(Overloaded{[](const Solving&) { return true; }, [](const One_of<std::monostate, Waiting, Running, Pressing, Stepping> auto&) { return false; }});
     return last_hit_ && solving ? last_hit_->part : pick();
 }
 
@@ -429,18 +424,14 @@ auto Overlay::attach(const std::shared_ptr<scene::List>& list) -> std::expected<
 auto Overlay::detach(rasm_rhino_handle list, std::optional<scene::Clock::time_point> now) -> void {
     const scene::Clock::time_point timestamp = now.value_or(last_at);
     const std::shared_ptr<scene::List> ended = list_of(list);
-    const bool concerned = gesture.visit(Overloaded{
-        [](const One_of<std::monostate, Running> auto&) { return false; },
+    const bool concerned = gesture.visit(Overloaded{[](const One_of<std::monostate, Running> auto&) { return false; },
         [list](const Pressing& pressing) { return pressing.part.list == list; },
         [&ended](const One_of<Solving, Stepping> auto& active) { return active.held->list == ended; },
         [&](const Waiting& waiting) {
-            return waiting.visit(Overloaded{
-                [](const Raising&) { return false; },
+            return waiting.visit(Overloaded{[](const Raising&) { return false; },
                 [list](const Dragging& dragging) { return dragging.list == list; },
-                [&ended](const Committing& committing) { return committing.held->list == ended; },
-            });
-        },
-    });
+                [&ended](const Committing& committing) { return committing.held->list == ended; }});
+        }});
     const auto ending = [&] { return borrowed(concerned ? &gesture : nullptr); };
     std::ranges::for_each(ending(), [&](Gesture& held) { abandon(*this, held, timestamp); });
     focus = std::exchange(focus, std::nullopt).and_then([list](Focus held) { return held.part.list == list ? std::nullopt : std::optional{std::move(held)}; });
@@ -527,14 +518,7 @@ namespace {
 
 auto binding_of(const rasm_rhino_overlay& overlay) -> std::expected<Binding, Refusal> {
     const auto viewport = std::bit_cast<ON_UUID>(overlay.viewport);
-    return build_from(
-        [&overlay](unsigned int document, unsigned int bound) {
-            return Binding{
-                .owner = std::bit_cast<ON_UUID>(overlay.owner),
-                .document = document,
-                .viewport = bound,
-            };
-        },
+    return build_from([&overlay](unsigned int document, unsigned int bound) { return Binding{.owner = std::bit_cast<ON_UUID>(overlay.owner), .document = document, .viewport = bound}; },
         overlay.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<unsigned int, Refusal>{CRhinoDoc::NullRuntimeSerialNumber}
                                                                : document_of(overlay.document).and_then([](const CRhinoDoc& document) -> std::expected<unsigned int, Refusal> {
                                                                      return require(!document.IsHeadless(), Refusal::unsupported).transform([&document] { return document.RuntimeSerialNumber(); });

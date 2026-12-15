@@ -15,7 +15,7 @@ typedef enum rasm_metal_projection_code {
     rasm_metal_projection_code_equidistant,
     rasm_metal_projection_code_equisolid,
     rasm_metal_projection_code_stereographic,
-    rasm_metal_projection_code_panini,
+    rasm_metal_projection_code_panini
 } rasm_metal_projection_code;
 
 // --- [MODELS] --------------------------------------------------------------------------

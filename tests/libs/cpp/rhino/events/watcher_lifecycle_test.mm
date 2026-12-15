@@ -48,10 +48,7 @@ using rasm::test::expected_refusal;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr Watch subscription{
-    .product = ON_UUID{.Data1 = 0x18327BA4U, .Data2 = 0x765U, .Data3 = 0x891U, .Data4 = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}},
-    .subject = {},
-    .headless = rasm_rhino_headless_flags_documents,
-};
+    .product = ON_UUID{.Data1 = 0x18327BA4U, .Data2 = 0x765U, .Data3 = 0x891U, .Data4 = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}}, .subject = {}, .headless = rasm_rhino_headless_flags_documents};
 
 constexpr auto invalid_kind = std::bit_cast<rasm_rhino_event_kind>(std::numeric_limits<std::uint32_t>::max());
 constexpr auto invalid_headless = std::bit_cast<rasm_rhino_headless_flags>((std::uint32_t{1} << 31U) | std::to_underlying(rasm_rhino_headless_flags_documents));
@@ -78,45 +75,37 @@ struct Observed_events {
     unsigned releases{};
 
     auto callbacks() -> rasm_rhino_event_watcher_callbacks {
-        return {
-            .on =
-                [](void* context, const rasm_rhino_event* event) static {
-                    static_cast<Observed_events*>(context)->values.push_back(event->value);
-                    return rasm_rhino_status_done;
-                },
+        return {.on =
+                    [](void* context, const rasm_rhino_event* event) static {
+                        static_cast<Observed_events*>(context)->values.push_back(event->value);
+                        return rasm_rhino_status_done;
+                    },
             .released = [](void* context) static { ++static_cast<Observed_events*>(context)->releases; },
             .context = this,
             .observe_inline = false,
-            .reserved = {},
-        };
+            .reserved = {}};
     }
 };
 
-enum class Callback_step : std::uint8_t {
-    entered,
-    returning,
-    released,
-};
+enum class Callback_step : std::uint8_t { entered, returning, released };
 
 struct Reentrant_callback {
     Subscription* registration{};
     std::vector<Callback_step> steps{};
 
     auto callbacks() -> rasm_rhino_event_watcher_callbacks {
-        return {
-            .on =
-                [](void* context, const rasm_rhino_event*) static {
-                    auto& held = *static_cast<Reentrant_callback*>(context);
-                    held.steps.push_back(Callback_step::entered);
-                    held.registration->release();
-                    held.steps.push_back(Callback_step::returning);
-                    return rasm_rhino_status_done;
-                },
+        return {.on =
+                    [](void* context, const rasm_rhino_event*) static {
+                        auto& held = *static_cast<Reentrant_callback*>(context);
+                        held.steps.push_back(Callback_step::entered);
+                        held.registration->release();
+                        held.steps.push_back(Callback_step::returning);
+                        return rasm_rhino_status_done;
+                    },
             .released = [](void* context) static { static_cast<Reentrant_callback*>(context)->steps.push_back(Callback_step::released); },
             .context = this,
             .observe_inline = false,
-            .reserved = {},
-        };
+            .reserved = {}};
     }
 };
 
@@ -159,13 +148,11 @@ TEST_CASE("Every declared event kind has exactly one SDK watcher family covering
 }
 
 TEST_CASE("A malformed watch is refused as invalid without acquiring callback ownership", "[unit]") {
-    const auto [selected, headless, subject] = GENERATE(table<std::uint64_t, rasm_rhino_headless_flags, ON_UUID>({
-        {0U, rasm_rhino_headless_flags_documents, ON_nil_uuid},
+    const auto [selected, headless, subject] = GENERATE(table<std::uint64_t, rasm_rhino_headless_flags, ON_UUID>({{0U, rasm_rhino_headless_flags_documents, ON_nil_uuid},
         {bit_for(rasm_rhino_event_kind_delete_layer_check) | (std::uint64_t{1U} << 50U), rasm_rhino_headless_flags_documents, ON_nil_uuid},
         {bit_for(rasm_rhino_event_kind_delete_layer_check), invalid_headless, ON_nil_uuid},
         {bit_for(rasm_rhino_event_kind_delete_layer_check), rasm_rhino_headless_flags_documents, subscription.product},
-        {bit_for(rasm_rhino_event_kind_render_window_channel), rasm_rhino_headless_flags_documents, ON_nil_uuid},
-    }));
+        {bit_for(rasm_rhino_event_kind_render_window_channel), rasm_rhino_headless_flags_documents, ON_nil_uuid}}));
     CAPTURE(selected, std::to_underlying(headless), ON_UuidIsNil(subject));
     Observed_events observed;
     {
@@ -276,8 +263,7 @@ TEST_CASE("A State releases a subscription once on release and every remaining o
 TEST_CASE("Event encoding places each borrowed span, count, and scalar in its own field", "[unit]") {
     constexpr rasm_rhino_uuid first{.data1 = 0x4A51U, .data2 = 0x33U, .data3 = 0x75U, .data4 = {1U, 9U, 7U, 2U, 8U, 4U, 3U, 5U}};
     constexpr rasm_rhino_uuid second{.data1 = 0x19U, .data2 = 0x58U, .data3 = 0x26U, .data4 = {9U, 1U, 4U, 3U, 8U, 5U, 6U, 2U}};
-    const Event event{
-        .numbers = {17U, 29U, 43U},
+    const Event event{.numbers = {17U, 29U, 43U},
         .ids = {first, second},
         .text = {0x41U, 0xD83DU, 0xDE00U, 0U, 0x5AU},
         .split = 1U,
@@ -287,8 +273,7 @@ TEST_CASE("Event encoding places each borrowed span, count, and scalar in its ow
         .value = 23U,
         .previous = 41U,
         .index = -19,
-        .flag = true,
-    };
+        .flag = true};
     std::array<std::int32_t, 6> layers{123, 5, 11, 19, 23, 456};
     const auto selected = std::span{layers}.subspan(1U, 4U);
     const auto encoded = event.encode(rasm_rhino_event_kind_delete_layer_check, selected);

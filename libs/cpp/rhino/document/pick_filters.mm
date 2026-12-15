@@ -68,12 +68,9 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
     const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
     return build_from(
         [&description](std::uint32_t parent, std::span<const rasm_rhino_uuid> ids, std::uint32_t styles) {
-            return Pick_rule{
-                .attributes = parent,
-                .types = description.types,
-                .styles = styles,
-                .ids = ids | std::views::transform([](rasm_rhino_uuid id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>(),
-            };
+            return Pick_rule{.attributes = parent, .types = description.types, .styles = styles, .ids = ids | std::views::transform([](rasm_rhino_uuid id) static {
+                                 return std::bit_cast<ON_UUID>(id);
+                             }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()};
         },
         require((attributes & ~parent_attributes) == 0U, Refusal::invalid).transform([attributes] { return attributes; }),
         elements_of(description.ids, description.id_count),
@@ -121,15 +118,13 @@ private:
         std::uint32_t accepted{};
         return !registration_
                || (registration_
-                       ->ask(rasm_rhino_pick_filter_event{
-                           .accepted = &accepted,
+                       ->ask(rasm_rhino_pick_filter_event{.accepted = &accepted,
                            .object = object.RuntimeSerialNumber(),
                            .object_type = std::to_underlying(object.ObjectType()),
                            .view = CRhinoView::RuntimeSerialNumber(context.m_view),
                            .style = std::to_underlying(context.m_pick_style),
                            .mode = std::to_underlying(context.m_pick_mode),
-                           .flags = flags,
-                       })
+                           .flags = flags})
                        .has_value()
                    && accepted != 0U);
     }

@@ -76,39 +76,29 @@ struct Denoise_job {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array statuses{
-    Row{.key = oidn::Error::None, .value = rasm_metal_status_done},
+constexpr std::array statuses{Row{.key = oidn::Error::None, .value = rasm_metal_status_done},
     Row{.key = oidn::Error::OutOfMemory, .value = rasm_metal_status_out_of_memory},
     Row{.key = oidn::Error::InvalidArgument, .value = rasm_metal_status_invalid},
     Row{.key = oidn::Error::InvalidOperation, .value = rasm_metal_status_invalid},
-    Row{.key = oidn::Error::UnsupportedHardware, .value = rasm_metal_status_unsupported},
-};
+    Row{.key = oidn::Error::UnsupportedHardware, .value = rasm_metal_status_unsupported}};
 
-constexpr std::array qualities{
-    Row{.key = rasm_metal_denoise_quality_fast, .value = oidn::Quality::Fast},
+constexpr std::array qualities{Row{.key = rasm_metal_denoise_quality_fast, .value = oidn::Quality::Fast},
     Row{.key = rasm_metal_denoise_quality_balanced, .value = oidn::Quality::Balanced},
-    Row{.key = rasm_metal_denoise_quality_high, .value = oidn::Quality::High},
-};
+    Row{.key = rasm_metal_denoise_quality_high, .value = oidn::Quality::High}};
 
-constexpr std::array pixel_layouts{
-    Row{.key = rasm_metal_pixel_format_float4, .value = Pixel_layout{.format = oidn::Format::Float3, .stride = 4U * sizeof(float)}},
-    Row{.key = rasm_metal_pixel_format_half4, .value = Pixel_layout{.format = oidn::Format::Half3, .stride = 4U * sizeof(std::uint16_t)}},
-};
+constexpr std::array pixel_layouts{Row{.key = rasm_metal_pixel_format_float4, .value = Pixel_layout{.format = oidn::Format::Float3, .stride = 4U * sizeof(float)}},
+    Row{.key = rasm_metal_pixel_format_half4, .value = Pixel_layout{.format = oidn::Format::Half3, .stride = 4U * sizeof(std::uint16_t)}}};
 
-constexpr std::array beauty_options{
-    Filter_option{.name = "hdr", .flag = rasm_metal_denoise_flags_ldr_srgb, .when = false},
+constexpr std::array beauty_options{Filter_option{.name = "hdr", .flag = rasm_metal_denoise_flags_ldr_srgb, .when = false},
     Filter_option{.name = "srgb", .flag = rasm_metal_denoise_flags_ldr_srgb, .when = true},
-    Filter_option{.name = "cleanAux", .flag = rasm_metal_denoise_flags_clean_aux, .when = true},
-};
+    Filter_option{.name = "cleanAux", .flag = rasm_metal_denoise_flags_clean_aux, .when = true}};
 
 constexpr std::array lightmap_options{Filter_option{.name = "directional", .flag = rasm_metal_denoise_flags_directional, .when = true}};
 
-constexpr std::array kinds{
-    Row{.key = rasm_metal_denoise_kind_beauty, .value = Filter_kind{.type = "RT", .primary = "color", .options = beauty_options, .scaled = true, .guided = true}},
+constexpr std::array kinds{Row{.key = rasm_metal_denoise_kind_beauty, .value = Filter_kind{.type = "RT", .primary = "color", .options = beauty_options, .scaled = true, .guided = true}},
     Row{.key = rasm_metal_denoise_kind_lightmap, .value = Filter_kind{.type = "RTLightmap", .primary = "color", .options = lightmap_options, .scaled = true, .guided = false}},
     Row{.key = rasm_metal_denoise_kind_albedo, .value = Filter_kind{.type = "RT", .primary = "albedo", .options = {}, .scaled = false, .guided = false}},
-    Row{.key = rasm_metal_denoise_kind_normal, .value = Filter_kind{.type = "RT", .primary = "normal", .options = {}, .scaled = false, .guided = false}},
-};
+    Row{.key = rasm_metal_denoise_kind_normal, .value = Filter_kind{.type = "RT", .primary = "normal", .options = {}, .scaled = false, .guided = false}}};
 
 static_assert(std::ranges::equal(kinds, std::views::indices(kinds.size()), {}, [](const auto& row) static { return std::to_underlying(row.key); }));
 
@@ -164,32 +154,23 @@ auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<
     const auto kind = value_of(kinds, request.kind);
     const auto image = (__bridge id<MTLBuffer>)request.image_buffer;
     const std::array<id<MTLBuffer> _Nullable, 4> images{
-        image,
-        request.output_buffer != nullptr ? (__bridge id<MTLBuffer>)request.output_buffer : image,
-        (__bridge id<MTLBuffer>)request.albedo_buffer,
-        (__bridge id<MTLBuffer>)request.normal_buffer,
-    };
+        image, request.output_buffer != nullptr ? (__bridge id<MTLBuffer>)request.output_buffer : image, (__bridge id<MTLBuffer>)request.albedo_buffer, (__bridge id<MTLBuffer>)request.normal_buffer};
     const auto holds_extent = [&](id<MTLBuffer> _Nullable buffer) { return buffer == nil || buffer.length / layout->stride / request.height >= request.width; };
     const bool valid = image != nil && layout && quality && kind && request.reserved == 0U && request.width != 0U && request.height != 0U && std::isfinite(request.input_scale)
                        && request.input_scale >= 0.0F && accepts(*kind, request) && std::ranges::all_of(images, holds_extent);
-    return valid ? std::expected<Denoise_job, Failure>{Denoise_job{
-                       .images = images,
-                       .shape =
-                           {
-                               .width = request.width,
-                               .height = request.height,
-                               .format = request.format,
-                               .quality = request.quality,
-                               .flags = request.flags,
-                               .albedo = images[2] != nil,
-                               .normal = images[3] != nil,
-                           },
+    return valid ? std::expected<Denoise_job, Failure>{Denoise_job{.images = images,
+                       .shape = {.width = request.width,
+                           .height = request.height,
+                           .format = request.format,
+                           .quality = request.quality,
+                           .flags = request.flags,
+                           .albedo = images[2] != nil,
+                           .normal = images[3] != nil},
                        .kind = *kind,
                        .lane = std::to_underlying(request.kind),
                        .layout = *layout,
                        .quality = *quality,
-                       .input_scale = request.input_scale > 0.0F ? request.input_scale : std::numeric_limits<float>::quiet_NaN(),
-                   }}
+                       .input_scale = request.input_scale > 0.0F ? request.input_scale : std::numeric_limits<float>::quiet_NaN()}}
                  : std::unexpected{Failure{.status = rasm_metal_status_invalid}};
 }
 

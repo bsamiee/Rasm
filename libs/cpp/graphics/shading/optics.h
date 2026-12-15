@@ -9,13 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Optical_material : uint {
-    bk7,
-    crown,
-    flint,
-    diamond,
-    water,
-};
+enum class Optical_material : uint { bk7, crown, flint, diamond, water };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,23 +48,16 @@ struct Sellmeier_coefficients {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr constant Sellmeier_coefficients optical_sellmeier[] = {
-    {float4(1.03961212F, 0.231792344F, 1.01046945F, 0.0F), float4(0.00600069867F, 0.0200179144F, 103.560653F, 0.0F)},
+constexpr constant Sellmeier_coefficients optical_sellmeier[] = {{float4(1.03961212F, 0.231792344F, 1.01046945F, 0.0F), float4(0.00600069867F, 0.0200179144F, 103.560653F, 0.0F)},
     {float4(1.08511833F, 0.199562005F, 0.930511663F, 0.0F), float4(0.00661099503F, 0.024110866F, 111.982777F, 0.0F)},
     {float4(1.73759695F, 0.313747346F, 1.89878101F, 0.0F), float4(0.013188707F, 0.0623068142F, 155.23629F, 0.0F)},
     {float4(0.3306F, 4.3356F, 0.0F, 0.0F), float4(0.175F * 0.175F, 0.106F * 0.106F, 0.0F, 0.0F)},
-    {float4(0.5684027565F, 0.1726177391F, 0.02086189578F, 0.1130748688F), float4(0.005101829712F, 0.01821153936F, 0.02620722293F, 10.69792721F)},
-};
+    {float4(0.5684027565F, 0.1726177391F, 0.02086189578F, 0.1130748688F), float4(0.005101829712F, 0.01821153936F, 0.02620722293F, 10.69792721F)}};
 
 constexpr constant float optical_reference_wavelength_um = 0.550F;
 constexpr constant float optical_cie_d65_lambdas[5] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
 constexpr constant float3 optical_cie_d65_weights[5] = {
-    float3(0.05F, 0.08F, 0.65F),
-    float3(0.08F, 0.35F, 0.30F),
-    float3(0.25F, 0.45F, 0.05F),
-    float3(0.38F, 0.12F, 0.00F),
-    float3(0.24F, 0.00F, 0.00F),
-};
+    float3(0.05F, 0.08F, 0.65F), float3(0.08F, 0.35F, 0.30F), float3(0.25F, 0.45F, 0.05F), float3(0.38F, 0.12F, 0.00F), float3(0.24F, 0.00F, 0.00F)};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

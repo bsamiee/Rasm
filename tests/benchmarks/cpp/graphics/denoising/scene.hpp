@@ -32,7 +32,6 @@
 @interface RASMCapturingQueue : NSObject
 - (instancetype _Nonnull)initWithQueue:(id<MTLCommandQueue> _Nonnull)queue;
 - (NSArray<id<MTLCommandBuffer>>* _Nonnull)drainCommands;
-- (void)clearCommands;
 @end
 
 namespace rasm::bench::denoising {
@@ -90,9 +89,11 @@ struct Fixture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto submit(Fixture& fixture) -> std::expected<void, std::string>;
+auto submit(Fixture& fixture) -> std::expected<NSArray<id<MTLCommandBuffer>>* _Nonnull, std::string>;
 
-auto timing_of(const Session& session) -> std::expected<Queue_timing, std::string>;
+auto sync(const Session& session) -> std::expected<void, std::string>;
+
+auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string>;
 
 auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expected<Fixture, std::string>;
 

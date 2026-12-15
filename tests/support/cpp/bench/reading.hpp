@@ -34,7 +34,7 @@ enum class Quantity : std::uint8_t {
     objc_msg_send,
     peak_bytes,
     footprint_bytes,
-    resident_peak_bytes,
+    resident_peak_bytes
 };
 
 // --- [MODELS] --------------------------------------------------------------------------

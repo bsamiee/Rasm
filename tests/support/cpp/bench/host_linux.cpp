@@ -37,12 +37,10 @@ struct Hardware_event {
     perf_hw_id id;
 };
 
-constexpr std::array hardware_events{
-    Hardware_event{.quantity = Quantity::instructions, .id = PERF_COUNT_HW_INSTRUCTIONS},
+constexpr std::array hardware_events{Hardware_event{.quantity = Quantity::instructions, .id = PERF_COUNT_HW_INSTRUCTIONS},
     Hardware_event{.quantity = Quantity::cycles, .id = PERF_COUNT_HW_CPU_CYCLES},
     Hardware_event{.quantity = Quantity::branch_misses, .id = PERF_COUNT_HW_BRANCH_MISSES},
-    Hardware_event{.quantity = Quantity::cache_misses, .id = PERF_COUNT_HW_CACHE_MISSES},
-};
+    Hardware_event{.quantity = Quantity::cache_misses, .id = PERF_COUNT_HW_CACHE_MISSES}};
 
 struct Group_counts {
     std::uint64_t count;

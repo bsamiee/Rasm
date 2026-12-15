@@ -222,27 +222,26 @@ auto draw(ON_DepthImage& image, Band& band, const rasm_rhino_depth_scene::Object
         return static_cast<const Band*>(context)->shade(*pixel, id, depth);
     };
 
-    return object.geometry.visit(Overloaded{
-        [&](const std::vector<std::unique_ptr<const rasm_rhino_depth_scene::Triangles>>& meshes) {
-            return std::ranges::all_of(meshes, [&](const auto& held) {
-                Band mesh_band{.depths = band.depths, .ids = band.ids, .width = band.width, .lower = band.lower, .upper = band.upper, .triangles = held->rows};
-                ON_DepthImageTriangleShader shader;
-                shader.m_context = &mesh_band;
-                shader.m_test_triangle_function = [](void* context, const ON_DepthImageTriangle* triangle) static {
-                    const auto& mesh = *static_cast<const Band*>(context);
-                    return mesh.crosses(mesh.triangles[triangle->m_triangle_index]);
-                };
-                shader.m_shade_pixel_function = [](void* context, const ON_DepthImageTriangle*, ON__UINT_PTR id, double depth, const ON_DepthImagePixel* pixel) static {
-                    return static_cast<const Band*>(context)->shade(*pixel, id, depth);
-                };
-                return !band.crosses(held->covered) || image.DrawTriangleMesh(held->mesh, object.id, &shader);
-            });
-        },
-        [&](const std::unique_ptr<const ON_NurbsCurve>& curve) { return image.DrawNurbsCurve(*curve, object.id, &point_shader); },
-        [&](const std::vector<rasm_rhino_depth_scene::Point>& points) {
-            return std::ranges::all_of(points, [&](const auto& point) { return !band.crosses(point.rows) || image.Draw3dPoint(point.location, object.id, &point_shader); });
-        },
-    });
+    return object.geometry.visit(
+        Overloaded{[&](const std::vector<std::unique_ptr<const rasm_rhino_depth_scene::Triangles>>& meshes) {
+                       return std::ranges::all_of(meshes, [&](const auto& held) {
+                           Band mesh_band{.depths = band.depths, .ids = band.ids, .width = band.width, .lower = band.lower, .upper = band.upper, .triangles = held->rows};
+                           ON_DepthImageTriangleShader shader;
+                           shader.m_context = &mesh_band;
+                           shader.m_test_triangle_function = [](void* context, const ON_DepthImageTriangle* triangle) static {
+                               const auto& mesh = *static_cast<const Band*>(context);
+                               return mesh.crosses(mesh.triangles[triangle->m_triangle_index]);
+                           };
+                           shader.m_shade_pixel_function = [](void* context, const ON_DepthImageTriangle*, ON__UINT_PTR id, double depth, const ON_DepthImagePixel* pixel) static {
+                               return static_cast<const Band*>(context)->shade(*pixel, id, depth);
+                           };
+                           return !band.crosses(held->covered) || image.DrawTriangleMesh(held->mesh, object.id, &shader);
+                       });
+                   },
+            [&](const std::unique_ptr<const ON_NurbsCurve>& curve) { return image.DrawNurbsCurve(*curve, object.id, &point_shader); },
+            [&](const std::vector<rasm_rhino_depth_scene::Point>& points) {
+                return std::ranges::all_of(points, [&](const auto& point) { return !band.crosses(point.rows) || image.Draw3dPoint(point.location, object.id, &point_shader); });
+            }});
 }
 
 auto render_band(const rasm_rhino_depth_scene& scene, std::uint32_t top, std::uint32_t rows, std::span<double> depths, std::span<std::uint32_t> ids) -> std::expected<void, Refusal> {

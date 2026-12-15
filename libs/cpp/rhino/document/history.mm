@@ -65,14 +65,12 @@ auto read_strings(const Input_request& request) -> std::expected<void, Refusal> 
     });
 }
 
-constexpr Correspondence readers{
-    Row{.encoded = rasm_rhino_history_value_transforms, .decoded = &read_values<rasm_rhino_xform, ON_Xform, &ON_HistoryRecord::GetXformValues>},
+constexpr Correspondence readers{Row{.encoded = rasm_rhino_history_value_transforms, .decoded = &read_values<rasm_rhino_xform, ON_Xform, &ON_HistoryRecord::GetXformValues>},
     Row{.encoded = rasm_rhino_history_value_bools, .decoded = &read_values<std::uint8_t, bool, &ON_HistoryRecord::GetBoolValues>},
     Row{.encoded = rasm_rhino_history_value_points, .decoded = &read_values<rasm_rhino_point, ON_3dPoint, &ON_HistoryRecord::GetPointValues>},
     Row{.encoded = rasm_rhino_history_value_vectors, .decoded = &read_values<rasm_rhino_vector, ON_3dVector, &ON_HistoryRecord::GetVectorValues>},
     Row{.encoded = rasm_rhino_history_value_colors, .decoded = &read_colors},
-    Row{.encoded = rasm_rhino_history_value_strings, .decoded = &read_strings},
-};
+    Row{.encoded = rasm_rhino_history_value_strings, .decoded = &read_strings}};
 
 template <std::invocable<ON_SimpleArray<ON_Geometry*>&> Commit>
 auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -> std::expected<void, Refusal> {
@@ -97,11 +95,9 @@ auto write_geometries(CRhinoHistory& history, const rasm_rhino_history_input& in
     });
 }
 
-constexpr Correspondence writers{
-    Row{.encoded = rasm_rhino_history_value_transforms, .decoded = &write_transforms},
+constexpr Correspondence writers{Row{.encoded = rasm_rhino_history_value_transforms, .decoded = &write_transforms},
     Row{.encoded = rasm_rhino_history_value_geometry, .decoded = &write_geometries},
-    Row{.encoded = rasm_rhino_history_value_geometries, .decoded = &write_geometries},
-};
+    Row{.encoded = rasm_rhino_history_value_geometries, .decoded = &write_geometries}};
 
 template <typename Object, typename Geometry>
 auto replace_result(CRhinoObjectPair& result, const Geometry& geometry, std::predicate<Object&, const Geometry&> auto set) -> std::expected<void, Refusal> {

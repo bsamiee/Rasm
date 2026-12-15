@@ -70,20 +70,11 @@ constexpr float canary = -31.0F;
 constexpr std::uint32_t limit = std::numeric_limits<std::uint32_t>::max();
 constexpr std::int32_t edge = std::numeric_limits<std::int32_t>::max();
 constexpr rasm_rhino_plane xy_plane{
-    .origin = {},
-    .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
-    .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
-    .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-    .equation = {0.0, 0.0, 1.0, 0.0},
-};
+    .origin = {}, .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0}, .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0}, .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-enum class Save_result : std::uint8_t {
-    accepted,
-    unavailable,
-    failed,
-};
+enum class Save_result : std::uint8_t { accepted, unavailable, failed };
 
 struct Frame_state {
     static constexpr int width = 4;
@@ -312,14 +303,12 @@ auto place(ON_3dPoint point) -> rasm_rhino_place { return {.x = {.constant = poi
 
 auto placement(ON_3dPoint origin) -> Placement {
     const ON_Xform frame = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
-    return {
-        .frame = {.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .ahead = true},
+    return {.frame = {.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .ahead = true},
         .shown = 1.0,
         .opacity = 1.0,
         .copies = 1U,
         .state = rasm_rhino_style_state_idle,
-        .visible = true,
-    };
+        .visible = true};
 }
 
 auto picking_list(const CRhinoViewport& viewport, std::span<const ON_3dPoint> origins, rasm_rhino_place point = {}) -> std::unique_ptr<List> {
@@ -373,8 +362,7 @@ TEST_CASE("Depth readback returns the cropped rows in top-origin order", "[unit]
 }
 
 TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driver or output", "[unit][rhino][display]") {
-    const auto [frame_height, area, count] = GENERATE(Catch::Generators::table<int, rasm_rhino_viewport_rectangle, std::size_t>({
-        {0, {0, 0, 1, 1}, 1U},
+    const auto [frame_height, area, count] = GENERATE(Catch::Generators::table<int, rasm_rhino_viewport_rectangle, std::size_t>({{0, {0, 0, 1, 1}, 1U},
         {8, {0, 0, 1, 1}, 1U},
         {5, {0, 0, 0, 1}, 1U},
         {5, {0, 0, 1, 0}, 1U},
@@ -383,8 +371,7 @@ TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driv
         {5, {3, 0, 2, 1}, 2U},
         {5, {0, 4, 1, 2}, 2U},
         {5, {edge, 0, edge, 1}, 2U},
-        {5, {0, 0, 2, 2}, 3U},
-    }));
+        {5, {0, 0, 2, 2}, 3U}}));
     CAPTURE(frame_height, area.left, area.top, area.width, area.height, count);
     ON::Begin();
     CRhinoViewport viewport;
@@ -426,12 +413,7 @@ TEST_CASE("Failure saving a frame unwinds only resources already acquired", "[un
     const auto initial_depth = state.depth;
     state.saves_back = saves_back;
     state.saves_depth = saves_depth;
-    const auto result = push(pipeline,
-        {
-            .depth = rasm::rhino::viewport::Depth_buffer::clear_and_restore,
-            .saves_back_buffer = true,
-            .writes_color = false,
-        });
+    const auto result = push(pipeline, {.depth = rasm::rhino::viewport::Depth_buffer::clear_and_restore, .saves_back_buffer = true, .writes_color = false});
     CHECK_THAT(result, expected_refusal(rasm::rhino::Refusal::unsupported));
     CHECK(driver.balanced());
     CHECK(state.depth == initial_depth);
@@ -494,10 +476,8 @@ TEST_CASE("Invalid frame flags are refused before touching the driver", "[abi][r
 }
 
 TEST_CASE("Hit selection prefers the nearest pointer distance and then the nearer camera depth", "[unit][rhino][display]") {
-    const auto [first, second, winner] = GENERATE(Catch::Generators::table<ON_3dPoint, ON_3dPoint, std::uint32_t>({
-        {ON_3dPoint{0.5, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 1U},
-        {ON_3dPoint{0.0, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 0U},
-    }));
+    const auto [first, second, winner] = GENERATE(
+        Catch::Generators::table<ON_3dPoint, ON_3dPoint, std::uint32_t>({{ON_3dPoint{0.5, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 1U}, {ON_3dPoint{0.0, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 0U}}));
     CAPTURE(first.x, first.z, second.x, second.z, winner);
     ON::Begin();
     CRhinoViewport viewport;
@@ -542,10 +522,7 @@ TEST_CASE("Hidden and disabled parts cannot out-rank a visible selectable part",
 }
 
 TEST_CASE("Repeated placements rotate then translate every copy and pick the transformed primitive", "[unit][rhino][display]") {
-    const auto [copy, point] = GENERATE(Catch::Generators::table<std::uint32_t, ON_3dPoint>({
-        {1U, ON_3dPoint{0.0, 4.0, 2.0}},
-        {2U, ON_3dPoint{3.0, 4.0, 4.0}},
-    }));
+    const auto [copy, point] = GENERATE(Catch::Generators::table<std::uint32_t, ON_3dPoint>({{1U, ON_3dPoint{0.0, 4.0, 2.0}}, {2U, ON_3dPoint{3.0, 4.0, 4.0}}}));
     CAPTURE(copy);
     ON::Begin();
     CRhinoViewport viewport;
@@ -598,10 +575,7 @@ TEST_CASE("Closing an owned session releases each accepted display registration 
     std::ranges::for_each(std::views::zip(releases, handles), [&](auto entry) {
         auto [calls, handle] = entry;
         const rasm_rhino_display_callbacks callbacks{
-            .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; },
-            .released = [](void* context) { ++*static_cast<unsigned*>(context); },
-            .context = &calls,
-        };
+            .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void* context) { ++*static_cast<unsigned*>(context); }, .context = &calls};
         REQUIRE(rasm_rhino_display_list_add(opened, &spec, callbacks, &handle) == rasm_rhino_status_done);
     });
     CHECK(handles[0] != handles[1]);
@@ -787,14 +761,13 @@ TEST_CASE("Worker threads cannot acquire a session", "[abi][rhino]") {
 
 TEST_CASE("Gumball decoding refuses malformed appearance and span inputs before headless drag execution", "[abi][rhino][gumball][host]") {
     const auto [controls, cuts, extensions, object_count, direction_count, expected] =
-        GENERATE(Catch::Generators::table<rasm_rhino_gumball_control_flags, std::uint32_t, std::uint32_t, std::size_t, std::size_t, rasm_rhino_status>({
-            {rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 0U, 0U, rasm_rhino_status_unsupported},
-            {static_cast<rasm_rhino_gumball_control_flags>(1U << 17U), 0U, 0U, 0U, 0U, rasm_rhino_status_invalid},
-            {rasm_rhino_gumball_control_flags_translate_x, 8U, 0U, 0U, 0U, rasm_rhino_status_invalid},
-            {rasm_rhino_gumball_control_flags_translate_x, 0U, 3U, 0U, 0U, rasm_rhino_status_invalid},
-            {rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 1U, 0U, rasm_rhino_status_invalid},
-            {rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 0U, 1U, rasm_rhino_status_invalid},
-        }));
+        GENERATE(Catch::Generators::table<rasm_rhino_gumball_control_flags, std::uint32_t, std::uint32_t, std::size_t, std::size_t, rasm_rhino_status>(
+            {{rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 0U, 0U, rasm_rhino_status_unsupported},
+                {static_cast<rasm_rhino_gumball_control_flags>(1U << 17U), 0U, 0U, 0U, 0U, rasm_rhino_status_invalid},
+                {rasm_rhino_gumball_control_flags_translate_x, 8U, 0U, 0U, 0U, rasm_rhino_status_invalid},
+                {rasm_rhino_gumball_control_flags_translate_x, 0U, 3U, 0U, 0U, rasm_rhino_status_invalid},
+                {rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 1U, 0U, rasm_rhino_status_invalid},
+                {rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 0U, 1U, rasm_rhino_status_invalid}}));
     CAPTURE(std::to_underlying(controls), cuts, extensions, object_count, direction_count);
     ON::Begin();
     const Headless_document document;
@@ -818,13 +791,11 @@ TEST_CASE("Gumball decoding refuses malformed appearance and span inputs before 
 TEST_CASE("Gumball frame reading accepts a stated plane without objects and refuses malformed object spans", "[abi][rhino][gumball][host]") {
     ON::Begin();
     const Headless_document document;
-    const rasm_rhino_plane plane{
-        .origin = {.x = 3.0, .y = -2.0, .z = 7.0},
+    const rasm_rhino_plane plane{.origin = {.x = 3.0, .y = -2.0, .z = 7.0},
         .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
         .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
         .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-        .equation = {0.0, 0.0, 1.0, -7.0},
-    };
+        .equation = {0.0, 0.0, 1.0, -7.0}};
     rasm_rhino_gumball_frame frame{};
     REQUIRE(rasm_rhino_gumball_frame_read(document.serial(), nullptr, 0U, &plane, &frame) == rasm_rhino_status_done);
     CHECK(std::array{frame.plane.origin.x, frame.plane.origin.y, frame.plane.origin.z} == std::array{3.0, -2.0, 7.0});
@@ -843,11 +814,7 @@ TEST_CASE("Widget object and UI overlay refuse malformed associations, incompati
     REQUIRE(owned != nullptr);
     rasm_rhino_display_list spec{};
     spec.scale = 1.0;
-    const rasm_rhino_display_callbacks callbacks{
-        .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; },
-        .released = [](void*) {},
-        .context = &spec,
-    };
+    const rasm_rhino_display_callbacks callbacks{.on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void*) {}, .context = &spec};
     rasm_rhino_handle list{};
     REQUIRE(rasm_rhino_display_list_add(raw, &spec, callbacks, &list) == rasm_rhino_status_done);
     rasm_rhino_handle host = list;
@@ -862,11 +829,9 @@ TEST_CASE("Widget object and UI overlay refuse malformed associations, incompati
     CHECK(rasm_rhino_input_list_drag(raw, foreign, document.serial()) == rasm_rhino_status_mismatched);
     CHECK(rasm_rhino_host_focus(raw, document.serial()) == rasm_rhino_status_missing);
     host = list;
-    const rasm_rhino_host malformed{
-        .data = {.widget = {.associated = nullptr, .attributes = nullptr, .associated_count = 1U, .document = document.serial(), .follows = false, .reserved = {}}},
+    const rasm_rhino_host malformed{.data = {.widget = {.associated = nullptr, .attributes = nullptr, .associated_count = 1U, .document = document.serial(), .follows = false, .reserved = {}}},
         .kind = rasm_rhino_host_kind_widget,
-        .reserved = 0U,
-    };
+        .reserved = 0U};
     CHECK(rasm_rhino_host_add(raw, list, &malformed, &host) == rasm_rhino_status_invalid);
     CHECK(host == rasm_rhino_handle{});
     CHECK(rasm_rhino_release(raw, list) == rasm_rhino_status_done);

@@ -36,29 +36,13 @@ class Focusable;
 
 class Overlay;
 
-enum class Stage : std::uint8_t {
-    idle,
-    commanded,
-    held,
-};
+enum class Stage : std::uint8_t { idle, commanded, held };
 
-enum class Direction : std::uint8_t {
-    backward,
-    forward,
-};
+enum class Direction : std::uint8_t { backward, forward };
 
-enum class Key_delivery : std::uint8_t {
-    character,
-    key_down,
-};
+enum class Key_delivery : std::uint8_t { character, key_down };
 
-enum class Scroll_phase : std::uint8_t {
-    unphased,
-    began,
-    changed,
-    ended,
-    cancelled,
-};
+enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancelled };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

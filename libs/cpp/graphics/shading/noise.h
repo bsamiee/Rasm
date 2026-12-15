@@ -14,7 +14,7 @@ typedef enum rasm_metal_noise_basis_code {
     rasm_metal_noise_basis_code_gabor,
     rasm_metal_noise_basis_code_magic,
     rasm_metal_noise_basis_code_wave,
-    rasm_metal_noise_basis_code_white,
+    rasm_metal_noise_basis_code_white
 } rasm_metal_noise_basis_code;
 
 typedef enum rasm_metal_fractal_code {
@@ -22,26 +22,23 @@ typedef enum rasm_metal_fractal_code {
     rasm_metal_fractal_code_multifractal,
     rasm_metal_fractal_code_hetero_terrain,
     rasm_metal_fractal_code_hybrid_multifractal,
-    rasm_metal_fractal_code_ridged_multifractal,
+    rasm_metal_fractal_code_ridged_multifractal
 } rasm_metal_fractal_code;
 
 typedef enum rasm_metal_voronoi_feature_code {
     rasm_metal_voronoi_feature_code_f1,
     rasm_metal_voronoi_feature_code_f2,
     rasm_metal_voronoi_feature_code_distance_to_edge,
-    rasm_metal_voronoi_feature_code_n_sphere_radius,
+    rasm_metal_voronoi_feature_code_n_sphere_radius
 } rasm_metal_voronoi_feature_code;
 
-typedef enum rasm_metal_wave_type_code {
-    rasm_metal_wave_type_code_bands,
-    rasm_metal_wave_type_code_rings,
-} rasm_metal_wave_type_code;
+typedef enum rasm_metal_wave_type_code { rasm_metal_wave_type_code_bands, rasm_metal_wave_type_code_rings } rasm_metal_wave_type_code;
 
 typedef enum rasm_metal_wave_profile_code {
     rasm_metal_wave_profile_code_sine,
     rasm_metal_wave_profile_code_saw,
     rasm_metal_wave_profile_code_triangle,
-    rasm_metal_wave_profile_code_square,
+    rasm_metal_wave_profile_code_square
 } rasm_metal_wave_profile_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -164,6 +161,7 @@ struct Lattice_point {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
 // --- [LATTICES]
 
 static inline auto ranked(const float4 value, const int rank) -> float4 { return metal::select(float4(0.0F), value, int4(0, 1, 2, 3) < rank); }

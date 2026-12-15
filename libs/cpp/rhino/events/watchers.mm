@@ -125,12 +125,7 @@ public:
     }
 
 private:
-    enum class Phase : std::uint8_t {
-        idle,
-        scheduled,
-        blocked,
-        draining,
-    };
+    enum class Phase : std::uint8_t { idle, scheduled, blocked, draining };
 
     auto schedule_when(Phase previous) noexcept -> void {
         const bool ready = phase_ == previous && !pending_.empty() && (previous != Phase::blocked || !active_callback);

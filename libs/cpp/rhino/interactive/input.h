@@ -48,7 +48,7 @@ typedef enum rasm_rhino_number_format : uint32_t {
     rasm_rhino_number_format_general = 0,
     rasm_rhino_number_format_distance = 1,
     rasm_rhino_number_format_degrees = 2,
-    rasm_rhino_number_format_radians = 3,
+    rasm_rhino_number_format_radians = 3
 } rasm_rhino_number_format;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

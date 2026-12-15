@@ -53,50 +53,38 @@ constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double infinity = std::numeric_limits<double>::infinity();
 constexpr double subnormal = std::numeric_limits<double>::denorm_min();
 constexpr std::uint32_t max_index = std::numeric_limits<std::uint32_t>::max();
-constexpr rasm_rhino_plane xy{
-    .origin = {.x = 1.0, .y = -2.0, .z = 3.0},
+constexpr rasm_rhino_plane xy{.origin = {.x = 1.0, .y = -2.0, .z = 3.0},
     .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
     .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
     .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-    .equation = {0.0, 0.0, 1.0, -3.0},
-};
+    .equation = {0.0, 0.0, 1.0, -3.0}};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Scene {
     std::array<std::uint16_t, 9> characters{'H', 'e', 'l', 'v', 'e', 't', 'i', 'c', 'a'};
-    std::array<rasm_rhino_font, 1> fonts{
-        {
-            {
-                .family = {.first = 0U, .count = 9U},
-                .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
-                .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
-                .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
-                .reserved = 0U,
-            },
-        },
-    };
+    std::array<rasm_rhino_font, 1> fonts{{{.family = {.first = 0U, .count = 9U},
+        .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
+        .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
+        .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
+        .reserved = 0U}}};
     std::array<rasm_rhino_style, 1> styles{};
-    std::array<rasm_rhino_format, 1> formats{
-        [] {
-            rasm_rhino_format format{};
-            format.factor = 2.5;
-            format.kind = rasm_rhino_format_kind_number;
-            format.angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
-            return format;
-        }(),
-    };
+    std::array<rasm_rhino_format, 1> formats{[] {
+        rasm_rhino_format format{};
+        format.factor = 2.5;
+        format.kind = rasm_rhino_format_kind_number;
+        format.angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
+        return format;
+    }()};
     std::array<rasm_rhino_component, 3> components{};
     std::array<double, 3> values{3.25, -7.5, 14.0};
     std::array<rasm_rhino_scalar, 12> scalars{};
-    std::array<rasm_rhino_rail, 1> rails{
-        [] {
-            rasm_rhino_rail rail{};
-            rail.places = {.first = 0U, .count = 6U};
-            rail.degree = 1;
-            return rail;
-        }(),
-    };
+    std::array<rasm_rhino_rail, 1> rails{[] {
+        rasm_rhino_rail rail{};
+        rail.places = {.first = 0U, .count = 6U};
+        rail.degree = 1;
+        return rail;
+    }()};
 
     auto list() const -> rasm_rhino_display_list;
 };
@@ -153,36 +141,30 @@ TEST_CASE("A nullable span describes absence only at zero count in every display
 }
 
 TEST_CASE("Display ranges fit exactly through the last element and cannot wrap into the pool", "[unit][rhino][lists]") {
-    const auto [first, count, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::expected<void, Refusal>>({
-        {11U, 1U, {}},
+    const auto [first, count, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::expected<void, Refusal>>({{11U, 1U, {}},
         {12U, 0U, {}},
         {12U, 1U, std::unexpected{Refusal::out_of_range}},
         {13U, 0U, std::unexpected{Refusal::out_of_range}},
         {max_index, 2U, std::unexpected{Refusal::out_of_range}},
-        {1U, max_index, std::unexpected{Refusal::out_of_range}},
-    }));
+        {1U, max_index, std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(first, count);
     const Scene scene{};
     auto list = scene.list();
-    const std::array drags{
-        [&] {
-            rasm_rhino_drag drag{};
-            drag.snaps = {.first = first, .count = count};
-            return drag;
-        }(),
-    };
+    const std::array drags{[&] {
+        rasm_rhino_drag drag{};
+        drag.snaps = {.first = first, .count = count};
+        return drag;
+    }()};
     bind(list, rasm_rhino_display_pool_drags, drags);
     CHECK(decision(validate(list)) == want);
 }
 
 TEST_CASE("Every component has exactly one finite initial value", "[unit][rhino][lists]") {
-    const auto [values, want] = GENERATE(table<std::vector<double>, std::expected<void, Refusal>>({
-        {{1.5, -2.0, 0.0}, {}},
+    const auto [values, want] = GENERATE(table<std::vector<double>, std::expected<void, Refusal>>({{{1.5, -2.0, 0.0}, {}},
         {{1.0, 2.0}, std::unexpected{Refusal::invalid}},
         {{1.0, 2.0, 3.0, 4.0}, std::unexpected{Refusal::invalid}},
         {{1.0, nan, 3.0}, std::unexpected{Refusal::invalid}},
-        {{infinity, 2.0, 3.0}, std::unexpected{Refusal::invalid}},
-    }));
+        {{infinity, 2.0, 3.0}, std::unexpected{Refusal::invalid}}}));
     CAPTURE(values);
     const Scene scene{};
     auto list = scene.list();
@@ -199,12 +181,8 @@ TEST_CASE("Display scale must be positive", "[unit][rhino][lists]") {
 }
 
 TEST_CASE("Alternate palettes require exactly two equal style banks", "[unit][rhino][lists]") {
-    const auto [style_count, alternate, want] = GENERATE(table<std::size_t, std::uint32_t, std::expected<void, Refusal>>({
-        {1U, 0U, {}},
-        {4U, 2U, {}},
-        {3U, 2U, std::unexpected{Refusal::invalid}},
-        {2U, 2147483649U, std::unexpected{Refusal::invalid}},
-    }));
+    const auto [style_count, alternate, want] = GENERATE(table<std::size_t, std::uint32_t, std::expected<void, Refusal>>(
+        {{1U, 0U, {}}, {4U, 2U, {}}, {3U, 2U, std::unexpected{Refusal::invalid}}, {2U, 2147483649U, std::unexpected{Refusal::invalid}}}));
     CAPTURE(style_count, alternate);
     const Scene scene{};
     auto list = scene.list();
@@ -220,13 +198,11 @@ TEST_CASE("Alternate styles can reference the primary bank only", "[unit][rhino]
     const Scene scene{};
     auto list = scene.list();
     const std::array<rasm_rhino_style, 2> styles{};
-    const std::array parts{
-        [&] {
-            auto part = part_at();
-            part.style = style;
-            return part;
-        }(),
-    };
+    const std::array parts{[&] {
+        auto part = part_at();
+        part.style = style;
+        return part;
+    }()};
     list.alternate = 1U;
     bind(list, rasm_rhino_display_pool_styles, styles);
     bind(list, rasm_rhino_display_pool_parts, parts);
@@ -234,15 +210,13 @@ TEST_CASE("Alternate styles can reference the primary bank only", "[unit][rhino]
 }
 
 TEST_CASE("Formats accept normal factors and dimensions zero through three only", "[unit][rhino][lists]") {
-    const auto [factor, dimension, want] = GENERATE(table<double, std::int32_t, std::expected<void, Refusal>>({
-        {2.5, 0, {}},
+    const auto [factor, dimension, want] = GENERATE(table<double, std::int32_t, std::expected<void, Refusal>>({{2.5, 0, {}},
         {-2.5, 3, {}},
         {0.0, 1, std::unexpected{Refusal::invalid}},
         {subnormal, 1, std::unexpected{Refusal::invalid}},
         {infinity, 1, std::unexpected{Refusal::invalid}},
         {1.0, -1, std::unexpected{Refusal::invalid}},
-        {1.0, 4, std::unexpected{Refusal::invalid}},
-    }));
+        {1.0, 4, std::unexpected{Refusal::invalid}}}));
     CAPTURE(factor, dimension);
     Scene scene{};
     scene.formats.front().factor = factor;
@@ -251,11 +225,8 @@ TEST_CASE("Formats accept normal factors and dimensions zero through three only"
 }
 
 TEST_CASE("Mixed-radix pieces require positive radix and nonnegative padding", "[unit][rhino][lists]") {
-    const auto [radix, padding, want] = GENERATE(table<double, std::int32_t, std::expected<void, Refusal>>({
-        {12.0, 0, {}},
-        {0.0, 2, std::unexpected{Refusal::out_of_range}},
-        {60.0, -1, std::unexpected{Refusal::invalid}},
-    }));
+    const auto [radix, padding, want] =
+        GENERATE(table<double, std::int32_t, std::expected<void, Refusal>>({{12.0, 0, {}}, {0.0, 2, std::unexpected{Refusal::out_of_range}}, {60.0, -1, std::unexpected{Refusal::invalid}}}));
     CAPTURE(radix, padding);
     const Scene scene{};
     auto list = scene.list();
@@ -265,12 +236,8 @@ TEST_CASE("Mixed-radix pieces require positive radix and nonnegative padding", "
 }
 
 TEST_CASE("Graduation uses a positive step unless explicit marks are provided", "[unit][rhino][lists]") {
-    const auto [step, count, want] = GENERATE(table<double, std::uint32_t, std::expected<void, Refusal>>({
-        {0.25, 0U, {}},
-        {0.0, 3U, {}},
-        {0.0, 0U, std::unexpected{Refusal::out_of_range}},
-        {1.0, 13U, std::unexpected{Refusal::out_of_range}},
-    }));
+    const auto [step, count, want] = GENERATE(table<double, std::uint32_t, std::expected<void, Refusal>>(
+        {{0.25, 0U, {}}, {0.0, 3U, {}}, {0.0, 0U, std::unexpected{Refusal::out_of_range}}, {1.0, 13U, std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(step, count);
     const Scene scene{};
     auto list = scene.list();
@@ -280,12 +247,7 @@ TEST_CASE("Graduation uses a positive step unless explicit marks are provided", 
 }
 
 TEST_CASE("Color component overrides are absent or exactly four HSVA scalars", "[unit][rhino][lists]") {
-    const auto [count, want] = GENERATE(table<std::uint32_t, std::expected<void, Refusal>>({
-        {0U, {}},
-        {4U, {}},
-        {3U, std::unexpected{Refusal::invalid}},
-        {5U, std::unexpected{Refusal::invalid}},
-    }));
+    const auto [count, want] = GENERATE(table<std::uint32_t, std::expected<void, Refusal>>({{0U, {}}, {4U, {}}, {3U, std::unexpected{Refusal::invalid}}, {5U, std::unexpected{Refusal::invalid}}}));
     CAPTURE(count);
     const Scene scene{};
     auto list = scene.list();
@@ -295,127 +257,105 @@ TEST_CASE("Color component overrides are absent or exactly four HSVA scalars", "
 }
 
 TEST_CASE("Motion axes and spans match named components except for uniform scale", "[unit][rhino][lists]") {
-    const auto [kind, axes, components, spans, want] = GENERATE(table<rasm_rhino_motion_kind, std::uint32_t, std::uint32_t, std::uint32_t, std::expected<void, Refusal>>({
-        {rasm_rhino_motion_kind_translate, 7U, 3U, 6U, {}},
-        {rasm_rhino_motion_kind_scale, 7U, 1U, 2U, {}},
-        {rasm_rhino_motion_kind_along, 7U, 1U, 0U, {}},
-        {rasm_rhino_motion_kind_translate, 8U, 3U, 0U, std::unexpected{Refusal::invalid}},
-        {rasm_rhino_motion_kind_translate, 3U, 1U, 0U, std::unexpected{Refusal::invalid}},
-        {rasm_rhino_motion_kind_scale, 7U, 2U, 0U, std::unexpected{Refusal::invalid}},
-        {rasm_rhino_motion_kind_translate, 1U, 1U, 4U, std::unexpected{Refusal::invalid}},
-        {rasm_rhino_motion_kind_along, 1U, 0U, 0U, std::unexpected{Refusal::invalid}},
-    }));
+    const auto [kind, axes, components, spans, want] =
+        GENERATE(table<rasm_rhino_motion_kind, std::uint32_t, std::uint32_t, std::uint32_t, std::expected<void, Refusal>>({{rasm_rhino_motion_kind_translate, 7U, 3U, 6U, {}},
+            {rasm_rhino_motion_kind_scale, 7U, 1U, 2U, {}},
+            {rasm_rhino_motion_kind_along, 7U, 1U, 0U, {}},
+            {rasm_rhino_motion_kind_translate, 8U, 3U, 0U, std::unexpected{Refusal::invalid}},
+            {rasm_rhino_motion_kind_translate, 3U, 1U, 0U, std::unexpected{Refusal::invalid}},
+            {rasm_rhino_motion_kind_scale, 7U, 2U, 0U, std::unexpected{Refusal::invalid}},
+            {rasm_rhino_motion_kind_translate, 1U, 1U, 4U, std::unexpected{Refusal::invalid}},
+            {rasm_rhino_motion_kind_along, 1U, 0U, 0U, std::unexpected{Refusal::invalid}}}));
     CAPTURE(magic_enum::enum_name(kind), axes, components, spans);
     const Scene scene{};
     auto list = scene.list();
-    const std::array motions{
-        [&] {
-            rasm_rhino_motion motion{};
-            motion.plane = xy;
-            motion.axes = axes;
-            motion.kind = kind;
-            motion.components = {.first = 0U, .count = components};
-            motion.spans = {.first = 0U, .count = spans};
-            return motion;
-        }(),
-    };
+    const std::array motions{[&] {
+        rasm_rhino_motion motion{};
+        motion.plane = xy;
+        motion.axes = axes;
+        motion.kind = kind;
+        motion.components = {.first = 0U, .count = components};
+        motion.spans = {.first = 0U, .count = spans};
+        return motion;
+    }()};
     bind(list, rasm_rhino_display_pool_motions, motions);
     CHECK(decision(validate(list)) == want);
 }
 
 TEST_CASE("A path has either control places or samples with four span scalars", "[unit][rhino][lists]") {
-    const auto [places, samples, spans, degree, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t, std::expected<void, Refusal>>({
-        {6U, 0U, 0U, 1, {}},
+    const auto [places, samples, spans, degree, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t, std::expected<void, Refusal>>({{6U, 0U, 0U, 1, {}},
         {0U, 2U, 4U, 1, {}},
         {6U, 2U, 4U, 1, std::unexpected{Refusal::invalid}},
         {0U, 1U, 4U, 1, std::unexpected{Refusal::invalid}},
         {0U, 2U, 0U, 1, std::unexpected{Refusal::invalid}},
         {3U, 0U, 0U, 1, std::unexpected{Refusal::invalid}},
-        {6U, 0U, 0U, 0, std::unexpected{Refusal::invalid}},
-    }));
+        {6U, 0U, 0U, 0, std::unexpected{Refusal::invalid}}}));
     CAPTURE(places, samples, spans, degree);
     const Scene scene{};
     auto list = scene.list();
-    const std::array primitives{
-        [&] {
-            rasm_rhino_primitive primitive{};
-            primitive.kind = rasm_rhino_primitive_kind_path;
-            primitive.data.path = {
-                .places = {.first = 0U, .count = places},
-                .samples = {.first = 0U, .count = samples},
-                .spans = {.first = 0U, .count = spans},
-                .degree = degree,
-                .start_arrow = 0,
-                .end_arrow = 0,
-                .flags = {},
-            };
-            return primitive;
-        }(),
-    };
+    const std::array primitives{[&] {
+        rasm_rhino_primitive primitive{};
+        primitive.kind = rasm_rhino_primitive_kind_path;
+        primitive.data.path = {.places = {.first = 0U, .count = places},
+            .samples = {.first = 0U, .count = samples},
+            .spans = {.first = 0U, .count = spans},
+            .degree = degree,
+            .start_arrow = 0,
+            .end_arrow = 0,
+            .flags = {}};
+        return primitive;
+    }()};
     bind(list, rasm_rhino_display_pool_primitives, primitives);
     CHECK(decision(validate(list)) == want);
 }
 
 TEST_CASE("Shape sweep grid permits no lines or multiple lines but not one", "[unit][rhino][lists]") {
-    const auto [latitudes, longitudes, lat_highlight, lon_highlight, want] = GENERATE(table<std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::expected<void, Refusal>>({
-        {0, 0, 0, 0, {}},
+    const auto [latitudes, longitudes, lat_highlight, lon_highlight, want] = GENERATE(table<std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::expected<void, Refusal>>({{0, 0, 0, 0, {}},
         {2, 3, 1, 2, {}},
         {1, 3, 0, 0, std::unexpected{Refusal::invalid}},
         {2, 1, 0, 0, std::unexpected{Refusal::invalid}},
         {-1, 0, 0, 0, std::unexpected{Refusal::invalid}},
         {2, 2, -1, 0, std::unexpected{Refusal::invalid}},
-        {2, 2, 0, -1, std::unexpected{Refusal::invalid}},
-    }));
+        {2, 2, 0, -1, std::unexpected{Refusal::invalid}}}));
     CAPTURE(latitudes, longitudes, lat_highlight, lon_highlight);
     rasm_rhino_display_list list{};
     list.scale = 1.0;
-    const std::array primitives{
-        [&] {
-            rasm_rhino_primitive primitive{};
-            primitive.kind = rasm_rhino_primitive_kind_shape;
-            primitive.data.shape = {
-                .unit = {},
-                .sweep = {.horizontal = {}, .vertical = {}, .latitudes = latitudes, .longitudes = longitudes, .latitude_highlight = lat_highlight, .longitude_highlight = lon_highlight},
-                .kind = {},
-                .flags = {},
-            };
-            return primitive;
-        }(),
-    };
+    const std::array primitives{[&] {
+        rasm_rhino_primitive primitive{};
+        primitive.kind = rasm_rhino_primitive_kind_shape;
+        primitive.data.shape = {.unit = {},
+            .sweep = {.horizontal = {}, .vertical = {}, .latitudes = latitudes, .longitudes = longitudes, .latitude_highlight = lat_highlight, .longitude_highlight = lon_highlight},
+            .kind = {},
+            .flags = {}};
+        return primitive;
+    }()};
     bind(list, rasm_rhino_display_pool_primitives, primitives);
     CHECK(decision(validate(list)) == want);
 }
 
 TEST_CASE("Ruler faces-plane orientation alone requires a valid plane", "[unit][rhino][lists]") {
-    const auto [flags, plane, want] = GENERATE(table<rasm_rhino_ruler_flags, rasm_rhino_plane, std::expected<void, Refusal>>({
-        {rasm_rhino_ruler_flags_faces_normal, {}, {}},
-        {rasm_rhino_ruler_flags_faces_plane, xy, {}},
-        {rasm_rhino_ruler_flags_faces_plane, {}, std::unexpected{Refusal::invalid}},
-    }));
+    const auto [flags, plane, want] = GENERATE(table<rasm_rhino_ruler_flags, rasm_rhino_plane, std::expected<void, Refusal>>(
+        {{rasm_rhino_ruler_flags_faces_normal, {}, {}}, {rasm_rhino_ruler_flags_faces_plane, xy, {}}, {rasm_rhino_ruler_flags_faces_plane, {}, std::unexpected{Refusal::invalid}}}));
     CAPTURE(magic_enum::enum_name(flags), plane.xaxis.x);
     const Scene scene{};
     auto list = scene.list();
-    const std::array primitives{
-        [&] {
-            rasm_rhino_primitive primitive{};
-            primitive.kind = rasm_rhino_primitive_kind_ruler;
-            primitive.data.ruler = {
-                .plane = plane,
-                .drawn_from = {},
-                .drawn_to = {},
-                .graduations = {},
-                .spacing = 5.0,
-                .major = 0.0,
-                .medium = 0.0,
-                .minor = 0.0,
-                .rail = 0U,
-                .label_style = 0U,
-                .flags = flags,
-                .reserved = 0U,
-            };
-            return primitive;
-        }(),
-    };
+    const std::array primitives{[&] {
+        rasm_rhino_primitive primitive{};
+        primitive.kind = rasm_rhino_primitive_kind_ruler;
+        primitive.data.ruler = {.plane = plane,
+            .drawn_from = {},
+            .drawn_to = {},
+            .graduations = {},
+            .spacing = 5.0,
+            .major = 0.0,
+            .medium = 0.0,
+            .minor = 0.0,
+            .rail = 0U,
+            .label_style = 0U,
+            .flags = flags,
+            .reserved = 0U};
+        return primitive;
+    }()};
     bind(list, rasm_rhino_display_pool_primitives, primitives);
     CHECK(decision(validate(list)) == want);
 }
@@ -427,34 +367,27 @@ TEST_CASE("Projection geometry is accepted as a viewport but cannot be drawn as 
     const Scene scene{};
     auto list = scene.list();
     bind(list, rasm_rhino_display_pool_geometries, geometry);
-    const std::array parts{
-        [] {
-            auto part = part_at();
-            part.projection = {.first = 0U, .count = 1U};
-            return part;
-        }(),
-    };
+    const std::array parts{[] {
+        auto part = part_at();
+        part.projection = {.first = 0U, .count = 1U};
+        return part;
+    }()};
     bind(list, rasm_rhino_display_pool_parts, parts);
     const auto accepted = validate(list).and_then(prepare_list_parts);
     REQUIRE(accepted.has_value());
     REQUIRE(accepted->facts.front().projection.has_value());
-    const std::array primitives{
-        [] {
-            rasm_rhino_primitive primitive{};
-            primitive.kind = rasm_rhino_primitive_kind_geometry;
-            return primitive;
-        }(),
-    };
+    const std::array primitives{[] {
+        rasm_rhino_primitive primitive{};
+        primitive.kind = rasm_rhino_primitive_kind_geometry;
+        return primitive;
+    }()};
     bind(list, rasm_rhino_display_pool_primitives, primitives);
     CHECK_THAT(validate(list), expected_refusal(Refusal::unsupported));
 }
 
 TEST_CASE("Shadow references accept a bitmap, not an SVG or retired image handle", "[unit][rhino][lists]") {
-    const auto [svg, retired, want] = GENERATE(table<bool, bool, std::expected<void, Refusal>>({
-        {false, false, {}},
-        {true, false, std::unexpected{Refusal::mismatched}},
-        {false, true, std::unexpected{Refusal::missing}},
-    }));
+    const auto [svg, retired, want] =
+        GENERATE(table<bool, bool, std::expected<void, Refusal>>({{false, false, {}}, {true, false, std::unexpected{Refusal::mismatched}}, {false, true, std::unexpected{Refusal::missing}}}));
     CAPTURE(svg, retired);
     ON::Begin();
     decltype(rasm::rhino::viewport::State::images) images{17U};
@@ -494,11 +427,7 @@ TEST_CASE("A null replacement geometry retains its prior slot and not its former
 
 TEST_CASE("UTF-16 references preserve supplementary code points, text shared by several references and empty text", "[unit][rhino][lists]") {
     const std::array<std::uint16_t, 5> chars{0x41U, 0xD83DU, 0xDE00U, 0x03A9U, 0x5AU};
-    const std::array ranges{
-        rasm_rhino_range{.first = 1U, .count = 3U},
-        rasm_rhino_range{.first = 5U, .count = 0U},
-        rasm_rhino_range{.first = 4U, .count = 1U},
-    };
+    const std::array ranges{rasm_rhino_range{.first = 1U, .count = 3U}, rasm_rhino_range{.first = 5U, .count = 0U}, rasm_rhino_range{.first = 4U, .count = 1U}};
     rasm_rhino_display_list list{};
     list.scale = 1.0;
     list.singular = {.first = 0U, .count = 1U};
@@ -514,12 +443,11 @@ TEST_CASE("UTF-16 references preserve supplementary code points, text shared by 
 }
 
 TEST_CASE("Scalar program operands name an existing component, part and placed axis", "[unit][rhino][lists]") {
-    const auto [operation, want] = GENERATE(table<rasm_rhino_operation, std::expected<void, Refusal>>({
-        {{.constant = 0.0, .component = 0U, .axis = 2U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U}, {}},
-        {{.constant = 0.0, .component = 0U, .axis = 3U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U}, std::unexpected{Refusal::invalid}},
-        {{.constant = 0.0, .component = 3U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U}, std::unexpected{Refusal::out_of_range}},
-        {{.constant = 0.0, .component = 1U, .axis = 0U, .kind = rasm_rhino_operation_kind_state, .reserved = 0U}, std::unexpected{Refusal::out_of_range}},
-    }));
+    const auto [operation, want] =
+        GENERATE(table<rasm_rhino_operation, std::expected<void, Refusal>>({{{.constant = 0.0, .component = 0U, .axis = 2U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U}, {}},
+            {{.constant = 0.0, .component = 0U, .axis = 3U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U}, std::unexpected{Refusal::invalid}},
+            {{.constant = 0.0, .component = 3U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U}, std::unexpected{Refusal::out_of_range}},
+            {{.constant = 0.0, .component = 1U, .axis = 0U, .kind = rasm_rhino_operation_kind_state, .reserved = 0U}, std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(operation.kind, operation.component, operation.axis);
     const Scene scene{};
     auto list = scene.list();
@@ -538,8 +466,7 @@ TEST_CASE("Scalar program operands name an existing component, part and placed a
 TEST_CASE("Dependencies place sources before downstream parts and propagate reads without duplicates", "[unit][rhino][lists]") {
     const Scene scene{};
     auto list = scene.list();
-    const std::array operations{
-        rasm_rhino_operation{.constant = 0.0, .component = 2U, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U},
+    const std::array operations{rasm_rhino_operation{.constant = 0.0, .component = 2U, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U},
         rasm_rhino_operation{.constant = 0.0, .component = 1U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U},
         rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U},
         rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U},
@@ -547,15 +474,13 @@ TEST_CASE("Dependencies place sources before downstream parts and propagate read
         rasm_rhino_operation{.constant = 0.0, .component = 2U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U},
         rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U},
         rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U},
-        rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U},
-    };
-    const std::array parts{
-        [] {
-            auto part = part_at(0U);
-            part.origin.x.program = {.first = 0U, .count = 3U};
-            part.origin.y.program = {.first = 0U, .count = 3U};
-            return part;
-        }(),
+        rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U}};
+    const std::array parts{[] {
+                               auto part = part_at(0U);
+                               part.origin.x.program = {.first = 0U, .count = 3U};
+                               part.origin.y.program = {.first = 0U, .count = 3U};
+                               return part;
+                           }(),
         [] {
             auto part = part_at(1U);
             part.origin.x.program = {.first = 3U, .count = 5U};
@@ -567,8 +492,7 @@ TEST_CASE("Dependencies place sources before downstream parts and propagate read
             auto part = part_at(2U);
             part.origin.y.program = {.first = 8U, .count = 1U};
             return part;
-        }(),
-    };
+        }()};
     bind(list, rasm_rhino_display_pool_operations, operations);
     bind(list, rasm_rhino_display_pool_parts, parts);
     const auto prepared = validate(list).and_then(prepare_list_parts);
@@ -586,22 +510,18 @@ TEST_CASE("Self references and mutual dependencies have no topological order", "
     CAPTURE(first_source, second_source);
     const Scene scene{};
     auto list = scene.list();
-    const std::array operations{
-        rasm_rhino_operation{.constant = 0.0, .component = first_source, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U},
-        rasm_rhino_operation{.constant = 0.0, .component = second_source, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U},
-    };
-    const std::array parts{
-        [] {
-            auto part = part_at();
-            part.origin.x.program = {.first = 0U, .count = 1U};
-            return part;
-        }(),
+    const std::array operations{rasm_rhino_operation{.constant = 0.0, .component = first_source, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U},
+        rasm_rhino_operation{.constant = 0.0, .component = second_source, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U}};
+    const std::array parts{[] {
+                               auto part = part_at();
+                               part.origin.x.program = {.first = 0U, .count = 1U};
+                               return part;
+                           }(),
         [] {
             auto part = part_at(1U);
             part.origin.x.program = {.first = 1U, .count = 1U};
             return part;
-        }(),
-    };
+        }()};
     bind(list, rasm_rhino_display_pool_operations, operations);
     bind(list, rasm_rhino_display_pool_parts, parts);
     const auto rows = validate(list);
@@ -610,21 +530,18 @@ TEST_CASE("Self references and mutual dependencies have no topological order", "
 }
 
 TEST_CASE("Primitive owners follow their authored ranges, independent of part order", "[unit][rhino][lists]") {
-    const auto [first, second, want] = GENERATE(table<rasm_rhino_range, rasm_rhino_range, std::expected<std::vector<std::uint32_t>, Refusal>>({
-        {{.first = 2U, .count = 1U}, {.first = 0U, .count = 2U}, std::vector{1U, 1U, 0U}},
-        {{.first = 0U, .count = 0U}, {.first = 0U, .count = 3U}, std::vector{1U, 1U, 1U}},
-        {{.first = 0U, .count = 1U}, {.first = 2U, .count = 1U}, std::unexpected{Refusal::invalid}},
-        {{.first = 0U, .count = 2U}, {.first = 1U, .count = 2U}, std::unexpected{Refusal::invalid}},
-        {{.first = 0U, .count = 1U}, {.first = 1U, .count = 1U}, std::unexpected{Refusal::invalid}},
-    }));
+    const auto [first, second, want] =
+        GENERATE(table<rasm_rhino_range, rasm_rhino_range, std::expected<std::vector<std::uint32_t>, Refusal>>({{{.first = 2U, .count = 1U}, {.first = 0U, .count = 2U}, std::vector{1U, 1U, 0U}},
+            {{.first = 0U, .count = 0U}, {.first = 0U, .count = 3U}, std::vector{1U, 1U, 1U}},
+            {{.first = 0U, .count = 1U}, {.first = 2U, .count = 1U}, std::unexpected{Refusal::invalid}},
+            {{.first = 0U, .count = 2U}, {.first = 1U, .count = 2U}, std::unexpected{Refusal::invalid}},
+            {{.first = 0U, .count = 1U}, {.first = 1U, .count = 1U}, std::unexpected{Refusal::invalid}}}));
     CAPTURE(first.first, first.count, second.first, second.count);
     const Scene scene{};
     auto list = scene.list();
-    const auto primitives = std::array{
+    const auto primitives = std::array{rasm_rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U},
         rasm_rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U},
-        rasm_rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U},
-        rasm_rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U},
-    };
+        rasm_rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U}};
     const auto parts = [&] {
         auto first_part = part_at();
         auto second_part = part_at(1U);
@@ -640,12 +557,8 @@ TEST_CASE("Primitive owners follow their authored ranges, independent of part or
 }
 
 TEST_CASE("A rail with explicit places requires at least two complete points and a positive degree", "[unit][rhino][lists]") {
-    const auto [count, degree, want] = GENERATE(table<std::uint32_t, std::int32_t, std::expected<void, Refusal>>({
-        {6U, 1, {}},
-        {3U, 1, std::unexpected{Refusal::invalid}},
-        {6U, 0, std::unexpected{Refusal::invalid}},
-        {0U, 1, std::unexpected{Refusal::out_of_range}},
-    }));
+    const auto [count, degree, want] = GENERATE(table<std::uint32_t, std::int32_t, std::expected<void, Refusal>>(
+        {{6U, 1, {}}, {3U, 1, std::unexpected{Refusal::invalid}}, {6U, 0, std::unexpected{Refusal::invalid}}, {0U, 1, std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(count, degree);
     Scene scene{};
     scene.rails.front().places = {.first = 0U, .count = count};
@@ -654,11 +567,9 @@ TEST_CASE("A rail with explicit places requires at least two complete points and
 }
 
 TEST_CASE("A readout format index is required by value runs but not literal text", "[unit][rhino][lists]") {
-    const auto [kind, format, want] = GENERATE(table<rasm_rhino_readout_kind, std::uint32_t, std::expected<void, Refusal>>({
-        {rasm_rhino_readout_kind_text, max_index, {}},
+    const auto [kind, format, want] = GENERATE(table<rasm_rhino_readout_kind, std::uint32_t, std::expected<void, Refusal>>({{rasm_rhino_readout_kind_text, max_index, {}},
         {rasm_rhino_readout_kind_value, 1U, std::unexpected{Refusal::out_of_range}},
-        {std::bit_cast<rasm_rhino_readout_kind>(99U), 0U, std::unexpected{Refusal::invalid}},
-    }));
+        {std::bit_cast<rasm_rhino_readout_kind>(99U), 0U, std::unexpected{Refusal::invalid}}}));
     CAPTURE(std::to_underlying(kind), format);
     const Scene scene{};
     auto list = scene.list();
@@ -668,26 +579,22 @@ TEST_CASE("A readout format index is required by value runs but not literal text
 }
 
 TEST_CASE("Input kinds validate only the operands used by that gesture", "[unit][rhino][lists]") {
-    const auto [input, want] = GENERATE(table<rasm_rhino_input, std::expected<void, Refusal>>({
-        {{0.0, {}, {}, max_index, max_index, 0U, max_index, {}, rasm_rhino_input_kind_press}, {}},
+    const auto [input, want] = GENERATE(table<rasm_rhino_input, std::expected<void, Refusal>>({{{0.0, {}, {}, max_index, max_index, 0U, max_index, {}, rasm_rhino_input_kind_press}, {}},
         {{0.0, {}, {}, 0U, 3U, 0U, 0U, {}, rasm_rhino_input_kind_choose}, std::unexpected{Refusal::out_of_range}},
         {{0.0, {}, {}, 1U, 0U, 0U, 0U, {}, rasm_rhino_input_kind_hold}, std::unexpected{Refusal::out_of_range}},
         {{0.0, {.first = 0U, .count = 1U}, {.first = 0U, .count = 3U}, 0U, 0U, 0U, 0U, {}, rasm_rhino_input_kind_enclose}, {}},
         {{0.0, {.first = 0U, .count = 1U}, {.first = 0U, .count = 6U}, 0U, 0U, 0U, 0U, {}, rasm_rhino_input_kind_enclose}, std::unexpected{Refusal::invalid}},
-        {{0.0, {}, {}, 0U, 0U, 0U, 1U, {}, rasm_rhino_input_kind_carry}, std::unexpected{Refusal::out_of_range}},
-    }));
+        {{0.0, {}, {}, 0U, 0U, 0U, 1U, {}, rasm_rhino_input_kind_carry}, std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(input.kind, input.drag, input.component, input.candidate_style, input.joins.count, input.places.count);
     const Scene scene{};
     auto list = scene.list();
     const std::array joins{rasm_rhino_join{.when = {}, .component = 2U, .reserved = 0U}};
     const std::array<rasm_rhino_drag, 1> drags{};
-    const std::array parts{
-        [&] {
-            auto part = part_at();
-            part.input = input;
-            return part;
-        }(),
-    };
+    const std::array parts{[&] {
+        auto part = part_at();
+        part.input = input;
+        return part;
+    }()};
     bind(list, rasm_rhino_display_pool_joins, joins);
     bind(list, rasm_rhino_display_pool_drags, drags);
     bind(list, rasm_rhino_display_pool_parts, parts);
@@ -695,51 +602,43 @@ TEST_CASE("Input kinds validate only the operands used by that gesture", "[unit]
 }
 
 TEST_CASE("A drawn cell needs two components while a list cell needs one", "[unit][rhino][lists]") {
-    const auto [kind, component, want] = GENERATE(table<rasm_rhino_cell_kind, std::uint32_t, std::expected<void, Refusal>>({
-        {rasm_rhino_cell_kind_drawn, 1U, {}},
+    const auto [kind, component, want] = GENERATE(table<rasm_rhino_cell_kind, std::uint32_t, std::expected<void, Refusal>>({{rasm_rhino_cell_kind_drawn, 1U, {}},
         {rasm_rhino_cell_kind_drawn, 2U, std::unexpected{Refusal::out_of_range}},
         {rasm_rhino_cell_kind_list, 2U, {}},
-        {rasm_rhino_cell_kind_row, max_index, {}},
-    }));
+        {rasm_rhino_cell_kind_row, max_index, {}}}));
     CAPTURE(kind, component);
     const Scene scene{};
     auto list = scene.list();
     const std::array<rasm_rhino_panel, 1> panels{};
-    const std::array cells{
-        [&] {
-            rasm_rhino_cell cell{};
-            cell.kind = kind;
-            cell.component = component;
-            return cell;
-        }(),
-    };
+    const std::array cells{[&] {
+        rasm_rhino_cell cell{};
+        cell.kind = kind;
+        cell.component = component;
+        return cell;
+    }()};
     bind(list, rasm_rhino_display_pool_cells, cells);
     bind(list, rasm_rhino_display_pool_panels, panels);
     CHECK(decision(validate(list)) == want);
 }
 
 TEST_CASE("A program referencing a screen part cannot place a model part", "[unit][rhino][lists]") {
-    const auto [frame_kind, want] = GENERATE(table<rasm_rhino_frame_kind, std::expected<void, Refusal>>({
-        {rasm_rhino_frame_kind_model, std::unexpected{Refusal::invalid}},
-        {rasm_rhino_frame_kind_screen, {}},
-    }));
+    const auto [frame_kind, want] =
+        GENERATE(table<rasm_rhino_frame_kind, std::expected<void, Refusal>>({{rasm_rhino_frame_kind_model, std::unexpected{Refusal::invalid}}, {rasm_rhino_frame_kind_screen, {}}}));
     CAPTURE(magic_enum::enum_name(frame_kind));
     const Scene scene{};
     auto list = scene.list();
     const std::array operations{rasm_rhino_operation{.constant = 0.0, .component = 1U, .axis = 0U, .kind = rasm_rhino_operation_kind_placed, .reserved = 0U}};
-    const std::array parts{
-        [&] {
-            auto part = part_at();
-            part.frame_kind = frame_kind;
-            part.origin.x.program = {.first = 0U, .count = 1U};
-            return part;
-        }(),
+    const std::array parts{[&] {
+                               auto part = part_at();
+                               part.frame_kind = frame_kind;
+                               part.origin.x.program = {.first = 0U, .count = 1U};
+                               return part;
+                           }(),
         [] {
             auto part = part_at(1U);
             part.frame_kind = rasm_rhino_frame_kind_screen;
             return part;
-        }(),
-    };
+        }()};
     bind(list, rasm_rhino_display_pool_operations, operations);
     bind(list, rasm_rhino_display_pool_parts, parts);
     const auto rows = validate(list);
@@ -756,56 +655,28 @@ TEST_CASE("Display value updates and refused redefinitions preserve unrelated co
     REQUIRE(owner != nullptr);
     const Scene scene{};
     auto spec = scene.list();
-    const std::array operations{
-        rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U},
+    const std::array operations{rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U},
         rasm_rhino_operation{.constant = 0.0, .component = 1U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U},
-        rasm_rhino_operation{.constant = 0.0, .component = 2U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U},
-    };
-    const std::array primitives{
-        rasm_rhino_primitive{
-            .data =
-                {
-                    .point =
-                        {
-                            .x = {.constant = 0.0, .program = {.first = 0U, .count = 1U}},
-                            .y = {.constant = 0.0, .program = {.first = 1U, .count = 1U}},
-                            .z = {.constant = 0.0, .program = {.first = 2U, .count = 1U}},
-                        },
-                },
+        rasm_rhino_operation{.constant = 0.0, .component = 2U, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U}};
+    const std::array primitives{rasm_rhino_primitive{.data = {.point = {.x = {.constant = 0.0, .program = {.first = 0U, .count = 1U}},
+                                                                  .y = {.constant = 0.0, .program = {.first = 1U, .count = 1U}},
+                                                                  .z = {.constant = 0.0, .program = {.first = 2U, .count = 1U}}}},
+                                    .fill = {},
+                                    .kind = rasm_rhino_primitive_kind_point,
+                                    .reserved = 0U},
+        rasm_rhino_primitive{.data = {.point = {.x = {.constant = 10.0, .program = {}}, .y = {.constant = -8.0, .program = {}}, .z = {.constant = 5.0, .program = {}}}},
             .fill = {},
             .kind = rasm_rhino_primitive_kind_point,
-            .reserved = 0U,
-        },
-        rasm_rhino_primitive{
-            .data =
-                {
-                    .point =
-                        {
-                            .x = {.constant = 10.0, .program = {}},
-                            .y = {.constant = -8.0, .program = {}},
-                            .z = {.constant = 5.0, .program = {}},
-                        },
-                },
-            .fill = {},
-            .kind = rasm_rhino_primitive_kind_point,
-            .reserved = 0U,
-        },
-    };
-    const std::array parts{
-        [] {
-            auto part = part_at();
-            part.primitives = {.first = 0U, .count = 2U};
-            return part;
-        }(),
-    };
+            .reserved = 0U}};
+    const std::array parts{[] {
+        auto part = part_at();
+        part.primitives = {.first = 0U, .count = 2U};
+        return part;
+    }()};
     bind(spec, rasm_rhino_display_pool_operations, operations);
     bind(spec, rasm_rhino_display_pool_primitives, primitives);
     bind(spec, rasm_rhino_display_pool_parts, parts);
-    const rasm_rhino_display_callbacks callbacks{
-        .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; },
-        .released = [](void*) {},
-        .context = nullptr,
-    };
+    const rasm_rhino_display_callbacks callbacks{.on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void*) {}, .context = nullptr};
     rasm_rhino_handle handle{};
     REQUIRE(rasm_rhino_display_list_add(raw, &spec, callbacks, &handle) == rasm_rhino_status_done);
     const auto extents = [&] {

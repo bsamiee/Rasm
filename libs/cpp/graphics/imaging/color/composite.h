@@ -7,18 +7,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Mask_operation_code {
-    mask_operation_code_add,
-    mask_operation_code_subtract,
-    mask_operation_code_multiply,
-} Mask_operation_code;
+typedef enum Mask_operation_code { mask_operation_code_add, mask_operation_code_subtract, mask_operation_code_multiply } Mask_operation_code;
 
-typedef enum Mask_key_code {
-    mask_key_code_alpha,
-    mask_key_code_lightness,
-    mask_key_code_luminance,
-    mask_key_code_clipping,
-} Mask_key_code;
+typedef enum Mask_key_code { mask_key_code_alpha, mask_key_code_lightness, mask_key_code_luminance, mask_key_code_clipping } Mask_key_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

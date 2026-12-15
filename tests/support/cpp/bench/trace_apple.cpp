@@ -25,10 +25,7 @@ using rasm::bench::Image;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-enum class Malloc_event : std::uint8_t {
-    allocates = 2U,
-    frees = 4U,
-};
+enum class Malloc_event : std::uint8_t { allocates = 2U, frees = 4U };
 
 struct Tracing {
     static std::array<Image, 3> allocators;
@@ -89,11 +86,9 @@ extern "C" void rasm_bench_resizing(std::size_t size) noexcept { static_cast<voi
 auto rasm::bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_size)).begin; }
 
 auto rasm::bench::start_trace() noexcept -> void {
-    Tracing::allocators = {
-        image_of(std::bit_cast<std::uintptr_t>(&rasm_bench_ledger_start)),
+    Tracing::allocators = {image_of(std::bit_cast<std::uintptr_t>(&rasm_bench_ledger_start)),
         image_of(std::bit_cast<std::uintptr_t>(&std::malloc)),
-        image_of(std::bit_cast<std::uintptr_t>(static_cast<void* (*)(std::size_t)>(&::operator new))),
-    };
+        image_of(std::bit_cast<std::uintptr_t>(static_cast<void* (*)(std::size_t)>(&::operator new)))};
     static_cast<void>(Tracing::resized != 0U || pthread_key_create(&Tracing::resized, nullptr) != 0);
     malloc_logger = &logged;
 }
@@ -102,8 +97,7 @@ auto rasm::bench::stop_trace() noexcept -> void { malloc_logger = &unlogged; }
 
 auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
     const auto total = [](const std::atomic<std::uint64_t>& counter) static noexcept { return static_cast<double>(counter.load(std::memory_order_relaxed)); };
-    return {
-        .alloc_count = 0.0,
+    return {.alloc_count = 0.0,
         .alloc_bytes = 0.0,
         .live_bytes = 0.0,
         .peak_bytes = 0.0,
@@ -111,6 +105,5 @@ auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
         .objc_retain = total(Objc_traffic::retain),
         .objc_release = total(Objc_traffic::release),
         .objc_autorelease = total(Objc_traffic::autorelease),
-        .objc_msg_send = total(Objc_traffic::msg_send),
-    };
+        .objc_msg_send = total(Objc_traffic::msg_send)};
 }

@@ -101,17 +101,14 @@ constexpr auto notification_sources = Correspondence{
     Row{.encoded = rasm_rhino_event_kind_change_object_select_state, .decoded = start_notification_watcher<CRhinoOnChangeObjectSelectState, rasm_rhino_event_kind_change_object_select_state>},
     Row{.encoded = rasm_rhino_event_kind_display_mode_written, .decoded = start_notification_watcher<CRhinoDisplayModeSettingsChanged, rasm_rhino_event_kind_display_mode_written>},
     Row{.encoded = rasm_rhino_event_kind_before_post_read_view_update, .decoded = start_notification_watcher<CRhinoOnBeforePostReadViewUpdate, rasm_rhino_event_kind_before_post_read_view_update>},
-    Row{
-        .encoded = rasm_rhino_event_kind_modeless_user_interface_doc_changed,
-        .decoded = start_notification_watcher<CRhinoModelessUserInterfaceDocChanged, rasm_rhino_event_kind_modeless_user_interface_doc_changed>,
-    },
+    Row{.encoded = rasm_rhino_event_kind_modeless_user_interface_doc_changed,
+        .decoded = start_notification_watcher<CRhinoModelessUserInterfaceDocChanged, rasm_rhino_event_kind_modeless_user_interface_doc_changed>},
     Row{.encoded = rasm_rhino_event_kind_target_doc_changed, .decoded = start_notification_watcher<CRhinoTargetDocChanged, rasm_rhino_event_kind_target_doc_changed>},
     Row{.encoded = rasm_rhino_event_kind_ui_file_open, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_open, &file_open_event>},
     Row{.encoded = rasm_rhino_event_kind_ui_file_closed, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_closed, &file_closed_event>},
     Row{.encoded = rasm_rhino_event_kind_ui_file_macro_new, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_new, &file_macro_new_event>},
     Row{.encoded = rasm_rhino_event_kind_ui_file_macro_delete, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_modified, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>},
-};
+    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_modified, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>}};
 
 }
 

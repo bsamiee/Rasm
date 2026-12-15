@@ -62,14 +62,14 @@ typedef enum rasm_rhino_operation_kind : uint32_t {
     rasm_rhino_operation_kind_equal,
     rasm_rhino_operation_kind_cosine,
     rasm_rhino_operation_kind_sine,
-    rasm_rhino_operation_kind_arctangent,
+    rasm_rhino_operation_kind_arctangent
 } rasm_rhino_operation_kind;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_component_flags : uint32_t {
     rasm_rhino_component_flags_none = 0U,
     rasm_rhino_component_flags_logarithmic = 1U << 0U,
     rasm_rhino_component_flags_adaptive = 1U << 1U,
-    rasm_rhino_component_flags_locked = 1U << 2U,
+    rasm_rhino_component_flags_locked = 1U << 2U
 } rasm_rhino_component_flags;
 
 typedef enum rasm_rhino_format_kind : uint32_t {
@@ -77,28 +77,20 @@ typedef enum rasm_rhino_format_kind : uint32_t {
     rasm_rhino_format_kind_angle,
     rasm_rhino_format_kind_number,
     rasm_rhino_format_kind_split,
-    rasm_rhino_format_kind_item,
+    rasm_rhino_format_kind_item
 } rasm_rhino_format_kind;
 
 // --- [DRAGS]
 
-typedef enum rasm_rhino_motion_kind : uint32_t {
-    rasm_rhino_motion_kind_translate,
-    rasm_rhino_motion_kind_rotate,
-    rasm_rhino_motion_kind_scale,
-    rasm_rhino_motion_kind_along,
-} rasm_rhino_motion_kind;
+typedef enum rasm_rhino_motion_kind : uint32_t { rasm_rhino_motion_kind_translate, rasm_rhino_motion_kind_rotate, rasm_rhino_motion_kind_scale, rasm_rhino_motion_kind_along } rasm_rhino_motion_kind;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_rail_flags : uint32_t {
     rasm_rhino_rail_flags_none = 0U,
     rasm_rhino_rail_flags_by_length = 1U << 0U,
-    rasm_rhino_rail_flags_logarithmic = 1U << 1U,
+    rasm_rhino_rail_flags_logarithmic = 1U << 1U
 } rasm_rhino_rail_flags;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_motion_flags : uint32_t {
-    rasm_rhino_motion_flags_none = 0U,
-    rasm_rhino_motion_flags_follows_tangent = 1U << 0U,
-} rasm_rhino_motion_flags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_motion_flags : uint32_t { rasm_rhino_motion_flags_none = 0U, rasm_rhino_motion_flags_follows_tangent = 1U << 0U } rasm_rhino_motion_flags;
 
 typedef enum rasm_rhino_constraint_kind : uint32_t {
     rasm_rhino_constraint_kind_none,
@@ -111,7 +103,7 @@ typedef enum rasm_rhino_constraint_kind : uint32_t {
     rasm_rhino_constraint_kind_geometry,
     rasm_rhino_constraint_kind_construction_plane,
     rasm_rhino_constraint_kind_target_plane,
-    rasm_rhino_constraint_kind_virtual_plane,
+    rasm_rhino_constraint_kind_virtual_plane
 } rasm_rhino_constraint_kind;
 
 typedef enum rasm_rhino_input_kind : uint32_t {
@@ -120,7 +112,7 @@ typedef enum rasm_rhino_input_kind : uint32_t {
     rasm_rhino_input_kind_choose,
     rasm_rhino_input_kind_hold,
     rasm_rhino_input_kind_enclose,
-    rasm_rhino_input_kind_carry,
+    rasm_rhino_input_kind_carry
 } rasm_rhino_input_kind;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_drag_flags : uint32_t {
@@ -135,7 +127,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_drag_flags : uint32_t {
     rasm_rhino_drag_flags_projects_snaps = 1U << 7U,
     rasm_rhino_drag_flags_off_object = 1U << 8U,
     rasm_rhino_drag_flags_draw_bounds = 1U << 9U,
-    rasm_rhino_drag_flags_shaded_meshes = 1U << 10U,
+    rasm_rhino_drag_flags_shaded_meshes = 1U << 10U
 } rasm_rhino_drag_flags;
 
 // --- [STYLES]
@@ -147,13 +139,10 @@ typedef enum rasm_rhino_style_state : uint32_t {
     rasm_rhino_style_state_selected,
     rasm_rhino_style_state_focused,
     rasm_rhino_style_state_disabled,
-    rasm_rhino_style_state_faulted,
+    rasm_rhino_style_state_faulted
 } rasm_rhino_style_state;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_style_flags : uint32_t {
-    rasm_rhino_style_flags_none = 0U,
-    rasm_rhino_style_flags_uppercase = 1U << 0U,
-} rasm_rhino_style_flags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_style_flags : uint32_t { rasm_rhino_style_flags_none = 0U, rasm_rhino_style_flags_uppercase = 1U << 0U } rasm_rhino_style_flags;
 
 // --- [PRIMITIVES]
 
@@ -166,33 +155,24 @@ typedef enum rasm_rhino_primitive_kind : uint32_t {
     rasm_rhino_primitive_kind_shape,
     rasm_rhino_primitive_kind_label,
     rasm_rhino_primitive_kind_image,
-    rasm_rhino_primitive_kind_object,
+    rasm_rhino_primitive_kind_object
 } rasm_rhino_primitive_kind;
 
-typedef enum rasm_rhino_readout_kind : uint32_t {
-    rasm_rhino_readout_kind_text,
-    rasm_rhino_readout_kind_value,
-    rasm_rhino_readout_kind_displacement,
-} rasm_rhino_readout_kind;
+typedef enum rasm_rhino_readout_kind : uint32_t { rasm_rhino_readout_kind_text, rasm_rhino_readout_kind_value, rasm_rhino_readout_kind_displacement } rasm_rhino_readout_kind;
 
-typedef enum rasm_rhino_shape_kind : uint32_t {
-    rasm_rhino_shape_kind_box,
-    rasm_rhino_shape_kind_plane,
-    rasm_rhino_shape_kind_ellipsoid,
-    rasm_rhino_shape_kind_cylinder,
-} rasm_rhino_shape_kind;
+typedef enum rasm_rhino_shape_kind : uint32_t { rasm_rhino_shape_kind_box, rasm_rhino_shape_kind_plane, rasm_rhino_shape_kind_ellipsoid, rasm_rhino_shape_kind_cylinder } rasm_rhino_shape_kind;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_shape_flags : uint32_t {
     rasm_rhino_shape_flags_none = 0U,
     rasm_rhino_shape_flags_capped = 1U << 0U,
     rasm_rhino_shape_flags_normal_forward = 1U << 1U,
-    rasm_rhino_shape_flags_normal_backward = 1U << 2U,
+    rasm_rhino_shape_flags_normal_backward = 1U << 2U
 } rasm_rhino_shape_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_path_flags : uint32_t {
     rasm_rhino_path_flags_none = 0U,
     rasm_rhino_path_flags_interpolated = 1U << 0U,
-    rasm_rhino_path_flags_closed = 1U << 1U,
+    rasm_rhino_path_flags_closed = 1U << 1U
 } rasm_rhino_path_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_ruler_flags : uint32_t {
@@ -203,35 +183,22 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_ruler_flags : uint32_t {
     rasm_rhino_ruler_flags_faces_normal = 1U << 3U,
     rasm_rhino_ruler_flags_faces_plane = 1U << 4U,
     rasm_rhino_ruler_flags_aligned_labels = 1U << 5U,
-    rasm_rhino_ruler_flags_snaps = 1U << 6U,
+    rasm_rhino_ruler_flags_snaps = 1U << 6U
 } rasm_rhino_ruler_flags;
 
 // --- [PARTS]
 
-typedef enum rasm_rhino_frame_kind : uint32_t {
-    rasm_rhino_frame_kind_model,
-    rasm_rhino_frame_kind_sized,
-    rasm_rhino_frame_kind_facing,
-    rasm_rhino_frame_kind_screen,
-} rasm_rhino_frame_kind;
+typedef enum rasm_rhino_frame_kind : uint32_t { rasm_rhino_frame_kind_model, rasm_rhino_frame_kind_sized, rasm_rhino_frame_kind_facing, rasm_rhino_frame_kind_screen } rasm_rhino_frame_kind;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_part_flags : uint32_t {
-    rasm_rhino_part_flags_none = 0U,
-    rasm_rhino_part_flags_disabled = 1U << 0U,
-} rasm_rhino_part_flags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_part_flags : uint32_t { rasm_rhino_part_flags_none = 0U, rasm_rhino_part_flags_disabled = 1U << 0U } rasm_rhino_part_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_panel_flags : uint32_t {
     rasm_rhino_panel_flags_none = 0U,
     rasm_rhino_panel_flags_fills_width = 1U << 0U,
-    rasm_rhino_panel_flags_at_pointer = 1U << 1U,
+    rasm_rhino_panel_flags_at_pointer = 1U << 1U
 } rasm_rhino_panel_flags;
 
-typedef enum rasm_rhino_cell_kind : uint32_t {
-    rasm_rhino_cell_kind_row,
-    rasm_rhino_cell_kind_drawn,
-    rasm_rhino_cell_kind_entry,
-    rasm_rhino_cell_kind_list,
-} rasm_rhino_cell_kind;
+typedef enum rasm_rhino_cell_kind : uint32_t { rasm_rhino_cell_kind_row, rasm_rhino_cell_kind_drawn, rasm_rhino_cell_kind_entry, rasm_rhino_cell_kind_list } rasm_rhino_cell_kind;
 
 // --- [LISTS]
 
@@ -240,7 +207,7 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_presence_flags : uint32_t {
     rasm_rhino_presence_flags_hidden = 1U << 0U,
     rasm_rhino_presence_flags_disabled = 1U << 1U,
     rasm_rhino_presence_flags_follows = 1U << 2U,
-    rasm_rhino_presence_flags_dark = 1U << 3U,
+    rasm_rhino_presence_flags_dark = 1U << 3U
 } rasm_rhino_presence_flags;
 
 typedef enum rasm_rhino_display_pool : uint32_t {
@@ -268,7 +235,7 @@ typedef enum rasm_rhino_display_pool : uint32_t {
     rasm_rhino_display_pool_objects,
     rasm_rhino_display_pool_texts,
     rasm_rhino_display_pool_characters,
-    rasm_rhino_display_pool_geometries,
+    rasm_rhino_display_pool_geometries
 } rasm_rhino_display_pool;
 
 typedef enum rasm_rhino_display_event_kind : uint32_t {
@@ -280,7 +247,7 @@ typedef enum rasm_rhino_display_event_kind : uint32_t {
     rasm_rhino_display_event_kind_removed,
     rasm_rhino_display_event_kind_detached,
     rasm_rhino_display_event_kind_transforming,
-    rasm_rhino_display_event_kind_grips_deleted,
+    rasm_rhino_display_event_kind_grips_deleted
 } rasm_rhino_display_event_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------

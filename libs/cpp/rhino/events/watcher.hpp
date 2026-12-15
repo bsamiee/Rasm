@@ -63,8 +63,7 @@ struct Event {
     }
 
     auto encode(rasm_rhino_event_kind kind, std::span<std::int32_t> layers = {}) const -> rasm_rhino_event {
-        return {
-            .ids = ids.data(),
+        return {.ids = ids.data(),
             .numbers = numbers.data(),
             .text = text.data(),
             .layers = layers.data(),
@@ -81,15 +80,11 @@ struct Event {
             .previous = previous,
             .index = index,
             .flag = flag,
-            .reserved = {},
-        };
+            .reserved = {}};
     }
 };
 
-enum class Delivery : std::uint8_t {
-    posted,
-    inline_observers,
-};
+enum class Delivery : std::uint8_t { posted, inline_observers };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -174,11 +169,7 @@ private:
         std::uint64_t kinds;
     };
 
-    enum class Audience : std::uint8_t {
-        all,
-        observers,
-        subscribers,
-    };
+    enum class Audience : std::uint8_t { all, observers, subscribers };
 
     struct Notice;
     class Posted_events;

@@ -32,14 +32,14 @@ typedef enum rasm_rhino_look_kind : uint32_t {
     rasm_rhino_look_kind_hatched,
     rasm_rhino_look_kind_edged,
     rasm_rhino_look_kind_placed,
-    rasm_rhino_look_kind_hidden,
+    rasm_rhino_look_kind_hidden
 } rasm_rhino_look_kind;
 
 typedef enum rasm_rhino_selection_scope : uint32_t {
     rasm_rhino_selection_scope_any,
     rasm_rhino_selection_scope_selected,
     rasm_rhino_selection_scope_selected_including_subobjects,
-    rasm_rhino_selection_scope_unselected,
+    rasm_rhino_selection_scope_unselected
 } rasm_rhino_selection_scope;
 
 typedef struct rasm_rhino_object_scope {
@@ -88,7 +88,7 @@ typedef struct rasm_rhino_object_look {
 typedef enum __attribute__((flag_enum)) rasm_rhino_conduit_flags : uint32_t {
     rasm_rhino_conduit_flags_none = 0U,
     rasm_rhino_conduit_flags_exclusive = 1U << 0U,
-    rasm_rhino_conduit_flags_extents = 1U << 1U,
+    rasm_rhino_conduit_flags_extents = 1U << 1U
 } rasm_rhino_conduit_flags;
 
 typedef struct rasm_rhino_conduit {
@@ -111,7 +111,7 @@ typedef enum rasm_rhino_host_kind : uint32_t {
     rasm_rhino_host_kind_widget,
     rasm_rhino_host_kind_phantom,
     rasm_rhino_host_kind_grips,
-    rasm_rhino_host_kind_conduit,
+    rasm_rhino_host_kind_conduit
 } rasm_rhino_host_kind;
 
 typedef union rasm_rhino_host_data {

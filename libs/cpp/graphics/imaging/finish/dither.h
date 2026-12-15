@@ -17,7 +17,7 @@ typedef enum Jpeg_color_code {
     jpeg_color_code_ratio410,
     jpeg_color_code_rgb,
     jpeg_color_code_cmyk,
-    jpeg_color_code_ycck,
+    jpeg_color_code_ycck
 } Jpeg_color_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -65,6 +65,7 @@ static_assert(sizeof(Jpeg_parameters) == 24U && alignof(Jpeg_parameters) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
 // --- [CODES]
 
 inline auto dither_round(const float3 code, const float max_code) -> float3 { return metal::round(metal::clamp(code, 0.0F, max_code)); }

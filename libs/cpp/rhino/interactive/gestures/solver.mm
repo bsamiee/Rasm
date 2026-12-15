@@ -236,10 +236,8 @@ auto solve_along(const Solving& solving) -> void {
                 return magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length) ? pressed.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
             })
             .and_then([&](double along) {
-                const scene::Scale scale{
-                    .range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)},
-                    .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic),
-                };
+                const scene::Scale scale{.range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)},
+                    .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic)};
                 return scale.value_at(pressed.rail->IsClosed() ? along + std::round(scale.fraction_of(solving.current[0]) - along) : along);
             })
             .value_or(solving.current[0]);
@@ -248,35 +246,26 @@ auto solve_along(const Solving& solving) -> void {
 // --- [KINDS]
 
 constexpr std::array motion_kinds{
-    Motion_kind{
-        .kind = rasm_rhino_motion_kind_translate,
+    Motion_kind{.kind = rasm_rhino_motion_kind_translate,
         .modes = {gb_mode_nothing, gb_mode_translatex, gb_mode_translatey, gb_mode_translatexy, gb_mode_translatez, gb_mode_translatezx, gb_mode_translateyz, gb_mode_translatefree},
         .solve = solve_translation,
         .shift = shift_translation,
-        .place = place_translation,
-    },
-    Motion_kind{
-        .kind = rasm_rhino_motion_kind_rotate,
+        .place = place_translation},
+    Motion_kind{.kind = rasm_rhino_motion_kind_rotate,
         .modes = {gb_mode_nothing, gb_mode_rotatex, gb_mode_rotatey, gb_mode_nothing, gb_mode_rotatez, gb_mode_nothing, gb_mode_nothing, gb_mode_nothing},
         .solve = solve_rotation,
         .shift = shift_rotation,
-        .place = place_rotation,
-    },
-    Motion_kind{
-        .kind = rasm_rhino_motion_kind_scale,
+        .place = place_rotation},
+    Motion_kind{.kind = rasm_rhino_motion_kind_scale,
         .modes = {gb_mode_nothing, gb_mode_scalex, gb_mode_scaley, gb_mode_scalexy, gb_mode_scalez, gb_mode_scalezx, gb_mode_scaleyz, gb_mode_nothing},
         .solve = solve_scale,
         .shift = shift_scale,
-        .place = place_scale,
-    },
-    Motion_kind{
-        .kind = rasm_rhino_motion_kind_along,
+        .place = place_scale},
+    Motion_kind{.kind = rasm_rhino_motion_kind_along,
         .modes = {},
         .solve = solve_along,
         .shift = [](const Solving&, CRhinoGumballFrame&) { return false; },
-        .place = [](const Frame&, const CRhinoGumballFrame&, const CRhinoGumballFrame&, double) -> std::optional<ON_Plane> { return std::nullopt; },
-    },
-};
+        .place = [](const Frame&, const CRhinoGumballFrame&, const CRhinoGumballFrame&, double) -> std::optional<ON_Plane> { return std::nullopt; }}};
 
 static_assert(scene::indexed(motion_kinds, &Motion_kind::kind));
 
@@ -370,16 +359,12 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
     const std::span<const rasm_rhino_motion> motions = scene::drag_slice(reader.rows(), reader.part(), reader.rows().motions, &rasm_rhino_drag::motions);
     const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
     const auto carried_past = [&](const Carry& carry, std::size_t index) {
-        return Carry{
-            .pointer = motion_of(reader, motions[index], scene::slice(requested, motions[index].components)).Inverse() * carry.pointer,
-            .start = drag.motions[index].inverse * carry.start,
-        };
+        return Carry{.pointer = motion_of(reader, motions[index], scene::slice(requested, motions[index].components)).Inverse() * carry.pointer, .start = drag.motions[index].inverse * carry.start};
     };
     std::ranges::for_each(std::views::indices(motions.size()), [&](std::size_t index) {
         const Carry carry = std::ranges::fold_left(std::views::indices(index), Carry{.pointer = into, .start = into}, carried_past);
         const rasm_rhino_motion& motion = motions[index];
-        const Solving solving{
-            .reader = reader,
+        const Solving solving{.reader = reader,
             .motion = motion,
             .pressed = drag.motions[index],
             .sample = sample,
@@ -390,8 +375,7 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
             .transform = sample.transform.transform([&carry](const ON_Xform& transform) { return carry.pointer * transform * carry.start.Inverse(); }),
             .into = carry.pointer,
             .pointer = carry.pointer * drag.geared,
-            .start = carry.start * drag.start,
-        };
+            .start = carry.start * drag.start};
         scene::moves_plane(motion) ? solve_plane(solving, sample.snapped ? 0.0 : increments.find(motion.components.first)->second) : motion_kinds[motion.kind].solve(solving);
     });
 }

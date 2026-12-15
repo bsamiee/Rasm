@@ -9,11 +9,7 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_fit_kind : uint32_t {
-    rasm_rhino_fit_kind_straighten,
-    rasm_rhino_fit_kind_linearize,
-    rasm_rhino_fit_kind_polyline,
-} rasm_rhino_fit_kind;
+typedef enum rasm_rhino_fit_kind : uint32_t { rasm_rhino_fit_kind_straighten, rasm_rhino_fit_kind_linearize, rasm_rhino_fit_kind_polyline } rasm_rhino_fit_kind;
 
 typedef enum rasm_rhino_surface_crossing_kind : uint32_t {
     rasm_rhino_surface_crossing_kind_transverse,
@@ -21,13 +17,13 @@ typedef enum rasm_rhino_surface_crossing_kind : uint32_t {
     rasm_rhino_surface_crossing_kind_overlap,
     rasm_rhino_surface_crossing_kind_transverse_point,
     rasm_rhino_surface_crossing_kind_tangent_point,
-    rasm_rhino_surface_crossing_kind_unknown,
+    rasm_rhino_surface_crossing_kind_unknown
 } rasm_rhino_surface_crossing_kind;
 
 typedef enum rasm_rhino_multiblend_center_kind : uint32_t {
     rasm_rhino_multiblend_center_kind_automatic,
     rasm_rhino_multiblend_center_kind_center,
-    rasm_rhino_multiblend_center_kind_center_and_normal,
+    rasm_rhino_multiblend_center_kind_center_and_normal
 } rasm_rhino_multiblend_center_kind;
 
 typedef enum rasm_rhino_bend_constraint_kind : uint32_t {
@@ -38,13 +34,13 @@ typedef enum rasm_rhino_bend_constraint_kind : uint32_t {
     rasm_rhino_bend_constraint_kind_point,
     rasm_rhino_bend_constraint_kind_singular_side,
     rasm_rhino_bend_constraint_kind_closed_side,
-    rasm_rhino_bend_constraint_kind_seam,
+    rasm_rhino_bend_constraint_kind_seam
 } rasm_rhino_bend_constraint_kind;
 
 typedef enum rasm_rhino_edge_tangent_mode : uint32_t {
     rasm_rhino_edge_tangent_mode_automatic,
     rasm_rhino_edge_tangent_mode_isocurve,
-    rasm_rhino_edge_tangent_mode_perpendicular,
+    rasm_rhino_edge_tangent_mode_perpendicular
 } rasm_rhino_edge_tangent_mode;
 
 typedef enum rasm_rhino_subd_edit_kind : uint32_t {
@@ -59,13 +55,13 @@ typedef enum rasm_rhino_subd_edit_kind : uint32_t {
     rasm_rhino_subd_edit_kind_spin_edge,
     rasm_rhino_subd_edit_kind_split_face,
     rasm_rhino_subd_edit_kind_symmetry,
-    rasm_rhino_subd_edit_kind_follow_symmetry,
+    rasm_rhino_subd_edit_kind_follow_symmetry
 } rasm_rhino_subd_edit_kind;
 
 typedef enum rasm_rhino_subd_symmetry_kind : uint32_t {
     rasm_rhino_subd_symmetry_kind_reflect,
     rasm_rhino_subd_symmetry_kind_rotate,
-    rasm_rhino_subd_symmetry_kind_reflect_and_rotate,
+    rasm_rhino_subd_symmetry_kind_reflect_and_rotate
 } rasm_rhino_subd_symmetry_kind;
 
 typedef enum rasm_rhino_mesh_field : uint32_t {
@@ -75,20 +71,16 @@ typedef enum rasm_rhino_mesh_field : uint32_t {
     rasm_rhino_mesh_field_gaussian_boundary,
     rasm_rhino_mesh_field_dihedral_mean,
     rasm_rhino_mesh_field_dihedral_mean_boundary,
-    rasm_rhino_mesh_field_laplacian_mean,
+    rasm_rhino_mesh_field_laplacian_mean
 } rasm_rhino_mesh_field;
 
 typedef enum rasm_rhino_brep_topology_kind : uint32_t {
     rasm_rhino_brep_topology_kind_collapse_edge,
     rasm_rhino_brep_topology_kind_disconnect_edge,
-    rasm_rhino_brep_topology_kind_unnest,
+    rasm_rhino_brep_topology_kind_unnest
 } rasm_rhino_brep_topology_kind;
 
-typedef enum rasm_rhino_unnest_curves : uint32_t {
-    rasm_rhino_unnest_curves_edges,
-    rasm_rhino_unnest_curves_trims,
-    rasm_rhino_unnest_curves_both,
-} rasm_rhino_unnest_curves;
+typedef enum rasm_rhino_unnest_curves : uint32_t { rasm_rhino_unnest_curves_edges, rasm_rhino_unnest_curves_trims, rasm_rhino_unnest_curves_both } rasm_rhino_unnest_curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

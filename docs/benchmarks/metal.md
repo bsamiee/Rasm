@@ -67,14 +67,16 @@ Case names state the subject and its variant, parameters stay parameters:
 
 Metal metrics take `docs/benchmarks/gate.md` names and classes in every host:
 
-| [INDEX] | [METRIC]              | [QUANTITY]                                                          | [CLASS] |
-| :-----: | :-------------------- | :------------------------------------------------------------------ | :------ |
-|  [01]   | `gpu_ns`              | GPU interval of one iteration's submission, `real_time` in C++      | Timing  |
-|  [02]   | `encode_ns`           | Host time from the first encode call to the return of `commit`      | Timing  |
-|  [03]   | `schedule_ns`         | `kernelEndTime - kernelStartTime` of `MTLCommandBuffer`             | Timing  |
-|  [04]   | `wall_ns`             | Host time from encode to observed completion                        | Timing  |
-|  [05]   | `pass_<label>_ns`     | Counter heap interval of one pass, pass timing cases alone          | Timing  |
-|  [06]   | `gpu_allocated_bytes` | Growth of `MTLDevice.currentAllocatedSize` across the measured loop | Exact   |
+| [INDEX] | [METRIC]                              | [QUANTITY]                                                           | [CLASS] |
+| :-----: | :------------------------------------ | :------------------------------------------------------------------- | :------ |
+|  [01]   | `gpu_ns`                              | GPU interval of one iteration's submission, `real_time` in C++       | Timing  |
+|  [02]   | `encode_ns`                           | Host time from the first encode call to the return of `commit`       | Timing  |
+|  [03]   | `schedule_ns`                         | `kernelEndTime - kernelStartTime` of `MTLCommandBuffer`              | Timing  |
+|  [04]   | `wall_ns`                             | Host time from encode to observed completion                         | Timing  |
+|  [05]   | `cpu_wait_ns`                         | Host time blocked from the return of `commit` to observed completion | Timing  |
+|  [06]   | `gpu_stall_ns`                        | GPU idle time between consecutive command buffers or commits         | Timing  |
+|  [07]   | `pass_<label>_ns`, `stage_<label>_ns` | Counter heap interval of one pass or stage, timing cases alone       | Timing  |
+|  [08]   | `gpu_allocated_bytes`                 | Growth of `MTLDevice.currentAllocatedSize` across the measured loop  | Exact   |
 
 Rates go to run context and never gate: `bytes_per_second` divides analytic bytes read and written by `gpu_ns`, and `mpix_per_sec` divides output pixels by it.
 
@@ -238,7 +240,7 @@ Each host's Nx executor runs its runner, decodes the raw export into one `Suite`
 
 Paired GPU runs:
 - Each round starts a fresh process or host session, so warmup until `gpu_ns` windows agree runs in every round
-- Pair counts follow gate.md [03], m counting every timing series (`gpu_ns`, `encode_ns`, `schedule_ns`, `wall_ns`, `pass_<label>_ns`) of the project
+- Pair counts follow gate.md [03], m counting every `*_ns` series of the project
 - Default `nx bench` compares `gpu_allocated_bytes` alone against the stored baseline, as every other Metal series is timing
 
 Host selection:

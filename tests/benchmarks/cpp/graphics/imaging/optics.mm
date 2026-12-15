@@ -59,19 +59,9 @@ using test::metal::Texture_binding;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Mark : std::uint8_t {
-    identity,
-    crease,
-    silhouette,
-};
+enum class Mark : std::uint8_t { identity, crease, silhouette };
 
-enum class Warp_kind : std::uint8_t {
-    planar,
-    displacement_twirl,
-    displacement_turbulence,
-    reprojection_polar,
-    shaken,
-};
+enum class Warp_kind : std::uint8_t { planar, displacement_twirl, displacement_turbulence, reprojection_polar, shaken };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -106,8 +96,7 @@ constexpr std::array<std::span<const Mark>, 2> stroke_rows{silhouette_marks, ide
 
 constexpr rasm_metal_iris_parameters default_iris{.blades = 6, .rotation = 0.0F, .roundness = 0.5F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F};
 
-constexpr std::array<float, 18> scharr_gradients{
-    3.0F / 32.0F,
+constexpr std::array<float, 18> scharr_gradients{3.0F / 32.0F,
     0.0F,
     -3.0F / 32.0F,
     10.0F / 32.0F,
@@ -124,8 +113,7 @@ constexpr std::array<float, 18> scharr_gradients{
     0.0F,
     -3.0F / 32.0F,
     -10.0F / 32.0F,
-    -3.0F / 32.0F,
-};
+    -3.0F / 32.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -142,20 +130,13 @@ auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
 }
 
 auto kernel(const Dispatch& shape, Extent grid, id<MTLTexture> into, std::initializer_list<id<MTLTexture>> reading = {}, std::initializer_list<id<MTLBuffer>> buffers = {}) -> Dispatch {
-    return Dispatch{
-        .entry = shape.entry,
-        .grid = grid.size(),
-        .buffers = std::views::zip(std::views::iota(NSUInteger{}), buffers) | std::views::transform([](const auto& bound) {
-            return Buffer_binding{.index = std::get<0>(bound), .buffer = std::get<1>(bound)};
-        }) | std::ranges::to<std::vector>(),
-        .textures = std::views::zip(std::views::iota(NSUInteger{}), std::views::concat(std::views::single(into), reading)) | std::views::transform([](const auto& bound) {
-            return Texture_binding{.index = std::get<0>(bound), .texture = std::get<1>(bound)};
-        }) | std::ranges::to<std::vector>(),
-        .threadgroup = shape.threadgroup,
-        .indirect_resources = shape.indirect_resources,
-        .stitched = shape.stitched,
-        .pass_label = shape.pass_label,
-    };
+    return shape.over(grid.size(),
+        std::views::zip_transform([](NSUInteger index, id<MTLTexture> texture) { return Texture_binding{.index = index, .texture = texture}; },
+            std::views::iota(NSUInteger{}),
+            std::views::concat(std::views::single(into), reading))
+            | std::ranges::to<std::vector>(),
+        std::views::zip_transform([](NSUInteger index, id<MTLBuffer> buffer) { return Buffer_binding{.index = index, .buffer = buffer}; }, std::views::iota(NSUInteger{}), buffers)
+            | std::ranges::to<std::vector>());
 }
 
 auto swept(std::string_view entry, Convolution window, std::array<id<MTLBuffer>, 3> buffers, Extent extent, id<MTLTexture> into, id<MTLTexture> source) -> Dispatch {
@@ -176,12 +157,10 @@ auto flood_buffers_of(const Compute_harness& harness, Extent extent) -> std::exp
 }
 
 auto flooded(std::span<const id<MTLBuffer>> steps, std::array<id<MTLTexture>, 2> labels, Extent extent) -> Flood {
-    return Flood{
-        .passes = std::views::indices(steps.size()) | std::views::transform([&](std::size_t at) -> Step {
-            return kernel({.entry = "jump_flood"}, extent, labels[(at + 1U) % 2U], {labels[at % 2U]}, {steps[at]});
-        }) | std::ranges::to<std::vector>(),
-        .labels = labels[steps.size() % 2U],
-    };
+    return Flood{.passes = std::views::indices(steps.size()) | std::views::transform([&](std::size_t at) -> Step {
+                     return kernel({.entry = "jump_flood"}, extent, labels[(at + 1U) % 2U], {labels[at % 2U]}, {steps[at]});
+                 }) | std::ranges::to<std::vector>(),
+        .labels = labels[steps.size() % 2U]};
 }
 
 auto matching_table_of(const Compute_harness& harness, std::uint32_t bands) -> std::expected<id<MTLTexture>, Compute_error> {
@@ -194,29 +173,21 @@ auto matching_table_of(const Compute_harness& harness, std::uint32_t bands) -> s
 
 auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
     return Anchor_parameters{
-        .camera = default_camera(extent),
-        .target = {target_x, 0.4F, -5.0F, 1.0F},
-        .position = {static_cast<float>(extent.width) * 0.45F, static_cast<float>(extent.height) * 0.42F},
-        .projected = 1U,
-    };
+        .camera = default_camera(extent), .target = {target_x, 0.4F, -5.0F, 1.0F}, .position = {static_cast<float>(extent.width) * 0.45F, static_cast<float>(extent.height) * 0.42F}, .projected = 1U};
 }
 
 auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) noexcept -> Flare_layer {
-    return Flare_layer{
-        .anchor = anchor,
+    return Flare_layer{.anchor = anchor,
         .streaks = default_noise(),
         .iris = default_iris,
         .field = default_seed(0U),
         .draws = default_seed(1U),
         .frame = identity_frame(),
-        .spectra =
-            {
-                .hotspot = {.first = 0U, .count = 8U, .offset = 0.0F},
-                .starburst = {.first = 8U, .count = 8U, .offset = 0.0F},
-                .bar = {.first = 16U, .count = 8U, .offset = 0.0F},
-                .ring = {.first = 24U, .count = 8U, .offset = 0.0F},
-                .ghosts = {.first = 32U, .count = 16U, .offset = 0.0F},
-            },
+        .spectra = {.hotspot = {.first = 0U, .count = 8U, .offset = 0.0F},
+            .starburst = {.first = 8U, .count = 8U, .offset = 0.0F},
+            .bar = {.first = 16U, .count = 8U, .offset = 0.0F},
+            .ring = {.first = 24U, .count = 8U, .offset = 0.0F},
+            .ghosts = {.first = 32U, .count = 16U, .offset = 0.0F}},
         .hotspot_gain = gain,
         .hotspot_size = 0.14F,
         .hotspot_band = 0.04F,
@@ -241,8 +212,7 @@ auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) n
         .ghost_variation = 0.3F,
         .ghost_softness = 0.25F,
         .ghost_count = ghosts,
-        .fringe = 0.08F,
-    };
+        .fringe = 0.08F};
 }
 
 auto map_of(Coordinate_map_code kind) noexcept -> Map_parameters {
@@ -252,10 +222,8 @@ auto map_of(Coordinate_map_code kind) noexcept -> Map_parameters {
 auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _Nonnull window) -> std::vector<std::byte> {
     switch (kind) {
     case Warp_kind::planar:
-        return record_bytes(Planar_map_parameters{
-            .map = map_of(coordinate_map_code_planar),
-            .homography = {.rows = {{0.98F, 0.02F, 0.0F, 4.0F * phase}, {-0.02F, 0.98F, 0.0F, 3.0F * phase}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}},
-        });
+        return record_bytes(Planar_map_parameters{.map = map_of(coordinate_map_code_planar),
+            .homography = {.rows = {{0.98F, 0.02F, 0.0F, 4.0F * phase}, {-0.02F, 0.98F, 0.0F, 3.0F * phase}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}});
     case Warp_kind::displacement_twirl:
         return record_bytes(Displacement_map_parameters{.map = map_of(coordinate_map_code_displacement), .center = {0.5F, 0.5F}, .field = displacement_code_twirl},
             record_bytes(Twirl_parameters{.angle = 0.75F * phase, .radius = 0.45F, .falloff = 1.5F, .arms = 3, .arm_offset = 0.1F}));
@@ -263,25 +231,19 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
         return record_bytes(Displacement_map_parameters{.map = map_of(coordinate_map_code_displacement), .center = {0.5F, 0.5F}, .field = displacement_code_turbulence},
             record_bytes(Turbulence_parameters{.source = default_noise(), .amount = {0.05F * phase, 0.05F * phase}, .seed = default_seed(0U)}));
     case Warp_kind::reprojection_polar:
-        return concat_records(std::array{
-            record_bytes(Reprojection_map_parameters{
-                .map = map_of(coordinate_map_code_reprojection),
-                .output = default_projection(extent, rasm_metal_projection_code_stereographic),
-                .input = default_projection(extent, rasm_metal_projection_code_rectilinear),
-                .turn = {0.0F, 0.0F, 0.0F, 1.0F},
-                .output_window = table_handle(window),
-                .input_window = table_handle(window),
-            }),
-            record_bytes(Polar_map_parameters{.map = map_of(coordinate_map_code_polar), .inverse = 1U, .center = {0.5F, 0.5F}}),
-        });
+        return concat_records(std::array{record_bytes(Reprojection_map_parameters{.map = map_of(coordinate_map_code_reprojection),
+                                             .output = default_projection(extent, rasm_metal_projection_code_stereographic),
+                                             .input = default_projection(extent, rasm_metal_projection_code_rectilinear),
+                                             .turn = {0.0F, 0.0F, 0.0F, 1.0F},
+                                             .output_window = table_handle(window),
+                                             .input_window = table_handle(window)}),
+            record_bytes(Polar_map_parameters{.map = map_of(coordinate_map_code_polar), .inverse = 1U, .center = {0.5F, 0.5F}})});
     case Warp_kind::shaken:
-        return record_bytes(Shaken_map_parameters{
-            .map = map_of(coordinate_map_code_shaken),
+        return record_bytes(Shaken_map_parameters{.map = map_of(coordinate_map_code_shaken),
             .shake = {.rate = 1.5F, .amplitude = {0.015F, 0.01F}, .rotation = 0.03F, .zoom = 1.02F, .octaves = {.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F}, .seed = default_seed(0U)},
             .time = 1.25F * phase,
             .motion = identity_frame(),
-            .placed = identity_frame(),
-        });
+            .placed = identity_frame()});
     }
     std::unreachable();
 }
@@ -305,13 +267,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [settings, origin, taps, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> { return {swept(convolution_entry(window), window, {settings, origin, taps}, extent, output, source)}; };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = output,
-                    .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes * 2U,
-                    .complexity = extent.pixels(),
-                };
+                return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 2U, .complexity = extent.pixels()};
             });
     });
 }
@@ -332,12 +288,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 const auto& [settings, origin, taps, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> { return {swept("convolution_edges_tiled", record.window, {settings, origin, taps}, extent, output, source)}; };
                 return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = output,
-                    .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes * 2U,
-                    .complexity = extent.pixels() * filters,
-                };
+                    .frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 2U, .complexity = extent.pixels() * filters};
             });
     });
 }
@@ -374,8 +325,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                                              : kernel({.entry = "bloom_merge", .pass_label = "bloom_merge"}, size(at), blended(at), {finer(at), blended(at + 1U)}, {merged[at]});
                     }) | std::ranges::to<std::vector>();
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = target,
                     .pixels = extent.pixels(),
                     .bytes = std::ranges::fold_left(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
@@ -384,8 +334,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         0UZ,
                         std::plus{}),
                     .complexity = extent.pixels(),
-                    .mode = mode,
-                };
+                    .mode = mode};
             });
     });
 }
@@ -408,20 +357,15 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 const auto& [settings, even, odd, target, first, second, wide] = held;
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLTexture> narrow) {
-                    return chained({
-                        {kernel({.entry = "ghost_sources"}, extent, pair[0], {narrow, wide})},
-                        std::views::iota(1UZ, last + 1U) | std::views::transform([&](std::size_t index) -> Step {
-                            return kernel({.entry = "ghost_copies"}, extent, index == last ? target : pair[index % 2U], {pair[(index - 1U) % 2U]}, {settings[index - 1U]});
-                        }) | std::ranges::to<std::vector>(),
-                    });
+                    return chained({{kernel({.entry = "ghost_sources"}, extent, pair[0], {narrow, wide})}, std::views::iota(1UZ, last + 1U) | std::views::transform([&](std::size_t index) -> Step {
+                                        return kernel({.entry = "ghost_copies"}, extent, index == last ? target : pair[index % 2U], {pair[(index - 1U) % 2U]}, {settings[index - 1U]});
+                                    }) | std::ranges::to<std::vector>()});
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = target,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * ((texel_bytes * 3U) + (half_texel_bytes * 2U * last)),
-                    .complexity = extent.pixels() * static_cast<std::size_t>(copies),
-                };
+                    .complexity = extent.pixels() * static_cast<std::size_t>(copies)};
             });
     });
 }
@@ -482,21 +426,17 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [program, origin, quads, gather, radii, nearest, output, first, second, first_depth, second_depth] = held;
                 const auto frame = [&](id<MTLTexture> source, id<MTLTexture> depth) {
-                    return chained({
-                        {kernel({.entry = "color_program", .stitched = Stitched_graph{.function_name = "color_run", .steps = {"bokeh_depth"}}}, extent, radii, {depth}, {program, origin})},
+                    return chained({{kernel({.entry = "color_program", .stitched = Stitched_graph{.function_name = "color_run", .steps = {"bokeh_depth"}}}, extent, radii, {depth}, {program, origin})},
                         std::views::indices(levels) | std::views::transform([&](std::size_t at) -> Step {
                             return kernel({.entry = "image_minimum"}, minima[at], nearest[at], {at == 0U ? radii : nearest[at - 1U]}, {quads});
                         }) | std::ranges::to<std::vector>(),
-                        {kernel({.entry = "bokeh_gather"}, extent, output, {source, radii, nearest.back()}, {gather, origin})},
-                    });
+                        {kernel({.entry = "bokeh_gather"}, extent, output, {source, radii, nearest.back()}, {gather, origin})}});
                 };
-                return Gpu_workload{
-                    .frames = {frame(first, first_depth), frame(second, second_depth)},
+                return Gpu_workload{.frames = {frame(first, first_depth), frame(second, second_depth)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * ((texel_bytes * 3U) + (sizeof(float) * 2U)),
-                    .complexity = extent.pixels() * static_cast<std::size_t>(std::pow((2.0F * cap) + 1.0F, 2.0F)),
-                };
+                    .complexity = extent.pixels() * static_cast<std::size_t>(std::pow((2.0F * cap) + 1.0F, 2.0F))};
             });
     });
 }
@@ -518,24 +458,15 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .and_then([&](const auto& held) {
                 const auto& [matching, origin, lines, totals, output, first, second] = held;
                 const Diffraction_lines record{
-                    .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0},
-                    .matching = table_handle(matching),
-                };
+                    .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0}, .matching = table_handle(matching)};
                 return uploaded_value(harness, record).transform([&](id<MTLBuffer> settings) {
                     const auto frame = [&](id<MTLTexture> power) -> std::vector<Step> {
-                        return {
-                            kernel({.entry = "diffraction_lines", .indirect_resources = {matching}}, sections, lines, {power}, {settings, origin}),
+                        return {kernel({.entry = "diffraction_lines", .indirect_resources = {matching}}, sections, lines, {power}, {settings, origin}),
                             kernel({.entry = "image_sum_columns"}, normalization, totals, {lines}),
-                            kernel({.entry = "diffraction", .indirect_resources = {matching}}, extent, output, {power, totals}, {settings, origin}),
-                        };
+                            kernel({.entry = "diffraction", .indirect_resources = {matching}}, extent, output, {power, totals}, {settings, origin})};
                     };
                     return Gpu_workload{
-                        .frames = {frame(first), frame(second)},
-                        .output = output,
-                        .pixels = extent.pixels(),
-                        .bytes = extent.pixels() * texel_bytes,
-                        .complexity = extent.pixels() * bands,
-                    };
+                        .frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels() * bands};
                 });
             });
     });
@@ -560,18 +491,13 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [first_occlusion, second_occlusion, first_layer, second_layer, origin, table, visibility, output, first_depth, second_depth] = held;
                 const auto frame = [&](id<MTLBuffer> occluded, id<MTLBuffer> layer, id<MTLTexture> depth) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "flare_occlusion"}, occlusion, visibility, {depth}, {occluded}),
-                        kernel({.entry = "flare_layer"}, extent, output, {table, visibility}, {layer, origin}),
-                    };
+                    return {kernel({.entry = "flare_occlusion"}, occlusion, visibility, {depth}, {occluded}), kernel({.entry = "flare_layer"}, extent, output, {table, visibility}, {layer, origin})};
                 };
-                return Gpu_workload{
-                    .frames = {frame(first_occlusion, first_layer, first_depth), frame(second_occlusion, second_layer, second_depth)},
+                return Gpu_workload{.frames = {frame(first_occlusion, first_layer, first_depth), frame(second_occlusion, second_layer, second_depth)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * texel_bytes,
-                    .complexity = extent.pixels() * static_cast<std::size_t>(ghosts),
-                };
+                    .complexity = extent.pixels() * static_cast<std::size_t>(ghosts)};
             });
     });
 }
@@ -592,18 +518,9 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [occlusion, march, origin, tint, occluded, output, first, second, depth] = held;
                 const auto frame = [&](id<MTLTexture> light) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "ray_occlusion"}, extent, occluded, {light, depth}, {occlusion}),
-                        kernel({.entry = "ray_march"}, extent, output, {occluded, tint}, {march, origin}),
-                    };
+                    return {kernel({.entry = "ray_occlusion"}, extent, occluded, {light, depth}, {occlusion}), kernel({.entry = "ray_march"}, extent, output, {occluded, tint}, {march, origin})};
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = output,
-                    .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes * 5U,
-                    .complexity = extent.pixels(),
-                };
+                return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 5U, .complexity = extent.pixels()};
             });
     });
 }
@@ -629,19 +546,15 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [rows, columns, choice, origin, row_means, row_squares, means, squares, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "box_moments"}, wide, row_means, {row_squares, source, source}, {rows, origin}),
+                    return {kernel({.entry = "box_moments"}, wide, row_means, {row_squares, source, source}, {rows, origin}),
                         kernel({.entry = "box_moments"}, grown, means, {squares, row_means, row_squares}, {columns, origin}),
-                        kernel({.entry = "kuwahara_quadrants"}, extent, output, {means, squares}, {choice}),
-                    };
+                        kernel({.entry = "kuwahara_quadrants"}, extent, output, {means, squares}, {choice})};
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = (extent.pixels() * texel_bytes * 2U) + (wide.pixels() * texel_bytes * 4U) + (grown.pixels() * texel_bytes * 4U),
-                    .complexity = extent.pixels() * radius,
-                };
+                    .complexity = extent.pixels() * radius};
             });
     });
 }
@@ -670,20 +583,16 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [gradient_window, across_window, down_window, origin, gradients, blur, settings, tensor, row, smooth, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {
-                        swept("convolution_tensor_tiled", scharr, {gradient_window, origin, gradients}, extent, tensor, source),
+                    return {swept("convolution_tensor_tiled", scharr, {gradient_window, origin, gradients}, extent, tensor, source),
                         swept(convolution_entry(across), across, {across_window, origin, blur}, extent, row, tensor),
                         swept(convolution_entry(down), down, {down_window, origin, blur}, extent, smooth, row),
-                        kernel({.entry = "kuwahara_sectors"}, extent, output, {source, smooth}, {settings, origin}),
-                    };
+                        kernel({.entry = "kuwahara_sectors"}, extent, output, {source, smooth}, {settings, origin})};
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * texel_bytes * 9U,
-                    .complexity = extent.pixels() * static_cast<std::size_t>(std::pow((2.0F * radius) + 1.0F, 2.0F)),
-                };
+                    .complexity = extent.pixels() * static_cast<std::size_t>(std::pow((2.0F * radius) + 1.0F, 2.0F))};
             });
     });
 }
@@ -707,17 +616,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
         return joined(test::metal::collected(std::views::indices(marks.size()) | std::views::transform(mark_settings)),
             flood_buffers_of(harness, extent),
             uploaded_value(harness, Outline_claim{.first = 1U}),
-            uploaded_value(harness,
-                Outlines_parameters{
-                    .alignment = 0.0F,
-                    .first = 1U,
-                    .pixels = 2.0F,
-                    .has_taper = 0U,
-                    .near = 1.0F,
-                    .has_world = 0U,
-                    .meters = 0.05F,
-                    .camera = default_camera(extent),
-                }),
+            uploaded_value(
+                harness, Outlines_parameters{.alignment = 0.0F, .first = 1U, .pixels = 2.0F, .has_taper = 0U, .near = 1.0F, .has_world = 0U, .meters = 0.05F, .camera = default_camera(extent)}),
             uploaded_value(harness, rasm_metal_grid_origin{}),
             texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -768,20 +668,16 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         }
                         std::unreachable();
                     };
-                    return chained({
-                        std::views::indices(marks.size()) | std::views::transform(marked) | std::ranges::to<std::vector>(),
+                    return chained({std::views::indices(marks.size()) | std::views::transform(marked) | std::ranges::to<std::vector>(),
                         {kernel({.entry = "outline_claim"}, extent, claim, {mask, mask}, {claimed}), kernel({.entry = "outline_seeds"}, extent, even_labels, {claim})},
                         flood.passes,
-                        {kernel({.entry = "outlines"}, extent, output, {flood.labels, claim, light, light, light}, {paint})},
-                    });
+                        {kernel({.entry = "outlines"}, extent, output, {flood.labels, claim, light, light, light}, {paint})}});
                 };
-                return Gpu_workload{
-                    .frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)},
+                return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * texel_bytes * ((4U * marks.size()) + (2U * flood_count) + 7U),
-                    .complexity = extent.pixels() * (marks.size() + flood_count),
-                };
+                    .complexity = extent.pixels() * (marks.size() + flood_count)};
             });
     });
 }
@@ -811,26 +707,17 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 const auto& [edge_settings, origin, gradients, seed_settings, line_settings, steps, ink, underlay, edges, seeds, even_labels, odd_labels, distance, output, first, second] = held;
                 const Flood flood = flooded(steps, {even_labels, odd_labels}, extent);
                 const auto frame = [&](id<MTLTexture> source) {
-                    return chained({
-                        {
-                            swept("convolution_edges_tiled", response.window, {edge_settings, origin, gradients}, extent, edges, source),
-                            kernel({.entry = "edge_seeds"}, extent, seeds, {edges}, {seed_settings}),
-                            kernel({.entry = "outline_seeds"}, extent, even_labels, {seeds}),
-                        },
+                    return chained({{swept("convolution_edges_tiled", response.window, {edge_settings, origin, gradients}, extent, edges, source),
+                                        kernel({.entry = "edge_seeds"}, extent, seeds, {edges}, {seed_settings}),
+                                        kernel({.entry = "outline_seeds"}, extent, even_labels, {seeds})},
                         flood.passes,
-                        {
-                            kernel({.entry = "image_seed_distance"}, extent, distance, {flood.labels}),
-                            kernel({.entry = "lines"}, extent, output, {distance, ink, underlay}, {line_settings}),
-                        },
-                    });
+                        {kernel({.entry = "image_seed_distance"}, extent, distance, {flood.labels}), kernel({.entry = "lines"}, extent, output, {distance, ink, underlay}, {line_settings})}});
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
+                return Gpu_workload{.frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * ((texel_bytes * ((2U * flood_count) + 6U)) + (sizeof(float) * 2U)),
-                    .complexity = extent.pixels() * (flood_count + 5U),
-                };
+                    .complexity = extent.pixels() * (flood_count + 5U)};
             });
     });
 }
@@ -857,18 +744,14 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [stops, grade, slab_array, cells, range, samples, output, first_levels, second_levels, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source, id<MTLTexture> levels) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "tone_stops"}, extent, samples, {source, levels, range}, {stops}),
-                        kernel({.entry = "local_tone"}, extent, output, {source, samples, slab_array, cells}, {grade}),
-                    };
+                    return {kernel({.entry = "tone_stops"}, extent, samples, {source, levels, range}, {stops}),
+                        kernel({.entry = "local_tone"}, extent, output, {source, samples, slab_array, cells}, {grade})};
                 };
-                return Gpu_workload{
-                    .frames = {frame(first, first_levels), frame(second, second_levels)},
+                return Gpu_workload{.frames = {frame(first, first_levels), frame(second, second_levels)},
                     .output = output,
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * ((texel_bytes * 5U) + sizeof(float)),
-                    .complexity = extent.pixels(),
-                };
+                    .complexity = extent.pixels()};
             });
     });
 }
@@ -889,17 +772,12 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 }) | std::ranges::to<std::vector>();
                 const auto record = record_bytes(Warped_parameters{.samples = samples}, concat_records(sampled));
                 return uploaded(harness, std::span{record}.subspan(sizeof(rasm_metal_step_header))).transform([&](id<MTLBuffer> maps) {
-                    const Dispatch shape{
-                        .entry = "warped",
-                        .indirect_resources = kind == Warp_kind::reprojection_polar ? std::vector<id<MTLAllocation>>{window} : std::vector<id<MTLAllocation>>{},
-                    };
-                    return Gpu_workload{
-                        .frames = {{kernel(shape, extent, output, {first}, {maps, origin})}, {kernel(shape, extent, output, {second}, {maps, origin})}},
+                    const Dispatch shape{.entry = "warped", .indirect_resources = kind == Warp_kind::reprojection_polar ? std::vector<id<MTLAllocation>>{window} : std::vector<id<MTLAllocation>>{}};
+                    return Gpu_workload{.frames = {{kernel(shape, extent, output, {first}, {maps, origin})}, {kernel(shape, extent, output, {second}, {maps, origin})}},
                         .output = output,
                         .pixels = extent.pixels(),
                         .bytes = extent.pixels() * texel_bytes * (1U + samples),
-                        .complexity = extent.pixels() * samples,
-                    };
+                        .complexity = extent.pixels() * samples};
                 });
             });
     });
@@ -918,13 +796,11 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 };
                 return joined(mapped(1.0F), mapped(1.5F)).transform([&](const auto& maps) {
                     const auto& [opening, closing] = maps;
-                    return Gpu_workload{
-                        .frames = {{kernel({.entry = "st_map"}, extent, output, {}, {opening, origin})}, {kernel({.entry = "st_map"}, extent, output, {}, {closing, origin})}},
+                    return Gpu_workload{.frames = {{kernel({.entry = "st_map"}, extent, output, {}, {opening, origin})}, {kernel({.entry = "st_map"}, extent, output, {}, {closing, origin})}},
                         .output = output,
                         .pixels = extent.pixels(),
                         .bytes = extent.pixels() * texel_bytes,
-                        .complexity = extent.pixels(),
-                    };
+                        .complexity = extent.pixels()};
                 });
             });
     });
@@ -948,14 +824,15 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     run_workload(state, context, [&](const Compute_harness& harness) {
         return joined(image_of(harness, extent, 2U), texel_of(harness, {0.02F, 0.02F, 0.03F, 1.0F})).and_then([&](const auto& held) {
             const auto& [laplacian, shade] = held;
-            const auto records = concat_records(std::array{
-                empty_record_bytes(),
-                record_bytes(Sharpen_parameters{.laplacian = table_handle(laplacian), .rise = {}, .amount = 0.65F, .scale = 1.2F}),
-                record_bytes(Pull_illumination_parameters{.color = table_handle(shade), .lens = default_projection(extent), .alpha = 0.35F}),
-                record_bytes(Pull_coverage_parameters{.color = table_handle(shade), .program = coverage.layout, .alpha = 0.3F, .band = 12.0F}, coverage.steps),
-                empty_record_bytes(),
-            });
-            return stitched_of(harness, extent, {"unpremultiply", "sharpen", "pull_illumination", "pull_coverage", "premultiply"}, records, {laplacian, shade});
+            return stitched_of(harness,
+                extent,
+                std::array{step("unpremultiply"),
+                    step("sharpen", Sharpen_parameters{.laplacian = table_handle(laplacian), .rise = {}, .amount = 0.65F, .scale = 1.2F}, {laplacian}),
+                    step("pull_illumination", Pull_illumination_parameters{.color = table_handle(shade), .lens = default_projection(extent), .alpha = 0.35F}, {shade}),
+                    Program_step{.function = "pull_coverage",
+                        .record = record_bytes(Pull_coverage_parameters{.color = table_handle(shade), .program = coverage.layout, .alpha = 0.3F, .band = 12.0F}, coverage.steps),
+                        .reads = {shade}},
+                    step("premultiply")});
         });
     });
 }

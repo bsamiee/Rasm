@@ -6,18 +6,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Gradient_kind_code {
-    gradient_kind_code_linear,
-    gradient_kind_code_radial,
-    gradient_kind_code_angular,
-    gradient_kind_code_box,
-} Gradient_kind_code;
+typedef enum Gradient_kind_code { gradient_kind_code_linear, gradient_kind_code_radial, gradient_kind_code_angular, gradient_kind_code_box } Gradient_kind_code;
 
-typedef enum Grid_pattern_code {
-    grid_pattern_code_lines,
-    grid_pattern_code_checker,
-    grid_pattern_code_brick,
-} Grid_pattern_code;
+typedef enum Grid_pattern_code { grid_pattern_code_lines, grid_pattern_code_checker, grid_pattern_code_brick } Grid_pattern_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

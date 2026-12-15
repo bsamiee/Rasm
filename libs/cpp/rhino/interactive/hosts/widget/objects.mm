@@ -44,12 +44,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Residence : std::uint8_t {
-    attached,
-    detached,
-    removed,
-    released,
-};
+enum class Residence : std::uint8_t { attached, detached, removed, released };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -201,9 +196,7 @@ auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&
 }
 
 constexpr Correspondence departures{
-    Row{.encoded = rasm_rhino_display_event_kind_detached, .decoded = Residence::detached},
-    Row{.encoded = rasm_rhino_display_event_kind_removed, .decoded = Residence::removed},
-};
+    Row{.encoded = rasm_rhino_display_event_kind_detached, .decoded = Residence::detached}, Row{.encoded = rasm_rhino_display_event_kind_removed, .decoded = Residence::removed}};
 
 auto vacated(const std::shared_ptr<Object_binding>& binding) -> std::optional<std::shared_ptr<Object_binding>> {
     return binding->hosted() && binding->residents.empty() ? std::optional{binding} : std::nullopt;
@@ -717,8 +710,7 @@ auto attach(scene::State& scene_state, State& widgets, const grips::State& grips
     return build_from(
         [&](const std::shared_ptr<scene::List>&, CRhinoDoc& document, std::span<const rasm_rhino_uuid> associated) {
             return scene::add_host(scene_state, [&](rasm_rhino_handle) {
-                const auto binding = std::make_shared<Object_binding>(Object_binding{
-                    .display = scene_state.weak_from_this(),
+                const auto binding = std::make_shared<Object_binding>(Object_binding{.display = scene_state.weak_from_this(),
                     .widgets = widgets.weak_from_this(),
                     .associated = associated | std::views::transform([](const rasm_rhino_uuid& id) {
                         return std::bit_cast<ON_UUID>(id);
@@ -727,8 +719,7 @@ auto attach(scene::State& scene_state, State& widgets, const grips::State& grips
                     .object = ON_nil_uuid,
                     .list = list,
                     .document = document.RuntimeSerialNumber(),
-                    .follows = object_host.follows,
-                });
+                    .follows = object_host.follows});
                 auto host = std::make_unique<Object_host>(binding);
                 const auto lent = borrowed(static_cast<const ON_3dmObjectAttributes*>(object_host.attributes));
                 return std::invoke(insert, document, binding, widgets, lent).transform([&binding, &host](const ON_UUID& object) noexcept -> std::unique_ptr<scene::Host> {

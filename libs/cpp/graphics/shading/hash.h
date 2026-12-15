@@ -15,6 +15,7 @@ static_assert(sizeof(rasm_metal_seed_parameters) == 12U && alignof(rasm_metal_se
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
 // --- [PCG]
 
 static inline auto pcg_round(const uint4 words) -> uint4 {

@@ -7,16 +7,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Separation_code {
-    separation_code_mono,
-    separation_code_process,
-} Separation_code;
+typedef enum Separation_code { separation_code_mono, separation_code_process } Separation_code;
 
-typedef enum Glyph_coloring_code {
-    glyph_coloring_code_input,
-    glyph_coloring_code_text,
-    glyph_coloring_code_per_cell,
-} Glyph_coloring_code;
+typedef enum Glyph_coloring_code { glyph_coloring_code_input, glyph_coloring_code_text, glyph_coloring_code_per_cell } Glyph_coloring_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

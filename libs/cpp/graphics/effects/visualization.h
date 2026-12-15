@@ -9,18 +9,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_scatter_shape : uint32_t {
-    shader_scatter_shape_disk,
-    shader_scatter_shape_square,
-    shader_scatter_shape_triangle,
-    shader_scatter_shape_diamond,
-} shader_scatter_shape;
+typedef enum shader_scatter_shape : uint32_t { shader_scatter_shape_disk, shader_scatter_shape_square, shader_scatter_shape_triangle, shader_scatter_shape_diamond } shader_scatter_shape;
 
 typedef enum shader_comparison_mode : uint32_t {
     shader_comparison_mode_split,
     shader_comparison_mode_blink,
     shader_comparison_mode_perceptual,
-    shader_comparison_mode_signed_lightness,
+    shader_comparison_mode_signed_lightness
 } shader_comparison_mode;
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -32,20 +32,9 @@ namespace rasm::test::metal {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Gpu_feature : std::uint8_t {
-    quad_permute,
-    quad_ballot,
-    quad_reduction,
-    simd_permute,
-    simd_reduction,
-    simd_matrix,
-};
+enum class Gpu_feature : std::uint8_t { quad_permute, quad_ballot, quad_reduction, simd_permute, simd_reduction, simd_matrix };
 
-enum class Commit_mode : std::uint8_t {
-    unmeasured,
-    pass_timestamps,
-    stage_timestamps_precise,
-};
+enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps, stage_timestamps_precise };
 
 template <typename... Arms>
 struct Overloaded : Arms... {
@@ -93,6 +82,20 @@ struct Dispatch {
     std::optional<Stitched_graph> stitched{};
     std::optional<MTLSize> threadgroups{};
     std::string pass_label{};
+
+    auto over(MTLSize extent, std::span<const Texture_binding> leading_textures, std::span<const Buffer_binding> leading_buffers = {}) const -> Dispatch {
+        return Dispatch{.entry = entry,
+            .grid = extent,
+            .buffers = std::views::concat(leading_buffers, buffers) | std::ranges::to<std::vector>(),
+            .textures = std::views::concat(leading_textures, textures) | std::ranges::to<std::vector>(),
+            .threadgroup = threadgroup,
+            .threadgroup_memory = threadgroup_memory,
+            .indirect_resources = indirect_resources,
+            .constants = constants,
+            .stitched = stitched,
+            .threadgroups = threadgroups,
+            .pass_label = pass_label};
+    }
 };
 
 struct Render_attachment {
@@ -102,13 +105,29 @@ struct Render_attachment {
     MTLStoreAction store{MTLStoreActionStore};
 };
 
+struct Blend_equation {
+    MTLBlendFactor source{MTLBlendFactorOne};
+    MTLBlendFactor destination{MTLBlendFactorZero};
+    MTLBlendOperation operation{MTLBlendOperationAdd};
+};
+
+struct Blending {
+    Blend_equation rgb;
+    Blend_equation alpha;
+};
+
+struct Color_target {
+    MTLColorWriteMask write_mask{MTLColorWriteMaskAll};
+    std::optional<Blending> blending{};
+};
+
 struct Render_draw {
     std::string vertex_entry;
     std::string fragment_entry;
     std::vector<Buffer_binding> vertex_buffers{};
     std::vector<Buffer_binding> fragment_buffers{};
     std::vector<Texture_binding> fragment_textures{};
-    std::vector<MTLColorWriteMask> write_masks{};
+    std::vector<Color_target> targets{};
     MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
     NSUInteger vertex_count{3U};
     NSUInteger instance_count{1U};
@@ -188,20 +207,7 @@ struct Residency_metrics {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Compute_failure : std::uint8_t {
-    device,
-    queue,
-    library,
-    function,
-    pipeline,
-    buffer,
-    texture,
-    grid,
-    binding,
-    command,
-    readback,
-    feature,
-};
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, readback, feature };
 
 struct Compute_error {
     Compute_failure kind;
@@ -226,8 +232,7 @@ auto collected(Outcomes outcomes) -> std::expected<std::vector<typename Outcome:
 
 template <typename Scalar>
 consteval auto scalar_type() -> MTLDataType {
-    constexpr std::array scalars{
-        std::pair{std::same_as<Scalar, bool>, MTLDataTypeBool},
+    constexpr std::array scalars{std::pair{std::same_as<Scalar, bool>, MTLDataTypeBool},
         std::pair{std::same_as<Scalar, std::int8_t>, MTLDataTypeChar},
         std::pair{std::same_as<Scalar, std::uint8_t>, MTLDataTypeUChar},
         std::pair{std::same_as<Scalar, std::int16_t>, MTLDataTypeShort},
@@ -235,8 +240,7 @@ consteval auto scalar_type() -> MTLDataType {
         std::pair{std::same_as<Scalar, std::int32_t>, MTLDataTypeInt},
         std::pair{std::same_as<Scalar, std::uint32_t>, MTLDataTypeUInt},
         std::pair{std::same_as<Scalar, _Float16>, MTLDataTypeHalf},
-        std::pair{std::same_as<Scalar, float>, MTLDataTypeFloat},
-    };
+        std::pair{std::same_as<Scalar, float>, MTLDataTypeFloat}};
     const auto match = std::ranges::find(scalars, true, [](const auto& entry) { return entry.first; });
     return match != scalars.end() ? match->second : MTLDataTypeNone;
 }
@@ -349,6 +353,7 @@ public:
         const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Commit_timing, Compute_error>;
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
         -> std::expected<void, Compute_error>;
+
     // --- [READBACK]
 
     template <typename T>

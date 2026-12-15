@@ -110,8 +110,7 @@ struct Overloaded : Arms... {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr Overloaded ffi_type{
-    [](this auto, std::type_identity<void>) -> std::string_view { return "void"; },
+constexpr Overloaded ffi_type{[](this auto, std::type_identity<void>) -> std::string_view { return "void"; },
     [](this auto, std::type_identity<bool>) -> std::string_view { return "bool"; },
     [](this auto, std::type_identity<float>) -> std::string_view { return "f32"; },
     [](this auto, std::type_identity<double>) -> std::string_view { return "f64"; },
@@ -120,22 +119,19 @@ constexpr Overloaded ffi_type{
         return std::array{std::array{"u8", "u16", "u32", "u64"}, std::array{"i8", "i16", "i32", "i64"}}[std::is_signed_v<Type>][std::countr_zero(sizeof(Type))];
     },
     []<Enumeration Type>(this auto self, std::type_identity<Type>) -> std::string_view { return self(std::type_identity<std::underlying_type_t<Type>>{}); },
-    []<typename Type>(this auto, std::type_identity<Type>) -> std::string_view { static_assert(false, "node:ffi passes no struct, union, block, 128-bit integer, or long double by value"); },
-};
+    []<typename Type>(this auto, std::type_identity<Type>) -> std::string_view { static_assert(false, "node:ffi passes no struct, union, block, 128-bit integer, or long double by value"); }};
 
 template <typename Type>
 constexpr std::string_view ffi = ffi_type(std::type_identity<std::remove_cv_t<Type>>{});
 
-constexpr Overloaded ffi_arguments{
-    []<typename Type>(std::type_identity<Type>) static { return std::array{ffi<Type>}; },
+constexpr Overloaded ffi_arguments{[]<typename Type>(std::type_identity<Type>) static { return std::array{ffi<Type>}; },
     []<Structure Type>(std::type_identity<Type>) static {
         const auto [... fields] = Type{};
         static_assert((sizeof(Type) <= 16 && ((sizeof(fields) == 8 && std::is_integral_v<decltype(fields)>) && ...))
                           || (sizeof...(fields) <= 4 && std::is_floating_point_v<decltype(fields...[0])> && (std::is_same_v<decltype(fields), decltype(fields...[0])> && ...)),
             "AAPCS64 passes a struct field by field only when each field fills an integer register or the struct is a homogeneous floating-point aggregate");
         return std::array{ffi<decltype(fields)>...};
-    },
-};
+    }};
 
 auto text(const std::string_view value) -> std::string { return std::format("{:?}", value); }
 
@@ -165,12 +161,10 @@ auto field(const std::size_t offset, std::type_identity<Member>) -> std::string 
 
 auto loaded_image(const auto& symbol) -> std::optional<Dl_info> {
     Dl_info found{};
-    const Overloaded locate{
-        [&found]<typename Function>(const Function& target)
+    const Overloaded locate{[&found]<typename Function>(const Function& target)
             requires std::is_function_v<Function>
         { return dladdr(std::bit_cast<const void*>(&target), &found); },
-        [&found](const auto& target) { return dladdr(static_cast<const void*>(&target), &found); },
-    };
+        [&found](const auto& target) { return dladdr(static_cast<const void*>(&target), &found); }};
     return locate(symbol) != 0 && found.dli_fname != nullptr ? std::optional{found} : std::nullopt;
 }
 

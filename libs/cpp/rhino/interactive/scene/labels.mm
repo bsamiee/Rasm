@@ -78,24 +78,20 @@ auto ranked(const Reader& reader, const View& view, Candidate candidate) -> std:
     return candidate.anchor.box.IsValid() && std::isfinite(candidate.depth) ? std::optional{candidate} : std::nullopt;
 }
 
-constexpr std::array horizontal_shares{
-    Horizontal_share{.alignment = ON::TextHorizontalAlignment::Left, .left = 0.0, .right = 0.0},
+constexpr std::array horizontal_shares{Horizontal_share{.alignment = ON::TextHorizontalAlignment::Left, .left = 0.0, .right = 0.0},
     Horizontal_share{.alignment = ON::TextHorizontalAlignment::Center, .left = 0.5, .right = 0.5},
     Horizontal_share{.alignment = ON::TextHorizontalAlignment::Right, .left = 0.0, .right = 1.0},
     Horizontal_share{.alignment = ON::TextHorizontalAlignment::Auto, .left = 0.0, .right = 0.0},
-    Horizontal_share{.alignment = ON::TextHorizontalAlignment::Justify, .left = 0.0, .right = 0.0},
-};
+    Horizontal_share{.alignment = ON::TextHorizontalAlignment::Justify, .left = 0.0, .right = 0.0}};
 static_assert(indexed(horizontal_shares, &Horizontal_share::alignment));
 
-constexpr std::array vertical_shares{
-    Vertical_share{.alignment = ON::TextVerticalAlignment::Top, .bottom = 0.0, .top = 1.0},
+constexpr std::array vertical_shares{Vertical_share{.alignment = ON::TextVerticalAlignment::Top, .bottom = 0.0, .top = 1.0},
     Vertical_share{.alignment = ON::TextVerticalAlignment::MiddleOfTop, .bottom = 0.5, .top = 0.5},
     Vertical_share{.alignment = ON::TextVerticalAlignment::BottomOfTop, .bottom = 0.0, .top = 0.0},
     Vertical_share{.alignment = ON::TextVerticalAlignment::Middle, .bottom = 0.5, .top = 0.5},
     Vertical_share{.alignment = ON::TextVerticalAlignment::MiddleOfBottom, .bottom = 0.5, .top = 0.5},
     Vertical_share{.alignment = ON::TextVerticalAlignment::Bottom, .bottom = 0.0, .top = 0.0},
-    Vertical_share{.alignment = ON::TextVerticalAlignment::BottomOfBoundingBox, .bottom = 1.0, .top = 0.0},
-};
+    Vertical_share{.alignment = ON::TextVerticalAlignment::BottomOfBoundingBox, .bottom = 1.0, .top = 0.0}};
 static_assert(indexed(vertical_shares, &Vertical_share::alignment));
 
 auto alignment_of(const Run& run, const rasm_rhino_label& label) -> ON_2dVector {
@@ -125,12 +121,10 @@ auto label_at(const Reader& reader, const View_canvas& canvas, std::uint32_t pri
     const ON_2dVector shift = (dpi * std::bit_cast<ON_2dVector>(label.offset)) + alignment_of(run, label);
     return ranked(reader,
         canvas.view,
-        {
-            .anchor = anchor_of(run, ON_2dPoint{origin.x + shift.x, origin.y - shift.y}, angle, style_of(reader, reader.row().style), dpi),
+        {.anchor = anchor_of(run, ON_2dPoint{origin.x + shift.x, origin.y - shift.y}, angle, style_of(reader, reader.row().style), dpi),
             .primitive = primitive,
             .priority = label.priority,
-            .claim = Claim::label,
-        });
+            .claim = Claim::label});
 }
 
 auto add_labels(const Reader& reader, const View_canvas& canvas, std::uint32_t primitive) -> void {
@@ -219,11 +213,7 @@ auto readout_of(const Reader& reader, const Run& run, const View_canvas& canvas,
             const ON_2dPoint center{placed.x, clamped(room, placed.y, placed.y)};
             return ranked(reader,
                 canvas.view,
-                {
-                    .anchor = anchor_of(run, center - ON_2dVector{plate.Center()}, 0.0, style, dpi),
-                    .priority = std::numeric_limits<decltype(Candidate::priority)>::max(),
-                    .claim = Claim::readout,
-                });
+                {.anchor = anchor_of(run, center - ON_2dVector{plate.Center()}, 0.0, style, dpi), .priority = std::numeric_limits<decltype(Candidate::priority)>::max(), .claim = Claim::readout});
         });
 }
 

@@ -162,24 +162,23 @@ auto Background::publish_bundle() -> CFStringRef _Nullable {
 }
 
 template <auto Function, std::size_t Application>
-constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
-    .replacement =
-        [](auto... arguments) {
-            auto values = std::tuple{arguments...};
-            CFStringRef& app = std::get<Application>(values);
-            const auto config = app != nullptr ? Background::configuration() : std::nullopt;
-            app = config
-                      .transform([app](const Config& cfg) -> CFStringRef {
-                          const CFStringRef bundle = Background::rhino_bundle();
-                          const bool is_host =
-                              app == kCFPreferencesCurrentApplication || CFEqual(app, (__bridge CFStringRef)cfg.application) != 0U || (bundle != nullptr && CFEqual(app, bundle) != 0U);
-                          return is_host ? (__bridge CFStringRef)cfg.domain : app;
-                      })
-                      .value_or(app);
-            return std::apply(Function, values);
-        },
-    .original = Function,
-};
+constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{.replacement =
+                                                                                   [](auto... arguments) {
+                                                                                       auto values = std::tuple{arguments...};
+                                                                                       CFStringRef& app = std::get<Application>(values);
+                                                                                       const auto config = app != nullptr ? Background::configuration() : std::nullopt;
+                                                                                       app = config
+                                                                                                 .transform([app](const Config& cfg) -> CFStringRef {
+                                                                                                     const CFStringRef bundle = Background::rhino_bundle();
+                                                                                                     const bool is_host = app == kCFPreferencesCurrentApplication
+                                                                                                                          || CFEqual(app, (__bridge CFStringRef)cfg.application) != 0U
+                                                                                                                          || (bundle != nullptr && CFEqual(app, bundle) != 0U);
+                                                                                                     return is_host ? (__bridge CFStringRef)cfg.domain : app;
+                                                                                                 })
+                                                                                                 .value_or(app);
+                                                                                       return std::apply(Function, values);
+                                                                                   },
+    .original = Function};
 
 // --- [REFUSALS]
 
@@ -241,17 +240,13 @@ struct Replacement {
 
 template <typename Receiver, typename Result, typename... Arguments, typename Body>
 auto hook(Class owner, SEL selector, Body body) {
-    return Hook{
-        .method = class_getInstanceMethod(owner, selector),
-        .prepare =
-            [owner, selector, body](Method _Nonnull method) {
-                const auto original = std::bit_cast<Result (*)(Receiver, SEL, Arguments...)>(method_getImplementation(method));
-                const auto replacement = imp_implementationWithBlock(^Result(Receiver receiver, Arguments... arguments) {
-                    return std::invoke(body, receiver, [=](Arguments... passed) { return std::invoke(original, receiver, selector, passed...); }, arguments...);
-                });
-                return Replacement{.owner = owner, .selector = selector, .method = method, .implementation = std::unique_ptr<void, Discard>{replacement}};
-            },
-    };
+    return Hook{.method = class_getInstanceMethod(owner, selector), .prepare = [owner, selector, body](Method _Nonnull method) {
+                    const auto original = std::bit_cast<Result (*)(Receiver, SEL, Arguments...)>(method_getImplementation(method));
+                    const auto replacement = imp_implementationWithBlock(^Result(Receiver receiver, Arguments... arguments) {
+                        return std::invoke(body, receiver, [=](Arguments... passed) { return std::invoke(original, receiver, selector, passed...); }, arguments...);
+                    });
+                    return Replacement{.owner = owner, .selector = selector, .method = method, .implementation = std::unique_ptr<void, Discard>{replacement}};
+                }};
 }
 
 auto document_window(NSWindow* window) -> std::optional<NSWindow*> { return [window isKindOfClass:MRDocumentWindow.class] ? std::optional{window} : std::nullopt; }
@@ -378,8 +373,7 @@ auto Background::apply(Config requested) -> bool {
                 return static_cast<OSStatus>(noErr);
             });
         },
-        .original = TransformProcessType,
-    };
+        .original = TransformProcessType};
 } interposed{};
 
 extern "C" bool rasm_background_install(const char* const preferences, const char* const alerts) noexcept {

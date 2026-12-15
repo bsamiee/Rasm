@@ -55,13 +55,13 @@ typedef enum rasm_rhino_event_kind : uint32_t {
     rasm_rhino_event_kind_render_window_session_state,
     rasm_rhino_event_kind_render_window_post_effect_progress,
     rasm_rhino_event_kind_render_window_histogram,
-    rasm_rhino_event_kind_render_window_post_effect_on_off,
+    rasm_rhino_event_kind_render_window_post_effect_on_off
 } rasm_rhino_event_kind;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_headless_flags : uint32_t {
     rasm_rhino_headless_flags_none = 0U,
     rasm_rhino_headless_flags_documents = 1U << 0U,
-    rasm_rhino_headless_flags_application = 1U << 1U,
+    rasm_rhino_headless_flags_application = 1U << 1U
 } rasm_rhino_headless_flags;
 
 typedef enum rasm_rhino_alias_event : uint32_t {
@@ -70,14 +70,10 @@ typedef enum rasm_rhino_alias_event : uint32_t {
     rasm_rhino_alias_event_undeleted,
     rasm_rhino_alias_event_modified,
     rasm_rhino_alias_event_sorted,
-    rasm_rhino_alias_event_current,
+    rasm_rhino_alias_event_current
 } rasm_rhino_alias_event;
 
-typedef enum rasm_rhino_content_text : uint32_t {
-    rasm_rhino_content_text_name,
-    rasm_rhino_content_text_notes,
-    rasm_rhino_content_text_tags,
-} rasm_rhino_content_text;
+typedef enum rasm_rhino_content_text : uint32_t { rasm_rhino_content_text_name, rasm_rhino_content_text_notes, rasm_rhino_content_text_tags } rasm_rhino_content_text;
 
 typedef enum rasm_rhino_rendering_info : uint32_t {
     rasm_rhino_rendering_info_dithering,
@@ -91,20 +87,20 @@ typedef enum rasm_rhino_rendering_info : uint32_t {
     rasm_rhino_rendering_info_background_environment,
     rasm_rhino_rendering_info_custom_skylight_environment,
     rasm_rhino_rendering_info_gamma_linear_workflow,
-    rasm_rhino_rendering_info_post_effects,
+    rasm_rhino_rendering_info_post_effects
 } rasm_rhino_rendering_info;
 
 typedef enum rasm_rhino_render_mesh_change : uint32_t {
     rasm_rhino_render_mesh_change_single_object,
     rasm_rhino_render_mesh_change_whole_document,
-    rasm_rhino_render_mesh_change_document_render_meshes,
+    rasm_rhino_render_mesh_change_document_render_meshes
 } rasm_rhino_render_mesh_change;
 
 typedef enum rasm_rhino_content_kind : uint32_t {
     rasm_rhino_content_kind_unset = 0U,
     rasm_rhino_content_kind_material = 1U << 0U,
     rasm_rhino_content_kind_environment = 1U << 1U,
-    rasm_rhino_content_kind_texture = 1U << 2U,
+    rasm_rhino_content_kind_texture = 1U << 2U
 } rasm_rhino_content_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -126,11 +126,7 @@ private:
                          const rasm_rhino_cell_kind kind = cells[index].kind;
                          const auto held = std::ranges::find_if(cells_, [&](const Panel_cell& other) { return other.list == slot.list && other.index == index && other.cell.kind == kind; });
                          return Panel_cell{
-                             .list = slot.list,
-                             .index = index,
-                             .cell = cells[index],
-                             .child = held != cells_.end() ? held->child : cell_of(overlay.shared_from_this(), slot.list, index, kind),
-                         };
+                             .list = slot.list, .index = index, .cell = cells[index], .child = held != cells_.end() ? held->child : cell_of(overlay.shared_from_this(), slot.list, index, kind)};
                      }) | std::ranges::to<std::vector>();
                  })
                | std::views::join

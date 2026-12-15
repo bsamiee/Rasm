@@ -43,8 +43,8 @@ public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public ValueTask OnTestStartingAsync(IXunitTest test) => CheckAsync(Diagnose, $"before {test.TestDisplayName}");
 
-    public ValueTask OnTestFinishedAsync(IXunitTest test) =>
-        CheckAsync(static line => TestContext.Current.TestOutputHelper?.Write(line), $"during {test.TestDisplayName}");
+    public ValueTask OnTestFinishedAsync(IXunitTest test)
+        => CheckAsync(static line => TestContext.Current.TestOutputHelper?.Write(line), $"during {test.TestDisplayName}");
 
     private static async ValueTask CheckAsync(Action<string> write, string phase) {
         Array.ForEach(await OnMainThread(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)), write);
@@ -123,8 +123,8 @@ public static partial class RhinoProcess {
 
     private static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
 
-    private static string Option(string name) =>
-        AppContext.GetData(name) as string ?? throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
+    private static string Option(string name)
+        => AppContext.GetData(name) as string ?? throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
     [STAThread]
     private static int Main(string[] args) {

@@ -14,14 +14,10 @@ typedef enum shader_glass_material : uint32_t {
     shader_glass_material_crown = 1U,
     shader_glass_material_flint = 2U,
     shader_glass_material_diamond = 3U,
-    shader_glass_material_water = 4U,
+    shader_glass_material_water = 4U
 } shader_glass_material;
 
-typedef enum shader_rib_profile : uint32_t {
-    shader_rib_profile_round = 0U,
-    shader_rib_profile_parabolic = 1U,
-    shader_rib_profile_flat = 2U,
-} shader_rib_profile;
+typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "primitives.h"
 
-// --- [CONSTANTS] -------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant metal::float3x3 rgb_to_lms(
     float3(0.4122214708F, 0.2119034982F, 0.0883024619F), float3(0.5363325363F, 0.6806995451F, 0.2817188376F), float3(0.0514459929F, 0.1073969566F, 0.6299787005F));
@@ -13,7 +13,7 @@ constexpr constant metal::float3x3 lab_to_lms(float3(1.0F), float3(0.3963377774F
 constexpr constant metal::float3x3 lms_to_rgb(
     float3(4.0767416621F, -1.2684380046F, -0.0041960863F), float3(-3.3077115913F, 2.6097574011F, -0.7034186147F), float3(0.2309699292F, -0.3413193965F, 1.7076147010F));
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto rgb_to_oklab(const float3 rgb) -> float3 {
     const float3 lms = rgb_to_lms * rgb;

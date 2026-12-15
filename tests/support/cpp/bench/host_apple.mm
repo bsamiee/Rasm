@@ -68,12 +68,10 @@ auto power_source() -> std::string_view {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto thermal_state() noexcept -> std::optional<Thermal> {
-    constexpr std::array rows{
-        std::pair{NSProcessInfoThermalStateNominal, Thermal::nominal},
+    constexpr std::array rows{std::pair{NSProcessInfoThermalStateNominal, Thermal::nominal},
         std::pair{NSProcessInfoThermalStateFair, Thermal::fair},
         std::pair{NSProcessInfoThermalStateSerious, Thermal::serious},
-        std::pair{NSProcessInfoThermalStateCritical, Thermal::critical},
-    };
+        std::pair{NSProcessInfoThermalStateCritical, Thermal::critical}};
     const auto* const row = std::ranges::find(rows, Host::process.thermalState, &std::pair<NSProcessInfoThermalState, Thermal>::first);
     return row == rows.end() ? std::nullopt : std::optional{row->second};
 }

@@ -12,11 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_transition_alpha : uint32_t {
-    shader_transition_alpha_premultiplied,
-    shader_transition_alpha_straight,
-    shader_transition_alpha_opaque,
-} shader_transition_alpha;
+typedef enum shader_transition_alpha : uint32_t { shader_transition_alpha_premultiplied, shader_transition_alpha_straight, shader_transition_alpha_opaque } shader_transition_alpha;
 
 typedef enum shader_transition_map_kind : uint32_t {
     shader_transition_map_kind_direction,
@@ -25,13 +21,13 @@ typedef enum shader_transition_map_kind : uint32_t {
     shader_transition_map_kind_blinds,
     shader_transition_map_kind_grid,
     shader_transition_map_kind_noise,
-    shader_transition_map_kind_sampled,
+    shader_transition_map_kind_sampled
 } shader_transition_map_kind;
 
 typedef enum shader_transition_displacement : uint32_t {
     shader_transition_displacement_noise,
     shader_transition_displacement_luminance,
-    shader_transition_displacement_sampled,
+    shader_transition_displacement_sampled
 } shader_transition_displacement;
 
 // --- [MODELS] --------------------------------------------------------------------------

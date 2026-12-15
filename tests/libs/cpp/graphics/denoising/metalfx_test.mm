@@ -16,10 +16,8 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to the caller", "[abi][metal][interop]") {
-    const auto [create, descriptor_class] = GENERATE(table<decltype(&rasm_metal_fx_spatial_descriptor_create), Class>({
-        {rasm_metal_fx_spatial_descriptor_create, [MTLFXSpatialScalerDescriptor class]},
-        {rasm_metal_fx_temporal_descriptor_create, [MTLFXTemporalScalerDescriptor class]},
-    }));
+    const auto [create, descriptor_class] = GENERATE(table<decltype(&rasm_metal_fx_spatial_descriptor_create), Class>(
+        {{rasm_metal_fx_spatial_descriptor_create, [MTLFXSpatialScalerDescriptor class]}, {rasm_metal_fx_temporal_descriptor_create, [MTLFXTemporalScalerDescriptor class]}}));
     CAPTURE(NSStringFromClass(descriptor_class).UTF8String);
     __weak NSObject* observed = nil;
     @autoreleasepool {

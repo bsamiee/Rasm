@@ -21,12 +21,7 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto look_of(const ON_Layer& layer) -> rasm_rhino_layer_look {
-    return {
-        .color = {.argb = argb_of(layer.Color()) | 0xFF000000U},
-        .linetype_index = layer.LinetypeIndex(),
-        .visible = static_cast<std::uint8_t>(layer.IsVisible()),
-        .reserved = {},
-    };
+    return {.color = {.argb = argb_of(layer.Color()) | 0xFF000000U}, .linetype_index = layer.LinetypeIndex(), .visible = static_cast<std::uint8_t>(layer.IsVisible()), .reserved = {}};
 }
 
 auto layers_of(const CRhinoLayerTable& table, const ON_ReferencedComponentSettings& settings) -> std::vector<rasm_rhino_linked_layer> {

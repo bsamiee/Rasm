@@ -137,12 +137,10 @@ private:
         const Lane rest = 1.0 - at;
         const auto [sum_x, sum_y, sum_z, _] = std::ranges::fold_left(std::views::indices(count), Partial{.x = {}, .y = {}, .z = {}, .power = Lane{} + 1.0}, [&](const Partial& held, int index) {
             const auto& [weighted_x, weighted_y, weighted_z] = weighted_at(index);
-            return Partial{
-                .x = simd_muladd(held.x, rest, held.power * weighted_x),
+            return Partial{.x = simd_muladd(held.x, rest, held.power * weighted_x),
                 .y = simd_muladd(held.y, rest, held.power * weighted_y),
                 .z = simd_muladd(held.z, rest, held.power * weighted_z),
-                .power = held.power * at,
-            };
+                .power = held.power * at};
         });
         return {sum_x, sum_y, sum_z};
     }
@@ -245,13 +243,11 @@ auto sequence(const rasm_rhino_morph_sequence& args) -> std::expected<std::uniqu
 auto make(const rasm_rhino_morph_definition& definition) -> std::expected<std::unique_ptr<ON_SpaceMorph>, Refusal> {
     const auto& source = definition.source;
     return visit_enumerator(definition.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_bend>) { return bend(source.bend); },
+        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_morph_kind_bend>) { return bend(source.bend); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_flow>) { return flow(source.flow); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_control>) { return geometry_of<ON_MorphControl>(source.control).and_then(held_control); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_lattice>) { return lattice(source.lattice); },
-            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_sequence>) { return sequence(source.sequence); },
-        });
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_sequence>) { return sequence(source.sequence); }});
 }
 
 // --- [SUBJECTS]
@@ -309,13 +305,11 @@ auto morph_plane(const ON_SpaceMorph& morph, const rasm_rhino_plane& plane) -> s
     return plane_of(plane).and_then([&](ON_Plane value) {
         return require(value.Morph(morph) && value.IsValid(), Refusal::declined).transform([&] {
             const auto& equation = value.plane_equation;
-            return rasm_rhino_plane{
-                .origin = std::bit_cast<rasm_rhino_point>(value.origin),
+            return rasm_rhino_plane{.origin = std::bit_cast<rasm_rhino_point>(value.origin),
                 .xaxis = std::bit_cast<rasm_rhino_vector>(value.xaxis),
                 .yaxis = std::bit_cast<rasm_rhino_vector>(value.yaxis),
                 .zaxis = std::bit_cast<rasm_rhino_vector>(value.zaxis),
-                .equation = {equation.x, equation.y, equation.z, equation.d},
-            };
+                .equation = {equation.x, equation.y, equation.z, equation.d}};
         });
     });
 }

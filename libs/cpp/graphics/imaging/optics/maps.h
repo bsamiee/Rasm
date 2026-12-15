@@ -17,16 +17,10 @@ typedef enum Coordinate_map_code {
     coordinate_map_code_reprojection,
     coordinate_map_code_displacement,
     coordinate_map_code_polar,
-    coordinate_map_code_shaken,
+    coordinate_map_code_shaken
 } Coordinate_map_code;
 
-typedef enum Displacement_code {
-    displacement_code_twirl,
-    displacement_code_bulge,
-    displacement_code_wave,
-    displacement_code_turbulence,
-    displacement_code_kaleidoscope,
-} Displacement_code;
+typedef enum Displacement_code { displacement_code_twirl, displacement_code_bulge, displacement_code_wave, displacement_code_turbulence, displacement_code_kaleidoscope } Displacement_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

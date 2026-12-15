@@ -46,6 +46,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 
 #ifdef __METAL_VERSION__
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -62,21 +63,21 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float2(field.distance, field.width);
 }
 
-[[kernel]] void csg_probe(
-    device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const float4 value = float4(fields[index]);
+[[kernel]] void csg_probe(device packed_float2* output [[buffer(0)]],
+    const device packed_float4* fields [[buffer(1)]],
+    const device float* amount [[buffer(2)]],
+    uint2 at [[thread_position_in_grid]],
+    uint2 grid [[threads_per_grid]]) {
+    const float4 value = float4(fields[at.x]);
     const Field_sample a = {value.x, value.y};
     const Field_sample b = {value.z, value.w};
-    const auto inverted = field_inverted(a);
-    const auto united = field_union(a, b, amount[index]);
-    const auto different = field_difference(a, b, amount[index]);
-    const auto intersected = field_intersection(a, b, amount[index]);
-    const auto morphed = field_morph(a, b, amount[index]);
-    output[index * 5U] = packed_float2(inverted.distance, inverted.width);
-    output[index * 5U + 1U] = packed_float2(united.distance, united.width);
-    output[index * 5U + 2U] = packed_float2(different.distance, different.width);
-    output[index * 5U + 3U] = packed_float2(intersected.distance, intersected.width);
-    output[index * 5U + 4U] = packed_float2(morphed.distance, morphed.width);
+    const float k = amount[at.x];
+    const Field_sample combined = at.y == 0U   ? field_inverted(a)
+                                  : at.y == 1U ? field_union(a, b, k)
+                                  : at.y == 2U ? field_difference(a, b, k)
+                                  : at.y == 3U ? field_intersection(a, b, k)
+                                               : field_morph(a, b, k);
+    output[at.x * grid.y + at.y] = packed_float2(combined.distance, combined.width);
 }
 
 [[kernel]] void field_vm_probe(device packed_float2* output [[buffer(0)]],
@@ -103,31 +104,37 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 [[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
     const device rasm_metal_lens_distortion_parameters* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
-    const auto lens = lenses[index];
-    const float2 point = float2(points[index]);
-    const auto forward = distorted(lens, point);
-    const auto inverse = undistorted(lens, point);
-    const auto a = undistorted(lens, forward);
-    const auto b = distorted(lens, inverse);
-    output[4U * index] = packed_float4(forward, float(present(forward)), 0.0F);
-    output[4U * index + 1U] = packed_float4(inverse, float(present(inverse)), 0.0F);
-    output[4U * index + 2U] = packed_float4(a, float(present(a)), 0.0F);
-    output[4U * index + 3U] = packed_float4(b, float(present(b)), 0.0F);
+    uint2 at [[thread_position_in_grid]],
+    uint2 grid [[threads_per_grid]]) {
+    const auto lens = lenses[at.x];
+    const float2 point = float2(points[at.x]);
+    const float2 mapped = at.y == 0U   ? distorted(lens, point)
+                          : at.y == 1U ? undistorted(lens, point)
+                          : at.y == 2U ? undistorted(lens, distorted(lens, point))
+                                       : distorted(lens, undistorted(lens, point));
+    output[at.x * grid.y + at.y] = packed_float4(mapped, float(present(mapped)), 0.0F);
 }
 
 [[kernel]] void projection_probe(device packed_float4* output [[buffer(0)]],
     const device rasm_metal_projection_parameters* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
-    const auto lens = lenses[index];
-    const float2 pixel = float2(points[index]);
-    const auto traced = ray(lens, window_of(lens), pixel);
-    const auto placed = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
-    const auto lit = illumination(lens, pixel);
-    output[3U * index] = packed_float4(traced.direction, float(present(traced.direction)));
-    output[3U * index + 1U] = packed_float4(placed.point, placed.depth, float(present(placed.point)));
-    output[3U * index + 2U] = packed_float4(lit, float(present(lit)), 0.0F, 0.0F);
+    uint2 at [[thread_position_in_grid]],
+    uint2 grid [[threads_per_grid]]) {
+    const auto lens = lenses[at.x];
+    const float2 pixel = float2(points[at.x]);
+    const auto traced = [&] {
+        const float3 direction = ray(lens, window_of(lens), pixel).direction;
+        return float4(direction, float(present(direction)));
+    };
+    const auto placed = [&] {
+        const auto onto = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
+        return float4(onto.point, onto.depth, float(present(onto.point)));
+    };
+    const auto lit = [&] {
+        const float light = illumination(lens, pixel);
+        return float4(light, float(present(light)), 0.0F, 0.0F);
+    };
+    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U ? traced() : at.y == 1U ? placed() : lit());
 }
 
 [[kernel]] void projected_probe(device packed_float4* output [[buffer(0)]],
@@ -146,16 +153,16 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 [[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
     const device shading_sample_input* descriptors [[buffer(1)]],
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
-    uint index [[thread_position_in_grid]]) {
-    const auto item = descriptors[index];
-    output[2U * index] = packed_float4(sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
-    output[2U * index + 1U] = packed_float4(sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
+    uint2 at [[thread_position_in_grid]],
+    uint2 grid [[threads_per_grid]]) {
+    const auto item = descriptors[at.x];
+    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U ? sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap)
+                                                            : sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
 }
 
-[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const uint4 words = uint4(inputs[index]);
-    output[index * 2U] = packed_uint4(pcg(words.xyz), 0U);
-    output[index * 2U + 1U] = packed_uint4(pcg(words));
+[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    const uint4 words = uint4(inputs[at.x]);
+    output[at.x * grid.y + at.y] = packed_uint4(at.y == 0U ? uint4(pcg(words.xyz), 0U) : pcg(words));
 }
 
 [[kernel]] void quantile_probe(device packed_float2* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -165,11 +172,10 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 
 [[kernel]] void erfinv_probe(device float* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = erfinv(inputs[index]); }
 
-[[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const half4 color = half4(float4(inputs[index]));
-    output[index * 3U] = packed_float4(float4(unpremultiply(color)));
-    output[index * 3U + 1U] = packed_float4(float4(premultiply(unpremultiply(color))));
-    output[index * 3U + 2U] = packed_float4(unpremultiply_translucent(float4(inputs[index])));
+[[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    const float4 stored = float4(inputs[at.x]);
+    const half4 color = half4(stored);
+    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U ? float4(unpremultiply(color)) : at.y == 1U ? float4(premultiply(unpremultiply(color))) : unpremultiply_translucent(stored));
 }
 
 [[kernel]] void blend_alpha_probe(
@@ -179,21 +185,21 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float4(float4(blend_premultiplied(back, front, static_cast<Blending_mode_code>(modes[index]))));
 }
 
-[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const Optical_material material = static_cast<Optical_material>(materials[index]);
-    const auto ramp = [](const float2 at) { return metal::saturate(0.75F + at.x * 0.05F); };
-    const auto colored = [&](const float2 at) {
-        const float alpha = ramp(at);
+[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    const Optical_material material = static_cast<Optical_material>(materials[at.x]);
+    const auto ramp = [](const float2 position) { return metal::saturate(0.75F + position.x * 0.05F); };
+    const auto colored = [&](const float2 position) {
+        const float alpha = ramp(position);
         return float4(float3(0.25F, 0.5F, 0.75F) * alpha, alpha);
     };
-    const auto neutral = [&](const float2 at) { return float4(float3(ramp(at)), 1.0F); };
+    const auto neutral = [&](const float2 position) { return float4(float3(ramp(position)), 1.0F); };
     const Optical_refraction dispersive{packed_float3(0.6F, 0.0F, 0.8F), 12.0F, 1.5F, 5.0F, material};
     const Optical_refraction monochromatic{dispersive.normal, dispersive.depth, dispersive.base_ior, 0.0F, material};
-    output[index * 5U] = packed_float4(sellmeier_ior(material, 0.4861F), sellmeier_ior(material, 0.5876F), sellmeier_ior(material, 0.6563F), 0.0F);
-    output[index * 5U + 1U] = packed_float4(spectral_refraction(colored, float2(0.0F), dispersive));
-    output[index * 5U + 2U] = packed_float4(spectral_refraction(neutral, float2(0.0F), dispersive));
-    output[index * 5U + 3U] = packed_float4(spectral_refraction(colored, float2(0.0F), monochromatic));
-    output[index * 5U + 4U] = packed_float4(optical_frost(colored, float2(0.0F), 1.0F));
+    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U   ? float4(sellmeier_ior(material, 0.4861F), sellmeier_ior(material, 0.5876F), sellmeier_ior(material, 0.6563F), 0.0F)
+                                                 : at.y == 1U ? spectral_refraction(colored, float2(0.0F), dispersive)
+                                                 : at.y == 2U ? spectral_refraction(neutral, float2(0.0F), dispersive)
+                                                 : at.y == 3U ? spectral_refraction(colored, float2(0.0F), monochromatic)
+                                                              : optical_frost(colored, float2(0.0F), 1.0F));
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {

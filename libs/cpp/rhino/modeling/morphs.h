@@ -14,13 +14,10 @@ typedef enum rasm_rhino_morph_kind : uint32_t {
     rasm_rhino_morph_kind_flow,
     rasm_rhino_morph_kind_control,
     rasm_rhino_morph_kind_lattice,
-    rasm_rhino_morph_kind_sequence,
+    rasm_rhino_morph_kind_sequence
 } rasm_rhino_morph_kind;
 
-typedef enum rasm_rhino_object_morph_mode : uint32_t {
-    rasm_rhino_object_morph_mode_deform,
-    rasm_rhino_object_morph_mode_rigid,
-} rasm_rhino_object_morph_mode;
+typedef enum rasm_rhino_object_morph_mode : uint32_t { rasm_rhino_object_morph_mode_deform, rasm_rhino_object_morph_mode_rigid } rasm_rhino_object_morph_mode;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

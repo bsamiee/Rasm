@@ -14,11 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_draft_cap : uint32_t {
-    shader_draft_cap_round,
-    shader_draft_cap_butt,
-    shader_draft_cap_square,
-} shader_draft_cap;
+typedef enum shader_draft_cap : uint32_t { shader_draft_cap_round, shader_draft_cap_butt, shader_draft_cap_square } shader_draft_cap;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -10,29 +10,22 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_metal_pixel_format : uint32_t {
-    rasm_metal_pixel_format_float4 = 0U,
-    rasm_metal_pixel_format_half4 = 1U,
-} rasm_metal_pixel_format;
+typedef enum rasm_metal_pixel_format : uint32_t { rasm_metal_pixel_format_float4 = 0U, rasm_metal_pixel_format_half4 = 1U } rasm_metal_pixel_format;
 
 typedef enum rasm_metal_denoise_kind : uint32_t {
     rasm_metal_denoise_kind_beauty,
     rasm_metal_denoise_kind_lightmap,
     rasm_metal_denoise_kind_albedo,
-    rasm_metal_denoise_kind_normal,
+    rasm_metal_denoise_kind_normal
 } rasm_metal_denoise_kind;
 
-typedef enum rasm_metal_denoise_quality : uint32_t {
-    rasm_metal_denoise_quality_fast,
-    rasm_metal_denoise_quality_balanced,
-    rasm_metal_denoise_quality_high,
-} rasm_metal_denoise_quality;
+typedef enum rasm_metal_denoise_quality : uint32_t { rasm_metal_denoise_quality_fast, rasm_metal_denoise_quality_balanced, rasm_metal_denoise_quality_high } rasm_metal_denoise_quality;
 
 typedef enum __attribute__((flag_enum)) rasm_metal_denoise_flags : uint32_t {
     rasm_metal_denoise_flags_none = 0U,
     rasm_metal_denoise_flags_clean_aux = 1U << 0U,
     rasm_metal_denoise_flags_directional = 1U << 1U,
-    rasm_metal_denoise_flags_ldr_srgb = 1U << 2U,
+    rasm_metal_denoise_flags_ldr_srgb = 1U << 2U
 } rasm_metal_denoise_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,7 +55,7 @@ typedef enum rasm_metal_status : uint32_t {
     rasm_metal_status_failed,
     rasm_metal_status_invalid,
     rasm_metal_status_unsupported,
-    rasm_metal_status_out_of_memory,
+    rasm_metal_status_out_of_memory
 } rasm_metal_status;
 
 typedef struct rasm_metal_error rasm_metal_error;
