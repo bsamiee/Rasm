@@ -302,7 +302,7 @@ auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rasm_rhino_render_regio
 }
 
 auto session_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
-    return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([&] { return values::present(RhRdkFindRenderSession(id), values::Rhino_error::missing); });
+    return values::require_main_thread().and_then([&] { return values::present(RhRdkFindRenderSession(id), values::Rhino_error::missing); });
 }
 
 }
@@ -395,7 +395,7 @@ extern "C" rasm_rhino_status rasm_rhino_render_start(uint32_t document, const ra
     return values::boundary(
         values::borrowed(command_result),
         [document](const rasm_rhino_render_request& asked) {
-            return values::require(values::on_main_thread(), values::Rhino_error::declined)
+            return values::require_main_thread()
                 .and_then([&] {
                     return values::build_from(
                         std::bind_back(start, std::cref(asked)), renderer_of(std::bit_cast<ON_UUID>(asked.renderer)), values::document_of(document), values::enumerator_of(asked.output));

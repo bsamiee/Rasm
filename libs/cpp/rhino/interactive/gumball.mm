@@ -668,13 +668,11 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
 extern "C" rasm_rhino_status rasm_rhino_gumball_frame_read(
     uint32_t document, const rasm_rhino_uuid* _Nullable objects, size_t object_count, const rasm_rhino_plane* _Nullable plane, rasm_rhino_gumball_frame* frame) noexcept {
     return values::boundary(values::borrowed(frame), [document, objects, object_count, plane] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined)
-            .and_then([document] { return values::document_of(document); })
-            .and_then([objects, object_count, plane](const CRhinoDoc& held) {
-                return values::build_from(std::bind_front(frame_for, std::cref(held)),
-                    values::elements_of(objects, object_count).and_then(std::bind_front(objects_of, std::cref(held))),
-                    values::decode_optional(values::borrowed(plane), values::plane_of));
-            });
+        return values::require_main_thread().and_then([document] { return values::document_of(document); }).and_then([objects, object_count, plane](const CRhinoDoc& held) {
+            return values::build_from(std::bind_front(frame_for, std::cref(held)),
+                values::elements_of(objects, object_count).and_then(std::bind_front(objects_of, std::cref(held))),
+                values::decode_optional(values::borrowed(plane), values::plane_of));
+        });
     });
 }
 
@@ -689,7 +687,7 @@ extern "C" rasm_rhino_status rasm_rhino_gumball_drag_run(const rasm_rhino_gumbal
                     .and_then([kind, stepped] { return values::require(kind != rasm_rhino_gumball_drag_kind_whole || !stepped, values::Rhino_error::invalid); })
                     .transform([&] { return Drag_options{.appearance = std::move(appearance), .steps = {.move = requested.move_step, .turn = requested.turn_step}, .menu = menu, .kind = kind}; });
             };
-            return values::require(values::on_main_thread(), values::Rhino_error::declined)
+            return values::require_main_thread()
                 .and_then([&requested] { return values::document_of(requested.document); })
                 .and_then([&](CRhinoDoc& document) {
                     return values::elements_of(requested.directions, requested.direction_count).and_then([&](std::span<const rasm_rhino_vector> directions) {

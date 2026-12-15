@@ -103,11 +103,7 @@ auto look_of(const ON_Layer& layer) -> rasm_rhino_layer_look {
 auto layers_of(const CRhinoLayerTable& table, const ON_ReferencedComponentSettings& settings) -> std::vector<rasm_rhino_linked_layer> {
     std::vector<rasm_rhino_linked_layer> rows;
     rows.reserve(static_cast<std::size_t>(table.LayerCount()));
-    rows.append_range(std::views::indices(table.LayerCount()) | std::views::transform([&table](int index) -> const CRhinoLayer& {
-        return table[index];
-    }) | std::views::filter([](const CRhinoLayer& layer) static {
-        return !layer.IsDeleted();
-    }) | std::views::transform([&settings](const ON_Layer& current) {
+    rows.append_range(values::live_rows(table, &CRhinoLayerTable::LayerCount) | std::views::transform([&settings](const ON_Layer& current) {
         return values::borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
             return rasm_rhino_linked_layer{.id = std::bit_cast<rasm_rhino_uuid>(current.Id()), .authored = look_of(original), .current = look_of(current)};
         });

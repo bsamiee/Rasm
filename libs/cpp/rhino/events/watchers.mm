@@ -188,7 +188,7 @@ namespace {
 }
 
 auto Continuous_loop::begin() -> std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error> {
-    return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([] {
+    return values::require_main_thread().and_then([] {
         auto running = running_loop.lock();
         return running ? std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error>{std::move(running)}
                        : values::require(::RhinoEnableContinuousMainLoop(), values::Rhino_error::failed).transform([] {
@@ -247,7 +247,7 @@ auto State::watch(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks call
     const bool answered = watch.answers || (watch.kinds & question_kinds) == 0U;
     return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~allowed) == 0U && answered, values::Rhino_error::invalid),
         values::flag_set_of(watch.headless),
-        values::require(values::on_main_thread(), values::Rhino_error::declined),
+        values::require_main_thread(),
         values::require_callbacks(callbacks),
         values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
         .and_then([&] { return targets(watch); })
@@ -283,17 +283,16 @@ auto State::retire_idle_windows() noexcept -> void {
 
 auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
     const bool looping = handle.pool == loops_.serial();
-    return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require(values::on_main_thread(), values::Rhino_error::declined))
-        .and_then([&] {
-            return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
-                subscription->release();
-                std::ranges::for_each(sources_, [](const std::shared_ptr<Source>& source) static {
-                    source->watcher->drop_released();
-                    source->watcher->enable(source->watcher->wanted() != 0U);
-                });
-                retire_idle_windows();
+    return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
+        return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
+            subscription->release();
+            std::ranges::for_each(sources_, [](const std::shared_ptr<Source>& source) static {
+                source->watcher->drop_released();
+                source->watcher->enable(source->watcher->wanted() != 0U);
             });
+            retire_idle_windows();
         });
+    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

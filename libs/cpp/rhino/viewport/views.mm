@@ -82,8 +82,9 @@ auto match_perspective(std::uint32_t serial, std::span<const rasm_rhino_point> w
     return values::require(screen.size() >= 6U, values::Rhino_error::out_of_range).and_then([&] {
         return values::build_from(
             [](CRhinoView& view, const ON_SimpleArray<POINT>& pixels, const ON_SimpleArray<ON_3dPoint>& points) static -> std::expected<ON_Viewport, values::Rhino_error> {
-                ON_3dmView matched;
-                return values::require(RhinoPerspectiveMatch(&view, pixels, points, matched), values::Rhino_error::declined).transform([&] { return matched.m_vp; });
+                return values::filled(ON_3dmView{}, values::Rhino_error::declined, [&](ON_3dmView& matched) {
+                    return RhinoPerspectiveMatch(&view, pixels, points, matched);
+                }).transform([](const ON_3dmView& matched) static { return matched.m_vp; });
             },
             values::view_of(serial),
             values::simple_array_of(screen, [](const rasm_rhino_screen_point& point) static { return POINT{.x = point.x, .y = point.y}; }),

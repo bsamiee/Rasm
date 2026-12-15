@@ -22,15 +22,13 @@ public:
         : pauses_{first_pool} {}
 
     auto pause(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-        return values::all(values::require(values::on_main_thread(), values::Rhino_error::declined), values::require(expected_changes >= -1, values::Rhino_error::out_of_range)).and_then([&] {
+        return values::all(values::require_main_thread(), values::require(expected_changes >= -1, values::Rhino_error::out_of_range)).and_then([&] {
             return pauses_.add([&](rasm_rhino_handle) { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
         });
     }
 
     auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-        return values::all(values::require(handle.pool == pauses_.serial(), values::Rhino_error::mismatched), values::require(values::on_main_thread(), values::Rhino_error::declined)).and_then([&] {
-            return pauses_.remove(handle);
-        });
+        return values::all(values::require(handle.pool == pauses_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] { return pauses_.remove(handle); });
     }
 
 private:

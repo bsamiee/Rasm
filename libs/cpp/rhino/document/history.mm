@@ -53,8 +53,7 @@ auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -
 
 template <typename Source, typename Found>
 auto values_at(const Source& source, int slot, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
-    Found found;
-    return values::require(std::invoke(get, source, slot, found) > 0, values::Rhino_error::missing).transform([&found] { return std::move(found); });
+    return values::filled(Found{}, values::Rhino_error::missing, [&](Found& found) { return std::invoke(get, source, slot, found) > 0; });
 }
 
 auto deliver_nested(const rasm_rhino_rows& receiver, const std::ranges::forward_range auto& found, auto own, auto row) -> void {
@@ -188,9 +187,8 @@ auto edge_chain_of(const rasm_rhino_subd_edge_chain& row) -> std::expected<ON_Su
                     return ON_SubDEdgePtr::Create(&edge, id < 0 ? 1U : 0U);
                 });
             }).and_then([&](const std::vector<ON_SubDEdgePtr>& edges) {
-                ON_SubDEdgeChain chain;
-                return values::require(chain.BeginEdgeChain(object.ModelObjectId(), subd, edges.data(), edges.size()) == edges.size(), values::Rhino_error::invalid).transform([&chain] {
-                    return std::move(chain);
+                return values::filled(ON_SubDEdgeChain{}, values::Rhino_error::invalid, [&](ON_SubDEdgeChain& chain) {
+                    return chain.BeginEdgeChain(object.ModelObjectId(), subd, edges.data(), edges.size()) == edges.size();
                 });
             });
         },
@@ -215,8 +213,7 @@ auto write_poly_edges(CRhinoHistory& history, int slot, std::span<const rasm_rhi
             .and_then([&] { return values::document_of(*std::ranges::begin(documents)); })
             .and_then([&](CRhinoDoc& doc) {
                 return values::traverse(stated, [&doc](const ON_PolyEdgeHistory& edge) {
-                    auto created = std::make_unique<CRhinoPolyEdge>();
-                    return values::require(created->Create(doc, edge), values::Rhino_error::invalid).transform([&created] { return std::move(created); });
+                    return values::filled(std::make_unique<CRhinoPolyEdge>(), values::Rhino_error::invalid, [&](const std::unique_ptr<CRhinoPolyEdge>& created) { return created->Create(doc, edge); });
                 }).and_then([&](const std::vector<std::unique_ptr<CRhinoPolyEdge>>& edges) {
                     return values::simple_array_of(edges, &std::unique_ptr<CRhinoPolyEdge>::get).and_then([&](const ON_SimpleArray<CRhinoPolyEdge*>& pointers) {
                         return values::require(history.SetPolyEdgeValues(doc, slot, pointers.Count(), pointers.Array()), values::Rhino_error::declined);

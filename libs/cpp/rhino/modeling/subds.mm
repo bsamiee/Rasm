@@ -267,7 +267,7 @@ extern "C" rasm_rhino_status rasm_rhino_subd_edit_apply(void* staged, const rasm
 
 extern "C" rasm_rhino_status rasm_rhino_subd_preview_set(rasm_rhino_object object, const void* _Nullable staged) noexcept {
     return values::boundary([=] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([=] {
+        return values::require_main_thread().and_then([=] {
             return values::build_from(show_subd,
                 values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
                 values::document_of(object.document),

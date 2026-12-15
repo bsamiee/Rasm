@@ -174,9 +174,7 @@ auto pin_session(std::optional<Session_key> session) -> std::expected<std::share
     return values::require(session.has_value(), values::Rhino_error::invalid).and_then([session] {
         return Sessions::open.gate.run([key = *session] {
             const auto found = Sessions::open.find(key);
-            return values::require(found != Sessions::open.live.end(), values::Rhino_error::missing)
-                .and_then([] { return values::require(values::on_main_thread(), values::Rhino_error::declined); })
-                .transform([&found] { return *found; });
+            return values::require(found != Sessions::open.live.end(), values::Rhino_error::missing).and_then([] { return values::require_main_thread(); }).transform([&found] { return *found; });
         });
     });
 }
@@ -212,7 +210,7 @@ extern "C" rasm_rhino_status rasm_rhino_interface_verify(uint64_t digest) noexce
 
 extern "C" rasm_rhino_status rasm_rhino_open(rasm_rhino_uuid product, rasm_rhino_session* _Nullable* _Nonnull session) noexcept {
     return values::boundary(values::borrowed(session), [id = std::bit_cast<ON_UUID>(product)] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined)
+        return values::require_main_thread()
             .and_then([] { return values::require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported); })
             .and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); })
             .and_then(values::Protected_region::prepare)

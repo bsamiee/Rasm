@@ -37,8 +37,7 @@ auto snapshot_at(std::uint32_t serial, const ON_wString& name) -> std::expected<
 }
 
 auto clients_in(const CRhinoDocProperties& properties, const ON_wString& name) -> std::expected<ON_SimpleArray<ON_UUID>, values::Rhino_error> {
-    ON_SimpleArray<ON_UUID> clients;
-    return values::require(properties.SnapshotsClients(name, clients), values::Rhino_error::declined).transform([&clients] { return std::move(clients); });
+    return values::filled(ON_SimpleArray<ON_UUID>{}, values::Rhino_error::declined, [&](ON_SimpleArray<ON_UUID>& clients) { return properties.SnapshotsClients(name, clients); });
 }
 
 // --- [CHANGES]
@@ -154,8 +153,9 @@ auto client_bytes(const CRhinoDocProperties& properties, const ON_wString& name,
         .and_then([&client](const ON_SimpleArray<ON_UUID>& clients) { return values::require(std::ranges::contains(clients, client), values::Rhino_error::missing); })
         .and_then([&] { return values::require(properties.SnapshotsClientData(name, client, buffer), values::Rhino_error::declined); })
         .and_then([&buffer] {
-            std::vector<std::uint8_t> bytes(buffer.Size());
-            return values::require(buffer.SeekFromStart(0) && buffer.Read(bytes.size(), bytes.data()) == bytes.size(), values::Rhino_error::declined).transform([&bytes] { return std::move(bytes); });
+            return values::filled(std::vector<std::uint8_t>(buffer.Size()), values::Rhino_error::declined, [&buffer](std::vector<std::uint8_t>& bytes) {
+                return buffer.SeekFromStart(0) && buffer.Read(bytes.size(), bytes.data()) == bytes.size();
+            });
         });
 }
 
@@ -229,8 +229,9 @@ extern "C" rasm_rhino_status rasm_rhino_snapshot_camera_read(uint32_t document, 
         [document, name](ON_Viewport& camera) {
             return values::wide_text(name).and_then([&](const ON_wString& named) {
                 return snapshot_at(document, named).and_then([&](const CRhinoDocProperties& properties) {
-                    ON_3dmView view;
-                    return values::require(properties.SnapshotsGetView(named, view), values::Rhino_error::missing).transform([&] { camera = view.m_vp; });
+                    return values::filled(ON_3dmView{}, values::Rhino_error::missing, [&](ON_3dmView& view) {
+                        return properties.SnapshotsGetView(named, view);
+                    }).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; });
                 });
             });
         },

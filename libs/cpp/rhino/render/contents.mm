@@ -219,8 +219,9 @@ extern "C" rasm_rhino_status rasm_rhino_content_data_write(const void* content, 
 extern "C" rasm_rhino_status rasm_rhino_content_selection_read(uint32_t document, rasm_rhino_content_kind kind, rasm_rhino_rows ids) noexcept {
     return values::boundary([=] {
         return with_selector(document, kind, [&](const CRhRdkSdkContentSelector& selector) {
-            CRhRdkInstanceIdArray selected;
-            return values::require(selector.GetSelection(selected), values::Rhino_error::declined).transform([&] { values::deliver(ids, selected); });
+            return values::filled(CRhRdkInstanceIdArray{}, values::Rhino_error::declined, [&selector](CRhRdkInstanceIdArray& selected) {
+                return selector.GetSelection(selected);
+            }).transform([&ids](const CRhRdkInstanceIdArray& selected) { values::deliver(ids, selected); });
         });
     });
 }

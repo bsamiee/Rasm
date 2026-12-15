@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ankerl/unordered_dense.h>
+#include <dispatch/dispatch.h>
 #include <pthread.h>
 
 #include <algorithm>
@@ -24,6 +25,7 @@
 
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::values {
@@ -150,6 +152,14 @@ private:
 
 inline auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
 
+inline auto require_main_thread() noexcept -> std::expected<void, Rhino_error> { return require(on_main_thread(), Rhino_error::declined); }
+
+template <typename Owned>
+auto destroy_on_main_thread(Owned* _Nullable owned) noexcept -> void {
+    constexpr auto destroy = [](void* _Nullable address) static noexcept { contain([address] { const std::unique_ptr<Owned> adopted{static_cast<Owned*>(address)}; }); };
+    owned == nullptr || on_main_thread() ? destroy(owned) : dispatch_async_f(dispatch_get_main_queue(), owned, destroy);
+}
+
 // --- [LOOKUPS]
 
 inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> { return present(CRhinoDoc::FromRuntimeSerialNumber(serial), Rhino_error::missing); }
@@ -168,6 +178,16 @@ inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { retur
 
 inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) -> std::ranges::subrange<Object_cursor, std::default_sentinel_t> {
     return {Object_cursor{source}, std::default_sentinel};
+}
+
+template <typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
+    requires requires(const Row& row) {
+        { row.IsDeleted() } -> std::convertible_to<bool>;
+    }
+auto live_rows(const Table& table [[clang::lifetimebound]], int (Table::*count)() const) {
+    return std::views::indices(std::invoke(count, table))
+           | std::views::transform([&table](int index) -> const Row& { return table[index]; })
+           | std::views::filter([](const Row& row) static { return !row.IsDeleted(); });
 }
 
 inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static noexcept { return ON_UuidCompare(left, right) < 0; };

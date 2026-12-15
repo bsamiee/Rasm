@@ -134,10 +134,9 @@ auto Resolver::at(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point no
                 const ON_2dPoint screen{mouse.MousePositionDP()};
                 const ON_3dPoint device{screen.x, screen.y, 0.0};
                 const ON_Line ray = mouse.MouseFrustumLine();
-                ON_3dPoint world;
-                return values::require(screen.IsValid() && ray.IsValid() && getter_.GetView3dPoint(1U, view, modifiers(), device, ray, world) && world.IsValid() && exclusions_.allows(getter_),
-                    values::Rhino_error::declined)
-                    .transform([&] { return pointer_of(mouse, world, now, getter_); });
+                return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& world) {
+                    return screen.IsValid() && ray.IsValid() && getter_.GetView3dPoint(1U, view, modifiers(), device, ray, world) && world.IsValid() && exclusions_.allows(getter_);
+                }).transform([&](const ON_3dPoint& world) { return pointer_of(mouse, world, now, getter_); });
             });
     });
 }
@@ -564,8 +563,9 @@ auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray
 
 auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now)
     -> std::expected<Pointer, values::Rhino_error> {
-    ON_Line ray;
-    return values::require(viewport.VP().GetFrustumLine(screen.x, screen.y, ray) && ray.IsValid(), values::Rhino_error::missing).and_then([&] {
+    return values::filled(ON_Line{}, values::Rhino_error::missing, [&](ON_Line& ray) {
+        return viewport.VP().GetFrustumLine(screen.x, screen.y, ray) && ray.IsValid();
+    }).and_then([&](const ON_Line& ray) {
         const ON_3dPoint world = point ? *point : ray.ClosestPointTo(viewport.VP().TargetPoint());
         return values::require(world.IsValid(), values::Rhino_error::invalid).transform([&] { return pointer_from(screen, world, ray, getter, event, now); });
     });
@@ -581,9 +581,10 @@ auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, scen
 
 auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, scene::Clock::time_point now, std::optional<const ON_2iPoint&> window)
     -> std::expected<Pointer, values::Rhino_error> {
-    ON_Xform screen;
     const auto projected = [&] {
-        return values::require(viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen), values::Rhino_error::missing).transform([&] { return ON_2dPoint{screen * point}; });
+        return values::filled(ON_Xform{}, values::Rhino_error::missing, [&viewport](ON_Xform& screen) {
+            return viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen);
+        }).transform([&point](const ON_Xform& screen) { return ON_2dPoint{screen * point}; });
     };
     return (window ? std::expected<ON_2dPoint, values::Rhino_error>{port_of(viewport, *window)} : projected()).and_then([&](ON_2dPoint at) {
         return pointer_through(viewport, at, point, getter, NSApp.currentEvent, now);

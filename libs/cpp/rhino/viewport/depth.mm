@@ -134,8 +134,9 @@ auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> sour
     auto held = std::make_unique<rasm_rhino_depth_scene::Triangles>();
     auto& mesh = held->mesh;
     const auto located = [&](unsigned int vertex) {
-        ON_3dPoint location;
-        return values::require(mesh.GetVertexLocation(vertex, &location), values::Rhino_error::declined).transform([&] { return rows_of(image, location); });
+        return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& location) {
+            return mesh.GetVertexLocation(vertex, &location);
+        }).transform([&image](const ON_3dPoint& location) { return rows_of(image, location); });
     };
     return values::require(source && !source->IsEmpty() && mesh.Set(&*source, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, values::Rhino_error::declined)
         .and_then([&] { return values::traverse(std::views::indices(static_cast<unsigned int>(mesh.m_V_count)), located); })

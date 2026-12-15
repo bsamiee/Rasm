@@ -86,6 +86,12 @@ auto decode_optional(std::optional<Given&> given, Decode decode) -> std::expecte
 
 constexpr auto require(bool holds, Rhino_error refusal) noexcept -> std::expected<void, Rhino_error> { return holds ? std::expected<void, Rhino_error>{} : std::unexpected{refusal}; }
 
+template <std::move_constructible Out, std::invocable<Out&> Fill>
+    requires std::convertible_to<std::invoke_result_t<Fill&, Out&>, bool>
+auto filled(Out seed, Rhino_error refusal, Fill fill) -> std::expected<Out, Rhino_error> {
+    return require(std::invoke(fill, seed), refusal).transform([&seed] { return std::move(seed); });
+}
+
 // --- [ELEMENTS]
 
 template <typename Element>

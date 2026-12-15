@@ -1,7 +1,6 @@
 #include "rhino/interactive/gestures/inputs.h"
 
 #import <AppKit/NSEvent.h>
-#include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -349,23 +348,18 @@ extern "C" rasm_rhino_status rasm_rhino_edge_slider_create(const void* geometry,
     double minimum_edge_length,
     rasm_rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
     return values::boundary(values::borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([&] {
+        return values::require_main_thread().and_then([&] {
             return values::build_from(
                 create_slider, values::as<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
         });
     });
 }
 
-extern "C" void rasm_rhino_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable slider) noexcept {
-    constexpr auto destroy = [](void* _Nullable address) static noexcept {
-        values::contain([address] { const std::unique_ptr<rasm_rhino_edge_slider> adopted{static_cast<rasm_rhino_edge_slider*>(address)}; });
-    };
-    slider == nullptr || values::on_main_thread() ? destroy(slider) : dispatch_async_f(dispatch_get_main_queue(), slider, destroy);
-}
+extern "C" void rasm_rhino_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable slider) noexcept { values::destroy_on_main_thread(slider); }
 
 extern "C" rasm_rhino_status rasm_rhino_edge_slider_track(rasm_rhino_edge_slider* slider, rasm_rhino_point point, rasm_rhino_edge_slide slide, rasm_rhino_edge_slide_track* track) noexcept {
     return values::boundary(values::borrowed(track), [&] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([&] {
+        return values::require_main_thread().and_then([&] {
             return values::build_from([slide](rasm_rhino_edge_slider& held, const ON_3dPoint& at, double) { return track_edges(held, at, slide); },
                 values::present(slider, values::Rhino_error::invalid),
                 values::point_of(point),
@@ -376,7 +370,7 @@ extern "C" rasm_rhino_status rasm_rhino_edge_slider_track(rasm_rhino_edge_slider
 
 extern "C" rasm_rhino_status rasm_rhino_edge_slider_apply(rasm_rhino_edge_slider* slider, rasm_rhino_edge_slide slide, void* _Nullable* _Nonnull slid) noexcept {
     return values::boundary(values::borrowed(slid), [&] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([&] {
+        return values::require_main_thread().and_then([&] {
             return values::build_from([slide](rasm_rhino_edge_slider& held, double, double) { return slide_edges(held, slide); },
                 values::present(slider, values::Rhino_error::invalid),
                 values::valid(slide.amount),

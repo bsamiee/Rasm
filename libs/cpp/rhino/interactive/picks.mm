@@ -1,8 +1,6 @@
 #include "rhino/interactive/picks.hpp"
 
 #include <ankerl/unordered_dense.h>
-#include <dispatch/dispatch.h>
-#include <pthread.h>
 
 #include <algorithm>
 #include <array>
@@ -114,7 +112,7 @@ auto choose(const rasm_rhino_choice_request& request) -> std::expected<rasm_rhin
             })
             .value_or(std::unexpected{values::Rhino_error::declined});
     };
-    return values::require(values::on_main_thread(), values::Rhino_error::declined)
+    return values::require_main_thread()
         .and_then([&request] { return values::elements_of(request.candidates, request.count); })
         .and_then([](std::span<const rasm_rhino_object_component> candidates) {
             return values::require(!candidates.empty() && std::in_range<int>(candidates.size()), values::Rhino_error::invalid).and_then([candidates] {
@@ -256,11 +254,6 @@ auto dispatcher() -> Pick_dispatcher& {
     return installed;
 }
 
-constexpr auto destroy_filter = [](Defined_pick_filter* const filter) static noexcept {
-    constexpr auto destroy = [](void* _Nullable address) static noexcept { std::default_delete<Defined_pick_filter>{}(static_cast<Defined_pick_filter*>(address)); };
-    pthread_main_np() != 0 ? destroy(filter) : dispatch_async_f(dispatch_get_main_queue(), filter, destroy);
-};
-
 }
 
 // --- [LIFETIME]
@@ -273,7 +266,7 @@ Pick_filters::Pick_filters(std::uint32_t serial)
 auto Pick_filters::add(const rasm_rhino_pick_filter& described, rasm_rhino_pick_filter_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
     return decode_rule(described).and_then([this, callbacks](Pick_rule rule) {
         auto filter = std::make_unique<Defined_pick_filter>(std::move(rule), callbacks, open_);
-        return dispatcher().attach(std::shared_ptr<Defined_pick_filter>{filter.release(), destroy_filter}, filters_);
+        return dispatcher().attach(std::shared_ptr<Defined_pick_filter>{filter.release(), values::destroy_on_main_thread<Defined_pick_filter>}, filters_);
     });
 }
 

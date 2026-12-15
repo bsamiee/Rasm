@@ -129,9 +129,10 @@ auto control_of(const rasm_rhino_object& object) -> std::expected<std::reference
 }
 
 auto staged_control(const CRhinoMorphControl& original, const ON_MorphControl& shape) -> std::expected<std::unique_ptr<CRhinoMorphControl>, values::Rhino_error> {
-    auto staged = std::make_unique<CRhinoMorphControl>(original.Attributes());
-    staged->Attributes().m_uuid = original.ModelObjectId();
-    return values::require(staged->SetControl(shape), values::Rhino_error::invalid).transform([&staged] { return std::move(staged); });
+    return values::filled(std::make_unique<CRhinoMorphControl>(original.Attributes()), values::Rhino_error::invalid, [&](const std::unique_ptr<CRhinoMorphControl>& staged) {
+        staged->Attributes().m_uuid = original.ModelObjectId();
+        return staged->SetControl(shape);
+    });
 }
 
 auto install_control(const CRhinoMorphControl& original, std::unique_ptr<CRhinoMorphControl> control, std::predicate<CRhinoMorphControl&> auto replace)
@@ -417,7 +418,7 @@ extern "C" rasm_rhino_status rasm_rhino_captives_read(rasm_rhino_object object, 
 extern "C" rasm_rhino_status rasm_rhino_captive_change_apply(const rasm_rhino_captive_change* change, rasm_rhino_rows changed) noexcept {
     return values::boundary(
         [changed](const auto&, const rasm_rhino_captive_change& stated) {
-            return values::require(values::on_main_thread(), values::Rhino_error::declined)
+            return values::require_main_thread()
                 .and_then([&stated] {
                     return values::build_from(std::bind_back(change_captives, stated.kind), control_of(stated.control), values::elements_of(stated.captives, stated.count).and_then(distinct_ids));
                 })
@@ -431,7 +432,7 @@ extern "C" rasm_rhino_status rasm_rhino_grips_commit(uint32_t document, const ra
     return values::boundary(
         [=](const auto&) {
             ON_2dexMap groups;
-            return values::require(values::on_main_thread(), values::Rhino_error::declined)
+            return values::require_main_thread()
                 .and_then([&] { return values::elements_of(objects, count); })
                 .and_then([&, remap = copies && regroups ? &groups : nullptr](std::span<const rasm_rhino_uuid> owners) {
                     return values::traverse(owners, [&](const rasm_rhino_uuid& owner) {
@@ -449,7 +450,7 @@ extern "C" rasm_rhino_status rasm_rhino_grips_commit(uint32_t document, const ra
 extern "C" rasm_rhino_status rasm_rhino_grips_drag(const rasm_rhino_grip_drag* drag) noexcept {
     return values::boundary(
         [](const rasm_rhino_grip_drag& stated) static {
-            return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([&stated] {
+            return values::require_main_thread().and_then([&stated] {
                 return values::build_from(
                     [](const CRhinoObjectGrips& grips, CRhinoViewport& viewport, const ON_Line& pointer, const ON_3dVector& delta, std::span<const std::int32_t> indices) static {
                         const std::span held{grips.m_grip_list};
@@ -473,7 +474,7 @@ extern "C" rasm_rhino_status rasm_rhino_grips_drag(const rasm_rhino_grip_drag* d
 
 extern "C" rasm_rhino_status rasm_rhino_cage_grip_read(rasm_rhino_object object, int32_t along_r, int32_t along_s, int32_t along_t, int32_t* grip) noexcept {
     return values::boundary(values::borrowed(grip), [=] {
-        return values::require(values::on_main_thread(), values::Rhino_error::declined)
+        return values::require_main_thread()
             .and_then([&object] { return grips_of(object); })
             .and_then([=](const CRhinoObjectGrips& grips) { return values::present(grips.NurbsCageGrip(along_r, along_s, along_t), values::Rhino_error::missing); })
             .transform([](const CRhinoGripObject& found) static { return found.m_grip_index; });
