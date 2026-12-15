@@ -11,6 +11,8 @@ import { OtelRuntime } from '#/sdk/otel-runtime';
 
 type Lifecycle = Data.TaggedEnum<{ readonly Disabled: object; readonly Starting: object; readonly Enabled: object; readonly Closed: object }>;
 
+type SignalExport = NonNullable<LogsConfig['exportConfig']>;
+
 type InstrumentationConfigs = { readonly [K in keyof typeof INSTRUMENTATIONS]?: Parameters<(typeof INSTRUMENTATIONS)[K]['start']>[0] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -101,9 +103,9 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
                 readonly baseUrl?: string | undefined;
                 readonly headers?: Record.ReadonlyRecord<string, string> | undefined;
                 readonly enabled?: boolean | undefined;
-                readonly logs?: false | (NonNullable<RootConfig['exportConfig']> & Pick<LogsConfig, 'batchProcessorConfig' | 'logRecordLimits' | 'processors'>) | undefined;
-                readonly traces?: false | (NonNullable<RootConfig['exportConfig']> & Pick<TracesConfig, 'batchProcessorConfig' | 'spanLimits' | 'processors' | 'sampler' | 'propagators' | 'contextManager'>) | undefined;
-                readonly metrics?: false | (NonNullable<RootConfig['exportConfig']> & { readonly interval?: Duration.Input | undefined; readonly timeout?: Duration.Input | undefined; readonly temporality?: OtelMetrics.TemporalityPreference | undefined; readonly runtime?: boolean | undefined }) | undefined;
+                readonly logs?: false | (SignalExport & Pick<LogsConfig, 'batchProcessorConfig' | 'logRecordLimits' | 'processors'>) | undefined;
+                readonly traces?: false | (SignalExport & Pick<TracesConfig, 'batchProcessorConfig' | 'spanLimits' | 'processors' | 'sampler' | 'propagators' | 'contextManager'>) | undefined;
+                readonly metrics?: false | (SignalExport & { readonly interval?: Duration.Input | undefined; readonly timeout?: Duration.Input | undefined; readonly temporality?: OtelMetrics.TemporalityPreference | undefined; readonly runtime?: boolean | undefined }) | undefined;
                 readonly session?: false | { readonly maxDuration?: Duration.Input | undefined; readonly inactivityTimeout?: Duration.Input | undefined; readonly store?: SessionStore | undefined; readonly idGenerator?: SessionIdGenerator | undefined } | undefined;
                 readonly document?: false | LocationDocumentProviderConfig | undefined;
                 readonly instrumentations?: false | InstrumentationConfigs | undefined;
@@ -221,7 +223,7 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
             const detected = Record.fromEntries([...detector.pipe(Option.map(Struct.get('browserDetector')), Option.toArray), ...(options.resourceDetectors ?? [])].flatMap((source) => Record.toEntries(source.detect().attributes ?? {})));
             const resource = { ...options.resource, attributes: { ...detected, ...options.resource.attributes } };
             const contexts = [...session.pipe(Option.map(Struct.get('processors')), Option.toArray), ...Option.toArray(documents)];
-            const sdkConfig = <Processor, Config extends NonNullable<RootConfig['exportConfig']> & { readonly processors?: Processor[] | undefined }>(config: Config, url: Option.Option<string>, shared: readonly Processor[]) => ({
+            const sdkConfig = <Processor, Config extends SignalExport & { readonly processors?: Processor[] | undefined }>(config: Config, url: Option.Option<string>, shared: readonly Processor[]) => ({
                 resourceAttributes: Resource.configToAttributes(resource),
                 ...Struct.pick(options, ['setGlobals', 'logLevel', 'batchProcessorConfig']),
                 ...Struct.omit(config, ['url', 'headers']),
