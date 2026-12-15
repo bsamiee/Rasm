@@ -1,7 +1,7 @@
 public import CasePaths
 public import CoreGraphics
+internal import CoreServices.CarbonCore
 public import Encoding
-import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

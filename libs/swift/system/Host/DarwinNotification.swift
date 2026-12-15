@@ -1,7 +1,6 @@
 internal import Darwin
 public import Dispatch
 public import Encoding
-internal import Foundation
 internal import OrderedCollections
 internal import notify
 

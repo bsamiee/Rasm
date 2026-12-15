@@ -1,6 +1,5 @@
 public import CasePaths
 public import Encoding
-internal import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

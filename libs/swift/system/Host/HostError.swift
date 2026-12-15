@@ -1,7 +1,6 @@
 public import CasePaths
 public import CoreFoundation
 public import Encoding
-internal import Foundation
 public import Processes
 public import System
 

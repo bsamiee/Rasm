@@ -68,11 +68,10 @@ extension ModuleError {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) @attached(memberAttribute)
-@attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
-
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
+@attached(member, names: named(reason), named(init)) @attached(memberAttribute) @attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) =
     #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+
+@attached(member, names: named(reason), named(init)) public macro ErrorStorage() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
 extension DomainError {
     public static func catching<Value: ~Copyable, Failure: Error>(as reason: (Failure) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {

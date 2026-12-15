@@ -23,16 +23,10 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
             [
                 "\(access) let code: \(code)", "\(access) static var errorDomain: Swift::String { \(attribute.argument(named: "domain") ?? "Swift::String(reflecting: \(code).self)") }",
                 "\(access) var errorCode: Swift::Int { Swift::Int(\(attribute.argument(named: "value").map { path in ExprSyntax("code[keyPath: \(path)]") } ?? "code")) }",
-                "\(access) var errorDescription: Swift::String? { name }", "\(access) var errorUserInfo: [Swift::String: Any] { [Foundation::NSLocalizedDescriptionKey: name] }",
                 "\(access) init(_ code: \(code)) { self.code = code }"
             ]
         case (.some, _, _): throw DiagnosticsError(refusing: attribute, "Pass the native status code type as Type.self")
-        case (nil, _, _):
-            [
-                "\(access) let reason: Reason", "\(access) static var errorDomain: Swift::String { errorTag }", "\(access) var errorDescription: Swift::String? { reason.formattedDescription }",
-                "\(access) var recoverySuggestion: Swift::String? { reason.recoverySuggestion }",
-                "\(access) var errorUserInfo: [Swift::String: Any] { Foundation::NSError.userInfo(underlying: underlyingErrors) }", "\(access) init(_ reason: Reason) { self.reason = reason }"
-            ]
+        case (nil, _, _): ["\(access) let reason: Reason", "\(access) init(_ reason: Reason) { self.reason = reason }"]
         }
     }
 
