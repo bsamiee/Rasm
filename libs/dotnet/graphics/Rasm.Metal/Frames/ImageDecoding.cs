@@ -6,8 +6,9 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal;
+namespace Rasm.Metal.Frames;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

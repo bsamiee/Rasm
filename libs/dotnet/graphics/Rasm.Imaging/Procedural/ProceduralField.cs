@@ -1,0 +1,210 @@
+using System.Globalization;
+using System.Numerics;
+using MathNet.Numerics.Distributions;
+using MathNet.Numerics.Integration;
+using MathNet.Numerics.Random;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
+using Rasm.Imaging.Warping;
+using UnitsNet;
+using Wacton.Unicolour;
+
+namespace Rasm.Imaging.Procedural;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record ProceduralField {
+
+    // --- [NOISE]
+
+    public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
+
+    public sealed record Tiled(PixelPass Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
+
+    public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
+
+    public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
+
+    public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
+
+    public sealed record Spread(PointSpread Function) : ProceduralField;
+
+    public sealed record Surface(GlassSurface Glass, float Scale, float Time, HashSeed Seed) : ProceduralField;
+
+    public sealed record Glyphs : ProceduralField {
+        private Glyphs(Seq<string> elements, string font, double cell, int columns, PixelExtent extent)
+            => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
+
+        public Seq<string> Elements { get; }
+        public string Font { get; }
+        public double Cell { get; }
+        public int Columns { get; }
+        public PixelExtent Extent { get; }
+        public int Side => Extent.Width / Columns;
+
+        public static Fin<Glyphs> Validated(string characters, string font, double cell) {
+            int[] starts = StringInfo.ParseCombiningCharacters(characters);
+            Seq<string> glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end]).ToArray());
+            return from _ in Fault.Unless(
+                       cell is > 0d and <= int.MaxValue && !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                       && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                       ImagingReason.Range, (characters, cell))
+                   let side = (int)double.Ceiling(cell)
+                   let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
+                   let rows = 1 + (glyphs.Count - 1) / columns
+                   from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
+                   select new Glyphs(glyphs, font, cell, columns, atlas);
+        }
+    }
+
+    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
+
+    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
+
+    public sealed record NoiseLayer(
+        NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
+        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction) : ProceduralField;
+
+    // --- [GUIDES]
+
+    public sealed record DepthMeters(PixelPass Distances, float Meters) : ProceduralField;
+
+    public sealed record UnitNormals(PixelPass Sums) : ProceduralField;
+
+    // --- [ATMOSPHERE]
+
+    public sealed record Fog(
+        Projection Lens, PixelPass Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame, HashSeed Seed, Extinction Extinction)
+        : ProceduralField;
+
+    public sealed record Starfield(
+        NoiseBasis Stars, RampTable StarColors, float StarScale, float StarRadius, float StarExposure, float Twinkle, float TwinkleRate, NoiseSource Nebula, RampTable NebulaColors,
+        float NebulaDensity, float NebulaExposure, ColorEncoding Encoding, double Time, Matrix3x2 Frame, HashSeed Seed) : ProceduralField;
+
+    // --- [CELLS]
+
+    public sealed record CellMeans(PixelPass Input) : ProceduralField;
+
+    public sealed record MosaicCells(PixelPass Input, double Cell) : ProceduralField;
+
+    public sealed record MosaicSites(PixelPass Input, float Pitch, NoiseBasis Sites, HashSeed Seed) : ProceduralField;
+
+    public sealed record Halftone(
+        PixelPass Input, HalftoneScreen Cyan, HalftoneScreen Magenta, HalftoneScreen Yellow, HalftoneScreen Key, double Pitch, float CrossOnset, SpotFunction Spot, Separation Separation,
+        Unicolour Ink, Option<Unicolour> Paper, ColorEncoding Encoding) : ProceduralField;
+
+    public sealed record GlyphTiles(
+        PixelPass Input, Glyphs Atlas, GlyphColoring Coloring, float Saturation, float Jitter, Unicolour Text, Unicolour Background, ColorEncoding Encoding, HashSeed Seed) : ProceduralField;
+
+    // --- [LIGHTS]
+
+    public sealed record ReferenceScene(ReferenceLighting Lighting, int Seed) : ProceduralField {
+        public Seq<Highlight> Highlights {
+            get {
+                Xoshiro256StarStar random = new(Seed, threadSafe: false);
+                return Lighting.Highlights + toSeq(Range(0, Lighting.Dapples)).Map(_ => new Highlight(
+                    new Vector2((float)ContinuousUniform.Sample(random, -1d, 1d), (float)ContinuousUniform.Sample(random, -1d, 1d)),
+                    (float)ContinuousUniform.Sample(random, 8d, 22d), (float)ContinuousUniform.Sample(random, 0.3d, 0.8d), Lighting.Tint)).Strict();
+            }
+        }
+    }
+
+    public sealed record Flare(
+        LightAnchor Anchor, Option<PixelPass> Occluders, FlareHotspot Hotspot, FlareStarburst Starburst, FlareBar Bar, FlareRing Ring, FlareGhosts Ghosts, Iris Aperture, float Fringe,
+        Matrix3x2 Frame, HashSeed Field, HashSeed Draws, ColorEncoding Encoding) : ProceduralField;
+
+    public sealed record Rays(
+        LightAnchor Anchor, PixelPass Light, Option<PixelPass> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter, float Gain, HashSeed Seed) : ProceduralField;
+
+    // --- [PARTICLES]
+
+    public sealed record Particles(
+        PointCells Cells, int Layers, Angle Heading, float Speed, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane, Iris Aperture,
+        float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence, float Twinkle, float TwinkleRate, float Turbulence,
+        float Defocus, Option<float> Radiance, double Time, HashSeed Seed, GaussLegendreRule Integration, ColorEncoding Encoding) : ProceduralField {
+        public const int Band = 16;
+        private const int Strata = 4;
+        private const double Period = 1 << 24;
+
+        public Vector2 Velocity {
+            get {
+                (float sin, float cos) = float.SinCos((float)Heading.Radians);
+                return new Vector2(Speed * cos, -Speed * sin);
+            }
+        }
+
+        public double Focal => double.Pow(Depth, -(double)FocusPlane);
+
+        public Seq<Vector2> Nodes => toSeq(Enumerable.Range(0, Integration.Order)).Map(node => new Vector2((float)Integration.GetAbscissa(node), (float)Integration.GetWeight(node)));
+
+        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) => toSeq(Enumerable.Range(0, Layers)).Bind(layer => Lattice(layer, extent)).Strict();
+
+        private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PixelExtent extent) {
+            (double middle, double spread) = ((layer + 0.5d) / Layers, DepthVariation / 2d / Layers);
+            int strata = Speed * (double.Pow(Depth, spread - middle) - double.Pow(Depth, -(middle + spread))) is 0d ? 1 : Strata;
+            double cell = (float)Cells.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
+            return toSeq(Enumerable.Range(0, strata)).Map(stratum => strata is 1
+                ? Stratum(cell, middle - spread, 2d * spread, extent)
+                : Stratum(cell, middle - spread + (stratum + 0.5d) * 2d * spread / strata, 0d, extent));
+        }
+
+        private (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span, PixelExtent extent) {
+            double side = extent.ShortSide;
+            (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
+            double support = Aperture.Reach * (1d + Cells.Softness / (2d * Aperture.Circumradius)) * (Cells.Reach * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal)))
+                + Turbulence * double.Max(nearest, farthest);
+            ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
+            double left = double.Floor((-extent.Width / 2d / side - support - across.Offset - across.High) / cell) - 1d;
+            double right = double.Floor((extent.Width / 2d / side + support - across.Offset - across.Low) / cell);
+            double lines = double.Ceiling((Band / side + down.High - down.Low + 2d * support) / cell) + 2d;
+            return (
+                new Vector4((float)cell, (float)left, (float)(right - left + 1d), (float)lines),
+                new Vector4((float)across.Shift, (float)down.Shift, (float)across.Offset, (float)down.Offset),
+                new Vector4((float)(support + down.Offset + down.High), (float)low, (float)span, 0f));
+
+            (double Shift, double Offset, double Low, double High) Travel(double rate) {
+                (double travel, double swept) = (rate * nearest * Time, rate * nearest * Shutter);
+                double shift = double.Floor(travel / cell);
+                return (double.Ieee754Remainder(shift, Period), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept));
+            }
+        }
+    }
+
+    public sealed record FilmDamage(
+        PixelPass Input, SpotMarks Specks, SpotMarks Dirt, SpotMarks Blotches, FilmMark Scratches, float ScratchCount, float ScratchWidth, float ScratchDrift, FilmMark Hairs, float HairCount,
+        float HairWidth, float HairLength, float HairCurl, float HairDrift) : ProceduralField;
+
+    public sealed record Flicker(PixelPass Input, float Depth, float Position, HashSeed Seed) : ProceduralField;
+
+    // --- [PATTERNS]
+
+    public sealed record RampGradient(RampTable Colors, ColorEncoding Encoding, GradientKind Kind, Matrix3x2 Frame, Vector2 Extent) : ProceduralField;
+
+    public sealed record Stripes(RampTable Colors, ColorEncoding Encoding, WaveProfile Profile, Matrix3x2 Frame, Angle Bend, float Wavelength, float Start) : ProceduralField;
+
+    public sealed record CornerColors(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft, ColorEncoding Encoding) : ProceduralField;
+
+    public sealed record Grid(GridPattern Pattern, BrickPattern Lattice, Matrix3x2 Frame, Unicolour Line, Unicolour Cell, Unicolour Alternate, ColorEncoding Encoding, HashSeed Seed) : ProceduralField;
+
+    // --- [SHAPES]
+
+    public sealed record ShapeLayer(
+        PixelPass Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band, float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted,
+        HashSeed Seed) : ProceduralField;
+
+    public sealed record Bolt(
+        Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed) : ProceduralField;
+
+    // --- [VIDEO]
+
+    public sealed record GlitchOffsets(Vector2 Block, Vector2 Shift, float Jitter, float Density, float Tear, float TearPeriod, HashSeed Seed) : ProceduralField;
+
+    public sealed record GlitchCorruption(PixelPass Planes, Vector2 Block, float Density, float Luma, float Chroma, HashSeed Seed) : ProceduralField;
+
+    public sealed record VideoSync(
+        int Lines, float Interlace, float Jitter, ImmutableArray<double> JitterTaps, float Wrinkle, float WrinkleBand, float Switching, float SwitchBand, float Crest, float Bounce, HashSeed Seed)
+        : ProceduralField;
+}

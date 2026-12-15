@@ -77,8 +77,7 @@ public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : 
     public PixelKernel(TParameters values) : base(typeof(TParameters).Assembly, s_namedEntry, MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray()) { }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ImageSource {
+public closed record ImageSource {
     public sealed record Frame(PixelFrame Data) : ImageSource;
 
     public sealed record File(string Path, Option<string> Layer = default) : ImageSource {
@@ -86,14 +85,12 @@ public abstract partial record ImageSource {
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PullField {
+public closed record PullField {
     public sealed record Illumination(Projection.Rectilinear Lens) : PullField;
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
-public abstract partial record PositionalOperation {
+public closed record PositionalOperation {
     public sealed record Pull(SignalLight Color, PullField Field) : PositionalOperation;
     public sealed record Matte(PixelPass Table) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
@@ -113,8 +110,7 @@ public abstract partial record PositionalOperation {
     public sealed record Reciprocal : PositionalOperation;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial class PixelPass {
+public closed class PixelPass {
 
     // --- [CONTENT]
 
@@ -129,42 +125,45 @@ public abstract partial class PixelPass {
     private static readonly PixelContent s_values = new PixelContent.Values();
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
 
-    public PixelContent Content => Switch(
-        frame: static _ => s_colors,
-        guide: static guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
-        image: static image => image.Source.Switch(
-            frame: static frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
-            file: static file => file.Content.IfNone(s_colors)),
-        point: static point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
-        positional: static pass => pass.Operation.Switch(pass.Input,
-            pull: static (_, _) => s_colors,
-            matte: static (_, _) => s_colors,
-            worldPosition: static (_, _) => s_values,
-            photonNoise: static (_, _) => s_colors,
-            grain: static (_, _) => s_colors,
-            sharpen: static (_, _) => s_colors,
-            brightPass: static (_, _) => s_colors,
-            raster: static (_, _) => s_colors,
-            snow: static (_, _) => s_colors,
-            crossColor: static (_, _) => s_colors,
-            channels: static (input, _) => Carried(input),
-            opaque: static (input, _) => Carried(input),
-            unpremultiply: static (input, _) => input.Content is PixelContent.Values values ? values : new PixelContent.Colors(AlphaConvention.Straight),
-            premultiply: static (_, _) => s_colors,
-            edgeSource: static (_, _) => s_colors,
-            bokehDepth: static (_, _) => s_values,
-            reciprocal: static (_, _) => s_values),
-        filtered: static pass => Carried(pass.Input),
-        warped: static pass => Carried(pass.Input),
-        generated: static pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
-        convolved: static _ => s_colors,
-        composited: static _ => s_colors,
-        measured: static _ => s_colors,
-        quantized: static _ => s_colors,
-        sorted: static pass => Carried(pass.Input),
-        denoised: static pass => Carried(pass.Input),
-        upscaled: static pass => Carried(pass.Input),
-        kernel: static _ => s_colors);
+    public PixelContent Content => this switch {
+        Frame => s_colors,
+        Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
+        Image image => image.Source switch {
+            ImageSource.Frame frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
+            ImageSource.File file => file.Content.IfNone(s_colors),
+        },
+        Point point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
+        Positional pass => pass.Operation switch {
+            PositionalOperation.Pull => s_colors,
+            PositionalOperation.Matte => s_colors,
+            PositionalOperation.WorldPosition => s_values,
+            PositionalOperation.PhotonNoise => s_colors,
+            PositionalOperation.Grain => s_colors,
+            PositionalOperation.Sharpen => s_colors,
+            PositionalOperation.BrightPass => s_colors,
+            PositionalOperation.Raster => s_colors,
+            PositionalOperation.Snow => s_colors,
+            PositionalOperation.CrossColor => s_colors,
+            PositionalOperation.Channels => Carried(pass.Input),
+            PositionalOperation.Opaque => Carried(pass.Input),
+            PositionalOperation.Unpremultiply => pass.Input.Content is PixelContent.Values values ? values : new PixelContent.Colors(AlphaConvention.Straight),
+            PositionalOperation.Premultiply => s_colors,
+            PositionalOperation.EdgeSource => s_colors,
+            PositionalOperation.BokehDepth => s_values,
+            PositionalOperation.Reciprocal => s_values,
+        },
+        Filtered pass => Carried(pass.Input),
+        Warped pass => Carried(pass.Input),
+        Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
+        Convolved => s_colors,
+        Composited => s_colors,
+        Measured => s_colors,
+        Quantized => s_colors,
+        Sorted pass => Carried(pass.Input),
+        Denoised pass => Carried(pass.Input),
+        Upscaled pass => Carried(pass.Input),
+        Kernel => s_colors,
+    };
 
     private static PixelContent Carried(PixelPass input) => input.Content is PixelContent.Values values ? values : s_colors;
 
@@ -184,6 +183,8 @@ public abstract partial class PixelPass {
     public PixelPass Graded(ColorTransform grade, float amount = 1f) => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this);
 
     public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+
+    public PixelPass Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
 
     // --- [CASES]
 

@@ -196,18 +196,16 @@ internal sealed record IccCurve(float Gamma, float Scale = 1f, float Offset = 0f
     public float Signal(float light) => light >= Light(Joint) ? (float.Pow(light - Lift, 1f / Gamma) - Offset) / Scale : (light - Toe) / Slope;
 
     public static Option<IccCurve> Of(Transfer transfer)
-        => transfer.Switch(
-            linear: static _ => Some(new IccCurve(1f)),
-            gamma: static gamma => {
-                (Vector3 knee, Vector3 slope) = ExponentStyle.Joint(new(gamma.Exponent), new(gamma.Offset));
-                return Some(gamma.Offset is 0f
-                    ? new IccCurve(gamma.Exponent)
-                    : new IccCurve(gamma.Exponent, 1f / (1f + gamma.Offset), gamma.Offset / (1f + gamma.Offset), slope.X, knee.X));
-            },
-            pq: static _ => None,
-            hlg: static _ => None,
-            acesCc: static _ => None,
-            log: static _ => None);
+        => transfer switch {
+            Transfer.Linear => Some(new IccCurve(1f)),
+            Transfer.Gamma { Offset: 0f, Exponent: var exponent } => Some(new IccCurve(exponent)),
+            Transfer.Gamma gamma => Some(ExponentStyle.Joint(new(gamma.Exponent), new(gamma.Offset)))
+                .Map(joint => new IccCurve(gamma.Exponent, 1f / (1f + gamma.Offset), gamma.Offset / (1f + gamma.Offset), joint.Slope.X, joint.Knee.X)),
+            Transfer.Pq => None,
+            Transfer.Hlg => None,
+            Transfer.AcesCc => None,
+            Transfer.Log => None,
+        };
 
     public static Option<IccCurve> Of(uint function, Seq<float> held)
         => function switch {

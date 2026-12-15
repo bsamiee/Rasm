@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
@@ -57,7 +58,7 @@ public sealed partial class LutFormat {
     private const string MetadataBegin = "BEGIN METADATA";
     private const string MetadataEnd = "END METADATA";
     private const string Mesh = "Mesh";
-    private static readonly (Vector3 Low, Vector3 High) s_unitDomain = (Vector3.Zero, Vector3.One);
+    internal static readonly (Vector3 Low, Vector3 High) s_unitDomain = (Vector3.Zero, Vector3.One);
     private static readonly SearchValues<char> s_breaks = SearchValues.Create("\r\n");
 
     public string Extension { get; }
@@ -78,6 +79,15 @@ public sealed partial class LutFormat {
 
     private static Fin<Func<Stream, IO<Unit>>> Written<T>(Option<T> content, string key, Func<T, Stream, IO<Unit>> write)
         => content.ToFin(Fault.Of(ImagingReason.Unsupported, key)).Map<Func<Stream, IO<Unit>>>(held => stream => write(held, stream));
+
+    // --- [PROCESS_LISTS]
+
+    private static LutFormat ProcessList(string key, bool ctf) => Xml(key, document => ProcessLists.Read(document, key, ctf), (table, name) => ProcessLists.Written(table, name, ctf));
+
+    private static LutFormat Correction(string key, Seq<string> ancestors) => Xml(key, ProcessLists.Corrected, (table, name) => ProcessLists.Correction(table, name, ancestors));
+
+    private static LutFormat Xml(string key, Func<XDocument, Fin<ColorTransform>> read, Func<ColorTransform, string, Option<XElement>> write)
+        => new(key, $".{key}", bytes => ProcessLists.Loaded(bytes).Bind(read), (table, name, _) => Written(write(table, name), key, ProcessLists.Saved));
 
     // --- [CUBE]
 
@@ -358,32 +368,32 @@ public sealed partial class LutFormat {
     private static Option<Lut3D> UnitLattice(ColorTransform table)
         => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] && (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain ? Some(lattice) : None;
 
-    private static Fin<ColorTransform> Curve(ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, bool halfDomain = false, bool hueAdjust = false)
+    internal static Fin<ColorTransform> Curve(ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, bool halfDomain = false, bool hueAdjust = false)
         => Lut1D.From(rows, domain.Low, domain.High, halfDomain).Map(curve => (ColorTransform)new ColorTransform.ChannelCurve(curve, hueAdjust));
 
-    private static Fin<ColorTransform> Lattice(int size, ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, LutInterpolation interpolation = LutInterpolation.Tetrahedral)
+    internal static Fin<ColorTransform> Lattice(int size, ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, LutInterpolation interpolation = LutInterpolation.Tetrahedral)
         => Lut3D.From(size, rows, domain.Low, domain.High).Map(lattice => (ColorTransform)new ColorTransform.Cube(lattice, interpolation));
 
-    private static Int128 Cubed(int size) => (Int128)size * size * size;
+    internal static Int128 Cubed(int size) => (Int128)size * size * size;
 
     private static Option<int> Edge(long count)
         => Some(int.CreateSaturating(double.Round(double.Cbrt(count), MidpointRounding.ToEven))).Filter(edge => edge >= 2 && Cubed(edge) == count);
 
-    private static Option<int> Sized(ReadOnlySpan<float> row, int axes)
+    internal static Option<int> Sized(ReadOnlySpan<float> row, int axes)
         => row is [>= 2f and var size, ..] && row.Length == axes && !row.ContainsAnyExcept(size) && float.IsInteger(size) ? Some(int.CreateSaturating(size)) : None;
 
-    private static bool Uniform(Vector3 minimum, Vector3 maximum) => minimum == new Vector3(minimum.X) && maximum == new Vector3(maximum.X);
+    internal static bool Uniform(Vector3 minimum, Vector3 maximum) => minimum == new Vector3(minimum.X) && maximum == new Vector3(maximum.X);
 
-    private static Vector3 Across<T>(Seq<T> channels, Func<T, float> channel) => new(channel(channels[0]), channel(channels[1]), channel(channels[2]));
+    internal static Vector3 Across<T>(Seq<T> channels, Func<T, float> channel) => new(channel(channels[0]), channel(channels[1]), channel(channels[2]));
 
-    private static float[] Rows(int length, Func<int, int, float> value) => [.. Enumerable.Range(0, 3 * length).Select(at => value(at / 3, at % 3))];
+    internal static float[] Rows(int length, Func<int, int, float> value) => [.. Enumerable.Range(0, 3 * length).Select(at => value(at / 3, at % 3))];
 
-    private static Matrix4x4 Homogeneous(float[] values, int columns) {
+    internal static Matrix4x4 Homogeneous(float[] values, int columns) {
         Vector4 Row(int row) => new(new Vector3(values.AsSpan(row * columns, 3)), columns is 4 ? values[4 * row + 3] : 0f);
         return Matrix4x4.Transpose(Matrix4x4.Create(Row(0), Row(1), Row(2), Vector4.UnitW));
     }
 
-    private static float[] Transposed(float[] values, int edge, float scale) {
+    internal static float[] Transposed(float[] values, int edge, float scale) {
         float[] reordered = GC.AllocateUninitializedArray<float>(values.Length);
         _ = Parallel.For(0, edge * edge, run => MemoryMarshal.Cast<float, Vector3>(values.AsSpan()).AsSpan2D(edge, edge * edge).GetColumn(run % edge * edge + run / edge)
             .CopyTo(MemoryMarshal.Cast<float, Vector3>(reordered.AsSpan(3 * run * edge, 3 * edge))));
@@ -402,19 +412,19 @@ public sealed partial class LutFormat {
             },
             (table, name, _) => Written(render(table, name), key, static (sections, stream) => Section.Written(sections, (text, token) => stream.WriteAsync(text, token))));
 
-    private static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
+    internal static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
 
-    private static Option<T> Single<T>(string text) where T : struct, INumberBase<T>
+    internal static Option<T> Single<T>(string text) where T : struct, INumberBase<T>
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) ? Some(value) : None;
 
-    private static Option<float[]> Numbers(ReadOnlySpan<char> text) {
+    internal static Option<float[]> Numbers(ReadOnlySpan<char> text) {
         using SpanOwner<System.Range> tokens = SpanOwner<System.Range>.Allocate((text.Length + 1) / 2);
         float[] values = GC.AllocateUninitializedArray<float>(text.SplitAny(tokens.Span, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries));
         Parsed(text, tokens.Span[..values.Length], values);
         return TensorPrimitives.IsNaNAny(values) ? None : values;
     }
 
-    private static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
+    internal static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
 
     private static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
 
@@ -471,7 +481,7 @@ public sealed partial class LutFormat {
         private static int LineOf(ReadOnlyMemory<char> text, System.Range line) => 1 + System.MemoryExtensions.Count(text.Span[..line.Start], '\n');
     }
 
-    private sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {
+    internal sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {
         private const int ValuesPerBlock = 3 << 10;
 
         public static IO<Unit> Written(Seq<Section> sections, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> write) {

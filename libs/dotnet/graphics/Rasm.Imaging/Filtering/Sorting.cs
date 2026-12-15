@@ -30,8 +30,7 @@ public sealed partial class SortDirection {
         => new SortOrder.Spans(metric, this, style, working, low, high).Pass(input);
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record SortOrder {
+public closed record SortOrder {
     public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Gamut Working, float Low, float High) : SortOrder {
         public PixelPass Pass(PixelPass input)
             => Direction.Transposed

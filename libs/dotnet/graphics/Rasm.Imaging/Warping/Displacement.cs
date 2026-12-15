@@ -50,13 +50,12 @@ public sealed partial class MapReading {
             None: () => new PixelPass.Filtered(source, new ImageFilter.Scale(extent, Sampling.Linear)));
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Raindrops), nameof(Raindrops))]
 [JsonDerivedType(typeof(Blocks), nameof(Blocks))]
 [JsonDerivedType(typeof(Canvas), nameof(Canvas))]
 [JsonDerivedType(typeof(Frosted), nameof(Frosted))]
 [JsonDerivedType(typeof(TinyLens), nameof(TinyLens))]
-public abstract partial record GlassSurface {
+public closed record GlassSurface {
 
     // --- [REFRACTION]
 

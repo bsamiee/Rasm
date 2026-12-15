@@ -76,8 +76,8 @@ public sealed class PassGraphAndFusionTests {
         PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
         PixelPass denoised = new PixelPass.Denoised(composited, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
 
-        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One).Identified(denoised), ImagingReason.Range);
-        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One).Compiled(denoised, [], static _ => None), ImagingReason.Range);
+        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Identified(denoised), ImagingReason.Range);
+        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(denoised, [], static _ => None), ImagingReason.Range);
     }
 
     [TestMethod]

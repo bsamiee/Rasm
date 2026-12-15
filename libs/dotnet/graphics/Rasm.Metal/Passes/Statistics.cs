@@ -56,24 +56,23 @@ internal static class Statistics {
     // --- [EXTENT]
 
     internal static PixelExtent Extent(Measurement measurement, PixelExtent source)
-        => measurement.Switch(source,
-            luminance: static (_, _) => Texel,
-            percentiles: static (_, _) => Bounds,
-            metering: static (_, _) => Texel,
-            scope: static (extent, scope) => Plot(scope.Kind, extent),
-            clipping: static (_, _) => Bounds,
-            palette: static (_, palette) => Strip(Clusters(palette.Size), 2),
-            lighting: static (_, lighting) => Strip(int.Max(s_steepest + 1 + LuminanceBand.Ranks.Count, Clusters(lighting.PaletteSize)), 3),
-            patches: static (_, patches) => Strip(patches.Placement.Chart.D50.Count, 1),
-            comparison: static (extent, _) => Strip(extent.Width, extent.Height + 1),
-            temperature: static (_, _) => Texel);
+        => measurement switch {
+            Measurement.Luminance or Measurement.Metering or Measurement.Temperature => Texel,
+            Measurement.Percentiles or Measurement.Clipping => Bounds,
+            Measurement.Scope scope => Plot(scope.Kind, source),
+            Measurement.Palette palette => Strip(Clusters(palette.Size), 2),
+            Measurement.Lighting lighting => Strip(int.Max(s_steepest + 1 + LuminanceBand.Ranks.Count, Clusters(lighting.PaletteSize)), 3),
+            Measurement.Patches patches => Strip(patches.Placement.Chart.D50.Count, 1),
+            Measurement.Comparison => Strip(source.Width, source.Height + 1),
+        };
 
     private static PixelExtent Plot(Scope kind, PixelExtent source)
-        => kind.Switch(source,
-            histogram: static (_, histogram) => Strip(histogram.Bins, 1),
-            waveform: static (extent, waveform) => Strip(int.Min(waveform.Plot.Width, extent.Width), waveform.Plot.Height),
-            vectorscope: static (_, vectorscope) => vectorscope.Plot,
-            chromaticity: static (_, chromaticity) => chromaticity.Plot);
+        => kind switch {
+            Scope.Histogram histogram => Strip(histogram.Bins, 1),
+            Scope.Waveform waveform => Strip(int.Min(waveform.Plot.Width, source.Width), waveform.Plot.Height),
+            Scope.Vectorscope vectorscope => vectorscope.Plot,
+            Scope.Chromaticity chromaticity => chromaticity.Plot,
+        };
 
     private static PixelExtent Strip(int width, int height) => PixelExtent.Validated(width, height).ThrowIfFail();
 
@@ -95,25 +94,27 @@ internal static class Statistics {
     internal static IO<Unit> Encode(CommandScope scope, Measurement measurement, MPSImage source, MPSImage destination)
         => from extent in source.Colored
            from written in destination.Colored
-           from encoded in measurement.Switch(new Target(scope, source, destination, extent),
-               luminance: static (target, luminance) => Summarize(target, luminance.Statistic, luminance.Working),
-               percentiles: static (target, percentiles) => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
-               metering: static (target, metering) => Meter(target, metering.Meter, metering.Working),
-               scope: static (target, scope) => Scoped(target, scope.Kind),
-               clipping: Clip,
-               palette: static (target, palette) =>
+           let target = new Target(scope, source, destination, extent)
+           from encoded in measurement switch {
+               Measurement.Luminance luminance => Summarize(target, luminance.Statistic, luminance.Working),
+               Measurement.Percentiles percentiles => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
+               Measurement.Metering metering => Meter(target, metering.Meter, metering.Working),
+               Measurement.Scope plot => Scoped(target, plot.Kind),
+               Measurement.Clipping clipping => Clip(target, clipping),
+               Measurement.Palette palette =>
                    IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
                        .Bind(_ => Cluster(target, Region(target.Extent, palette.Region), palette.Size)),
-               lighting: Light,
-               patches: static (target, patches) => Patches(target, patches.Placement),
-               comparison: static (target, comparison) =>
+               Measurement.Lighting lighting => Light(target, lighting),
+               Measurement.Patches patches => Patches(target, patches.Placement),
+               Measurement.Comparison comparison =>
                    target.Scope.Image(comparison.Reference).Bind(reference => target.Scope.Execute(new FrameDifference(target.Extent), [target.Source, reference], [target.Destination])),
-               temperature: static (target, temperature) => (
+               Measurement.Temperature temperature => (
                    from colors in target.Scratch
                    from sampled in target.Scope.Dispatch(new Color_samples { region = Region(target.Extent, temperature.Region) }, colors, [target.Source])
                    from total in Totaled(target.Scope, colors, Whole(target.Extent))
                    from placed in target.Scope.Copy(target.Destination, [(total, s_texel, Point.Empty)])
-                   select placed).Bracket())
+                   select placed).Bracket(),
+           }
            select encoded;
 
     // --- [REDUCTIONS]
@@ -196,16 +197,17 @@ internal static class Statistics {
     // --- [SCOPES]
 
     private static IO<Unit> Scoped(Target target, Scope kind)
-        => kind.Switch(target,
-            histogram: Binned,
-            waveform: static (held, waveform) => Tallied(held, waveform,
+        => (kind, target) switch {
+            (Scope.Histogram histogram, _) => Binned(target, histogram),
+            (Scope.Waveform waveform, _) => Tallied(target, waveform,
                 plot => Parameters.Of(new Waveform_parameters { width = plot.Width, height = plot.Height, luminance = waveform.Working.Luminance }).Called(ShaderCalls.Named(waveform))),
-            vectorscope: static (held, vectorscope) => Tallied(held, vectorscope,
+            (Scope.Vectorscope vectorscope, _) => Tallied(target, vectorscope,
                 plot => Parameters.Of(new Vectorscope_parameters { width = plot.Width, height = plot.Height, to_ypbpr = vectorscope.ToYpbpr, reach = vectorscope.Reach }).Called(ShaderCalls.Named(vectorscope))),
-            chromaticity: static (held, chromaticity) =>
+            (Scope.Chromaticity chromaticity, var held) =>
                 IO.lift(Fault.Unless(chromaticity.Signal.Transfer is Transfer.Linear, ImagingReason.Unsupported, chromaticity.Signal))
                     .Bind(_ => Tallied(held, chromaticity,
-                        plot => Parameters.Of(new Chromaticity_parameters { width = plot.Width, height = plot.Height, to_xyz = chromaticity.Signal.Gamut.ToXyz }).Called(ShaderCalls.Named(chromaticity)))));
+                        plot => Parameters.Of(new Chromaticity_parameters { width = plot.Width, height = plot.Height, to_xyz = chromaticity.Signal.Gamut.ToXyz }).Called(ShaderCalls.Named(chromaticity)))),
+        };
 
     private static IO<Unit> Tallied(Target target, Scope kind, Func<PixelExtent, KernelDispatch> placement) {
         PixelExtent plot = Plot(kind, target.Extent);
@@ -327,9 +329,10 @@ internal static class Statistics {
             from sized in IO.lift(Fault.Unless((double)taps.X <= int.MaxValue && (double)taps.Y <= int.MaxValue, MetalReason.Oversize, taps))
             let parameters = new Chart_patches { homography = quad.Homography, columns = chart.Columns, taps_across = (int)taps.X, taps_down = (int)taps.Y, sides = sides }
             let dispatch = ShaderCalls.Kernel(new PixelKernel<Chart_patches>(parameters) { Taps = (long)parameters.taps_across * parameters.taps_down })
-            from sampled in placement.Switch((Target: target, Dispatch: dispatch),
-                flat: static (work, _) => work.Target.Dispatch(work.Dispatch, [work.Target.Source]),
-                latLong: static (work, latLong) => Viewed(work.Target, latLong, work.Dispatch))
+            from sampled in placement switch {
+                ChartPlacement.Flat => target.Dispatch(dispatch, [target.Source]),
+                ChartPlacement.LatLong latLong => Viewed(target, latLong, dispatch),
+            }
             select sampled;
     }
 
@@ -348,25 +351,28 @@ internal static class Statistics {
     // --- [READ_BACK]
 
     internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels)
-        => measurement.Switch(texels,
-            luminance: static (texels, luminance) => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
-            percentiles: static (texels, percentiles) => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
-            metering: static (texels, metering) => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
-            scope: static (texels, scope) => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
-            clipping: static (texels, _) => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
-            palette: static (texels, palette) => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
+        => measurement switch {
+            Measurement.Luminance luminance => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
+            Measurement.Percentiles percentiles => Leveled(texels, percentiles),
+            Measurement.Metering metering => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
+            Measurement.Scope scope => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
+            Measurement.Clipping => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
+            Measurement.Palette palette => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
                 { IsEmpty: true } => Fault.Of(ImagingReason.NoSamples, (palette.Size, palette.Region)),
                 var entries => new MeasuredValue.Palette(entries),
             },
-            lighting: static (texels, lighting) => Lit(texels, lighting.Working, Clusters(lighting.PaletteSize)),
-            patches: static (texels, patches) => toSeq(texels.Span.GetRowSpan(0).ToArray())
+            Measurement.Lighting lighting => Lit(texels, lighting.Working, Clusters(lighting.PaletteSize)),
+            Measurement.Patches patches => toSeq(texels.Span.GetRowSpan(0).ToArray())
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()
                 .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, patches.Working, colors))
                 .Map(static MeasuredValue (samples) => new MeasuredValue.Patches(samples)),
-            comparison: static (texels, _) => Compared(texels),
-            temperature: static (texels, temperature) =>
-                Counted(texels.Span[0, 0], temperature.Region).Bind(texel => temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)));
+            Measurement.Comparison => Compared(texels),
+            Measurement.Temperature temperature => Counted(texels.Span[0, 0], temperature.Region).Bind(texel => temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)),
+        };
+
+    private static Fin<MeasuredValue> Leveled(ReadOnlyMemory2D<Vector4> texels, Measurement.Percentiles percentiles)
+        => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X));
 
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
 

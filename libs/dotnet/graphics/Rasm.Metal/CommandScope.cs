@@ -8,6 +8,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Telemetry;
@@ -237,9 +238,10 @@ internal sealed class CommandScope {
         => IO.lift(() => _lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => _lease.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source)
-        => Content(TextureKey.Pass(digest), source.Switch(Encoder.Textures,
-            frame: static (textures, held) => IO.lift(() => textures.Uploaded(held.Data)),
-            file: static (textures, file) => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(textures.Uploaded(decoded.As(file.Content.IfNone(decoded.Content)))))));
+        => Content(TextureKey.Pass(digest), source switch {
+            ImageSource.Frame held => IO.lift(() => Encoder.Textures.Uploaded(held.Data)),
+            ImageSource.File file => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(Encoder.Textures.Uploaded(decoded.As(file.Content.IfNone(decoded.Content))))),
+        });
 
     internal IO<MPSImage> Table(PixelTable table) => Table(table, TexturePool.Digest(table), Encoder.Textures.Uploaded);
 

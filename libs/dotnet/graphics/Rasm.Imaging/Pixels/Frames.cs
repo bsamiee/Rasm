@@ -13,6 +13,8 @@ namespace Rasm.Imaging.Pixels;
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class PixelExtent {
+    public static PixelExtent Reference { get; } = new(1920, 1080);
+
     public int Width { get; }
     public int Height { get; }
     public int ShortSide => int.Min(Width, Height);
@@ -32,6 +34,10 @@ public sealed partial class PixelExtent {
 [ValueObject<float>(ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ShortSideLength {
+    public static ShortSideLength Of(double pixels, PixelExtent at) => Create((float)pixels / at.ShortSide);
+
+    public static ShortSideLength Across(float share, PixelExtent at) => Create(share * ((float)int.Max(at.Width, at.Height) / at.ShortSide));
+
     public double Pixels(PixelExtent extent) => (double)_value * extent.ShortSide;
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float value)
@@ -83,15 +89,14 @@ public abstract partial class AlphaConvention {
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PixelContent {
-    public Option<ColorEncoding> Encoding => Switch(values: static _ => None, colors: static colors => colors.Stated);
+public closed record PixelContent {
+    public Option<ColorEncoding> Encoding => this switch { Values => None, Colors colors => colors.Stated };
 
     public sealed record Values : PixelContent;
 
     public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent;
 
-    public PixelContent Encoded(Option<ColorEncoding> encoding) => Switch(encoding, values: static PixelContent (_, values) => values, colors: static (stated, colors) => colors with { Stated = stated });
+    public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
 
     internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> To(AlphaConvention alpha)
         => this is Colors colors && colors.Alpha != alpha ? alpha.Convert : static (source, destination) => source.CopyTo(destination);
@@ -167,5 +172,15 @@ public sealed class PixelFrame {
             => source.W is 0f or 1f
                 ? new(source.AsVector3() * source.W, 1f)
                 : new(curve.Signal(curve.Light(source.X) * source.W), curve.Signal(curve.Light(source.Y) * source.W), curve.Signal(curve.Light(source.Z) * source.W), 1f);
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class ShortSideLengths {
+    extension(Option<ShortSideLength> length) {
+        public float Share => length.Map(static held => (float)held).IfNone(0f);
+
+        public double Pixels(PixelExtent extent) => length.Map(held => held.Pixels(extent)).IfNone(0d);
     }
 }

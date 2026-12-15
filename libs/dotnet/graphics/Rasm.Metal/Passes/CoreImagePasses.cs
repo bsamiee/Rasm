@@ -32,9 +32,10 @@ internal static class CoreImagePasses {
 
     internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination)
         => (from extent in input.Colored
-            from entries in palette.Source.Switch((Scope: scope, Input: input, Extent: extent),
-                reduced: static (state, reduced) => Reduce(state.Scope, state.Input, state.Extent, reduced.Count),
-                mapped: static (state, mapped) => state.Scope.Image(mapped.Lights))
+            from entries in palette.Source switch {
+                PaletteSource.Reduced reduced => Reduce(scope, input, extent, reduced.Count),
+                PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
+            }
             from written in dither.Match(
                 Some: dispatch => scope.Dispatch(dispatch with { WorkUnits = dispatch.WorkUnits + (long)entries.Width * (long)entries.Height }, destination, [input, entries]),
                 None: () => Nearest(scope, input, entries, destination))

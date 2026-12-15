@@ -32,7 +32,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '@(MetalSource)' != ''">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalIncludeRoot)" Using="Rasm.Metal.Pipelines" />
     </ItemGroup>
 
     <ItemGroup Label="Packed Types">

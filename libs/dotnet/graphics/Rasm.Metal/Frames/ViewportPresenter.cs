@@ -4,7 +4,7 @@ using Foundation;
 using Metal;
 using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal;
+namespace Rasm.Metal.Frames;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,6 +31,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                 software_linear = (!_supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
             };
             encoder.SetRenderPipelineState(pipeline.Value);
+            encoder.SetCullMode(MTLCullMode.None);
             encoder.SetFragmentTexture(source, 0);
             unsafe {
                 encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(Present_uniforms), 0);

@@ -50,11 +50,10 @@ public sealed class QuantizationAndDitherTests {
         Assert.NotEmpty(Dither.Items);
         Assert.All(Dither.Items, static preset => {
             _ = preset.Pattern.Match(
-                Left: static threshold => threshold.Switch(
-                    rounding: static _ => unit,
-                    ordered: CheckOrdered,
-                    whiteNoise: static _ => unit,
-                    blueNoise: static _ => unit),
+                Left: static threshold => threshold switch {
+                    ThresholdMap.Ordered ordered => CheckOrdered(ordered),
+                    ThresholdMap.Rounding or ThresholdMap.WhiteNoise or ThresholdMap.BlueNoise => unit,
+                },
                 Right: static diffusion => {
                     Assert.True(diffusion.Weights.Width > 0 && diffusion.Weights.Height > 0);
                     Assert.InRange(diffusion.Offset, 0, diffusion.Weights.Width - 1);

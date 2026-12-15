@@ -1,11 +1,6 @@
 using System.Globalization;
-using System.Numerics;
 using System.Text.Json.Serialization;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
@@ -158,14 +153,13 @@ public sealed partial class WaveNoise {
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
 [JsonDerivedType(typeof(Gabor), nameof(Gabor))]
 [JsonDerivedType(typeof(Magic), nameof(Magic))]
 [JsonDerivedType(typeof(Wave), nameof(Wave))]
 [JsonDerivedType(typeof(White), nameof(White))]
-public abstract partial record NoiseBasis {
+public closed record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
         public static Perlin Default { get; } = new(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f));
         public static Perlin Plain { get; }
@@ -208,55 +202,4 @@ public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height
 
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
-}
-
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record ProceduralField {
-    public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
-
-    public sealed record Tiled(PixelPass Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
-
-    public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
-
-    public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
-
-    public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
-
-    public sealed record Spread(PointSpread Function) : ProceduralField;
-
-    public sealed record Surface(GlassSurface Glass, float Scale, float Time, HashSeed Seed) : ProceduralField;
-
-    public sealed record Glyphs : ProceduralField {
-        private Glyphs(Seq<string> elements, string font, double cell, int columns, PixelExtent extent)
-            => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
-
-        public Seq<string> Elements { get; }
-        public string Font { get; }
-        public double Cell { get; }
-        public int Columns { get; }
-        public PixelExtent Extent { get; }
-        public int Side => Extent.Width / Columns;
-
-        public static Fin<Glyphs> Validated(string characters, string font, double cell) {
-            int[] starts = StringInfo.ParseCombiningCharacters(characters);
-            Seq<string> glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end]).ToArray());
-            return from _ in Fault.Unless(
-                       cell is > 0d and <= int.MaxValue && !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
-                       && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
-                       ImagingReason.Range, (characters, cell))
-                   let side = (int)double.Ceiling(cell)
-                   let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
-                   let rows = 1 + (glyphs.Count - 1) / columns
-                   from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
-                   select new Glyphs(glyphs, font, cell, columns, atlas);
-        }
-    }
-
-    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
-
-    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
-
-    public sealed record NoiseLayer(
-        NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, ColorRamp Colors, Option<ColorRamp> Glow, ColorEncoding Encoding,
-        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction) : ProceduralField;
 }

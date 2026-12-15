@@ -117,19 +117,20 @@ internal static unsafe class Denoiser {
     // --- [EXECUTION]
 
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination)
-        => pass.Filter.Switch((Scope: scope, pass.Quality, Color: color, Destination: destination),
-            beauty: static (state, beauty) =>
-                from albedo in beauty.Guides.TraverseM(guides => state.Scope.Image(guides.Albedo)).As()
-                from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => state.Scope.Image(normal)).As()
-                let flags = beauty.Guides.Exists(static guides => guides.Clean) ? rasm_metal_denoise_flags.clean_aux : rasm_metal_denoise_flags.none
-                from filtered in Filtered(state.Scope, rasm_metal_denoise_kind.beauty, flags, state.Quality, state.Color, albedo, normal, state.Destination)
-                select filtered,
-            lightmap: static (state, lightmap) =>
-                Filtered(state.Scope, rasm_metal_denoise_kind.lightmap, lightmap.Directional ? rasm_metal_denoise_flags.directional : rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination),
-            albedo: static (state, _) =>
-                Filtered(state.Scope, rasm_metal_denoise_kind.albedo, rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination),
-            normal: static (state, _) =>
-                Filtered(state.Scope, rasm_metal_denoise_kind.normal, rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination));
+        => pass.Filter switch {
+            DenoiseFilter.Beauty beauty => Guided(scope, beauty, pass.Quality, color, destination),
+            DenoiseFilter.Lightmap lightmap =>
+                Filtered(scope, rasm_metal_denoise_kind.lightmap, lightmap.Directional ? rasm_metal_denoise_flags.directional : rasm_metal_denoise_flags.none, pass.Quality, color, None, None, destination),
+            DenoiseFilter.Albedo => Filtered(scope, rasm_metal_denoise_kind.albedo, rasm_metal_denoise_flags.none, pass.Quality, color, None, None, destination),
+            DenoiseFilter.Normal => Filtered(scope, rasm_metal_denoise_kind.normal, rasm_metal_denoise_flags.none, pass.Quality, color, None, None, destination),
+        };
+
+    private static IO<Unit> Guided(CommandScope scope, DenoiseFilter.Beauty beauty, DenoiseQuality quality, MPSImage color, MPSImage destination)
+        => from albedo in beauty.Guides.TraverseM(guides => scope.Image(guides.Albedo)).As()
+           from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => scope.Image(normal)).As()
+           let flags = beauty.Guides.Exists(static guides => guides.Clean) ? rasm_metal_denoise_flags.clean_aux : rasm_metal_denoise_flags.none
+           from filtered in Filtered(scope, rasm_metal_denoise_kind.beauty, flags, quality, color, albedo, normal, destination)
+           select filtered;
 
     private static IO<Unit> Filtered(
         CommandScope scope, rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination)

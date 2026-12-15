@@ -64,8 +64,7 @@ public sealed partial class ChartSamples {
             .Apply((_, _) => new ChartSamples(chart, gamut, patches)).As();
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ChartPlacement {
+public closed record ChartPlacement {
     private static readonly Seq<Vector2> s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
     private ChartPlacement(ColorChart chart, FrameQuad quad, float footprint) => (Chart, Quad, Footprint) = (chart, quad, footprint);
@@ -87,11 +86,10 @@ public abstract partial record ChartPlacement {
             .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
             .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next)))).Strict();
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
-        Seq<int> outside = Switch(
-            frame.Point(Vector2.One),
-            flat: static (bounds, flat) => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
-                .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, bounds) != point)).Map(static entry => entry.Patch),
-            latLong: static (_, _) => []);
+        Seq<int> outside = this switch {
+            Flat flat => Outside(flat, frame.Point(Vector2.One)),
+            LatLong => [],
+        };
         Seq<Option<ChartFinding>> findings = [
             Quad.Mirrored ? new ChartFinding.Reversed() : None,
             smallest < right - skew || largest > right + skew ? new ChartFinding.Distorted(smallest, largest) : None,
@@ -99,6 +97,10 @@ public abstract partial record ChartPlacement {
         ];
         return findings.Somes();
     }
+
+    private static Seq<int> Outside(Flat flat, Vector2 bounds)
+        => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
+            .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, bounds) != point)).Map(static entry => entry.Patch);
 
     public sealed record Flat : ChartPlacement {
         private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
@@ -123,8 +125,7 @@ public abstract partial record ChartPlacement {
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ChartFinding {
+public closed record ChartFinding {
     public sealed record Reversed : ChartFinding;
     public sealed record Distorted(Angle Smallest, Angle Largest) : ChartFinding;
     public sealed record PatchesOutside(Seq<int> Patches) : ChartFinding;

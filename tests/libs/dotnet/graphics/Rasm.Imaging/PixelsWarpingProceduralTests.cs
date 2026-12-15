@@ -161,8 +161,8 @@ public sealed class PixelsWarpingProceduralTests {
 
         ProceduralField.Particles particles = new(
             new PointCells(ShortSideLength.Create(0.1f), 0.5f, 0.5f, 0.1f, 0.1f, 0.1f), 2, Angle.Zero, 0.5f, NoiseBasis.Perlin.Plain, 0f, 0f, 2f, 0.5f, 0.5f,
-            Iris.Create(6, 0d, 1d, 0d, 1d), 0f, 0.04d, 0.1f, Covering: false, ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
-            ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(), ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
+            Iris.Create(6, 0d, 1d, 0d, 1d), 0f, 0.04d, 0.1f, Covering: false, RampTable.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
+            RampTable.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(), RampTable.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
             0f, 0f, 0f, 0f, 0.1f, None, 1d, new HashSeed(1, 0, 0), new GaussLegendreRule(-1d, 1d, 4), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
         Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> strata = particles.Lattices(extent);
         Assert.NotEmpty(strata);

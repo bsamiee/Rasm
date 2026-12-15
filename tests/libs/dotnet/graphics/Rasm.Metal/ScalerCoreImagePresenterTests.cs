@@ -9,6 +9,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
+using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Tests;
 
@@ -114,7 +115,7 @@ public sealed class ScalerCoreImagePresenterTests {
         Assert.Contains(static pixel => pixel.W > 0.1f, first);
         Assert.Contains(static pixel => pixel.W > 0.1f, second);
         Assert.IsFalse(first.SequenceEqual(second));
-        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One).Compiled(new PixelPass.Generated(extent, glyphs), [], static _ => None), MetalReason.Mismatch);
+        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(new PixelPass.Generated(extent, glyphs), [], static _ => None), MetalReason.Mismatch);
     }
 
     // --- [VIEWPORT_PRESENTER]

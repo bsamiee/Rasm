@@ -1,4 +1,4 @@
-namespace Rasm.Metal;
+namespace Rasm.Metal.Pipelines;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

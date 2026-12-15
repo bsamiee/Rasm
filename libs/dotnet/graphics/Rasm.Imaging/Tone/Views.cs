@@ -24,6 +24,8 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100HlgHdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_high, Gamut.Rec2020);
     public static DisplayDevice Rec2100HlgSdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_standard, Gamut.StandardRgb);
 
+    public static Seq<DisplayDevice> Items { get; } = [Srgb, DisplayP3, Rec1886, Rec2020, Rec2100PqHdr, Rec2100PqSdr, Rec2100HlgHdr, Rec2100HlgSdr];
+
     public Option<ColorTransform> Eetf(Luminance source, float black = 0f, float kneeOffset = 0.5f)
         => Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
 }

@@ -116,49 +116,105 @@ public static class ShaderTypes {
     // --- [CASES]
 
     extension(MaskKey value) {
-        internal Mask_key_code Code => value.Map(alpha: Mask_key_code.alpha, lightness: Mask_key_code.lightness, luminance: Mask_key_code.luminance, clipping: Mask_key_code.clipping);
+        internal Mask_key_code Code
+            => value switch {
+                MaskKey.Alpha => Mask_key_code.alpha,
+                MaskKey.Lightness => Mask_key_code.lightness,
+                MaskKey.Luminance => Mask_key_code.luminance,
+                MaskKey.Clipping => Mask_key_code.clipping,
+            };
     }
 
     extension(ZoneCurve value) {
-        internal Zone_curve_code Code => value.Map(identity: Zone_curve_code.identity, forward: Zone_curve_code.forward, inverse: Zone_curve_code.inverse, tailed: Zone_curve_code.tailed);
+        internal Zone_curve_code Code
+            => value switch {
+                ZoneCurve.Identity => Zone_curve_code.identity,
+                ZoneCurve.Forward => Zone_curve_code.forward,
+                ZoneCurve.Inverse => Zone_curve_code.inverse,
+                ZoneCurve.Tailed => Zone_curve_code.tailed,
+            };
     }
 
     extension(LowerSegment value) {
-        internal Lower_segment_code Code => value.Map(logarithmic: Lower_segment_code.logarithmic, power: Lower_segment_code.power);
+        internal Lower_segment_code Code
+            => value switch {
+                LowerSegment.Logarithmic => Lower_segment_code.logarithmic,
+                LowerSegment.Power => Lower_segment_code.power,
+            };
     }
 
     extension(Projection value) {
-        internal rasm_metal_projection_code Code => value.Map(
-            rectilinear: rasm_metal_projection_code.rectilinear, fitted: rasm_metal_projection_code.fitted, orthographic: rasm_metal_projection_code.orthographic, equirectangular: rasm_metal_projection_code.equirectangular,
-            cylindrical: rasm_metal_projection_code.cylindrical, equidistant: rasm_metal_projection_code.equidistant, equisolid: rasm_metal_projection_code.equisolid,
-            stereographic: rasm_metal_projection_code.stereographic, panini: rasm_metal_projection_code.panini);
+        internal rasm_metal_projection_code Code
+            => value switch {
+                Projection.Rectilinear => rasm_metal_projection_code.rectilinear,
+                Projection.Fitted => rasm_metal_projection_code.fitted,
+                Projection.Orthographic => rasm_metal_projection_code.orthographic,
+                Projection.Equirectangular => rasm_metal_projection_code.equirectangular,
+                Projection.Cylindrical => rasm_metal_projection_code.cylindrical,
+                Projection.Equidistant => rasm_metal_projection_code.equidistant,
+                Projection.Equisolid => rasm_metal_projection_code.equisolid,
+                Projection.Stereographic => rasm_metal_projection_code.stereographic,
+                Projection.Panini => rasm_metal_projection_code.panini,
+            };
     }
 
     extension(NoiseBasis value) {
-        internal rasm_metal_noise_basis_code Code => value.Map(
-            perlin: rasm_metal_noise_basis_code.perlin, voronoi: rasm_metal_noise_basis_code.voronoi, gabor: rasm_metal_noise_basis_code.gabor,
-            magic: rasm_metal_noise_basis_code.magic, wave: rasm_metal_noise_basis_code.wave, white: rasm_metal_noise_basis_code.white);
+        internal rasm_metal_noise_basis_code Code
+            => value switch {
+                NoiseBasis.Perlin => rasm_metal_noise_basis_code.perlin,
+                NoiseBasis.Voronoi => rasm_metal_noise_basis_code.voronoi,
+                NoiseBasis.Gabor => rasm_metal_noise_basis_code.gabor,
+                NoiseBasis.Magic => rasm_metal_noise_basis_code.magic,
+                NoiseBasis.Wave => rasm_metal_noise_basis_code.wave,
+                NoiseBasis.White => rasm_metal_noise_basis_code.white,
+            };
     }
 
     extension(CoordinateMap value) {
-        internal Coordinate_map_code Code => value.Map(
-            stMap: Coordinate_map_code.st_map, offsets: Coordinate_map_code.offsets, gradient: Coordinate_map_code.gradient, composed: Coordinate_map_code.composed,
-            planar: Coordinate_map_code.planar, reprojection: Coordinate_map_code.reprojection, displacement: Coordinate_map_code.displacement,
-            polar: Coordinate_map_code.polar, shaken: Coordinate_map_code.shaken);
+        internal Coordinate_map_code Code
+            => value switch {
+                CoordinateMap.STMap => Coordinate_map_code.st_map,
+                CoordinateMap.Offsets => Coordinate_map_code.offsets,
+                CoordinateMap.Gradient => Coordinate_map_code.gradient,
+                CoordinateMap.Composed => Coordinate_map_code.composed,
+                CoordinateMap.Planar => Coordinate_map_code.planar,
+                CoordinateMap.Reprojection => Coordinate_map_code.reprojection,
+                CoordinateMap.Displacement => Coordinate_map_code.displacement,
+                CoordinateMap.Polar => Coordinate_map_code.polar,
+                CoordinateMap.Shaken => Coordinate_map_code.shaken,
+            };
     }
 
     extension(Displacement value) {
-        internal Displacement_code Code => value.Map(
-            twirl: Displacement_code.twirl, bulge: Displacement_code.bulge, wave: Displacement_code.wave,
-            turbulence: Displacement_code.turbulence, kaleidoscope: Displacement_code.kaleidoscope);
+        internal Displacement_code Code
+            => value switch {
+                Displacement.Twirl => Displacement_code.twirl,
+                Displacement.Bulge => Displacement_code.bulge,
+                Displacement.Wave => Displacement_code.wave,
+                Displacement.Turbulence => Displacement_code.turbulence,
+                Displacement.Kaleidoscope => Displacement_code.kaleidoscope,
+            };
     }
 
     extension(DistanceField value) {
-        internal rasm_metal_distance_field_code Code => value.Map(
-            empty: rasm_metal_distance_field_code.empty, ellipse: rasm_metal_distance_field_code.ellipse, box: rasm_metal_distance_field_code.box, polygon: rasm_metal_distance_field_code.polygon, ring: rasm_metal_distance_field_code.ring,
-            cross: rasm_metal_distance_field_code.cross, heart: rasm_metal_distance_field_code.heart, triangle: rasm_metal_distance_field_code.triangle, capsule: rasm_metal_distance_field_code.capsule, placed: rasm_metal_distance_field_code.placed,
-            inverted: rasm_metal_distance_field_code.inverted, union: rasm_metal_distance_field_code.union, difference: rasm_metal_distance_field_code.difference,
-            intersection: rasm_metal_distance_field_code.intersection, morph: rasm_metal_distance_field_code.morph);
+        internal rasm_metal_distance_field_code Code
+            => value switch {
+                DistanceField.Empty => rasm_metal_distance_field_code.empty,
+                DistanceField.Ellipse => rasm_metal_distance_field_code.ellipse,
+                DistanceField.Box => rasm_metal_distance_field_code.box,
+                DistanceField.Polygon => rasm_metal_distance_field_code.polygon,
+                DistanceField.Ring => rasm_metal_distance_field_code.ring,
+                DistanceField.Cross => rasm_metal_distance_field_code.cross,
+                DistanceField.Heart => rasm_metal_distance_field_code.heart,
+                DistanceField.Triangle => rasm_metal_distance_field_code.triangle,
+                DistanceField.Capsule => rasm_metal_distance_field_code.capsule,
+                DistanceField.Placed => rasm_metal_distance_field_code.placed,
+                DistanceField.Inverted => rasm_metal_distance_field_code.inverted,
+                DistanceField.Union => rasm_metal_distance_field_code.union,
+                DistanceField.Difference => rasm_metal_distance_field_code.difference,
+                DistanceField.Intersection => rasm_metal_distance_field_code.intersection,
+                DistanceField.Morph => rasm_metal_distance_field_code.morph,
+            };
     }
 
     // --- [LIMITS]
@@ -211,30 +267,31 @@ public static class ShaderTypes {
 
     extension(NoiseBasis basis) {
         public rasm_metal_noise_source_parameters Parameters
-            => basis.Switch(
-                new rasm_metal_noise_source_parameters { scale_x = 1f, scale_y = 1f, basis = basis.Code },
-                perlin: static (parameters, perlin) => parameters with {
+            => (basis switch {
+                NoiseBasis.Perlin perlin => new rasm_metal_noise_source_parameters {
                     octaves = perlin.Noise.Octaves.Parameters,
                     distortion = perlin.Noise.Distortion,
                     dimensions = perlin.Noise.Dimensions.Key,
                     perlin = new() { fractal = perlin.Noise.Fractal.Code, offset = perlin.Noise.Offset, gain = perlin.Noise.Gain },
                 },
-                voronoi: static (parameters, voronoi) => parameters with {
+                NoiseBasis.Voronoi voronoi => new rasm_metal_noise_source_parameters {
                     octaves = voronoi.Noise.Octaves.Parameters,
                     dimensions = voronoi.Noise.Dimensions.Key,
                     voronoi = new() {
                         feature = voronoi.Noise.Feature.Code, exponent = voronoi.Noise.Exponent, randomness = voronoi.Noise.Randomness, smoothness = voronoi.Noise.Smoothness,
                     },
                 },
-                gabor: static (parameters, gabor) => parameters with {
+                NoiseBasis.Gabor gabor => new rasm_metal_noise_source_parameters {
                     dimensions = gabor.Noise.Dimensions.Key,
                     gabor = new() {
                         frequency = gabor.Noise.Frequency, anisotropy = gabor.Noise.Anisotropy,
                         orientation = (float)double.Ieee754Remainder(gabor.Noise.Orientation.Radians, double.Tau),
                     },
                 },
-                magic: static (parameters, magic) => parameters with { distortion = magic.Noise.Distortion, dimensions = NoiseDimensions.Three.Key, magic = new() { depth = (uint)magic.Noise.Depth } },
-                wave: static (parameters, wave) => parameters with {
+                NoiseBasis.Magic magic => new rasm_metal_noise_source_parameters {
+                    distortion = magic.Noise.Distortion, dimensions = NoiseDimensions.Three.Key, magic = new() { depth = (uint)magic.Noise.Depth },
+                },
+                NoiseBasis.Wave wave => new rasm_metal_noise_source_parameters {
                     octaves = wave.Noise.Octaves.Parameters,
                     distortion = wave.Noise.Distortion,
                     dimensions = wave.Noise.Dimensions.Key,
@@ -242,7 +299,8 @@ public static class ShaderTypes {
                         type = wave.Noise.WaveType.Code, profile = wave.Noise.Profile.Code, phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
                     },
                 },
-                white: static (parameters, white) => parameters with { dimensions = white.Dimensions.Key });
+                NoiseBasis.White white => new rasm_metal_noise_source_parameters { dimensions = white.Dimensions.Key },
+            }) with { scale_x = 1f, scale_y = 1f, basis = basis.Code };
     }
 
     extension(LogCurve curve) {
@@ -277,20 +335,20 @@ public static class ShaderTypes {
 
     extension(Projection lens) {
         public rasm_metal_projection_parameters Parameters
-            => lens.Switch(
-                new rasm_metal_projection_parameters {
-                    kind = lens.Code, upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height, across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
-                    alpha = 1f,
-                },
-                rectilinear: static (parameters, rectilinear) => Windowed(parameters, rectilinear.Window, rectilinear.Distortion),
-                fitted: static (parameters, fitted) => Windowed(parameters, fitted.Distorted.Window, fitted.Distorted.Distortion) with { alpha = fitted.Alpha },
-                orthographic: static (parameters, orthographic) => Windowed(parameters, orthographic.Window, None),
-                equirectangular: static (parameters, _) => parameters,
-                cylindrical: static (parameters, cylindrical) => Windowed(parameters, cylindrical.Window, None),
-                equidistant: static (parameters, equidistant) => parameters with { sweep = (float)equidistant.Sweep.Radians },
-                equisolid: static (parameters, equisolid) => parameters with { sweep = (float)equisolid.Sweep.Radians, focal_ratio = (float)equisolid.FocalRatio },
-                stereographic: static (parameters, stereographic) => parameters with { sweep = (float)stereographic.Sweep.Radians },
-                panini: static (parameters, panini) => parameters with { sweep = (float)panini.Field.Radians, panini = new Vector2(panini.Distance, panini.Compression) });
+            => (lens, new rasm_metal_projection_parameters {
+                kind = lens.Code, upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height, across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
+                alpha = 1f,
+            }) switch {
+                (Projection.Rectilinear rectilinear, var header) => Windowed(header, rectilinear.Window, rectilinear.Distortion),
+                (Projection.Fitted fitted, var header) => Windowed(header, fitted.Distorted.Window, fitted.Distorted.Distortion) with { alpha = fitted.Alpha },
+                (Projection.Orthographic orthographic, var header) => Windowed(header, orthographic.Window, None),
+                (Projection.Equirectangular, var header) => header,
+                (Projection.Cylindrical cylindrical, var header) => Windowed(header, cylindrical.Window, None),
+                (Projection.Equidistant equidistant, var header) => header with { sweep = (float)equidistant.Sweep.Radians },
+                (Projection.Equisolid equisolid, var header) => header with { sweep = (float)equisolid.Sweep.Radians, focal_ratio = (float)equisolid.FocalRatio },
+                (Projection.Stereographic stereographic, var header) => header with { sweep = (float)stereographic.Sweep.Radians },
+                (Projection.Panini panini, var header) => header with { sweep = (float)panini.Field.Radians, panini = new Vector2(panini.Distance, panini.Compression) },
+            };
     }
 
     extension(Camera camera) {

@@ -12,8 +12,7 @@ public enum DenoiseQuality {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record DenoiseFilter {
+public closed record DenoiseFilter {
     public sealed record Beauty(Option<DenoiseGuides> Guides) : DenoiseFilter;
     public sealed record Lightmap(bool Directional) : DenoiseFilter;
     public sealed record Albedo : DenoiseFilter;

@@ -1,9 +1,5 @@
 using System.Numerics;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Procedural;
 
@@ -49,14 +45,4 @@ public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offse
         static float Down(double value) => (float)value is var nearest && nearest > value ? float.BitDecrement(nearest) : nearest;
         static float Up(double value) => (float)value is var nearest && nearest < value ? float.BitIncrement(nearest) : nearest;
     }
-}
-
-public abstract partial record ProceduralField {
-    public sealed record RampGradient(ColorRamp Colors, ColorEncoding Encoding, GradientKind Kind, Matrix3x2 Frame, Vector2 Extent) : ProceduralField;
-
-    public sealed record Stripes(ColorRamp Colors, ColorEncoding Encoding, WaveProfile Profile, Matrix3x2 Frame, Angle Bend, float Wavelength, float Start) : ProceduralField;
-
-    public sealed record CornerColors(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft, ColorEncoding Encoding) : ProceduralField;
-
-    public sealed record Grid(GridPattern Pattern, BrickPattern Lattice, Matrix3x2 Frame, Unicolour Line, Unicolour Cell, Unicolour Alternate, ColorEncoding Encoding, HashSeed Seed) : ProceduralField;
 }

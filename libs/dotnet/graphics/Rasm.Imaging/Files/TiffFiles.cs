@@ -45,49 +45,54 @@ internal sealed record TiffLayout(int Width, int Height, Size Cell, int Bytes, i
     }
 }
 
-public abstract partial record ImageFile {
+// --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class BorrowedTiffStream : TiffStream {
+    public override void Close(object clientData) { }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class TiffFiles {
 
     // --- [CASES]
 
-    public sealed record Tiff(PixelFrame Frame, OutputDepth Depth, bool Alpha) : ImageFile {
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream)
-            => IO.lift(RgbFields(Frame.Content.Encoding, metadata)).Bind(fields => Strips(stream, Frame, Depth, Alpha ? 4 : 3, Compression.ADOBE_DEFLATE, metadata, fields, []));
-    }
+    private static readonly float[] s_neutral = [1f, 1f, 1f];
+    private static readonly Seq<TiffFieldInfo> s_optics = [
+        new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),
+        new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
+    ];
 
-    public sealed record Dng(PixelFrame Frame, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : ImageFile {
-        private static readonly float[] s_neutral = [1f, 1f, 1f];
-        private static readonly Seq<TiffFieldInfo> s_optics = [
-            new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),
-            new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
-        ];
+    public static IO<Unit> Written(ImageFile.Tiff file, FileMetadata metadata, Stream stream)
+        => IO.lift(RgbFields(file.Frame.Content.Encoding, metadata))
+            .Bind(fields => Strips(stream, file.Frame, file.Depth, file.Alpha ? 4 : 3, Compression.ADOBE_DEFLATE, metadata, fields, []));
 
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream)
-            => IO.lift((
+    public static IO<Unit> Written(ImageFile.Dng file, FileMetadata metadata, Stream stream)
+        => IO.lift((
                 Fault.Unless(
-                    Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue) && FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue) && Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
-                    ImagingReason.Range, (Exposure, FocalLength, Aperture)),
-                Frame.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut).ToFin(Fault.Of(ImagingReason.Unsupported, Frame.Content)))
+                    file.Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue) && file.FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue) && file.Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
+                    ImagingReason.Range, (file.Exposure, file.FocalLength, file.Aperture)),
+                file.Frame.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut).ToFin(Fault.Of(ImagingReason.Unsupported, file.Frame.Content)))
                 .Apply(static (_, gamut) => gamut).As())
-            .Bind(gamut => Strips(stream, Frame, OutputDepth.Float32, 3, Compression.NONE, metadata, [
+            .Bind(gamut => Strips(stream, file.Frame, OutputDepth.Float32, 3, Compression.NONE, metadata, [
                 (TiffTag.SUBFILETYPE, [0]),
                 (TiffTag.PHOTOMETRIC, [(Photometric)TiffPhotometricInterpretation.LinearRaw]),
-                (TiffTag.UNIQUECAMERAMODEL, [CameraModel]),
+                (TiffTag.UNIQUECAMERAMODEL, [file.CameraModel]),
                 .. Seq(TiffTag.DNGVERSION, TiffTag.DNGBACKWARDVERSION).Map(static tag => (tag, new object[] { new byte[] { 1, 4, 0, 0 } })),
                 (TiffTag.COLORMATRIX1, [9, Enumerable.Range(0, 9).Select(at => gamut.FromXyz[at % 3, at / 3]).ToArray()]),
                 (TiffTag.CALIBRATIONILLUMINANT1, [(short)21]),
                 (TiffTag.ASSHOTNEUTRAL, [3, s_neutral]),
-                .. Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
-                .. FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
-                .. Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),
+                .. file.Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
+                .. file.FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
+                .. file.Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),
             ], s_optics));
-    }
 
     // --- [FLOATING_POINT]
 
-    private static IO<BitMiracle.LibTiff.Classic.Tiff> Opened(Stream stream, string name, string mode)
-        => use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(name, mode, stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, name))));
+    private static IO<Tiff> Opened(Stream stream, string name, string mode)
+        => use(IO.lift(() => Optional(Tiff.ClientOpen(name, mode, stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, name))));
 
-    private static IO<Option<PixelFrame>> Floating(Stream stream, string path)
+    internal static IO<Option<PixelFrame>> Floating(Stream stream, string path)
         => (from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
             from tiff in Opened(stream, path, "r")
             from layout in IO.lift(TiffLayout.Of(tiff, path))
@@ -112,7 +117,7 @@ public abstract partial record ImageFile {
                    image.Metadata.ExifProfile = new ExifProfile();
                    image.Metadata.ExifProfile.SetValue(ExifTag.Orientation, orientation);
                })
-               from turned in Framed(image, frame.Content)
+               from turned in ImageFile.Framed(image, frame.Content)
                select turned).Bracket();
 
     private static IO<Unit> Blocks<T>(string path, TiffLayout layout, Memory2D<Vector4> canvas) where T : unmanaged, INumberBase<T>
@@ -137,14 +142,14 @@ public abstract partial record ImageFile {
 
     // --- [STRIPS]
 
-    private static Fin<Seq<(TiffTag Tag, object[] Values)>> RgbFields(Option<ColorEncoding> encoding, FileMetadata metadata)
+    internal static Fin<Seq<(TiffTag Tag, object[] Values)>> RgbFields(Option<ColorEncoding> encoding, FileMetadata metadata)
         => encoding.Traverse(held => held.Icc(metadata.Created).ToFin(Fault.Of(ImagingReason.Unsupported, held))).As().Map(Seq<(TiffTag Tag, object[] Values)> (profile) =>
             [(TiffTag.PHOTOMETRIC, [Photometric.RGB]), .. profile.Map(static held => held.ToByteArray()).Map(static bytes => (TiffTag.ICCPROFILE, new object[] { bytes.Length, bytes })).ToSeq()]);
 
-    private static Fin<Unit> Directed(BitMiracle.LibTiff.Classic.Tiff tiff, Seq<(TiffTag Tag, object[] Values)> directory)
+    private static Fin<Unit> Directed(Tiff tiff, Seq<(TiffTag Tag, object[] Values)> directory)
         => directory.TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As().Map(static _ => unit);
 
-    private static IO<Unit> Strips(
+    internal static IO<Unit> Strips(
         Stream stream, PixelFrame frame, OutputDepth depth, int channels, Compression compression, FileMetadata metadata, Seq<(TiffTag Tag, object[] Values)> fields, Seq<TiffFieldInfo> custom) {
         Seq<(TiffTag Tag, object[] Values)> directory = [
             (TiffTag.IMAGEWIDTH, [frame.Extent.Width]),
@@ -195,10 +200,4 @@ public abstract partial record ImageFile {
                 from flushed in IO.lift(() => Fault.Unless(tiff.Flush(), ImagingReason.Refused, frame.Extent))
                 select flushed).Bracket();
     }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-file sealed class BorrowedTiffStream : TiffStream {
-    public override void Close(object clientData) { }
 }

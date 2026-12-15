@@ -14,8 +14,7 @@ namespace Rasm.Imaging.Quantization;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ThresholdMap {
+public closed record ThresholdMap {
 
     // --- [CASES]
 
@@ -88,8 +87,7 @@ public sealed partial class Dither {
     public Either<ThresholdMap, DiffusionKernel> Pattern { get; }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PaletteSource {
+public closed record PaletteSource {
     public sealed record Reduced(Option<int> Colors) : PaletteSource {
         public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
     }
@@ -97,8 +95,7 @@ public abstract partial record PaletteSource {
     public sealed record Mapped(PixelPass Lights) : PaletteSource;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record QuantizationScheme {
+public closed record QuantizationScheme {
     public sealed record Uniform(Quantizer Levels, Dither Method, float Amount) : QuantizationScheme;
 
     public sealed record Posterized : QuantizationScheme {

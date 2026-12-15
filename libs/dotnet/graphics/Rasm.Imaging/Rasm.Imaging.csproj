@@ -21,8 +21,13 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Json" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
@@ -36,8 +41,14 @@
         <PackageReference Include="System.IO.Hashing" />
     </ItemGroup>
 
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
+    </ItemGroup>
+
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
+        <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
     </ItemGroup>
 
     <ItemGroup Label="Mathematics">
@@ -59,6 +70,7 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
@@ -82,9 +94,5 @@
         <FetchedResource Include="$(BlenderColorManagement)/filmic/filmic_to_0.99_1-0075.spi1d" Sha256="b75f1de373e704c757217170c5245801e241014ced7d664b213e02b791674c27" />
         <FetchedResource Include="$(BlenderColorManagement)/filmic/filmic_to_1.20_1-00.spi1d" Sha256="9bdef6f44239b090482cc3570895167432a59e28fb49a8b4288d75f29f912a9e" />
         <FetchedResource Include="$(TonyMcMapface)/shader/tony_mc_mapface.dds" Sha256="a492a9f4dd981e05ff5f1edbf6775ac26b8c8bbeaaecc8b48207873bf46dbdf0" />
-    </ItemGroup>
-
-    <ItemGroup Label="Benchmark Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
     </ItemGroup>
 </Project>

@@ -52,8 +52,7 @@ public sealed partial class JpegColor {
     private static Fault<ImagingReason> Untagged(ColorEncoding encoding) => Fault.Of(ImagingReason.Unsupported, encoding);
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record RasterCodec {
+public closed record RasterCodec {
     public sealed record Png(bool Wide) : RasterCodec;
 
     public sealed record Jpeg : RasterCodec {
@@ -66,8 +65,7 @@ public abstract partial record RasterCodec {
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ImageFile {
+public closed record ImageFile {
 
     // --- [CASES]
 
@@ -75,15 +73,15 @@ public abstract partial record ImageFile {
 
     public sealed record Raster(PixelFrame Frame, bool Alpha, RasterCodec Codec) : ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
-            => Codec.Switch(
-                (File: this, Metadata: metadata, Stream: stream),
-                png: static (state, png) => (png.Wide, state.File.Alpha) switch {
-                    (false, false) => state.File.Portable<Rgb24>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.Rgb, state.Metadata, state.Stream),
-                    (false, true) => state.File.Portable<Rgba32>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.RgbWithAlpha, state.Metadata, state.Stream),
-                    (true, false) => state.File.Portable<Rgb48>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.Rgb, state.Metadata, state.Stream),
-                    (true, true) => state.File.Portable<Rgba64>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.RgbWithAlpha, state.Metadata, state.Stream),
+            => Codec switch {
+                RasterCodec.Png png => (png.Wide, Alpha) switch {
+                    (false, false) => Portable<Rgb24>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.Rgb, metadata, stream),
+                    (false, true) => Portable<Rgba32>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.RgbWithAlpha, metadata, stream),
+                    (true, false) => Portable<Rgb48>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.Rgb, metadata, stream),
+                    (true, true) => Portable<Rgba64>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.RgbWithAlpha, metadata, stream),
                 },
-                jpeg: static (state, jpeg) => state.File.Compressed(jpeg, state.Metadata, state.Stream))
+                RasterCodec.Jpeg jpeg => Compressed(jpeg, metadata, stream),
+            }
             | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
 
         private IO<Unit> Portable<TPixel>(OutputDepth depth, PngBitDepth bits, PngColorType color, FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixel<TPixel>
@@ -133,11 +131,45 @@ public abstract partial record ImageFile {
         }
     }
 
+    public sealed record Tiff(PixelFrame Frame, OutputDepth Depth, bool Alpha) : ImageFile {
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) => TiffFiles.Written(this, metadata, stream);
+    }
+
+    public sealed record Dng(PixelFrame Frame, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : ImageFile {
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) => TiffFiles.Written(this, metadata, stream);
+    }
+
+    public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, bool Multipart) : ImageFile {
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) => OpenExr.Written(this, metadata, stream);
+    }
+
+    public sealed record Document : ImageFile {
+        internal Document((OutputDepth Depth, uint Layers, uint Transparency) format, Seq<DocumentLayer> layers, PixelFrame merged) => (Format, Layers, Merged) = (format, layers, merged);
+
+        internal (OutputDepth Depth, uint Layers, uint Transparency) Format { get; }
+        internal Seq<DocumentLayer> Layers { get; }
+        internal PixelFrame Merged { get; }
+
+        public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
+
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) => Documents.Written(this, metadata, stream);
+    }
+
+    // --- [MATTES]
+
+    public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors)
+        => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => new PixelPass.Positional(ids, new PositionalOperation.Matte(
+            PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), block => {
+                Vector4[] table = new Vector4[size.Width * size.Height];
+                _ = colors.Pairs.Iter(entry => table[entry.Key] = new Vector4(entry.Value, 1f));
+                table.CopyTo(MemoryMarshal.Cast<float, Vector4>(block));
+            })))));
+
     // --- [READING]
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
-            .Bind(stream => iff(IO.lift(() => Claimed(stream)), Loaded(stream, path, layer), Decoded(stream, path)).As())
+            .Bind(stream => iff(IO.lift(() => OpenExr.Claimed(stream)), OpenExr.Loaded(stream, path, layer), Decoded(stream, path)).As())
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
@@ -152,7 +184,7 @@ public abstract partial record ImageFile {
             from stated in (toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
                     frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
                 info.PixelType.ComponentInfo?.GetMaximumComponentPrecision()) switch {
-                    (true, _) => Floating(stream, path),
+                    (true, _) => TiffFiles.Floating(stream, path),
                     (_, <= 8) => Preserved<Rgba32>(stream, chunked),
                     (_, <= 16) => Preserved<Rgba64>(stream, chunked),
                     _ => Preserved<RgbaVector>(stream, chunked),
@@ -177,7 +209,7 @@ public abstract partial record ImageFile {
             from frame in encoding.Traverse(held => Framed(image, new PixelContent.Colors(AlphaConvention.Straight, Some(held)))).As()
             select frame).Bracket();
 
-    private static IO<PixelFrame> Framed<TPixel>(SixLabors.ImageSharp.Image<TPixel> image, PixelContent content) where TPixel : unmanaged, IPixel<TPixel>
+    internal static IO<PixelFrame> Framed<TPixel>(SixLabors.ImageSharp.Image<TPixel> image, PixelContent content) where TPixel : unmanaged, IPixel<TPixel>
         => from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
            from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
            let expansion = Optional(image.Metadata.CicpProfile).Filter(static cicp => !cicp.FullRange).Map(static _ => Expanding.Of(8 * Unsafe.SizeOf<TPixel>() / 4))
@@ -199,7 +231,7 @@ public abstract partial record ImageFile {
 
     // --- [WRITING]
 
-    private static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelFrame> frames, bool windowed)
+    internal static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelFrame> frames, bool windowed)
         => from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.NoSamples, frames.Count))
            from matched in frames.Map(static (frame, index) => (Frame: frame, Index: index))
                .Traverse(entry => Fault.Unless(entry.Frame.Extent == canvas.Extent && (!windowed || entry.Frame.Window == canvas.Window), ImagingReason.Mismatch, (entry.Frame.Window, entry.Frame.Extent), entry.Index))

@@ -154,45 +154,43 @@ public sealed partial class FrameStatistic {
     public bool PerChannel { get; }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record WhiteLevel {
-    public Seq<FrameStatistic> Statistics => Switch<Seq<FrameStatistic>>(@fixed: static _ => [], measured: static level => [level.Statistic]);
+public closed record WhiteLevel {
+    public Seq<FrameStatistic> Statistics => this switch { Fixed => [], Measured level => [level.Statistic] };
 
     public sealed record Fixed(float Value) : WhiteLevel;
 
     public sealed record Measured(FrameStatistic Statistic, Gamut Working) : WhiteLevel;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
-public abstract partial record ColorTransform {
+public closed record ColorTransform {
     public virtual Seq<ColorTransform> Steps => [this];
-    public Seq<FrameStatistic> Statistics => SwitchPartially(
-        @default: static _ => [],
-        toneCurve: static curve => curve.Shape.Statistics,
-        photoreceptor: static receptor =>
-            receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
-        sequence: static sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct());
+    public Seq<FrameStatistic> Statistics => this switch {
+        ToneCurve curve => curve.Shape.Statistics,
+        Photoreceptor receptor => receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
+        Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
+        Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or Aces or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+    };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
 
-    public Fin<ColorTransform> Inverse() => SwitchPartially(
-        @default: static step => Fault.Of(ImagingReason.NoInverse, step),
-        channelCurve: static curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
+    public Fin<ColorTransform> Inverse() => this switch {
+        ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
             (true, _) => curve with { Inversion = None },
             (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
             (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
         },
-        affine: static affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
-        range: static range =>
-            Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
+        Affine affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
+        Range range => Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
                 .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
-        log: static log => log with { Inverted = !log.Inverted },
-        exponent: static exponent => exponent with { Style = exponent.Style.Inverse },
-        cdl: static cdl => cdl with { Style = cdl.Style.Inverse },
-        transfer: static transfer => transfer with { Inverted = !transfer.Inverted },
-        gamutCompression: static compression => compression with { Inverted = !compression.Inverted },
-        aces: static aces => aces with { Inverted = !aces.Inverted },
-        sequence: static sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of));
+        Log log => log with { Inverted = !log.Inverted },
+        Exponent exponent => exponent with { Style = exponent.Style.Inverse },
+        Cdl cdl => cdl with { Style = cdl.Style.Inverse },
+        Transfer transfer => transfer with { Inverted = !transfer.Inverted },
+        GamutCompression compression => compression with { Inverted = !compression.Inverted },
+        Aces aces => aces with { Inverted = !aces.Inverted },
+        Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
+        Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
+    };
 
     public static ColorTransform Of(Seq<ColorTransform> steps) => steps.Bind(static step => step.Steps) switch {
         [var step] => step,
@@ -232,7 +230,7 @@ public abstract partial record ColorTransform {
 
     public sealed record Wheels(GradingWheels Controls, Gamut Working) : ColorTransform;
 
-    public sealed record Ramp(ColorRamp Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform;
+    public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform;
 
     public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue) : ColorTransform;
 

@@ -17,6 +17,7 @@ public sealed partial class ImagingReason : IFaultReason {
     public static readonly ImagingReason Unreadable = new("unreadable");
     public static readonly ImagingReason Oversize = new("too large");
     public static readonly ImagingReason Missing = new("not found");
+    public static readonly ImagingReason Repeated = new("repeated");
 
     public string Message { get; }
 }

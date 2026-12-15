@@ -5,6 +5,8 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
+using Rasm.UI;
+using Rasm.UI.Editing.Values;
 using UnitsNet;
 using Xunit;
 
@@ -49,12 +51,12 @@ public sealed class FilteringGradeToneTests {
 
     [Fact]
     public void VideoEchoTelevisionFrameRateAndHalationRefusalPreserveContracts() {
-        ImmutableArray<double> echo = Video.Echo(1.5d, 3d, 0.4f).ThrowIfFail();
+        ImmutableArray<double> echo = VideoSignal.Echo(1.5d, 3d, 0.4f).ThrowIfFail();
         Assert.Equal(1d, echo.Sum(), 1e-12d);
-        _ = Expect.FailedReason(Video.Echo(-0.5d, 1d, 0.2f), ImagingReason.Range);
+        _ = Expect.FailedReason(VideoSignal.Echo(-0.5d, 1d, 0.2f), ImagingReason.Range);
 
         Assert.Equal(25L, TelevisionSystem.Pal.Frame(1d));
-        _ = Expect.FailedReason(Video.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
+        _ = Expect.FailedReason(VideoSignal.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
     }
 
     // --- [GRADING]
@@ -67,15 +69,14 @@ public sealed class FilteringGradeToneTests {
 
         GradingHueCurve neutralHue = GradingHueCurve.Neutral(GradingStyle.Linear);
         Assert.True(neutralHue.Graded(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
-        PointCurve shifted = PointCurve.Create([new(0f, 0.1f), new(0.25f, 0.3f), new(0.5f, 0.5f), new(0.75f, 0.8f)]);
-        Assert.True(GradingHueCurve.TryCreate(neutralHue.Curves.SetItem(HueCurveKind.HueHue, shifted), out GradingHueCurve? edited));
+        ToneCurve shifted = ToneCurve.Validated(Knots((0f, 0.1f), (0.25f, 0.3f), (0.5f, 0.5f), (0.75f, 0.8f))).ThrowIfFail();
+        Assert.True(GradingHueCurve.TryCreate(neutralHue.Curves.SetItem(HueCurveKind.HueHue, shifted), neutralHue.Frames, out GradingHueCurve? edited));
         ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
         CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
         Assert.Equal(Some(1f), knots.Period);
         Assert.Equal(knots.Slopes[1], knots.Slopes[^1], 1e-4f);
 
-        Assert.False(PointCurve.TryCreate([new(0.5f, 0f), new(0.5f, 1f)], out _, out Fault<ImagingReason>? nonIncreasing));
-        Assert.Equal(ImagingReason.Degenerate, Assert.IsType<Fault<ImagingReason>>(nonIncreasing).Reason);
+        _ = Expect.FailedReason(ToneCurve.Validated(Knots((0.5f, 0f), (0.5f, 1f))), UIReason.Order);
         Assert.True(HueRange.Open.Graded(GradingStyle.Linear, Gamut.StandardRgb, 0f, 1f, 0f).IsNone);
         Assert.True(HueRange.Open.Isolated(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
         Assert.True(HueRange.Create(new(0.5f, 0.5f, 0.5f), new(0.2f, 0.2f, 0.2f), new(0.1f, 0.1f, 0.1f)).Isolated(GradingStyle.Linear, Gamut.StandardRgb).IsSome);
@@ -83,8 +84,10 @@ public sealed class FilteringGradeToneTests {
         Assert.Equal([0f, 0.5f, 1f], RampSampling.Endpoint.Positions(3).ThrowIfFail());
         Assert.Equal([0.25f, 0.75f], RampSampling.Midpoint.Positions(2).ThrowIfFail());
         _ = Expect.FailedReason(RampSampling.Endpoint.Positions(1), ImagingReason.Range);
-        _ = Expect.FailedReason(ColorRamp.From(RampSampling.Endpoint, []), ImagingReason.NoSamples);
+        _ = Expect.FailedReason(RampTable.From(RampSampling.Endpoint, []), ImagingReason.NoSamples);
     }
+
+    private static Seq<UnitPoint> Knots(params Seq<(float X, float Y)> points) => points.Map(static point => new UnitPoint(Fraction.Clamped(point.X), Fraction.Clamped(point.Y)));
 
     // --- [TONE_AND_VIEWS]
 
@@ -95,10 +98,10 @@ public sealed class FilteringGradeToneTests {
         _ = Expect.FailedReason(ViewTransform.Aces(DisplayDevice.Srgb with { Peak = Luminance.FromNits(50d) }), ImagingReason.Range);
         _ = Expect.FailedReason(ViewTransform.Aces(DisplayDevice.Srgb with { Peak = Luminance.FromNits(20_000d) }), ImagingReason.Range);
 
-        Assert.True(ToneCurve.Sigmoid(1.5f, 0f, 0.001f, Luminance.FromNits(100d)).IsSucc);
-        _ = Expect.FailedReason(ToneCurve.Sigmoid(-1f, 0f, 0.001f, Luminance.FromNits(100d)), ImagingReason.Range);
-        Assert.True(ToneCurve.Drago(0.85f, new WhiteLevel.Fixed(1f), Luminance.FromNits(100d)).IsSucc);
-        _ = Expect.FailedReason(ToneCurve.Drago(0f, new WhiteLevel.Fixed(1f), Luminance.FromNits(100d)), ImagingReason.Range);
+        Assert.True(ToneCurveShape.Fitted(1.5f, 0f, 0.001f, Luminance.FromNits(100d)).IsSucc);
+        _ = Expect.FailedReason(ToneCurveShape.Fitted(-1f, 0f, 0.001f, Luminance.FromNits(100d)), ImagingReason.Range);
+        Assert.True(ToneCurveShape.Biased(0.85f, new WhiteLevel.Fixed(1f), Luminance.FromNits(100d)).IsSucc);
+        _ = Expect.FailedReason(ToneCurveShape.Biased(0f, new WhiteLevel.Fixed(1f), Luminance.FromNits(100d)), ImagingReason.Range);
 
         Assert.All(Seq(FilmStock.Default, FilmStock.Nostalgia, FilmStock.Silver), static stock => Assert.True(stock.Developed().IsSucc));
         _ = Expect.FailedReason((FilmStock.Default with { LogRange = new(1f, 1f) }).Developed(), ImagingReason.Degenerate);

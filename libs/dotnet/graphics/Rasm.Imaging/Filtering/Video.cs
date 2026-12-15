@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -19,10 +20,10 @@ public sealed partial class PhosphorMask {
     public Vector2 Period { get; }
 }
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class TelevisionSystem {
-    public static readonly TelevisionSystem Ntsc = new(lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
-    public static readonly TelevisionSystem Pal = new(lineRate: 15625d, lines: 625, cycles: 1135d / 4d + 1d / 625d, alternates: true);
+    public static readonly TelevisionSystem Ntsc = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ntsc)), lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
+    public static readonly TelevisionSystem Pal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Pal)), lineRate: 15625d, lines: 625, cycles: 1135d / 4d + 1d / 625d, alternates: true);
 
     private readonly double _lineRate;
 
@@ -41,7 +42,7 @@ public sealed partial class TelevisionSystem {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Video {
+public static class VideoSignal {
     public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share)
         => from valid in Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma)
            from count in Gaussian.Taps(double.Abs(delay) + 3d * sigma)

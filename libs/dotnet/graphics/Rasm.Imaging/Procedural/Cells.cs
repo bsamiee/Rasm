@@ -1,8 +1,6 @@
 using System.Numerics;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Procedural;
 
@@ -54,19 +52,4 @@ public sealed record HalftoneScreen(Angle Angle, float U, float V) {
 
     public Matrix3x2 Frame(double pitch)
         => Matrix3x2.CreateScale((float)(1d / pitch)) * Matrix3x2.CreateRotation((float)Angle.Radians) with { Translation = new(U, V) };
-}
-
-public abstract partial record ProceduralField {
-    public sealed record CellMeans(PixelPass Input) : ProceduralField;
-
-    public sealed record MosaicCells(PixelPass Input, double Cell) : ProceduralField;
-
-    public sealed record MosaicSites(PixelPass Input, float Pitch, NoiseBasis Sites, HashSeed Seed) : ProceduralField;
-
-    public sealed record Halftone(
-        PixelPass Input, HalftoneScreen Cyan, HalftoneScreen Magenta, HalftoneScreen Yellow, HalftoneScreen Key, double Pitch, float CrossOnset, SpotFunction Spot, Separation Separation,
-        Unicolour Ink, Option<Unicolour> Paper, ColorEncoding Encoding) : ProceduralField;
-
-    public sealed record GlyphTiles(
-        PixelPass Input, Glyphs Atlas, GlyphColoring Coloring, float Saturation, float Jitter, Unicolour Text, Unicolour Background, ColorEncoding Encoding, HashSeed Seed) : ProceduralField;
 }

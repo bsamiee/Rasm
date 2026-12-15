@@ -146,10 +146,11 @@ internal static class Upscaling {
         => from input in source.Colored
            from output in destination.Colored
            from matched in IO.lift(Fault.Unless(output == pass.Extent, MetalReason.Mismatch, (output, pass.Extent)))
-           from encoded in pass.Method.Switch((Scope: scope, Source: source.Texture, Destination: destination, Input: input, Output: output),
-               spatial: static (state, spatial) => Spatial(state.Scope, state.Source, state.Destination, state.Input, state.Output, spatial.ColorMode),
-               temporal: static (state, temporal) => Temporal(state.Scope, state.Source, state.Destination, state.Input, state.Output, temporal.Inputs),
-               temporalDenoised: static (state, denoised) => TemporalDenoised(state.Scope, state.Source, state.Destination, state.Input, state.Output, denoised.Inputs, denoised.Guides))
+           from encoded in pass.Method switch {
+               UpscaleMethod.Spatial spatial => Spatial(scope, source.Texture, destination, input, output, spatial.ColorMode),
+               UpscaleMethod.Temporal temporal => Temporal(scope, source.Texture, destination, input, output, temporal.Inputs),
+               UpscaleMethod.TemporalDenoised denoised => TemporalDenoised(scope, source.Texture, destination, input, output, denoised.Inputs, denoised.Guides),
+           }
            select encoded;
 
     private static IO<Unit> Spatial(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, UpscaleColorMode mode)

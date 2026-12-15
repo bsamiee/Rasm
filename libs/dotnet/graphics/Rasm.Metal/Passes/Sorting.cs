@@ -142,17 +142,18 @@ internal sealed record OccupiedMeans(int Count) : GraphPass {
 
 internal static class Sorting {
     internal static IO<Unit> Sorted(CommandScope scope, SortOrder order, MPSImage input, MPSImage destination)
-        => input.Colored.Bind(extent => order.Switch((Scope: scope, Extent: extent, Input: input, Destination: destination),
-            spans: static (state, spans) => (
-                from keys in state.Scope.Scratch(state.Extent)
-                from _ in state.Scope.Dispatch(
+        => input.Colored.Bind(extent => order switch {
+            SortOrder.Spans spans => (
+                from keys in scope.Scratch(extent)
+                from _ in scope.Dispatch(
                     Parameters.Of(new Spans_parameters {
                         axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance, low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
                     }).Called(ShaderCalls.Named(spans)),
-                    keys, [state.Input])
-                from sorted in state.Scope.Execute(new SpanSort(state.Extent), [state.Input, keys], [state.Destination])
+                    keys, [input])
+                from sorted in scope.Execute(new SpanSort(extent), [input, keys], [destination])
                 select sorted).Bracket(),
-            keyed: static (state, keyed) => state.Scope.Execute(new ChannelSort(state.Extent, keyed.Channel, keyed.Descending), [state.Input], [state.Destination])));
+            SortOrder.Keyed keyed => scope.Execute(new ChannelSort(extent, keyed.Channel, keyed.Descending), [input], [destination]),
+        });
 
     internal static IO<Unit> Ranked(CommandScope scope, Seq<float> ranks, PixelExtent extent, MPSImage levels, MPSImage destination)
         => (from strip in IO.lift(PixelExtent.Validated(ranks.Count, 1).Bind(TexturePool.Bounded))

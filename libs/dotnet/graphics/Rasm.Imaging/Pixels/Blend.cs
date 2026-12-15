@@ -30,8 +30,7 @@ public sealed partial class MaskOperation {
     public static readonly MaskOperation Multiply = new("multiply");
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record MaskKey {
+public closed record MaskKey {
     public sealed record Alpha : MaskKey;
     public sealed record Lightness(Gamut Working) : MaskKey;
     public sealed record Luminance(Gamut Working, LevelRange Levels) : MaskKey;

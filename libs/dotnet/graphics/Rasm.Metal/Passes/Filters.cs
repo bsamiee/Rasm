@@ -30,28 +30,15 @@ internal static class Filters {
     // --- [EXTENT]
 
     internal static PixelExtent Extent(ImageFilter filter, PixelExtent source)
-        => filter.Switch(source,
-            gaussian: static (extent, _) => extent,
-            separable: static (extent, _) => extent,
-            convolution: static (extent, _) => extent,
-            box: static (extent, _) => extent,
-            integral: static (extent, _) => PixelExtent.Validated(extent.Width + 1, extent.Height + 1).ThrowIfFail(),
-            laplacian: static (extent, _) => extent,
-            dilate: static (extent, _) => extent,
-            scale: static (_, scale) => scale.Extent,
-            transpose: static (extent, _) => extent.Transposed,
-            cumulativeSum: static (extent, _) => extent,
-            rowMinimum: static (extent, _) => PixelExtent.Validated(2, extent.Height).ThrowIfFail(),
-            normalScores: static (extent, _) => extent,
-            bloom: static (extent, _) => extent,
-            ghosts: static (extent, _) => extent,
-            bokehGather: static (extent, _) => extent,
-            localTone: static (extent, _) => extent,
-            kuwaharaQuadrants: static (extent, _) => extent,
-            kuwaharaSectors: static (extent, _) => extent,
-            edgeResponse: static (extent, _) => extent,
-            lines: static (extent, _) => extent,
-            outlines: static (extent, _) => extent);
+        => filter switch {
+            ImageFilter.Integral => PixelExtent.Validated(source.Width + 1, source.Height + 1).ThrowIfFail(),
+            ImageFilter.Scale scale => scale.Extent,
+            ImageFilter.Transpose => source.Transposed,
+            ImageFilter.RowMinimum => PixelExtent.Validated(2, source.Height).ThrowIfFail(),
+            ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Convolution or ImageFilter.Box or ImageFilter.Laplacian or ImageFilter.Dilate
+                or ImageFilter.CumulativeSum or ImageFilter.NormalScores or ImageFilter.Bloom or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone
+                or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse or ImageFilter.Lines or ImageFilter.Outlines => source,
+        };
 
     // --- [ENCODING]
 
@@ -59,39 +46,41 @@ internal static class Filters {
         => from extent in source.Colored
            from written in destination.Colored
            from shaped in IO.lift(Fault.Unless(written == Extent(filter, extent), MetalReason.Mismatch, (written, extent)))
-           from encoded in filter.Switch(new Target(scope, source, destination, extent),
-               gaussian: static (target, gaussian) => Blur(target, gaussian.Sigma, gaussian.Border),
-               separable: Separate,
-               convolution: static (target, convolution) => Convolve(target, convolution),
-               box: static (target, box) =>
+           let target = new Target(scope, source, destination, extent)
+           from encoded in filter switch {
+               ImageFilter.Gaussian gaussian => Blur(target, gaussian.Sigma, gaussian.Border),
+               ImageFilter.Separable separable => Separate(target, separable),
+               ImageFilter.Convolution convolution => Convolve(target, convolution),
+               ImageFilter.Box box =>
                    int.IsOddInteger(box.Width) && int.IsOddInteger(box.Height)
                        ? IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window => target.Scope.Encode(
                            MPSImageEdgeMode.Clamp, d => new MPSImageBox(d, (nuint)window.Width, (nuint)window.Height), target.Source, target.Destination, window))
                        : Box(target, box.Width, box.Height),
-               integral: static (target, integral) =>
+               ImageFilter.Integral integral =>
                    integral.Squares
                        ? target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageIntegralOfSquares(d), target.Source, target.Destination)
                        : target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageIntegral(d), target.Source, target.Destination),
-               laplacian: static (target, _) => target.Scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageLaplacian(d), target.Source, target.Destination),
-               dilate: static (target, dilate) =>
+               ImageFilter.Laplacian => target.Scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageLaplacian(d), target.Source, target.Destination),
+               ImageFilter.Dilate dilate =>
                    (from probe in IO.lift(Odd(dilate))
                     from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
                     from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
                     select dilated).Bracket(),
-               scale: Resample,
-               transpose: static (target, _) => target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageTranspose(d), target.Source, target.Destination),
-               cumulativeSum: static (target, sum) => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination),
-               rowMinimum: static (target, _) => target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceRowMin(d), target.Source, target.Destination),
-               normalScores: static (target, scores) => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination),
-               bloom: Bloom,
-               ghosts: Ghosts,
-               bokehGather: Gather,
-               localTone: Tone,
-               kuwaharaQuadrants: Quadrants,
-               kuwaharaSectors: Sectors,
-               edgeResponse: Respond,
-               lines: Line,
-               outlines: Outline)
+               ImageFilter.Scale scale => Resample(target, scale),
+               ImageFilter.Transpose => target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageTranspose(d), target.Source, target.Destination),
+               ImageFilter.CumulativeSum sum => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination),
+               ImageFilter.RowMinimum => target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceRowMin(d), target.Source, target.Destination),
+               ImageFilter.NormalScores scores => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination),
+               ImageFilter.Bloom bloom => Bloom(target, bloom),
+               ImageFilter.Ghosts ghosts => Ghosts(target, ghosts),
+               ImageFilter.BokehGather gather => Gather(target, gather),
+               ImageFilter.LocalTone tone => Tone(target, tone),
+               ImageFilter.KuwaharaQuadrants quadrants => Quadrants(target, quadrants),
+               ImageFilter.KuwaharaSectors sectors => Sectors(target, sectors),
+               ImageFilter.EdgeResponse response => Respond(target, response),
+               ImageFilter.Lines lines => Line(target, lines),
+               ImageFilter.Outlines outlines => Outline(target, outlines),
+           }
            select encoded;
 
     // --- [CONVOLUTION]
@@ -411,16 +400,17 @@ internal static class Filters {
         MPSImage held = prior.Match(Some: static image => image, None: () => depth);
         return
             from marked in target.Scratch
-            from drawn in marks.Switch((Target: target, Outlines: outlines, First: first, Guide: guide, Depth: depth, Held: held, Marked: marked),
-                identity: static (state, ids) => state.Target.Scope.Dispatch(
-                    Parameters.Of(new Outlines_identity_parameters { first = state.First }).Called(ShaderCalls.Named(state.Outlines, ids)), state.Marked, [state.Guide, state.Depth, state.Held]),
-                silhouette: static (state, silhouette) => state.Target.Scope.Dispatch(
+            from drawn in marks switch {
+                ContourMarks.Identity ids => target.Scope.Dispatch(
+                    Parameters.Of(new Outlines_identity_parameters { first = first }).Called(ShaderCalls.Named(outlines, ids)), marked, [guide, depth, held]),
+                ContourMarks.Silhouette silhouette => target.Scope.Dispatch(
                     Parameters.Of(new Outlines_silhouette_parameters {
-                        first = state.First, step_squared = (float)(silhouette.Step * silhouette.Step), orthographic = (silhouette.Lens is Projection.Orthographic).Flag,
-                    }).Called(ShaderCalls.Named(state.Outlines, silhouette)) with { WorkUnits = 9L }, state.Marked, [state.Guide, state.Depth, state.Held]),
-                crease: static (state, crease) => state.Target.Scope.Dispatch(
-                    Parameters.Of(new Outlines_crease_parameters { first = state.First, cosine = (float)double.Cos(crease.Angle) }).Called(ShaderCalls.Named(state.Outlines, crease)), state.Marked,
-                    [state.Guide, state.Depth, state.Held]))
+                        first = first, step_squared = (float)(silhouette.Step * silhouette.Step), orthographic = (silhouette.Lens is Projection.Orthographic).Flag,
+                    }).Called(ShaderCalls.Named(outlines, silhouette)) with { WorkUnits = 9L }, marked, [guide, depth, held]),
+                ContourMarks.Crease crease => target.Scope.Dispatch(
+                    Parameters.Of(new Outlines_crease_parameters { first = first, cosine = (float)double.Cos(crease.Angle) }).Called(ShaderCalls.Named(outlines, crease)), marked,
+                    [guide, depth, held]),
+            }
             from freed in IO.lift(() => prior.Iter(static image => image.Free()))
             select Some(marked);
     }

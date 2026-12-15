@@ -8,17 +8,15 @@ namespace Rasm.Imaging.Color;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record LowerSegment {
+public closed record LowerSegment {
     public sealed record Logarithmic(float Joint, LogCurve Curve) : LowerSegment;
 
     public sealed record Power(float Joint, float Scale, float Shift, float Exponent) : LowerSegment;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<ImagingReason>>]
-public abstract partial record Transfer : IConvertible<string> {
+public closed partial record Transfer : IConvertible<string> {
 
     // --- [SIGNAL]
 
@@ -31,13 +29,14 @@ public abstract partial record Transfer : IConvertible<string> {
     private protected virtual ColorTransform Transform(bool inverted) => new ColorTransform.Transfer(this, inverted);
 
     internal Option<(Func<float, float> Light, Func<float, float> Signal)> Response
-        => Switch(
-            linear: static _ => None,
-            gamma: static gamma => IccCurve.Of(gamma).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
-            pq: static pq => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Pq.ToLinear(signal, pq.Range), light => (float)Rec2100Pq.FromLinear(light, pq.Range))),
-            hlg: static hlg => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Hlg.ToLinear(signal, hlg.Range), light => (float)Rec2100Hlg.FromLinear(light, hlg.Range))),
-            acesCc: static _ => None,
-            log: static _ => None);
+        => this switch {
+            Linear => None,
+            Gamma gamma => IccCurve.Of(gamma).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
+            Pq pq => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Pq.ToLinear(signal, pq.Range), light => (float)Rec2100Pq.FromLinear(light, pq.Range))),
+            Hlg hlg => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Hlg.ToLinear(signal, hlg.Range), light => (float)Rec2100Hlg.FromLinear(light, hlg.Range))),
+            AcesCc => None,
+            Log => None,
+        };
 
     // --- [TEXT]
 
@@ -48,15 +47,16 @@ public abstract partial record Transfer : IConvertible<string> {
     private static readonly FrozenDictionary<string, Transfer> s_named =
         ((Seq<Transfer>)[new Linear(), Gamma.Srgb, Gamma.Rec709, new AcesCc(), .. Log.Known]).ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
-    public string ToValue() => Switch(
-        linear: static _ => "linear",
-        gamma: static gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
+    public string ToValue() => this switch {
+        Linear => "linear",
+        Gamma gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
             ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
             : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
-        pq: static pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{pq.Range.WhiteLuminance}:{pq.Range.MaxLuminance}"),
-        hlg: static hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{hlg.Range.WhiteLuminance}:{hlg.Range.MaxLuminance}"),
-        acesCc: static _ => "acescc",
-        log: static log => log.Key);
+        Pq pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{pq.Range.WhiteLuminance}:{pq.Range.MaxLuminance}"),
+        Hlg hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{hlg.Range.WhiteLuminance}:{hlg.Range.MaxLuminance}"),
+        AcesCc => "acescc",
+        Log log => log.Key,
+    };
 
     public static Fin<Transfer> Read(string value)
         => s_named.TryGetValue(value, out Transfer? named) ? named

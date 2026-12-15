@@ -11,8 +11,7 @@ namespace Rasm.Imaging.Filtering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ImageFilter {
+public closed record ImageFilter {
     public sealed record Gaussian(double Sigma, WrapMode Border) : ImageFilter;
     public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
     public sealed record Convolution(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
@@ -36,18 +35,17 @@ public abstract partial record ImageFilter {
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, Option<SignalLight> Paper, BlendingMode Mode) : ImageFilter;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PointSpread {
+public closed record PointSpread {
 
     // --- [CONVOLUTION]
 
     public Fin<PixelPass> Convolved(PixelPass light, PixelExtent frame, WrapMode border)
-        => Switch(frame,
-                veiling: static (extent, _) => Support(extent),
-                diffraction: static (extent, _) => Support(extent),
-                bokeh: static (_, bokeh) => Gaussian.Taps(float.Max(float.Max(bokeh.Radii.X, bokeh.Radii.Y), float.Max(bokeh.Radii.Z, bokeh.Radii.W)) * bokeh.Iris.Reach)
-                    .Bind(static side => PixelExtent.Validated(side, side)))
-            .Map(PixelPass (spread) => new PixelPass.Convolved(light, new PixelPass.Generated(spread, new ProceduralField.Spread(this)), border));
+        => (this switch {
+            Veiling => Support(frame),
+            Diffraction => Support(frame),
+            Bokeh bokeh => Gaussian.Taps(float.Max(float.Max(bokeh.Radii.X, bokeh.Radii.Y), float.Max(bokeh.Radii.Z, bokeh.Radii.W)) * bokeh.Iris.Reach)
+                .Bind(static side => PixelExtent.Validated(side, side)),
+        }).Map(PixelPass (spread) => new PixelPass.Convolved(light, new PixelPass.Generated(spread, new ProceduralField.Spread(this)), border));
 
     private static Fin<PixelExtent> Support(PixelExtent frame) => PixelExtent.Validated(2 * frame.Width - 1, 2 * frame.Height - 1);
 

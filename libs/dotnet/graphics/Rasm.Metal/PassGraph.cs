@@ -52,7 +52,7 @@ internal sealed record Node(UInt128 Digest, Work Work, Seq<UInt128> Inputs, int 
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
+internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied) {
 
     // --- [DIGESTS]
 
@@ -164,57 +164,59 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
     private Fin<UInt128> Lowering(PixelPass pass)
-        => pass.Switch(this,
-            frame: static (graph, frame) => graph.Lower(frame, new Work.Frame()),
-            guide: static (graph, guide) => graph.Lower(guide, new Work.Guide(guide.Role)),
-            image: static (graph, image) => graph.Lower(image, new Work.Data(image.Source)),
-            point: static (graph, point) => ColorSteps(point.Transform, point.Input) switch { [] => graph.Digest(point.Input), var steps => graph.Lower(point, new Work.FusedChain(point.Input, steps)) },
-            positional: static (graph, positional) => graph.Positioned(positional),
-            filtered: static (graph, filtered) => graph.Lower(filtered, new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter))),
-            warped: static (graph, warped) => ShaderCalls.Warped(warped).Bind(dispatch => graph.Lower(warped, new Work.Kernel(dispatch, [warped.Input]))),
-            generated: static (graph, generated) => ShaderCalls.Generated(generated).Bind(work => graph.Lower(generated, work)),
-            convolved: static (graph, convolved) => graph.Lower(convolved, new Work.Convolved(convolved)),
-            composited: static (graph, composited) => graph.Lower(composited, new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer])),
-            measured: static (graph, measured) => measured.Measurement is Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity }
-                ? graph.Digest(new PixelPass.Measured(
-                    new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } })))
-                : graph.Lower(measured, new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement))),
-            quantized: static (graph, owner) => owner.Scheme.Switch((Graph: graph, Owner: owner),
-                uniform: static (state, uniform) => state.Graph.Lower(state.Owner, uniform.Method.Pattern.Match<Work>(
-                    Left: _ => new Work.FusedChain(state.Owner.Input, Straight([ShaderCalls.Uniform(uniform)])),
-                    Right: _ => new Work.Kernel(ShaderCalls.Uniform(uniform), [state.Owner.Input]))),
-                posterized: static (state, posterized) => state.Graph.Lower(state.Owner, new Work.FusedChain(state.Owner.Input, Straight([ShaderCalls.Posterized(posterized)]))),
-                palette: static (state, palette) => state.Graph.Lower(state.Owner, new Work.Palettized(state.Owner.Input, palette, ShaderCalls.Palette(palette))),
-                jpeg: static (state, jpeg) => jpeg switch {
-                    { Generations: <= 0, Coded.IsNone: true } => state.Graph.Digest(state.Owner.Input),
-                    { Generations: > 0, Encoding: not Transfer.Linear } =>
-                        state.Graph.Digest(new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(state.Owner.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode)),
-                    _ => state.Graph.Lower(state.Owner, new Work.Kernel(
-                        Parameters.Of(new Jpeg_parameters {
-                            quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
-                            width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-                        }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
-                        [state.Owner.Input]) {
-                        Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations > 0
-                            ? None
-                            : Some((ColorSteps(jpeg.Encoding.Encode, state.Owner.Input), ColorSteps(jpeg.Encoding.Decode, state.Owner.Input))))),
-                    }),
+        => pass switch {
+            PixelPass.Frame frame => Lower(frame, supplied.Bind(static held => held.Frame).Map<Work>(static pixels => new Work.Data(new ImageSource.Frame(pixels))).IfNone(static () => new Work.Frame())),
+            PixelPass.Guide guide => Lower(
+                guide, supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new ImageSource.Frame(pixels))).IfNone(() => new Work.Guide(guide.Role))),
+            PixelPass.Image image => Lower(image, new Work.Data(image.Source)),
+            PixelPass.Point point => ColorSteps(point.Transform, point.Input) switch { [] => Digest(point.Input), var steps => Lower(point, new Work.FusedChain(point.Input, steps)) },
+            PixelPass.Positional positional => Positioned(positional),
+            PixelPass.Filtered filtered => Lower(filtered, new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter))),
+            PixelPass.Warped warped => ShaderCalls.Warped(warped).Bind(dispatch => Lower(warped, new Work.Kernel(dispatch, [warped.Input]))),
+            PixelPass.Generated generated => ShaderCalls.Generated(generated).Bind(work => Lower(generated, work)),
+            PixelPass.Convolved convolved => Lower(convolved, new Work.Convolved(convolved)),
+            PixelPass.Composited composited => Lower(composited, new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer])),
+            PixelPass.Measured { Measurement: Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity } } measured => Digest(new PixelPass.Measured(
+                new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))),
+            PixelPass.Measured measured => Lower(measured, new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement))),
+            PixelPass.Quantized owner => owner.Scheme switch {
+                QuantizationScheme.Uniform uniform => Lower(owner, uniform.Method.Pattern.Match<Work>(
+                    Left: _ => new Work.FusedChain(owner.Input, Straight([ShaderCalls.Uniform(uniform)])),
+                    Right: _ => new Work.Kernel(ShaderCalls.Uniform(uniform), [owner.Input]))),
+                QuantizationScheme.Posterized posterized => Lower(owner, new Work.FusedChain(owner.Input, Straight([ShaderCalls.Posterized(posterized)]))),
+                QuantizationScheme.Palette palette => Lower(owner, new Work.Palettized(owner.Input, palette, ShaderCalls.Palette(palette))),
+                QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Digest(owner.Input),
+                QuantizationScheme.Jpeg { Generations: > 0, Encoding: not Transfer.Linear } jpeg =>
+                    Digest(new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(owner.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode)),
+                QuantizationScheme.Jpeg jpeg => Lower(owner, new Work.Kernel(
+                    Parameters.Of(new Jpeg_parameters {
+                        quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
+                        width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
+                    }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
+                    [owner.Input]) {
+                    Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations > 0
+                        ? None
+                        : Some((ColorSteps(jpeg.Encoding.Encode, owner.Input), ColorSteps(jpeg.Encoding.Decode, owner.Input))))),
                 }),
-            sorted: static (graph, sorted) => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? graph.Digest(spans.Pass(sorted.Input)) : graph.Lower(sorted, new Work.Sorted(sorted)),
-            denoised: static (graph, denoised) => graph.Lower(denoised, new Work.Denoised(denoised)),
-            upscaled: static (graph, upscaled) => graph.Lower(upscaled, new Work.Upscaled(upscaled)),
-            kernel: static (graph, kernel) => graph.Lower(kernel, ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }));
+            },
+            PixelPass.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => Digest(spans.Pass(sorted.Input)),
+            PixelPass.Sorted sorted => Lower(sorted, new Work.Sorted(sorted)),
+            PixelPass.Denoised denoised => Lower(denoised, new Work.Denoised(denoised)),
+            PixelPass.Upscaled upscaled => Lower(upscaled, new Work.Upscaled(upscaled)),
+            PixelPass.Kernel kernel => Lower(kernel, ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }),
+        };
 
-    private Fin<UInt128> Positioned(PixelPass.Positional pass) {
-        static Fin<UInt128> Dispatch((PassGraph Graph, PixelPass.Positional Pass) state)
-            => ShaderCalls.Positional(state.Pass.Operation).Bind(step => state.Graph.Lower(state.Pass, new Work.FusedChain(state.Pass.Input, [step])));
+    private Fin<UInt128> Positioned(PixelPass.Positional pass)
+        => (pass.Operation, pass) switch {
+            (PositionalOperation.Unpremultiply, var held) => Digest(held.Input).Bind(input =>
+                _lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply ? Digest(chain.Source) : Dispatched(held)),
+            (PositionalOperation.EdgeSource { Source: EdgeSource.Color }, _) => Digest(pass.Input),
+            (PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.WorldPosition or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen
+                or PositionalOperation.BrightPass or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Channels
+                or PositionalOperation.Opaque or PositionalOperation.Premultiply or PositionalOperation.EdgeSource or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal, _) => Dispatched(pass),
+        };
 
-        return pass.Operation.SwitchPartially((Graph: this, Pass: pass),
-            @default: static (state, _) => Dispatch(state),
-            unpremultiply: static (state, _) => state.Graph.Digest(state.Pass.Input).Bind(input =>
-                state.Graph._lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply ? state.Graph.Digest(chain.Source) : Dispatch(state)),
-            edgeSource: static (state, edge) => edge.Source is EdgeSource.Color ? state.Graph.Digest(state.Pass.Input) : Dispatch(state));
-    }
+    private Fin<UInt128> Dispatched(PixelPass.Positional pass) => ShaderCalls.Positional(pass.Operation).Bind(step => Lower(pass, new Work.FusedChain(pass.Input, [step])));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

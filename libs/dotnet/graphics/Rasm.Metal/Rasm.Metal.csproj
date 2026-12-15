@@ -72,16 +72,11 @@
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Global Usings">
-        <Using Include="Rasm.Metal.Interop" />
-        <Using Include="Rasm.Metal.Shaders" />
-    </ItemGroup>
-
     <ItemGroup Label="Metal">
         <MetalSource Include="$(MetalIncludeRoot)graphics/imaging/**/*.metal" />
         <MetalHeader Include="$(MetalIncludeRoot)graphics/imaging/**/*.h" />
-        <BindingHeader Include="$(MetalIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Interop" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
+        <BindingHeader Include="$(MetalIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(MetalIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
@@ -94,9 +89,5 @@
         <None Include="$(MetalIncludeRoot)graphics/shading/**/*.h" Pack="true" PackagePath="include/graphics/shading/%(RecursiveDir)" />
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
         <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />
-    </ItemGroup>
-
-    <ItemGroup Label="Benchmark Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
     </ItemGroup>
 </Project>
