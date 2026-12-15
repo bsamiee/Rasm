@@ -31,7 +31,7 @@ public static class DocumentEdits {
     ];
 
     public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body)
-        => IO.env.Bind(IO<T> (EnvIO environment) =>
+        => IO.liftVAsync(environment =>
             (from actions in IO.lift(static () => ActionList.Empty)
              let close = fun((Action<Record> complete) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
                  complete(record);
@@ -48,7 +48,7 @@ public static class DocumentEdits {
                          Modified(target, entry.Value);
                      }));
              })
-             select value).Uninterruptible());
+             select value).RunAsync(CancellationToken.None));
 
     public static IO<Unit> Assign<T>(Parameter<T> parameter, Tree<T> data, VerbNoun name)
         => Located(parameter).Bind(document => Commit(document, name, actions => IO.lift(() => {

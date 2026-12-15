@@ -27,7 +27,7 @@ public static class Commits {
     // --- [REDRAW]
 
     public static IO<T> WithinRedraw<T>(RhinoDoc doc, RedrawPolicy redraw, IO<T> body)
-        => IO.env.Bind(environment => redraw.Switch(
+        => IO.liftVAsync(environment => redraw.Switch(
             (Document: doc, Body: body.Scoped(environment)),
             silent: static (state, _) => state.Body,
             view: static (state, view) => state.Body.Finally(IO.lift(view.Target.Redraw)),
@@ -35,18 +35,18 @@ public static class Commits {
             suppressed: static (state, suppressed) => IO.lift(() => state.Document.Views.RedrawEnabled).Bind(prior =>
                 (IO.lift(() => state.Document.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)) >> state.Body).Finally(Products.Each(Seq(
                     IO.lift(() => state.Document.Views.EnableRedraw(prior, redrawDocument: false, suppressed.RepaintLayers)),
-                    when(prior, IO.lift(() => state.Document.Views.Redraw(suppressed.Deferred))).As()))))).Uninterruptible());
+                    when(prior, IO.lift(() => state.Document.Views.Redraw(suppressed.Deferred))).As()))))).RunAsync(CancellationToken.None));
 
     // --- [RECORDS]
 
     public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, RedrawPolicy redraw, IO<T> body)
-        => WithinRedraw(doc, redraw, IO.env.Bind(IO<Committed<T>> (EnvIO environment) =>
+        => WithinRedraw(doc, redraw, IO.liftVAsync(environment =>
             (from begun in IO.lift(() =>
                 Fault.Unless(doc.UndoRecordingEnabled, RhinoReason.Unavailable, nameof(RhinoDoc.UndoRecordingEnabled))
                     .Map(_ => Conversions.Present(doc.BeginUndoRecord(name))))
              from value in body.Scoped(environment).Catch(error => Reverted(doc, begun).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
              from record in Ended(doc, begun)
-             select new Committed<T>(value, record)).Uninterruptible()));
+             select new Committed<T>(value, record)).RunAsync(CancellationToken.None)));
 
     internal static IO<T> Joined<T>(RhinoDoc doc, string name, IO<T> body)
         => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive)

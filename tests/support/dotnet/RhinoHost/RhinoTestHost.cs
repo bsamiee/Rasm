@@ -49,6 +49,13 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         => use(Session.Bind(new TestSkin(), typeof(RhinoHost)), static _ => Session.Close)
             .Bind(_ => body).Bracket().OnUiThread();
 
+    internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
+        => IO.liftAsync(async () => {
+            await source.CancelAsync();
+            await Task.Yield();
+            return unit;
+        });
+
     internal static IO<Unit> IdleTurn
         => IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             .Bind(static idle => use(() => {

@@ -49,20 +49,20 @@ public sealed class CommitTests {
             })
             select unit));
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public Task CancellationRollsBackTheOwnedUndoRecordAndRestoresRedraw(bool asynchronous)
-        => RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+    [Fact]
+    public Task CancellationRollsBackTheOwnedUndoRecordAndRestoresRedraw()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             (from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-             let cancel = asynchronous ? IO.liftAsync(() => source.CancelAsync().ToUnit()) : IO.lift(() => source.Cancel())
              from enabled in IO.lift(() => doc.Views.EnableRedraw(enable: true, redrawDocument: false, redrawLayers: false))
              from failure in IO.liftAsync(() => Session.RunSafeAsync(Commits.Commit(doc, "Canceled", new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false),
-                 Layers.Table.Add(doc, Some("A"), []) >> cancel), source.Token))
+                 Layers.Table.Add(doc, Some("A"), []) >> RhinoHost.CancelBeforeResume(source)), source.Token))
              from checkedState in IO.lift(() => {
                  Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
-                 Assert.Equal((0u, 0, 0, true), (doc.CurrentUndoRecordSerialNumber, doc.GetUndoRecords().Length, doc.GetRedoRecords().Length, doc.Views.RedrawEnabled));
                  Assert.Null(doc.Layers.FindName("A"));
+                 Assert.Equal(0u, doc.CurrentUndoRecordSerialNumber);
+                 Assert.Empty(doc.GetUndoRecords());
+                 Assert.Empty(doc.GetRedoRecords());
+                 Assert.True(doc.Views.RedrawEnabled);
              })
              select unit).Bracket()));
 

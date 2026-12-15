@@ -41,7 +41,7 @@ public sealed class DocumentEditsAndSolutionsTests {
             let before = document.Undo.CentralUndoSequence.Count()
             from failure in IO.liftAsync(() => Session.RunSafeAsync(DocumentEdits.Commit(document, new VerbNoun("Rename", "Chain"),
                 actions => DocumentEdits.Rename(a, Side.Output, "edited", actions)
-                    >> IO.liftAsync(() => source.CancelAsync().ToUnit())), source.Token))
+                    >> RhinoHost.CancelBeforeResume(source)), source.Token))
             from restored in IO.lift(() => {
                 Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
                 Assert.Equal(("source", "target", before), (a.UserName, b.UserName, document.Undo.CentralUndoSequence.Count()));
