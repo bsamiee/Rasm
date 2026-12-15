@@ -10,6 +10,9 @@
             "path": "../testing"
         },
         {
+            "path": "../../../../libs/typescript/system/process"
+        },
+        {
             "path": "../../../../libs/typescript/developer/benchmark"
         }
     ]
