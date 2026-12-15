@@ -11,23 +11,29 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor>> Weights) : View.Component {
-    public override View Drawn(Context context)
-        => Panes.Count > 1
-            ? new Part.Drag<Seq<Factor>>(Weights, Grips.Divisions(Along)) {
+
+    // --- [DRAWING]
+
+    public override View Drawn(Context context) => Divided(Shared(Weighed.Sum(static weight => (float)weight)));
+
+    private View Divided(View panes)
+        => Panes.Count switch {
+            > 1 => new Part.Drag<Seq<Factor>>(Weights with { Value = Weighed }, Grips.Divisions(Along)) {
                 Ground = CursorShape.Default,
                 Face = (_, _) => new View.Layers { Style = new(StyleRole.Grip) }.Stretched(Along.Cross),
-            }.Drawn(new PlotPlane.Track(Along, new Axis.Linear(Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f)))), Shared)
-            : Shared;
+            }.Drawn(new PlotPlane.Track(Along, new Axis.Linear(Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f)))), panes),
+            _ => panes,
+        };
 
-    private View Shared
-        => new View.Stack(Along, Panes.Zip(Shares, (pane, share) => Along.Map(
-                horizontal: pane with { Sizing = pane.Sizing with { Width = new Sizing.Share(share) } },
-                vertical: pane with { Sizing = pane.Sizing with { Height = new Sizing.Share(share) } })).Intersperse(View.Divider(Along)).Strict()) {
+    private View Shared(float total)
+        => new View.Stack(Along, Panes.Zip(Weighed, (pane, weight) => Sized(pane, Fraction.Clamped((float)weight / total))).Intersperse(View.Divider(Along)).Strict()) {
             Gap = Gap.Row,
         }.Grown;
 
-    private Seq<Fraction> Shares
-        => Weights.Value.Filter(weights => weights.Count == Panes.Count).Map(static weights => weights.Map(static weight => (double)(float)weight)).Match(
-            Some: weights => weights.Map(weight => Fraction.Clamped((float)(weight / weights.Sum(static held => held)))),
-            None: () => Panes.Map(_ => Fraction.Clamped(1f / Panes.Count)));
+    private View Sized(View pane, Fraction share)
+        => pane with { Sizing = Along.Map(horizontal: pane.Sizing with { Width = new Sizing.Share(share) }, vertical: pane.Sizing with { Height = new Sizing.Share(share) }) };
+
+    // --- [READS]
+
+    private Seq<Factor> Weighed => Weights.Value.Filter(weights => weights.Count == Panes.Count).IfNone(() => Panes.Map(static _ => Factor.Unit));
 }

@@ -62,13 +62,13 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     public Func<Vector2, Vector2, float> Distance { get; init; } = Vector2.Distance;
     public Option<string> DistanceUnit { get; init; }
 
-    private Option<ColorAxis> Mapped => Color.Map(axis => axis with { Filter = Window || axis.Filter });
+    private Option<ColorAxis> Mapped => Color.Map(axis => Window.Bind(static window => window.Value).Bind(axis.Axis.WithDomain).Map(windowed => axis with { Axis = windowed }).IfNone(axis));
 
     // --- [DRAWING]
 
     public override View Drawn(Context context)
         => (Navigation.Plane.Value || Navigation.Plane.Default).Match(
-            Some: view => Viewed(context, view, Layered(Ordered.Filter(static held => held.Series.Visible).Strict())),
+            Some: view => Viewed(context, view, Layered(Ordered.Filter(held => Visible(held.Series)).Strict(), Mapped)),
             None: () => new View.Layers { Style = new(StyleRole.Well) });
 
     private View Viewed(Context context, PlotPlane view, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
@@ -120,7 +120,10 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private View Huds(Context context, PlotPlane view, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => new View.Stack(PhysicalAxis.Vertical,
-            Corners(Cluster(Controls + Views(context).ToSeq() + Series.Choose(static series => series.Entities is Content<Seq<T>>.Pending pending ? Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ProgressStyle.Ring }) : None)), Some(Navigation.Zooms)),
+            Corners(Cluster(Controls + Views(context).ToSeq() + Series.Choose(static series => series.Entities switch {
+                Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ProgressStyle.Ring }),
+                Content<Seq<T>>.Ready or Content<Seq<T>>.Empty or Content<Seq<T>>.Failed => None,
+            })), Some(Navigation.Zooms)),
             new View.Layers().Grown,
             Corners(Cluster(Pointer.Map(at => (View)new View.Text(view.Spoken(at, context.Format)) { Style = new(StyleRole.Readout) }).ToSeq()), Cluster(Legended.ToSeq() + Overview(context, view, layers).ToSeq())),
             Ruled(view).Filter(_ => Ruler).Map(Scale).IfNone(() => new View.Layers())).Grown;
@@ -134,10 +137,10 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             });
 
     private Option<View> Legended
-        => Legend.Of(Mapped, Series.Choose(static series => series.Legend.Map(figure => new Plotting.Series(series.Key, series.Name, figure) { Color = series.Color })) switch {
+        => Legend.Of(Color.Map(axis => axis with { Filter = Window || axis.Filter }), Series.Choose(static series => series.Legend.Map(figure => new Plotting.Series(series.Key, series.Name, figure) { Color = series.Color })) switch {
             { IsEmpty: true } => None,
             var keyed => Some(new Legend.Swatches(keyed) {
-                Shown = Shown.Bind(static shown => shown.Value) || Some<Selection>(new Selection.Many(toHashSet(Series.Filter(static series => series.Visible).Map(static series => series.Key)))),
+                Shown = Some(Toggled),
                 Toggled = Shown.Filter(static shown => shown.Settable).Map(static shown => shown.Edited),
             }),
         }).Map(static legend => (View)legend);
@@ -174,24 +177,28 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private Vector2 Extent
         => Navigation.Plane.Default.Map(static rest => rest.Dimensions.Fold(Vector2.One, static (extent, dimension) => dimension.Along.With(extent, float.Abs(dimension.Axis.Domain.Span)))).IfNone(Vector2.One);
 
-    private Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> Layered(Seq<(Series<T> Series, uint Ordinal)> shown)
-        => shown.Rev().Map(held => (held.Series, held.Series.Entities.Current.ToSeq().Flatten().Choose(entity => Member(held.Series, held.Ordinal, entity)))).Strict();
+    private Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> Layered(Seq<(Series<T> Series, uint Ordinal)> shown, Option<ColorAxis> mapped)
+        => shown.Rev().Map(held => (held.Series, held.Series.Entities.Current.ToSeq().Flatten().Choose(entity => Placed(held.Series, held.Ordinal, entity, mapped, Identity(entity), Value.Map(read => read(entity)))))).Strict();
 
-    private Option<(Key Key, T Entity, View View)> Member(Series<T> series, uint ordinal, T entity) => Placed(series, ordinal, entity, Identity(entity), Value.Map(read => read(entity)));
+    private Option<(Key Key, T Entity, View View)> Placed(Series<T> series, uint ordinal, T entity, Option<ColorAxis> mapped, Key key, Option<double> value)
+        => Marked(key, value).Map(states => (key, entity, Faced(series.Face(entity), ColorAxis.Series(mapped, ordinal, series.Color, value), key, states)));
 
-    private Option<(Key Key, T Entity, View View)> Placed(Series<T> series, uint ordinal, T entity, Key key, Option<double> value)
-        => (Present: !Hidden.Contains(key) && (Isolated.IsEmpty || Isolated.Contains(key)) && ColorAxis.Shows(Mapped, value), Ghost: Ghosted && !Hidden.Contains(key)) switch {
-            (true, _) => Some((key, entity, Faced(series.Face(entity), series, ordinal, key, value))),
-            (false, true) => Some((key, entity, Faced(series.Face(entity), series, ordinal, key, value).WithState(StyleState.Disabled))),
+    private Option<HashSet<StyleState>> Marked(Key key, Option<double> value)
+        => (Present: !Hidden.Contains(key) && (Isolated.IsEmpty || Isolated.Contains(key)) && ColorAxis.Shows(Color, value), Ghost: Ghosted && !Hidden.Contains(key)) switch {
+            (true, _) => Some<HashSet<StyleState>>([]),
+            (false, true) => Some<HashSet<StyleState>>([StyleState.Disabled]),
             (false, false) => None,
         };
 
-    private static View Faced(View face, Series<T> series, uint ordinal, Key key, Option<double> value)
-        => face with { Key = key, Style = face.Style with { Role = face.Style.Role | Some(StyleRole.Series), Series = ColorAxis.Series(None, ordinal, series.Color, value) } };
+    private static View Faced(View face, DataSeries data, Key key, HashSet<StyleState> states)
+        => face with { Key = key, Style = face.Style with { Role = face.Style.Role | Some(StyleRole.Series), Series = data, States = face.Style.States + states } };
 
-    private Seq<(Series<T> Series, uint Ordinal)> Ordered
-        => Ordinals(Series.Zip(Series.Scan(0u, static (count, series) => series.Legend.IsSome ? count + 1u : count).Tail, static (series, legended) => (Series: series, Legended: legended)).Strict());
+    private Selection Toggled => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(toHashSet(Series.Filter(static series => series.Visible).Map(static series => series.Key))));
 
-    private static Seq<(Series<T> Series, uint Ordinal)> Ordinals(Seq<(Series<T> Series, uint Legended)> counted)
-        => counted.Map((held, index) => (held.Series, Ordinal: held.Series.Legend.IsSome ? held.Legended - 1u : counted.Last.Map(static last => last.Legended).IfNone(0u) + (uint)index));
+    private bool Visible(Series<T> series) => series.Visible && (series.Legend.IsNone || Toggled.Holds(series.Key));
+
+    private Seq<(Series<T> Series, uint Ordinal)> Ordered => Ordinals(Series.Scan(0u, static (count, series) => series.Legend.IsSome ? count + 1u : count).Strict());
+
+    private Seq<(Series<T> Series, uint Ordinal)> Ordinals(Seq<uint> before)
+        => Series.Zip(before, static (series, prior) => (Series: series, Prior: prior)).Map((held, index) => (held.Series, Ordinal: held.Series.Legend.IsSome ? held.Prior : before.Last.IfNone(0u) + (uint)index));
 }

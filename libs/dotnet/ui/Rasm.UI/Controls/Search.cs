@@ -14,7 +14,7 @@ public sealed record Search(Seq<string> Terms) {
 
     public static Search Everything { get; } = new(Seq<string>());
 
-    public static Search Of(string pattern) => new(toSeq(pattern.Split('*', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+    public static Search Of(string pattern) => new(toSeq(pattern.Split('*', StringSplitOptions.RemoveEmptyEntries)));
 
     // --- [MATCHING]
 
@@ -23,12 +23,10 @@ public sealed record Search(Seq<string> Terms) {
     public Seq<Span> Marked(string text, CultureInfo culture) => Marked(text, [text], [], culture);
 
     internal Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture)
-        => Painted(runs, (under + Hits(text, culture).IfNone([]).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict());
-
-    private static Seq<Span> Painted(Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> marks)
-        => marks.IsEmpty
-            ? runs.Filter(static run => run.Text.Length > 0)
-            : Overlaid(Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value))).Strict(), marks);
+        => (under + Hits(text, culture).IfNone([]).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict() switch {
+            { IsEmpty: true } => runs.Filter(static run => run.Text.Length > 0),
+            var marks => Overlaid(Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value))).Strict(), marks),
+        };
 
     private static Seq<Span> Overlaid(Seq<Span> pieces, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> marks)
         => pieces.Zip(pieces.Scan(0, static (at, piece) => at + piece.Text.Length), (piece, at) => marks
