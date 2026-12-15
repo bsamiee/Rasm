@@ -129,13 +129,7 @@
             <_DigestLine Include="    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B" />
             <_DigestLine Include="    static $(_DigestClass)() {" />
             <_DigestLine Include="        BundledNativeLibrary.Register(typeof($(_DigestClass)).Assembly, &quot;$(_DigestLibrary)&quot;)%3B" />
-            <_DigestLine Include="        _ = $(_DigestEntry)(InterfaceDigest) switch { 0 => 0, var refused => throw new System.InvalidOperationException(    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'@(BindingHeader)' != '' and '$(NativeMember)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(BindingHeader->HasMetadata('LibraryPath'));@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');$(_InterfaceDigestScript);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')">
-        <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of $(NativeMember) for its interface digest to match the native library" />
-        <Exec Command="cmake -Dinterface_headers:STRING=&quot;@(BindingHeader->HasMetadata('LibraryPath')->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;$(_InterfaceDigestScript)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
-        </Exec>
-        <WriteLinesToFile File="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" Lines="using Rasm.ClangSharp%3B;@(_BindingLibrary->'namespace %(Namespace)%3B');@(_BindingLibrary->'static partial class %(Identity) {');@(_BindingLibrary->'    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B');@(_BindingLibrary->'    static %(Identity)() => BundledNativeLibrary.Register(typeof(%(Identity)).Assembly, &quot;%(LibraryPath)&quot;)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    </Target>quot;$(_DigestClass) headers 0x{InterfaceDigest:X16} differ from $(_DigestLibrary): {refused}&quot;) }%3B" Condition="'$(_DigestEntry)' != ''" />
+            <_DigestLine Include="        _ = $(_DigestEntry)(InterfaceDigest) switch { 0 => 0, var refused => throw new System.InvalidOperationException($&quot;$(_DigestClass) headers 0x{InterfaceDigest:X16} differ from $(_DigestLibrary): {refused}&quot;) }%3B" Condition="'$(_DigestEntry)' != ''" />
             <_DigestLine Include="    }" />
             <_DigestLine Include="}" />
         </ItemGroup>
