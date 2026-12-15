@@ -14,27 +14,27 @@ namespace Rasm.RhinoCommon.Render.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record StackDefinition(EffectCatalog Catalog) {
-    public Option<Preference<EffectStack>> Saved { get; init; }
-    public Seq<Func<RhinoDoc, StateSource<EffectStack>, HostView.Section>> Sections { get; init; }
+    public Option<Preference<EffectChain>> Saved { get; init; }
+    public Seq<Func<RhinoDoc, StateSource<EffectChain>, HostView.Section>> Sections { get; init; }
     public Option<HelpTopic> Help { get; init; }
-    public Func<Option<RhinoDoc>, EffectStack, IO<StackRun>> Run { get; init; } = static (document, stack) => IO.pure(new StackRun(document, stack));
+    public Func<Option<RhinoDoc>, EffectChain, IO<StackRun>> Run { get; init; } = static (document, stack) => IO.pure(new StackRun(document, stack));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectStack>, IDefined<EffectDefinition<EffectStack>>
+public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, IDefined<EffectDefinition<EffectChain>>
     where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new() {
 
     // --- [DEFINITION]
 
-    private static readonly EffectDefinition<EffectStack> s_derived = Derived(Defined<TSelf, StackDefinition>());
+    private static readonly EffectDefinition<EffectChain> s_derived = Derived(Defined<TSelf, StackDefinition>());
 
-    static EffectDefinition<EffectStack> IDefined<EffectDefinition<EffectStack>>.Definition => s_derived;
+    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition => s_derived;
 
-    private static EffectDefinition<EffectStack> Derived(StackDefinition definition)
+    private static EffectDefinition<EffectChain> Derived(StackDefinition definition)
         => new(definition.Catalog.Initial) {
-            Gpu = Some<Func<EffectStack, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
+            Gpu = Some<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
                 definition.Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame))),
             Saved = definition.Saved,
             Needs = static stack => stack.Channels,
@@ -48,14 +48,14 @@ public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectStack>, ID
 
     // --- [STATE]
 
-    public static StateSource<EffectStack> Of(RhinoDoc doc)
+    public static StateSource<EffectChain> Of(RhinoDoc doc)
         => new(
-            Read: EffectList.State<TSelf, EffectStack>(doc).Map(static stack => Seq(stack)),
+            Read: EffectList.State<TSelf, EffectChain>(doc).Map(static stack => Seq(stack)),
             Changed: EffectList.Changed(doc).Source,
             Write: commit => Commits.Commit(doc, commit.Name,
-                    from current in EffectList.State<TSelf, EffectStack>(doc)
+                    from current in EffectList.State<TSelf, EffectChain>(doc)
                     from next in IO.lift(commit.Change(current))
-                    from edited in EffectList.Edit(doc, ListEdit.State<TSelf, EffectStack>(next))
+                    from edited in EffectList.Edit(doc, ListEdit.State<TSelf, EffectChain>(next))
                     from included in ChannelRequest.Include(doc, next.Channels)
                     select unit)
                 .Map(static _ => unit));

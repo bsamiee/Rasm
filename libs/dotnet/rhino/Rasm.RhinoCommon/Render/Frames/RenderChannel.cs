@@ -259,7 +259,7 @@ public static class GuideChannels {
                 materialId: RenderWindow.StandardChannels.MaterialIds));
     }
 
-    extension(EffectStack stack) {
+    extension(EffectChain stack) {
         public Seq<RenderChannel> Channels => stack.Needs.Guides.Map<RenderChannel>(static role => role.Channel).Distinct();
     }
 }

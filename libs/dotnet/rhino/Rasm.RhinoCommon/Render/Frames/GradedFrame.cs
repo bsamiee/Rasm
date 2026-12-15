@@ -110,7 +110,7 @@ public sealed class GradedFrame : IDisposable {
 
     // --- [PICTURES]
 
-    public IO<IMTLTexture> Run(EffectStack stack, PixelExtent size)
+    public IO<IMTLTexture> Run(EffectChain stack, PixelExtent size)
         => Latest((from graph in (_run with { Stack = stack }).Graph(Extent, size, Held)
                    from target in IO.lift(() => Target(size, None))
                    from encoded in Encoded(graph.Root, target)

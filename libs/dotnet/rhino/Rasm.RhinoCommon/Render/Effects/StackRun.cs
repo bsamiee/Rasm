@@ -24,7 +24,7 @@ namespace Rasm.RhinoCommon.Render.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record StackRun(Option<RhinoDoc> Document, EffectStack Stack) {
+public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     // --- [SETTINGS]
 
