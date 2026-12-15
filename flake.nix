@@ -143,7 +143,6 @@
                   pkgs.jactionlint
                   pkgs.gh-actions-lock
                   pkgs.nixfmt
-                  (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]))
                   pkgs.shellcheck
                   pkgs.shfmt
                   pkgs.local.tombi
@@ -432,16 +431,19 @@
                   "dotnet"
                   "cpp"
                 ];
-                packages = [
-                  pkgs.local.rclone
-                ]
-                ++ lib.optional isDarwin pkgs.local.sparkle-tools;
+                packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
+              # Hosted release runners lack the rclone that Forge profiles wrap with their remotes
+              publish.packages = [ pkgs.local.rclone ];
             };
 
             # --- [SHELLS]
 
             devEnvs.shells = {
+              ci-release = [
+                "release"
+                "publish"
+              ];
               default = [
                 "interactive"
                 "lint"
