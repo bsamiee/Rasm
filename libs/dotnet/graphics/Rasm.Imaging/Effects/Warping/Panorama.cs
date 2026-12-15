@@ -72,7 +72,7 @@ public closed record PanoramaProjection {
                 .Bind(window => window.Raised(cylindrical.Height))
                 .Map(Projection (window) => new Projection.Cylindrical(rendering.Extent, window)),
             Equidistant equidistant => Projection.Equidistant.Validated(rendering.Extent, equidistant.Sweep).Map(static Projection (projection) => projection),
-            Equisolid equisolid => new Projection.Equisolid(rendering.Extent, equisolid.Sweep, equisolid.FullTurn * (double)rendering.Extent.ShortSide / rendering.Extent.Width / 4d),
+            Equisolid equisolid => new Projection.Equisolid(rendering.Extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(rendering.Extent).FocalRatio),
             MirrorBall => Projection.Equisolid.MirrorBall(rendering.Extent),
             Stereographic stereographic => Projection.Stereographic.Validated(rendering.Extent, stereographic.Sweep).Map(static Projection (projection) => projection),
             Panini panini => Projection.Panini.Validated(rendering.Extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
