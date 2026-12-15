@@ -29,9 +29,10 @@ const TARGET_KINDS = [
     ['bin', 'autobins', 'src/bin', true, true],
     ['example', 'autoexamples', 'examples', false, false],
     ['test', 'autotests', 'tests', true, false],
-    ['bench', 'autobenches', 'benches', true, false],
+    ['bench', 'autobenches', 'benches', false, false],
 ] as const;
-const README_NAMES = ['README.md', 'README.txt', 'README'] as const;
+const BUILTIN_PARENTS: Record.ReadonlyRecord<string, string> = { test: 'dev', bench: 'release' };
+const README_NAMES =['README.md', 'README.txt', 'README'] as const;
 const DEP_TABLES = { dependencies: null, 'dev-dependencies': 'dev', dev_dependencies: 'dev', 'build-dependencies': 'build', build_dependencies: 'build' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -262,7 +263,7 @@ const plugin = Plugin({
             const depGroups = Record.toEntries(Array.groupBy(crates.flatMap(Struct.get('dependencies')), Struct.get('name'))).toSorted(([left], [right]) => Order.String(left, right));
             const workspaceFeatureDigest = unification === 'workspace' ? hashObject(depGroups.map(([depName, rows]) => [depName, { defaultFeatures: rows.some(Struct.get('usesDefaultFeatures')), features: Array.dedupe(rows.flatMap(Struct.get('features'))).toSorted() }])) : undefined;
             const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
-            const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
+            const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits ?? BUILTIN_PARENTS[name], strategy) ?? 'unwind';
             const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
             const roots = crates.map(Struct.get('root'));
             const clippyRoots = clippyDirs.length > 0 ? clippyDirs.slice(0, 1).filter(NxWorkspace.isContained) : roots;

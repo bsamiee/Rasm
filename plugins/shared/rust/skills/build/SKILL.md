@@ -146,24 +146,27 @@ Profiles state each departure from Cargo's defaults once:
 debug = "line-tables-only"
 
 [profile.release]
-codegen-units = 1
-lto           = "thin"
-debug         = "line-tables-only"
+debug = "line-tables-only"
 
 [profile.release.package.<lint-library>]
 debug = "full"
 
+[profile.bench]
+codegen-units = 1
+lto           = "thin"
+
 [profile.dist]
-inherits        = "release"
+inherits        = "bench"
 panic           = "abort"
 overflow-checks = true
 ```
 
 - `dev` and `test` keep Cargo's `debug = true` for workspace crates, and the `"*"` row gives dependencies files and lines alone
 - Thin LTO inlines and optimizes across crates in parallel, near fat LTO's code at a fraction of its link time
+- `bench` holds LTO and one codegen unit, as `cargo dylint` compiles lint libraries under `release` with parallel codegen units
 - `release` sets `line-tables-only` and no `strip` key, so installed panic backtraces name files and lines
 - Lint libraries Dylint loads from their `release` build take `debug = "full"` for stops inside their passes
-- Installed binaries build under `dist`, as `cargo dylint` builds lint libraries under `release`, which keeps unwinding
+- Installed binaries build under `dist`, inheriting `bench` so benchmarks measure installed code, and `release` keeps unwinding for lint libraries
 - `build-override` sets every build script, proc macro, and their dependencies, so one member's macro takes `[profile.<profile>.package.<macro>]`
 
 ## [05]-[CONFIG]
@@ -174,16 +177,19 @@ overflow-checks = true
 [build]
 target-dir  = "<artifacts>/cargo"
 build-dir   = "{workspace-root}/<cache>/cargo"
-rustflags   = ["-Zunstable-options", "--jobs-frontend=0"]
 fingerprint = "content"
 warnings    = "deny"
+
+[target."cfg(all())"]
+rustflags = ["-Zunstable-options", "--jobs-frontend=0"]
 
 [env]
 CLIPPY_CONF_DIR  = { value = "<config>", relative = true }
 DYLINT_RUSTFLAGS = "-Zflatten-format-args=no"
 
 [resolver]
-feature-unification = "workspace"
+feature-unification        = "workspace"
+incompatible-rust-versions = "allow"
 
 [unstable]
 bindeps                    = true
@@ -192,6 +198,7 @@ git                        = "shallow-deps"
 gitoxide                   = true
 public-dependency          = true
 checksum-freshness         = true
+hint-min-opt-level         = true
 profile-hint-mostly-unused = true
 rustc-unicode              = true
 rustdoc-depinfo            = true
@@ -200,24 +207,27 @@ mem-stats                  = true
 section-timings            = true
 ```
 
-| [INDEX] | [SETTING]                                       | [EFFECT]                                                             |
-| :-----: | :---------------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | `build.warnings = "deny"`                       | Cargo fails the command once units finish, replaying cached warnings |
-|  [02]   | `build-dir`                                     | Intermediate units apart from final artifacts in `target-dir`        |
-|  [03]   | `--jobs-frontend=0`                             | Parallel rustc frontend on every core, tokens from Cargo's jobserver |
-|  [04]   | `checksum-freshness`, `fingerprint = "content"` | Freshness by file content, a restored build folder staying fresh     |
-|  [05]   | `feature-unification = "workspace"`             | One feature set per crate whatever packages a command selects        |
-|  [06]   | `public-dependency`                             | `public = true` rows and `exported_private_dependencies`             |
-|  [07]   | `git = "shallow-deps"`, `gitoxide`              | Shallow fetches of git rows                                          |
-|  [08]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites     |
-|  [09]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes        |
-|  [10]   | `mem-stats`, `section-timings`                  | `cargo build --timings` adds peak memory and rustc sections per unit |
-|  [11]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file |
-|  [12]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks |
+| [INDEX] | [SETTING]                                       | [EFFECT]                                                               |
+| :-----: | :---------------------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | `build.warnings = "deny"`                       | Cargo fails the command once units finish, replaying cached warnings   |
+|  [02]   | `build-dir`                                     | Intermediate units apart from final artifacts in `target-dir`          |
+|  [03]   | `--jobs-frontend=0`                             | Parallel rustc frontend on every core, tokens from Cargo's jobserver   |
+|  [04]   | `checksum-freshness`, `fingerprint = "content"` | Freshness by file content, a restored build folder staying fresh       |
+|  [05]   | `feature-unification = "workspace"`             | One feature set per crate whatever packages a command selects          |
+|  [06]   | `incompatible-rust-versions = "allow"`          | Newest releases whatever a member's `rust-version`, the nightly pinned |
+|  [07]   | `public-dependency`                             | `public = true` rows and `exported_private_dependencies`               |
+|  [08]   | `git = "shallow-deps"`, `gitoxide`              | Shallow fetches of git rows                                            |
+|  [09]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites       |
+|  [10]   | `hint-min-opt-level`                            | Dependencies' `[hints] min-opt-level` raise their optimization level   |
+|  [11]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes          |
+|  [12]   | `mem-stats`, `section-timings`                  | `cargo build --timings` adds peak memory and rustc sections per unit   |
+|  [13]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file   |
+|  [14]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks   |
 
 - `[workspace.lints.*]` levels are `warn`, `deny` groups lowered, as a `deny` or `forbid` level drops rmeta and hides dependents under `--keep-going`
 - `build.warnings = "deny"` alone fails the command, with no `warnings` lint row or `-D` flag beside it
-- `RUSTFLAGS` or a `[target.<triple>] rustflags` row replaces `build.rustflags` whole, so flags set there repeat the build list
+- Flags for every target sit under `[target."cfg(all())"]`, as Cargo joins matching target tables and drops `build.rustflags` beside them
+- `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
 - Cargo turns incremental compilation off when `CI` or `TF_BUILD` is set, so CI needs no `CARGO_INCREMENTAL`
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
@@ -265,7 +275,7 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 |  [05]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
 |  [06]   | Bench   | `cargo bench --bench <kind>`                                                               |
 |  [07]   | Install | `cargo install --path <product> --profile dist`                                            |
-|  [08]   | Cache   | `cargo -Zgc clean gc --max-download-age="0 seconds"`, Dylint drivers in `DYLINT_HOME`      |
+|  [08]   | Cache   | `cargo -Zgc clean gc`, Dylint drivers in `DYLINT_HOME`                                     |
 |  [09]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
 |  [10]   | Unused  | `cargo shear --deny-warnings`                                                              |
 

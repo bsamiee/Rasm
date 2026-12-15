@@ -9,11 +9,11 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use nalgebra::{Point3, UnitQuaternion, Vector3};
 use ndarray::Array2;
-use nonempty_collections::{NEVec, nev};
+use nonempty_collections::nev;
 use parry3d_f64::partitioning::BvhBuildStrategy;
-use rasm_proximity::{Assembly, ProximityError};
-use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
-use rasm_solar_geometry::{Occlusion, Sensor, SolarError, Sun, at, patches, position};
+use rasm_proximity::Assembly;
+use rasm_site::{Elevation, Place, Position};
+use rasm_solar_geometry::{Occlusion, Sensor, Sun, at, patches, position};
 use rasm_weather::{Defect, Hour, Hours, Light, Matrix, Model, Refusal, Sky, Spectrum, WeatherError, irradiance, matrix};
 use rstest::rstest;
 use strict_num::NormalizedF64;
@@ -26,6 +26,8 @@ use uom::si::length::{centimeter, meter};
 use uom::si::ratio::ratio;
 use uom::si::solid_angle::steradian;
 use uom::si::time::second;
+
+use crate::{Failure, Missing};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,34 +43,6 @@ const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
     [3.032_374_347, 6.252_710_123, 6.739_397_949],
     [3.842_497_224, 6.053_031_291, 6.884_284_433],
 ];
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error(transparent)]
-    Weather(#[from] WeatherError),
-    #[error(transparent)]
-    Solar(#[from] SolarError),
-    #[error(transparent)]
-    Site(#[from] SiteError),
-    #[error(transparent)]
-    Elevation(#[from] ElevationError),
-    #[error(transparent)]
-    Time(#[from] jiff::Error),
-    #[error("invalid assembly: {0:?}")]
-    Assembly(NEVec<ProximityError>),
-    #[error("missing fixture global horizontal irradiance")]
-    FixtureGhi,
-    #[error("invalid test sky {0}")]
-    Kind(u8),
-    #[error("expected {0:?} sensor spectrum")]
-    Spectrum(Spectrum),
-}
-
-impl From<NEVec<ProximityError>> for Failure {
-    fn from(value: NEVec<ProximityError>) -> Self { Self::Assembly(value) }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -147,7 +121,7 @@ fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
 fn perez_1993_distribution_and_horizontal_energy(#[case] clearness: f64, #[case] bin: usize) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = stated(&sun, interval()?, DIFFUSE, clearness_to_dni(clearness, DIFFUSE))?;
-    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::Missing(Missing::GlobalIrradiance))?.get::<watt_per_square_meter>();
     let hours = Hours::try_new(sun, vec![hour])?;
     let (groups, sky) = matrix(&hours, Sky { .. }, |_, _| Some(0))?;
     assert_eq!(groups, [(0, Time::new::<second>(3600.0))]);
@@ -201,7 +175,7 @@ fn perez_1990_efficacy_uses_measured_brightness(#[case] clearness: f64, #[case] 
 fn iso_15469_cie_distribution_and_horizontal_energy(#[case] kind: u8, #[case] ratios: [f64; 3]) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = stated(&sun, interval()?, DIFFUSE, 400.0)?;
-    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::Missing(Missing::GlobalIrradiance))?.get::<watt_per_square_meter>();
     let hours = Hours::try_new(sun, vec![hour])?;
     let (_, sky) = matrix(&hours, Sky { model: cie(kind)?, .. }, |_, _| Some(0))?;
     assert_distribution(&sky, ratios);
@@ -218,7 +192,7 @@ fn iso_15469_cie_distribution_and_horizontal_energy(#[case] kind: u8, #[case] ra
 fn horizontal_energy_is_conserved_even_at_zero_and_sub_threshold(#[case] diffuse: f64, #[case] normal: f64) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = stated(&sun, interval()?, diffuse, normal)?;
-    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::Missing(Missing::GlobalIrradiance))?.get::<watt_per_square_meter>();
     let (_, sky) = matrix(&Hours::try_new(sun, vec![hour])?, Sky { .. }, |_, _| Some(0))?;
     assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-9);
     assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
@@ -290,7 +264,7 @@ fn groups_are_sorted_and_weighted_by_elapsed_time_instead_of_sample_count() -> R
 fn lambertian_ground_uses_explicit_reflectance_before_record_albedo(#[case] reflectance: Option<f64>, #[case] albedo: Option<f64>, #[case] expected: f64) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = Hour { albedo: albedo.map(Ratio::new::<ratio>), ..stated(&sun, interval()?, DIFFUSE, 400.0)? };
-    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::Missing(Missing::GlobalIrradiance))?.get::<watt_per_square_meter>();
     let (_, sky) = matrix(&Hours::try_new(sun, vec![hour])?, Sky { model: cie(5)?, reflectance: reflectance.map(Ratio::new::<ratio>), .. }, |_, _| Some(0))?;
     let radiance = &sky.radiance;
     assert_abs_diff_eq!(radiance[(0, 0)], expected * global / PI, epsilon = 1.0e-9);

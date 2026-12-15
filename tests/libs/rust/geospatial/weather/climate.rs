@@ -6,7 +6,7 @@ use approx::assert_abs_diff_eq;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, civil};
 use proptest::{prop_assert, property_test};
-use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
+use rasm_site::{Elevation, Place, Position};
 use rasm_weather::epw::{Day, Kind};
 use rasm_weather::{Defect, DegreeDayMethod, DegreeDays, Hour, Hours, Profile, Refusal, Statistic, Terrain, WeatherError, wind};
 use rstest::rstest;
@@ -20,39 +20,7 @@ use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::time::hour;
 use uom::si::velocity::meter_per_second;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Missing {
-    DailyRange,
-    Deviation,
-    DewPoint,
-    DryBulb,
-    Enthalpy,
-    HumidityRatio,
-    Quantile,
-    ReturnLevel,
-    SampleIndex,
-    WetBulb,
-    WindBearing,
-    WindSpeed,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub(super) enum Failure {
-    #[error(transparent)]
-    Site(#[from] SiteError),
-    #[error(transparent)]
-    Elevation(#[from] ElevationError),
-    #[error(transparent)]
-    Time(#[from] jiff::Error),
-    #[error(transparent)]
-    Weather(#[from] WeatherError),
-    #[error("missing {0:?}")]
-    Missing(Missing),
-}
+use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

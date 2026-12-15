@@ -1,5 +1,4 @@
 use core::time::Duration;
-use std::io;
 use std::process::Output;
 #[cfg(unix)]
 use std::process::Stdio;
@@ -11,45 +10,13 @@ use tempfile::TempDir;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::process::Command;
-use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+use crate::{Failure, Missing};
 
-#[derive(Debug, Clone, Copy)]
-enum Missing {
-    Settings,
-    Export,
-    #[cfg(unix)]
-    Stdout,
-    #[cfg(unix)]
-    Ready,
-    #[cfg(unix)]
-    Pid,
-}
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Timeout(#[from] Elapsed),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    JsonField(#[from] serde_path_to_error::Error<serde_json::Error>),
-    #[error(transparent)]
-    Utf8(#[from] core::str::Utf8Error),
-    #[error("fixture {0:?} missing")]
-    Missing(Missing),
-    #[error("fixture failed: {0:?}")]
-    Exited(Output),
-    #[cfg(unix)]
-    #[error(transparent)]
-    Signal(#[from] nix::errno::Errno),
-}
+const PATIENCE: Duration = Duration::from_secs(10);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,20 +26,23 @@ fn command(folder: &TempDir) -> Command {
     command
 }
 
-async fn invoked(command: &mut Command) -> Result<Value, Failure> {
-    let bytes = match timeout(Duration::from_secs(10), command.output()).await?? {
-        Output { status, stdout, .. } if status.success() => Ok(stdout),
-        refused => Err(Failure::Exited(refused)),
-    }?;
-    let mut input = serde_json::Deserializer::from_slice(&bytes);
+fn parsed(bytes: &[u8]) -> Result<Value, Failure> {
+    let mut input = serde_json::Deserializer::from_slice(bytes);
     let decoded = serde_path_to_error::deserialize(&mut input)?;
     input.end().map(|()| decoded).map_err(Failure::from)
+}
+
+async fn invoked(command: &mut Command) -> Result<Value, Failure> {
+    match timeout(PATIENCE, command.output()).await?? {
+        Output { status, stdout, .. } if status.success() => parsed(&stdout),
+        refused => Err(Failure::Exited(refused)),
+    }
 }
 
 #[tokio::test]
 async fn missing_required_argument_is_usage_error() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let output = timeout(Duration::from_secs(10), command(&folder).output()).await??;
+    let output = timeout(PATIENCE, command(&folder).output()).await??;
     assert_eq!(output.status.code(), Some(64));
     let diagnostic = core::str::from_utf8(&output.stderr)?;
     assert!(diagnostic.contains("--required <REQUIRED>"), "{diagnostic}");
@@ -83,14 +53,14 @@ async fn missing_required_argument_is_usage_error() -> Result<(), Failure> {
 #[tokio::test]
 async fn help_and_manual_work_without_required_arguments() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let output = timeout(Duration::from_secs(10), command(&folder).arg("--help").output()).await??;
+    let output = timeout(PATIENCE, command(&folder).arg("--help").output()).await??;
     assert_eq!(output.status.code(), Some(0));
     let help = core::str::from_utf8(&output.stdout)?;
     assert!(help.contains("Report effective CLI invocation and observe shutdown signals."), "{help}");
     assert!(help.contains("--required <REQUIRED>"), "{help}");
     assert!(help.contains("--manual <DIRECTORY>"), "{help}");
     let manual = folder.path().join("man");
-    let generated = timeout(Duration::from_secs(10), command(&folder).arg("--manual").arg(&manual).output()).await??;
+    let generated = timeout(PATIENCE, command(&folder).arg("--manual").arg(&manual).output()).await??;
     assert_eq!(generated.status.code(), Some(0), "{generated:?}");
     let printed = fs_err::tokio::read_to_string(manual.join("cli-fixture.1")).await?;
     assert!(printed.lines().any(|line| line.starts_with(".TH ") && (line.contains("cli-fixture") || line.contains("cli\\-fixture"))), "{printed}");
@@ -101,7 +71,7 @@ async fn help_and_manual_work_without_required_arguments() -> Result<(), Failure
 #[tokio::test]
 async fn completion_registers_the_program_without_invoking_work() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let output = timeout(Duration::from_secs(10), command(&folder).env("COMPLETE", "bash").output()).await??;
+    let output = timeout(PATIENCE, command(&folder).env("COMPLETE", "bash").output()).await??;
     assert_eq!(output.status.code(), Some(0));
     let script = core::str::from_utf8(&output.stdout)?;
     assert!(script.contains("complete ") && script.contains("cli-fixture"), "{script}");
@@ -178,14 +148,12 @@ async fn registered_signals_reach_work(#[case] signal: nix::sys::signal::Signal)
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut child = command(&folder).args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Failure::Missing(Missing::Stdout))?).lines();
-    let ready = timeout(Duration::from_secs(10), lines.next_line()).await??.ok_or(Failure::Missing(Missing::Ready))?;
-    let mut input = serde_json::Deserializer::from_str(&ready);
-    let actual: Value = serde_path_to_error::deserialize(&mut input)?;
-    input.end()?;
+    let ready = timeout(PATIENCE, lines.next_line()).await??.ok_or(Failure::Missing(Missing::Ready))?;
+    let actual = parsed(ready.as_bytes())?;
     assert_eq!(actual["required"], "go");
     let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Failure::Missing(Missing::Pid))?;
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal)?;
-    assert_eq!(timeout(Duration::from_secs(10), lines.next_line()).await??.as_deref(), Some("shutdown"));
-    assert_eq!(timeout(Duration::from_secs(10), child.wait()).await??.code(), Some(0));
+    assert_eq!(timeout(PATIENCE, lines.next_line()).await??.as_deref(), Some("shutdown"));
+    assert_eq!(timeout(PATIENCE, child.wait()).await??.code(), Some(0));
     Ok(())
 }

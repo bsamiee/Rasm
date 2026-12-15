@@ -12,7 +12,8 @@ use uom::si::temperature_interval::kelvin;
 use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::velocity::meter_per_second;
 
-use crate::climate::{Failure, Missing, place, reading};
+use crate::climate::{place, reading};
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,7 +93,7 @@ fn design_identifies_hot_month_range_and_wraps_coincident_wind_bearing() -> Resu
     assert_eq!(design.cooling.dry_bulb, [(Some(ThermodynamicTemperature::new::<degree_celsius>(32.0)), None); 3]);
     let (speed, direction) = design.cooling.coincident;
     assert_abs_diff_eq!(speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 7.0, epsilon = 1.0e-9);
-    let bearing = direction.ok_or(Failure::Missing(Missing::WindBearing))?.get::<degree>();
+    let bearing = direction.ok_or(Failure::Missing(Missing::WindDirection))?.get::<degree>();
     assert_abs_diff_eq!(bearing.min(360.0 - bearing), 0.0, epsilon = 1.0e-9);
     assert_eq!(design.extremes.wind, [Some(Velocity::new::<meter_per_second>(12.0)); 3]);
     Ok(())
@@ -121,9 +122,9 @@ fn design_heating_cooling_and_extreme_wind_percentiles_interpolate_inside_sample
     let records = (1_i8..=41)
         .flat_map(|day| (0..=23).map(move |start| (day, start)))
         .chain((0_i8..=15).map(|start| (42, start)))
-        .enumerate()
-        .map(|(index, (day, start))| -> Result<_, Failure> {
-            let index = f64::from(u16::try_from(index).map_err(|_| Failure::Missing(Missing::SampleIndex))?);
+        .zip(0_u16..)
+        .map(|((day, start), index)| -> Result<_, Failure> {
+            let index = f64::from(index);
             let date = civil::Date::new(2024, 1, 1)?.checked_add(jiff::Span::new().days(i64::from(day - 1)))?;
             Ok(Hour { wind_speed: Some(Velocity::new::<meter_per_second>(0.01 * index)), ..reading(date, start, 1, Some(0.05_f64.mul_add(index, -20.0)))? })
         })

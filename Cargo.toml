@@ -682,8 +682,6 @@ codegen-units = 1
 lto           = "thin"
 
 [profile.dist]
-inherits        = "release" # Separate from `release`, which `cargo dylint` builds lint libraries under with unwinding
-codegen-units   = 1
-lto             = "thin"
-panic           = "abort"   # The service manager restarts the process in place of tokio catching each task panic
-overflow-checks = true      # Overflow panics as a defect in place of wrapping to a wrong value
+inherits        = "bench" # Installs the codegen benchmarks measure, apart from `release`, where `cargo dylint` builds lint libraries with unwinding
+panic           = "abort" # The service manager restarts the process in place of tokio catching each task panic
+overflow-checks = true    # Overflow panics as a defect in place of wrapping to a wrong value

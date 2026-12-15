@@ -1,7 +1,6 @@
 use std::io;
 
 use camino::Utf8PathBuf;
-use nonempty_collections::NEVec;
 use proptest::{prop_assert_eq, property_test};
 use rasm_cli::{CommandError, Phase, decoded};
 use rstest::rstest;
@@ -10,29 +9,13 @@ use tempfile::TempDir;
 use tokio::runtime::Builder;
 use toml::Value;
 
+use crate::Failure;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, serde::Deserialize)]
 struct Config {
     ports: Vec<u16>,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Toml(#[from] toml::de::Error),
-    #[error("settings refused: {0:?}")]
-    Refused(NEVec<CommandError>),
-    #[error("fixture path is not UTF-8")]
-    Path,
-    #[error("expected a settings origin")]
-    Origin,
-    #[error("unexpectedly decoded out-of-range ports: {0:?}")]
-    Accepted(Vec<u16>),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

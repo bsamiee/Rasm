@@ -7,8 +7,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use proptest::property_test;
 use proptest::test_runner::TestCaseError;
-use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
-use rasm_solar_geometry::SolarError;
+use rasm_site::{Elevation, Place, Position};
 use rasm_weather::{Conditions, Exposure, Hour, Hours, Index, Limit, Limits, Refusal, Standard, WeatherError, adaptive, dew_point, equivalent, outdoor, pmv, psychrometrics, relative_humidity, utci};
 use rstest::rstest;
 use thermalcomfort::models::adaptive::AdaptiveOptions;
@@ -28,39 +27,7 @@ use uom::si::specific_volume::cubic_meter_per_kilogram;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::velocity::meter_per_second;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-enum Missing {
-    AdaptiveComfort,
-    AshraeLimits,
-    DewPoint,
-    EnLimits,
-    EquivalentTemperature,
-    OutdoorConditions,
-    OutdoorObservation,
-    PredictedMeanVote,
-    PsychrometricState,
-    Utci,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error(transparent)]
-    Weather(#[from] WeatherError),
-    #[error(transparent)]
-    Solar(#[from] SolarError),
-    #[error(transparent)]
-    Site(#[from] SiteError),
-    #[error(transparent)]
-    Elevation(#[from] ElevationError),
-    #[error(transparent)]
-    Time(#[from] jiff::Error),
-    #[error("missing {0:?}")]
-    Missing(Missing),
-}
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

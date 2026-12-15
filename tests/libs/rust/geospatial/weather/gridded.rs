@@ -4,7 +4,7 @@ use std::io::Cursor;
 use approx::assert_abs_diff_eq;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
+use rasm_site::{Elevation, Place, Position};
 use rasm_weather::gridded::{Sampled, read};
 use rasm_weather::{Hour, Hours, Refusal, WeatherError};
 use rstest::rstest;
@@ -14,6 +14,8 @@ use uom::si::length::{meter, millimeter};
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 use uom::si::velocity::meter_per_second;
+
+use crate::{Failure, Missing};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,18 +31,6 @@ enum Conformal {
     Polar,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Missing {
-    DeterministicForecast,
-    Precipitation,
-    Site,
-    Temperature,
-    ThreeForecastHours,
-    TwoForecastHours,
-    WindBearing,
-    WindSpeed,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Grid {
@@ -53,24 +43,6 @@ struct Grid {
 enum Forecast {
     Instant(u8),
     Statistic { start: u8, end: u8, process: u8 },
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error(transparent)]
-    Weather(#[from] WeatherError),
-    #[error(transparent)]
-    Site(#[from] SiteError),
-    #[error(transparent)]
-    Elevation(#[from] ElevationError),
-    #[error(transparent)]
-    Time(#[from] jiff::Error),
-    #[error(transparent)]
-    Integer(#[from] core::num::TryFromIntError),
-    #[error("missing expected {0:?}")]
-    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -186,8 +158,8 @@ fn geographic_cells_interpolate_across_the_closing_meridian(#[case] longitude: f
     let messages = [1, 2].into_iter().map(|lead| message(&grid, [0, 0, 2], Forecast::Instant(lead), None, 270.0, &[0, 9, 18, 6, 10, 19, 28, 16])).try_collect::<Vec<_>>()?;
     let hours = sampled(0.0, longitude, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
-    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -210,8 +182,8 @@ fn rotated_grid_samples_in_native_coordinates_and_respects_vector_basis(#[case] 
         .try_collect::<Vec<_>>()?;
     let hours = sampled(0.0, 90.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
-    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), 287.0, epsilon = 1.0e-10);
-    let bearing = later.wind_direction.ok_or(Failure::Missing(Missing::WindBearing))?.get::<degree>();
+    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), 287.0, epsilon = 1.0e-10);
+    let bearing = later.wind_direction.ok_or(Failure::Missing(Missing::WindDirection))?.get::<degree>();
     assert_abs_diff_eq!((bearing - expected_bearing + 180.0).rem_euclid(360.0) - 180.0, 0.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(later.wind_speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-10);
     Ok(())
@@ -231,7 +203,7 @@ fn conformal_grids_rotate_winds_by_meridian_convergence(#[case] kind: Conformal,
     let hours = sampled(60.0, 30.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.wind_speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(later.wind_direction.ok_or(Failure::Missing(Missing::WindBearing))?.get::<degree>(), expected, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(later.wind_direction.ok_or(Failure::Missing(Missing::WindDirection))?.get::<degree>(), expected, epsilon = 1.0e-6);
     Ok(())
 }
 
@@ -313,7 +285,7 @@ fn mercator_interpolates_the_symmetric_projected_cell_between_other_grids() -> R
     let hours = sampled(0.0, 10.0, messages)?;
     let [earlier, midpoint, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<3>().ok_or(Failure::Missing(Missing::ThreeForecastHours))?;
     assert_eq!(earlier.dry_bulb.map(|value| value.get::<kelvin>()), Some(280.0));
-    assert_abs_diff_eq!(midpoint.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), 285.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(midpoint.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), 285.0, epsilon = 1.0e-10);
     assert_eq!(later.dry_bulb.map(|value| value.get::<kelvin>()), Some(290.0));
     Ok(())
 }

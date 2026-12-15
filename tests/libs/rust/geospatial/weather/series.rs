@@ -5,8 +5,8 @@ use approx::assert_abs_diff_eq;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_site::{Elevation, ElevationError, Place, Position, SiteError};
-use rasm_solar_geometry::{SolarError, position};
+use rasm_site::{Elevation, Place, Position};
+use rasm_solar_geometry::position;
 use rasm_weather::{Defect, Hour, Hours, Refusal, WeatherError, completed, elevated, resampled};
 use rstest::rstest;
 use uom::si::angle::degree;
@@ -18,40 +18,7 @@ use uom::si::ratio::ratio;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::time::second;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-enum Missing {
-    DewPoint,
-    DiffuseIrradiance,
-    DirectIrradiance,
-    DryBulb,
-    EarthSunDistance,
-    ExtraterrestrialHorizontal,
-    ExtraterrestrialNormal,
-    Infrared,
-    Precipitation,
-    Pressure,
-    WindDirection,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error(transparent)]
-    Site(#[from] SiteError),
-    #[error(transparent)]
-    Elevation(#[from] ElevationError),
-    #[error(transparent)]
-    Solar(#[from] SolarError),
-    #[error(transparent)]
-    Weather(#[from] WeatherError),
-    #[error(transparent)]
-    Time(#[from] jiff::Error),
-    #[error("missing {0:?}")]
-    Missing(Missing),
-}
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -20,7 +20,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, prompt, prompt_router, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{Semaphore, watch};
 use tokio::time;
 use tokio_stream::wrappers::WatchStream;
@@ -168,12 +168,56 @@ impl Everything {
 
     #[tool(description = "Tests elicitation with default values per SEP-1034")]
     async fn test_elicitation_sep1034_defaults(context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        asked(context, "Please provide values (all have defaults)", include_str!("fixture/sep1034-defaults.json")).await
+        asked(
+            context,
+            "Please provide values (all have defaults)",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "User's name", "default": "John Doe" },
+                    "age": { "type": "integer", "description": "User's age", "default": 30 },
+                    "score": { "type": "number", "description": "User's score", "default": 95.5 },
+                    "status": { "type": "string", "description": "User's status", "enum": ["active", "inactive", "pending"], "default": "active" },
+                    "verified": { "type": "boolean", "description": "Verification status", "default": true }
+                }
+            }),
+        )
+        .await
     }
 
     #[tool(description = "Tests elicitation with enum schema improvements per SEP-1330")]
     async fn test_elicitation_sep1330_enums(context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        asked(context, "Test enum schema improvements", include_str!("fixture/sep1330-enums.json")).await
+        asked(
+            context,
+            "Test enum schema improvements",
+            json!({
+                "type": "object",
+                "properties": {
+                    "untitledSingle": { "type": "string", "enum": ["option1", "option2", "option3"] },
+                    "titledSingle": {
+                        "type": "string",
+                        "oneOf": [
+                            { "const": "value1", "title": "First Option" },
+                            { "const": "value2", "title": "Second Option" },
+                            { "const": "value3", "title": "Third Option" }
+                        ]
+                    },
+                    "legacyEnum": { "type": "string", "enum": ["opt1", "opt2", "opt3"], "enumNames": ["Option One", "Option Two", "Option Three"] },
+                    "untitledMulti": { "type": "array", "items": { "type": "string", "enum": ["option1", "option2", "option3"] } },
+                    "titledMulti": {
+                        "type": "array",
+                        "items": {
+                            "anyOf": [
+                                { "const": "value1", "title": "First Choice" },
+                                { "const": "value2", "title": "Second Choice" },
+                                { "const": "value3", "title": "Third Choice" }
+                            ]
+                        }
+                    }
+                }
+            }),
+        )
+        .await
     }
 
     #[tool(description = "Fails unless the client declared the sampling capability")]
@@ -275,10 +319,8 @@ impl Everything {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn asked(context: RequestContext<RoleServer>, message: &str, schema: &str) -> Result<String, ErrorData> {
-    let mut decoder = serde_json::Deserializer::from_str(schema);
-    let requested_schema = serde_path_to_error::deserialize(&mut decoder).map_err(rasm_mcp::fail)?;
-    decoder.end().map_err(rasm_mcp::fail)?;
+async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value) -> Result<String, ErrorData> {
+    let requested_schema = serde_path_to_error::deserialize(schema).map_err(rasm_mcp::fail)?;
     let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
     let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
     Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
