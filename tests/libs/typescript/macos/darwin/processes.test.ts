@@ -3,6 +3,7 @@ import { assert, describe, expect, it, vi } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { ByteSize, DateTime, Duration, Effect, Option } from 'effect';
@@ -66,7 +67,7 @@ const fixture = Effect.fnUntraced(function* (options: { readonly invocation?: Bu
             },
         }),
     );
-    const service = yield* Processes.make.pipe(Effect.provideService(Ffi, { ...native, ffi: { ...native.ffi, getUint32: () => 1 }, symbols: { ...native.symbols, mach_task_self_: () => 1n } }), Effect.provideService(CoreFoundation, cf));
+    const service = yield* Processes.make.pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.provideService(Ffi, { ...native, ffi: { ...native.ffi, getUint32: () => 1 }, symbols: { ...native.symbols, mach_task_self_: () => 1n } }), Effect.provideService(CoreFoundation, cf));
     return { service, functions, cf };
 });
 

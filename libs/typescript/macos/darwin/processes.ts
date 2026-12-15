@@ -1,8 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Function, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Function, Option, PlatformError, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
+import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ const decodeSigningNumbers = Schema.decodeEffect(SigningNumbers);
 
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
-        const [{ ffi, functions, symbols, checkErrno, checkMach }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const [{ ffi, functions, symbols, checkErrno, checkMach }, cf, notifications] = yield* Effect.all([Ffi, CoreFoundation, Notifications]);
         const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDTASKINFO, PROC_PIDLISTFDS, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT } = sdk.constants;
         const call = (method: string, syscall: { readonly name: string }, target: number | string | ProcessIdentity): Parameters<Ffi['Service']['failPosix']>[0] => ({
             module: Processes.key,
@@ -39,7 +40,8 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             syscall: syscall.name,
             pathOrDescriptor: Predicate.isString(target) || Predicate.isNumber(target) ? target : target.pid,
         });
-        const { mach_task_self_ } = symbols;
+        const { DISPATCH_PROC_EXEC, DISPATCH_PROC_EXIT } = sdk.enumerations.dispatch_source_proc_flags_t;
+        const { mach_task_self_, _dispatch_source_type_proc } = symbols;
         const task = ffi.getUint32(mach_task_self_());
         const timebase = new Uint32Array(2);
         yield* checkMach(call('make', functions.mach_timebase_info, 'mach_timebase_info'), () => functions.mach_timebase_info(timebase));
@@ -157,6 +159,15 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 ),
             ),
             instance,
+            watch: (pid: number) =>
+                Stream.unwrap(
+                    Effect.gen(function* () {
+                        const name = `${Processes.key}/${pid}`;
+                        const posted = yield* notifications.watch([name]);
+                        yield* notifications.relay(name, { type: _dispatch_source_type_proc(), handle: BigInt(pid), mask: BigInt(DISPATCH_PROC_EXEC) | BigInt(DISPATCH_PROC_EXIT) });
+                        return instance(pid).pipe(Stream.fromEffect, Stream.concat(Stream.mapEffect(posted, () => instance(pid))), Stream.changes);
+                    }),
+                ),
             invocation: Effect.fnUntraced(function* (process: ProcessIdentity) {
                 const read = (area: Buffer | null) => {
                     const length = BigUint64Array.of(BigInt(area?.byteLength ?? 0));

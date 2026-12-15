@@ -3,6 +3,7 @@ import { benchmarkProvider } from '@rasm/bench/provider';
 import { Sampler } from '@rasm/bench/sampler';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { Array, Cause, Effect, Layer } from 'effect';
 
@@ -36,7 +37,7 @@ const provider = benchmarkProvider(
             const floor = retired(Sampler.empty(subject.cycle.mode));
             const samples = yield* subject.phase(Effect.forEach(Array.range(1, SAMPLES), () => Effect.zipWith(subject.iteration?.(work) ?? work, floor, (measured, empty) => Math.max(measured - empty, 0) / ops)));
             return [value, { host: { pCoreRatio }, metrics: { instructions: { samples, unit: 'count', polarity: 'lower' as const, budget: 'instructions' as const } } }] as const;
-        }).pipe(Effect.provide(Layer.effect(Processes, Processes.make).pipe(Layer.provide(Layer.effect(CoreFoundation, CoreFoundation.make)), Layer.provide(Layer.effect(Ffi, Ffi.make))))),
+        }).pipe(Effect.provide(Layer.effect(Processes, Processes.make).pipe(Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make)]), Layer.provide(Layer.effect(Ffi, Ffi.make))))),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

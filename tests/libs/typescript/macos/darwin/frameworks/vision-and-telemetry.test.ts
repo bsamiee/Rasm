@@ -239,7 +239,7 @@ it.effect(
             fields,
             units: { vm_kernel_page_size: pages },
         } = sdk.structs.vm_statistics64;
-        const context = yield* withFfi(KernelStatistics.pipe(Layer.provide(Layer.effect(Processes, Processes.make)), Layer.provide(coreFoundation)), (native) =>
+        const context = yield* withFfi(KernelStatistics.pipe(Layer.provide(Layer.effect(Processes, Processes.make)), Layer.provide(notifications)), (native) =>
             Effect.succeed({
                 ...native,
                 ffi: { ...native.ffi, getUint64: (pointer, offset = 0) => (pointer === 0n ? 4096n : native.ffi.getUint64(pointer, offset)) },

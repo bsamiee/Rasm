@@ -64,6 +64,28 @@ class Notifications extends Context.Service<Notifications>()('@rasm/darwin/notif
                     check: readCheck('check', name, token),
                 };
             }),
+            relay: (name: string, { type, handle, mask }: { readonly type: bigint; readonly handle: bigint; readonly mask: bigint }) =>
+                Effect.acquireRelease(
+                    checkErrno(
+                        call('relay', functions.strdup, name),
+                        () => functions.strdup(name),
+                        (context) => context === 0n,
+                    ).pipe(
+                        Effect.map((context) => {
+                            const source = functions.dispatch_source_create(type, handle, mask, functions.dispatch_get_global_queue(BigInt(sdk.constants.DISPATCH_QUEUE_PRIORITY_DEFAULT), 0n));
+                            functions.dispatch_set_context(source, context);
+                            functions.dispatch_set_finalizer_f(source, functions.free.pointer);
+                            functions.dispatch_source_set_event_handler_f(source, functions.notify_post.pointer);
+                            functions.dispatch_activate(source);
+                            return source;
+                        }),
+                    ),
+                    (source) =>
+                        Effect.sync(() => {
+                            functions.dispatch_source_cancel(source);
+                            functions.dispatch_release(source);
+                        }),
+                ).pipe(Effect.asVoid),
             watch: Effect.fnUntraced(function* (names: Array.NonEmptyReadonlyArray<string>) {
                 const unique = Array.dedupe(names);
                 yield* Effect.forEach(unique, (name) => Effect.scoped(acquireToken(call('watch', functions.notify_register_check, name), (held) => functions.notify_register_check(name, held))));

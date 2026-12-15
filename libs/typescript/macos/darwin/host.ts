@@ -76,34 +76,13 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                     yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(bridge)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, bridge) }))), (observer) =>
                         Effect.sync(() => functions.darwin_low_power_mode_stop(observer)),
                     );
-                    yield* Effect.acquireRelease(
-                        checkErrno(
-                            call(method, functions.strdup, bridge),
-                            () => functions.strdup(bridge),
-                            (context) => context === 0n,
-                        ).pipe(
-                            Effect.map((context) => {
-                                const source = functions.dispatch_source_create(
-                                    _dispatch_source_type_memorypressure(),
-                                    0n,
-                                    Record.values(dispatch_source_memorypressure_flags_t)
-                                        .map(BigInt)
-                                        .reduce((bits, flag) => bits | flag, 0n),
-                                    functions.dispatch_get_global_queue(BigInt(sdk.constants.DISPATCH_QUEUE_PRIORITY_DEFAULT), 0n),
-                                );
-                                functions.dispatch_set_context(source, context);
-                                functions.dispatch_set_finalizer_f(source, functions.free.pointer);
-                                functions.dispatch_source_set_event_handler_f(source, functions.notify_post.pointer);
-                                functions.dispatch_activate(source);
-                                return source;
-                            }),
-                        ),
-                        (source) =>
-                            Effect.sync(() => {
-                                functions.dispatch_source_cancel(source);
-                                functions.dispatch_release(source);
-                            }),
-                    );
+                    yield* notifications.relay(bridge, {
+                        type: _dispatch_source_type_memorypressure(),
+                        handle: 0n,
+                        mask: Record.values(dispatch_source_memorypressure_flags_t)
+                            .map(BigInt)
+                            .reduce((bits, flag) => bits | flag, 0n),
+                    });
                     return read.pipe(Stream.fromEffect, Stream.concat(Stream.mapEffect(posted, () => read)), Stream.changes);
                 }),
             );
