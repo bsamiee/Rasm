@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets;
@@ -13,7 +14,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Widgets;
 [SupportedOSPlatform("macos")]
 public class HostsBenchmarks {
     private RhinoDoc? _document;
-    private WidgetHost.Overlay? _host;
+    private Residence.Overlay? _host;
     private EnvIO? _scope;
     private Widget? _grid;
     private ulong _expected;
@@ -23,18 +24,18 @@ public class HostsBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _ = Grasshopper2BenchPlugIn.EnsureLoaded();
         _scope = EnvIO.New(token: CancellationToken.None);
-        _ = RhinoBenchHost.Run(Grasshopper2BenchPlugIn.BindNativeSession().OnUiThread().Scoped(_scope));
+        _ = RhinoBenchHost.Run(RhinoBenchHost.Native.Scoped(Some(_scope)));
         _document = RhinoBenchHost.OpenDocument();
-        _host = new WidgetHost.Overlay { Document = Some(_document) };
+        _host = new Residence.Overlay { Document = Some(_document) };
         _grid = WidgetFixtures.Gridlines(Primitives);
         _expected = DigestValidator.RequireNonZeroDigest(Label, Digest(Show()));
     }
 
     [Benchmark]
     public BoundingBox Show()
-        => RhinoBenchHost.Run(Hosts.Show(WidgetFixtures.Static, _ => ProceduralFixtures.Required(_grid), ProceduralFixtures.Required(_host))
+        => RhinoBenchHost.Run(new WidgetDefinition<Unit>(_ => ProceduralFixtures.Required(_grid))
+            .Show(new WidgetSource<Unit>.State(WidgetFixtures.Static, ProceduralFixtures.Required(_host)))
             .Bind(static shown => shown.Bounds)
             .Bracket());
 
@@ -44,7 +45,7 @@ public class HostsBenchmarks {
             DigestValidator.RequireEqual(Label, _expected, Digest(Show()));
             _ = DisplayBenchHarness.RequireCleanAudit(ProceduralFixtures.Required(_document), nameof(HostsBenchmarks));
         } finally {
-            _ = RhinoBenchHost.OnUiThread(() => _scope?.Dispose());
+            _ = RhinoBenchHost.OnMainThread(() => _scope?.Dispose());
             _ = Optional(_document).Map(RhinoBenchHost.CloseDocument);
         }
     }

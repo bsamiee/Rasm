@@ -1,4 +1,4 @@
-using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
@@ -15,9 +15,8 @@ public sealed class PoolTests {
             throw new InvalidOperationException();
         }, 7d));
 
-        values.Reserve(2);
         values.Add(2, static (sample, target) => target[0] = sample, 3d);
         values.Add(Seq(4d, 5d), static sample => sample * 2d);
-        Assert.Equal([4d, 0d, 0d, 3d, 0d, 8d, 10d], values.Rows);
+        Assert.Equal([4d, 3d, 0d, 8d, 10d], values.Rows);
     }
 }

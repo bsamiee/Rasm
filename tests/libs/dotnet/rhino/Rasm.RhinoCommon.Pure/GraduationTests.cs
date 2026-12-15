@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing.Quantities;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -9,7 +10,7 @@ namespace Rasm.RhinoCommon.Pure.Tests;
 public sealed class GraduationTests {
     [Fact]
     public void GraduationSeriesAreStrictlyMonotonicWithPositiveDivisions() {
-        Seq<Graduation> numbers = Graduation.Number(decimals: 2, span: 100d, new ValueFormat.Length());
+        Seq<Graduation> numbers = Graduation.Number(decimals: 2, span: 100d, new Quantity.Length());
         AssertMonotonic(numbers);
         Assert.Equal(0.01d, numbers[0].Step, precision: 12);
         Assert.True(numbers[^1].Step >= 100d);
@@ -18,7 +19,7 @@ public sealed class GraduationTests {
             AssertMonotonic(Graduation.Angular(format));
             Seq<Graduation> compass = Graduation.Compass(format);
             AssertMonotonic(compass);
-            ValueFormat.Item cardinal = Assert.IsType<ValueFormat.Item>(compass[^1].Format);
+            ReadoutFormat.Named cardinal = Assert.IsType<ReadoutFormat.Named>(compass[^1].Format);
             Assert.Equal(Math.PI / 4d, compass[^1].Step, precision: 12);
             Assert.Equal(["N", "NE", "E", "SE", "S", "SW", "W", "NW"], cardinal.Labels);
         });

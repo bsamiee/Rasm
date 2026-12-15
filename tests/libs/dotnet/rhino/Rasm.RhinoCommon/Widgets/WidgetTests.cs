@@ -1,15 +1,16 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests.UI;
+namespace Rasm.RhinoCommon.Tests.Widgets;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class WidgetTests(Fixtures fixtures) {
@@ -18,19 +19,21 @@ public sealed class WidgetTests(Fixtures fixtures) {
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await RhinoHost.RunAsync(NativeHost.With(
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from changes in atomIO(Seq<Point3d>())
-            let binding = new WidgetBinding<Point3d>(IO.pure(Point3d.Origin), edit =>
-                edit.Applied.Traverse(change => IO.lift(() => {
-                    Point3d point = change(Point3d.Origin).ThrowIfFail();
-                    changes.Swap(prior => prior.Add(point));
-                    Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
-                    Assert.True(doc.Objects.Delete(id, quiet: true));
-                })).As().Map(unit)) {
-                Changed = Some(new HostEvent<Unit>(nameof(released), (_, _) => use(() => released, static completion => ignore(completion.TrySetResult())).Map(unit))),
-                Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
-            }
-            from shown in Hosts.Show(binding, static _ => new Part(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))), new WidgetHost.ObjectHost(doc, "Test widget", "Test widgets"))
+            let source = new StateSource<Point3d>(IO.pure(Seq(Point3d.Origin)), Source.empty<Unit>(), commit => IO.lift(() => {
+                Point3d point = commit.Change(Point3d.Origin).ThrowIfFail();
+                changes.Swap(prior => prior.Add(point));
+                Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
+                Assert.True(doc.Objects.Delete(id, quiet: true));
+            }))
+            from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
+                .Show(new WidgetSource<Point3d>.State(source, new Residence.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
+                    Responses = new ObjectResponses<Point3d> {
+                        Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
+                        Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult()))),
+                    },
+                })
             from bounds in shown.Bounds
             from edited in IO.lift(() => {
                 Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
@@ -40,7 +43,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from verified in IO.lift(() => {
                 Assert.Equal(new Point3d(3, 0, 0), Assert.Single(changes.Value));
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
-            }).OnUiThread()
+            }).OnMainThread
             from discarded in IO.liftVAsync(async environment => (await shown.Bounds.RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from missing in IO.lift(() => Assert.Equal(RhinoReason.Missing, discarded.Reason))
             select unit));
