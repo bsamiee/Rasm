@@ -31,6 +31,6 @@ cp -a --reflink=auto "${mirror}/." "${work}/"
 git -C "${work}" apply "${PWD}/bindings.patch"
 work="${work}" awk '{ print >>(ENVIRON["work"] "/" FILENAME) }' config-override*.h
 ln -s "${PWD}/node_modules" "${work}/node_modules"
-EM_CACHE="${cache}/emscripten" make --jobs --directory "${work}" --old-file node_modules CXX="${|type -P sccache >/dev/null && REPLY='sccache em++' || REPLY='em++';}"
+EM_CACHE="${cache}/emscripten" make --jobs --directory "${work}" --old-file node_modules CXX=em++
 mkdir -p dist
 mv --exchange --no-copy -T -- "${work}/dist" dist

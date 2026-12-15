@@ -6,9 +6,182 @@ trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s\n" "${BASH_COMMAND}" "
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 readonly CRATE=icu_capi
+declare -ar BAKED_MARKERS=(
+    CaseMapUnfoldV1
+    CaseMapV1
+    LocaleAliasesV1
+    LocaleExemplarCharactersAuxiliaryV1
+    LocaleExemplarCharactersIndexV1
+    LocaleExemplarCharactersMainV1
+    LocaleExemplarCharactersNumbersV1
+    LocaleExemplarCharactersPunctuationV1
+    LocaleLikelySubtagsExtendedV1
+    LocaleLikelySubtagsLanguageV1
+    LocaleLikelySubtagsScriptRegionV1
+    LocaleParentsV1
+    LocaleScriptDirectionV1
+    PropertyBinaryAlnumV1
+    PropertyBinaryAlphabeticV1
+    PropertyBinaryAsciiHexDigitV1
+    PropertyBinaryBasicEmojiV1
+    PropertyBinaryBidiControlV1
+    PropertyBinaryBidiMirroredV1
+    PropertyBinaryBlankV1
+    PropertyBinaryCasedV1
+    PropertyBinaryCaseIgnorableV1
+    PropertyBinaryCaseSensitiveV1
+    PropertyBinaryChangesWhenCasefoldedV1
+    PropertyBinaryChangesWhenCasemappedV1
+    PropertyBinaryChangesWhenLowercasedV1
+    PropertyBinaryChangesWhenNfkcCasefoldedV1
+    PropertyBinaryChangesWhenTitlecasedV1
+    PropertyBinaryChangesWhenUppercasedV1
+    PropertyBinaryDashV1
+    PropertyBinaryDefaultIgnorableCodePointV1
+    PropertyBinaryDeprecatedV1
+    PropertyBinaryDiacriticV1
+    PropertyBinaryEmojiComponentV1
+    PropertyBinaryEmojiModifierBaseV1
+    PropertyBinaryEmojiModifierV1
+    PropertyBinaryEmojiPresentationV1
+    PropertyBinaryEmojiV1
+    PropertyBinaryExtendedPictographicV1
+    PropertyBinaryExtenderV1
+    PropertyBinaryFullCompositionExclusionV1
+    PropertyBinaryGraphV1
+    PropertyBinaryGraphemeBaseV1
+    PropertyBinaryGraphemeExtendV1
+    PropertyBinaryGraphemeLinkV1
+    PropertyBinaryHexDigitV1
+    PropertyBinaryHyphenV1
+    PropertyBinaryIdCompatMathContinueV1
+    PropertyBinaryIdCompatMathStartV1
+    PropertyBinaryIdContinueV1
+    PropertyBinaryIdeographicV1
+    PropertyBinaryIdsBinaryOperatorV1
+    PropertyBinaryIdStartV1
+    PropertyBinaryIdsTrinaryOperatorV1
+    PropertyBinaryIdsUnaryOperatorV1
+    PropertyBinaryJoinControlV1
+    PropertyBinaryLogicalOrderExceptionV1
+    PropertyBinaryLowercaseV1
+    PropertyBinaryMathV1
+    PropertyBinaryModifierCombiningMarkV1
+    PropertyBinaryNfcInertV1
+    PropertyBinaryNfdInertV1
+    PropertyBinaryNfkcInertV1
+    PropertyBinaryNfkdInertV1
+    PropertyBinaryNoncharacterCodePointV1
+    PropertyBinaryPatternSyntaxV1
+    PropertyBinaryPatternWhiteSpaceV1
+    PropertyBinaryPrependedConcatenationMarkV1
+    PropertyBinaryPrintV1
+    PropertyBinaryQuotationMarkV1
+    PropertyBinaryRadicalV1
+    PropertyBinaryRegionalIndicatorV1
+    PropertyBinarySegmentStarterV1
+    PropertyBinarySentenceTerminalV1
+    PropertyBinarySoftDottedV1
+    PropertyBinaryTerminalPunctuationV1
+    PropertyBinaryUnifiedIdeographV1
+    PropertyBinaryUppercaseV1
+    PropertyBinaryVariationSelectorV1
+    PropertyBinaryWhiteSpaceV1
+    PropertyBinaryXdigitV1
+    PropertyBinaryXidContinueV1
+    PropertyBinaryXidStartV1
+    PropertyEnumBidiClassV1
+    PropertyEnumBidiMirroringGlyphV1
+    PropertyEnumBlockV1
+    PropertyEnumCanonicalCombiningClassV1
+    PropertyEnumEastAsianWidthV1
+    PropertyEnumGeneralCategoryV1
+    PropertyEnumGraphemeClusterBreakV1
+    PropertyEnumHangulSyllableTypeV1
+    PropertyEnumIndicConjunctBreakV1
+    PropertyEnumIndicSyllabicCategoryV1
+    PropertyEnumJoiningGroupV1
+    PropertyEnumJoiningTypeV1
+    PropertyEnumLineBreakV1
+    PropertyEnumNumericTypeV1
+    PropertyEnumScriptV1
+    PropertyEnumSentenceBreakV1
+    PropertyEnumVerticalOrientationV1
+    PropertyEnumWordBreakV1
+    PropertyNameLongBidiClassV1
+    PropertyNameLongBlockV1
+    PropertyNameLongCanonicalCombiningClassV1
+    PropertyNameLongEastAsianWidthV1
+    PropertyNameLongGeneralCategoryV1
+    PropertyNameLongGraphemeClusterBreakV1
+    PropertyNameLongHangulSyllableTypeV1
+    PropertyNameLongIndicConjunctBreakV1
+    PropertyNameLongIndicSyllabicCategoryV1
+    PropertyNameLongJoiningGroupV1
+    PropertyNameLongJoiningTypeV1
+    PropertyNameLongLineBreakV1
+    PropertyNameLongNumericTypeV1
+    PropertyNameLongScriptV1
+    PropertyNameLongSentenceBreakV1
+    PropertyNameLongVerticalOrientationV1
+    PropertyNameLongWordBreakV1
+    PropertyNameParseBidiClassV1
+    PropertyNameParseBlockV1
+    PropertyNameParseCanonicalCombiningClassV1
+    PropertyNameParseEastAsianWidthV1
+    PropertyNameParseGeneralCategoryMaskV1
+    PropertyNameParseGeneralCategoryV1
+    PropertyNameParseGraphemeClusterBreakV1
+    PropertyNameParseHangulSyllableTypeV1
+    PropertyNameParseIndicConjunctBreakV1
+    PropertyNameParseIndicSyllabicCategoryV1
+    PropertyNameParseJoiningGroupV1
+    PropertyNameParseJoiningTypeV1
+    PropertyNameParseLineBreakV1
+    PropertyNameParseNumericTypeV1
+    PropertyNameParseScriptV1
+    PropertyNameParseSentenceBreakV1
+    PropertyNameParseVerticalOrientationV1
+    PropertyNameParseWordBreakV1
+    PropertyNameShortBidiClassV1
+    PropertyNameShortBlockV1
+    PropertyNameShortCanonicalCombiningClassV1
+    PropertyNameShortEastAsianWidthV1
+    PropertyNameShortGeneralCategoryV1
+    PropertyNameShortGraphemeClusterBreakV1
+    PropertyNameShortHangulSyllableTypeV1
+    PropertyNameShortIndicConjunctBreakV1
+    PropertyNameShortIndicSyllabicCategoryV1
+    PropertyNameShortJoiningGroupV1
+    PropertyNameShortJoiningTypeV1
+    PropertyNameShortLineBreakV1
+    PropertyNameShortNumericTypeV1
+    PropertyNameShortScriptV1
+    PropertyNameShortSentenceBreakV1
+    PropertyNameShortVerticalOrientationV1
+    PropertyNameShortWordBreakV1
+    PropertyScriptWithExtensionsV1
+    SegmenterBreakGraphemeClusterV1
+    SegmenterBreakGraphemeClusterV2
+    SegmenterBreakLineOverrideV2
+    SegmenterBreakLineV1
+    SegmenterBreakLineV2
+    SegmenterBreakLineV3
+    SegmenterBreakSentenceOverrideV1
+    SegmenterBreakSentenceOverrideV2
+    SegmenterBreakSentenceV1
+    SegmenterBreakSentenceV2
+    SegmenterBreakWordOverrideV1
+    SegmenterBreakWordV1
+    SegmenterBreakWordV2
+    SegmenterDictionaryAutoV2
+    SegmenterDictionaryExtendedV2
+    SegmenterLstmAutoV1
+    SegmenterUnihanRadicalV1
+)
 declare -ar Build=(
     cargo rustc --locked --crate-type=cdylib --no-default-features
-    --features=std,compiled_data,buffer_provider,properties,segmenter,locale,casemap,icu_segmenter/unstable
+    '--features=std,compiled_data,buffer_provider,properties,segmenter,locale,casemap,icu_segmenter/unstable'
 )
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -54,8 +227,7 @@ rule: { kind: string, pattern: \$SOURCE, regex: '^.\./' }
 transform: { MODULE: { replace: { source: \$SOURCE, replace: '^.(.+?)(\.d\.ts|\.mjs)?.\$', by: \$1.mjs } } }
 fix: \"'\$MODULE'\"" src bindings/js
 export CARGO_TARGET_DIR=${cache}/target
-"${Build[@]}" -- --emit "link=${work}/markers"
-icu4x-datagen --format baked --markers-for-bin "${work}/markers" --locales full --segmenter-models cjdict --out data
+icu4x-datagen --format baked --markers "${BAKED_MARKERS[@]}" --locales full --segmenter-models cjdict --out data
 icu4x-datagen \
     --format blob \
     --markers SegmenterBreakGraphemeClusterV1 SegmenterBreakLineV3 SegmenterBreakWordV1 SegmenterBreakWordOverrideV1 \
@@ -82,12 +254,15 @@ export const dictionaries = DataProvider.fromByteSlice(globalThis.process?.getBu
 printf '%s\n' "import type { DataProvider } from './lib/DataProvider.mjs';
 export declare const dictionaries: DataProvider;" >"${output}/dictionaries.d.mts"
 cd "${output}/lib"
-fd -e d.ts -x mv -- {} {.}.mts
+fd -e d.ts -x mv -- '{}' '{.}.mts'
+"${binaryen}/bin/wasm-dis" "../${CRATE}.wasm" | rg --no-config -o '^\s*\(export "(\w+)"' -r '$1' >"${work}/exports"
+rg --no-config -o -r '$1' 'wasm\.(icu4x_\w+)' -g '*.mjs' . >"${work}/calls"
+rg --no-config -o -r '$1' "from [\"']\./([\w-]+)\.mjs[\"']" -g '!index.*' . >"${work}/imports"
 rg --no-config --files -g '*.mjs' -g '!index.mjs' . |
     jq -nrR \
-        --arg exports "${ "${binaryen}/bin/wasm-dis" "../${CRATE}.wasm" | rg --no-config -o '^\s*\(export "(\w+)"' -r '$1';}" \
-        --arg calls "${ rg --no-config -o -r '$1' 'wasm\.(icu4x_\w+)' -g '*.mjs' .;}" \
-        --arg imports "${ rg --no-config -o -r '$1' "from [\"']\./([\w-]+)\.mjs[\"']" -g '!index.*' .;}" '
+        --rawfile exports "${work}/exports" \
+        --rawfile calls "${work}/calls" \
+        --rawfile imports "${work}/imports" '
         def edges: split("\n") | map(capture("^\\./(?<from>[^.]+)[^:]*:(?<to>.+)$"));
         def grow($graph): [.[], (.[] | $graph[.][]?)] | unique;
         ($exports | split("\n") | INDEX(.)) as $exported
@@ -99,6 +274,7 @@ rg --no-config --files -g '*.mjs' -g '!index.mjs' . |
         | .[]' |
     mapfile -t dead
 rm -f -- "${dead[@]/%/.mjs}" "${dead[@]/%/.d.mts}"
-sd -A "^[^\n]*[\"']\./(?:${|local IFS='|' && REPLY=${dead[*]};})\.mjs[\"'][^\n]*\n" '' index.mjs index.d.mts
+printf -v alternation '%s|' "${dead[@]}"
+sd -A "^[^\n]*[\"']\./(?:${alternation%|})\.mjs[\"'][^\n]*\n" '' index.mjs index.d.mts
 mkdir -p "${root}/dist"
 mv --exchange --no-copy -T -- "${output}" "${root}/dist"
