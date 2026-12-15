@@ -20,8 +20,6 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONSTRUCTION]
 
-    private const float Continuity = 0.6f;
-
     internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
 
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
@@ -97,7 +95,7 @@ internal abstract class Outline : IDisposable {
         => key.Shape switch {
             Shape.Rounded or Shape.Capsule => Radii(key.Corners, key.Frame, key.Offset).Using(radii => Built(key.Curve.Map<Action<SKPathBuilder>>(
                 circular: path => path.AddRoundRect(radii, SKPathDirection.Clockwise),
-                continuous: path => Continuous(path, radii, Continuity)))),
+                continuous: path => Continuous(path, radii)))),
             Shape.Outlined outlined => Offset(Built(path => path.AddPath(outlined.Path, ImageFit.Mapping(outlined.Path.Bounds, key.Frame))), key.Offset),
             Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Set.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Set.Box.Size))),
             Shape.Placed placed => Lowered(key with {
@@ -150,11 +148,11 @@ internal abstract class Outline : IDisposable {
 
     private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
 
-    private static void Continuous(SKPathBuilder path, SKRoundRect shape, float smoothing) {
+    private static void Continuous(SKPathBuilder path, SKRoundRect shape) {
         (SKRect frame, Seq<float> radii) = (shape.Rect, toSeq(shape.Radii).Map(static radius => radius.X));
         Seq<SKPoint> vertices = [new(frame.Left, frame.Top), new(frame.Right, frame.Top), new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)];
         Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => radius <= 0f ? default : Smoothed(radius,
-            float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))), float.Min(smoothing, 1f))).Strict();
+            float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))))).Strict();
         path.MoveTo(vertices[0] - (SKPoint)(s_directions[0] * shapes[0].P));
         shapes.AsIterable().Iter((shape, corner) => {
             (Vector2 along, Vector2 turned) = (s_directions[corner], s_directions[(corner + 1) % 4]);
@@ -170,8 +168,8 @@ internal abstract class Outline : IDisposable {
         path.Close();
     }
 
-    private static (float P, float A, float B, float C, float D, float Arc) Smoothed(float radius, float budget, float smoothing) {
-        float kept = float.Clamp(budget / radius - 1f, 0f, smoothing);
+    private static (float P, float A, float B, float C, float D, float Arc) Smoothed(float radius, float budget) {
+        float kept = float.Clamp(budget / radius - 1f, 0f, 0.6f);
         float extent = float.Min((1f + kept) * radius, budget);
         float sweep = MathF.PI / 2f * (1f - kept);
         float arc = MathF.Sin(sweep / 2f) * radius * MathF.Sqrt(2f);
@@ -185,5 +183,4 @@ internal abstract class Outline : IDisposable {
     private static float Side(SKRect frame, int corner) => int.IsEvenInteger(corner) ? frame.Width : frame.Height;
 
     private static float Share(Seq<float> radii, int corner, int adjacent, float side) => side * radii[corner] / (radii[corner] + radii[adjacent]);
-}
 }

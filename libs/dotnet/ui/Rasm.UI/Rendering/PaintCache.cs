@@ -6,6 +6,7 @@ using Rasm.UI.Plotting;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Topten.RichTextKit;
+using Wacton.Unicolour;
 
 namespace Rasm.UI.Rendering;
 
@@ -71,7 +72,7 @@ internal sealed class PaintCache : IDisposable {
     private readonly ConditionalWeakTable<Shaping, Decoding> _media = [];
     private readonly Seq<ISlot> _sceneSlots;
     private readonly Seq<ISlot> _frameSlots;
-    private Option<(Seq<LayoutNode> Roots, float Scale, HashSet<Seq<Key>> Moving, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art)> _retained;
+    private Option<(Seq<LayoutNode> Roots, float Scale, HashSet<Seq<Key>> Moving, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art, Seq<Unicolour> Series)> _retained;
 
     internal PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) {
         (_device, _target, _properties) = (device, target, properties);
@@ -92,6 +93,7 @@ internal sealed class PaintCache : IDisposable {
     internal SKCanvasSaveLayerRecFlags Precision { get; }
     internal Func<Typeset.Run, Option<SKTextBlob>> Blobs { get; }
     internal HashSet<Seq<Key>> Moving => _retained.Map(static held => held.Moving).IfNone([]);
+    internal Seq<Unicolour> Series => _retained.Map(static held => held.Series).IfNone([]);
 
     private Option<SKTextBlob> Blob(Typeset.Run run) {
         using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning };
@@ -233,15 +235,18 @@ internal sealed class PaintCache : IDisposable {
             })
             let key = Decoding.Requested(layout, image, encoded, scale)
             select (layout.Path, Frames: Decoded.GetOrAdd(key, () => media.Decode(key)))).Strict();
-        Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.HasBackground && Traced(layout)).Map(layout => Outline.Of(Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
+        Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule))
+            .Map(layout => Outline.Of(Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
+        Seq<Unicolour> series = painting.Root.Cascade.Theme.Series((int)drawn.Choose(static layout => layout.View.Style.Series).Map(static held => held.Ordinal + 1u).Max(0u));
         return (arts.Traverse(static held => held.Media).As(), images.Traverse(static held => held.Frames).As(), outlines.Traverse(static held => held).As()).Apply((loaded, _, _) =>
             Held(roots, scale, drawn, toHashMap(arts.Map(static held => held.Shown).Zip(loaded)),
-                images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path))).As();
+                images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path), series)).As();
     }
 
-    private Unit Held(Seq<LayoutNode> roots, float scale, Seq<LayoutNode> drawn, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> art, Seq<Seq<Key>> played) {
+    private Unit Held(Seq<LayoutNode> roots, float scale, Seq<LayoutNode> drawn, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> art, Seq<Seq<Key>> played,
+        Seq<Unicolour> series) {
         _retained = (roots, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Inputs.Pointing).Map(static layout => layout.Path)
-            + toSeq(art.AsIterable()).Filter(static shown => shown.Value.Animated).Map(static shown => shown.Key.Layout.Path) + played), art);
+            + toSeq(art.AsIterable()).Filter(static shown => shown.Value.Animated).Map(static shown => shown.Key.Layout.Path) + played), art, series);
         return unit;
     }
 
@@ -257,12 +262,6 @@ internal sealed class PaintCache : IDisposable {
             View.Image image => image,
             View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Mark or View.Text
                 or View.Glyph or View.Native or View.Component => None,
-        };
-
-    private static bool Traced(LayoutNode layout)
-        => (layout.Style.Shape, layout.Style.Curve.Map(circular: false, continuous: true)) switch {
-            (Shape.Rounded or Shape.Capsule, false) => false,
-            (Shape.Rounded or Shape.Capsule, true) or (Shape.Outlined or Shape.Icon or Shape.Placed or Shape.Combined, _) => true,
         };
 
     private static ArtKey Keyed(LayoutNode layout, Icon.Art art)
