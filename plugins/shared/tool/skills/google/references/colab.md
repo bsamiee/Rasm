@@ -1,8 +1,8 @@
 # [COLAB]
 
-On a Forge Mac, `gslot colab [slot]` opens the shared notebook in the chosen browser account. For Mac files, run `gslot colab [slot] --pi` from the project. Both routes use one Qwen4 35B A3B model. Choose one route per session. Pi executes tools locally and sends prompts and tool outputs to the runtime.
+On a Forge Mac, `gslot colab [slot]` opens the shared notebook in the chosen browser account. For Mac files, run `gslot colab [slot] --pi` from the project. Both routes use one abliterated DeepSeek V4.1 Flash 1214 model. Choose one route per session. Pi executes tools locally and sends prompts and tool outputs to the runtime.
 
-Launcher preflight reads Pi's provider file, checks the local port, reserves one launch, requires a positive balance and an idle account, and prints the assignment name. Quit Pi to request release, then inspect `gslot exec <slot> -- colab sessions` after an interruption. Stop only the remaining named job. The model's idle timer can end a session while a tool is running. Save local work as it proceeds.
+The launcher takes an exclusive lock per account, requires a positive balance and records the assignment name. It requests G4, then H100, and waits out capacity errors until Pi cancels. The runtime serves later turns until 15 minutes pass without generation. Quit Pi to request release earlier, then inspect `gslot exec <slot> -- colab sessions` after an interruption. Stop only the remaining named job. The idle timer can end a session while a long tool runs. Save local work as it proceeds.
 
 ## [01]-[AUTH]
 
@@ -11,14 +11,14 @@ Default `--auth=oauth2` shares one macOS Keychain slot regardless of `HOME`, so 
 - Default `~/.config/gcloud/application_default_credentials.json` stays untouched for Cloud SDK and Pulumi
 - Each account requires Colab Terms of Service acceptance once in Chrome and `colaboratory.googleapis.com` enabled on its quota project
 - `GOOGLE_SLOT=<slot> colab` and `gslot exec <slot> -- colab` add `--auth=adc`, slot `--config`, and `-i ~/.config/ssh/id_ed25519.pub` on `ssh`
-- Wrapper defaults set zero assign retries and a 90 s request timeout, and explicit flags override each
+- The wrapper sets a 90 s request timeout and the Pi launcher one assign retry, and explicit flags override each
 - Keep each job's assigned name, and inspect `colab usage` for the owner
 - Responses 412 (concurrency) and 503 (capacity) stop allocation
 - `--public-api` (`COLAB_CLI_PUBLIC_API=1`) targets the public `colaboratory.googleapis.com` API
 
 ## [02]-[HARDWARE]
 
-Read the assigned GPU, free memory and CU per hour in the runtime. GPU eligibility describes what can be requested. The actual device and available system memory determine how much of this model fits. An L4 has already run the model with partial offload. A GPU name alone cannot establish throughput.
+Read the assigned GPU, free memory and CU per hour in the runtime. GPU eligibility describes what can be requested, and a 503 on assignment is a capacity shortage. The actual device, system memory and disk determine which size of the model fits. Its smallest size needs about 245 GiB across GPU and system memory, which only G4 and H100 shapes provide. A GPU name alone cannot establish throughput.
 
 Use Apple silicon for desktop work and Metal. Use a Colab assignment for a bounded CUDA job such as a public transcription or an interactive model. For rendering, compare device support, scene memory and a representative completed frame including setup. Keep a persistent queue on a machine that can finish the work unattended.
 
