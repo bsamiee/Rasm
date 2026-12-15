@@ -17,7 +17,8 @@ public sealed record SelectiveColor(
     [property: Description("Stops of light inside the range"), Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
     public static SelectiveColor Default { get; } = new(HueRange.Open);
 
-    public static Seq<DomainRule<SelectiveColor>> Domains { get; } = [DomainRule.Of((SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi))];
+    public static Seq<DomainRule<SelectiveColor>> Domains { get; } =
+        [DomainRule.Of((SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure).Map(PixelPass (graded) => new PixelPass.Point(input, graded));
