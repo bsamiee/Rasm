@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.Loader;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino.PlugIns;
 using Rhino.UI;
 using Xunit;
@@ -28,5 +29,5 @@ public sealed class PlugInIconTests {
             } finally {
                 isolated.Unload();
             }
-        }).OnUiThread()));
+        }).OnMainThread));
 }

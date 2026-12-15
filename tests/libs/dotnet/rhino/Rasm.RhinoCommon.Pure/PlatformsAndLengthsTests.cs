@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Runtime.Loader;
-using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.Testing;
 using Rhino.UI;
 using Xunit;
@@ -15,16 +17,15 @@ public sealed class PlatformsAndLengthsTests {
 
     [Theory]
     [InlineData("Windows", new[] { "Microsoft.macOS" })]
-    [InlineData("macOS", new[] { "PresentationCore", "PresentationFramework", "WindowsBase" })]
     public void EveryTypeOfThePlugInAssemblyLoadsWhenOtherPlatformFrameworkIsAbsent(string platform, string[] absent) {
-        Assembly plugIn = typeof(Session).Assembly;
+        Assembly plugIn = typeof(PlugInDefinition).Assembly;
         AssemblyName[] references = plugIn.GetReferencedAssemblies();
         Assert.All(absent, name => Assert.Contains(references, reference => string.Equals(reference.Name, name, StringComparison.Ordinal)));
 
         Without isolated = new(platform, absent);
         try {
             Type[] types = isolated.LoadFromAssemblyPath(plugIn.Location).GetTypes();
-            Assert.Contains(types, static type => string.Equals(type.FullName, typeof(Session).FullName, StringComparison.Ordinal));
+            Assert.Contains(types, static type => string.Equals(type.FullName, typeof(PlugInDefinition).FullName, StringComparison.Ordinal));
         } finally {
             isolated.Unload();
         }
@@ -65,18 +66,18 @@ public sealed class PlatformsAndLengthsTests {
     [InlineData(DistanceDisplayMode.Decimal, -1)]
     [InlineData(DistanceDisplayMode.Fractional, 9)]
     [InlineData((DistanceDisplayMode)99, 4)]
-    public void UnitsAndTolerancesRejectUnknownDisplayOrOutOfRangePrecision(DistanceDisplayMode display, int precision) {
+    public void DocumentUnitsRejectUnknownDisplayOrOutOfRangePrecision(DistanceDisplayMode display, int precision) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
-        _ = Expect.FailedReason(UnitsAndTolerances.Validated(default, valid, display, precision), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(DocumentUnits.Validated(default, valid, display, precision), RhinoReason.OutOfRange);
     }
 
     [Theory]
     [InlineData(DistanceDisplayMode.Decimal, 0)]
     [InlineData(DistanceDisplayMode.FeetInches, 4)]
     [InlineData(DistanceDisplayMode.Fractional, 8)]
-    public void UnitsAndTolerancesAcceptInclusivePrecisionLimits(DistanceDisplayMode display, int precision) {
+    public void DocumentUnitsAcceptInclusivePrecisionLimits(DistanceDisplayMode display, int precision) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
-        UnitsAndTolerances accepted = UnitsAndTolerances.Validated(default, valid, display, precision).ThrowIfFail();
+        DocumentUnits accepted = DocumentUnits.Validated(default, valid, display, precision).ThrowIfFail();
         Assert.Equal(precision, accepted.Precision);
         Assert.Equal(display, accepted.Display);
     }

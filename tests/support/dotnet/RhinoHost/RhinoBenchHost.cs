@@ -1,9 +1,12 @@
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
+using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Document.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
+using Rhino.PlugIns;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -23,31 +26,38 @@ public static class RhinoBenchHost {
 
     // --- [EFFECTS]
 
-    public static Fin<T> RunSafe<T>(IO<T> effect) => Session.RunSafe(effect, CancellationToken.None);
+    public static Fin<T> RunSafe<T>(IO<T> effect) => Session.Run(effect);
 
     public static T Run<T>(IO<T> effect) => RunSafe(effect).ThrowIfFail();
 
-    public static T OnUiThread<T>(Func<T> body) => Run(IO.lift(body).OnUiThread());
+    public static T OnMainThread<T>(Func<T> body) => Run(IO.lift(body).OnMainThread);
 
-    public static Unit OnUiThread(Action body) => Run(IO.lift(body).OnUiThread());
+    public static Unit OnMainThread(Action body) => Run(IO.lift(body).OnMainThread);
+
+    public static IO<Unit> Native
+        => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
+            from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
+            from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
+            from session in use(Session.Bind(plugIn, typeof(RhinoBenchHost).Assembly, NullLogger.Instance), static _ => Session.Close)
+            select unit).OnMainThread;
 
     // --- [DOCUMENTS]
 
-    public static RhinoDoc OpenDocument() => Run(RhinoProcess.Opened.OnUiThread());
+    public static RhinoDoc OpenDocument() => Run(RhinoProcess.Opened.OnMainThread);
 
     public static RhinoDoc OpenHeadlessDocument()
-        => Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnUiThread());
+        => Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnMainThread);
 
-    public static Unit CloseDocument(RhinoDoc doc) => Run(RhinoProcess.Closed(doc).OnUiThread());
+    public static Unit CloseDocument(RhinoDoc doc) => Run(RhinoProcess.Closed(doc).OnMainThread);
 
     public static T WithDocument<T>(Func<RhinoDoc, T> body)
         => Run(use(RhinoProcess.Opened, static doc => RhinoProcess.Closed(doc))
             .Bind(doc => IO.lift(() => body(doc)))
             .Bracket()
-            .OnUiThread());
+            .OnMainThread);
 
     public static T WithHeadlessDocument<T>(Func<RhinoDoc, T> body)
-        => Run(Documents.With(new DocumentSource.Headless(None), doc => IO.lift(() => body(doc)).OnUiThread()));
+        => Run(new DocumentSource.Headless().Use(doc => IO.lift(() => body(doc)).OnMainThread));
 
     // --- [CHECKS]
 

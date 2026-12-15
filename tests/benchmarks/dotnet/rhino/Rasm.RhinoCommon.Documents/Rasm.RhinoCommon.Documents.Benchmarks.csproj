@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Benchmarks of Rasm.RhinoCommon.Documents inside Rhino, covering events, archives, dictionary codecs, and statistics</Description>
+    </PropertyGroup>
+</Project>

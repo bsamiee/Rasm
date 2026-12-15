@@ -1,7 +1,10 @@
 using System.Runtime.InteropServices;
-using Rasm.RhinoCommon.Document.Files;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.FileIO;
+using Rhino.PlugIns;
 using Rhino.Runtime;
 using Xunit;
 using Xunit.MicrosoftTestingPlatform;
@@ -41,13 +44,24 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     private sealed class TestSkin : Skin;
 
-    public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Session.RunSafeAsync(effect, TestContext.Current.CancellationToken);
+    public static async Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) {
+        using EnvIO environment = EnvIO.New(token: TestContext.Current.CancellationToken);
+        return await effect.RunSafeAsync(environment).ConfigureAwait(false);
+    }
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
     public static IO<T> Bound<T>(IO<T> body)
-        => use(Session.Bind(new TestSkin(), typeof(RhinoHost)), static _ => Session.Close)
-            .Bind(_ => body).Bracket().OnUiThread();
+        => use(Session.Bind(new TestSkin(), typeof(RhinoHost).Assembly, NullLogger.Instance), static _ => Session.Close)
+            .Bind(_ => body).Bracket().OnMainThread;
+
+    public static IO<T> Native<T>(IO<T> body)
+        => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
+            from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
+            from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
+            from session in use(Session.Bind(plugIn, typeof(RhinoHost).Assembly, NullLogger.Instance), static _ => Session.Close)
+            from result in body
+            select result).Bracket().OnMainThread;
 
     internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
         => IO.liftAsync(async () => {
@@ -56,26 +70,16 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             return unit;
         });
 
-    internal static IO<Unit> IdleTurn
-        => IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
-            .Bind(static idle => use(() => {
-                EventHandler handler = (_, _) => idle.TrySetResult();
-                RhinoApp.Idle += handler;
-                return handler;
-            }, static handler => IO.lift(() => RhinoApp.Idle -= handler).OnUiThread())
-            .Bind(_ => IO.liftVAsync(environment => new ValueTask(idle.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token)).ToUnit())))
-            .Bracket().OnUiThread();
-
     // --- [DOCUMENTS]
 
     public static IO<Fixture<RhinoDoc>> Document { get; } =
-        from doc in RhinoProcess.Opened.OnUiThread()
+        from doc in RhinoProcess.Opened.OnMainThread
         select new Fixture<RhinoDoc>(doc, result =>
             IO.lift(static () => RhinoFaults.Current.Pending)
                 .Bind(pending => when(result is TestResult.Failed || pending, Attached(doc)).As())
-                .Finally(RhinoProcess.Closed(doc)).OnUiThread());
+                .Finally(RhinoProcess.Closed(doc)).OnMainThread);
 
-    public static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => Documents.With(new DocumentSource.Headless(None), doc => body(doc).OnUiThread());
+    public static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => new DocumentSource.Headless().Use(doc => body(doc).OnMainThread);
 
     public static (bool Valid, string Log) Audit(RhinoDoc doc) {
         using TextLog log = new();

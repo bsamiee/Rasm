@@ -14,12 +14,11 @@
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackPlugInShells</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
-    <PropertyGroup Label="Native Library">
-        <_NativeLibrary>rasm-rhino</_NativeLibrary>
-        <NativeMember>libs/cpp/rhino/session/</NativeMember>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" />
@@ -54,10 +53,6 @@
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-    </ItemGroup>
-
-    <ItemGroup Label="Processes and Platform">
-        <PackageReference Include="Mono.Unix" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
@@ -101,13 +96,20 @@
 
     <ItemGroup Label="User Interface">
         <PackageReference Include="CommunityToolkit.Mvvm" />
+        <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
+        <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Plug-In Shells">
@@ -115,45 +117,26 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
-        <NativeLibrary Include="$(_NativeLibrary)" />
-        <BindingHeader Include="$(RepositoryRoot)libs/cpp/rhino/*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(RepositoryRoot)libs/cpp" />
-        <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" />
+        <BindingHeader Include="$(RhinoInterface)render/**/*.h;$(RhinoInterface)viewport/**/*.h;$(RhinoInterface)interactive/**/*.h;$(RhinoInterface)session/display.h"
+            MethodClassName="HostNative" Using="Rasm.RhinoCommon.Documents" />
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
-        <BindingRemap Include="ObjectType;TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
-        <BindingRemap Include="ControlHorizontalAlignment;ControlVerticalAlignment" Namespace="Rhino.UI" />
         <BindingRemap Include="GumballMode;GumballScaleMode" Namespace="Rhino.UI.Gumball" />
-        <BindingRemap Update="@(BindingRemap)" Declaration="rasm_rhino_$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '(?&lt;=[a-z0-9])(?=[A-Z])', '_').ToLowerInvariant())" />
-        <BindingRemap Include="Guid" Declaration="rasm_rhino_uuid" />
-        <BindingRemap Include="Point3d" Declaration="rasm_rhino_point" />
-        <BindingRemap Include="Vector3d" Declaration="rasm_rhino_vector" />
-        <BindingRemap Include="Transform" Declaration="rasm_rhino_xform" />
-        <BindingRemap Include="System.Drawing.Point" Declaration="rasm_rhino_screen_point" />
-        <BindingRemap Include="System.Drawing.Rectangle" Declaration="rasm_rhino_viewport_rectangle" />
-        <BindingRemap Include="System.Drawing.SizeF" Declaration="rasm_rhino_size2f" />
         <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rasm_rhino_arrow_type" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rasm_rhino_angle_format" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="Font.FontWeight" Declaration="rasm_rhino_font_weight" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="Font.FontStyle" Declaration="rasm_rhino_font_style" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="Font.FontStretch" Declaration="rasm_rhino_font_stretch" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="rasm_rhino_lighting_schema" Namespace="Rhino.Display" />
-        <BindingRemap Include="DisplayPixelFormat" Declaration="rasm_rhino_bitmap_format" Namespace="$(RootNamespace).Display" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">
         <RhinoIcon Include="icons/*.svg" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Interface Access">
-        <InternalsVisibleTo Include="Rasm.RhinoCommon.Modeling" />
-    </ItemGroup>
-
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="Rasm.RhinoCommon.Pure.Tests" />
-    </ItemGroup>
-
-    <ItemGroup Label="Benchmark Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

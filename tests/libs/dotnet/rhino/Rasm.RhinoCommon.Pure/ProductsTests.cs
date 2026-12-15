@@ -1,3 +1,5 @@
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Testing;
 using Xunit;
 

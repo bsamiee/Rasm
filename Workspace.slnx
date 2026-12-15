@@ -23,6 +23,7 @@
     </Folder>
     <Folder Name="/libs/dotnet/rhino/">
         <Project Path="libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
+        <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
@@ -75,6 +76,10 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Headless" />
         </Project>
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Benchmarks.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Headless" />
+        </Project>
         <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Benchmarks.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Headless" />
@@ -108,6 +113,10 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
         <Project Path="tests/libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Tests.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Interface" />
+        </Project>
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Tests.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>

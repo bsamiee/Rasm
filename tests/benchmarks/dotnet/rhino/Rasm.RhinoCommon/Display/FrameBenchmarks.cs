@@ -3,12 +3,13 @@ using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using CommunityToolkit.HighPerformance;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Display;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Camera;
+using Rasm.RhinoCommon.Viewport.Depth;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Benchmarks.Display;
 
@@ -20,7 +21,8 @@ public class FrameBenchmarks {
     private EnvIO? _scope;
     private RhinoDoc? _document;
     private RhinoView? _view;
-    private ViewInfo? _camera;
+    private CameraView? _camera;
+    private Guid _displayMode;
     private Seq<Guid> _visible = [];
 
     [Params(640, 1_920)]
@@ -30,34 +32,37 @@ public class FrameBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _ = Grasshopper2BenchPlugIn.EnsureLoaded();
         _scope = EnvIO.New(token: CancellationToken.None);
-        _ = RhinoBenchHost.Run(Grasshopper2BenchPlugIn.BindNativeSession().OnUiThread().Scoped(_scope));
+        _ = RhinoBenchHost.Run(RhinoBenchHost.Native.Scoped(Some(_scope)));
         RhinoDoc document = RhinoBenchHost.OpenDocument();
         _document = document;
-        SceneSummary scene = RhinoBenchHost.OnUiThread(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96)));
+        SceneSummary scene = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96)));
         RhinoView view = DisplayBenchHarness.OpenViewport(document, new ViewportSpec(nameof(FrameBenchmarks), Extent, ViewportDisplayMode.Shaded), scene.Bounds);
         _view = view;
         _ = DisplayBenchHarness.WarmUp(view);
-        _camera = RhinoBenchHost.Run(use(() => new ViewInfo(view.ActiveViewport)).OnUiThread().Scoped(_scope));
+        _camera = RhinoBenchHost.Run(new CameraSource.Port(new ViewportTarget.Serial(view.RuntimeSerialNumber)).Read(document).OnMainThread);
+        _displayMode = RhinoBenchHost.OnMainThread(() => view.ActiveViewport.DisplayMode.Id);
         _visible = Visible();
         Validate();
     }
 
     [Benchmark]
-    public Seq<Guid> Visible() => RhinoBenchHost.Run(Viewports.Visible(ProceduralFixtures.Required(_view)).OnUiThread());
+    public Seq<Guid> Visible() => RhinoBenchHost.Run(Viewports.Visible(ProceduralFixtures.Required(_view)).OnMainThread);
 
     [Benchmark]
-    public (int Width, int Height, float Min, float Max) CaptureDepth()
-        => RhinoBenchHost.Run(Frame.CaptureDepth(ProceduralFixtures.Required(_view), Extent,
-            static frame => IO.pure((frame.Depth.Width, frame.Depth.Height, frame.Min, frame.Max))));
+    public (int Width, int Height, Option<(int Hits, double Near, double Far)> Range) CaptureDepth()
+        => RhinoBenchHost.Run(DepthReading.Read(ProceduralFixtures.Required(_document),
+            new DepthSource.Drawn(new ViewportTarget.Serial(ProceduralFixtures.Required(_view).RuntimeSerialNumber), Some(Extent)),
+            static reading =>
+                from depths in reading.Depths
+                from range in reading.Range
+                select (depths.Width, depths.Height, range)));
 
     [Benchmark]
     [BenchmarkCategory("Render")]
     public Memory2D<byte> Overlays() {
-        ViewInfo camera = ProceduralFixtures.Required(_camera);
-        return RhinoBenchHost.Run(RenderWindowScope.Overlays(ProceduralFixtures.Required(_document), camera, camera.DisplayModeId,
-            Extent, OverlayFeatures.Curves | OverlayFeatures.MeshWires | OverlayFeatures.Edges, OverlayFormat.Coverage));
+        return RhinoBenchHost.Run(FrameOverlay.Draw(ProceduralFixtures.Required(_document), ProceduralFixtures.Required(_camera), _displayMode,
+            OverlayFeatures.Curves | OverlayFeatures.MeshWires | OverlayFeatures.Edges, new OverlayFormat.Coverage()));
     }
 
     [GlobalCleanup]
@@ -66,7 +71,7 @@ public class FrameBenchmarks {
             Validate();
             _ = DisplayBenchHarness.RequireCleanAudit(ProceduralFixtures.Required(_document), nameof(FrameBenchmarks));
         } finally {
-            _ = RhinoBenchHost.OnUiThread(() => _scope?.Dispose());
+            _ = RhinoBenchHost.OnMainThread(() => _scope?.Dispose());
             _ = Optional(_document).Map(RhinoBenchHost.CloseDocument);
         }
     }
@@ -75,8 +80,8 @@ public class FrameBenchmarks {
         Memory2D<byte> mask = Overlays();
         DigestValidator.Require(nameof(Overlays), mask.Width == Extent.Width && mask.Height == Extent.Height
             && mask.Span.TryGetSpan(out Span<byte> coverage) && coverage.ContainsAnyExcept((byte)0));
-        (int width, int height, float min, float max) = CaptureDepth();
-        DigestValidator.Require(nameof(CaptureDepth), width >= Extent.Width && height >= Extent.Height && min < max);
+        (int width, int height, Option<(int Hits, double Near, double Far)> range) = CaptureDepth();
+        DigestValidator.Require(nameof(CaptureDepth), width >= Extent.Width && height >= Extent.Height && range.Exists(static held => held.Near < held.Far));
         DigestValidator.Require(nameof(Visible), !_visible.IsEmpty && _visible.Order().SequenceEqual(Visible().Order()));
     }
 }

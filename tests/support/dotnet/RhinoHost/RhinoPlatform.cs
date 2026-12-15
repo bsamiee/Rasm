@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.InProcess;
@@ -33,7 +34,7 @@ internal sealed class RhinoFaults {
         => ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
 
     internal IO<Unit> Checked(string phase, Action<string> write)
-        => IO.lift(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)).OnUiThread()
+        => IO.lift(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)).OnMainThread
             .Map(captured => toSeq(captured).Iter(write))
             .Bind(_ => IO.lift(() => Check(phase)));
 

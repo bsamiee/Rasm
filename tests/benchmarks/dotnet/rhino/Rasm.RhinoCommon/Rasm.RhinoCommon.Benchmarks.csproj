@@ -2,13 +2,16 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.RhinoCommon inside Rhino, covering widget hosts, depth rendering and capture, archive graphs, dictionary codecs, cage controls, scene updates, document statistics, and crossings of the native interface</Description>
+        <Description>Benchmarks of Rasm.RhinoCommon inside Rhino, covering widget hosts, depth rendering and capture, scene updates, and crossings of the native interface</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino SDK">
+    <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Grasshopper2" /> <!-- Grasshopper2BenchPlugIn binds the native session that every rasm_rhino crossing calls through -->
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </ItemGroup>
 </Project>

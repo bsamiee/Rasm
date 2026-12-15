@@ -7,10 +7,6 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino SDK" Condition="'$(TargetPlatformIdentifier)' == ''">
-        <PackageReference Include="Grasshopper2" /> <!-- Interface suites bind their session to the Grasshopper 2 plug-in, which the shared fixture loads -->
-    </ItemGroup>
-
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>
@@ -25,6 +21,8 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 </Project>
