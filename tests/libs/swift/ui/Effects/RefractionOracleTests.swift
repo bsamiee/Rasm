@@ -4,7 +4,6 @@ import Rendering
 import SwiftUI
 import TestSupport
 import Testing
-import TestingSupport
 
 @testable import Effects
 

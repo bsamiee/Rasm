@@ -7,7 +7,6 @@ internal import Foundation
 internal import Rendering
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 internal import UniformTypeIdentifiers
 
 // --- [SUITES] --------------------------------------------------------------------------

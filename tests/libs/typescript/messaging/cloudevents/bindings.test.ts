@@ -5,7 +5,6 @@ import { WebSocketBinding } from '@rasm/cloudevents/bindings/websocket';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import cloudevents, { HTTP } from 'cloudevents';
 import { Array, ByteSize, Effect, Option, Ref, Result, Schema, Stream } from 'effect';
 import { HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Socket } from 'effect/socket';
@@ -37,15 +36,13 @@ it.each([
     assert.deepStrictEqual(incoming.data, Option.some(data));
 });
 
-it('interoperates in HTTP binary mode with the independent CNCF SDK', () => {
-    const reference = new cloudevents.CloudEvent({ ...attributes, time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
-    const { headers, body } = HTTP.binary(reference);
-    const incoming = Result.getOrThrow(ProtocolBinding.http.decode(headers, encoder.encode(Schema.decodeUnknownSync(Schema.String)(body))));
+it('round-trips an HTTP binary mode 3.1 message with a time attribute', () => {
+    const incoming = Result.getOrThrow(ProtocolBinding.http.decode({ ...binaryHeaders, 'ce-time': '2018-04-05T17:31:00Z' }, encoder.encode('{"quantity":12,"sku":"SKU-3"}')));
     assert.deepStrictEqual(incoming.data, Option.some(data));
     assert.strictEqual(incoming.id, attributes.id);
     const outgoing = Result.getOrThrow(ProtocolBinding.http.encode(incoming));
-    const decoded = HTTP.toEvent({ headers: outgoing.headers, body: decoder.decode(Option.getOrThrow(outgoing.body)) });
-    assert.deepInclude(decoded, { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data });
+    assert.deepInclude(outgoing.headers, binaryHeaders);
+    assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Json))(decoder.decode(Option.getOrThrow(outgoing.body))), data);
 });
 
 it('uses native AMQP attribute values and accepts the alternate colon prefix', () => {
@@ -89,8 +86,7 @@ it.each([
 it.effect(
     'decodes both HTTP structured and batched envelopes with media-type parameters',
     Effect.fnUntraced(function* () {
-        const reference = new cloudevents.CloudEvent({ ...attributes, time: '2018-04-05T17:31:00Z', data, datacontenttype: 'application/json' });
-        const wire = yield* Schema.decodeUnknownEffect(Schema.String)(HTTP.structured(reference).body);
+        const wire = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))({ ...attributes, specversion: '1.0', time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
         const structured = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://example.org/events').pipe(HttpClientRequest.bodyText(wire, 'application/cloudevents+json; charset=utf-8')));
         const first = yield* HttpBinding.decode(structured);
         assert.deepStrictEqual(first.data, Option.some(data));

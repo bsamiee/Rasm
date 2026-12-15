@@ -49,7 +49,7 @@ One benchmark project holds every process-level suite, as the suites share one t
 ```text
 tests/benchmarks/shell/commands/   @rasm/bench-commands: published commands and hooks, headless
 ├── package.json                   measured toolchains in metadata.technologies
-├── cli.ts                         entry: BenchCli declaration of suites and modes
+├── cli.ts                         entry: BenchCli program, exported modes
 ├── suites.ts                      suite rows: argv, parameters, setup, prepare, oracle
 └── inputs/                        recorded protocol and hook messages
 tests/support/typescript/bench/command.ts             CommandSession: scratch folder, fixed env, oracle output
@@ -58,7 +58,7 @@ tests/support/typescript/bench/command.ts             CommandSession: scratch fo
 Project shape follows the bench layout rule, one project per build unit a host or toolchain separates, with suites as the inner axis:
 - `Hyperfine.measure` builds each hyperfine call here and in `@rasm/bench-nx` with named host metrics and `extendEnv: false`
 - `CommandSession` holds the scratch folder, fixed environment, and oracle output files
-- `cli.ts` exports its `BenchCli.make` declaration from `@rasm/bench/cli`, which runs the CLI when `cli.ts` is the process entry, so the project holds its suite table alone
+- `cli.ts` passes its suites and modes to `BenchCli.make` from `@rasm/bench/cli`, runs the returned `program` under `import.meta.main`, and exports `modes`, so the project holds its suite table alone
 - Drivers stay TypeScript, as `BenchGate`, `Suite`, and `Policy` are TypeScript and Rasm manifests hold no `scripts` or `project.json`
 
 Names inside the project:

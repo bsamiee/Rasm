@@ -47,7 +47,8 @@ const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('sparkle', { auto: true }, ({}) => {
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
-        vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
+        vi.stubEnv('SPARKLE_REMOTE', ':s3:feeds');
+        vi.stubEnv('RCLONE_S3_PROVIDER', 'Cloudflare');
         vi.stubEnv('RCLONE_S3_ENDPOINT', 'https://r2.example.com');
         vi.stubEnv('RCLONE_S3_ACCESS_KEY_ID', 'key-id');
         vi.stubEnv('RCLONE_S3_SECRET_ACCESS_KEY', 'secret');
@@ -57,7 +58,7 @@ const test = it
             .install(import.meta.resolve('@rasm/nx-swift/package.json'), import.meta.resolve('@rasm/nx/package.json'))
             .write(files)
             .committed(...tags);
-        return workspace.graph(swiftPlugin, { outputPath: 'dist', sparkle: { remote: ':s3:feeds', env: { RCLONE_S3_PROVIDER: 'Cloudflare' }, credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] } });
+        return workspace.graph(swiftPlugin, { outputPath: 'dist' });
     });
 
 describe('Sparkle R2 release-publish', () => {

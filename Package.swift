@@ -19,12 +19,12 @@ let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warning
 let silencedWarnings = ["c++98-compat-pedantic", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch"]
 let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("everything")] + silencedWarnings.map { warning in .disableWarning(warning) }
 let cxxSettings: [CXXSetting] = [.treatAllWarnings(as: .error), .enableWarning("everything")] + silencedWarnings.map { warning in .disableWarning(warning) }
-let suiteDependencies = ["TestSupport", "TestingSupport", "CustomDump", "IssueReportingTestSupport"]
+let suiteDependencies = ["TestSupport", "CustomDump", "IssueReportingTestSupport"]
 let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     // --- [LOCAL]
 
-    (.package(path: "libs/swift/macos/DarwinExports"), ["DarwinExports"]), (.package(path: "libs/swift/macos/VisionRecognition"), ["VisionRecognition"]),
+    (.package(path: "libs/swift/macos/DarwinExports"), ["DarwinExports", "DarwinExportsABI"]), (.package(path: "libs/swift/macos/VisionRecognition"), ["VisionRecognition"]),
 
     // --- [LANGUAGE]
 
@@ -219,8 +219,8 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [NATIVE]
 
-    (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), []), (.systemLibrary(name: "DarwinExportsABI", path: "libs/swift/macos/DarwinExportsABI"), nil),
-    (.systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"), nil), (.systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"), nil),
+    (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), []), (.systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"), nil),
+    (.systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"), nil),
     (
         .target(
             name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "finish", "optics", "present", "procedural"],
@@ -256,8 +256,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"]), nil),
-    (library("TestingSupport", "tests/support/swift/TestingSupport", ["Files", "TestSupport"], swift: suiteSwiftSettings), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding", "Files"], swift: suiteSwiftSettings), nil)
 ]
 
 let package = Package(

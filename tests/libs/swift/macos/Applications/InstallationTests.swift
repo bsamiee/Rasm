@@ -2,8 +2,8 @@ import AppKit
 import Applications
 import CasePathsCore
 import Foundation
+import TestSupport
 import Testing
-import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

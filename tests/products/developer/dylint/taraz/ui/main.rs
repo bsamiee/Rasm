@@ -242,7 +242,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             Ok::<_, Failure>((errors, found, compiled, finished))
         },
     )?;
-    (output.status.code().is_some() && finished == Some(true) && output.status.success() == found.is_empty() && errors.is_empty()).ok_or_else(|| Failure::Compile {
+    (output.status.success() && finished == Some(true) && errors.is_empty()).ok_or_else(|| Failure::Compile {
         errors,
         status: output.status,
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

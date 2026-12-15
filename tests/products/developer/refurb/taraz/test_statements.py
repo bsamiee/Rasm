@@ -1,15 +1,48 @@
-"""TRZ127, TRZ128, and TRZ129 separate statement control flow, re-exports, and parameter discards from the forms each keeps."""
+"""TRZ125, TRZ127, TRZ128, and TRZ129 separate discarded iterations, statement control flow, re-exports, and parameter discards from the forms each keeps."""
 
 from textwrap import dedent
 
 from refurb_taraz.control_statements import ErrorControlStatement
+from refurb_taraz.discards import ErrorDiscardedIteration
 from refurb_taraz.reexports import ErrorReexport
 from refurb_taraz.silenced_parameters import ErrorSilencedParameter
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorControlStatement, ErrorReexport, ErrorSilencedParameter)
+RULES = (ErrorDiscardedIteration, ErrorControlStatement, ErrorReexport, ErrorSilencedParameter)
 CASES = frozendict(
+    iterations=dedent("""\
+        from collections import deque
+        from collections.abc import Iterator
+        from itertools import accumulate, chain, islice, starmap
+
+        def send(row: int) -> int:
+            return row
+
+        def emitted(rows: list[int]) -> Iterator[int]:
+            yield from rows
+
+        def sent(rows: list[int], pairs: list[tuple[int, int]], lines: Iterator[int]) -> None:
+            [send(row) for row in rows]  # expect: TRZ125
+            _ = {send(row) for row in rows}  # expect: TRZ125
+            send(rows[0]) if rows else None  # expect: TRZ125
+            rows and send(rows[0])  # expect: TRZ125
+            list(send(row) for row in rows)  # expect: TRZ125
+            tuple(filter(send, rows))  # expect: TRZ125
+            deque(map(send, rows), maxlen=0)  # expect: TRZ125
+            deque(starmap(divmod, pairs), maxlen=0)  # expect: TRZ125
+            set(zip(rows, map(send, rows)))  # expect: TRZ125
+            [*accumulate(rows, lambda total, row: total + send(row))]  # expect: TRZ125
+            frozenset(chain.from_iterable(pairs))  # expect: TRZ125
+            (*islice(map(send, rows), 2),)  # expect: TRZ125
+            deque(emitted(rows), maxlen=0)  # expect: TRZ125
+            deque(lines)  # expect: TRZ125
+
+        def kept(rows: list[int]) -> tuple[int, ...]:
+            list(rows)
+            deque(rows, maxlen=0)
+            return tuple(map(send, rows))
+    """),
     control=dedent("""\
         import sys
         from typing import TYPE_CHECKING, override
@@ -82,5 +115,5 @@ CASES = frozendict(
 
 
 def test_only_statements_an_expression_or_owner_replaces_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
-    """Reports statement control flow, imported exports, and silenced parameters, and accepts guards, failure handlers, host procedures, and read parameters."""
+    """Reports discarded iterations, statement control flow, imported exports, and silenced parameters, and accepts copies of held collections, returned iterations, guards, failure handlers, host procedures, and read parameters."""
     assert unmatched[case] == ((), ())

@@ -9,7 +9,6 @@ import Rendering
 import Tagged
 import TestSupport
 import Testing
-import TestingSupport
 import WindowServer
 
 @testable internal import WindowControl

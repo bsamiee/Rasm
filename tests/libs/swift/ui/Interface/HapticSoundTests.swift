@@ -5,8 +5,8 @@ internal import Clocks
 internal import CustomDump
 internal import Foundation
 internal import Interface
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

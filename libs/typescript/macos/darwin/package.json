@@ -77,7 +77,12 @@
                     "{projectRoot}/sdk.cpp",
                     "{projectRoot}/codegen.ts",
                     "{workspaceRoot}/.clang-tidy",
-                    "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",
+                    {
+                        "input": "default",
+                        "projects": [
+                            "DarwinExportsABI"
+                        ]
+                    },
                     {
                         "runtime": "clang-tidy --version"
                     },
@@ -114,7 +119,12 @@
                             "@rasm/process"
                         ]
                     },
-                    "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",
+                    {
+                        "input": "default",
+                        "projects": [
+                            "DarwinExportsABI"
+                        ]
+                    },
                     {
                         "runtime": "node --version"
                     },

@@ -84,11 +84,6 @@ const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.Str
 
 const isPublishable = (manifest: Partial<PackageJson>): boolean => manifest.version !== undefined && manifest.private !== true;
 const pluginSpecifiers = (plugins: (typeof OxlintJsonRaw.Type)['jsPlugins']) => (plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.specifier));
-const benchConfigurations = (modes: (typeof BenchReply.Type)['modes'], baseRef: string) =>
-    Record.fromEntries([
-        ...Record.toEntries(Record.remove(modes, 'default')).flatMap(([mode, role]) => [[mode, { args: [`--mode=${mode}`] }] as const, ...(role === 'update' ? [[`${mode}-force`, { args: [`--mode=${mode}`, '--forceBaselineReset'] }] as const] : [])]),
-        ...(modes['default'] === 'gated' ? [['paired', { args: [`--base-ref=${baseRef}`] }] as const] : []),
-    ]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -672,7 +667,10 @@ const plugin = Plugin({
                             description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
                             help: `node ${entry} --help`,
                             options: { command: ['node', entry], cwd: root },
-                            configurations: benchConfigurations(modes, getBaseRef(context.nxJsonConfiguration)),
+                            configurations: Record.fromEntries([
+                                ...Record.toEntries(Record.remove(modes, 'default')).flatMap(([mode, role]) => [[mode, { args: [`--mode=${mode}`] }] as const, ...(role === 'update' ? [[`${mode}-force`, { args: [`--mode=${mode}`, '--forceBaselineReset'] }] as const] : [])]),
+                                ...(modes['default'] === 'gated' ? [['paired', { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] }] as const] : []),
+                            ]),
                         }),
                     ),
                 ];

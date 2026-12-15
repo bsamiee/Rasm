@@ -3,8 +3,8 @@ internal import CDarwin.Quarantine
 internal import CustomDump
 internal import Darwin
 internal import Foundation
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

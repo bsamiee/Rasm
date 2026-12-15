@@ -7,8 +7,8 @@ internal import Logging
 internal import OTel
 internal import ServiceLifecycle
 internal import Synchronization
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 internal import Tracing
 
 internal import struct os.OSSignposter

@@ -4,7 +4,6 @@ import Foundation
 import System
 import TestSupport
 import Testing
-import TestingSupport
 
 @testable import Files
 

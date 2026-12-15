@@ -48,13 +48,12 @@ tests/benchmarks/swift/
     Benchmarks/MetalBenchmarks/
 tests/support/swift/
   BenchmarkSupport/              Measurement modes, units, and smoke iteration limits
-  TestSupport/                   Framework-free fixtures
 ```
 
 - Keep targets directly in `Benchmarks/`, the folder `BenchmarkPlugin` uses to find executables
 - Name each case `"<Type>.<member>"` for the measured member, and put parameters in `tags` with lowerCamelCase keys and values free of spaces and `/`
 - Group readers that share a build and split host workloads into their own package
-- Place reusable, framework-free fixture inputs in `TestSupport`. `BenchmarkSupport` links package-benchmark alone
+- `BenchmarkSupport` links package-benchmark alone
 - Declare `AllocationCounting` in each benchmark manifest. Map it to package-benchmark's `MallocInterposer` dependency trait
 - Omit `.defaults` from the benchmark dependency's trait set to leave the interposer out of timed and instruction builds
 - Keep `.package` dependency traits empty in `BenchmarkSupport`, as SwiftPM unions the traits enabled by all dependents

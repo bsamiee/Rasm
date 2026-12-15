@@ -1,8 +1,8 @@
 import CasePathsCore
 import CustomDump
 import Foundation
+import TestSupport
 import Testing
-import TestingSupport
 
 @testable import Applications
 

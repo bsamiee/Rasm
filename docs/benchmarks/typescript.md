@@ -70,7 +70,7 @@ Layout rules:
 - `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
-- Harnesses outside Vitest export a `BenchCli.make` declaration from `cli.ts`, and `@rasm/nx-typescript` infers their `bench` configurations from the modes it declares
+- Harnesses outside Vitest export from `cli.ts` the `modes` they pass to `BenchCli.make`, and `@rasm/nx-typescript` infers one `bench` configuration per mode
 - Support modules sit in `@rasm/bench/*`, so a category project holds benchmark files and fixtures alone
 
 Series identities come from names, and renaming any level starts a new series:

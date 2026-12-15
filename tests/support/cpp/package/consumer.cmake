@@ -1,5 +1,7 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../.config/cmake/package.cmake")
+# Directory scope: `enable_testing` sets a variable, which a function call would scope to itself
+enable_testing()
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -60,7 +62,6 @@ function(test_consumer package)
         message(FATAL_ERROR "Installed header digest 0x${digest}ULL does not match imported definitions: ${definitions}")
     endif()
 
-    enable_testing()
     set(includes ${inventory})
     list(TRANSFORM includes REPLACE "^(.+)$" "#include \"\\1\"")
     list(JOIN includes "\n" declarations)

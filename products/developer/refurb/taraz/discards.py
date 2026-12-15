@@ -1,20 +1,19 @@
 """Statements discarding the selection or iteration they build."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from itertools import chain
 from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, CallExpr, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension
+from mypy.nodes import AssignmentStmt, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension
 
 from .consumption import COPIES
 from .patterns import captured
 from .rules import File, Rule
-from .symbols import fullname, resolved
+from .symbols import classed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _CONSUMED = (*COPIES, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
-_LAZY = frozenset((fullname(filter), "builtins.map"))
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -56,5 +55,5 @@ class ErrorDiscardedIteration(Rule):
             if isinstance(value, ConditionalExpr | ListComprehension | SetComprehension | DictionaryComprehension)
             or (isinstance(value, OpExpr) and value.op in {"and", "or"})
             or (isinstance(source, GeneratorExpr) and not any(source.is_async))
-            or (isinstance(source, CallExpr) and resolved(source.callee) in _LAZY)
+            or (source is not None and (iterated := classed(source)) is not None and iterated.get(Iterator.__next__.__name__) is not None)
         )

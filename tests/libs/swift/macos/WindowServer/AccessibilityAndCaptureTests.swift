@@ -12,7 +12,6 @@ internal import SwiftUI
 internal import Synchronization
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 @testable internal import WindowServer
 

@@ -369,9 +369,39 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
     cw_r, wd_r = await anyio.amap(_run_cmd, ((*_WIFI_CMD, *flags), ("sudo", "-n", "wdutil", "info")))
     wd, dec = _parse_wdutil(wd_r), _decode(cw_r, dict[str, object])
     view, err = (None, dec.error) if isinstance(dec, _Failure) else (dec, None)
-    wf = _classify_wifi(view, wd)
-    spectrum = _map(view, "spectrum")
-    core = {**view, "spectrum": {k: v for k, v in spectrum.items() if k not in {"networks", "candidates"}}} if not include_scan_lists and view is not None and spectrum else view
+    cur, coex, spec, m = _map(view, "current"), _map(view, "coexistence"), _map(view, "spectrum"), _wifi_metrics(view, wd)
+    rssi, snr, cca = _int(m, "rssi_dbm"), _int(m, "snr_db"), _int(m, "cca_pct")
+    tx_rate, max_spd, nss, ap_nss = _flt(m, "tx_rate_mbps"), _int(m, "max_link_speed_mbps"), _int(m, "nss"), _int(m, "ap_max_nss")
+    rk = {"none": 0, "low": 1, "moderate": 2, "high": 3, "severe": 4}
+    candidates = ((lbl, c) for k, lbl in _REC_LABELS if (not k.startswith("ghz6") or cur.get("supports6GHz") is True) and (c := _map(spec, "recommendations", k)))
+    cands = sorted(candidates, key=lambda p: (rk.get(str(p[1].get("severity")), 9), _int(p[1], "overlappingCount") or 0, bool(_at(p[1], "channel", "dfs")), -(_int(p[1], "channel", "widthMHz") or 0)))
+    tgt = [f"{lbl} ch {_at(c, 'channel', 'number')} ({c.get('severity')}, {c.get('overlappingCount')} APs{', DFS' if _at(c, 'channel', 'dfs') else ''})" for lbl, c in cands[:3]]
+    ch_act = f"Move AP channel to {'; or '.join(tgt)}." if tgt else None
+    ch_d = f"{ch.get('band')} ch {ch.get('number')}/{ch.get('widthMHz')}MHz" if (ch := _map(cur, "channel")) else str(wd.get("channel_spec") or "unknown")
+    sec, rcands, roam = (_str(cur, "security") or _str(wd, "security") or "").lower(), [_map(c) for c in _seq(spec, "roamCandidates")], {str(x) for x in _seq(cur, "roam")}
+    assoc = (cur.get("mode") not in {None, "none"} if cur else wd.get("op_mode") not in {None, "None"}) and rssi is not None
+    awdl_on = wd.get("awdl_enabled") is True or coex.get("awdlRealTimeMode") is True or m["airdrop_mode"] == "Everyone"
+    ov_hit, cca_hit = (ov := _str(spec, "overlapSeverity")) in {"high", "severe"}, cca is not None and cca >= 50
+    low_phy, one_nss = tx_rate is not None and max_spd is not None and max_spd > 0 and tx_rate / max_spd < 0.25, nss == 1 and ap_nss is not None and ap_nss >= 2
+    b = max((c for c in rcands if (d := _int(c, "rssiDelta")) is not None and d >= 12), key=lambda c: _int(c, "rssiDelta") or 0, default=None)
+    ev_ov = f"channel={ch_d}, aps={spec.get('overlappingCount')}, co_primary={spec.get('coPrimaryCount')}, agg_rssi={spec.get('aggregateOverlapRssi')} dBm"
+    ev_cca = f"cca={cca}%, qbss={m['channel_util_pct']}%, sta={m['station_count']}, ch={wd.get('channel_spec') or ch_d}"
+    ev_b = f"rssi={rssi} dBm, cand={_at(b, 'channel', 'band')} ch {_at(b, 'channel', 'number')} {_at(b, 'rssi')} dBm (+{_at(b, 'rssiDelta')} dB)"
+    ev_fb, ov_sm = f"rssi={rssi} dBm, tx={tx_rate}/{max_spd} Mbps, mcs={m['mcs_index']}, nss={nss}/{ap_nss}", f"Current channel has {ov} overlap ({spec.get('overlappingCount')} APs)"
+    cca_act, fb_act = "See `wifi_channel_overlap` target and re-measure CCA." if ov_hit else ch_act, "Retest PHY rate after switching channels." if ov_hit or cca_hit else ch_act
+    wf = (
+        *_finding("awdl_active", f"awdl={wd.get('awdl_enabled')}, sched={wd.get('awdl_schedule_state')}, rt={coex.get('awdlRealTimeMode')}, airdrop={m['airdrop_mode']}", when=awdl_on),
+        *_finding("wifi_weak_signal", f"rssi={rssi} dBm, snr={snr} dB", when=rssi is not None and (rssi < -75 or (snr is not None and snr < 20))),
+        *_finding("usb3_rf_desense", "ccaDesenseUsbPresence=true", when=coex.get("ccaDesenseUsbPresence") is True),
+        *_finding("wifi_weak_security", f"security={sec}", when=assoc and sec in {"none", "open", "wep"}),
+        *_finding("wifi_bss_color_collision", f"bss_color={cur.get('bssColor')}, collisions={spec.get('bssColorCollisionCount')}", when=(_int(spec, "bssColorCollisionCount") or 0) > 0),
+        *_finding("wifi_missing_roam_protocols", f"roam={sorted(roam)}, same_ess_peers={len(rcands)}", when=bool(rcands) and bool(cur) and not {"k", "v"}.issubset(roam)),
+        *_finding("wifi_roam_candidate", ev_b, when=rssi is not None and rssi <= -68 and b is not None),
+        *_finding("wifi_channel_overlap", ev_ov, when=ov_hit, severity="high" if ov == "severe" else "medium", summary=ov_sm, action=ch_act),
+        *_finding("wifi_cca_crowded", ev_cca, when=cca_hit, severity="high" if cca is not None and cca >= 70 else "medium", action=cca_act),
+        *_finding("wifi_rate_fallback", ev_fb, when=rssi is not None and rssi >= -65 and (low_phy or one_nss), action=fb_act),
+    )
+    core = {**view, "spectrum": {k: v for k, v in spec.items() if k not in {"networks", "candidates"}}} if not include_scan_lists and view is not None and spec else view
     return frozendict(corewlan=core, wdutil=wd, findings=wf, corewlan_error=err), wf
 
 
@@ -451,35 +481,6 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
     summaries = {host: value for host, value in events if len(value) == 3}
     samples = map_reduce(((h, v) for h, v in events if len(v) == 2), lambda pair: pair[0], lambda pair: pair[1])
     return tuple(_summarize_latency(h, samples.get(h, ()), interval_ms, summaries.get(h)) for h in unique)
-
-
-async def _run_speed(*, run_nq: bool, run_cf: bool, max_seconds: int, interface: str | None) -> _Obj:
-    nq_c = ("networkQuality", "-s", "-c", "-M", str(max_seconds), *(("-I", interface) if interface is not None else ()))
-    match _decode(await _run_cmd(nq_c), dict[str, object]) if run_nq else None:
-        case None:
-            nq = None
-        case _Failure(message):
-            nq = frozendict(error=message)
-        case d:
-            dl_m, ul_m, br = (round(v / s, 2) if (v := _flt(d, k)) is not None else None for k, s in (("dl_throughput", 1e6), ("ul_throughput", 1e6), ("base_rtt", 1.0)))
-            dl_rm, ul_rm, ep = *(round(v, 1) if (v := _flt(d, k)) is not None else None for k in ("dl_responsiveness", "ul_responsiveness")), _str(d, "test_endpoint")
-            p_dl, p_ul = (round(mv, 2) if (mv := max((v for x in _seq(d, f"lud_self_{s}_h2_req_resp") if (v := _flt(x)) is not None), default=None)) is not None else None for s in ("dl", "ul"))
-            pr, ec, l4 = (max(((x, _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in ("protocols_seen", "ecn_values", "l4s_enablement"))
-            nq = frozendict[str, object](dl_mbps=dl_m, ul_mbps=ul_m, base_rtt_ms=br, dl_rpm=dl_rm, ul_rpm=ul_rm, peak_dl_ms=p_dl, peak_ul_ms=p_ul, protocol=pr, ecn=ec, l4s=l4, endpoint=ep, error=None)
-
-    async def cf(fam: str, /) -> _Obj:
-        cf_r = _decode(await _run_cmd(("cfspeedtest", "-o", "json", f"--{fam}", "-n", "2", "-m", "10m")), dict[str, object])
-        match cf_r:
-            case _Failure(message):
-                return frozendict(family=fam, error=message)
-            case _:
-                pass
-        rows = [_map(item) for item in _seq(cf_r, "speed_measurements")]
-        dl, ul = (max(((_int(r, "payload_size") or 0, m) for r in rows if r.get("test_type") == k and (m := _flt(r, "median")) is not None), default=(0, None))[1] for k in ("Download", "Upload"))
-        avg_ms, dl_m, ul_m = (round(v, 2) if v is not None else None for v in (_flt(cf_r, "latency_measurement", "avg_latency_ms"), dl, ul))
-        return frozendict(family=fam, ip=_str(cf_r, "metadata", "ip"), colo=_str(cf_r, "metadata", "colo"), avg_latency_ms=avg_ms, dl_mbps=dl_m, ul_mbps=ul_m, error=None)
-
-    return frozendict(network_quality=nq, cloudflare_v4=await cf("ipv4") if run_cf else None, cloudflare_v6=await cf("ipv6") if run_cf else None)
 
 
 def _is_key_expiring(val: object, /, *, now: datetime, expired: bool = False, disabled: bool = False) -> bool:
@@ -579,41 +580,6 @@ async def _udp_ptr_batch(ips: Sequence[str], server: str, port: int, timeout_s: 
 # --- [CLASSIFIERS]
 
 
-def _classify_wifi(view: _Obj | None, wd: _Obj, /) -> tuple[_Finding, ...]:
-    cur, coex, spec, m = _map(view, "current"), _map(view, "coexistence"), _map(view, "spectrum"), _wifi_metrics(view, wd)
-    rssi, snr, cca = _int(m, "rssi_dbm"), _int(m, "snr_db"), _int(m, "cca_pct")
-    tx_rate, max_spd, nss, ap_nss = _flt(m, "tx_rate_mbps"), _int(m, "max_link_speed_mbps"), _int(m, "nss"), _int(m, "ap_max_nss")
-    rk = {"none": 0, "low": 1, "moderate": 2, "high": 3, "severe": 4}
-    candidates = ((lbl, c) for k, lbl in _REC_LABELS if (not k.startswith("ghz6") or cur.get("supports6GHz") is True) and (c := _map(spec, "recommendations", k)))
-    cands = sorted(candidates, key=lambda p: (rk.get(str(p[1].get("severity")), 9), _int(p[1], "overlappingCount") or 0, bool(_at(p[1], "channel", "dfs")), -(_int(p[1], "channel", "widthMHz") or 0)))
-    tgt = [f"{lbl} ch {_at(c, 'channel', 'number')} ({c.get('severity')}, {c.get('overlappingCount')} APs{', DFS' if _at(c, 'channel', 'dfs') else ''})" for lbl, c in cands[:3]]
-    ch_act = f"Move AP channel to {'; or '.join(tgt)}." if tgt else None
-    ch_d = f"{ch.get('band')} ch {ch.get('number')}/{ch.get('widthMHz')}MHz" if (ch := _map(cur, "channel")) else str(wd.get("channel_spec") or "unknown")
-    sec, rcands, roam = (_str(cur, "security") or _str(wd, "security") or "").lower(), [_map(c) for c in _seq(spec, "roamCandidates")], {str(x) for x in _seq(cur, "roam")}
-    assoc = (cur.get("mode") not in {None, "none"} if cur else wd.get("op_mode") not in {None, "None"}) and rssi is not None
-    awdl_on = wd.get("awdl_enabled") is True or coex.get("awdlRealTimeMode") is True or m["airdrop_mode"] == "Everyone"
-    ov_hit, cca_hit = (ov := _str(spec, "overlapSeverity")) in {"high", "severe"}, cca is not None and cca >= 50
-    low_phy, one_nss = tx_rate is not None and max_spd is not None and max_spd > 0 and tx_rate / max_spd < 0.25, nss == 1 and ap_nss is not None and ap_nss >= 2
-    b = max((c for c in rcands if (d := _int(c, "rssiDelta")) is not None and d >= 12), key=lambda c: _int(c, "rssiDelta") or 0, default=None)
-    ev_ov = f"channel={ch_d}, aps={spec.get('overlappingCount')}, co_primary={spec.get('coPrimaryCount')}, agg_rssi={spec.get('aggregateOverlapRssi')} dBm"
-    ev_cca = f"cca={cca}%, qbss={m['channel_util_pct']}%, sta={m['station_count']}, ch={wd.get('channel_spec') or ch_d}"
-    ev_b = f"rssi={rssi} dBm, cand={_at(b, 'channel', 'band')} ch {_at(b, 'channel', 'number')} {_at(b, 'rssi')} dBm (+{_at(b, 'rssiDelta')} dB)"
-    ev_fb, ov_sm = f"rssi={rssi} dBm, tx={tx_rate}/{max_spd} Mbps, mcs={m['mcs_index']}, nss={nss}/{ap_nss}", f"Current channel has {ov} overlap ({spec.get('overlappingCount')} APs)"
-    cca_act, fb_act = "See `wifi_channel_overlap` target and re-measure CCA." if ov_hit else ch_act, "Retest PHY rate after switching channels." if ov_hit or cca_hit else ch_act
-    return (
-        *_finding("awdl_active", f"awdl={wd.get('awdl_enabled')}, sched={wd.get('awdl_schedule_state')}, rt={coex.get('awdlRealTimeMode')}, airdrop={m['airdrop_mode']}", when=awdl_on),
-        *_finding("wifi_weak_signal", f"rssi={rssi} dBm, snr={snr} dB", when=rssi is not None and (rssi < -75 or (snr is not None and snr < 20))),
-        *_finding("usb3_rf_desense", "ccaDesenseUsbPresence=true", when=coex.get("ccaDesenseUsbPresence") is True),
-        *_finding("wifi_weak_security", f"security={sec}", when=assoc and sec in {"none", "open", "wep"}),
-        *_finding("wifi_bss_color_collision", f"bss_color={cur.get('bssColor')}, collisions={spec.get('bssColorCollisionCount')}", when=(_int(spec, "bssColorCollisionCount") or 0) > 0),
-        *_finding("wifi_missing_roam_protocols", f"roam={sorted(roam)}, same_ess_peers={len(rcands)}", when=bool(rcands) and bool(cur) and not {"k", "v"}.issubset(roam)),
-        *_finding("wifi_roam_candidate", ev_b, when=rssi is not None and rssi <= -68 and b is not None),
-        *_finding("wifi_channel_overlap", ev_ov, when=ov_hit, severity="high" if ov == "severe" else "medium", summary=ov_sm, action=ch_act),
-        *_finding("wifi_cca_crowded", ev_cca, when=cca_hit, severity="high" if cca is not None and cca >= 70 else "medium", action=cca_act),
-        *_finding("wifi_rate_fallback", ev_fb, when=rssi is not None and rssi >= -65 and (low_phy or one_nss), action=fb_act),
-    )
-
-
 def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool = False, speed: _Obj | None = None) -> tuple[_Finding, ...]:
     by_host = {str(item["host"]): item for item in lat if item.get("sent") != 0}
     gw = by_host.get(gateway or "")
@@ -707,6 +673,18 @@ async def _cmd_diagnose(ns: argparse.Namespace, loaded: _DiagBaseline | None, /)
         rows = (p for ln in _ok(res).splitlines() if len(p := ln.rstrip(",").rsplit(",", 2)) == 3 and "." in p[0] and p[1].isdigit() and p[2].isdigit())
         return time.monotonic(), {(n, int(pid)): (int(r[1]), int(r[2])) for r in rows for n, _, pid in (r[0].rpartition("."),) if pid.isdigit()}
 
+    async def cf(fam: str, /) -> _Obj:
+        cf_r = _decode(await _run_cmd(("cfspeedtest", "-o", "json", f"--{fam}", "-n", "2", "-m", "10m")), dict[str, object])
+        match cf_r:
+            case _Failure(message):
+                return frozendict(family=fam, error=message)
+            case _:
+                pass
+        rows = [_map(item) for item in _seq(cf_r, "speed_measurements")]
+        dl, ul = (max(((_int(r, "payload_size") or 0, m) for r in rows if r.get("test_type") == k and (m := _flt(r, "median")) is not None), default=(0, None))[1] for k in ("Download", "Upload"))
+        avg_ms, dl_m, ul_m = (round(v, 2) if v is not None else None for v in (_flt(cf_r, "latency_measurement", "avg_latency_ms"), dl, ul))
+        return frozendict(family=fam, ip=_str(cf_r, "metadata", "ip"), colo=_str(cf_r, "metadata", "colo"), avg_latency_ms=avg_ms, dl_mbps=dl_m, ul_mbps=ul_m, error=None)
+
     match await anyio.gather(_resolve_route(ns.interface), snap_nettop()):
         case _Failure() as fault, _:
             return fault
@@ -723,7 +701,20 @@ async def _cmd_diagnose(ns: argparse.Namespace, loaded: _DiagBaseline | None, /)
     io_d = (max(0, c1.errin - c0.errin), max(0, c1.errout - c0.errout), max(0, c1.dropin - c0.dropin), max(0, c1.dropout - c0.dropout)) if c0 is not None and c1 is not None else None
     busy = any((_flt(p, "total_bytes_per_s") or 0.0) >= 1_048_576.0 for p in proc_d[:3])
     pre_lat, run_cf = (pl := _classify_latency(lat_d, gw, busy=busy)), ns.family_split or (ns.speed and any(f.code == "ipv4_v6_gap" for f in pl))
-    speed_blk = await _run_speed(run_nq=ns.speed, run_cf=run_cf, max_seconds=ns.speed_seconds, interface=ns.interface) if ns.speed or ns.family_split else None
+    nq_c = ("networkQuality", "-s", "-c", "-M", str(ns.speed_seconds), *(("-I", ns.interface) if ns.interface is not None else ()))
+    match _decode(await _run_cmd(nq_c), dict[str, object]) if ns.speed else None:
+        case None:
+            nq = None
+        case _Failure(message):
+            nq = frozendict(error=message)
+        case d:
+            dl_m, ul_m, br = (round(v / s, 2) if (v := _flt(d, k)) is not None else None for k, s in (("dl_throughput", 1e6), ("ul_throughput", 1e6), ("base_rtt", 1.0)))
+            dl_rm, ul_rm, ep = *(round(v, 1) if (v := _flt(d, k)) is not None else None for k in ("dl_responsiveness", "ul_responsiveness")), _str(d, "test_endpoint")
+            p_dl, p_ul = (round(mv, 2) if (mv := max((v for x in _seq(d, f"lud_self_{s}_h2_req_resp") if (v := _flt(x)) is not None), default=None)) is not None else None for s in ("dl", "ul"))
+            pr, ec, l4 = (max(((x, _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in ("protocols_seen", "ecn_values", "l4s_enablement"))
+            nq = frozendict[str, object](dl_mbps=dl_m, ul_mbps=ul_m, base_rtt_ms=br, dl_rpm=dl_rm, ul_rpm=ul_rm, peak_dl_ms=p_dl, peak_ul_ms=p_ul, protocol=pr, ecn=ec, l4s=l4, endpoint=ep, error=None)
+    cf_v4, cf_v6 = (await cf("ipv4"), await cf("ipv6")) if run_cf else (None, None)
+    speed_blk = frozendict(network_quality=nq, cloudflare_v4=cf_v4, cloudflare_v6=cf_v6) if ns.speed or ns.family_split else None
     lat_f = _classify_latency(lat_d, gw, busy=busy, speed=speed_blk) if speed_blk is not None else pre_lat
     findings = _dedupe(wf, lat_f, _classify_tailscale(ts_d), _classify_stack(stack_d, proc_d, io_d=io_d, speed=speed_blk))
     match loaded, ns.baseline:
@@ -1097,7 +1088,8 @@ async def _cmd_remote(ns: argparse.Namespace, /) -> _Out[object]:
     return frozendict(raw_js, timestamp=_now_iso(), host=ns.host, default_interface=nic, kernel=kernel, firewall=fw, listeners=ls_d, tailscale=ts_sum, findings=fnds)
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def main(argv: Sequence[str] | None = None, /) -> int:
+    """Run the selected network diagnostic subcommand and write its JSON result."""
     parser = argparse.ArgumentParser(prog="network", description=__doc__)
     parser.set_defaults(save=None)
     subs = parser.add_subparsers(required=True)
@@ -1150,12 +1142,7 @@ def _build_parser() -> argparse.ArgumentParser:
     tailscale.add_argument("--api", action=argparse.BooleanOptionalAction, default=False, help="Include tscli policy/device audit.")
     tailscale.add_argument("--peers", nargs="+", action="extend", default=[], help="Peers to probe.")
     command("remote", "Audit remote Linux host over one SSH probe.", _cmd_remote).add_argument("host", help="SSH host or user@host.")
-    return parser
-
-
-def main(argv: Sequence[str] | None = None, /) -> int:
-    """Run the selected network diagnostic subcommand and write its JSON result."""
-    ns = _build_parser().parse_args(argv)
+    ns = parser.parse_args(argv)
     run = catch(catch(anyio.run, exception=OSError), exception=ExceptionGroup)
     result = run(ns.run, ns).map_error(_Failure.io).merge()
     body = _report(result)

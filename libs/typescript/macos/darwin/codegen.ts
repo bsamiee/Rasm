@@ -42,7 +42,7 @@ runMain(
         yield* Effect.forEach([staging, artifacts], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: staging, prefix: 'sdk.' });
         const { clangxx, sdkPath } = yield* Effect.all({ clangxx: xcrun(['--find', 'clang++']), sdkPath: xcrun(['--show-sdk-path']) }, { concurrency: 'unbounded' });
-        const headers = path.join(workspace, PACKAGES, `${PRODUCT}ABI`);
+        const headers = path.join(workspace, PACKAGES, PRODUCT, 'include');
         const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
         yield* run([clangxx, ...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp'], INHERITED);

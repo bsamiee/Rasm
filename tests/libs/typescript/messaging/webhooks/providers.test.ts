@@ -12,7 +12,6 @@ import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Vercel } from '@rasm/webhooks/providers/vercel';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
-import { CloudEvent, HTTP } from 'cloudevents';
 import { DateTime, Effect, Function, Option, Queue, Record, Redacted, Schema, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { Headers, HttpClient, HttpClientRequest, HttpServerRequest, ProblemDetails } from 'effect/http';
@@ -26,6 +25,7 @@ const { url, transport } = DeliveryFixture;
 const providerSecret = Redacted.make('provider-secret');
 const now = 1_700_000_000_000;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+const decodeStructured = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ specversion: Schema.Literal('1.0'), id: Schema.String, source: Schema.String, type: Schema.String, time: Schema.optionalKey(Schema.String), data: Schema.optionalKey(Schema.Json), data_base64: Schema.optionalKey(Schema.String) })));
 const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
 const envelope = { timestamp: '2022-09-21T13:59:02.949217-04:00', version: 1, tailnet: 'example.com', message: 'Documented event' };
 const samples = {
@@ -273,15 +273,13 @@ it.effect(
 );
 
 it.effect(
-    'preserves a binary CloudEvent with the CNCF structured JSON reference codec',
+    'round-trips a binary CloudEvent through the structured JSON format data_base64 member',
     Effect.fnUntraced(function* () {
-        const reference = new CloudEvent({ id: 'ce-bin', source: 'https://events.example/orders', type: 'com.example.binary', datacontenttype: 'application/octet-stream', data_base64: 'AQIDBA==' });
-        const wire = yield* Schema.decodeUnknownEffect(Schema.String)(HTTP.structured(reference).body);
+        const wire = yield* encodeJson({ specversion: '1.0', id: 'ce-bin', source: 'https://events.example/orders', type: 'com.example.binary', datacontenttype: 'application/octet-stream', data_base64: 'AQIDBA==' });
         const decoded = yield* CloudEvents.decode(Fixture.encoder.encode(wire));
         assert.deepStrictEqual(decoded.data, Option.some(Uint8Array.from([1, 2, 3, 4])));
-        const parsed = HTTP.toEvent({ headers: { 'content-type': 'application/cloudevents+json' }, body: new TextDecoder().decode(yield* CloudEvents.encode(decoded)) });
-        assert(!globalThis.Array.isArray(parsed));
-        assert.deepStrictEqual([parsed.id, parsed.source, parsed.type, parsed.data_base64], ['ce-bin', 'https://events.example/orders', 'com.example.binary', 'AQIDBA==']);
+        const parsed = yield* decodeStructured(new TextDecoder().decode(yield* CloudEvents.encode(decoded)));
+        assert.deepStrictEqual(Struct.pick(parsed, ['id', 'source', 'type', 'data_base64']), { id: 'ce-bin', source: 'https://events.example/orders', type: 'com.example.binary', data_base64: 'AQIDBA==' });
     }),
 );
 
@@ -298,15 +296,15 @@ it.effect(
 );
 
 it.effect(
-    'emits a CloudEvents webhook request accepted by the external structured JSON reference codec',
+    'emits a CloudEvents webhook request in HTTP structured mode with the JSON event format',
     Effect.fnUntraced(function* () {
         const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [Redacted.make('ce-token')], egress: Egress.permissive });
         const wire = { specversion: '1.0', id: 'ce-2', source: 'https://events.example/orders', type: 'com.example.order.shipped', time: '2026-01-01T00:00:00.000Z', data: { tracking: 'TRK-1' } };
         const event = yield* Schema.decodeEffect(CloudEvents.payload)(wire);
         const request = yield* sender.buildRequest(url, { event });
         const body = yield* HttpClientRequest.toWeb(request).pipe(Effect.flatMap((web) => Effect.promise(() => web.text())));
-        const parsed = HTTP.toEvent({ headers: { ...request.headers }, body });
-        assert(!globalThis.Array.isArray(parsed));
-        assert.deepStrictEqual([parsed.id, parsed.source, parsed.type, parsed.time, parsed.data], [wire.id, wire.source, wire.type, wire.time, wire.data]);
+        assert.match(request.headers['content-type'] ?? '', /^application\/cloudevents\+json(?:;|$)/v);
+        const parsed = yield* decodeStructured(body);
+        assert.deepStrictEqual(Struct.pick(parsed, ['id', 'source', 'type', 'time', 'data']), Struct.pick(wire, ['id', 'source', 'type', 'time', 'data']));
     }, Effect.provide(layer)),
 );

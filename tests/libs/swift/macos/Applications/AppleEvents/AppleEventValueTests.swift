@@ -4,8 +4,8 @@ import CustomDump
 internal import Encoding
 import Foundation
 import PropertyBased
+import TestSupport
 import Testing
-import TestingSupport
 
 @testable import Applications
 

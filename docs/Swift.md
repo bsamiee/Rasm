@@ -27,16 +27,17 @@ Files of the Swift workspace and the change each owns:
 |  [17]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [18]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [19]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [20]   | `tests/support/swift/TestSupport/`                        | Framework-free fixtures a benchmark can link                                |
-|  [21]   | `tests/support/swift/TestingSupport/`                     | Swift Testing traits and offscreen view rendering                           |
-|  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
-|  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
-|  [24]   | `nx.json` `@rasm/nx-swift` options                        | Output path, target inputs, SwiftLint config, export options, Sparkle feed  |
+|  [20]   | `tests/support/swift/TestSupport/`                        | Suite fixtures, Swift Testing traits, and offscreen view rendering          |
+|  [21]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
+|  [22]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
+|  [23]   | `nx.json` `@rasm/nx-swift` options                        | Output path, target inputs, SwiftLint config, export options                |
+|  [24]   | `.sourcekit-lsp/config.json`                              | Root package scratch path of editor language servers                        |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, or `<package>/.build` where `package.json` `files` publishes a product
+- `sourcekit-lsp` takes the root package scratch from `.sourcekit-lsp/config.json`, so editor indexing shares the `nx` scratch
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
 - SwiftPM builds share the Xcode CAS, capped at the `COMPILATION_CACHE_LIMIT_SIZE` of the file `XCODE_XCCONFIG_FILE` names
 - Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,Analysis,SourcePackages,CAS}`
@@ -75,7 +76,7 @@ Root `Package.swift` declares targets as data under these constants:
 | :-----: | :---------------------- | :------------------------------------------------------------------------------------------ |
 |  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                           |
 |  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                             |
-|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestingSupport`        |
+|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`           |
 |  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors   |
 |  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target           |
 |  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
@@ -151,7 +152,7 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 |  [14]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
 |  [15]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
 
-Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target, and `UntypedThrows` fails in every target except suites and `TestingSupport`, where Swift Testing code throws untyped.
+Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target, and `UntypedThrows` fails in every target except suites and `TestSupport`, where Swift Testing code throws untyped.
 
 Targets with Swift Build resource accessors omit `-warn-soft-deprecated`, since the generated Foundation calls trigger future deprecations.
 
@@ -240,8 +241,7 @@ Commands:
 
 Suites, fixtures, and runs:
 - Suites use Swift Testing alone, as the plan's strict interop mode refuses XCTest
-- `TestSupport` imports no test framework, so a release benchmark can link its fixtures
-- `TestingSupport` holds traits (`.temporaryDirectory`, `.socketDirectory`, `.metal(_:)`) and offscreen view rendering
+- `TestSupport` holds fixtures, traits (`.temporaryDirectory`, `.socketDirectory`, `.metal(_:)`), and offscreen view rendering
 - Suites needing a Metal 4 GPU take trait `.metal4`
 - Suites depending directly on a shader target run in `Rasm-Package` `test` and as their own `test-host` project through `-only-testing`
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
@@ -265,7 +265,8 @@ Apps are release projects, and Swift library products stay unpublished:
 - `pack` writes Developer ID export options itself, so option `exportOptions` stays unset and no `ExportOptions.plist` exists
 - Notarization reads `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`
 - `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` in `app.xcconfig` fill `SUFeedURL` and `SUPublicEDKey`, and `infra` reads the feed URL there
-- `nx-release-publish` syncs the feed bucket with `rclone` and writes the appcast with `generate_appcast` and `SPARKLE_ED_PRIVATE_KEY`
+- `nx-release-publish` syncs the rclone remote `SPARKLE_REMOTE` and writes the appcast with `generate_appcast` and `SPARKLE_ED_PRIVATE_KEY`
+- `infra` sets `SPARKLE_REMOTE`, `RCLONE_S3_PROVIDER`, and `RCLONE_S3_ENDPOINT` on environment `release`, and Doppler holds the R2 keys
 - `install` copies the app to its `INSTALL_PATH`, keeps its dSYM in `.artifacts/swift/<App>/dSYMs`, and opens it in the background
 - `install` restarts each LaunchAgent the app registers through `SMAppService`, and lists running apps that need a restart
 
@@ -345,7 +346,6 @@ Cases that cost sessions time:
 - `.build` in a package folder whose `package.json` `files` publishes no product -> delete it, as a run without `--scratch-path` wrote it
 - `Package.resolved` edited by hand, or the workspace lock replaced by a file -> run `nx upgrade`, which keeps the symlink
 - `.product(name:package:)` written in a target -> add the product to its `catalog` row and name it as a string
-- `import Testing` in `TestSupport` -> move the trait to `TestingSupport`, as benchmarks link `TestSupport`
 - Soft-deprecation or type-check scope errors -> replace the call with its successor or split the expression, keeping both flags
 - `project.pbxproj` written -> write `project.xcproj` and format it with `xcrun xcprojformatter`
 - `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO` for App Intents

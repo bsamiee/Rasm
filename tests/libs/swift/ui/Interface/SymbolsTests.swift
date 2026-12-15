@@ -2,8 +2,8 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import Synchronization
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 internal import UniformTypeIdentifiers
 
 @testable internal import Interface

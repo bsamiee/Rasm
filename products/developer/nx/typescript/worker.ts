@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { Array, Cause, Effect, Match, Predicate, Record, Schema } from 'effect';
+import { Array, Cause, Effect, Match, Predicate, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,16 +41,11 @@ const serializeOxlint = (raw: unknown): Effect.Effect<SerializedOxlint, Schema.S
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, kind }: { readonly entry: string; readonly kind: 'oxlint' | 'stylelint' | 'bench' }) {
-    const loaded = yield* Effect.tryPromise({ try: (): Promise<Record.ReadonlyRecord<string, unknown>> => import(pathToFileURL(entry).href), catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load as a ${kind} module`) });
+    const loaded = yield* Effect.tryPromise({ try: (): Promise<Readonly<Record<string, unknown>>> => import(pathToFileURL(entry).href), catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load as a ${kind} module`) });
     return yield* Match.value(kind).pipe(
         Match.when('oxlint', () => serializeOxlint(loaded['default']).pipe(Effect.map((oxlint) => ({ oxlint })))),
         Match.when('stylelint', () => decodeStylelint(loaded['default']).pipe(Effect.map((cfg) => ({ specifiers: [...Array.ensure(cfg.extends ?? []), ...(cfg.plugins ?? [])].filter(Predicate.isString) })))),
-        Match.when('bench', () =>
-            Effect.fromOption(
-                Array.findFirst(Record.values(loaded), (value) => decodeBenchHarness(value)),
-                () => new Cause.UnknownError(undefined, `${entry} exports no benchmark harness declaring its modes`),
-            ),
-        ),
+        Match.when('bench', () => Effect.fromOption(decodeBenchHarness(loaded), () => new Cause.UnknownError(undefined, `${entry} exports no benchmark harness modes`))),
         Match.exhaustive,
     );
 });

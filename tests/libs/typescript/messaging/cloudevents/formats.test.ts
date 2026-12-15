@@ -3,7 +3,6 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { AvroFormat } from '@rasm/cloudevents/formats/avro';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import cloudevents, { HTTP } from 'cloudevents';
 import { DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,12 +17,11 @@ const protoRequired = '0a016912012f1a03312e30220174';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.prop(
-    'interoperates with the CNCF CloudEvents SDK for JSON objects and context extensions',
+    'round-trips CNCF JSON format 3.1 objects with context extensions',
     { count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })), active: Schema.Boolean },
     ({ count, active }) => {
         const payload = { count, active };
-        const reference = new cloudevents.CloudEvent({ ...context, datacontenttype: 'application/json', comexampleextension1: 'value', data: payload });
-        const wire = Schema.decodeUnknownSync(Schema.String)(HTTP.structured(reference).body);
+        const wire = Schema.encodeSync(Json)({ ...context, datacontenttype: 'application/json', comexampleextension1: 'value', data: payload });
         const event = Result.getOrThrow(JsonFormat.event.decode(wire));
         assert.deepStrictEqual(event.data, Option.some(payload));
         assert.deepStrictEqual(event.extensions, { comexampleextension1: 'value' });

@@ -1,7 +1,6 @@
 internal import Files
 package import Foundation
 internal import Metal
-package import TestSupport
 package import Testing
 
 // --- [SERVICES] ------------------------------------------------------------------------

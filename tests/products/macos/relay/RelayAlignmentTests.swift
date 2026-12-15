@@ -10,7 +10,6 @@ internal import OrderedCollections
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 @testable import Relay
 

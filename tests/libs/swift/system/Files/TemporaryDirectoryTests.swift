@@ -2,8 +2,8 @@ internal import CustomDump
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

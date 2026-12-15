@@ -85,21 +85,14 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         expect(after).not.toBe(before);
     });
 
-    it('resolves SUFeedURL through xcconfig settings and wires nx-release-publish with structured argv commands only when sparkle is configured', async ({ workspace }) => {
+    it('resolves SUFeedURL through xcconfig settings and wires nx-release-publish with structured argv commands', async ({ workspace }) => {
         const files = { 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/$(PRODUCT_NAME)/appcast.xml\n', 'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST };
-        const unconfigured = await Fixture.modular(workspace, files).graph(swiftPlugin, { outputPath: 'dist' });
-        const graph = await workspace.graph(swiftPlugin, {
-            outputPath: 'dist',
-            exportOptions: 'custom/ExportOptions.plist',
-            sparkle: { remote: ':s3:feeds', env: { RCLONE_S3_PROVIDER: 'Cloudflare' }, credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] },
-        });
+        const graph = await Fixture.modular(workspace, files).graph(swiftPlugin, { outputPath: 'dist', exportOptions: 'custom/ExportOptions.plist' });
         const viewer = graph.nodes['Viewer']?.data;
         const publish = viewer?.targets?.['nx-release-publish'];
         const publishOptions = await Workspace.targetOptions(releasePublish.options, { graph, project: 'Viewer', target: 'nx-release-publish', configuration: 'release' });
 
         expect({
-            unconfiguredHasPublish: 'nx-release-publish' in (unconfigured.nodes['Viewer']?.data.targets ?? {}),
-            unconfiguredFeed: unconfigured.nodes['Viewer']?.data.release?.version?.versionActionsOptions,
             versionActionsOptions: viewer?.release?.version?.versionActionsOptions,
             executor: publish?.executor,
             dependsOn: publish?.dependsOn,
@@ -108,18 +101,16 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             commands: publishOptions.commands,
             exportInput: viewer?.targets?.['pack']?.inputs?.includes('{workspaceRoot}/custom/ExportOptions.plist'),
         }).toStrictEqual({
-            unconfiguredHasPublish: false,
-            unconfiguredFeed: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             versionActionsOptions: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             executor: '@rasm/nx:release-publish',
             dependsOn: ['pack'],
-            env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
-            credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'],
+            env: undefined,
+            credentials: ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'],
             commands: [
-                ['rclone', 'sync', ':s3:feeds/Viewer', '{args.scratch}'],
+                ['sh', '-c', 'rclone sync "${SPARKLE_REMOTE%/}/$1" "$2"', '_', 'Viewer', '{args.scratch}'],
                 ['sh', '-c', 'dest=$(basename "$1" .dmg) && cp "$1" "$2/${dest}-$3.dmg"', '_', '{args.file}', '{args.scratch}', '{args.version}'],
                 ['sh', '-c', 'printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast "$@"', '_', '--ed-key-file', '-', '--download-url-prefix', 'https://updates.example.com/Viewer/', '--auto-prune-update-files', '{args.scratch}'],
-                ['rclone', 'sync', '{args.scratch}', ':s3:feeds/Viewer'],
+                ['sh', '-c', 'rclone sync "$1" "${SPARKLE_REMOTE%/}/$2"', '_', '{args.scratch}', 'Viewer'],
             ],
             exportInput: true,
         });

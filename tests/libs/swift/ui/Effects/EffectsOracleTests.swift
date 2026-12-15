@@ -8,7 +8,6 @@ internal import Rendering
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 internal import simd
 
 @testable internal import Effects

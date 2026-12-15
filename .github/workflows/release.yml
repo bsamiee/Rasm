@@ -400,9 +400,10 @@ jobs:
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
                   RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
                   RCLONE_S3_ENDPOINT: ${{ vars.RCLONE_S3_ENDPOINT }}
+                  RCLONE_S3_PROVIDER: ${{ vars.RCLONE_S3_PROVIDER }}
                   RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
                   SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-                  SPARKLE_FEED_BUCKET: ${{ vars.SPARKLE_FEED_BUCKET }}
+                  SPARKLE_REMOTE: ${{ vars.SPARKLE_REMOTE }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
               with:
                   runs: |-

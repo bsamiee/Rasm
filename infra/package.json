@@ -22,6 +22,7 @@
         "@pulumi/pulumi": "catalog:",
         "@pulumi/tailscale": "catalog:",
         "@rasm/errors": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "effect": "catalog:",
@@ -59,7 +60,7 @@
                 },
                 "{workspaceRoot}/flake.nix",
                 "{workspaceRoot}/flake.lock",
-                "{workspaceRoot}/.config/xcode/app.xcconfig"
+                "{workspaceRoot}/.config/xcode/*.xcconfig"
             ]
         },
         "targets": {

@@ -1,12 +1,12 @@
-import { join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
 import { interpolate, secret } from '@pulumi/pulumi';
+import { Xcconfig } from '@rasm/nx/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
-import { Cause, Config, Duration, Effect, FileSystem, Option, Record, Schema, Struct } from 'effect';
+import { Cause, Config, Duration, Effect, Option, Record, Schema, Struct } from 'effect';
 import { createBuildCaches } from '#/build-caches';
 import { connectDoppler } from '#/doppler';
 import { Hosting } from '#/hosting';
@@ -34,8 +34,10 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     } = inventory;
     const { DOPPLER_IAC_TOKEN, GITHUB_TOKEN, NIX_CACHE_SIGNING_KEY } = yield* deployCredentials;
     const doppler = yield* connectDoppler({ token: DOPPLER_IAC_TOKEN, owner });
-    const xcconfig = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, '.config/xcode/app.xcconfig')));
-    const feedHostname = yield* requireValue(Option.fromNullishOr(/^SPARKLE_FEED_URL = https:\/\$\(\)\/(?<host>[^\/]+)/mv.exec(xcconfig)?.groups?.['host']), 'SPARKLE_FEED_URL of app.xcconfig');
+    const feedHostname = yield* requireValue(
+        Option.flatMap(yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL'), (feed) => Option.map(Option.fromNullishOr(URL.parse(feed)), Struct.get('hostname'))),
+        'SPARKLE_FEED_URL of app.xcconfig',
+    );
     const { zoneId, dnsToken } = configureZone(inventory);
     const { webhook } = yield* configureTailnet({ serverTags: inventory.serverTags, tangPort: inventory.tangPort, repository: `${owner}/${name}`, webhookUrl: yield* Hosting.findWebhookUrl(secretReferences.TAILSCALE_WEBHOOK_SECRET.item, inventory.domain) });
     const buildCaches = createBuildCaches({ ...inventory, zoneId });
@@ -57,7 +59,10 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         repositoryName: name,
         repoId: currentRepository.repoId,
         repository: currentRepository.repository,
-        environments: { release: { environment: releaseEnvironment, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId, SPARKLE_FEED_BUCKET: updatesBucket.name, RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin } }, deploy: { environment: deployEnvironment, variables: {} } },
+        environments: {
+            release: { environment: releaseEnvironment, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId, SPARKLE_REMOTE: interpolate`:s3:${updatesBucket.name}`, RCLONE_S3_PROVIDER: 'Cloudflare', RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin } },
+            deploy: { environment: deployEnvironment, variables: {} },
+        },
     });
     const organization = getZeroTrustOrganizationOutput({ accountId });
     const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;

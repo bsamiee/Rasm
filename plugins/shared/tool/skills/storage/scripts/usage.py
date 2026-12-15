@@ -198,55 +198,38 @@ def _libc() -> ctypes.CDLL:
 # --- [WALK]
 
 
-def _folder(floor: int, buffer: ctypes.Array[ctypes.c_char], view: memoryview, path: str, /) -> _Folder:
-    prefix = f"{path.rstrip('/')}/"
+async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
+    folders, pending, bulk = list[_Folder](), Queue[str](), _libc().getattrlistbulk
+    pending.put(root)
 
-    def named(position: int, offset: int, length: int, /) -> str:
-        start = position + _NAME.size - 8 + offset
-        return prefix + str(view[start : start + length - 1], "utf-8", "surrogateescape")
+    def visit(buffer: ctypes.Array[ctypes.c_char], view: memoryview, path: str, /) -> None:
+        prefix = f"{path.rstrip('/')}/"
 
-    def decoded(position: int, /) -> _File | str | tuple[str, int] | None:
-        _, extended_attributes, error, offset, name_length = _NAME.unpack_from(view, position)
-        match error:
-            case 0:
-                attributes = position + _NAME.size
-            case _:
-                return named(position, offset, name_length), int(error)
-        modified, mode, flags, fileid = _OBJECT.unpack_from(view, attributes)
-        data = attributes + _OBJECT.size
-        match stat.S_ISDIR(mode):
-            case True:
-                return None if _U32.unpack_from(view, data)[0] & 0x3 else named(position, offset, name_length)
-            case False:
-                links, logical, allocated, private, clone, extended, refcount = _FILE.unpack_from(view, data)
-        clone = clone if extended_attributes & _CLONE_ID else 0
-        own = max(private, allocated * bool(not extended_attributes & _PRIVATE_SIZE or (flags & stat.UF_COMPRESSED and not extended & _Flag.SHARES_ALL_BLOCKS)))
-        symlink, regular = stat.S_ISLNK(mode), stat.S_ISREG(mode)
-        entry = named(position, offset, name_length) if links and (links > 1 or max(allocated, logical) >= floor or symlink) else ""
-        broken = bool(entry) and symlink and not Path(entry).exists()
-        clone_links = refcount if refcount > 1 and extended & _Flag.SHARES_ALL_BLOCKS else 0
-        return _File(entry, modified, extended | flags << 32, fileid, links, logical, allocated, own, clone, regular, broken, clone_links)
+        def named(position: int, offset: int, length: int, /) -> str:
+            start = position + _NAME.size - 8 + offset
+            return prefix + str(view[start : start + length - 1], "utf-8", "surrogateescape")
 
-    def batch(count: int, /) -> _Folder:
-        positions = accumulate(repeat(None, count - 1), lambda position, _: position + _U32.unpack_from(view, position)[0], initial=0)
-        entries = tuple(map(decoded, positions))
-        files = tuple(entry for entry in entries if isinstance(entry, _File))
-        return _Folder(
-            path,
-            _Usage.over(item.usage for item in files if item.links == 1),
-            tuple(entry for entry in entries if isinstance(entry, str)),
-            tuple(item for item in files if item.links == 1 and item.size >= floor),
-            tuple(item for item in files if item.links > 1),
-            tuple((item.clone, item.allocated - item.private, item.fileid, item.clone_links) for item in files if item.clone and item.flags & _Flag.MAY_SHARE_BLOCKS),
-            tuple(entry for entry in entries if entry is not None and not isinstance(entry, _File | str)),
-        )
-
-    with ExitStack() as opened:
-        match catch(opened.enter_context, exception=OSError)(_opened(path, None, _READ_FLAGS | os.O_DIRECTORY)):
-            case Error(error):
-                return _Folder(path, refused=((path, error.errno or 0),))
-            case Ok(descriptor):
-                bulk = _libc().getattrlistbulk
+        def decoded(position: int, /) -> _File | str | tuple[str, int] | None:
+            _, extended_attributes, error, offset, name_length = _NAME.unpack_from(view, position)
+            match error:
+                case 0:
+                    attributes = position + _NAME.size
+                case _:
+                    return named(position, offset, name_length), int(error)
+            modified, mode, flags, fileid = _OBJECT.unpack_from(view, attributes)
+            data = attributes + _OBJECT.size
+            match stat.S_ISDIR(mode):
+                case True:
+                    return None if _U32.unpack_from(view, data)[0] & 0x3 else named(position, offset, name_length)
+                case False:
+                    links, logical, allocated, private, clone, extended, refcount = _FILE.unpack_from(view, data)
+            clone = clone if extended_attributes & _CLONE_ID else 0
+            own = max(private, allocated * bool(not extended_attributes & _PRIVATE_SIZE or (flags & stat.UF_COMPRESSED and not extended & _Flag.SHARES_ALL_BLOCKS)))
+            symlink, regular = stat.S_ISLNK(mode), stat.S_ISREG(mode)
+            entry = named(position, offset, name_length) if links and (links > 1 or max(allocated, logical) >= floor or symlink) else ""
+            broken = bool(entry) and symlink and not Path(entry).exists()
+            clone_links = refcount if refcount > 1 and extended & _Flag.SHARES_ALL_BLOCKS else 0
+            return _File(entry, modified, extended | flags << 32, fileid, links, logical, allocated, own, clone, regular, broken, clone_links)
 
         def read(fd: int | None, /) -> Option[tuple[_Folder, int | None]]:
             count = int(bulk(fd, _TREE_REQUEST, buffer, len(buffer), 0x28)) if fd is not None else 0
@@ -256,61 +239,68 @@ def _folder(floor: int, buffer: ctypes.Array[ctypes.c_char], view: memoryview, p
                 case n if n < 0:
                     return Some((_Folder(path, refused=((path, ctypes.get_errno()),)), None))
                 case _:
-                    return Some((batch(count), fd))
+                    entries = tuple(map(decoded, accumulate(repeat(None, count - 1), lambda position, _: position + _U32.unpack_from(view, position)[0], initial=0)))
+                    files = tuple(entry for entry in entries if isinstance(entry, _File))
+                    return Some((
+                        _Folder(
+                            path,
+                            _Usage.over(item.usage for item in files if item.links == 1),
+                            tuple(entry for entry in entries if isinstance(entry, str)),
+                            tuple(item for item in files if item.links == 1 and item.size >= floor),
+                            tuple(item for item in files if item.links > 1),
+                            tuple((item.clone, item.allocated - item.private, item.fileid, item.clone_links) for item in files if item.clone and item.flags & _Flag.MAY_SHARE_BLOCKS),
+                            tuple(entry for entry in entries if entry is not None and not isinstance(entry, _File | str)),
+                        ),
+                        fd,
+                    ))
 
-        batches = tuple(Seq.unfold(read, descriptor))
+        with ExitStack() as task:
+            task.callback(pending.task_done)
+            with ExitStack() as opened:
+                match catch(opened.enter_context, exception=OSError)(_opened(path, None, _READ_FLAGS | os.O_DIRECTORY)):
+                    case Error(error):
+                        batches = (_Folder(path, refused=((path, error.errno or 0),)),)
+                    case Ok(descriptor):
+                        batches = tuple(Seq.unfold(read, descriptor))
+            usage = sum((item.usage for item in batches), start=_Usage())
+            subfolders = tuple(chain.from_iterable(item.subfolders for item in batches))
+            linked = tuple(chain.from_iterable(item.linked for item in batches))
+            refused = tuple(chain.from_iterable(item.refused for item in batches))
+            folders.append(
+                _Folder(
+                    path,
+                    msgspec.structs.replace(usage, empty_folders=int(not (subfolders or usage.files or linked or refused))),
+                    subfolders,
+                    tuple(chain.from_iterable(item.files for item in batches)),
+                    linked,
+                    tuple(chain.from_iterable(item.clones for item in batches)),
+                    refused,
+                )
+            )
+            consume(map(pending.put, subfolders))
 
-    usage = sum((item.usage for item in batches), start=_Usage())
-    subfolders = tuple(chain.from_iterable(item.subfolders for item in batches))
-    linked = tuple(chain.from_iterable(item.linked for item in batches))
-    refused = tuple(chain.from_iterable(item.refused for item in batches))
-    return _Folder(
-        path,
-        msgspec.structs.replace(usage, empty_folders=int(not (subfolders or usage.files or linked or refused))),
-        subfolders,
-        tuple(chain.from_iterable(item.files for item in batches)),
-        linked,
-        tuple(chain.from_iterable(item.clones for item in batches)),
-        refused,
-    )
-
-
-def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
-    folders, pending = list[_Folder](), Queue[str]()
-    pending.put(root)
+    def stop(_: type[BaseException] | None, error: BaseException | None, __: TracebackType | None, /) -> bool:
+        match error:
+            case ShutDown():
+                return True
+            case BaseException():
+                pending.shutdown(immediate=True)
+            case None:
+                pass
+        return False
 
     def worker() -> None:
-        def visit(path: str, /) -> None:
-            with ExitStack() as task:
-                task.callback(pending.task_done)
-                folder = _folder(floor, buffer, view, path)
-                folders.append(folder)
-                consume(map(pending.put, folder.subfolders))
-
-        def stop(_: type[BaseException] | None, error: BaseException | None, __: TracebackType | None, /) -> bool:
-            match error:
-                case ShutDown():
-                    return True
-                case BaseException():
-                    pending.shutdown(immediate=True)
-                case None:
-                    pass
-            return False
-
         with ExitStack() as worker_tasks:
             worker_tasks.push(stop)
             buffer = ctypes.create_string_buffer(1 << 18)
             view = memoryview(buffer).cast("B")
-            consume(map(visit, iter(pending.get, None)))
+            consume(visit(buffer, view, path) for path in iter(pending.get, None))
 
-    async def collect() -> None:
-        async with anyio.create_task_group() as group:
-            with ExitStack() as workers:
-                workers.callback(pending.shutdown, immediate=True)
-                consume(group.start_soon(anyio.to_thread.run_sync, worker) for _ in range(_WORKERS))
-                await anyio.to_thread.run_sync(pending.join)
-
-    anyio.run(collect)
+    async with anyio.create_task_group() as group:
+        with ExitStack() as workers:
+            workers.callback(pending.shutdown, immediate=True)
+            consume(group.start_soon(anyio.to_thread.run_sync, worker) for _ in range(_WORKERS))
+            await anyio.to_thread.run_sync(pending.join)
     return tuple(folders)
 
 
@@ -354,21 +344,6 @@ def _stable[T](read: Callable[[int], T], entry: _File, /) -> T | None:
     return sampled().default_value(None)
 
 
-def _digest(head: int | None, entry: _File, /) -> bytes:
-    def digest(descriptor: int, /) -> bytes:
-        with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            return hashlib.file_digest(stream, xxhash.xxh3_128).digest() if head is None else xxhash.xxh3_128(stream.read(head)).digest()
-
-    return _stable(digest, entry) or b""
-
-
-def _equal(left: int, right: int, /) -> bool:
-    size = os.fstat(left).st_size
-    return size == os.fstat(right).st_size and all(
-        len(block := os.pread(left, length, offset)) == length and block == os.pread(right, length, offset) for offset in range(0, size, _HEAD) for length in (min(_HEAD, size - offset),)
-    )
-
-
 def _checked(result: int, /) -> int:
     match result:
         case unsuccessful if unsuccessful < 0:
@@ -401,13 +376,13 @@ def _same_attribute(left: int, right: int, name: bytes, /) -> bool:
             )
 
 
-def _compare(source: int, entry: _File, /) -> bool | None:
-    return _stable(lambda copy: _equal(source, copy) and _same_attribute(source, copy, _RESOURCE_FORK), entry)
-
-
-def _partition(first: _File, pending: tuple[_File, ...], /) -> tuple[tuple[_File, ...], tuple[_File, ...]]:
-    compared = _stable(lambda source: tuple((entry, _compare(source, entry)) for entry in pending), first)
-    return ((first, *(entry for entry, equal in compared if equal is True)), tuple(entry for entry, equal in compared if equal is False)) if compared is not None else ((), pending)
+def _equal(left: int, right: int, /) -> bool:
+    size = os.fstat(left).st_size
+    return (
+        size == os.fstat(right).st_size
+        and all(len(block := os.pread(left, length, offset)) == length and block == os.pread(right, length, offset) for offset in range(0, size, _HEAD) for length in (min(_HEAD, size - offset),))
+        and _same_attribute(left, right, _RESOURCE_FORK)
+    )
 
 
 def _confirmed(group: tuple[_File, ...], /) -> tuple[tuple[_File, ...], ...]:
@@ -416,7 +391,9 @@ def _confirmed(group: tuple[_File, ...], /) -> tuple[tuple[_File, ...], ...]:
             case ():
                 return NOTHING
             case _:
-                return Some(_partition(pending[0], pending[1:]))
+                first, rest = pending[0], pending[1:]
+                compared = _stable(lambda source: tuple((entry, _stable(partial(_equal, source), entry)) for entry in rest), first)
+                return Some(((), rest) if compared is None else ((first, *(entry for entry, equal in compared if equal is True)), tuple(entry for entry, equal in compared if equal is False)))
 
     return tuple(matching for matching in Seq.unfold(selected, group) if len({item.stream for item in matching}) > 1)
 
@@ -433,8 +410,12 @@ async def _duplicates(files: Iterable[_File], /) -> tuple[tuple[tuple[_File, ...
         return tuple(chain.from_iterable([await anyio.amap(apply, chunk) for chunk in batched(items, _WORKERS)]))
 
     async def refined(head: int | None, groups: tuple[tuple[_File, ...], ...], /) -> tuple[tuple[tuple[_File, ...], ...], int]:
+        def hashed(descriptor: int, /) -> bytes:
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                return hashlib.file_digest(stream, xxhash.xxh3_128).digest() if head is None else xxhash.xxh3_128(stream.read(head)).digest()
+
         def digest(entries: Sequence[_File], /) -> tuple[tuple[bool, int], bytes]:
-            return entries[0].stream, next(filter(None, (_digest(head, item) for item in entries)), b"")
+            return entries[0].stream, next(filter(None, (_stable(hashed, item) for item in entries)), b"")
 
         streams = map_reduce(chain.from_iterable(groups), keyfunc=lambda item: item.stream)
         digests = dict(await mapped(digest, streams.values()))
@@ -456,86 +437,6 @@ def _row(reference: str, sized: _Usage | _File | None = None, /, **fields: int |
     return " ".join((reference, *(f"{label}={value!s}" for label, value in (sizes | fields).items() if value)))
 
 
-def _report(
-    root: str, floor: _Bytes, folders: Sequence[_Folder], linked: Sequence[tuple[_File, ...]], files: tuple[_File, ...], groups: Sequence[tuple[_File, ...]], /, **read: int | str
-) -> Iterator[str]:
-    link_places = {links[0].fileid: os.path.commonpath(item.parent for item in links) if len(links) == max(item.links for item in links) else None for links in linked}
-    clones = map_reduce(((folder.path, clone) for folder in folders for clone in folder.clones), keyfunc=lambda entry: entry[1][0])
-    shared = {clone: max(value for _, (_, value, _, _) in entries) for clone, entries in clones.items()}
-    members = ((clone, {fileid: (refcount, link_places.get(fileid, path)) for path, (_, _, fileid, refcount) in entries if refcount}) for clone, entries in clones.items())
-    whole_clones = {
-        clone: os.path.commonpath(paths)
-        for clone, held in members
-        if len(held) == max((refcount for refcount, _ in held.values()), default=-1) and len(paths := tuple(path for _, path in held.values() if path is not None)) == len(held)
-    }
-    added = map_reduce(
-        chain(
-            ((first.parent, _Usage.over((first.usage,)) + _Usage(private=-first.private)) for first, *_ in linked),
-            ((place, _Usage(private=first.private)) for first, *_ in linked if (place := link_places[first.fileid]) is not None),
-            ((path, _Usage(private=shared[clone])) for clone, path in whole_clones.items()),
-        ),
-        keyfunc=lambda row: row[0],
-        valuefunc=lambda row: row[1],
-        reducefunc=lambda rows: sum(rows, start=_Usage()),
-    )
-
-    def measured(totals: Map[str, _Usage], folder: _Folder, /) -> Map[str, _Usage]:
-        base = folder.usage + added.get(folder.path, _Usage())
-        return totals.add(folder.path, sum((totals[path] for path in folder.subfolders), start=base))
-
-    totals = reduce(measured, reversed(folders), Map.empty())
-
-    def ranked(measure: Callable[[_Usage], int], /) -> tuple[tuple[str, _Usage], ...]:
-        scores = ((measure(totals[f.path]) - max((measure(totals[p]) for p in f.subfolders), default=0), f.path) for f in folders[1:])
-        return tuple((p, totals[p]) for p in sorted(p for _, p in heapq.nlargest(_TOP, (s for s in scores if s[0] > 0))))
-
-    whole = totals[root]
-    physical = whole.private + sum(value for clone, value in shared.items() if clone not in whole_clones) + sum(links[0].private for links in linked if link_places[links[0].fileid] is None)
-    refused, relative = sorted(chain.from_iterable(folder.refused for folder in folders)), partial(os.path.relpath, start=root)
-    yield _row(f"usage: {root}", whole, physical=_Bytes(physical), purgeable=_Bytes(whole.purgeable), dataless=_Bytes(whole.dataless), folders=len(folders), files=whole.files, **read)
-    get, enc, buf = _libc().getattrlist, os.fsencode(root), ctypes.create_string_buffer(12)
-    mounted = not get(enc, struct.pack("<HHIIIII", 5, 0, 0, 0, 0x4, 0, 0), buf, 8, 0) and (m := struct.unpack_from("<II", buf))[0] >= 8 and m[1] & 0x1
-    match struct.unpack_from("<Iq", buf) if mounted and not get(enc, struct.pack("<HHIIIII", 5, 0, 0, 0x80800000, 0, 0, 0), buf, 12, 0) else (0, 0):
-        case length, used if length >= 12 and used > 0:
-            yield _row("volume:", used=_Bytes(used), gap=_Bytes(used - physical))
-    match refused:
-        case _ if refused:
-            codes = Counter(errno.errorcode.get(code, str(code)) for _, code in refused)
-            yield _row(f"refused: {len(refused)}", **codes, rerun=f"`{shlex.join(('sudo', '-H', sys.executable, *sys.argv))}`" if codes["EACCES"] else "")
-            yield from (_row(f"  {relative(path)}", code=errno.errorcode.get(code, str(code))) for path, code in refused[:_TOP])
-        case _:
-            pass
-    match ranked(lambda usage: usage.allocated):
-        case top_folders if top_folders:
-            yield f"folders: {len(top_folders)} of {len(folders)}"
-            yield from (_row(f"  {relative(path)}", usage) for path, usage in top_folders)
-        case _:
-            pass
-    match files:
-        case _ if files:
-            yield f"files: {min(_TOP, len(files))} of {whole.files}"
-            top = heapq.nlargest(_TOP, files, key=lambda f: f.allocated)
-            yield from (_row(f"  {relative(f.path)}", f, modified=f"{datetime.fromtimestamp(f.modified).astimezone():%F}", flags=",".join(f"{fl.name}".lower() for fl in _Flag(f.flags))) for f in top)
-        case _:
-            pass
-
-    def duplicate_rows(group: tuple[_File, ...], /) -> Iterator[str]:
-        streams = {stream: idx for idx, stream in enumerate(dict.fromkeys(item.stream for item in group), 1)}
-        yield _row(f"  {relative(group[0].path)}", size=_Bytes(group[0].logical), copies=len(group), streams=len(streams), redundant=_Bytes(_redundant(group)))
-        yield from (_row(f"    {relative(item.path)}", stream=streams[item.stream]) for item in group[1:])
-
-    match groups:
-        case _ if groups:
-            yield _row(f"duplicates: {min(_TOP, len(groups))} of {len(groups)}", redundant=_Bytes(sum(map(_redundant, groups))), floor=floor)
-            yield from chain.from_iterable(map(duplicate_rows, groups[:_TOP]))
-        case _:
-            pass
-    match ranked(lambda usage: usage.empty_files + usage.empty_folders + usage.broken_links):
-        case litter if litter:
-            yield _row(f"litter: {len(litter)} of {len(folders)}", empty_files=whole.empty_files, empty_folders=whole.empty_folders, broken_links=whole.broken_links)
-            yield from (_row(f"  {relative(path)}", empty_files=usage.empty_files, empty_folders=usage.empty_folders, broken_links=usage.broken_links) for path, usage in litter)
-        case _:
-            pass
 
 
 # --- [CLONES]
@@ -576,75 +477,16 @@ def _birth(descriptor: int, /) -> bytes:
     return buffer.raw[4:]
 
 
-def _restore(original: int, staged: int, before: os.stat_result, /) -> None:
-    def fields(info: os.stat_result, /) -> tuple[int, ...]:
-        return info.st_uid, info.st_gid, info.st_mode, info.st_flags, info.st_atime_ns, info.st_mtime_ns
-
-    libc = _libc()
-    birth = _birth(original)
-    _checked(libc.fcopyfile(original, staged, None, _COPYFILE_METADATA))
-    times = birth + struct.pack("<qqqq", *divmod(before.st_mtime_ns, 10**9), *divmod(before.st_atime_ns, 10**9))
-    _checked(libc.fsetattrlist(staged, _TIMES_REQUEST, times, len(times), 0))
-    match (
-        fields(before) == fields(os.fstat(staged))
-        and birth == _birth(staged)
-        and _acl(original) == _acl(staged)
-        and (names := _attributes(original)) == _attributes(staged)
-        and all(_same_attribute(original, staged, name) for name in names)
-    ):
-        case False:
-            raise OSError("clone could not preserve destination metadata")
-        case _:
-            pass
-
-
-def _publish(directory: int, parent: int, name: str, before: os.stat_result, staged: os.stat_result, /) -> None:
-    current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    match _revision(current) == _revision(before) and current.st_nlink == 1:
-        case False:
-            raise OSError("clone destination changed during preparation")
-        case _:
-            pass
-    rename, encoded = _libc().renameatx_np, os.fsencode(name)
-    _checked(rename(directory, b"file", parent, encoded, _RENAME_SWAP))
-    displaced = os.stat("file", dir_fd=directory, follow_symlinks=False)
-    match _revision(displaced)[:-1] == _revision(before)[:-1] and displaced.st_nlink == 1:
-        case True:
-            os.unlink("file", dir_fd=directory)
-        case False:
-            published = os.stat(name, dir_fd=parent, follow_symlinks=False)
-            match _revision(published)[:-1] == _revision(staged)[:-1] and published.st_nlink == 1:
-                case True:
-                    _checked(rename(directory, b"file", parent, encoded, _RENAME_SWAP))
-                case _:
-                    pass
-            raise OSError("clone destination changed during exchange")
-
-
 def _discard_stage(directory: int, created: os.stat_result, /) -> None:
     match catch(os.stat, exception=FileNotFoundError)("file", dir_fd=directory, follow_symlinks=False):
         case Ok(current) if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
             os.unlink("file", dir_fd=directory)
 
 
-def _stage_clone(source: int, original: int, directory: int, parent: int, name: str, before: os.stat_result, /) -> None:
-    _checked(_libc().fclonefileat(source, directory, b"file", 0))
-    created = os.stat("file", dir_fd=directory, follow_symlinks=False)
-    with ExitStack() as discard:
-        discard.callback(_discard_stage, directory, created)
-        with _opened("file", directory, os.O_RDWR | os.O_NOFOLLOW_ANY) as staged:
-            match _equal(staged, original) and _same_attribute(staged, original, _RESOURCE_FORK):
-                case False:
-                    raise OSError("clone source and destination differ")
-                case _:
-                    pass
-            _restore(original, staged, before)
-            _publish(directory, parent, name, before, os.fstat(staged))
-
-
 @catch(exception=OSError)
 def _clone_file(kept: _File, item: _File, /) -> None:
-    name = Path(item.path).name
+    libc, name = _libc(), Path(item.path).name
+    encoded = os.fsencode(name)
     with _opened(kept.path) as source, _opened(item.parent, None, _READ_FLAGS | os.O_DIRECTORY) as parent, _opened(name, parent) as original:
         fcntl.flock(original, fcntl.LOCK_EX | fcntl.LOCK_NB)
         before, source_info = os.fstat(original), os.fstat(source)
@@ -656,70 +498,62 @@ def _clone_file(kept: _File, item: _File, /) -> None:
         stage = f".clone-{secrets.token_hex(16)}"
         os.mkdir(stage, 0o700, dir_fd=parent)
 
+        def fields(info: os.stat_result, /) -> tuple[int, ...]:
+            return info.st_uid, info.st_gid, info.st_mode, info.st_flags, info.st_atime_ns, info.st_mtime_ns
+
         @catch(exception=OSError)
         def cloned() -> None:
-            with _opened(stage, parent, _READ_FLAGS | os.O_DIRECTORY) as directory:
-                _stage_clone(source, original, directory, parent, name, before)
+            with _opened(stage, parent, _READ_FLAGS | os.O_DIRECTORY) as directory, ExitStack() as discard:
+                _checked(libc.fclonefileat(source, directory, b"file", 0))
+                discard.callback(_discard_stage, directory, os.stat("file", dir_fd=directory, follow_symlinks=False))
+                staged = discard.enter_context(_opened("file", directory, os.O_RDWR | os.O_NOFOLLOW_ANY))
+                match _equal(staged, original):
+                    case False:
+                        raise OSError("clone source and destination differ")
+                    case _:
+                        pass
+                birth = _birth(original)
+                _checked(libc.fcopyfile(original, staged, None, _COPYFILE_METADATA))
+                times = birth + struct.pack("<qqqq", *divmod(before.st_mtime_ns, 10**9), *divmod(before.st_atime_ns, 10**9))
+                _checked(libc.fsetattrlist(staged, _TIMES_REQUEST, times, len(times), 0))
+                match (
+                    fields(before) == fields(os.fstat(staged))
+                    and birth == _birth(staged)
+                    and _acl(original) == _acl(staged)
+                    and (attributes := _attributes(original)) == _attributes(staged)
+                    and all(_same_attribute(original, staged, attribute) for attribute in attributes)
+                ):
+                    case False:
+                        raise OSError("clone could not preserve destination metadata")
+                    case _:
+                        pass
+                restored, current = os.fstat(staged), os.stat(name, dir_fd=parent, follow_symlinks=False)
+                match _revision(current) == _revision(before) and current.st_nlink == 1:
+                    case False:
+                        raise OSError("clone destination changed during preparation")
+                    case _:
+                        pass
+                _checked(libc.renameatx_np(directory, b"file", parent, encoded, _RENAME_SWAP))
+                displaced = os.stat("file", dir_fd=directory, follow_symlinks=False)
+                match _revision(displaced)[:-1] == _revision(before)[:-1] and displaced.st_nlink == 1:
+                    case True:
+                        os.unlink("file", dir_fd=directory)
+                    case False:
+                        published = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                        match _revision(published)[:-1] == _revision(restored)[:-1] and published.st_nlink == 1:
+                            case True:
+                                _checked(libc.renameatx_np(directory, b"file", parent, encoded, _RENAME_SWAP))
+                            case _:
+                                pass
+                        raise OSError("clone destination changed during exchange")
 
-        result = cloned()
-        match result, catch(os.rmdir, exception=OSError)(stage, dir_fd=parent):
+        match cloned(), catch(os.rmdir, exception=OSError)(stage, dir_fd=parent):
             case Error(error), Error():
                 raise OSError(f"{error}. Inspect {Path(item.parent) / stage} for preserved files") from error
             case (Error(error), _) | (_, Error(error)):
                 raise error
             case Ok(), Ok():
                 return
-
-
-def _clone(root: str, groups: Sequence[tuple[_File, ...]], unread: int, status: int, /) -> int:
-    sys.stdout.write(f"{_row(f'clone: {root}', groups=len(groups), unread=unread)}\n")
-    match bool(groups):
-        case False:
-            return status
-        case _:
-            pass
-    cf, vp = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), ctypes.c_void_p
-    cf.CFURLCreateFromFileSystemRepresentation.argtypes, cf.CFURLCreateFromFileSystemRepresentation.restype = (vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint8), vp
-    cf.CFURLCopyResourcePropertyForKey.argtypes, cf.CFURLCopyResourcePropertyForKey.restype, cf.CFRelease.argtypes = (vp, vp, ctypes.POINTER(vp), vp), ctypes.c_bool, (vp,)
-    key, cf_true = vp.in_dll(cf, "kCFURLIsPackageKey"), vp.in_dll(cf, "kCFBooleanTrue")
-
-    @cache
-    def is_package(path: Path, /) -> bool:
-        encoded = os.fsencode(path)
-        match cf.CFURLCreateFromFileSystemRepresentation(None, encoded, len(encoded), 1):
-            case None:
-                return True
-            case url:
-                with ExitStack() as closing:
-                    closing.callback(cf.CFRelease, url)
-                    value = ctypes.c_void_p()
-                    closing.callback(lambda: cf.CFRelease(value) if value.value is not None else None)
-                    return not cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(value), None) or value.value == cf_true.value
-
-    def clone_group(group: tuple[_File, ...], /) -> int:
-        movable = tuple(
-            item
-            for item in group
-            if item.links == 1 and not item.flags >> 32 & _HELD_FLAGS
-            for path in (Path(item.path),)
-            if not any(part.startswith(".") or part == "Library" for part in path.parts) and not any(map(is_package, path.parents))
-        )
-        kept = next(iter(movable), group[0])
-        copies = tuple(item for item in movable if item.stream != kept.stream)
-        row = partial(_row, f"  {os.path.relpath(kept.path, root)}", size=_Bytes(kept.logical), copies=len(copies), held=len(group) - len(movable) - (kept not in movable))
-        match copies:
-            case ():
-                sys.stdout.write(f"{row()}\n")
-                return 0
-            case _:
-                free = shutil.disk_usage(root).free
-                errors = tuple((os.path.relpath(item.path, root), result.error) for item in copies if isinstance(result := _clone_file(kept, item), Error))
-                failed = int(bool(errors))
-                sys.stdout.write(f"{row(cloned=len(copies) - len(errors), freed=_Bytes(shutil.disk_usage(root).free - free), status=failed)}\n")
-                sys.stdout.writelines(f"    {path}: {error}\n" for path, error in errors)
-                return failed
-
-    return max(map(clone_group, groups), default=status) | status
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -734,16 +568,130 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     args = parser.parse_args(argv)
     consume(_libc().setiopolicy_np(policy, 0, 1) for policy in (2, 3, 5))
     floor, root, started = args.floor, os.path.realpath(args.target), time.monotonic()
-    folders, seconds = _walk(root, floor), time.monotonic() - started
+    folders, seconds = anyio.run(_walk, root, floor), time.monotonic() - started
     linked = tuple(tuple(links) for _, links in groupby(sorted(chain.from_iterable(folder.linked for folder in folders), key=lambda item: (item.fileid, item.path)), key=lambda item: item.fileid))
     files = (*chain.from_iterable(folder.files for folder in folders), *(links[0] for links in linked if links[0].size >= floor))
     groups, unread = anyio.run(_duplicates, files)
-    status = int(any(path == root for path, _ in folders[0].refused))
+    status, relative = int(any(path == root for path, _ in folders[0].refused)), partial(os.path.relpath, start=root)
     match args.clone:
         case True:
-            return _clone(root, groups, unread, status)
+            sys.stdout.write(f"{_row(f'clone: {root}', groups=len(groups), unread=unread)}\n")
+            cf, vp = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), ctypes.c_void_p
+            cf.CFURLCreateFromFileSystemRepresentation.argtypes, cf.CFURLCreateFromFileSystemRepresentation.restype = (vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint8), vp
+            cf.CFURLCopyResourcePropertyForKey.argtypes, cf.CFURLCopyResourcePropertyForKey.restype, cf.CFRelease.argtypes = (vp, vp, ctypes.POINTER(vp), vp), ctypes.c_bool, (vp,)
+            key, cf_true = vp.in_dll(cf, "kCFURLIsPackageKey"), vp.in_dll(cf, "kCFBooleanTrue")
+
+            @cache
+            def is_package(path: Path, /) -> bool:
+                encoded = os.fsencode(path)
+                with ExitStack() as closing:
+                    match cf.CFURLCreateFromFileSystemRepresentation(None, encoded, len(encoded), 1):
+                        case None:
+                            return True
+                        case url:
+                            closing.callback(cf.CFRelease, url)
+                            value = ctypes.c_void_p()
+                            closing.callback(lambda: cf.CFRelease(value) if value.value is not None else None)
+                            return not cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(value), None) or value.value == cf_true.value
+
+            def cloned(group: tuple[_File, ...], /) -> int:
+                movable = tuple(
+                    item
+                    for item in group
+                    if item.links == 1 and not item.flags >> 32 & _HELD_FLAGS
+                    for path in (Path(item.path),)
+                    if not any(part.startswith(".") or part == "Library" for part in path.parts) and not any(map(is_package, path.parents))
+                )
+                kept = next(iter(movable), group[0])
+                copies = tuple(item for item in movable if item.stream != kept.stream)
+                row = partial(_row, f"  {relative(kept.path)}", size=_Bytes(kept.logical), copies=len(copies), held=len(group) - len(movable) - (kept not in movable))
+                free = shutil.disk_usage(root).free if copies else 0
+                errors = tuple((relative(item.path), result.error) for item in copies if isinstance(result := _clone_file(kept, item), Error))
+                sys.stdout.write(f"{row(cloned=len(copies) - len(errors), freed=_Bytes(shutil.disk_usage(root).free - free), status=int(bool(errors))) if copies else row()}\n")
+                sys.stdout.writelines(f"    {path}: {error}\n" for path, error in errors)
+                return int(bool(errors))
+
+            return max(map(cloned, groups), default=status) | status
         case _:
-            sys.stdout.writelines(f"{line}\n" for line in _report(root, floor, folders, linked, files, groups, unread=unread, seconds=f"{seconds:.1f}"))
+            link_places = {links[0].fileid: os.path.commonpath(item.parent for item in links) if len(links) == max(item.links for item in links) else None for links in linked}
+            clones = map_reduce(((folder.path, clone) for folder in folders for clone in folder.clones), keyfunc=lambda entry: entry[1][0])
+            shared = {clone: max(value for _, (_, value, _, _) in entries) for clone, entries in clones.items()}
+            members = ((clone, {fileid: (refcount, link_places.get(fileid, path)) for path, (_, _, fileid, refcount) in entries if refcount}) for clone, entries in clones.items())
+            whole_clones = {
+                clone: os.path.commonpath(paths)
+                for clone, held in members
+                if len(held) == max((refcount for refcount, _ in held.values()), default=-1) and len(paths := tuple(path for _, path in held.values() if path is not None)) == len(held)
+            }
+            added = map_reduce(
+                chain(
+                    ((first.parent, _Usage.over((first.usage,)) + _Usage(private=-first.private)) for first, *_ in linked),
+                    ((place, _Usage(private=first.private)) for first, *_ in linked if (place := link_places[first.fileid]) is not None),
+                    ((path, _Usage(private=shared[clone])) for clone, path in whole_clones.items()),
+                ),
+                keyfunc=lambda row: row[0],
+                valuefunc=lambda row: row[1],
+                reducefunc=lambda rows: sum(rows, start=_Usage()),
+            )
+            totals = reduce(
+                lambda measured, folder: measured.add(folder.path, sum((measured[path] for path in folder.subfolders), start=folder.usage + added.get(folder.path, _Usage()))),
+                reversed(folders),
+                Map[str, _Usage].empty(),
+            )
+
+            def ranked(measure: Callable[[_Usage], int], /) -> tuple[tuple[str, _Usage], ...]:
+                scores = ((measure(totals[f.path]) - max((measure(totals[p]) for p in f.subfolders), default=0), f.path) for f in folders[1:])
+                return tuple((p, totals[p]) for p in sorted(p for _, p in heapq.nlargest(_TOP, (s for s in scores if s[0] > 0))))
+
+            whole, refused = totals[root], sorted(chain.from_iterable(folder.refused for folder in folders))
+            physical = whole.private + sum(value for clone, value in shared.items() if clone not in whole_clones) + sum(links[0].private for links in linked if link_places[links[0].fileid] is None)
+            get, enc, buf = _libc().getattrlist, os.fsencode(root), ctypes.create_string_buffer(12)
+            mounted = not get(enc, struct.pack("<HHIIIII", 5, 0, 0, 0, 0x4, 0, 0), buf, 8, 0) and (m := struct.unpack_from("<II", buf))[0] >= 8 and m[1] & 0x1
+            length, used = struct.unpack_from("<Iq", buf) if mounted and not get(enc, struct.pack("<HHIIIII", 5, 0, 0, 0x80800000, 0, 0, 0), buf, 12, 0) else (0, 0)
+            codes = Counter(errno.errorcode.get(code, str(code)) for _, code in refused)
+            top_folders, litter = ranked(lambda usage: usage.allocated), ranked(lambda usage: usage.empty_files + usage.empty_folders + usage.broken_links)
+            sys.stdout.writelines(
+                f"{line}\n"
+                for line in chain(
+                    (_row(f"usage: {root}", whole, physical=_Bytes(physical), purgeable=_Bytes(whole.purgeable), dataless=_Bytes(whole.dataless), folders=len(folders), files=whole.files, unread=unread, seconds=f"{seconds:.1f}"),),
+                    (_row("volume:", used=_Bytes(used), gap=_Bytes(used - physical)),) if length >= 12 and used > 0 else (),
+                    (
+                        _row(f"refused: {len(refused)}", **codes, rerun=f"`{shlex.join(('sudo', '-H', sys.executable, *sys.argv))}`" if codes["EACCES"] else ""),
+                        *(_row(f"  {relative(path)}", code=errno.errorcode.get(code, str(code))) for path, code in refused[:_TOP]),
+                    )
+                    if refused
+                    else (),
+                    (f"folders: {len(top_folders)} of {len(folders)}", *(_row(f"  {relative(path)}", usage) for path, usage in top_folders)) if top_folders else (),
+                    (
+                        f"files: {min(_TOP, len(files))} of {whole.files}",
+                        *(
+                            _row(f"  {relative(f.path)}", f, modified=f"{datetime.fromtimestamp(f.modified).astimezone():%F}", flags=",".join(f"{fl.name}".lower() for fl in _Flag(f.flags)))
+                            for f in heapq.nlargest(_TOP, files, key=lambda f: f.allocated)
+                        ),
+                    )
+                    if files
+                    else (),
+                    (
+                        _row(f"duplicates: {min(_TOP, len(groups))} of {len(groups)}", redundant=_Bytes(sum(map(_redundant, groups))), floor=floor),
+                        *(
+                            line
+                            for group in groups[:_TOP]
+                            for streams in ({stream: index for index, stream in enumerate(dict.fromkeys(item.stream for item in group), 1)},)
+                            for line in (
+                                _row(f"  {relative(group[0].path)}", size=_Bytes(group[0].logical), copies=len(group), streams=len(streams), redundant=_Bytes(_redundant(group))),
+                                *(_row(f"    {relative(item.path)}", stream=streams[item.stream]) for item in group[1:]),
+                            )
+                        ),
+                    )
+                    if groups
+                    else (),
+                    (
+                        _row(f"litter: {len(litter)} of {len(folders)}", empty_files=whole.empty_files, empty_folders=whole.empty_folders, broken_links=whole.broken_links),
+                        *(_row(f"  {relative(path)}", empty_files=usage.empty_files, empty_folders=usage.empty_folders, broken_links=usage.broken_links) for path, usage in litter),
+                    )
+                    if litter
+                    else (),
+                )
+            )
             return status
 
 

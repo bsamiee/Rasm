@@ -133,7 +133,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Omitted inline `include` lets Vitest skip `*.test-d.ts` (type-checked by `tsc --noEmit`) while Knip still recognizes `*.test-d.ts` entries
 - Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
-- `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry` with one configuration per mode its exported `BenchCli.make` declaration names, and `paired` with `--base-ref`
+- `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry` with one configuration per mode its exported `modes` names, and `paired` with `--base-ref`
 
 ## [05]-[PUBLISHING]
 

@@ -40,6 +40,7 @@ bench   = [{ include-group = "test" }, "rasm-testing[bench]"]
 imaging = [
     "numpy",                                                  # Pixel arrays
     "openexr",                                                # Named-channel, multipart, and tiled EXR read and write
+    "openexr-stubs",                                          # Stubs of openexr, generated from its pybind11 module
     "pillow",                                                 # Image IO and WebP decoding
 ]
 
@@ -405,6 +406,7 @@ members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "
 exclude = ["**/blender*"]                                                                                                                                                                                                             # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
+openexr-stubs   = { workspace = true }
 rasm-cli        = { workspace = true }
 rasm-foundry    = { workspace = true }
 rasm-records    = { workspace = true }
@@ -840,15 +842,15 @@ ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` n
 
 [tool.pytest]
 addopts                          = [
-    "--disable-plugin-autoload",                                                    # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
+    "--disable-plugin-autoload",                                 # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
     "-p",
-    "pytester",                                                                     # Inner pytest runs for the suites of pytest plugins
+    "pytester",                                                  # Inner pytest runs for the suites of pytest plugins
     "-p",
     "randomly",
     "-p",
-    "pytest_socket",                                                                # Named by its module to distinguish it from Python's `socket` module
+    "pytest_socket",                                             # Named by its module to distinguish it from Python's `socket` module
     "-p",
     "timeout",
     "-p",
@@ -866,7 +868,7 @@ filterwarnings                   = ["error"]
 parametrize_long_str_id_strategy = "disallow"
 strict                           = true
 timeout                          = "30"
-tmp_path_retention_policy        = "failed"                                         # Keeps the folders of failed tests alone
+tmp_path_retention_policy        = "failed"                      # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

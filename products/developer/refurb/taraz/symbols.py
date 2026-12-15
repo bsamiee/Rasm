@@ -2,9 +2,9 @@
 
 from typing import Protocol
 
-from mypy.nodes import Decorator, Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo
+from mypy.nodes import CallExpr, Decorator, Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo, Var
 from mypy.typeops import try_getting_instance_fallback
-from mypy.types import FunctionLike, get_proper_type, Type, TypeType
+from mypy.types import CallableType, FunctionLike, get_proper_type, Type, TypeType
 from refurb.checks.common import get_mypy_type
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -26,12 +26,16 @@ def fullname(declared: Declared, /) -> str:
 
 
 def typed(expression: Expression, /) -> Type | SymbolNode | None:
-    """Type of an expression with its alias expanded, the type a decorated function's decorators return, or the module, class, or alias it names."""
-    return (
-        get_proper_type(found)
-        if isinstance(found := expression.node.var.type if isinstance(expression, RefExpr) and isinstance(expression.node, Decorator) else get_mypy_type(expression), Type)
-        else found
-    )
+    """Type of an expression with its alias expanded, the type a decorated function or method's decorators return and the type a call to it returns, or the module, class, or alias it names."""
+    match expression:
+        case RefExpr(node=Decorator(var=Var(type=declared))):
+            return get_proper_type(declared)
+        case MemberExpr(name=name, expr=receiver) if (owner := classed(receiver)) is not None and isinstance(method := owner.get_method(name), Decorator):
+            return get_proper_type(method.var.type)
+        case CallExpr(callee=callee) if isinstance(called := typed(callee), CallableType):
+            return get_proper_type(called.ret_type)
+        case _:
+            return get_proper_type(found) if isinstance(found := get_mypy_type(expression), Type) else found
 
 
 def classed(expression: Expression, /) -> TypeInfo | None:

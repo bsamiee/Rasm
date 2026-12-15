@@ -8,7 +8,6 @@ internal import Metal
 internal import Rendering
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 // --- [SUITES] --------------------------------------------------------------------------
 

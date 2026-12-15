@@ -3,7 +3,6 @@
 from argparse import ArgumentParser
 from collections.abc import Callable
 from functools import partial
-from importlib import import_module
 from itertools import starmap
 from pathlib import Path
 from shutil import copyfile
@@ -12,11 +11,11 @@ from tempfile import mkdtemp
 
 import numpy
 from numpy.typing import NDArray
+import OpenEXR
 from PIL import Image
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_OPENEXR = import_module("OpenEXR")
 _WIDTH = 80
 _HEIGHT = 64
 _RGB = "RGB"
@@ -70,12 +69,12 @@ def _verify_frame(artifacts: Path, png: str, exr: str, reference: str, phase: st
     y, x, _ = numpy.unravel_index(invalid.argmax(), invalid.shape)
     assert not invalid.any(), f"{native_path} alpha at ({x}, {y}) expected [0, 1], actual {alpha[y, x, 0]:.9g}"
     expected = numpy.asarray(numpy.divide(rgb, numpy.where(alpha > 0, alpha, 1)), dtype=numpy.float16)
-    with _OPENEXR.File(str(exr_path), separate_channels=True) as image:
+    with OpenEXR.File(str(exr_path), separate_channels=True) as image:
         numpy.testing.assert_equal(len(image.parts), 1, err_msg=f"{exr_path} part count")
         header = image.header()
         window = ((0, 0), (_WIDTH - 1, _HEIGHT - 1))
         numpy.testing.assert_array_equal([header["dataWindow"], header["displayWindow"]], [window, window], err_msg=f"{exr_path} data/display windows")
-        numpy.testing.assert_equal(header["compression"], _OPENEXR.ZIP_COMPRESSION, err_msg=f"{exr_path} compression")
+        numpy.testing.assert_equal(header["compression"], OpenEXR.ZIP_COMPRESSION, err_msg=f"{exr_path} compression")
         numpy.testing.assert_equal(header.get("colorInteropID"), "lin_rec709_scene", err_msg=f"{exr_path} color space")
         channels = image.channels()
         numpy.testing.assert_equal(sorted(channels), sorted(_RGB), err_msg=f"{exr_path} channels")
@@ -85,7 +84,7 @@ def _verify_frame(artifacts: Path, png: str, exr: str, reference: str, phase: st
         linear = numpy.stack(tuple(numpy.asarray(channel.pixels, dtype=numpy.float16) for channel in ordered), axis=-1)
     _verify(
         artifacts,
-        lambda target, pixels: _OPENEXR.File({"compression": _OPENEXR.ZIP_COMPRESSION}, {_RGB: numpy.ascontiguousarray(pixels)}).write(str(target)),
+        lambda target, pixels: OpenEXR.File({"compression": OpenEXR.ZIP_COMPRESSION}, {_RGB: numpy.ascontiguousarray(pixels)}).write(str(target)),
         exr_path,
         expected,
         linear,

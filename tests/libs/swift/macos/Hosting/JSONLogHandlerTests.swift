@@ -7,8 +7,8 @@ internal import InMemoryLogging
 internal import Logging
 internal import OTel
 internal import Synchronization
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 internal import struct os.OSLogType
 

@@ -20,10 +20,10 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*"
     },
     "devDependencies": {
-        "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "tinybench": "catalog:",
@@ -31,7 +31,6 @@
         "vitest": "catalog:"
     },
     "peerDependencies": {
-        "@rasm/process": "workspace:^",
         "effect": "catalog:peers",
         "tinybench": "catalog:peers",
         "vite": "catalog:peers",

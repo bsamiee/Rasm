@@ -9,7 +9,6 @@ internal import Synchronization
 internal import Tagged
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 internal import VectorLayout
 internal import simd
 

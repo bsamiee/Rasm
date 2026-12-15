@@ -6,8 +6,8 @@ internal import Desktop
 internal import Foundation
 internal import System
 internal import Tagged
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 internal import WindowServer
 
 @testable internal import WindowControl

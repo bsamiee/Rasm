@@ -158,6 +158,32 @@ class _Markdown(msgspec.Struct, frozen=True, dict=True):
     def parsed(self) -> _Parsed:
         return _parse_markdown(self.source, self.raw)
 
+    @property
+    def findings(self) -> tuple[_Finding, ...]:
+        blocks, tables, inlines, *_ = self.parsed
+        titles = [(b.span[0], self.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
+        return (
+            *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
+            *(_Finding(n, _Rule.H1_LABEL, self.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
+            *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(self.texts[n].lstrip()))),
+            *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (self.path.parent / t).exists()),
+            *(_Finding(n, _Rule.CELLS) for _, _, _, row_lines, _ in tables for n in _excess(self.texts, row_lines)),
+            *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(self.texts[i.lines[0]]) > _COLUMNS),
+            *(_Finding(sp[0], _Rule.TABLE_WIDTH) for sp, *_ in tables if any(_display_width(t) > _COLUMNS for t in self.texts[slice(*sp)])),
+            *(
+                finding
+                for inline in inlines
+                for begin, end in (inline.span,)
+                if begin < end
+                for text in (self.raw[begin:end].decode(),)
+                for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
+                for finding in _worded(
+                    inline.lines[0], text[lead.end() if lead else 0 :], _omit_spans(self.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)), entry=inline.kind == "cell" or inline.starts_item
+                )
+            ),
+            *_hidden(self.texts, ""),
+        )
+
 
 class _Grammar(msgspec.Struct, frozen=True, gc=False):
     language: str
@@ -173,6 +199,78 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
     sequential: bool = False
     tail: str = ""
     foreign: str = ""
+
+    def lexed(self, ts: tuple[str, ...], /) -> tuple[tuple[_Code, ...], tuple[_Span, ...]]:
+        match any(line.lstrip().startswith((self.marker, "#!")) or (self.strict and "/" in line) for line in ts):
+            case False:
+                return tuple(_Code(t, n) for n, t in enumerate(ts)), ()
+            case _:
+                pass
+        j = "".join(f"{t}\n" for t in ts)
+        raw = (masked := self.mask(j) if self.mask else j).encode()
+        parser, query = _ts_engine(self.language, self.query)
+        cap = tree_sitter.QueryCursor(query).captures(parser.parse(raw).root_node)
+
+        def ok(node: tree_sitter.Node, /) -> bool:
+            r, c = node.start_point
+            return r < len(ts) and c == len(ts[r][: (i := _indent(ts[r]))].encode()) and (s := ts[r][i:]).startswith((self.marker, "#!")) and (not self.lua_long or not _LUA_LONG_COMMENT.match(s))
+
+        def span(node: tree_sitter.Node, /) -> bytes:
+            return raw[node.start_byte : node.end_byte]
+
+        c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)}
+        loose = (
+            *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if self.strict and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))),
+            *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
+        )
+        refused = {
+            row: bodies
+            for row, run in groupby(sorted(loose), key=lambda pair: pair[0])
+            if (bodies := tuple(body for _, text in run if not _DIRECTIVE.match(body := _DELIMITERS.sub("", text.split("\n", 1)[0]))))
+        }
+        b_nodes, col_nodes = sorted(cap.get("bracket", ()), key=lambda n: n.start_byte), cap.get("colon", ())
+        m_lines = masked.split("\n")[:-1] if masked is not j else ts
+        starts = _line_starts(raw) if b_nodes or col_nodes else ()
+        offsets = tuple(n.start_byte for n in b_nodes)
+        stacks = tuple(accumulate((chr(raw[n.start_byte]) for n in b_nodes), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
+        doc_rows = {n.end_point.row for n in cap.get("doc", ()) if n.children and span(n.children[0]).endswith((b'"""', b"'''"))}
+        col_rows = {n.end_point.row for n in col_nodes if n.end_point.row < len(m_lines) and n.end_byte == starts[n.end_point.row] + len(m_lines[n.end_point.row].rstrip().encode())}
+        chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and ts[a].rstrip().endswith("+"))
+
+        def parse_c(t: str) -> _Comment:
+            ind, tail = t[: _indent(t)], self.tail if self.tail and t.rstrip().endswith(self.tail.strip()) else ""
+            match _LINE_COMMENT.fullmatch(t.strip().removesuffix(tail.strip()).rstrip()):
+                case None:
+                    return _Comment("other", t)
+                case re.Match() as found if found["label"]:
+                    lbl, full = _label(found["label"]), found["fill"] is not None and (self.nested or not ind)
+                    divider = f"{ind}{found['marker']} --- {lbl}"
+                    return _Comment("divider", f"{divider} -".ljust(90 - len(tail), "-") if full else divider, lbl, full, tail)
+                case found:
+                    m, body = found["marker"], found["body"]
+                    return (
+                        _Comment("other", f"{ind}{m} {body}", tail=tail)
+                        if len(m) > len(self.marker) or _DIRECTIVE.match(body)
+                        else _Comment("prose", f"{ind}{m} {_strip_emoji(body)}", body, tail=tail)
+                    )
+
+        lines = tuple(
+            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in doc_rows, n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ())) for n, t in enumerate(ts)
+        )
+
+        def scope(sec: int, ln: _Code) -> int:
+            i = _indent(ln.text)
+            return sec if i == len(ln.text) else i if (c := ln.comment) and c.kind == "divider" and c.full and (sec < 0 or i <= sec) else -1 if i < sec else sec
+
+        nested = (
+            tuple(
+                replace(ln, comment=replace(c, text=c.text.rstrip("-").rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
+                for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
+            )
+            if self.nested
+            else lines
+        )
+        return nested, chomped
 
 
 class _Source(msgspec.Struct, frozen=True, dict=True):
@@ -190,6 +288,37 @@ class _Source(msgspec.Struct, frozen=True, dict=True):
     @cached_property
     def dividers(self) -> tuple[tuple[int, _Comment], ...]:
         return tuple((n, c) for n, line in enumerate(self.lines) if (c := line.comment) and c.kind == "divider")
+
+    @property
+    def findings(self) -> tuple[_Finding, ...]:
+        grammar, sections = self.grammar, [(n, d) for n, d in self.dividers if d.full]
+        firsts = {d.value: n for n, d in reversed(sections)}
+        ranks = [
+            (n, d.value, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in self.texts[n + 1 :] if t.strip()), "")) is not None else self.order[d.value])
+            for idx, (n, d) in enumerate(sections)
+            if d.value in self.order
+        ]
+        return (
+            *(_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not grammar.sequential),
+            *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, self.dividers)),
+            *(_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi),
+            *(_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(self.lines) for body in ln.refused),
+            *(
+                (
+                    finding
+                    for prose, run in groupby(enumerate(self.lines), lambda pair: bool(pair[1].comment and pair[1].comment.kind == "prose"))
+                    if prose and (bodies := tuple((n, ln.comment.value) for n, ln in run if ln.comment))
+                    for joined in (" ".join(body for _, body in bodies),)
+                    for source in (f"x {joined}",)
+                    for spans in (tuple((r["start"], r["end"]) for ev, r in pyromark.events_with_range(source) if isinstance(ev, dict) and "Code" in ev) if "`" in joined else (),)
+                    for raw in (source.encode() if spans else b"",)
+                    for finding in _worded(bodies[0][0], joined, _omit_spans(raw, 2, len(raw), spans) if spans else joined, entry=True)
+                )
+                if grammar.prose
+                else (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(self.lines) if (c := ln.comment) and c.kind == "prose")
+            ),
+            *_hidden(self.texts, grammar.foreign),
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -277,7 +406,17 @@ def _applied[D: (_Markdown, _Source)](doc: D, fix: Callable[[D], Iterable[_Edit]
 # --- [MARKDOWN]
 
 
-def _build_inline(evs: Sequence[tuple[object, int, int]], kind: Literal["paragraph", "heading", "cell"], raw: bytes, starts: tuple[int, ...], fb: int, *, item: bool) -> _Inline:
+def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
+    starts = _line_starts(raw)
+    opts = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
+    blocks, tables, inlines, list_firsts = list[_Block](), list[_Table](), list[_Inline](), list[tuple[_Inline, ...]]()
+    stack: list[tuple[str, int | None, bool]] = [("Root", None, True)]
+    list_items, buf, t_rows, t_lines = list[list[_Inline]](), list[tuple[object, int, int]](), list[list[_Inline]](), list[int]()
+    skip: str | None = None
+    inline_meta: tuple[str, Literal["paragraph", "heading", "cell"], _Span, int, bool] | None = None
+    table_head: tuple[_Span, tuple[str, ...], str] | None = None
+    timeline: int | None = None
+
     def linked(ev: object) -> tuple[bool, str, str] | None:
         match ev:
             case {"Start": {"Link": {"link_type": str(link_type), "dest_url": str(dest)}}}:
@@ -306,50 +445,42 @@ def _build_inline(evs: Sequence[tuple[object, int, int]], kind: Literal["paragra
             case _:
                 return ()
 
-    events = tuple(
-        (ev, s - 1 if index == 0 and s > 0 and raw[s - 1] == 92 and isinstance(ev, dict) and "Text" in ev else s, e, linked(ev))
-        for index, (ev, s, e) in enumerate(row for row in evs if not isinstance(row[0], dict) or "TaskListMarker" not in row[0])
-    )
-    match events:
-        case ():
-            return _Inline((0, 0), (fb, fb), kind, starts_item=item)
-        case _:
-            pass
-
-    start, stop = events[0][1], max(end for _, _, end, _ in events)
-    visible = tuple(islice(accumulate(events, depth, initial=0), len(events)))
-    segments = tuple(operation for (ev, begin, end, _), masked in zip(events, visible) if not masked for operation in operations(ev, begin, end))
-
     def separated(previous: tuple[int, int, bool], current: tuple[int, int, bool]) -> bool:
         return not (previous[2] and current[2] and (previous[1] == current[0] or raw[previous[1] : current[0]] == b"\\"))
 
-    grouped = accumulate(starmap(separated, pairwise(((0, 0, False), *segments))))
-    ops = tuple(
-        sorted((first[0], max((part[1] for _, part in group), default=first[1]), first[2]) for _, group in groupby(zip(grouped, segments), key=lambda item: item[0]) for first in (next(group)[1],))
-    )
-    codes = tuple((begin, end, code) for ev, begin, end, _ in events if isinstance(ev, dict) and isinstance(code := ev.get("Code"), str))
-    targets = tuple((begin, *link) for _, begin, _, link in events if link is not None)
-    links = tuple((bisect_right(starts, begin) - 1, f"mailto:{dest}" if not image and link_type == "Email" else dest) for begin, image, link_type, dest in targets)
-    ref_start = min((begin for begin, _, link_type, _ in targets if link_type in {"Reference", "Collapsed", "Shortcut"}), default=stop)
-    ends_text = visible[-1] == 0 and isinstance(last := events[-1][0], dict) and "Text" in last
-    return _Inline((start, stop), _line_span(raw, starts, start, stop), kind, item, ops, codes, min(ref_start, stop), links, ends_text)
-
-
-def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
-    starts = _line_starts(raw)
-    opts = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
-    blocks, tables, inlines, list_firsts = list[_Block](), list[_Table](), list[_Inline](), list[tuple[_Inline, ...]]()
-    stack: list[tuple[str, int | None, bool]] = [("Root", None, True)]
-    list_items, buf, t_rows, t_lines = list[list[_Inline]](), list[tuple[object, int, int]](), list[list[_Inline]](), list[int]()
-    skip: str | None = None
-    inline_meta: tuple[str, Literal["paragraph", "heading", "cell"], _Span, int, bool] | None = None
-    table_head: tuple[_Span, tuple[str, ...], str] | None = None
-    timeline: int | None = None
-
     def flush(tag: str, lb: int | None, *, first: bool) -> tuple[int | None, bool]:
         kind, span, level, item = inline_meta[1:] if inline_meta is not None else ("paragraph", (0, 0), 0, first)
-        inl = _build_inline(buf, kind, raw, starts, span[0], item=item)
+        events = tuple(
+            (ev, s - 1 if index == 0 and s > 0 and raw[s - 1] == 92 and isinstance(ev, dict) and "Text" in ev else s, e, linked(ev))
+            for index, (ev, s, e) in enumerate(row for row in buf if not isinstance(row[0], dict) or "TaskListMarker" not in row[0])
+        )
         buf.clear()
+        match events:
+            case ():
+                inl = _Inline((0, 0), (span[0], span[0]), kind, starts_item=item)
+            case _:
+                start, stop = events[0][1], max(end for _, _, end, _ in events)
+                visible = tuple(islice(accumulate(events, depth, initial=0), len(events)))
+                segments = tuple(operation for (ev, begin, end, _), masked in zip(events, visible) if not masked for operation in operations(ev, begin, end))
+                grouped = accumulate(starmap(separated, pairwise(((0, 0, False), *segments))))
+                targets = tuple((begin, *link) for _, begin, _, link in events if link is not None)
+                inl = _Inline(
+                    (start, stop),
+                    _line_span(raw, starts, start, stop),
+                    kind,
+                    item,
+                    tuple(
+                        sorted(
+                            (first[0], max((part[1] for _, part in group), default=first[1]), first[2])
+                            for _, group in groupby(zip(grouped, segments), key=lambda pair: pair[0])
+                            for first in (next(group)[1],)
+                        )
+                    ),
+                    tuple((begin, end, code) for ev, begin, end, _ in events if isinstance(ev, dict) and isinstance(code := ev.get("Code"), str)),
+                    min((stop, *(begin for begin, _, link_type, _ in targets if link_type in {"Reference", "Collapsed", "Shortcut"}))),
+                    tuple((bisect_right(starts, begin) - 1, f"mailto:{dest}" if not image and link_type == "Email" else dest) for begin, image, link_type, dest in targets),
+                    visible[-1] == 0 and isinstance(last := events[-1][0], dict) and "Text" in last,
+                )
         match inline_meta is not None, kind:
             case False, _ if inl.span[0] == inl.span[1]:
                 return lb, first
@@ -564,32 +695,6 @@ def _spacing(doc: _Markdown) -> Iterator[_Edit]:
     return starmap(edit, pairwise((None, *doc.parsed[0], None)))
 
 
-# --- [MARKDOWN_FINDINGS]
-
-
-def _markdown_findings(doc: _Markdown) -> Iterator[_Finding]:
-    blocks, tables, inlines, *_ = doc.parsed
-    titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
-    yield from (() if titles else (_Finding(0, _Rule.H1_ABSENT),))
-    yield from (_Finding(n, _Rule.H1_LABEL, doc.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t))
-    yield from (_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(doc.texts[n].lstrip())))
-    yield from (_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (doc.path.parent / t).exists())
-    yield from (_Finding(n, _Rule.CELLS) for _, _, _, row_lines, _ in tables for n in _excess(doc.texts, row_lines))
-    yield from (_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(doc.texts[i.lines[0]]) > _COLUMNS)
-    yield from (_Finding(sp[0], _Rule.TABLE_WIDTH) for sp, *_ in tables if any(_display_width(t) > _COLUMNS for t in doc.texts[slice(*sp)]))
-    yield from (
-        finding
-        for inline in inlines
-        for begin, end in (inline.span,)
-        if begin < end
-        for text in (doc.raw[begin:end].decode(),)
-        for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
-        for finding in _worded(
-            inline.lines[0], text[lead.end() if lead else 0 :], _omit_spans(doc.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)), entry=inline.kind == "cell" or inline.starts_item
-        )
-    )
-
-
 # --- [SOURCE]
 
 
@@ -598,75 +703,6 @@ def _ts_engine(language: str, query: str) -> tuple[tree_sitter.Parser, tree_sitt
     mod, _, attr = language.partition(":")
     ptr: object = resolve_name(f"tree_sitter_{mod}:{attr or 'language'}")()
     return tree_sitter.Parser(lang := tree_sitter.Language(ptr)), tree_sitter.Query(lang, query)
-
-
-def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_Span, ...]]:
-    match any(line.lstrip().startswith((g.marker, "#!")) or (g.strict and "/" in line) for line in ts):
-        case False:
-            return tuple(_Code(t, n) for n, t in enumerate(ts)), ()
-        case _:
-            pass
-    j = "".join(f"{t}\n" for t in ts)
-    raw = (masked := g.mask(j) if g.mask else j).encode()
-    parser, query = _ts_engine(g.language, g.query)
-    cap = tree_sitter.QueryCursor(query).captures(parser.parse(raw).root_node)
-
-    def ok(node: tree_sitter.Node, /) -> bool:
-        r, c = node.start_point
-        return r < len(ts) and c == len(ts[r][: (i := _indent(ts[r]))].encode()) and (s := ts[r][i:]).startswith((g.marker, "#!")) and (not g.lua_long or not _LUA_LONG_COMMENT.match(s))
-
-    def span(node: tree_sitter.Node, /) -> bytes:
-        return raw[node.start_byte : node.end_byte]
-
-    c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)}
-    loose = (
-        *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if g.strict and not (ok(n) and not span(n).startswith(f"{g.marker}{g.marker[-1]}".encode()))),
-        *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
-    )
-    refused = {
-        row: bodies
-        for row, run in groupby(sorted(loose), key=lambda pair: pair[0])
-        if (bodies := tuple(body for _, text in run if not _DIRECTIVE.match(body := _DELIMITERS.sub("", text.split("\n", 1)[0]))))
-    }
-    b_nodes, col_nodes = sorted(cap.get("bracket", ()), key=lambda n: n.start_byte), cap.get("colon", ())
-    m_lines = masked.split("\n")[:-1] if masked is not j else ts
-    starts = _line_starts(raw) if b_nodes or col_nodes else ()
-    offsets = tuple(n.start_byte for n in b_nodes)
-    stacks = tuple(accumulate((chr(raw[n.start_byte]) for n in b_nodes), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
-    doc_rows = {n.end_point.row for n in cap.get("doc", ()) if n.children and span(n.children[0]).endswith((b'"""', b"'''"))}
-    col_rows = {n.end_point.row for n in col_nodes if n.end_point.row < len(m_lines) and n.end_byte == starts[n.end_point.row] + len(m_lines[n.end_point.row].rstrip().encode())}
-    chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and ts[a].rstrip().endswith("+"))
-
-    def parse_c(t: str) -> _Comment:
-        ind, tail = t[: _indent(t)], g.tail if g.tail and t.rstrip().endswith(g.tail.strip()) else ""
-        match _LINE_COMMENT.fullmatch(t.strip().removesuffix(tail.strip()).rstrip()):
-            case None:
-                return _Comment("other", t)
-            case re.Match() as found if found["label"]:
-                lbl, full = _label(found["label"]), found["fill"] is not None and (g.nested or not ind)
-                divider = f"{ind}{found['marker']} --- {lbl}"
-                return _Comment("divider", f"{divider} -".ljust(90 - len(tail), "-") if full else divider, lbl, full, tail)
-            case found:
-                m, body = found["marker"], found["body"]
-                return _Comment("other", f"{ind}{m} {body}", tail=tail) if len(m) > len(g.marker) or _DIRECTIVE.match(body) else _Comment("prose", f"{ind}{m} {_strip_emoji(body)}", body, tail=tail)
-
-    lines = tuple(
-        _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in doc_rows, n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ())) for n, t in enumerate(ts)
-    )
-
-    def scope(sec: int, ln: _Code) -> int:
-        i = _indent(ln.text)
-        return sec if i == len(ln.text) else i if (c := ln.comment) and c.kind == "divider" and c.full and (sec < 0 or i <= sec) else -1 if i < sec else sec
-
-    nested = (
-        tuple(
-            replace(ln, comment=replace(c, text=c.text.rstrip("-").rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
-            for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
-        )
-        if g.nested
-        else lines
-    )
-    return nested, chomped
 
 
 def _beside(pattern: re.Pattern[str], doc: _Source, a: int, b: int, *, below: bool, pred: Callable[[_Code], bool] | None = None) -> bool:
@@ -780,37 +816,6 @@ def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
     return ((a + 1, b, ("",) * (b != first or not pre)) for a, b in pairwise(nonblank) if (a in divs or b in divs) and not any(g(doc, a, b) for g in doc.grammar.gaps))
 
 
-# --- [SOURCE_FINDINGS]
-
-
-def _source_findings(doc: _Source) -> Iterator[_Finding]:
-    sections = [(n, d) for n, d in doc.dividers if d.full]
-    firsts = {d.value: n for n, d in reversed(sections)}
-    yield from (_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not doc.grammar.sequential)
-    yield from (_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers))
-    ranks = [
-        (n, d.value, -1 if idx == 0 and doc.grammar.statement is not None and doc.grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) is not None else doc.order[d.value])
-        for idx, (n, d) in enumerate(sections)
-        if d.value in doc.order
-    ]
-    yield from (_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi)
-    yield from (_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(doc.lines) for body in ln.refused)
-    match doc.grammar.prose:
-        case False:
-            yield from (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(doc.lines) if (c := ln.comment) and c.kind == "prose")
-        case True:
-            yield from (
-                finding
-                for prose, run in groupby(enumerate(doc.lines), lambda pair: bool(pair[1].comment and pair[1].comment.kind == "prose"))
-                if prose and (bodies := tuple((n, ln.comment.value) for n, ln in run if ln.comment))
-                for joined in (" ".join(body for _, body in bodies),)
-                for source in (f"x {joined}",)
-                for spans in (tuple((r["start"], r["end"]) for ev, r in pyromark.events_with_range(source) if isinstance(ev, dict) and "Code" in ev) if "`" in joined else (),)
-                for raw in (source.encode() if spans else b"",)
-                for finding in _worded(bodies[0][0], joined, _omit_spans(raw, 2, len(raw), spans) if spans else joined, entry=True)
-            )
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
@@ -844,16 +849,14 @@ def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tu
     match path.suffix:
         case ".md":
             doc = reduce(_applied, _MD_FIXES, _Markdown(path, tuple(map(_Line, texts, count()))))
-            findings = (*_markdown_findings(doc), *_hidden(doc.texts, ""))
         case suffix:
-            g = _grammars()[suffix]
-            doc = reduce(_applied, _SRC_FIXES, _Source(path, g, order, *_lexed(g, texts)))
-            findings = (*_source_findings(doc), *_hidden(doc.texts, g.foreign))
+            grammar = _grammars()[suffix]
+            doc = reduce(_applied, _SRC_FIXES, _Source(path, grammar, order, *grammar.lexed(texts)))
     match fix, doc.edits:
         case True, edits if edits:
             path.write_text("".join(f"{t}\n" for t in doc.texts), encoding="utf-8")
     origins = (*(ln.origin for ln in doc.lines), len(texts))
-    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in findings), key=lambda f: f.line)), doc.edits
+    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in doc.findings), key=lambda f: f.line)), doc.edits
 
 
 def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> bytes:

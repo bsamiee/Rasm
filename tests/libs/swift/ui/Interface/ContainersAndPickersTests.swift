@@ -5,7 +5,6 @@ internal import Foundation
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 @testable internal import Interface
 

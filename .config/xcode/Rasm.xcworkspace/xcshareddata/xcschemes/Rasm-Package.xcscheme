@@ -92,9 +92,6 @@
             <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestSupport" BuildableName="TestSupport" BlueprintName="TestSupport" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
-            <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestingSupport" BuildableName="TestingSupport" BlueprintName="TestingSupport" ReferencedContainer="container:../.."></BuildableReference>
-            </BuildActionEntry>
         </BuildActionEntries>
     </BuildAction>
     <TestAction buildConfiguration="Debug">

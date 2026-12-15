@@ -51,19 +51,14 @@ const C_FAMILY_SOURCES = [
 const C_FAMILY_EXTENSIONS = new Set<string>(C_FAMILY_SOURCES.flatMap(({ extensions }) => extensions));
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
 const CLANG_HEADER_GLOB = `**/*{.h,${CXX_HEADERS.join(',')}}`;
+const ICONOGRAPHY = '@rasm/iconography/platforms/apple.node';
+const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'] as const;
 const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SparkleOptions = Schema.Struct({ remote: Schema.NonEmptyString, credentials: Schema.String.pipe(Schema.Array, Schema.optionalKey), env: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) });
 class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Schema.optionalKey(Schema.NonEmptyString),
-        exportOptions: Schema.optionalKey(Schema.NonEmptyString),
-        targetInputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)).pipe(Schema.optionalKey),
-        sparkle: Schema.optionalKey(SparkleOptions),
-        swiftlint: Schema.optionalKey(Schema.NonEmptyString),
-    }),
+    Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), exportOptions: Schema.optionalKey(Schema.NonEmptyString), targetInputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)).pipe(Schema.optionalKey), swiftlint: Schema.optionalKey(Schema.NonEmptyString) }),
 ) {}
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
@@ -216,6 +211,18 @@ const plugin = Plugin({
                       [SwiftPackage.open(workspaceRoot, manifests), SwiftPackage.scratch, Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), glob(['**/{Info.plist,*.entitlements}']), SwiftPackage.buildCache(workspaceRoot)],
                       { concurrency: 'unbounded' },
                   );
+                  const iconography = yield* Option.match(Option.fromUndefinedOr(NxWorkspace.findManifest(ICONOGRAPHY, import.meta.url)), {
+                      onNone: () => Effect.succeed(Array.empty<string>()),
+                      onSome: (manifest) =>
+                          fs.realPath(dirname(manifest)).pipe(
+                              Effect.map((real) => [relativize(real)].filter(NxWorkspace.isWorkspacePath)),
+                              Effect.orElseSucceed(Array.empty<string>),
+                          ),
+                  });
+                  const iconographyInputs = iconography.flatMap((at) => [
+                      { input: context.input(at), projects: [context.readProjectName(at)] },
+                      { input: context.input(at), projects: [context.readProjectName(at)], dependencies: true as const },
+                  ]);
                   const xcodeCache = relativize(resolve(workspaceRoot, join(cacheRoot, 'xcode')));
                   const derivedData = join(xcodeCache, 'DerivedData');
                   const analyzedData = join(xcodeCache, 'Analysis');
@@ -386,7 +393,8 @@ const plugin = Plugin({
                           const buildInputs = [...buildMembers(local).flatMap(inputsOf), ...resolvedLock];
                           const testInputs = [...reach([local, ...targets]).flatMap(inputsOf), ...resolvedLock];
                           const releaseDefault = Array.isReadonlyArrayNonEmpty(shipped) || products.some(({ type }) => type.library?.[0] === 'dynamic');
-                          const fileProducts = Array.isReadonlyArrayNonEmpty(products) && products.every(({ binary }) => binary !== undefined) && targets.every(({ resources }) => resources.length === 0);
+                          const emitting = products.filter(({ targets: members }) => !members.every((member) => targets.some(({ name: held, moduleType }) => held === member && moduleType === 'SystemLibraryTarget')));
+                          const fileProducts = Array.isReadonlyArrayNonEmpty(emitting) && emitting.every(({ binary }) => binary !== undefined) && targets.every(({ resources }) => resources.length === 0);
                           const listOutputs = (bin: string) => (fileProducts && NxWorkspace.isWorkspacePath(bin) ? products.flatMap(({ binary }) => Array.fromNullishOr(binary)).map((at) => NxWorkspace.fileset(join(bin, at))) : []);
                           const scratches = Array.dedupe([scratch, ...(isBenchmarkPackage ? Record.values(bench.modes).map(({ traits }) => SwiftPackage.traited(scratch, traits).scratch) : [])]);
                           const sweep = (action: 'clean' | 'reset') => scratches.map((at) => ({ command: ['swift', 'package', '--package-path', folder, '--scratch-path', at, action], when: ['test', '-d', at] }) as const);
@@ -693,37 +701,34 @@ const plugin = Plugin({
                               target: {
                                   executor: executor('codegen'),
                                   cache: true,
-                                  inputs: [NxWorkspace.fileset(folder, '**/*')],
+                                  inputs: [NxWorkspace.fileset(folder, '**/*'), ...iconographyInputs],
                                   outputs: documents.map((document) => NxWorkspace.fileset(document)),
-                                  options: { documents },
+                                  options: { documents, masters: folder },
                                   metadata: { description: 'Writes each Icon Composer document the project builds from the master in its icons folder' },
                               },
                           }));
                           const generating = masters.map(() => codegenTarget);
                           const compiling = [...(released ? [`^${buildTarget}`] : []), ...generating];
                           const testDependsOn = Array.dedupe([...(buildsForTesting ? [buildTarget] : []), ...compiling]);
-                          const { sparkle } = options;
                           const sparklePublish: readonly TargetRow[] =
-                              released && Array.isReadonlyArrayNonEmpty(feeds) && sparkle !== undefined
+                              released && Array.isReadonlyArrayNonEmpty(feeds)
                                   ? [
                                         publish({
                                             technology: 'xcode',
                                             dependsOn: [packTarget],
                                             files: ['**/[!.]*.dmg'],
                                             options: {
-                                                ...(sparkle.env !== undefined && { env: sparkle.env }),
-                                                credentials: [...(sparkle.credentials ?? ['SPARKLE_ED_PRIVATE_KEY'])],
+                                                credentials: [...SPARKLE_CREDENTIALS],
                                                 commands: Array.flatMap(feeds, (raw) => {
                                                     const url = new URL(raw);
                                                     const prefix = posix.dirname(url.pathname).replace(/^\/+/v, '');
                                                     const filename = posix.basename(url.pathname);
-                                                    const remoteDir = prefix === '' ? sparkle.remote.replace(/(?<!\/)\/+$/v, '') : `${sparkle.remote.replace(/(?<!\/)\/+$/v, '')}/${prefix}`;
                                                     const outputArgs = filename === 'appcast.xml' ? [] : ['-o', `{args.scratch}/${filename}`];
                                                     return Array.make(
-                                                        ['rclone', 'sync', remoteDir, '{args.scratch}'] as const,
+                                                        ['sh', '-c', 'rclone sync "${SPARKLE_REMOTE%/}/$1" "$2"', '_', prefix, '{args.scratch}'] as const,
                                                         ['sh', '-c', 'dest=$(basename "$1" .dmg) && cp "$1" "$2/${dest}-$3.dmg"', '_', '{args.file}', '{args.scratch}', '{args.version}'] as const,
                                                         ['sh', '-c', 'printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast "$@"', '_', '--ed-key-file', '-', '--download-url-prefix', new URL('.', url).href, '--auto-prune-update-files', ...outputArgs, '{args.scratch}'] as const,
-                                                        ['rclone', 'sync', '{args.scratch}', remoteDir] as const,
+                                                        ['sh', '-c', 'rclone sync "$1" "${SPARKLE_REMOTE%/}/$2"', '_', '{args.scratch}', prefix] as const,
                                                     );
                                                 }),
                                             },
@@ -969,12 +974,13 @@ const plugin = Plugin({
                   const hostedEdges = (file: string) => allParts.flatMap(({ file: owner, root, hosted }): readonly RawProjectGraphDependency[] => (owner === file && hosted !== undefined ? hosted.deps.map((target) => ({ source: root, target, type: DependencyType.implicit })) : []));
                   const containerEdgesByFile = new Map(
                       analyzedContainers.map(
-                          ({ file, root, projects, products }) =>
+                          ({ file, root, projects, products, masters }) =>
                               [
                                   file,
                                   Array.dedupeWith(
                                       [
                                           ...hostedEdges(file),
+                                          ...Array.cartesianWith(masters, iconography, (_, target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
                                           ...projects
                                               .flatMap((at) => packageAt(at).map((local) => [local, products[at]] as const))
                                               .filter(([local]) => local.root !== root)

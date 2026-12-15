@@ -145,7 +145,7 @@ Distribution rules:
 - Members without `[build-system]` are virtual (suites, benchmarks, extensions): uv installs their dependencies and never builds them
 - Dependency rows hold a comment naming what the package supplies
 - Entry points name modules by import name, and plugins register under `pytest11` or `refurb.plugins`
-- Stub distributions take the target name with suffix `-stubs`, and `pyopencolorio-stubs` runs `pybind11-stubgen` in `hatch_build.py`
+- Stub distributions take the target name with suffix `-stubs`, and `pyopencolorio-stubs` and `openexr-stubs` run `pybind11-stubgen` in `hatch_build.py`
 
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
@@ -345,7 +345,7 @@ Change a setting:
 
 Upgrade:
 1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
-2. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
+2. Copy the root lock's `openexr` and `numpy` versions into the `openexr-stubs` build pins, and after a Blender release its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
 3. Run `uv lock` in `libs/python/blender`
 4. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 5. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks

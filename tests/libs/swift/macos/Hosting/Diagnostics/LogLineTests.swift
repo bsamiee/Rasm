@@ -4,8 +4,8 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import System
+internal import TestSupport
 internal import Testing
-internal import TestingSupport
 
 @testable internal import Hosting
 

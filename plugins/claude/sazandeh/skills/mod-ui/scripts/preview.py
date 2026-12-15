@@ -413,54 +413,6 @@ def _format_look(state: _SgrState, /, *, blank: bool) -> str:
     return " ".join((*(name for code, name in _ATTRS.items() if code in flags), *((fg,) if fg else ()), *((f"on {bg}",) if bg else ())))
 
 
-def _decode_screen(text: str, /) -> tuple[_Row, ...]:
-    def decoded(held: tuple[_SgrState, _Row], raw_line: str, /) -> tuple[_SgrState, _Row]:
-        segments = tuple(wcwidth.iter_sequences(raw_line.rsplit("\r", 1)[-1]))
-        states = tuple(accumulate(segments, lambda state, token: _apply_sgr(state, token[0]) if token[1] else state, initial=held[0]))
-        cells = tuple(
-            cell
-            for (segment, escape), state in zip(segments, islice(states, 1, None), strict=True)
-            if not escape
-            for looks in ((_format_look(state, blank=False), _format_look(state, blank=True)),)
-            for cell in (
-                ((glyph, looks[glyph == " "]) for glyph in segment)
-                if segment.isascii() and segment.isprintable()
-                else (
-                    cell
-                    for glyph in wcwidth.iter_graphemes(segment)
-                    for look in (looks[not glyph.strip()],)
-                    for cell in ((glyph, look), *(("", look),) * (wcwidth.width(glyph, control_codes="ignore") - 1))
-                )
-            )
-        )
-        return states[-1], cells
-
-    lines = text.removesuffix("\n").split("\n") if text else ()
-    return tuple(row for _, row in islice(accumulate(lines, decoded, initial=(_EMPTY_SGR, ())), 1, None))
-
-
-def _screen(rows: tuple[_Row, ...], before: tuple[_Row, ...], /) -> tuple[_Fact, ...]:
-    codes = [c for c in SequenceMatcher(a=before, b=rows, autojunk=False).get_opcodes() if c[0] != "equal"]
-
-    def differences(row: _Row, held: _Row, /) -> tuple[tuple[int, str, str], ...]:
-        inked = [x for x, (glyph, look) in enumerate(row) if glyph.strip() or look]
-        moved = [x for x in inked if held[x : x + 1] != row[x : x + 1]]
-        breaks = [n for n, (left, right) in enumerate(pairwise(moved), 1) if right - left > 3]
-
-        def span(first: int, last: int, /) -> tuple[int, str, str]:
-            looks = groupby((x for x in inked if first <= x <= last), key=lambda x: row[x][1])
-            styled = (f"{xs[0]}{f'-{xs[-1]}' if len(xs) > 1 else ''} {look}" for look, grp in looks if look for xs in (tuple(grp),))
-            return first, "".join(glyph for glyph, _ in row[first : last + 1]).rstrip() or "(blank)", ", ".join(styled)
-
-        return tuple(span(moved[h], moved[t - 1]) for h, t in pairwise((0, *breaks, len(moved))) if h < t)
-
-    changed = [(index, spans) for _, oa, os_, start, end in codes for offset, index in enumerate(range(start, end), oa) if (spans := differences(rows[index], before[offset] if offset < os_ else ()))]
-    scrolled = sum(max(0, os_ - oa - e + s) for _, oa, os_, s, e in codes)
-    folded = (([i for _, (i, _) in grp], spans) for (_, spans), grp in groupby(enumerate(changed), key=lambda item: (item[1][0] - item[0], item[1][1])))
-    head = _Fact(f"rows: changed={len(changed)} of={len(rows)}{f' scrolled={scrolled}' if scrolled else ''}")
-    return (head, *(_Fact(f"{ix[0] + 1:02}{f'-{ix[-1] + 1:02}' if len(ix) > 1 else ''} @{s} {t}", (_Fact(lk),) if lk else ()) for ix, sp in folded for s, t, lk in sp))
-
-
 # --- [REPORT]
 
 
@@ -623,6 +575,43 @@ async def _run_layout(plan: _Plan, watch_env: dict[str, str], layout: _Layout, /
     session = ("new-session", "-x", str(plan.size[0]), "-y", str(plan.size[1]), "-e", f"CLAUDE_CODE_NO_FLICKER={layout.value}", "-e", "COLORTERM=truecolor")
     command = ("tmux", "-u", "-S", socket, "-f", os.devnull, "-C", *opts.split(), *session, "--", *plan.command(path))
     facts, exited = list[_Fact](), False
+
+    def decoded(held: tuple[_SgrState, _Row], raw_line: str, /) -> tuple[_SgrState, _Row]:
+        segments = tuple(wcwidth.iter_sequences(raw_line.rsplit("\r", 1)[-1]))
+        states = tuple(accumulate(segments, lambda state, token: _apply_sgr(state, token[0]) if token[1] else state, initial=held[0]))
+        cells = tuple(
+            cell
+            for (segment, escape), state in zip(segments, islice(states, 1, None), strict=True)
+            if not escape
+            for looks in ((_format_look(state, blank=False), _format_look(state, blank=True)),)
+            for cell in (
+                ((glyph, looks[glyph == " "]) for glyph in segment)
+                if segment.isascii() and segment.isprintable()
+                else (
+                    cell
+                    for glyph in wcwidth.iter_graphemes(segment)
+                    for look in (looks[not glyph.strip()],)
+                    for cell in ((glyph, look), *(("", look),) * (wcwidth.width(glyph, control_codes="ignore") - 1))
+                )
+            )
+        )
+        return states[-1], cells
+
+    def differences(row: _Row, held: _Row, /) -> tuple[tuple[int, str, str], ...]:
+        inked = [x for x, (glyph, look) in enumerate(row) if glyph.strip() or look]
+        moved = [x for x in inked if held[x : x + 1] != row[x : x + 1]]
+        breaks = [n for n, (left, right) in enumerate(pairwise(moved), 1) if right - left > 3]
+        return tuple(
+            (
+                first,
+                "".join(glyph for glyph, _ in row[first : last + 1]).rstrip() or "(blank)",
+                ", ".join(f"{xs[0]}{f'-{xs[-1]}' if len(xs) > 1 else ''} {look}" for look, grp in groupby((x for x in inked if first <= x <= last), key=lambda x: row[x][1]) if look for xs in (tuple(grp),)),
+            )
+            for h, t in pairwise((0, *breaks, len(moved)))
+            if h < t
+            for first, last in ((moved[h], moved[t - 1]),)
+        )
+
     async with await anyio.open_file(path, "w+", errors="replace") as stream, await anyio.open_process(command, cwd=plan.work, env=plan.environment, stderr=subprocess.DEVNULL) as process:
         match process.stdin, process.stdout:
             case (None, _) | (_, None):
@@ -673,7 +662,9 @@ async def _run_layout(plan: _Plan, watch_env: dict[str, str], layout: _Layout, /
                 await anyio.functools.reduce(sent, enumerate(step.sends), None)
                 settled = await terminal.settle(since, plan.limit, until=step.until)
                 painted = await anyio.run_process(("tmux", "-S", socket, "capture-pane", "-p", "-e", "-N"), cwd=plan.work, check=False)
-                result = (step.label, settled, anyio.current_time() - since, len(log.entries), _decode_screen(painted.stdout.decode(errors="replace")))
+                text = painted.stdout.decode(errors="replace")
+                rows = tuple(row for _, row in islice(accumulate(text.removesuffix("\n").split("\n") if text else (), decoded, initial=(_EMPTY_SGR, ())), 1, None))
+                result = (step.label, settled, anyio.current_time() - since, len(log.entries), rows)
                 since = anyio.current_time()
                 return result
 
@@ -692,14 +683,26 @@ async def _run_layout(plan: _Plan, watch_env: dict[str, str], layout: _Layout, /
     def reported(
         held: tuple[dict[str, tuple[_Fact, ...]], tuple[_Row, ...], int, _Fact], snapshot: tuple[str, str, float, int, tuple[_Row, ...]], /
     ) -> tuple[dict[str, tuple[_Fact, ...]], tuple[_Row, ...], int, _Fact]:
-        shown, rows, mark, _ = held
-        name, settled, seconds, end, screen = snapshot
+        shown, before, mark, _ = held
+        name, settled, seconds, end, rows = snapshot
         entries = log.entries[mark:end]
         relevant = [entry for entry in entries if isinstance(entry, _Record)]
         drawn = {r.site: found for r in sorted(relevant, key=lambda r: r.order) if r.event == "ui.render" and (found := tuple(_recorded(r, plan.name)))}
         events = (*(f for r in relevant if r.event != "ui.render" for f in _recorded(r, plan.name)), *(f for site, found in drawn.items() if shown.get(site) != found for f in found))
-        report = _Fact(f"step {name}: {settled} seconds={seconds:.2f}", (*events, *_engine(entries, plan.name), *(_screen(screen, rows) if screen else ())))
-        return shown | drawn, screen, end, report
+        codes = [c for c in SequenceMatcher(a=before, b=rows, autojunk=False).get_opcodes() if c[0] != "equal"]
+        changed = [(index, spans) for _, oa, os_, start, stop in codes for offset, index in enumerate(range(start, stop), oa) if (spans := differences(rows[index], before[offset] if offset < os_ else ()))]
+        scrolled = sum(max(0, os_ - oa - e + s) for _, oa, os_, s, e in codes)
+        folded = (([i for _, (i, _) in grp], spans) for (_, spans), grp in groupby(enumerate(changed), key=lambda item: (item[1][0] - item[0], item[1][1])))
+        screen = (
+            (
+                _Fact(f"rows: changed={len(changed)} of={len(rows)}{f' scrolled={scrolled}' if scrolled else ''}"),
+                *(_Fact(f"{ix[0] + 1:02}{f'-{ix[-1] + 1:02}' if len(ix) > 1 else ''} @{s} {t}", (_Fact(lk),) if lk else ()) for ix, sp in folded for s, t, lk in sp),
+            )
+            if rows
+            else ()
+        )
+        report = _Fact(f"step {name}: {settled} seconds={seconds:.2f}", (*events, *_engine(entries, plan.name), *screen))
+        return shown | drawn, rows, end, report
 
     reports = (report for *_, report in islice(accumulate((*taken, exit_row), reported, initial=({}, (), 0, _Fact(""))), 1, None))
     return _Fact(f"live {label}: steps={len(plan.steps)} seconds={anyio.current_time() - began:.1f}", (*facts, *missing, *reports)), [e for e in log.entries if isinstance(e, _Record)]

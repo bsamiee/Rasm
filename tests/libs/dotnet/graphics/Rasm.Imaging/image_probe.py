@@ -1,16 +1,18 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["msgspec", "numpy", "openexr", "openimageio", "pillow"]
+# dependencies = ["msgspec", "numpy", "openexr", "openexr-stubs", "openimageio", "pillow"]
 #
 # [tool.uv]
 # prerelease = "allow"
+#
+# [tool.uv.sources]
+# openexr-stubs = { path = "../../../../../libs/python/graphics/openexr-stubs" }
 # ///
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 
 import base64
 from collections.abc import Mapping
 from contextlib import closing, ExitStack
-from importlib import import_module
 import io
 from itertools import accumulate, product
 from math import prod
@@ -21,24 +23,23 @@ from typing import Literal
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import OpenEXR
 from PIL import Image, ImageCms, PngImagePlugin
 lazy import OpenImageIO
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_OPENEXR = import_module("OpenEXR")
-
 _EXR_COMPRESSIONS = {
-    "none": "NO_COMPRESSION",
-    "rle": "RLE_COMPRESSION",
-    "zips": "ZIPS_COMPRESSION",
-    "zip": "ZIP_COMPRESSION",
-    "piz": "PIZ_COMPRESSION",
-    "pxr24": "PXR24_COMPRESSION",
-    "b44": "B44_COMPRESSION",
-    "b44a": "B44A_COMPRESSION",
-    "htj2k256": "HTJ2K256_COMPRESSION",
-    "htj2k32": "HTJ2K32_COMPRESSION",
+    "none": OpenEXR.NO_COMPRESSION,
+    "rle": OpenEXR.RLE_COMPRESSION,
+    "zips": OpenEXR.ZIPS_COMPRESSION,
+    "zip": OpenEXR.ZIP_COMPRESSION,
+    "piz": OpenEXR.PIZ_COMPRESSION,
+    "pxr24": OpenEXR.PXR24_COMPRESSION,
+    "b44": OpenEXR.B44_COMPRESSION,
+    "b44a": OpenEXR.B44A_COMPRESSION,
+    "htj2k256": OpenEXR.HTJ2K256_COMPRESSION,
+    "htj2k32": OpenEXR.HTJ2K32_COMPRESSION,
 }
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ class _ReadExr(msgspec.Struct, frozen=True, tag="read-exr", tag_field="op"):
     path: str
 
     def answered(self) -> dict[str, object]:
-        with _OPENEXR.File(self.path, separate_channels=True) as image:
+        with OpenEXR.File(self.path, separate_channels=True) as image:
             return {
                 "parts": [
                     {
@@ -101,13 +102,13 @@ class _WriteExr(msgspec.Struct, frozen=True, tag="write-exr", tag_field="op"):
                 case (("dataWindow" | "displayWindow"), list()):
                     return ()
                 case "compression", str():
-                    return ((key, getattr(_OPENEXR, _EXR_COMPRESSIONS[value])),)
+                    return ((key, _EXR_COMPRESSIONS[value]),)
                 case _:
                     return ((key, value),)
 
         header = dict(entry for key, value in self.header.items() for entry in entries(key, value))
         channels = {name: numpy.asarray(channel.values, dtype=channel.dtype).reshape((channel.height, channel.width)) for name, channel in self.channels.items()}
-        with _OPENEXR.File(header, channels) as image:
+        with OpenEXR.File(header, channels) as image:
             image.write(self.path)
         return {"ok": True}
 
@@ -206,7 +207,7 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
                 assert output.write_image(pixels), output.geterror()
 
         def exr(name: str, header: Mapping[str, object], /) -> None:
-            with _OPENEXR.File(dict(header), {lane: floats[..., index].copy() for index, lane in enumerate("RGBA")}) as image:
+            with OpenEXR.File(dict(header), {lane: floats[..., index].copy() for index, lane in enumerate("RGBA")}) as image:
                 image.write(path(name))
 
         png("plain.png", rgba, {})
@@ -222,7 +223,7 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         unassociated("float.tif", floats, OpenImageIO.FLOAT)
         exr("acescg.exr", {"chromaticities": (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)})
         exr("archive.exr", {"acesImageContainerFlag": 1})
-        exr("named.exr", {"name": "beauty", "type": _OPENEXR.scanlineimage})
+        exr("named.exr", {"name": "beauty", "type": OpenEXR.scanlineimage})
 
         scene = _coded(floats, 1)
         return {
