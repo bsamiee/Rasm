@@ -1,7 +1,9 @@
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Eto.Styling;
 using Rasm.UI.Hosting;
 using Rasm.UI.Typography;
 using Rhino;
@@ -57,7 +59,7 @@ public static class RhinoAppearance {
         => from applied in apply
            from changed in Changed.Within(_ => apply)
            from owned in owner.Traverse(control =>
-               from themed in HostEvent.Of<EventArgs>(handler => control.ThemeChanged += handler, handler => control.ThemeChanged -= handler).Within(_ => apply)
+               from watched in Products.Acquired(EtoAppearance.Watch(control, IO.lift(() => ignore(Session.Run(apply, nameof(EtoAppearance.Watch))))))
                from scaled in Optional(control.ParentWindow).Traverse(parent => HostEvent.Of<EventArgs>(handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler)
                    .Within(_ => apply)).As()
                select unit).As()

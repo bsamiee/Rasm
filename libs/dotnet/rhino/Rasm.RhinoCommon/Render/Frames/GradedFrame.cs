@@ -48,9 +48,9 @@ public sealed class GradedFrame : IDisposable {
     private readonly HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Guid> _owners;
     private readonly Atom<HashMap<Measurement, MeasuredValue>> _measured = Atom(HashMap<Measurement, MeasuredValue>());
     private readonly Atom<HashMap<(PixelExtent Size, Option<Guid> Shown), IMTLTexture>> _targets = Atom(HashMap<(PixelExtent Size, Option<Guid> Shown), IMTLTexture>());
+    private readonly Atom<HashMap<(PixelExtent Size, Option<Guid> Shown), CancellationTokenSource>> _runs = Atom(HashMap<(PixelExtent Size, Option<Guid> Shown), CancellationTokenSource>());
     private readonly Lock _gate = new();
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
-    private CancellationTokenSource _latest = new();
 
     private GradedFrame(
         StackRun run, CameraView camera, PassEncoder encoder, PixelFrame light, IMTLTexture rgba,
@@ -111,18 +111,18 @@ public sealed class GradedFrame : IDisposable {
     // --- [PICTURES]
 
     public IO<IMTLTexture> Run(EffectChain stack, PixelExtent size)
-        => Latest((from graph in (_run with { Stack = stack }).Graph(Extent, size, Held)
-                   from target in IO.lift(() => Target(size, None))
-                   from asked in IO.lift(() => Asked.Value)
-                   from measured in Encoded(graph.Root, target, asked)
-                   from published in IO.lift(() => _measured.Swap(_ => measured))
-                   select target));
+        => Latest(size, None, target =>
+            from graph in (_run with { Stack = stack }).Graph(Extent, size, Held)
+            from asked in IO.lift(() => Asked.Value)
+            from measured in Encoded(graph.Root, target, asked)
+            from published in IO.lift(() => _measured.Swap(_ => measured))
+            select unit);
 
     public IO<IMTLTexture> Shown(RenderChannel channel, PixelExtent size)
-        => from source in IO.lift(Plane(channel))
-           from target in IO.lift(() => Target(size, Some(channel.Id)))
-           from encoded in Encoded(StackRun.Scaled(source.Pass, Extent, size, source.Sampling), target, [])
-           select target;
+        => Latest(size, Some(channel.Id), target =>
+            from source in IO.lift(Plane(channel))
+            from encoded in Encoded(StackRun.Scaled(source.Pass, Extent, size, source.Sampling), target, [])
+            select unit);
 
     public IO<Unit> Keep(FilePath layers, int longSide)
         => from bound in IO.lift(PixelExtent.Validated(longSide, longSide))
@@ -157,18 +157,30 @@ public sealed class GradedFrame : IDisposable {
 
     // --- [ENCODING]
 
-    private IO<IMTLTexture> Latest(IO<IMTLTexture> run)
-        => (from latest in IO.lift(Superseded)
-            from environment in IO.env
-            from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, latest))
-            from scope in use(() => EnvIO.New(token: linked.Token))
-            from texture in run.Scoped(Some(scope))
-            select texture).Bracket();
+    private IO<IMTLTexture> Latest(PixelExtent size, Option<Guid> shown, Func<IMTLTexture, IO<Unit>> encode)
+        => (from environment in IO.env
+            from running in use(() => Superseding((size, shown), CancellationTokenSource.CreateLinkedTokenSource(environment.Token)), running => Released((size, shown), running))
+            from scope in use(() => EnvIO.New(token: running.Token))
+            from target in IO.lift(() => Target(size, shown))
+            from encoded in encode(target).Scoped(Some(scope))
+            select target).Bracket();
 
-    private CancellationToken Superseded() {
-        CancellationTokenSource fresh = new();
-        Interlocked.Exchange(ref _latest, fresh).Cancel();
-        return fresh.Token;
+    private CancellationTokenSource Superseding((PixelExtent Size, Option<Guid> Shown) key, CancellationTokenSource running) {
+        lock (_gate) {
+            _runs.Value.Find(key).Iter(static older => older.Cancel());
+            _runs.Swap(held => held.AddOrUpdate(key, running));
+        }
+        return running;
+    }
+
+    private void Released((PixelExtent Size, Option<Guid> Shown) key, CancellationTokenSource running) {
+        lock (_gate) {
+            _runs.Swap(held => held.Find(key).Exists(current => ReferenceEquals(current, running)) switch {
+                true => held.Remove(key),
+                false => held,
+            });
+            running.Dispose();
+        }
     }
 
     private IO<HashMap<Measurement, MeasuredValue>> Encoded(PixelPass pass, IMTLTexture target, Seq<Measurement> asked)
@@ -235,7 +247,8 @@ public sealed class GradedFrame : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        _latest.Cancel();
+        lock (_gate)
+            _runs.Value.Values.Iter(static running => running.Cancel());
         _scope.Dispose();
         _targets.Value.Values.Iter(static texture => texture.Dispose());
         _guides.Iter(static guide => guide.Texture.Dispose());

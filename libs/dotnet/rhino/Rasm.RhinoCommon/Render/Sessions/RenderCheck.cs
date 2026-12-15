@@ -21,6 +21,27 @@ namespace Rasm.RhinoCommon.Render.Sessions;
 
 public enum CheckGrade { Refusal, Caution }
 
+[SmartEnum]
+public sealed partial class StandardCheck {
+    public static readonly StandardCheck RendererInstalled = new(static (_, _) => RenderCheck.RendererInstalled);
+    public static readonly StandardCheck ViewExists = new(static (_, _) => RenderCheck.ViewExists);
+    public static readonly StandardCheck OverscanPossible = new(static (_, _) => RenderCheck.OverscanPossible);
+    public static readonly StandardCheck SizeValid = new(static (_, _) => RenderCheck.SizeValid);
+    public static readonly StandardCheck OutputWritable = new(static (_, _) => RenderCheck.OutputWritable);
+    public static readonly StandardCheck RhinoIdle = new(static (_, _) => RenderCheck.RhinoIdle);
+    public static readonly StandardCheck Space = new(static (reserve, _) => RenderCheck.Space(reserve));
+    public static readonly StandardCheck LinksReadable = new(static (_, _) => RenderCheck.LinksReadable);
+    public static readonly StandardCheck LinksCurrent = new(static (_, _) => RenderCheck.LinksCurrent);
+    public static readonly StandardCheck TexturesFound = new(static (_, _) => RenderCheck.TexturesFound);
+    public static readonly StandardCheck FontsFound = new(static (_, _) => RenderCheck.FontsFound);
+    public static readonly StandardCheck GpuAvailable = new(static (_, _) => RenderCheck.GpuAvailable);
+    public static readonly StandardCheck Memory = new(static (_, share) => RenderCheck.Memory(share));
+    public static readonly StandardCheck AutoSaveOff = new(static (_, _) => RenderCheck.AutoSaveOff);
+
+    [UseDelegateFromConstructor]
+    public partial RenderCheck Check(long reserve, double share);
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs);
@@ -172,8 +193,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [SETS]
 
-    public static Seq<RenderCheck> Standard(long reserve = 256L << 20, double share = 0.8d)
-        => [RendererInstalled, ViewExists, OverscanPossible, SizeValid, OutputWritable, RhinoIdle, Space(reserve), LinksReadable, LinksCurrent, TexturesFound, FontsFound, GpuAvailable, Memory(share), AutoSaveOff];
+    public static Seq<RenderCheck> Standard(long reserve = 256L << 20, double share = 0.8d, params Seq<StandardCheck> without)
+        => toSeq(StandardCheck.Items).Filter(kind => !without.Exists(left => left == kind)).Map(kind => kind.Check(reserve, share));
 
     // --- [ROWS]
 
