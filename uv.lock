@@ -7685,6 +7685,7 @@ arrays = [
 ]
 bench = [
     { name = "memray", marker = "sys_platform != 'win32'" },
+    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]

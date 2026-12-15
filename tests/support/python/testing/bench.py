@@ -25,6 +25,7 @@ from typing import Final, Protocol
 from expression import Some
 from expression.collections import seq
 import msgspec
+import psutil
 import pytest
 import pytest_benchmark.fixture
 
@@ -161,28 +162,6 @@ class DarwinCounters(msgspec.Struct, frozen=True, kw_only=True):
     energy_nj: int
 
 
-class _ProcessMemoryCounters(ctypes.Structure):
-    """Windows SDK PROCESS_MEMORY_COUNTERS."""
-
-    _fields_ = (
-        ("cb", ctypes.c_uint32),
-        ("PageFaultCount", ctypes.c_uint32),
-        *(
-            (name, ctypes.c_size_t)
-            for name in (
-                "PeakWorkingSetSize",
-                "WorkingSetSize",
-                "QuotaPeakPagedPoolUsage",
-                "QuotaPagedPoolUsage",
-                "QuotaPeakNonPagedPoolUsage",
-                "QuotaNonPagedPoolUsage",
-                "PagefileUsage",
-                "PeakPagefileUsage",
-            )
-        ),
-    )
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [FIXTURES]
@@ -214,7 +193,7 @@ def fixture_cache_filter(*builders: object, native_caches: tuple[tuple[str, *tup
         source = next((frame for frame in frames if frame.filename != "<unknown>"), None)
         return not (
             any((frame.filename, frame.function) in caches or any(marker in frame.function for marker in ("force_instrument_lock_held", "memray_7Tracker_5__exit__")) for frame in frames)
-            or (source is not None and Path(source.filename).as_posix().endswith("/pytest_memray/plugin.py") and source.function == "wrapper")
+            or (source is not None and Path(source.filename).match("pytest_memray/plugin.py") and source.function == "wrapper")
             or any(names[: len(prefix)] == prefix for prefix in native_caches)
         )
 
@@ -252,37 +231,22 @@ def darwin_counters() -> DarwinCounters | None:
             return None
 
 
-def _proc_field(path: Path, key: str, /) -> int:
-    return int(next(line.split()[1] for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(f"{key}:")))
-
-
 def memory_footprint() -> int:
-    """Returns current physical footprint on Darwin and resident bytes on Linux or Windows.
+    """Returns current physical footprint on Darwin and resident bytes elsewhere.
 
     Returns:
         Memory footprint in bytes.
 
     Raises:
-        OSError: The platform has no supported footprint reader.
+        OSError: The Darwin kernel refused the `RUSAGE_INFO_V6` flavor.
     """
     match sys.platform, darwin_counters():
         case "darwin", DarwinCounters(phys_footprint=footprint):
             return footprint
         case "darwin", None:
             raise OSError("proc_pid_rusage(RUSAGE_INFO_V6) failed")
-        case "linux", _:
-            return _proc_field(Path("/proc/self/status"), "VmRSS") * 1024
-        case "win32", _:
-            information = _ProcessMemoryCounters(cb=ctypes.sizeof(_ProcessMemoryCounters))
-            read = ctypes.CDLL("psapi.dll", use_errno=True).GetProcessMemoryInfo
-            read.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
-            match read(ctypes.c_void_p(-1), ctypes.byref(information), information.cb):
-                case 0:
-                    raise OSError("GetProcessMemoryInfo failed")
-                case _:
-                    return int(information.WorkingSetSize)
-        case platform, _:
-            raise OSError(f"Memory footprint unavailable on {platform}")
+        case _:
+            return psutil.Process().memory_info().rss
 
 
 def _bytes_written() -> int | None:
@@ -290,7 +254,7 @@ def _bytes_written() -> int | None:
         case "darwin", DarwinCounters(logical_writes=written_bytes):
             return written_bytes
         case "linux", _:
-            return _proc_field(Path("/proc/self/io"), "write_bytes")
+            return int({key: value for key, _, value in (line.partition(": ") for line in Path("/proc/self/io").read_text(encoding="utf-8").splitlines())}["write_bytes"])
         case _:
             return None
 

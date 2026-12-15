@@ -1,7 +1,6 @@
 """Compare Darkroom's installed renders at RGB8 and HALF storage precision."""
 
 from argparse import ArgumentParser
-from collections import deque
 from collections.abc import Callable
 from functools import partial
 from importlib import import_module
@@ -15,10 +14,6 @@ import numpy
 from numpy.typing import NDArray
 from PIL import Image
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type StoredPixels = NDArray[numpy.uint8 | numpy.float16]
-
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _OPENEXR = import_module("OpenEXR")
@@ -31,7 +26,7 @@ _NATIVE_SAMPLE = numpy.dtype("<f4")
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _verify(artifacts: Path, write: Callable[[Path, NDArray[numpy.generic]], None], path: Path, expected: StoredPixels, actual: StoredPixels, context: str, /) -> None:
+def _verify[S: (numpy.uint8, numpy.float16)](artifacts: Path, write: Callable[[Path, NDArray[S | numpy.float32]], None], path: Path, expected: NDArray[S], actual: NDArray[S], context: str, /) -> None:
     valid = numpy.isfinite(actual) & numpy.isfinite(expected)
     changed = int(numpy.count_nonzero(numpy.any(~valid | (actual != expected), axis=2)))
     match changed:
@@ -55,7 +50,7 @@ def _verify(artifacts: Path, write: Callable[[Path, NDArray[numpy.generic]], Non
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def _verify_frame(artifacts: Path, png: str, exr: str, reference: str, phase: str, /) -> None:
+def _verify_frame(artifacts: Path, png: str, exr: str, reference: str, phase: str, /) -> str:
     png_path, exr_path, native_path = Path(png), Path(exr), Path(reference)
     nodes, weights = numpy.polynomial.legendre.leggauss(32)
     centers = _HEIGHT / 2 - (numpy.arange(_HEIGHT, dtype=numpy.float64) + 0.5)
@@ -97,7 +92,7 @@ def _verify_frame(artifacts: Path, png: str, exr: str, reference: str, phase: st
         f"HALF beauty from {native_path.name}",
     )
     assert numpy.any(expected != expected[:, :1, :]), f"{native_path} scene-linear beauty has no horizontal contrast across the sphere"
-    stdout.write(f"{png_path.name} phase {phase} cycles, exact RGB8. {exr_path.name} exact HALF RGB ZIP against {native_path.name}.\n")
+    return f"{png_path.name} phase {phase} cycles, exact RGB8. {exr_path.name} exact HALF RGB ZIP against {native_path.name}.\n"
 
 
 def _main() -> None:
@@ -105,7 +100,7 @@ def _main() -> None:
     parser.add_argument("--frame", action="append", nargs=4, required=True, metavar=("PNG", "EXR", "RHINO_RGBA", "PHASE"))
     parser.add_argument("--artifacts", type=Path, required=True)
     args = parser.parse_args()
-    deque(starmap(partial(_verify_frame, args.artifacts), args.frame), maxlen=0)
+    stdout.writelines(starmap(partial(_verify_frame, args.artifacts), args.frame))
 
 
 if __name__ == "__main__":
