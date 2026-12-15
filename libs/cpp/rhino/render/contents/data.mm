@@ -1,9 +1,12 @@
 #include "rhino/render/contents/data.h"
 
+#include <boost/scope/scope_exit.hpp>
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -104,8 +107,9 @@ extern "C" rasm_rhino_status rasm_rhino_content_data_write(const void* content, 
                     const auto prior = values::borrowed(target.CustomUserData(asked.id));
                     return values::require(prior.transform([&](const auto& held) { return held.PlugInId() == asked.plugin; }).value_or(true), values::Rhino_error::mismatched).and_then([&] {
                         auto supplied = std::make_unique<Content_data>(asked, ON_wString{text.data(), static_cast<int>(text.size())});
-                        const CRhRdkContent::Change<CRhRdkContent> edited{target, RhRdkChangeContext::Program};
-                        return values::require(edited().AttachCustomUserData(supplied.get()) && supplied.release() != nullptr, values::Rhino_error::declined).transform([&] { edited().Changed(); });
+                        CRhRdkContent& edited = target.BeginChange(RhRdkChangeContext::Program);
+                        const auto change = boost::scope::make_scope_exit([&] noexcept { values::contain(std::bind_front(&CRhRdkContent::EndChange, &edited)); });
+                        return values::require(edited.AttachCustomUserData(supplied.get()) && supplied.release() != nullptr, values::Rhino_error::declined).transform([&] { edited.Changed(); });
                     });
                 },
                 key_of(key),
