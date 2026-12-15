@@ -30,18 +30,19 @@ public sealed partial class Easing {
     private (Polynomial Across, Polynomial Up)[] Orders
         => field ??= [.. SuperEnumerable.Generate((Across: Cubic(X1, X2), Up: Cubic(Y1, Y2)), static held => (held.Across.Differentiate(), held.Up.Differentiate())).Take(4)];
 
-    public Option<(double Progress, double Slope)> At(Fraction time) {
-        (double at, (Polynomial across, Polynomial up)) = ((float)time, Orders[0]);
-        double Slope(double s) {
-            (double run, double rise) = Orders.Skip(1).Select(rate => (Run: rate.Across.Evaluate(s), Rise: rate.Up.Evaluate(s))).First(static held => held is not (0d, 0d));
-            return rise / run;
-        }
+    public Option<(double Progress, double Slope)> At(Fraction time)
+        => ((double)(float)time, Orders[0]) switch {
+            (var at, var (across, up)) when across.Equals(up) => Some((at, 1d)),
+            (var at, _) when at is 0d or 1d => Some((at, Slope(at))),
+            (var at, var (across, up)) => Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.Evaluate(s), Slope(s))) : None,
+        };
 
-        return across.Equals(up) ? Some((at, 1d))
-            : at is 0d or 1d ? Some((at, Slope(at)))
-            : Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.Evaluate(s), Slope(s)))
-            : None;
-    }
+    private double Slope(double s)
+        => Orders.Skip(1)
+            .Select(rate => (Run: rate.Across.Evaluate(s), Rise: rate.Up.Evaluate(s)))
+            .Where(static held => held is not (0d, 0d))
+            .Select(static held => held.Rise / held.Run)
+            .First();
 
     private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - 2d * first), 1d + 3d * (first - second));
 }

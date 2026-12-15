@@ -24,6 +24,8 @@ public closed record Length {
 
     public sealed record Controls(float Times) : Length;
 
+    public sealed record Icons(float Times) : Length;
+
     public sealed record Stems(float Times) : Length;
 
     public sealed record Points(float Value) : Length;
@@ -34,6 +36,8 @@ public closed record Length {
 }
 
 public sealed record Rounding(float Share) {
+    public static Rounding Standard { get; } = new(0.25f);
+
     public float Most { get; init; } = float.PositiveInfinity;
     public CornerCurve Curve { get; init; } = CornerCurve.Continuous;
 }
