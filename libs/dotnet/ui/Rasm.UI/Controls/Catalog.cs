@@ -1,5 +1,6 @@
 using System.Diagnostics.Tracing;
 using System.Globalization;
+using System.Numerics;
 using NodaTime;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -8,9 +9,12 @@ using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
+using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
+using SuperLinq;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -49,6 +53,15 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
     // --- [STATE]
 
     private static readonly Key s_catalog = new Key.Named(nameof(Catalog));
+    private static readonly Func<string, Key> s_named = static item => new Key.Named(item);
+    private static readonly Func<string, string> s_written = static item => item;
+    private static readonly Func<string, View> s_text = static item => new View.Text(item);
+    private static readonly Func<string, Item<string>> s_face = static item => new Item<string>(item) { Note = item };
+    private static readonly Func<Key, Item<Key>> s_tab = static key => new Item<Key>(key.Identifier);
+    private static readonly Func<Key, IO<Unit>> s_refused = static key => IO.fail<Unit>(Fault.Of(UIReason.Derived, key));
+    private static readonly Func<(string Name, Cue Cue), Key> s_cued = static held => new Key.Named(held.Name);
+    private static readonly Lens<(string Name, Cue Cue), Cue> s_cue = Lens<(string Name, Cue Cue), Cue>.New(static held => held.Cue, static cue => held => held with { Cue = cue });
+    private static readonly Interface<Specimen> s_interface = new(new Tool<Specimen>(nameof(Specimen)));
 
     public Seq<Tier> Tiers { get; init; } = toSeq(Tier.Items);
     public Seq<StyleState> States { get; init; } = [
@@ -58,42 +71,65 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
 
     private Bound<Seq<string>> Items => Property.Of<Specimen, Seq<string>>(static specimen => specimen.Items).In(Specimen);
 
-    private static Bound<Selection> Chosen => new(s_catalog, nameof(Catalog), Some(Selection.Unselected), static _ => unitIO) { Settable = true };
-
-    private static Bound<Key> Opened(Seq<string> items) => new(s_catalog, nameof(Catalog), items.Head.Map(static item => (Key)new Key.Named(item)), static _ => unitIO) { Settable = true };
-
     // --- [DRAWING]
 
-    public override View Drawn(Context context)
-        => new View.Scroll(PhysicalAxis.Vertical, new View.Stack(PhysicalAxis.Vertical, Tiers.Map((tier, row) => (View)new View.Stack(PhysicalAxis.Horizontal, States.Map((state, column) => Copy(tier, state, new Key.Path([Grips.Keyed(row), Grips.Keyed(column)])))) {
+    public override View Drawn(Context context) {
+        Seq<View> controls = Controls(Items.Value.IfNone([]));
+        return new View.Scroll(PhysicalAxis.Vertical, new View.Stack(PhysicalAxis.Vertical, Tiers.Map((tier, row) => (View)new View.Stack(PhysicalAxis.Horizontal,
+            States.Map((state, column) => (View)new View.Stack(PhysicalAxis.Vertical,
+                Seq<View>(new Form<Specimen>(Specimen, Group<Specimen>.Derived) { Layout = new SessionLayout(s_catalog) }) + controls) {
+                Key = new Key.Path([Grips.Keyed(row), Grips.Keyed(column)]),
+                Style = new(tier.Role) { States = [state] },
+            })) {
             Style = new(tier.Role),
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         })) {
             Gap = Gap.Group,
         }).Grown;
+    }
 
-    private View Copy(Tier tier, StyleState state, Key key)
-        => new View.Stack(PhysicalAxis.Vertical, Seq<View>(new Form<Specimen>(Specimen, Group<Specimen>.Derived) { Layout = new SessionLayout(s_catalog) }) + Controls(Items.Value.IfNone([]))) {
-            Key = key,
-            Style = new(tier.Role) { States = [state] },
-        };
+    private Seq<View> Controls(Seq<string> items) {
+        Seq<Key> keys = items.Map(s_named);
+        Bound<Selection> chosen = Shown<Selection>(nameof(Selection), new Selection.One(keys.Head));
+        Bound<Key> opened = Shown(nameof(Tabs), keys.Head);
+        Part.Navigate navigation = new(Shown<PlotPlane>(nameof(Part.Navigate), PlotPlane.Cartesian.Unit));
+        return toSeq(Seq<Arrangement>(new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Frames(), new Arrangement.Gallery(), new Arrangement.Icons(),
+                new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
+            .Map(arrangement => (View)new Elements<string>(Items, s_face, s_named) { Arrangement = arrangement, Chosen = chosen, Numbered = true }))
+            + [
+                new Table<string>(new Content<Seq<string>>.Ready(items), s_named, [new Column<string>(s_catalog, nameof(Catalog)) { Text = s_written }]) { Chosen = chosen, Numbered = true },
+                new ToolPanel<Specimen>(s_interface, Specimen, Shown<Key>(nameof(ToolPanel<>), new Key.Named(nameof(Specimen)))),
+                new Strip<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },
+                new EdgeHandle(Shown<PanelState>(nameof(EdgeHandle), PanelState.Docked), Side.Near),
+                new Notices(keys.Zip(items).Map(static held => (held.First, new Toast(held.Second))), s_refused),
+                new Menu<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen),
+                new Tabs(keys, s_tab, opened),
+                new Steps(items.Map(static item => new Step(new Key.Named(item), item, new View.Text(item))), opened, s_refused(s_catalog)),
+                new Breadcrumbs(keys, s_tab, s_refused),
+                new Split(PhysicalAxis.Horizontal, items.Map(s_text), Shown<Seq<Factor>>(nameof(Split), items.Map(static _ => Factor.Unit))),
+                new View.Stack(PhysicalAxis.Horizontal, Seq<Content<string>>(
+                        new Content<string>.Pending(), new Content<string>.Ready(nameof(Catalog)), new Content<string>.Empty(nameof(Catalog)),
+                        new Content<string>.Failed(Fault.Of(UIReason.Refused, nameof(Catalog))))
+                    .Map(content => content.Drawn(s_text))),
+                new View.Stack(PhysicalAxis.Horizontal, Seq<Progress>(
+                        new Progress.Waiting(), new Progress.Running(None), new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(),
+                        new Progress.Failed(Fault.Of(UIReason.Refused, nameof(Catalog))))
+                    .Bind(static progress => toSeq(ProgressStyle.Items).Map(style => (View)new ProgressIndicator(progress) { Form = style }))),
+                new ImageView(new Content<ImageSource>.Pending()) { Caption = nameof(ImageView) },
+                new SeriesViewer<string>(navigation, [new Series<string>(s_catalog, nameof(Catalog), new Content<Seq<string>>.Ready(items), s_text)], s_named) { Chosen = chosen },
+                new CodeView(items) { Chosen = chosen },
+                new Diff(new CodeView(items), new CodeView(items.Rev()), [(System.Range.All, System.Range.All)]),
+                new DocumentView(string.Join('\n', items.Map(static item => $"- {item}"))),
+                new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) => new LogEntry(new Key.Named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
+                new NodeGraph(items.Map(static item => new GraphNode(new Key.Named(item), item)), Vector2.One, navigation) { Chosen = chosen },
+                new Timeline<(string Name, Cue Cue)>(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
+                    Shown<Seq<Lane<(string Name, Cue Cue)>>>(nameof(Timeline<>), Seq(new Lane<(string Name, Cue Cue)>(s_catalog, nameof(Catalog),
+                        items.Map((item, index) => (Name: item, Cue: (Cue)new Cue.Point((float)index / items.Count)))))),
+                    s_cued, s_cue) { Chosen = chosen },
+                new Board<string>(items, s_face, s_named, Gap.Margin) { Chosen = chosen },
+            ];
+    }
 
-    private Seq<View> Controls(Seq<string> items)
-        => [
-            new Elements<string>(Items, static item => new Item<string>(item) { Note = item }, static item => new Key.Named(item)) { Chosen = Chosen },
-            new Elements<string>(Items, static item => new Item<string>(item), static item => new Key.Named(item)) { Arrangement = new Arrangement.Gallery(), Chosen = Chosen, Numbered = true },
-            new Elements<string>(Items, static item => new Item<string>(item), static item => new Key.Named(item)) { Arrangement = new Arrangement.Frames(), Chosen = Chosen },
-            new Table<string>(new Content<Seq<string>>.Ready(items), static item => new Key.Named(item), [new Column<string>(s_catalog, nameof(Catalog)) { Text = Some<Func<string, string>>(static item => item) }]) { Chosen = Chosen, Numbered = true },
-            new Tabs(items.Map(static item => (Key)new Key.Named(item)), static key => new Item<Key>(key.Identifier), Opened(items)),
-            new Breadcrumbs(items.Map(static item => (Key)new Key.Named(item)), static key => new Item<Key>(key.Identifier), static _ => unitIO),
-            new Board<string>(items, static item => new Item<string>(item) { Note = item }, static item => new Key.Named(item), Gap.Margin) { Chosen = Chosen },
-            new Strip<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },
-            new Menu<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen),
-            new CodeView(items) { Chosen = Chosen },
-            new DocumentView(string.Join('\n', items.Map(static item => $"- {item}"))),
-            new Log(items.Map((item, index) => new LogEntry(new Key.Named(item), NodaConstants.UnixEpoch, Enum.GetValues<EventLevel>()[index % Enum.GetValues<EventLevel>().Length], item))) { Chosen = Chosen },
-            new View.Stack(PhysicalAxis.Horizontal, Seq<Progress>(new Progress.Waiting(), new Progress.Running(None), new Progress.Done(), new Progress.Failed(Fault.Of(UIReason.Refused, nameof(Catalog))))
-                .Bind(static progress => toSeq(ProgressStyle.Items).Map(style => (View)new ProgressIndicator(progress) { Form = style }))),
-            new Content<string>.Empty(nameof(Catalog)).Drawn(static item => new View.Text(item)),
-        ];
+    private static Bound<T> Shown<T>(string name, Option<T> value) where T : notnull
+        => new(new Key.Named(name).Under(s_catalog), name, value, _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, name)));
 }

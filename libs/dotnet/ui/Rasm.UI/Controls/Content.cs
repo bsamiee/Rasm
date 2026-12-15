@@ -66,22 +66,16 @@ public sealed record ProgressIndicator(Progress Progress) : View.Component {
     public ProgressStyle Form { get; init; } = ProgressStyle.Bar;
 
     public override View Drawn(Context context)
-        => Reading.Of(Progress, Form.Form) with {
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.ProgressBar,
-                Value = Measured,
-                Help = Progress switch {
-                    Progress.Failed failed => failed.Reason.Message,
-                    Progress.Waiting or Progress.Running or Progress.Done => None,
-                },
-            },
+        => (Progress, Reading.Of(Progress, Form.Form)) switch {
+            (Progress.Done, var reading) => Marked(reading, StyleState.Good),
+            (Progress.Failed, var reading) => Marked(reading, StyleState.Refused),
+            (Progress.Waiting or Progress.Running, var reading) => reading,
         };
 
-    private Option<AccessValue> Measured
-        => Progress switch {
-            Progress.Running { Work: { IsSome: true } work } => work.Map(static counts => (AccessValue)new AccessValue.Ranged(counts.Done, 0d, counts.Total)),
-            Progress.Running running => running.Share.Map(static share => (AccessValue)new AccessValue.Ranged((float)share, 0d, 1d)),
-            Progress.Done => new AccessValue.Ranged(1d, 0d, 1d),
-            Progress.Waiting or Progress.Failed => None,
+    private static View Marked(View reading, StyleState state)
+        => new View.Layers {
+            Style = new(StyleRole.Status) { States = [state] },
+            Behavior = reading.Behavior,
+            Spoken = reading.Spoken,
         };
 }

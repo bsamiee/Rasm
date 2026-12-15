@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -22,7 +21,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [STATE]
 
-    private static readonly Key s_added = new Key.Named("added");
+    private static readonly Key s_added = new Key.Named(nameof(Added));
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
     public Option<Func<T, Seq<T>>> Children { get; init; }
@@ -38,68 +37,82 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
     public bool Numbered { get; init; }
     public bool Follows { get; init; }
     public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
+    public Option<SessionLayout> Layout { get; init; }
+    public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
 
     private Seq<T> Current => Items.Value.IfNone([]);
 
-    private HashSet<Key> Opened => Open.Bind(static open => open.Value).IfNone([]);
-
     // --- [DRAWING]
 
-    public override View Drawn(Context context)
-        => Marked(Arrangement switch {
-            Arrangement.List or Arrangement.Form => Listed(context, Rows(context, children: static _ => [])),
-            Arrangement.Outline => Listed(context, Rows(context, Children.IfNone(static _ => []))),
-            Arrangement.Frames frames => Framed(context, frames),
-            Arrangement.Gallery gallery => Tiled(context, gallery),
-            Arrangement.Icons => Segmented(context, static (face, _) => face.Icon.Map(static icon => (View)new View.Glyph(icon)).IfNone(() => new View.Text(face.Name))),
-            Arrangement.Line => Segmented(context, (face, held) => Faced(context, face, held) with { Sizing = BoxSizing.Content with { Width = Sizing.Fill } }),
-            Arrangement.Table => Tabled,
-            Arrangement.Tabs => Tabbed,
-        });
+    public override View Drawn(Context context) {
+        View drawn = Arrangement switch {
+            Arrangement.List or Arrangement.Form => Listed(Rows(context, static _ => []), context),
+            Arrangement.Outline => Listed(Rows(context, Children.IfNone(static () => static _ => [])), context),
+            Arrangement.Frames frames => new View.Scroll(PhysicalAxis.Horizontal, Lister(Rows(context, static _ => []), PhysicalAxis.Horizontal, (rows, row) =>
+                Carded(rows, row, new BoxSizing(Sizing.Content, frames.Height) { Aspect = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? Aspect : Factor.Unit }))) {
+                Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+            },
+            Arrangement.Gallery gallery => new View.Scroll(PhysicalAxis.Vertical, Sectioned(Rows(context, static _ => []), list => list with { Across = new Tracks(gallery.Tile) { AutoFill = true } },
+                (rows, row) => Carded(rows, row, BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect }))).Grown,
+            Arrangement.Icons => Segmented(Rows(context, static _ => []), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new View.Glyph(icon)).IfNone(() => new View.Text(row.Item.Face.Name))),
+            Arrangement.Line => Segmented(Rows(context, static _ => []), (row, held) => Faced(context, row.Item.Face, held) with { Sizing = BoxSizing.Content with { Width = Sizing.Fill } }),
+            Arrangement.Table => new Table<T>(new Content<Seq<T>>.Ready(Current), Identity, Group<T>.Derived.Bind(static group => group.Rows).Bind(Fields)
+                .Map(Column<T>.Of)) {
+                Chosen = Chosen,
+                Find = Find,
+                Children = Children,
+                Open = Open,
+                Numbered = Numbered,
+                Follows = Follows,
+                Moved = Ordered && Items.Settable ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>(Reordered) : None,
+                Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>(Written) : None,
+            },
+            Arrangement.Tabs => Tabbed(toHashMap(Current.Map(item => (Identity(item), item)))),
+        };
+        return Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
+    }
 
-    private View Marked(View drawn) => Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
+    private Seq<OutlineRow<(T Item, Item<T> Face)>> Rows(Context context, Func<T, Seq<T>> children)
+        => Outline.Flatten(
+            Current.Map(Paired),
+            held => children(held.Item).Map(Paired),
+            held => Identity(held.Item),
+            held => !Find.Terms.IsEmpty || Opened(Identity(held.Item)),
+            held => Find.Terms.IsEmpty || held.Face.Note.ToSeq().Cons(held.Face.Name).Exists(text => Find.Matches(text, context.Format.Culture)));
 
-    private Seq<OutlineRow<T>> Rows(Context context, Func<T, Seq<T>> children)
-        => Outline.Flatten(Current, children, Identity, item => !Find.Terms.IsEmpty || Opened.Contains(Identity(item)), item => Kept(context, item));
+    private (T Item, Item<T> Face) Paired(T item) => (item, Face(item));
 
-    private bool Kept(Context context, T item) => Find.Terms.IsEmpty || Matched(context, Face(item));
+    // --- [ROWS]
 
-    private bool Matched(Context context, Item<T> face) => Find.Matches(face.Name, context.Format.Culture) || face.Note.Exists(note => Find.Matches(note, context.Format.Culture));
-
-    private View Listed(Context context, Seq<OutlineRow<T>> rows) => Listing(context, rows, toHashMap(rows.Map(static row => (row.Key, row))), Chains(rows));
-
-    private View Listing(Context context, Seq<OutlineRow<T>> rows, HashMap<Key, OutlineRow<T>> keyed, HashMap<Key, Seq<T>> chains)
-        => new View.Stack(PhysicalAxis.Vertical,
-            Seq<View>(new View.Scroll(PhysicalAxis.Vertical, Lister(rows.Map(static row => row.Key), chains, PhysicalAxis.Vertical, key => Element(context, keyed[key]))) {
-                Rules = new ScrollRules { KeepsEnd = Follows },
-            }.Grown)
-            + AddedRow) {
+    private View Listed(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context)
+        => new View.Scroll(PhysicalAxis.Vertical, Sectioned(rows, static list => list, (_, row) => Element(context, row, Held(row.Item.Item, row.Key)))) {
+            Rules = new ScrollRules { KeepsEnd = Follows },
             Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.Tree : AccessRole.List },
         }.Grown;
 
-    private Seq<View> AddedRow
-        => Added.Map(add => (View)new View.Layers(new View.Layers { Style = new(StyleRole.Add) }) {
-            Key = s_added,
-            Style = new(StyleRole.ListRow),
-            Behavior = Behavior.None with { Part = new Part.Press(_ => add) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
-        }).ToSeq();
-
-    private View Element(Context context, OutlineRow<T> row)
-        => Rowed(context, row, Face(row.Item), Held(row.Item, row.Key)) with {
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
-            Behavior = Behavior.None with { Menu = Acting(Face(row.Item).Actions, row.Key) },
-            Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = Face(row.Item).Name, Expanded = row.Open },
-        };
-
-    private View Rowed(Context context, OutlineRow<T> row, Item<T> face, Snapshot<T> held)
+    private View Element(Context context, OutlineRow<(T Item, Item<T> Face)> row, Snapshot<T> held)
         => new View.Stack(PhysicalAxis.Vertical,
             Seq<View>(new View.Stack(PhysicalAxis.Horizontal,
-                (Children.IsSome ? Outline.Lead(row, Toggling(row.Key)) : face.Body.IsEmpty ? [] : [Outline.Chevron(Opened.Contains(row.Key), Toggling(row.Key))])
-                + Faced(context, face, held).Cons(Trailing(context, row, face, held))) {
+                (Children.IsSome ? Outline.Lead(row, Toggling(row.Key)) : row.Item.Face.Body.IsEmpty ? [] : [Outline.Chevron(Opened(row.Key), Toggling(row.Key))])
+                + Faced(context, row.Item.Face, held).Cons(
+                    (Children.IsSome ? row.Item.Face.Section.Map(static section => (View)new View.Text(section) { Role = TypeRole.Note }).ToSeq() : [])
+                    + Children.Map(children => children(row.Item.Item).Count).Filter(static count => count > 0)
+                        .Map(count => (View)new View.Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge) }).ToSeq()
+                    + row.Item.Face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
+                    + row.Item.Face.Value.Map(value => Form.Control<T>(value, held)).ToSeq()
+                    + (row.Item.Face.Actions.IsEmpty ? [] : Seq<View>(new Strip<T>(row.Item.Face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }))
+                    + (Removable && Items.Settable ? Some(Items.Write(EditPhase.Commit, Current.Filter(item => Identity(item) != row.Key))) : None).Map(static remove => (View)new View.Layers {
+                        Style = new(StyleRole.Dismiss),
+                        Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
+                        Spoken = Accessible.Derived with { Role = AccessRole.Button },
+                    }).ToSeq())) {
                 Sizing = BoxSizing.Content with { Width = Sizing.Fill },
             })
-            + (Opened.Contains(row.Key) && !face.Body.IsEmpty ? Seq<View>(new Form<T>(held, face.Body) { Layout = new SessionLayout(row.Key) }) : []));
+            + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key) : [])) {
+            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
+            Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Key) },
+            Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = row.Item.Face.Name, Expanded = row.Open },
+        };
 
     private View Faced(Context context, Item<T> face, Snapshot<T> held)
         => new View.Stack(PhysicalAxis.Horizontal,
@@ -109,75 +122,59 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             + face.Note.Map(static note => (View)new View.Text(note) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
             + face.On.Map(on => Form.Control<T>(on, held)).ToSeq());
 
-    private Seq<View> Trailing(Context context, OutlineRow<T> row, Item<T> face, Snapshot<T> held)
-        => (Children.IsSome ? face.Section.Map(static section => (View)new View.Text(section) { Role = TypeRole.Note }).ToSeq() : [])
-            + Children.Map(children => children(row.Item).Count).Filter(static count => count > 0).Map(count => (View)new View.Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge) }).ToSeq()
-            + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
-            + face.Value.Map(value => Form.Control<T>(value, held)).ToSeq()
-            + (face.Actions.IsEmpty ? [] : Seq<View>(new Strip<T>(face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }))
-            + Removing(row.Key).Map(static remove => (View)new View.Layers { Style = new(StyleRole.Dismiss), Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } } }).ToSeq();
+    private Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key)
+        => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = Layout.IfNone(() => new SessionLayout(key)), Relaid = Relaid }];
 
-    private View Framed(Context context, Arrangement.Frames frames)
-        => new View.Scroll(PhysicalAxis.Horizontal, Lister(Kept(context).Map(Identity), Flat, PhysicalAxis.Horizontal, key => Frame(context, frames, key))) {
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+    // --- [TILES]
+
+    private View Carded(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, OutlineRow<(T Item, Item<T> Face)> row, BoxSizing sizing) {
+        Snapshot<T> held = Held(row.Item.Item, row.Key);
+        Option<Shortcut> shortcut = Numbered
+            ? rows.Take(9).Map(static shown => shown.Key).Position(row.Key).Map(static at => (Shortcut)new Shortcut.Pressed(ConsoleKey.D1 + at) { Modifiers = KeyModifiers.None })
+            : None;
+        return Card(row.Item.Face, held, Bodied(row.Item.Face, held, row.Key), shortcut) with {
+            Sizing = sizing,
+            Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Key) },
         };
+    }
 
-    private View Frame(Context context, Arrangement.Frames frames, Key key)
-        => Keyed.Find(key).Map(item => Card(context, Face(item), Held(item, key), Numbering(key)) with {
-            Sizing = new BoxSizing(Sizing.Content, frames.Height) { Aspect = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(key)) ? Aspect : Factor.Unit },
-            Behavior = Behavior.None with { Menu = Acting(Face(item).Actions, key) },
-        }).IfNone(() => new View.Layers());
+    private View Segmented(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Func<OutlineRow<(T Item, Item<T> Face)>, Snapshot<T>, View> faced)
+        => Chooser(rows.Map(static row => row.Key), Chains(rows)).Drawn(member => new View.Stack(PhysicalAxis.Horizontal, rows.Map(row => member(faced(row, Held(row.Item.Item, row.Key)) with {
+            Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Key) },
+        }, row.Key))));
 
-    private View Tiled(Context context, Arrangement.Gallery gallery)
-        => new View.Stack(PhysicalAxis.Vertical,
-            Seq<View>(new View.Scroll(PhysicalAxis.Vertical, Lister(Kept(context).Map(Identity), Flat, PhysicalAxis.Vertical, key => Tile(context, key)) with { Across = new Tracks(gallery.Tile) { AutoFill = true } }).Grown)
-            + AddedRow).Grown;
-
-    private View Tile(Context context, Key key)
-        => Keyed.Find(key).Map(item => Card(context, Face(item), Held(item, key), Numbering(key)) with {
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect },
-            Behavior = Behavior.None with { Menu = Acting(Face(item).Actions, key) },
-        }).IfNone(() => new View.Layers());
-
-    private View Segmented(Context context, Func<Item<T>, Snapshot<T>, View> faced)
-        => Chooser(Kept(context).Map(Identity), Flat).Map(choose => choose.Drawn(member => new View.Stack(PhysicalAxis.Horizontal,
-                Kept(context).Map(item => member(faced(Face(item), Held(item, Identity(item))) with { Behavior = Behavior.None with { Menu = Acting(Face(item).Actions, Identity(item)) } }, Identity(item))))))
-            .IfNone(() => new View.Stack(PhysicalAxis.Horizontal, Kept(context).Map(item => faced(Face(item), Held(item, Identity(item))))));
-
-    private View Tabled
-        => new Table<T>(new Content<Seq<T>>.Ready(Current), Identity, Group<T>.Derived.Bind(static group => group.Rows).Choose(row => row is Field<T> field ? Some(Column<T>.Of(field) with { Cell = Some<Func<T, View>>(held => Form.Control<T>(field, Held(held, Identity(held)))) }) : None)) {
-            Chosen = Chosen,
-            Find = Find,
-            Children = Children,
-            Open = Open,
-            Numbered = Numbered,
-            Follows = Follows,
-            Moved = Ordered && Items.Settable ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>(Reordered) : None,
-        };
-
-    private View Tabbed
-        => Chosen.Map(chosen => (View)new Tabs(Current.Map(Identity), key => Keyed.Find(key).Map(item => Tab(Face(item))).IfNone(() => new Item<Key>(key.Identifier)), Led(chosen)) {
+    private View Tabbed(HashMap<Key, T> keyed)
+        => Chosen.Map(chosen => (View)new Tabs(Current.Map(Identity), key => keyed.Find(key).Map(item => Face(item)).Map(static face => new Item<Key>(face.Name) {
+            Icon = face.Icon, Note = face.Note, Picture = face.Picture, Progress = face.Progress,
+        }).IfNone(() => new Item<Key>(key.Identifier)), Form.Focused(chosen, chosen.Key, chosen.Name, held => held.Lead || Current.Head.Map(Identity),
+                static (_, key) => FinSucc<Selection>(new Selection.One(Some(key))))) {
             Order = Ordering,
-            Content = Some<Func<Key, View>>(key => Keyed.Find(key).Map(item => (View)new Form<T>(Held(item, key), Face(item).Body) { Layout = new SessionLayout(key) }).IfNone(() => new View.Layers())),
+            Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(item => Bodied(Face(item), Held(item, key), key).Head).IfNone(() => new View.Layers())),
         })
             .IfNone(() => new View.Stack(PhysicalAxis.Horizontal, Current.Map(item => (View)new View.Text(Face(item).Name))));
 
-    private static Item<Key> Tab(Item<T> face) => new(face.Name) { Icon = face.Icon, Note = face.Note, Picture = face.Picture, Progress = face.Progress };
+    private static Seq<Field<T>> Fields(Row<T> row)
+        => row switch {
+            Field<T> field => [field],
+            Group<T> group => group.Rows.Bind(Fields),
+            Command<T> or Display<T> => [],
+        };
 
     // --- [CARDS]
 
-    internal static View Card(Context context, Item<T> face, Snapshot<T> held, Option<Shortcut> shortcut)
+    internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut)
         => new View.Layers(
             face.Picture.Map(static picture => Pictured(picture)).IfNone(() => new View.Layers { Style = new(StyleRole.Well) }).Grown,
             new View.Stack(PhysicalAxis.Vertical,
                 Seq<View>(new View.Stack(PhysicalAxis.Horizontal,
-                    face.Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq()
+                    shortcut.Map(static key => (View)new View.Text(key.Spelled) { Style = new(StyleRole.Badge) }).ToSeq()
+                    + face.Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq()
                     + Seq<View>(new View.Text(face.Name) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } })
                     + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
                     + face.On.Map(on => Form.Control<T>(on, held)).ToSeq()))
                 + face.Note.Map(static note => (View)new View.Text(note) { Role = TypeRole.Note }).ToSeq()
                 + face.Value.Map(value => Form.Control<T>(value, held)).ToSeq()
-                + (face.Body.IsEmpty ? [] : Seq<View>(new Form<T>(held, face.Body) { Layout = new SessionLayout(new Key.Named(face.Name)) }))
+                + body
                 + (face.Actions.IsEmpty ? [] : Seq<View>(new Strip<T>(face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }))) {
                 Style = new(StyleRole.OverlayCaption),
                 Align = UnitPoint.Bottom,
@@ -195,91 +192,96 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [CHOICE]
 
-    private Option<Part.Choose> Chooser(Seq<Key> keys, HashMap<Key, Seq<T>> chains)
-        => Chosen.Map(chosen => new Part.Choose(keys, chosen) {
-            Order = Ordering,
-            Ordered = Ordered,
-            Removable = Removable,
-            Lifted = Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => moving => IO.pure(lift(moving.Choose(chains.Find)))),
-            Viewed = Viewed,
-        });
-
-    private View.List Lister(Seq<Key> keys, HashMap<Key, Seq<T>> chains, PhysicalAxis axis, Func<Key, View> element)
-        => Behaved(Chooser(keys, chains).Map(choose => choose.Listed(axis, element)).IfNone(() => new View.List(axis, keys, element)), chains);
-
-    private View.List Behaved(View.List list, HashMap<Key, Seq<T>> chains)
-        => list with {
+    private View.List Lister(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, PhysicalAxis axis, Func<Seq<OutlineRow<(T Item, Item<T> Face)>>, OutlineRow<(T Item, Item<T> Face)>, View> element) {
+        HashMap<Key, OutlineRow<(T Item, Item<T> Face)>> keyed = toHashMap(rows.Map(static row => (row.Key, row)));
+        HashMap<Key, Seq<T>> chains = Chains(rows);
+        View.List list = Chooser(rows.Map(static row => row.Key), chains).Listed(axis, key => element(rows, keyed[key]));
+        return list with {
+            Keys = Added.IsSome ? list.Keys.Add(s_added) : list.Keys,
+            Element = key => key == s_added
+                ? Added.Map(add => (View)new View.Layers(new View.Layers { Style = new(StyleRole.Add) }) {
+                    Style = new(list.Rows),
+                    Behavior = Behavior.None with { Part = new Part.Press(_ => add) },
+                    Spoken = Accessible.Derived with { Role = AccessRole.Button },
+                }).IfNone(() => new View.Layers())
+                : list.Element(key),
             Behavior = list.Behavior with {
-                Lift = Lifted.Map(lift => Lift.Of(moving => lift(moving.Choose(chains.Find)))),
+                Lift = Lifted.Map(lift => Lift.Of(moving => lift(moving.Choose(key => chains.Find(key))))),
                 Drop = Dropped,
             },
         };
+    }
+
+    private View Sectioned(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Func<View.List, View.List> shaped,
+        Func<Seq<OutlineRow<(T Item, Item<T> Face)>>, OutlineRow<(T Item, Item<T> Face)>, View> element)
+        => (List: shaped(Lister(rows, PhysicalAxis.Vertical, element)), Sections: toSeq(rows.GroupAdjacent(row => Children.IsSome ? None : row.Item.Face.Section)).Strict()) switch {
+            (var list, [] or [{ Key.IsNone: true }]) => list,
+            (var list, var sections) => new View.Stack(list.Axis, sections.Map((section, index) => section.Key.Map(static name => (View)new View.Text(name) {
+                Role = TypeRole.Label,
+                Style = new(StyleRole.Header),
+                Sizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
+                Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+            }).ToSeq().Add(list with {
+                Keys = toSeq(section).Map(static row => row.Key) + (index == sections.Count - 1 ? list.Keys.Filter(static key => key == s_added) : []),
+            })).Flatten()) {
+                Gap = Gap.Group,
+                Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+            },
+        };
+
+    private Part.Choose Chooser(Seq<Key> keys, HashMap<Key, Seq<T>> chains)
+        => new(keys, Chosen) {
+            Order = Ordering,
+            Ordered = Ordered,
+            Removable = Removable,
+            Lifted = Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => moving => IO.pure(lift(moving.Choose(key => chains.Find(key))))),
+            Viewed = Viewed,
+        };
 
     private Bound<Seq<Key>> Ordering
-        => new(Items.Key, Items.Name, Items.Value.Map(items => items.Map(Identity)), edit => Items.Edited(edit.In<Seq<T>>(
-            items => Some(items.Map(Identity)),
-            (items, keys) => keys.Traverse(key => items.Find(item => Identity(item) == key).ToFin(Fault.Of(UIReason.Missing, key))).As()))) {
+        => Form.Focused(Items, Items.Key, Items.Name, items => Some(items.Map(Identity)),
+            (items, keys) => keys.Traverse(key => items.Find(item => Identity(item) == key).ToFin(Fault.Of(UIReason.Missing, key))).As()) with {
             Settable = Items.Settable && (Ordered || Removable),
         };
 
-    private Fin<IO<Unit>> Reordered(Seq<Key> moving, Key target, Placement placement) => Inserted(Current.Map(Identity).Filter(key => !moving.Exists(held => held == key)), moving, target, placement);
-
-    private Fin<IO<Unit>> Inserted(Seq<Key> rest, Seq<Key> moving, Key target, Placement placement)
-        => rest.Position(target).Map(at => Ordering.Write(EditPhase.Commit, Spliced(rest, moving, placement == Placement.After ? at + 1 : at))).ToFin(Fault.Of(UIReason.Missing, target));
-
-    private static Seq<Key> Spliced(Seq<Key> rest, Seq<Key> moving, int at) => rest.Take(at) + moving + rest.Skip(at);
-
-    private Bound<Key> Led(Bound<Selection> chosen)
-        => new(chosen.Key, chosen.Name, chosen.Value.Bind(static held => held.Lead), edit => chosen.Edited(edit.In<Selection>(
-            held => held.Lead || Current.Head.Map(Identity),
-            static (_, key) => new Selection.One(Some(key))))) {
-            Settable = chosen.Settable,
-        };
+    private Fin<IO<Unit>> Reordered(Seq<Key> moving, Key target, Placement placement) {
+        Seq<Key> rest = Current.Map(Identity).Filter(key => !moving.Exists(held => held == key)).Strict();
+        return rest.Position(target)
+            .Map(at => placement == Placement.After ? at + 1 : at)
+            .Map(at => Ordering.Write(EditPhase.Commit, rest.Take(at) + moving + rest.Skip(at)))
+            .ToFin(Fault.Of(UIReason.Missing, target));
+    }
 
     // --- [ITEMS]
 
-    private HashMap<Key, T> Keyed => toHashMap(Current.Map(item => (Identity(item), item)));
+    private static HashMap<Key, Seq<T>> Chains(Seq<OutlineRow<(T Item, Item<T> Face)>> rows)
+        => toHashMap(rows.Zip(rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail, static (row, chain) => (row.Key, chain)));
 
-    private HashMap<Key, Seq<T>> Flat => toHashMap(Current.Map(item => (Identity(item), Seq(item))));
+    private Snapshot<T> Held(T item, Key key) => new([item], (_, edit) => Written(key, edit)) { Format = Items.Format };
 
-    private Seq<T> Kept(Context context) => Current.Filter(item => Kept(context, item));
+    private IO<Unit> Written(Key key, Edit<T> edit)
+        => Items.Edited(edit.In<Seq<T>>(items => items.Find(held => Identity(held) == key), (items, next) => items.Map(held => Identity(held) == key ? next : held)));
 
-    private HashMap<Key, Seq<T>> Chains(Seq<OutlineRow<T>> rows)
-        => toHashMap(rows.Zip(rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item)).Tail, static (row, chain) => (row.Key, chain)));
+    private bool Opened(Key key) => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));
 
-    private Snapshot<T> Held(T item, Key key)
-        => new([item], (_, edit) => Items.Edited(edit.In<Seq<T>>(
-            items => items.Find(held => Identity(held) == key),
-            (items, next) => items.Map(held => Identity(held) == key ? next : held))));
+    private Option<IO<Unit>> Toggling(Key key)
+        => Open.Map(open => open.Settable ? Some(open.Write(EditPhase.Commit, open.Value.IfNone([]).SymmetricExcept([key]))) : None)
+            .IfNone(() => Layout.Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
 
-    private Option<IO<Unit>> Toggling(Key key) => Open.Filter(static open => open.Settable).Map(open => open.Write(EditPhase.Commit, Opened.SymmetricExcept([key])));
+    private Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
 
-    private Option<IO<Unit>> Removing(Key key)
-        => Removable && Items.Settable ? Some(Items.Write(EditPhase.Commit, Current.Filter(item => Identity(item) != key))) : None;
+    // --- [ACTIONS]
 
-    private Option<Shortcut> Numbering(Key key)
-        => Numbered
-            ? Current.Map(Identity).Position(key).Filter(static at => at < 9).Map(static at => (Shortcut)new Shortcut.Pressed(ConsoleKey.D1 + at) { Modifiers = KeyModifiers.None })
-            : None;
-
-    private Seq<Command<Unit>> Acting(Seq<Command<T>> actions, Key key)
-        => actions.Choose(action => Lowered(action, Targets(key)));
-
-    private Seq<Key> Targets(Key key)
-        => Chosen.Bind(static chosen => chosen.Value).Filter(chosen => chosen.Holds(key)).Map(chosen => Current.Map(Identity).Filter(chosen.Holds)).IfNone([key]);
-
-    private Option<Command<Unit>> Lowered(Command<T> action, Seq<Key> targets)
-        => action switch {
-            Change<T> change => Some<Command<Unit>>(new Effect<Unit>(_ => Current.Traverse(item => targets.Exists(key => key == Identity(item)) ? change.Apply(item) : item).As()
-                .Map(next => Items.Write(EditPhase.Commit, next))) {
-                Name = action.Name, Help = action.Help, Icon = action.Icon, Keys = action.Keys, Emphasis = action.Emphasis,
-            }),
-            Effect<T> effect => Some<Command<Unit>>(new Effect<Unit>(_ => Current.Filter(item => targets.Exists(key => key == Identity(item))).Traverse(effect.Run).As()
-                .Map(static runs => runs.MapM(static run => run).Map(static _ => unit))) {
-                Name = action.Name, Help = action.Help, Icon = action.Icon, Keys = action.Keys, Emphasis = action.Emphasis,
-            }),
+    private Seq<Command<Unit>> Acting(Seq<Command<T>> actions, Key key) {
+        Seq<Key> targets = Chosen.Bind(static chosen => chosen.Value).Filter(chosen => chosen.Holds(key)).Map(chosen => Current.Map(Identity).Filter(chosen.Holds)).IfNone([key]);
+        return actions.Choose(action => (action switch {
+            Change<T> change => Some<Func<Unit, Fin<IO<Unit>>>>(_ => Current.Traverse(item => targets.Exists(held => held == Identity(item)) ? change.Apply(item) : item).As()
+                .Map(next => Items.Write(EditPhase.Commit, next))),
+            Effect<T> effect => Some<Func<Unit, Fin<IO<Unit>>>>(_ => Current.Filter(item => targets.Exists(held => held == Identity(item))).Traverse(effect.Run).As()
+                .Map(static runs => runs.MapM(static run => run).Map(static _ => unit))),
             _ => None,
-        };
+        }).Map(run => (Command<Unit>)new Effect<Unit>(run) { Name = action.Name, Help = action.Help, Icon = action.Icon, Keys = action.Keys, Emphasis = action.Emphasis }));
+    }
 }
 
 public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> Identity, Length Tile) : View.Component where T : notnull {
@@ -287,24 +289,25 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
     public Factor Cell { get; init; } = Factor.Unit;
     public Option<Bound<Selection>> Chosen { get; init; }
 
-    public override View Drawn(Context context) => Gridded(context, int.Max(1, (int)(context.Width / context.Theme[Tile])));
-
-    private View Gridded(Context context, int columns)
-        => Chosen.Map(chosen => new Part.Choose(Items.Map(Identity), chosen).Drawn(member => Grid(columns, Items.Map(item => member(Placed(context, item, columns), Identity(item))))))
-            .IfNone(() => Grid(columns, Items.Map(item => Placed(context, item, columns))));
-
-    private View Placed(Context context, T item, int columns)
-        => Spanned(Elements<T>.Card(context, Face(item), new Snapshot<T>([item], static (_, _) => unitIO), None) with { Key = Identity(item) }, Span(item), columns);
-
-    private View Spanned(View card, CellSpan span, int columns) => Spanned(card, int.Clamp(span.Columns, 1, columns), int.Max(1, span.Rows));
-
-    private View Spanned(View card, int across, int down)
-        => card with { Sizing = BoxSizing.Content with { Width = Sizing.Fill, Span = new CellSpan(across, down), Aspect = Factor.Validated(across * (float)Cell / down).ToOption() } };
-
-    private static View Grid(int columns, Seq<View> tiles)
-        => new View.Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, columns))), [tiles]) {
+    public override View Drawn(Context context) {
+        int columns = int.Max(1, (int)(context.Width / context.Theme[Tile]));
+        return new Part.Choose(Items.Map(Identity), Chosen).Drawn(member => new View.Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, columns))), [Items.Map(item => member(Placed(item, columns), Identity(item)))]) {
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+        });
+    }
+
+    private View Placed(T item, int columns) {
+        Item<T> face = Face(item);
+        Key key = Identity(item);
+        Snapshot<T> held = new([item], (_, _) => IO.fail<Unit>(Fault.Of(UIReason.Derived, key)));
+        CellSpan wanted = Span(item);
+        CellSpan span = new(int.Clamp(wanted.Columns, 1, columns), int.Max(1, wanted.Rows));
+        return Elements<T>.Card(face, held, face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = new SessionLayout(key) }], None) with {
+            Key = key,
+            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Span = span, Aspect = Factor.Validated(span.Columns * (float)Cell / span.Rows).ToOption() },
         };
+    }
+
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

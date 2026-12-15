@@ -40,59 +40,60 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => Listed(context, toSeq(Enumerable.Range(0, Lines.Count)).Filter(line => !Hidden.Contains(line)).Map(static line => Some(line)), None);
+        => Listed(context, toSeq(Enumerable.Except(Spanned(0..Lines.Count), Clamped.Filter(fold => Shut.Contains(Grips.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End))))
+            .Map(static line => Some(line)), None);
 
-    internal View Listed(Context context, Seq<Option<int>> shown, Option<Seq<Key>> follows)
-        => Scrolled(Rows(context, shown.Map((line, index) => (Line: line, Key: Grips.Keyed(line.IfNone(Lines.Count + index)))).Strict(), toHashMap(Marks.GroupBy(static mark => mark.Line).Select(static group => (group.Key, toSeq(group))))), follows);
+    internal View Listed(Context context, Seq<Option<int>> shown, Option<Seq<Key>> follows) {
+        HashMap<int, Seq<LineMark>> marks = toHashMap(Marks.GroupBy(static mark => mark.Line).Select(static group => (group.Key, toSeq(group))));
+        Seq<(Key Key, Option<int> Line, Seq<LineMark> Marks)> rows = shown
+            .Map((line, index) => (Key: Grips.Keyed(line.IfNone(Lines.Count + index)), Line: line, Marks: line.Bind(at => marks.Find(at)).IfNone([])))
+            .Strict();
+        HashMap<Key, (Key Key, Option<int> Line, Seq<LineMark> Marks)> keyed = toHashMap(rows.Map(static row => (row.Key, row)));
+        Seq<Key> keys = rows.Map(static row => row.Key);
+        View.List list = new Part.Choose(keys, Chosen).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key]));
+        View vertical = new View.Scroll(PhysicalAxis.Vertical, list with {
+            Behavior = list.Behavior with { Lift = Lift.Text(key => keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at])) },
+        }) {
+            Rules = new ScrollRules { Follows = follows },
+        }.Grown;
+        return Wrap ? vertical : new View.Scroll(PhysicalAxis.Horizontal, vertical).Grown;
+    }
 
-    private View Scrolled(View rows, Option<Seq<Key>> follows)
-        => Wrap
-            ? new View.Scroll(PhysicalAxis.Vertical, rows) { Rules = new ScrollRules { Follows = follows } }.Grown
-            : new View.Scroll(PhysicalAxis.Horizontal, new View.Scroll(PhysicalAxis.Vertical, rows) { Rules = new ScrollRules { Follows = follows } }.Grown).Grown;
-
-    private View Rows(Context context, Seq<(Option<int> Line, Key Key)> rows, HashMap<int, Seq<LineMark>> marks)
-        => Chosen.Map(chosen => (View)new Part.Choose(rows.Map(static row => row.Key), chosen).Listed(PhysicalAxis.Vertical, key => Lined(context, rows, marks, key)))
-            .IfNone(() => new View.List(PhysicalAxis.Vertical, rows.Map(static row => row.Key), key => Lined(context, rows, marks, key))) with {
-            Behavior = Behavior.None with { Lift = Lift.Text(key => Lines.At(key)) },
-            Spoken = Accessible.Derived with { Role = AccessRole.List },
-        };
-
-    private View Lined(Context context, Seq<(Option<int> Line, Key Key)> rows, HashMap<int, Seq<LineMark>> marks, Key key)
-        => rows.Find(row => row.Key == key).Map(row => Lined(context, row, row.Line.Bind(marks.Find).IfNone([]))).IfNone(() => new View.Layers());
-
-    private View Lined(Context context, (Option<int> Line, Key Key) row, Seq<LineMark> here)
+    private View Lined(Context context, (Key Key, Option<int> Line, Seq<LineMark> Marks) row)
         => new View.Stack(PhysicalAxis.Horizontal,
-            new View.Stack(PhysicalAxis.Horizontal, Gutter(context, row, here)) {
+            new View.Stack(PhysicalAxis.Horizontal,
+                (Numbered ? Seq(Numbers(Lines.Count, context.Format.Culture)(row.Line.Map(static at => at + 1))) : [])
+                + (Marks.Exists(static mark => mark.Glyph.IsSome)
+                    ? Seq(row.Marks.Find(static mark => mark.Glyph.IsSome).Map(static mark => (View)new View.Layers { Style = new(mark.Glyph) { States = mark.States } })
+                        .IfNone(static () => new View.Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } }))
+                    : [])
+                + (Folds.IsEmpty
+                    ? []
+                    : Seq(Outline.Chevron(
+                        row.Line.Filter(line => Clamped.Exists(fold => fold.Start.Value == line)).Map(_ => !Shut.Contains(row.Key)),
+                        row.Line.Bind(_ => Closed.Filter(static closed => closed.Settable)).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
                 Style = new(StyleRole.Gutter) { States = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? [StyleState.Chosen] : [] },
                 Sizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },
             },
-            new View.Text(row.Line.Map(at => Lines[at]).Map(text => Find.Marked(text, Tokens(text), here.Choose(mark => mark.Range.Map(range => (Bounded(range, text.Length), mark.Role, mark.States))), context.Format.Culture)).IfNone([])) {
+            new View.Text(row.Line.Map(at => Lines[at])
+                .Map(text => Find.Marked(text, Tokens(text), row.Marks.Choose(mark => mark.Range.Map(range => (Bounded(range, text.Length), mark.Role, mark.States))), context.Format.Culture))
+                .IfNone([])) {
                 Role = TypeRole.Code,
                 Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) },
             }.Stretched(PhysicalAxis.Horizontal)) {
-            Style = new(StyleRole.Line) { States = toHashSet(here.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))) },
+            Style = new(StyleRole.Line) { States = toHashSet(row.Marks.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))) },
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Help = here.Choose(static mark => mark.Help) switch { { IsEmpty: true } => None, var helps => Some(string.Join('\n', helps)) } },
+            Spoken = Accessible.Derived with { Help = Accessible.Joined(row.Marks.Choose(static mark => mark.Help)) },
         };
-
-    private Seq<View> Gutter(Context context, (Option<int> Line, Key Key) row, Seq<LineMark> here)
-        => (Numbered ? Seq(Numbers(Lines.Count, context.Format.Culture)(row.Line.Map(static at => at + 1))) : [])
-            + (Marks.Exists(static mark => mark.Glyph.IsSome)
-                ? Seq(here.Find(static mark => mark.Glyph.IsSome).Map(static mark => (View)new View.Layers { Style = new(mark.Glyph) { States = mark.States } })
-                    .IfNone(static () => new View.Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } }))
-                : [])
-            + (Folds.IsEmpty ? [] : Seq(Outline.Chevron(row.Line.Filter(line => Clamped.Exists(fold => fold.Start.Value == line)).Map(line => !Shut.Contains(Grips.Keyed(line))),
-                row.Line.Bind(_ => Closed.Filter(static closed => closed.Settable)).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))));
 
     // --- [LINES]
 
-    private HashSet<int> Hidden => toHashSet(Clamped.Filter(fold => Shut.Contains(Grips.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End)));
+    internal static System.Range Bounded(System.Range range, int length) {
+        int start = int.Clamp(range.Start.GetOffset(length), 0, length);
+        return start..int.Clamp(range.End.GetOffset(length), start, length);
+    }
 
-    internal static System.Range Bounded(System.Range range, int length) => Ended(int.Clamp(range.Start.GetOffset(length), 0, length), range, length);
-
-    private static System.Range Ended(int start, System.Range range, int length) => start..int.Clamp(range.End.GetOffset(length), start, length);
-
-    internal static Seq<int> Spanned(System.Range lines) => lines.End.Value > lines.Start.Value ? toSeq(Enumerable.Range(lines.Start.Value, lines.End.Value - lines.Start.Value)) : [];
+    internal static Seq<int> Spanned(System.Range lines) => lines.End.Value > lines.Start.Value ? toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value)) : [];
 
     internal static Func<Option<int>, View> Numbers(int count, CultureInfo culture)
         => number => new View.Layers(
