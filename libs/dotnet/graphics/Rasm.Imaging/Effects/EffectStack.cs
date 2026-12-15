@@ -1,6 +1,7 @@
 using System.Text.Json;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Traversals;
 
 namespace Rasm.Imaging.Effects;
@@ -60,25 +61,45 @@ public sealed record EffectStack {
     // --- [GRAPH]
 
     public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
-        => from unread in IO.lift(Unread.Find(static stored => stored.On && stored.Mix is not 0f).Match(Some: static stored => Fin.Fail<Unit>(stored.Reason), None: static () => Fin.Succ(unit)))
+        => from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
            from images in Needs.Images.MapM(path => files.Images.Read(path).Map(frame => (path, frame)))
            from luts in Needs.Luts.MapM(path => files.Luts.Read(path).Map(table => (path, table)))
            from kept in files.Images.Retain(Needs.Images)
            from held in files.Luts.Retain(Needs.Luts)
            let start = context with { Images = toHashMap(images), Luts = toHashMap(luts) }
-           from graph in IO.lift(Effects.Filter(static effect => effect.Runs)
-               .FoldM(new EffectGraph(start, [], input, start), (graph, effect) => effect.Read(new EffectStepping(graph, context.Depth))).As())
-           select graph;
+           from graph in IO.lift(Effects.Filter(static effect => effect.Runs).FoldM(new EffectGraph(start, [], input, start), (graph, effect) =>
+               effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
+                   .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph))).As())
+           select graph with { Through = graph.Context.Formed ? EffectStage.Display : EffectStage.SceneLight };
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public sealed record EffectStep(Effect Effect, PixelPass Input, PixelPass Pass, PixelPass Mixed, EffectContext Context);
 
-file sealed record EffectStepping(EffectGraph Graph, Option<OutputDepth> Depth) : EffectReader<Fin<EffectGraph>> {
-    public override Fin<EffectGraph> Read<T>(Effect<T> effect) {
-        EffectContext context = Graph.Context with { Depth = Graph.Context.Formed ? Depth : None };
-        return effect.State.Pass(Graph.Root, context).Map(found => found
-            .Bind(pass => BlendingMode.Normal.Mixed(Graph.Root, pass, effect.Mixed, []).Map(mixed => new EffectStep(effect, Graph.Root, pass, mixed, effect.State.After(effect.Mixed, context))))
-            .Map(step => Graph with { Steps = Graph.Steps.Add(step), Root = step.Mixed, Context = step.Context })
-            .IfNone(Graph));
-    }
+public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, PixelPass Root, EffectContext Context) {
+    public EffectStage Through { get; init; } = EffectStage.Display;
+
+    public Seq<(ColorTransform Color, float Mix)> Colors
+        => Steps.Filter(step => step.Effect.Kind.Stage <= Through)
+            .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty
+                ? Some((Color: point.Transform, Mix: step.Effect.Mixed))
+                : None);
+
+    public PixelPass Colored(PixelPass input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
+}
+
+public sealed record EffectLut(int Size = 33, float Low = -10f, float Span = 20f) {
+    public Gamut Gamut { get; init; } = Gamut.StandardRgb;
+    public Transfer Transfer { get; init; } = new Transfer.Linear();
+    public LutFormat Format { get; init; } = LutFormat.Cube;
+
+    public ColorEncoding Target => new(Gamut, Transfer);
+
+    public LutSpace Space(Gamut working) => LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low)));
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts) {
+    public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
+        => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity));
 }

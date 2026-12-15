@@ -87,7 +87,8 @@ public closed record ChartPlacement {
             .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next)))).Strict();
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
         Seq<int> outside = this switch {
-            Flat flat => Outside(flat, frame.Point(Vector2.One)),
+            Flat flat => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
+                .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, frame.Point(Vector2.One)) != point)).Map(static entry => entry.Patch),
             LatLong => [],
         };
         Seq<Option<ChartFinding>> findings = [
@@ -97,10 +98,6 @@ public closed record ChartPlacement {
         ];
         return findings.Somes();
     }
-
-    private static Seq<int> Outside(Flat flat, Vector2 bounds)
-        => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
-            .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, bounds) != point)).Map(static entry => entry.Patch);
 
     public sealed record Flat : ChartPlacement {
         private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }

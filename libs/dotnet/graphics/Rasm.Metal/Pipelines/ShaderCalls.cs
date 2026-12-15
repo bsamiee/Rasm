@@ -162,14 +162,11 @@ internal static class ShaderCalls {
     private static KernelDispatch Defocused(PositionalOperation.BokehDepth depth) {
         double focalLength = (double)depth.Focus.FocalLength.Meters;
         double focusDistance = (double)depth.Focus.FocusDistance.Meters;
-        float roundedFocusDistance = (float)focusDistance;
-        Vector2 windowSize = depth.Lens.Window.Size;
-        double pixelsPerDiameter = depth.Lens.Extent.ShortSide / (2d * float.Min(windowSize.X, windowSize.Y));
-        double radiusScale = focalLength / (focusDistance - focalLength) * pixelsPerDiameter / depth.Focus.FNumber;
+        float rounded = (float)focusDistance;
         return Parameters.Of(new Bokeh_depth_parameters {
-            focus_distance = roundedFocusDistance,
-            focus_distance_residual = (float)(focusDistance - roundedFocusDistance),
-            radius_scale = (float)radiusScale,
+            focus_distance = rounded,
+            focus_distance_residual = (float)(focusDistance - rounded),
+            radius_scale = (float)(focalLength / (focusDistance - focalLength) * depth.Lens.Extent.ShortSide / (2d * float.Min(depth.Lens.Window.Size.X, depth.Lens.Window.Size.Y)) / depth.Focus.FNumber),
             cap = (float)depth.Cap,
         }).Called(Named(depth));
     }
@@ -221,7 +218,9 @@ internal static class ShaderCalls {
                     MaskKey.Luminance luminance => new Mask_parameters { luminance = luminance.Working.Luminance, levels = new Vector2(luminance.Levels.Low, luminance.Levels.High) },
                     MaskKey.Clipping clipping => new Mask_parameters { levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) },
                 }) with {
-                    operation = mask.Operation.Code, inverted = mask.Inverted.Flag, key = mask.Key.Code,
+                    operation = mask.Operation.Code,
+                    inverted = mask.Inverted.Flag,
+                    key = mask.Key.Code,
                     matte = mask.Matte.Map(matte => bind(matte)).IfNone(new rasm_metal_table_texture()),
                 })))
             .Called(Named(composited)) with { WorkUnits = 1L + composited.Masks.Count };

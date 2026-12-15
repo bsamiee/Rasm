@@ -53,3 +53,5 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Working, new Transfer.Linear())))
             .Map(PixelPass (row) => new PixelPass.Point(PixelPass.Of(row), Signal.Encode));
 }
+
+public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);

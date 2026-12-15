@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Parameters;
 
@@ -29,17 +30,6 @@ public sealed partial class ShapeKind {
     public partial Fin<DistanceField> Field(ShapePrimitive shape, Vector2 half);
 }
 
-[SmartEnum<string>]
-public sealed partial class ShapeOperation {
-    public static readonly ShapeOperation Union = new("union", static (first, second, smoothing, _) => new DistanceField.Union(first, second, smoothing));
-    public static readonly ShapeOperation Difference = new("difference", static (first, second, smoothing, _) => new DistanceField.Difference(first, second, smoothing));
-    public static readonly ShapeOperation Intersection = new("intersection", static (first, second, smoothing, _) => new DistanceField.Intersection(first, second, smoothing));
-    public static readonly ShapeOperation Morph = new("morph", static (first, second, _, progress) => new DistanceField.Morph(first, second, progress));
-
-    [UseDelegateFromConstructor]
-    public partial DistanceField Join(DistanceField first, DistanceField second, float smoothing, float progress);
-}
-
 public sealed record ShapePrimitive(
     ShapeKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, float Roundness, float Exponent, int Sides, float Inset, float Apex, ShapeFit Fit) {
     public static ShapePrimitive Default { get; } =
@@ -48,4 +38,24 @@ public sealed record ShapePrimitive(
     public Fin<DistanceField> Field(PixelExtent extent)
         => Kind.Field(this, new Vector2(Width, Height) * Fit.Scale(extent)).Map(DistanceField (field) => new DistanceField.Placed(
             field, (extent.Point(Placement.Center.Vector) - extent.Point(FieldPlacement.Default.Center.Vector)) * new Vector2(1f, -1f) / extent.ShortSide, Placement.Rotation));
+}
+
+public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
+    public static ShapeStyle Default { get; } = new(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted: false) { Fill = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d) };
+
+    public Option<Unicolour> Fill { get; init; }
+    public Option<ShortSideLength> OutlineWidth { get; init; }
+    public Option<ShortSideLength> OutlineOffset { get; init; }
+    public Option<ShortSideLength> Feather { get; init; }
+    public Option<ShortSideLength> Roughness { get; init; }
+
+    public PixelPass Layer(DistanceField field, EffectContext context, int seed) {
+        Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
+        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of(NoiseStream.Shapes, seed));
+    }
+
+    public PixelPass Layer(PixelPass distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
+        => new PixelPass.Generated(context.Extent, new ProceduralField.ShapeLayer(
+            distances, frame, Outline, Fill, context.Encoding, Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
+            OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed));
 }
