@@ -131,7 +131,7 @@ const Templates = {
         const path = pattern.type === 'CallExpression' ? read(pattern, 'callee') : pattern;
         const module = name(read(path, 'object'));
         const operation = name(read(path, 'property'));
-        return module !== undefined && operation !== undefined && /^[A-Z]/u.test(module) ? [module, operation] : undefined;
+        return module !== undefined && operation !== undefined && /^[A-Z]/v.test(module) ? [module, operation] : undefined;
     },
     global: (pattern: Syntax): string | undefined => name(pattern) ?? (name(read(pattern, 'object')) === 'globalThis' ? name(read(pattern, 'property')) : undefined),
     root: (text: string): string => {

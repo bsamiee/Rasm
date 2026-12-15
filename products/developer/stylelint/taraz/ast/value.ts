@@ -15,8 +15,8 @@ type Read = { readonly name: string; readonly span: ReturnType<typeof Value.span
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BLANK = /^\s+$/u;
-const MAGNITUDE = /^[^%]*/u;
+const BLANK = /^\s+$/v;
+const MAGNITUDE = /^[^%]*/v;
 const RANGE_DELIMS = new Set(['<', '>']);
 const DELIMITERS = { comma: isTokenComma, semicolon: isTokenSemicolon } as const;
 const COLOR_KINDS = {

@@ -67,6 +67,7 @@
         "effect": "catalog:",
         "eslint": "catalog:",
         "eslint-plugin-playwright": "catalog:",
+        "eslint-plugin-regexp": "catalog:",
         "html-validate": "catalog:",
         "knip": "catalog:",
         "nx": "catalog:",

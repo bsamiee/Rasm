@@ -11,12 +11,12 @@ import { Rule } from '#/rule';
 const MATCHERS = { Match: ['fn', 'type', 'typeTags'] };
 const COMPILED = {
     ...MATCHERS,
-    Schema: /^(?:Array|Literals|NonEmptyArray|Record|Struct|StructWithRest|TaggedStruct|TaggedUnion|Tuple|TupleWithRest|Union|(?:decode|encode)(?:To|Keys)?|fromJsonString|to(?!Type$|Encoded$|Equivalence$|Codec|Iso)[A-Z]\w*)$/u,
+    Schema: /^(?:Array|Literals|NonEmptyArray|Record|Struct|StructWithRest|TaggedStruct|TaggedUnion|Tuple|TupleWithRest|Union|(?:decode|encode)(?:Keys|To)?|fromJsonString|to(?!Type$|Encoded$|Equivalence$|Codec|Iso)[A-Z]\w*)$/v,
     SqlSchema: ['findAll', 'findNonEmpty', 'findOne', 'findOneOption', 'void'],
 };
 const TRANSFORMS = { Schema: ['decode', 'decodeTo', 'encode', 'encodeKeys', 'encodeTo', 'toTaggedUnion'] };
 const LAZY = new Set(['mapFields', 'memoize', 'suspend']);
-const RUNNERS = /(?:^|[/:])(?:test|vitest)$|^@jest\/globals$/u;
+const RUNNERS = /(?:^|[\/:])(?:test|vitest)$|^@jest\/globals$/v;
 const MATCH_OPERATIONS = new Set(['exec', 'test']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,14 +47,14 @@ const isInitial = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
     const callback = Nodes.closest(node, Nodes.isCallable);
     const opened = callback?.parent;
     const holder = opened?.parent;
-    const isService = opened?.type === 'CallExpression' && Members.is(sourceCode, opened.callee, { Effect: ['gen'] }) && (Nodes.key(holder) === 'make' || [Nodes.head(holder), Pipes.next(sourceCode, opened)?.callee].some((owner) => Members.is(sourceCode, owner, { Layer: /./u })));
+    const isService = opened?.type === 'CallExpression' && Members.is(sourceCode, opened.callee, { Effect: ['gen'] }) && (Nodes.key(holder) === 'make' || [Nodes.head(holder), Pipes.next(sourceCode, opened)?.callee].some((owner) => Members.is(sourceCode, owner, { Layer: /./v })));
     return callback === undefined || (isService && isInitial(sourceCode, callback));
 };
 
 const rebuilt = (sourceCode: SourceCode, node: ESTree.Node, callee: ESTree.Node) => {
     const callback = Nodes.closest(node, Nodes.isCallable);
     const isDeferred =
-        Nodes.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (callback !== undefined && Nodes.contains(ancestor, callback) && Members.is(sourceCode, Nodes.head(ancestor), { Schema: /./u })))) !== undefined;
+        Nodes.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (callback !== undefined && Nodes.contains(ancestor, callback) && Members.is(sourceCode, Nodes.head(ancestor), { Schema: /./v })))) !== undefined;
     const name = Nodes.constant(node.parent)?.id;
     const declaration = node.parent?.parent;
     const statement = sourceCode.ast.body.find((held) => Nodes.contains(held, node));
@@ -142,7 +142,7 @@ const functions = Rule.family(import.meta.url, {
                 const options = flags === undefined ? '' : Scopes.value(sourceCode, flags)?.value;
                 const uses = Scopes.bound(sourceCode, node);
                 const isConfigured = [pattern, flags].some((argument) => argument !== undefined && Nodes.unwrap(argument).type === 'Identifier');
-                const isStateless = typeof options === 'string' && !/[gy]/u.test(options) && typeof Scopes.value(sourceCode, pattern)?.value === 'string' && Scopes.isGlobal(sourceCode, node.callee, 'RegExp');
+                const isStateless = typeof options === 'string' && !/[gy]/v.test(options) && typeof Scopes.value(sourceCode, pattern)?.value === 'string' && Scopes.isGlobal(sourceCode, node.callee, 'RegExp');
                 const isMatched = (uses === undefined ? [node] : Scopes.reads(uses)).every(({ parent }) => parent?.type === 'MemberExpression' && MATCH_OPERATIONS.has(Nodes.key(parent) ?? '') && Nodes.call(parent) !== undefined);
                 return isConfigured && isStateless && isMatched ? rebuilt(sourceCode, node, node.callee) : [];
             },

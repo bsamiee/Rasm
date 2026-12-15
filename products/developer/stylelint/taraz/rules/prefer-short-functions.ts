@@ -25,9 +25,7 @@ const short = Template.table([
 
 const preferShortFunctions = LintRule.make(import.meta.url, {
     fixable: true,
-    messages: {
-        rejected: (name: string, equal: string) => `This ${name}() equals "${equal}"`,
-    },
+    messages: { rejected: (name: string, equal: string) => `This ${name}() equals "${equal}"` },
     options: {},
     check: ({ sheet, lexer, found }) => sheet.calls(...short.callees).flatMap(({ value, call }) => Array.fromOption(short(value, call, lexer)).map(({ message, edits, text }) => found(message, value.at(Value.span(call), edits), call.getName(), text))),
 });

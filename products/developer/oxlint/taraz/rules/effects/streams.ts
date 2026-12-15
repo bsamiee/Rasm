@@ -9,11 +9,7 @@ import { Rule } from '#/rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FOLDS = new Set(['at', 'join', 'reduce']);
-const FOLDED = {
-    'Effect.map(Stream.runCollect($stream), ($items) => $items.length)': 'Stream.runCount($stream)',
-    'Effect.map(Stream.runCollect($stream), Array.head)': 'Stream.runHead($stream)',
-    'Effect.map(Stream.runCollect($stream), Array.last)': 'Stream.runLast($stream)',
-};
+const FOLDED = { 'Effect.map(Stream.runCollect($stream), ($items) => $items.length)': 'Stream.runCount($stream)', 'Effect.map(Stream.runCollect($stream), Array.head)': 'Stream.runHead($stream)', 'Effect.map(Stream.runCollect($stream), Array.last)': 'Stream.runLast($stream)' };
 const PRESERVES_COMPLETION = new Set(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

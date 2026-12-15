@@ -11,10 +11,10 @@ import { Rule } from '#/rule';
 
 const OUTPUT = new Set(['lines', 'streamLines', 'streamString', 'string']);
 const LOCATIONS = new Set(['dirname', 'filename']);
-const FILE_SCHEME = /^file:\/*$/iu;
+const FILE_SCHEME = /^file:\/*$/iv;
 const FS_ONLY = new Set([fs.createReadStream, fs.createWriteStream, fs.existsSync, fs.openAsBlob, fs.watchFile, fs.unwatchFile].map(({ name }) => name));
 const DESTINATIONS = new Set([fs.copyFile, fs.cp, fs.link, fs.rename, fs.symlink].map(({ name }) => name));
-const PATTERN = /[*{}]|:\/\//u;
+const PATTERN = /[*\{\}]|:\/\//v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const paths = (sourceCode: SourceCode, input: ESTree.Node): readonly ESTree.Node
         const call = Nodes.call(use);
         const method = call === undefined ? undefined : Scopes.builtin(sourceCode, use);
         const host = method?.source === 'fs' ? fs : fs.promises;
-        const name = method?.name.replace(/Sync$/u, '');
+        const name = method?.name.replace(/Sync$/v, '');
         const file = method !== undefined && name !== undefined && name !== 'glob' && (name in fs.promises || FS_ONLY.has(method.name)) && typeof Object.getOwnPropertyDescriptor(host, method.name)?.value === 'function';
         const args = file ? call?.arguments.slice(0, DESTINATIONS.has(name) ? 2 : 1) : undefined;
         return parent?.type === 'MemberExpression' && parent.object === use ? paths(sourceCode, parent) : (args ?? []);
@@ -102,9 +102,7 @@ const platform = Rule.family(import.meta.url, {
     'no-ignored-exit-code': {
         type: 'problem',
         description: 'Report process output read without its exit code',
-        messages: {
-            ignored: '`{{name}}` returns output of a failed process as if it succeeded, spawn the command and read `exitCode` beside its output',
-        },
+        messages: { ignored: '`{{name}}` returns output of a failed process as if it succeeded, spawn the command and read `exitCode` beside its output' },
         uses: { ChildProcessSpawner: ['ChildProcessSpawner'] },
         member: (service, { sourceCode }) => {
             const { parent } = service;
@@ -133,7 +131,7 @@ const platform = Rule.family(import.meta.url, {
         },
         check: {
             ImportDeclaration: (node, { sourceCode }) =>
-                /^(?:node:)?fs(?:\/promises)?$/u.test(node.source.value)
+                /^(?:node:)?fs(?:\/promises)?$/v.test(node.source.value)
                     ? sourceCode
                           .getDeclaredVariables(node)
                           .flatMap(Scopes.reads)

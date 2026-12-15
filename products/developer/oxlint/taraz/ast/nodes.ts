@@ -35,10 +35,6 @@ const Nodes = {
     isOwn: (node: ESTree.Node): boolean => !Nodes.isCallable(node) && !Nodes.isClass(node),
     isLiteral: (node: ESTree.Node | null | undefined, value: string | number | boolean): boolean => node?.type === 'Literal' && node.value === value,
     compared: (node: ESTree.Node): ESTree.Node | undefined => (node.type === 'BinaryExpression' && EQUALITY.has(node.operator) ? ((isConstant(node.left) ? node.right : undefined) ?? (isConstant(node.right) ? node.left : undefined)) : undefined),
-    tagSubject: (node: ESTree.Node): ESTree.Expression | undefined => {
-        const member = node.type === 'SwitchStatement' ? node.discriminant : Nodes.compared(node);
-        return member?.type === 'MemberExpression' && Nodes.key(member) === '_tag' ? member.object : undefined;
-    },
     isConst: (type: ESTree.TSType): boolean => type.type === 'TSTypeReference' && type.typeName.type === 'Identifier' && type.typeName.name === 'const',
     mutable: (type: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined => (type?.type === 'TSTypeOperator' && type.operator === 'readonly' ? type.typeAnnotation : type),
     annotation: (node: ESTree.Node | null | undefined): ESTree.TSType | undefined => (node !== null && node !== undefined && 'typeAnnotation' in node && node.typeAnnotation?.type === 'TSTypeAnnotation' ? node.typeAnnotation.typeAnnotation : undefined),

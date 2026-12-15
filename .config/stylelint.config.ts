@@ -4,17 +4,19 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
+import wallace from '@projectwallace/stylelint-plugin';
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
 import { Array, Match, Result, Schema, String } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
+import defensive from 'stylelint-plugin-defensive-css';
 import taraz from 'stylelint-taraz';
 import { themeReference } from 'stylelint-taraz/theme-loader';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VENDOR_PREFIX = /^-(?!-)/u;
+const VENDOR_PREFIX = /^-(?!-)/v;
 const TOP = dirname(import.meta.dirname);
 const UI_PACKAGE = '@rasm/web-ui';
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve(`${UI_PACKAGE}/theme`));
@@ -31,11 +33,7 @@ const { lexer } = fork(patches.next);
 
 const leaves = (node: DSNode): readonly DSNode[] =>
     Match.value(node).pipe(
-        Match.discriminators('type')({
-            Group: ({ terms }) => terms.flatMap(leaves),
-            Multiplier: ({ term }) => leaves(term),
-            Type: ({ name }) => (name.endsWith('()') ? [node] : Array.fromNullishOr(lexer.getType(name)?.syntax).flatMap(leaves)),
-        }),
+        Match.discriminators('type')({ Group: ({ terms }) => terms.flatMap(leaves), Multiplier: ({ term }) => leaves(term), Type: ({ name }) => (name.endsWith('()') ? [node] : Array.fromNullishOr(lexer.getType(name)?.syntax).flatMap(leaves)) }),
         Match.orElse(() => [node]),
     );
 
@@ -71,44 +69,40 @@ const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileUR
 // --- [STYLELINT] -----------------------------------------------------------------------
 
 const stylelintConfig: Config = {
-    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', taraz],
-    plugins: [
-        'stylelint-order',
-        'stylelint-declaration-block-no-ignored-properties',
-        'stylelint-plugin-defensive-css',
-        'stylelint-high-performance-animation',
-        'stylelint-gamut',
-        '@double-great/stylelint-a11y',
-        '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown',
-        '@csstools/stylelint-no-invalid-at-import-rules-when-bundling',
-    ],
+    extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
+    plugins: [...defensive, ...wallace, 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-high-performance-animation', 'stylelint-gamut', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', '@csstools/stylelint-no-invalid-at-import-rules-when-bundling'],
     ignoreDisables: true,
     ignoreFiles: IGNORED.map((glob) => join(TOP, glob)),
-    languageOptions: {
-        ...taraz.languageOptions,
-        directionality: { block: 'top-to-bottom', inline: 'left-to-right' },
-    },
+    languageOptions: { ...taraz.languageOptions, directionality: { block: 'top-to-bottom', inline: 'left-to-right' } },
     overrides,
     rules: {
+        ...Object.fromEntries([...defensive, ...wallace].flatMap((plugin) => ('ruleName' in plugin && !/\/m(?:ax|in)-/v.test(plugin.ruleName) ? [[plugin.ruleName, true]] : []))),
         '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': true,
         '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': true,
-        'a11y/no-obsolete-attribute': true,
-        'a11y/no-obsolete-element': true,
-        'a11y/no-outline-none': true,
-        'a11y/no-text-align-justify': true,
+        'a11y/content-property-no-static-value': null,
+        'a11y/line-height-is-vertical-rhythmed': null,
+        'a11y/media-prefers-color-scheme': null,
+        'a11y/media-prefers-reduced-motion': null,
+        'a11y/no-display-none': null,
+        'a11y/selector-pseudo-class-focus': null,
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
-        'color-hex-length': null,
-        'comment-pattern': /^--- \[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\](?: -+(?<=^.{84}))?$/u,
-        'custom-property-pattern': /^[a-z][a-z0-9]*(?:-(?:-\d+|[a-z0-9]+))*$/u,
-        'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w-])all(?![\w-])/iu] },
-        'defensive-css/no-accidental-hover': true,
-        'defensive-css/no-unsafe-clamp-font-size': true,
-        'defensive-css/no-unsafe-will-change': true,
+        'comment-pattern': /^--- \[[A-Z][0-9A-Z]*(?:_[0-9A-Z]+)*\](?: -+(?<=^.{84}))?$/v,
+        'custom-property-pattern': /^[a-z][0-9a-z]*(?:-(?:-\d+|[0-9a-z]+))*$/v,
+        'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w\-])all(?![\w\-])/iv] },
+        'defensive-css/no-fixed-sizes': null,
+        'defensive-css/no-mixed-vendor-prefixes': null,
+        'defensive-css/no-user-select-none': null,
+        'defensive-css/require-at-layer': null,
+        'defensive-css/require-background-repeat': null,
+        'defensive-css/require-custom-property-fallback': null,
         'defensive-css/require-dynamic-viewport-height': [true, { severity: 'error' }],
-        'defensive-css/require-focus-visible': true,
-        'defensive-css/require-forced-colors-focus': true,
-        'defensive-css/require-overscroll-behavior': true,
+        'defensive-css/require-flex-wrap': null,
+        'defensive-css/require-grid-minmax': null,
+        'defensive-css/require-named-grid-lines': null,
+        'defensive-css/require-prefers-reduced-motion': null,
+        'defensive-css/require-pure-selectors': null,
+        'defensive-css/require-scrollbar-gutter': null,
         'display-notation': 'short',
         'font-weight-notation': ['numeric', { ignore: ['relative'] }],
         'function-disallowed-list': [VENDOR_PREFIX, new RegExp(`^(?:${colorFunctions}|device-cmyk)$`, 'iu')],
@@ -118,7 +112,7 @@ const stylelintConfig: Config = {
         'gamut/color-no-out-gamut-range': true,
         'import-notation': 'string',
         'keyframe-selector-notation': 'percentage',
-        'media-feature-name-disallowed-list': [/^(?:min-|max-)?device-(?:width|height|aspect-ratio)$/iu, VENDOR_PREFIX],
+        'media-feature-name-disallowed-list': [/^(?:max-|min-)?device-(?:aspect-ratio|height|width)$/iv, VENDOR_PREFIX],
         'media-feature-name-no-vendor-prefix': null,
         'no-descending-specificity': null,
         'no-unknown-animations': true,
@@ -126,19 +120,12 @@ const stylelintConfig: Config = {
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
         'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
-        'projectwallace/no-anonymous-layers': true,
-        'projectwallace/no-atrule-browserhacks': true,
         'projectwallace/no-duplicate-anchor-names': null,
         'projectwallace/no-duplicate-container-names': null,
         'projectwallace/no-duplicate-custom-properties': null,
-        'projectwallace/no-duplicate-data-urls': true,
         'projectwallace/no-duplicate-keyframes': null,
         'projectwallace/no-duplicate-registered-properties': null,
-        'projectwallace/no-invalid-property-registration': null,
-        'projectwallace/no-invalid-z-index': null,
-        'projectwallace/no-property-browserhacks': true,
-        'projectwallace/no-pseudo-elements-in-is-where': null,
-        'projectwallace/no-value-browserhacks': true,
+        'projectwallace/no-property-shorthand': null,
         'property-disallowed-list': [VENDOR_PREFIX],
         'property-layout-mappings': 'flow-relative',
         'property-no-vendor-prefix': null,

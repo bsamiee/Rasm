@@ -30,10 +30,7 @@ const isLater = (later: Declaration, decl: Declaration): boolean => (later.sourc
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noOverriddenDeclarations = LintRule.make(import.meta.url, {
-    messages: {
-        reset: (longhand: string, shorthand: string) => `"${shorthand}" below resets "${longhand}". Move "${longhand}" after it`,
-        startingStyle: (property: string, later: string) => `"${later}" below overrides "${property}" in this @starting-style. Move @starting-style after it`,
-    },
+    messages: { reset: (longhand: string, shorthand: string) => `"${shorthand}" below resets "${longhand}". Move "${longhand}" after it`, startingStyle: (property: string, later: string) => `"${later}" below overrides "${property}" in this @starting-style. Move @starting-style after it` },
     options: {},
     check: ({ sheet, found }) => [
         ...[...RESETS].flatMap(([shorthand, longhands]) =>

@@ -8,10 +8,7 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EFFECTS = {
-    Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'],
-    Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/u,
-};
+const EFFECTS = { Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'], Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/v };
 const DEFERRED = new Set(['forkChild', 'forkDetach', 'forkIn', 'forkScoped']);
 
 const PROTECTED = {
@@ -69,9 +66,7 @@ const fibers = Rule.family(import.meta.url, {
     'no-piped-uninterruptible-fork': {
         type: 'problem',
         description: 'Report a fork made uninterruptible after it starts',
-        messages: {
-            late: { suggest: 'The fiber can be interrupted before its first step makes it uninterruptible, pass `{ uninterruptible: true }` to `{{name}}`' },
-        },
+        messages: { late: { suggest: 'The fiber can be interrupted before its first step makes it uninterruptible, pass `{ uninterruptible: true }` to `{{name}}`' } },
         uses: { Effect: ['uninterruptible'] },
         member: (member, { sourceCode }) => {
             const applied = Pipes.applied(sourceCode, member);

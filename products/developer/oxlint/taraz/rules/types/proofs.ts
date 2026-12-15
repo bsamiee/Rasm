@@ -6,7 +6,7 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SQL = /^(?:effect\/sql|@effect\/sql-[^/]+)(?:\/|$)/u;
+const SQL = /^(?:effect\/sql|@effect\/sql-[^\/]+)(?:\/|$)/v;
 const CONTEXT = { Context: ['get', 'getUnsafe'] };
 const EFFECT_ALL = { Effect: ['all'] };
 const STATEMENT = { Statement: ['statement'] };
@@ -69,9 +69,8 @@ const proofs = Rule.family(import.meta.url, {
                     params: [row],
                 } = node;
                 const call = parent.type === 'CallExpression' ? parent.callee : undefined;
-                const template = parent.type === 'TaggedTemplateExpression' ? parent.tag : undefined;
                 const value = parent.type === 'TSInstantiationExpression' ? parent.expression : undefined;
-                const callee = call ?? template ?? value;
+                const callee = call ?? value;
                 const shape = row?.type === 'TSTypeLiteral' && row.members.length === 1 ? row.members[0] : undefined;
                 const open = shape?.type === 'TSIndexSignature' && shape.parameters[0]?.typeAnnotation.typeAnnotation.type === 'TSStringKeyword' && shape.typeAnnotation.typeAnnotation.type === 'TSUnknownKeyword';
                 const asserted = callee !== undefined && row !== undefined && row.type !== 'TSObjectKeyword' && (row.type !== 'TSTypeLiteral' || row.members.length > 0) && !open;

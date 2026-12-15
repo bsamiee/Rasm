@@ -45,25 +45,10 @@ const plugins = [
 
 const taraz = {
     plugins,
-    languageOptions: {
-        syntax: {
-            atRules: {
-                function: {
-                    prelude: Schema.decodeUnknownSync(Schema.Struct({ prelude: Schema.String }))(syntaxPatches.next.atrules['function']).prelude.replace(/(?<parameter><function-parameter>)#\?/u, "[ $<parameter> [ ',' $<parameter> ]* ]?"),
-                },
-            },
-        },
-    },
+    languageOptions: { syntax: { atRules: { function: { prelude: Schema.decodeUnknownSync(Schema.Struct({ prelude: Schema.String }))(syntaxPatches.next.atrules['function']).prelude.replace(/(?<parameter><function-parameter>)#\?/v, "[ $<parameter> [ ',' $<parameter> ]* ]?") } } } },
     rules: Object.assign(
         Record.fromIterableWith(plugins, ({ ruleName }): readonly [string, true] => [ruleName, true]),
-        {
-            'color-named': 'never',
-            'color-no-hex': true,
-            'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [/(?<![\w-])--[\w-]+\(/u] } }],
-            'no-unknown-custom-media': null,
-            'no-unknown-custom-properties': null,
-            'syntax-string-no-invalid': true,
-        },
+        { 'color-named': 'never', 'color-no-hex': true, 'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [/(?<![\w\-])--[\w\-]+\(/v] } }], 'no-unknown-custom-media': null, 'no-unknown-custom-properties': null, 'syntax-string-no-invalid': true },
     ),
 } satisfies Config;
 

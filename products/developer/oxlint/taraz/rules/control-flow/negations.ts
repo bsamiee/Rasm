@@ -6,7 +6,7 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STATEMENT_STARTS = /^(?:\{|(?:async )?function\b|class\b|let \[)/u;
+const STATEMENT_STARTS = /^(?:\{|(?:async )?function\b|class\b|let \[)/v;
 const isBooleanParent = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'LogicalExpression', 'UnaryExpression', 'WhileStatement');
 const isControl = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'WhileStatement');
 
@@ -37,7 +37,7 @@ const distribution = (operator: '&&' | '||') =>
                 const enforce = typeof option === 'object' && option !== null && 'enforceForMixedOperators' in option && option['enforceForMixedOperators'] === true;
                 const isBoolean = isBooleanParent(parent) || (parent.type === 'BinaryExpression' && Nodes.isBoolean(parent)) || (parent.type === 'CallExpression' && Scopes.isGlobal(sourceCode, parent.callee, 'Boolean'));
                 const isEligible = operator === '&&' || enforce || (!mixed(argument.left) && !mixed(argument.right));
-                const isJoined = sourceCode.getTokenBefore(node)?.range[1] === node.range[0] && /[$\p{ID_Continue}]$/u.test(sourceCode.text.slice(0, node.range[0]));
+                const isJoined = sourceCode.getTokenBefore(node)?.range[1] === node.range[0] && /[\p{ID_Continue}$]$/v.test(sourceCode.text.slice(0, node.range[0]));
                 const keeps =
                     Edits.encloses(node, operator === '&&' ? '||' : '&&') ||
                     STATEMENT_STARTS.test(
@@ -54,10 +54,7 @@ const distribution = (operator: '&&' | '||') =>
         },
     }) as const;
 
-const negations = Rule.family(import.meta.url, {
-    'no-negated-conjunction': distribution('&&'),
-    'no-negated-disjunction': { ...distribution('||'), schema: [{ type: 'object', properties: { enforceForMixedOperators: { type: 'boolean' } }, additionalProperties: false }] },
-});
+const negations = Rule.family(import.meta.url, { 'no-negated-conjunction': distribution('&&'), 'no-negated-disjunction': { ...distribution('||'), schema: [{ type: 'object', properties: { enforceForMixedOperators: { type: 'boolean' } }, additionalProperties: false }] } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -10,7 +10,7 @@ import { Rule } from '#/rule';
 
 const RERUN = ['head', 'onPropsChange', 'parts', 'subscriptions', 'update', 'view'];
 const INTL = new Set(['Intl', 'globalThis', 'window', 'self']);
-const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/u.test(name) && name !== Intl.Locale.name));
+const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/v.test(name) && name !== Intl.Locale.name));
 const CALLABLE = new Set([Intl.Collator.name, Intl.DateTimeFormat.name, Intl.NumberFormat.name]);
 const LIFECYCLE = ['init', ...RERUN];
 const RENDER = new Set(['parts', 'view']);
@@ -42,9 +42,7 @@ const components = Rule.family(import.meta.url, {
     'no-render-intl-allocation': {
         type: 'problem',
         description: 'Report an Intl formatter constructed during render',
-        messages: {
-            allocated: '`{{name}}` constructs an Intl formatter during `{{callback}}`, reuse a formatter or cache it by a stable key',
-        },
+        messages: { allocated: '`{{name}}` constructs an Intl formatter during `{{callback}}`, reuse a formatter or cache it by a stable key' },
         check: {
             Program: (_, { sourceCode }) => {
                 const callbacks = Components.callbacks(sourceCode, RERUN).map((lifecycle) => {

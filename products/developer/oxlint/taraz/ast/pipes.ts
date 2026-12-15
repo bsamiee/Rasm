@@ -10,7 +10,7 @@ type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TIMEOUTS = new Set(['timeout', 'timeoutOption', 'timeoutOrElse']);
-const RUNNERS = { Effect: /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)(?:With)?$/u };
+const RUNNERS = { Effect: /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)(?:With)?$/v };
 const RACES = { Effect: ['race', 'raceFirst'] };
 const FAILS = { Effect: ['die', 'fail', 'failCause', 'interrupt'] };
 const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'mapBoth', 'mapError', 'onExit', 'provide', 'scoped', 'tap', 'tapError', 'withSpan']);

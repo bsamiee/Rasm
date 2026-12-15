@@ -9,7 +9,7 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VALUE = /^[a-z][a-zA-Z\d]*$/u;
+const VALUE = /^[a-z][\dA-Za-z]*$/v;
 const PRIMITIVES: ReadonlySet<ESTree.TSType['type']> = new Set(['TSBigIntKeyword', 'TSBooleanKeyword', 'TSNeverKeyword', 'TSNullKeyword', 'TSNumberKeyword', 'TSObjectKeyword', 'TSStringKeyword', 'TSSymbolKeyword', 'TSUndefinedKeyword', 'TSUnknownKeyword', 'TSVoidKeyword']);
 const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] };
 const TABLE_RUNNERS = new Set(['each', 'for']);
@@ -60,16 +60,7 @@ const unread = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 
     const isQueried = kind === 'value' && isEligible && Nodes.closest(read, isQuery) !== undefined;
     const isHotPath = isEligible && isHot && (isQueried || Nodes.closest(read, Nodes.isCallable) !== undefined || Nodes.closest(read, isLoop) !== undefined);
     const literal = node.type === 'VariableDeclarator' && (node.id.typeAnnotation ?? null) === null && (node.init?.type === 'Literal' || (node.init?.type === 'TemplateLiteral' && node.init.expressions.length === 0)) ? node : undefined;
-    return isEligible && isType && !isTable && !isHotPath
-        ? [
-              {
-                  node: variable.identifiers[0] ?? node,
-                  messageId: 'singleUse' as const,
-                  data: { name: variable.name, kind },
-                  to: kind === 'value' && !isQueried && literal !== undefined ? Edits.inline(sourceCode, literal, read) : undefined,
-              },
-          ]
-        : [];
+    return isEligible && isType && !isTable && !isHotPath ? [{ node: variable.identifiers[0] ?? node, messageId: 'singleUse' as const, data: { name: variable.name, kind }, to: kind === 'value' && !isQueried && literal !== undefined ? Edits.inline(sourceCode, literal, read) : undefined }] : [];
 };
 
 const callable = (sourceCode: SourceCode, node: ESTree.Node, held: ESTree.Node | null) => (Nodes.isCallable(held) ? unread(sourceCode, node, Nodes.returned(held) === undefined || held.generator ? 'steps' : 'expression') : []);
@@ -80,10 +71,7 @@ const declarations = Rule.family(import.meta.url, {
     'no-aliased-binding': {
         type: 'suggestion',
         description: 'Report a second name bound to an import, export, destructured key, type, or constant',
-        messages: {
-            aliased: { fix: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself' },
-            collision: 'Rename the local declaration of `{{name}}` and import `{{name}}` without `{{alias}}`',
-        },
+        messages: { aliased: { fix: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself' }, collision: 'Rename the local declaration of `{{name}}` and import `{{name}}` without `{{alias}}`' },
         check: {
             ImportSpecifier: (node, { sourceCode }) => {
                 const name = Exports.name(node.imported);
@@ -159,10 +147,7 @@ const declarations = Rule.family(import.meta.url, {
     'no-packed-binding': {
         type: 'suggestion',
         description: 'Report a literal built only to unpack its fields at once',
-        messages: {
-            packed: { suggest: 'The literal only groups {{count}} separate values. Bind them directly while preserving when each expression runs' },
-            dropped: 'The literal evaluates {{count}} values and binds {{bound}}. Make the discarded evaluations explicit',
-        },
+        messages: { packed: { suggest: 'The literal only groups {{count}} separate values. Bind them directly while preserving when each expression runs' }, dropped: 'The literal evaluates {{count}} values and binds {{bound}}. Make the discarded evaluations explicit' },
         check: {
             'VariableDeclarator[id.type=/^(Array|Object)Pattern$/u]': (node: ESTree.VariableDeclarator, { sourceCode }) => {
                 const { id, init } = node;
@@ -187,9 +172,7 @@ const declarations = Rule.family(import.meta.url, {
     'no-single-use-declaration': {
         type: 'suggestion',
         description: 'Report a module value, function, or type read once, whose body belongs at its reader',
-        messages: {
-            singleUse: { fix: '`{{name}}` has one reader, write its {{kind}} there' },
-        },
+        messages: { singleUse: { fix: '`{{name}}` has one reader, write its {{kind}} there' } },
         check: {
             FunctionDeclaration: (node, { sourceCode }) => callable(sourceCode, node, node),
             'VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"]': (node: ESTree.VariableDeclarator, { sourceCode }) => {

@@ -7,7 +7,7 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIGHT_PROP = /^(?<stem>--.+)-light$/u;
+const LIGHT_PROP = /^(?<stem>--.+)-light$/v;
 const ADAPTIVE = ['color', 'image'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,10 +24,7 @@ const adaptive = (lexer: Lexer, decl: Declaration, values: readonly (readonly Co
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const preferLightDark = LintRule.make(import.meta.url, {
-    messages: {
-        scheme: '"prefers-color-scheme" reads the OS setting. Use "light-dark(<light>, <dark>)" where appearance follows the element’s "color-scheme"',
-        pair: (stem: string) => `Combine "${stem}-light" and "${stem}-dark" through "${stem}: light-dark(<light>, <dark>)"`,
-    },
+    messages: { scheme: '"prefers-color-scheme" reads the OS setting. Use "light-dark(<light>, <dark>)" where appearance follows the element’s "color-scheme"', pair: (stem: string) => `Combine "${stem}-light" and "${stem}-dark" through "${stem}: light-dark(<light>, <dark>)"` },
     options: {},
     check: ({ sheet, lexer, found }) => {
         const supported = new Set(sheet.calls('light-dark').map(({ value }) => value.node));

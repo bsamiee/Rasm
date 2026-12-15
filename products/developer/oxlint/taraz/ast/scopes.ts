@@ -125,7 +125,7 @@ const Scopes = {
         const owner = member === undefined && callee?.type === 'MemberExpression' ? Scopes.origin(sourceCode, callee.object) : undefined;
         const namespace = owner === undefined ? undefined : Scopes.imported(sourceCode, owner);
         const specifier = (member ?? namespace)?.source;
-        const source = specifier !== undefined && isBuiltin(specifier) ? specifier.replace(/^node:/u, '') : undefined;
+        const source = specifier !== undefined && isBuiltin(specifier) ? specifier.replace(/^node:/v, '') : undefined;
         const promises = source === 'fs' && namespace?.name === 'promises';
         const name = member?.name ?? (promises || (source === 'timers/promises' && namespace?.name === 'scheduler') ? Nodes.key(callee) : undefined);
         return name !== undefined && source !== undefined ? { source: promises ? 'fs/promises' : source, name } : undefined;

@@ -24,9 +24,7 @@ const operands = (nodes: readonly ComponentValue[], sole = argument): readonly {
 
 const noNestedCalc = LintRule.make(import.meta.url, {
     fixable: true,
-    messages: {
-        rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly`,
-    },
+    messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly` },
     options: {},
     check: ({ sheet, lexer, found }) =>
         sheet.calls(...mathFunctionNames, 'calc-size').flatMap(({ value, call }) =>

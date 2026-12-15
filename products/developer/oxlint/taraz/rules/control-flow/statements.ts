@@ -24,7 +24,7 @@ const PURE = { Function: ['constFalse', 'constNull', 'constTrue', 'constUndefine
 const CARRIERS = Object.fromEntries(
     ['Cache', 'Channel', 'Deferred', 'Effect', 'Fiber', 'FiberHandle', 'FiberMap', 'FiberSet', 'Layer', 'Pool', 'PubSub', 'Queue', 'RcMap', 'Ref', 'Request', 'RequestResolver', 'Resource', 'Schedule', 'ScopedCache', 'Sink', 'Stream', 'SubscriptionRef', 'SynchronizedRef', 'TxRef'].map((module) => [
         module,
-        /^(?!.*Unsafe$)/u,
+        /^(?!.*Unsafe$)/v,
     ]),
 );
 const BINDINGS = new Set<string>(['FunctionName', 'Variable']);
@@ -65,12 +65,7 @@ const outcome = (sourceCode: SourceCode, arm: ESTree.Node | null | undefined): '
     const body = synchronous ? callable.body : undefined;
     const lazy =
         ((synchronous || captures) && returned !== undefined && returnsEffect(returned)) ||
-        (returned === undefined &&
-            body?.type === 'BlockStatement' &&
-            Nodes.has(sourceCode, body, {
-                matches: (child) => child.type === 'ReturnStatement' && child.argument !== null && returnsEffect(child.argument),
-                enters: (child) => Nodes.isOwn(child) && (child.type !== 'TryStatement' || child.finalizer === null),
-            }));
+        (returned === undefined && body?.type === 'BlockStatement' && Nodes.has(sourceCode, body, { matches: (child) => child.type === 'ReturnStatement' && child.argument !== null && returnsEffect(child.argument), enters: (child) => Nodes.isOwn(child) && (child.type !== 'TryStatement' || child.finalizer === null) }));
     const effect = Members.is(sourceCode, callable, LAZY) || lazy ? 'effect' : undefined;
     const pure =
         Members.is(sourceCode, callable, PURE) ||
@@ -171,10 +166,7 @@ const statements = Rule.family(import.meta.url, {
     'no-discarded-branch': {
         type: 'problem',
         description: 'Report a synchronous callback whose computed value or lazy effect is discarded',
-        messages: {
-            effect: 'This callback discards an unevaluated Effect. Compose the returned effects or sequence the work with `Effect.forEach`',
-            value: 'This computation discards every branch value. Remove the unused projection and preserve any eager input evaluation',
-        },
+        messages: { effect: 'This callback discards an unevaluated Effect. Compose the returned effects or sequence the work with `Effect.forEach`', value: 'This computation discards every branch value. Remove the unused projection and preserve any eager input evaluation' },
         uses: CALLBACKS,
         member: (member, { sourceCode }) => {
             const step = Pipes.applied(sourceCode, member);
@@ -318,10 +310,7 @@ const statements = Rule.family(import.meta.url, {
     'no-local-array-mutation': {
         type: 'suggestion',
         description: 'Report in-place mutation of a locally built array',
-        messages: {
-            mutation: '`.{{method}}()` mutates a local array in place. Build its final contents with `Array` transforms, `toSorted`/`toReversed`/`toSpliced`, or a collection builder',
-            indexed: 'This write mutates a local array slot or length. Compute its final elements with a traversal',
-        },
+        messages: { mutation: '`.{{method}}()` mutates a local array in place. Build its final contents with `Array` transforms, `toSorted`/`toReversed`/`toSpliced`, or a collection builder', indexed: 'This write mutates a local array slot or length. Compute its final elements with a traversal' },
         check: {
             CallExpression: (node, { sourceCode }) => {
                 const { callee } = node;
@@ -331,10 +320,7 @@ const statements = Rule.family(import.meta.url, {
                 return method !== undefined && receiver !== undefined && !empty && owned(sourceCode, receiver) ? [{ node, messageId: 'mutation', data: { method } }] : [];
             },
             AssignmentExpression: (node, { sourceCode }) =>
-                Nodes.has(sourceCode, node.left, {
-                    matches: (target) => indexed(sourceCode, target),
-                    enters: (child) => isTarget(child.parent) && (child.parent.type !== 'AssignmentPattern' || child.parent.left === child) && (child.parent.type !== 'Property' || child.parent.value === child),
-                })
+                Nodes.has(sourceCode, node.left, { matches: (target) => indexed(sourceCode, target), enters: (child) => isTarget(child.parent) && (child.parent.type !== 'AssignmentPattern' || child.parent.left === child) && (child.parent.type !== 'Property' || child.parent.value === child) })
                     ? [{ node, messageId: 'indexed' }]
                     : [],
             UpdateExpression: (node, { sourceCode }) => (indexed(sourceCode, node.argument) ? [{ node, messageId: 'indexed' }] : []),

@@ -14,7 +14,7 @@ const CORE_RULE = 'value-type-custom-property-required-list';
 const COLOR = 'color';
 const EASING = 'easing-function';
 const NATIVE = { hex: ['color-no-hex', true], named: ['color-named', 'never'] } as const;
-const BLOCK_DELIMITER = /[[\]{}]/u;
+const BLOCK_DELIMITER = /[\[\]\{\}]/v;
 const fallbacks = (fn: FunctionNode): readonly (readonly ComponentValue[])[] => Value.args(fn).slice(1);
 const OPAQUE: Record.ReadonlyRecord<string, (fn: FunctionNode) => readonly (readonly ComponentValue[])[]> = { attr: fallbacks, env: fallbacks, if: (fn) => Value.branches(fn).map(({ value }) => value), url: () => [], var: fallbacks };
 

@@ -33,9 +33,7 @@ const policy = (declarations: readonly Declaration[], physical: string, logical:
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const requireEllipsisContract = LintRule.make(import.meta.url, {
-    messages: {
-        rejected: 'Set non-visible inline overflow to make "text-overflow: ellipsis" take effect',
-    },
+    messages: { rejected: 'Set non-visible inline overflow to make "text-overflow: ellipsis" take effect' },
     options: {},
     check: ({ sheet, references, found }) =>
         sheet

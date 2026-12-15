@@ -4,10 +4,7 @@ import plugin from '#/plugin';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const config = defineConfig({
-    jsPlugins: [fileURLToPath(import.meta.resolve('#/plugin'))],
-    rules: Object.fromEntries(Object.keys(plugin.rules).map((name) => [`${plugin.meta.name}/${name}`, 'error'] as const)),
-});
+const config = defineConfig({ jsPlugins: [fileURLToPath(import.meta.resolve('#/plugin'))], rules: { ...Object.fromEntries(Object.keys(plugin.rules).map((name) => [`${plugin.meta.name}/${name}`, 'error'] as const)), 'oxc/no-barrel-file': 'off' } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

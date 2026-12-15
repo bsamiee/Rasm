@@ -1,4 +1,3 @@
-import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -7,41 +6,12 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const IDENTIFIER = /^[$\p{ID_Start}_][$\p{ID_Continue}]*$/u;
+const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/v;
 const ENUMERATORS = new Set(['entries', 'getOwnPropertyDescriptors', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'keys', 'values']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const distinct = (tags: readonly (string | undefined)[]) => tags.length > 1 && !tags.includes(undefined) && new Set(tags).size === tags.length;
-
-const union = (sourceCode: SourceCode, site: ESTree.Node, type: ESTree.TSType | undefined) => {
-    const query = type?.type === 'TSTypeQuery' ? type.exprName : undefined;
-    const schema = query?.type === 'TSQualifiedName' && query.right.name === 'Type' && query.left.type === 'Identifier' ? query.left : undefined;
-    const value = schema === undefined ? undefined : Scopes.origin(sourceCode, schema);
-    const ref = type?.type === 'TSTypeReference' && type.typeName.type === 'Identifier' ? Scopes.resolve(sourceCode, type.typeName) : undefined;
-    const data =
-        ref === undefined
-            ? undefined
-            : Members.uses(sourceCode, { Data: ['taggedEnum'] })
-                  .map(Nodes.call)
-                  .find((call) => {
-                      const argument = call?.typeArguments?.params[0];
-                      return argument?.type === 'TSTypeReference' && Scopes.resolve(sourceCode, argument.typeName) === ref;
-                  })?.parent;
-    const name = data?.type === 'VariableDeclarator' && data.id.type === 'Identifier' ? data.id : undefined;
-    const owner = value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, { Schema: ['TaggedUnion'] }) && schema !== undefined ? Scopes.resolve(sourceCode, schema) : Scopes.declared(sourceCode, name);
-    return owner !== undefined && Scopes.lookup(sourceCode.getScope(site), owner.name) === owner ? { owner: owner.name, isSchema: name === undefined } : undefined;
-};
-
-const guard = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: SourceCode }) => {
-    const subject = Nodes.tagSubject(node);
-    const declaration = subject?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, subject))?.name : undefined;
-    const held = declaration === undefined ? undefined : union(sourceCode, node, declaration.typeAnnotation?.typeAnnotation);
-    const tag = node.type === 'BinaryExpression' ? [node.left, node.right].find((side) => typeof Scopes.value(sourceCode, side)?.value === 'string') : undefined;
-    const test = held === undefined || tag === undefined || subject === undefined ? undefined : `${held.owner}${held.isSchema ? `.guards[${sourceCode.getText(tag)}]` : `.$is(${sourceCode.getText(tag)})`}(${sourceCode.getText(subject)})`;
-    const negation = node.type === 'BinaryExpression' && node.operator.startsWith('!') ? '!' : '';
-    return held === undefined ? [] : [{ node, messageId: 'guard' as const, data: { owner: held.owner }, to: test === undefined ? undefined : (fixer: Fixer) => fixer.replaceText(node, negation + test) }];
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -49,10 +19,7 @@ const unions = Rule.family(import.meta.url, {
     'no-tagged-enum-copy': {
         type: 'problem',
         description: 'Preserve the constructors that Data.taggedEnum supplies on property access',
-        messages: {
-            copy: 'Data.taggedEnum has no own constructors to enumerate. Read the named cases directly',
-            overwrite: 'Data.taggedEnum interprets reads of the added properties as case constructors. Keep the helpers separate',
-        },
+        messages: { copy: 'Data.taggedEnum has no own constructors to enumerate. Read the named cases directly', overwrite: 'Data.taggedEnum interprets reads of the added properties as case constructors. Keep the helpers separate' },
         uses: { Data: ['taggedEnum'] },
         member: (member, { sourceCode }) => {
             const made = Nodes.call(member);
@@ -105,13 +72,8 @@ const unions = Rule.family(import.meta.url, {
     },
     'prefer-tagged-union': {
         type: 'suggestion',
-        description: 'Use the cases and guards of a locally declared Effect union',
-        messages: {
-            data: 'Declare the cases once with Data.TaggedEnum for a type-only union',
-            schema: { fix: 'Use `Schema.TaggedUnion` to derive the tagged structs, constructors and guards from the case fields' },
-            guard: { suggest: 'Use `{{owner}}` to select the case through its guard or match operation' },
-            construct: { suggest: 'Build the case through `{{owner}}` to keep its tag and fields together' },
-        },
+        description: 'Declare a union of tagged cases through its Effect owner',
+        messages: { data: 'Declare the cases once with Data.TaggedEnum for a type-only union', schema: { fix: 'Use `Schema.TaggedUnion` to derive the tagged structs, constructors and guards from the case fields' } },
         uses: { Schema: ['Union'] },
         member: (member, { sourceCode }) => {
             const call = Nodes.call(member);
@@ -120,7 +82,7 @@ const unions = Rule.family(import.meta.url, {
                 input?.type === 'ArrayExpression'
                     ? input.elements.map((element) => {
                           const tag = element?.type === 'CallExpression' && element.arguments.length === 2 && Members.is(sourceCode, element.callee, { Schema: ['TaggedStruct'] }) ? element.arguments[0] : undefined;
-                          return tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/u.test(tag.value) ? tag.value : undefined;
+                          return tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/v.test(tag.value) ? tag.value : undefined;
                       })
                     : [];
             const nested =
@@ -152,22 +114,6 @@ const unions = Rule.family(import.meta.url, {
                     return tag?.type === 'TSLiteralType' && tag.literal.type === 'Literal' && typeof tag.literal.value === 'string' ? tag.literal.value : undefined;
                 });
                 return distinct(tags) ? [{ node, messageId: 'data' }] : [];
-            },
-            BinaryExpression: guard,
-            SwitchStatement: guard,
-            ObjectExpression: (node, { sourceCode }) => {
-                const tag = Nodes.property(node, '_tag');
-                const { parent } = node;
-                const returned = parent.type === 'ReturnStatement' ? Nodes.closest(parent, Nodes.isCallable) : undefined;
-                const arrow = parent.type === 'ArrowFunctionExpression' && parent.body === node ? parent : undefined;
-                const declared = parent.type === 'VariableDeclarator' ? parent.id.typeAnnotation : (returned ?? arrow)?.returnType;
-                const type = parent.type === 'TSSatisfiesExpression' ? parent.typeAnnotation : declared?.typeAnnotation;
-                const held = tag?.type === 'Literal' && typeof tag.value === 'string' ? union(sourceCode, node, type) : undefined;
-                const label = tag === undefined ? '' : sourceCode.getText(tag);
-                const fields = node.properties.filter((field) => Nodes.key(field) !== '_tag').map((field) => sourceCode.getText(field));
-                const empty = held?.isSchema === false ? '' : '{}';
-                const input = fields.length === 0 ? empty : `{ ${fields.join(', ')} }`;
-                return held === undefined ? [] : [{ node, messageId: 'construct', data: { owner: held.owner }, to: sourceCode.getCommentsInside(node).length > 0 ? undefined : (fixer: Fixer) => fixer.replaceText(node, `${held.owner}${held.isSchema ? `.cases[${label}].make` : `[${label}]`}(${input})`) }];
             },
         },
     },

@@ -94,10 +94,7 @@ const passes = Rule.family(import.meta.url, {
     'no-growing-array-in-reduce': {
         type: 'problem',
         description: 'Report copying the same growing array on successive reducer steps',
-        messages: {
-            growing: 'Extending this array copies all earlier entries. Keep a `Chunk` during the reduction and convert after it',
-            concat: 'Reducing by array concatenation copies all earlier batches at each step. Flatten the batches once',
-        },
+        messages: { growing: 'Extending this array copies all earlier entries. Keep a `Chunk` during the reduction and convert after it', concat: 'Reducing by array concatenation copies all earlier batches at each step. Flatten the batches once' },
         check: {
             Program: (_, { sourceCode }) =>
                 [

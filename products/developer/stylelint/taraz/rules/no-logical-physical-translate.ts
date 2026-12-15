@@ -13,7 +13,7 @@ import { LintRule } from '#/lint-rule';
 const DIRECTION = new Set([':dir']);
 const INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline-end']);
 const INSET_KEYWORDS = new Set(['auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
-const INLINE_EDGE = /inline-(?:start|end)$/iu;
+const INLINE_EDGE = /inline-(?:end|start)$/iv;
 const TRANSLATIONS = ['translate', 'transform'];
 const TRANSLATE_FUNCTIONS = new Set(['translate', 'translatex', 'translate3d']);
 
@@ -34,9 +34,7 @@ const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
-    messages: {
-        rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()`,
-    },
+    messages: { rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()` },
     options: {},
     check: ({ root, lexer, sheet, references, found }) => {
         const translated = Map.groupBy(sheet.declared(...TRANSLATIONS), ({ parent }) => parent);

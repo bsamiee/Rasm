@@ -17,9 +17,7 @@ const STATES = new Map([
 
 const preferStatePseudoClass = LintRule.make(import.meta.url, {
     fixable: true,
-    messages: {
-        rejected: (attribute: string, pseudo: string) => `Use "${pseudo}" for the equivalent "[${attribute}]" state`,
-    },
+    messages: { rejected: (attribute: string, pseudo: string) => `Use "${pseudo}" for the equivalent "[${attribute}]" state` },
     options: {},
     check: ({ sheet, found }) => {
         const prefixes = sheet

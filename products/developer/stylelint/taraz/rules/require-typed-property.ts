@@ -7,8 +7,8 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEPENDENT_UNIT = /^(?:r?(?:em|ex|cap|ch|ic|lh)|cq(?:[whib]|min|max))$/iu;
-const KEYWORD = /^[a-z-]+$/iu;
+const DEPENDENT_UNIT = /^(?:r?(?:cap|ch|em|ex|ic|lh)|cq(?:[bhiw]|max|min))$/iv;
+const KEYWORD = /^[\-a-z]+$/iv;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

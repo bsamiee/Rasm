@@ -36,10 +36,7 @@ const conditions = Rule.family(import.meta.url, {
     'no-lifted-condition': {
         type: 'suggestion',
         description: 'Report an already-held condition lifted solely to decide whether to run an effect or keep a value',
-        messages: {
-            when: { fix: '`{{test}}` already decides whether to run this effect. Choose the effect or `Effect.void` directly' },
-            ignored: { fix: 'The predicate returns the same condition for every input. Choose on that condition directly, preserving evaluation of the input' },
-        },
+        messages: { when: { fix: '`{{test}}` already decides whether to run this effect. Choose the effect or `Effect.void` directly' }, ignored: { fix: 'The predicate returns the same condition for every input. Choose on that condition directly, preserving evaluation of the input' } },
         templates: [
             {
                 messageId: 'when',

@@ -1,6 +1,7 @@
 {
     "$schema": "./node_modules/oxfmt/configuration_schema.json",
     "printWidth": 320,
+    "objectWrap": "collapse",
     "singleQuote": true,
     "sortImports": { "newlinesBetween": false },
     "associations": [{ "files": ["**/.clang-format", "**/_clang-format", "**/.clang-tidy", "**/.clangd"], "language": "yaml" }],

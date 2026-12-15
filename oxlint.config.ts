@@ -1,4 +1,7 @@
+import premierepro from '@adobe/eslint-plugin-premierepro';
+import e18e from '@e18e/eslint-plugin';
 import playwright from 'eslint-plugin-playwright';
+import { rules } from 'eslint-plugin-regexp';
 import { defineConfig } from 'oxlint';
 import taraz from 'oxlint-plugin-taraz/plugin.config';
 
@@ -6,7 +9,7 @@ import taraz from 'oxlint-plugin-taraz/plugin.config';
 
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
-    jsPlugins: ['@e18e/eslint-plugin'],
+    jsPlugins: ['@e18e/eslint-plugin', 'eslint-plugin-regexp'],
     settings: { playwright: { globalAliases: { test: ['it', 'portfolio'] } } },
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
@@ -17,9 +20,27 @@ export default defineConfig({
     rules: {
         // --- [E18E]
 
-        'e18e/prefer-static-collator': 'error',
-        'e18e/prefer-throw-if-no-entry': 'error',
-        'e18e/prefer-url-canparse': 'error',
+        ...Object.fromEntries(Object.keys(e18e.rules ?? {}).map((name) => [`e18e/${name}`, 'error'])),
+        'e18e/no-indexof-equality': 'off',
+        'e18e/no-spread-in-reduce': 'off',
+        'e18e/prefer-array-at': 'off',
+        'e18e/prefer-array-fill': 'off',
+        'e18e/prefer-array-from-map': 'off',
+        'e18e/prefer-array-some': 'off',
+        'e18e/prefer-charcode-at-in-loop': 'off',
+        'e18e/prefer-date-now': 'off',
+        'e18e/prefer-exponentiation-operator': 'off',
+        'e18e/prefer-flatmap-over-map-flat': 'off',
+        'e18e/prefer-includes': 'off',
+        'e18e/prefer-includes-over-regex-test': 'off',
+        'e18e/prefer-inline-equality': 'off',
+        'e18e/prefer-nullish-coalescing': 'off',
+        'e18e/prefer-object-has-own': 'off',
+        'e18e/prefer-regex-test': 'off',
+        'e18e/prefer-slice-over-split-index': 'off',
+        'e18e/prefer-spread-syntax': 'off',
+        'e18e/prefer-static-regex': 'off',
+        'e18e/prefer-string-fromcharcode': 'off',
 
         // --- [EFFECTTSGO]
 
@@ -39,6 +60,7 @@ export default defineConfig({
 
         'class-methods-use-this': ['error', { ignoreOverrideMethods: true }],
         complexity: 'off',
+        curly: ['error', 'multi-line'],
         'func-names': ['error', 'as-needed', { generators: 'never' }],
         'id-length': 'off',
         'max-classes-per-file': 'off',
@@ -52,8 +74,11 @@ export default defineConfig({
         'no-await-in-loop': 'off',
         'no-bitwise': 'off',
         'no-duplicate-imports': 'off',
+        'no-empty-character-class': 'off',
         'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }],
+        'no-implied-eval': 'off',
         'no-magic-numbers': 'off',
+        'no-misleading-character-class': 'off',
         'no-negated-condition': 'off',
         'no-param-reassign': ['error', { props: true }],
         'no-redeclare': 'off',
@@ -149,10 +174,12 @@ export default defineConfig({
         'no-underscore-dangle': ['error', { allow: ['__error', '__unparsed__', '_meta', '_path', '_tag'] }],
         'no-unused-vars': ['error', { args: 'all', argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
         'no-use-before-define': ['error', { functions: false, classes: false, variables: false }],
-        'no-warning-comments': ['error', { terms: ['@ts-expect-error', '@ts-ignore', '@ts-nocheck', 'eslint-disable', 'oxlint-disable'] }],
+        'no-useless-backreference': 'off',
+        'no-warning-comments': ['error', { terms: ['eslint-disable', 'oxlint-disable'] }],
         'one-var': ['error', 'never'],
         'prefer-promise-reject-errors': 'off',
         'require-await': 'off',
+        'require-unicode-regexp': 'off',
         'sort-imports': 'off',
         'sort-keys': 'off',
 
@@ -176,6 +203,7 @@ export default defineConfig({
         ],
         'import/max-dependencies': 'off',
         'import/no-commonjs': 'off',
+        'import/no-cycle': 'off',
         'import/no-duplicates': ['error', { considerQueryString: true }],
         'import/no-named-export': 'off',
         'import/no-nodejs-modules': 'off',
@@ -189,8 +217,8 @@ export default defineConfig({
 
         // --- [OXC]
 
+        'oxc/bad-replace-all-arg': 'off',
         'oxc/no-async-await': 'off',
-        'oxc/no-barrel-file': ['error', { threshold: 0 }],
         'oxc/no-map-spread': 'off',
         'oxc/no-optional-chaining': 'off',
         'oxc/no-rest-spread-properties': 'off',
@@ -202,17 +230,30 @@ export default defineConfig({
         'promise/prefer-await-to-then': 'off',
         'promise/valid-params': 'off',
 
+        // --- [REGEXP]
+
+        ...Object.fromEntries(Object.values(rules).map((rule) => [rule.meta.docs.ruleId, 'error'])),
+        'regexp/hexadecimal-escape': 'off',
+        'regexp/letter-case': ['error', { unicodeEscape: 'ignore', hexadecimalEscape: 'ignore' }],
+        'regexp/no-control-character': 'off',
+        'regexp/no-invalid-regexp': 'off',
+        'regexp/no-missing-g-flag': ['error', { strictTypes: false }],
+        'regexp/no-obscure-range': 'off',
+        'regexp/no-useless-escape': 'off',
+        'regexp/optimal-quantifier-concatenation': ['error', { capturingGroups: 'ignore' }],
+        'regexp/prefer-named-capture-group': 'off',
+        'regexp/prefer-quantifier': 'off',
+        'regexp/prefer-regexp-exec': 'off',
+        'regexp/prefer-regexp-test': 'off',
+        'regexp/require-unicode-regexp': 'off',
+
         // --- [TARAZ]
 
-        'taraz/no-asserted-row-type': 'off',
         'taraz/no-chained-assertion': 'off',
-        'taraz/no-nested-run': 'off',
-        'taraz/no-projection-generator': 'off',
-        'taraz/prefer-schema-tag': 'off',
-        'taraz/prefer-tagged-handler': 'off',
 
         // --- [TYPESCRIPT]
 
+        'typescript/ban-ts-comment': ['error', { 'ts-expect-error': true }],
         'typescript/ban-types': 'off',
         'typescript/consistent-return': 'off',
         'typescript/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
@@ -223,6 +264,7 @@ export default defineConfig({
         'typescript/explicit-member-accessibility': ['error', { accessibility: 'no-public' }],
         'typescript/explicit-module-boundary-types': 'off',
         'typescript/method-signature-style': 'off',
+        'typescript/no-dynamic-delete': 'off',
         'typescript/no-base-to-string': ['error', { checkUnknown: true }],
         'typescript/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
         'typescript/no-generated-empty-object-type': 'off',
@@ -245,12 +287,14 @@ export default defineConfig({
         'unicorn/import-style': ['error', { styles: { 'node:path': { named: true, default: false } }, checkDynamicImport: false }],
         'unicorn/explicit-length-check': 'off',
         'unicorn/max-nested-calls': 'off',
+        'unicorn/no-anonymous-default-export': 'off',
         'unicorn/no-array-callback-reference': 'off',
         'unicorn/no-array-for-each': 'off',
         'unicorn/no-array-method-this-argument': 'off',
         'unicorn/no-array-reduce': 'off',
         'unicorn/no-array-reverse': 'off',
         'unicorn/no-array-sort': 'off',
+        'unicorn/no-await-expression-member': 'off',
         'unicorn/no-instanceof-builtins': ['error', { useErrorIsError: true }],
         'unicorn/no-magic-array-flat-depth': 'off',
         'unicorn/no-nested-ternary': 'off',
@@ -259,6 +303,7 @@ export default defineConfig({
         'unicorn/number-literal-case': 'off',
         'unicorn/prefer-code-point': 'off',
         'unicorn/prefer-export-from': 'off',
+        'unicorn/prefer-includes': 'off',
         'unicorn/prefer-number-coercion': 'off',
         'unicorn/prefer-query-selector': 'off',
         'unicorn/prefer-spread': 'off',
@@ -275,25 +320,19 @@ export default defineConfig({
     // --- [OVERRIDES]
 
     overrides: [
-        {
-            files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'],
-            rules: { 'import/no-default-export': 'off' },
-        },
+        { files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'], rules: { 'import/no-default-export': 'off' } },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off' } },
         { files: ['**/web/media/view/*.ts'], rules: { 'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }] } },
-        {
-            files: ['**/premierepro/**/*.ts'],
-            jsPlugins: ['@adobe/eslint-plugin-premierepro'],
-            rules: Object.fromEntries(
-                ['no-action-scope-escape', 'no-async-in-locked-access', 'no-async-in-execute-transaction', 'no-async-in-empty-selection', 'no-empty-selection-escape', 'prefer-locked-access-wrapper', 'prefer-undo-string', 'require-execute-transaction', 'require-action-lock-scope'].map((name) => [
-                    `@adobe/premierepro/${name}`,
-                    'error',
-                ]),
-            ),
-        },
+        { files: ['**/premierepro/**/*.ts'], jsPlugins: ['@adobe/eslint-plugin-premierepro'], rules: Object.fromEntries(Object.entries(premierepro.rules).flatMap(([name, rule]) => (rule.meta.docs?.requiresTypeChecking === true ? [] : [[`@adobe/premierepro/${name}`, 'error']]))) },
         {
             files: ['**/*.es5.ts'],
             rules: {
+                'e18e/prefer-array-to-reversed': 'off',
+                'e18e/prefer-array-to-sorted': 'off',
+                'e18e/prefer-array-to-spliced': 'off',
+                'e18e/prefer-get-or-insert': 'off',
+                'e18e/prefer-static-collator': 'off',
+                'e18e/prefer-url-canparse': 'off',
                 'effecttsgo/global-json': 'off',
                 'effecttsgo/prefer-effect-number': 'off',
                 'no-nested-ternary': 'off',
@@ -301,7 +340,8 @@ export default defineConfig({
                 'no-throw-literal': 'off',
                 'prefer-named-capture-group': 'off',
                 'prefer-object-has-own': 'off',
-                'require-unicode-regexp': 'off',
+                'regexp/prefer-lookaround': 'off',
+                'regexp/require-unicode-sets-regexp': 'off',
                 'taraz/no-chained-assertion': 'error',
                 'typescript/consistent-type-assertions': 'off',
                 'typescript/no-base-to-string': 'off',
@@ -316,27 +356,11 @@ export default defineConfig({
         { files: ['**/version-actions.ts'], rules: { 'taraz/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'taraz/no-reexport': 'off' } },
-        { files: ['**/*.test-d.ts'], rules: { 'no-warning-comments': 'off' } },
-        {
-            files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'],
-            rules: {
-                'func-style': 'off',
-                'node/callback-return': 'off',
-                'unicorn/catch-error-name': 'off',
-            },
-        },
-        {
-            files: ['**/adobe/platform/uxp/host.ts'],
-            rules: { 'typescript/no-implied-eval': 'off', 'typescript/no-unsafe-call': 'off' },
-        },
-        {
-            files: ['**/adobe/platform/extendscript/vite.ts'],
-            rules: { 'oxc/no-this-in-exported-function': 'off' },
-        },
-        {
-            files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'],
-            rules: { 'effecttsgo/async-function': 'off' },
-        },
+        { files: ['**/*.test-d.ts'], rules: { 'typescript/ban-ts-comment': ['error', { 'ts-expect-error': false }] } },
+        { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
+        { files: ['**/adobe/platform/uxp/host.ts'], rules: { 'typescript/no-implied-eval': 'off', 'typescript/no-unsafe-call': 'off' } },
+        { files: ['**/adobe/platform/extendscript/vite.ts'], rules: { 'oxc/no-this-in-exported-function': 'off' } },
+        { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'], rules: { 'effecttsgo/async-function': 'off' } },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
             excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/vite*.ts', '**/codegen.ts', '**/codegen/**', '**/testing/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],
@@ -395,13 +419,7 @@ export default defineConfig({
                 'typescript/prefer-nullish-coalescing': 'off',
             },
         },
-        {
-            files: ['**/plugins/claude/*/workflows/*.js'],
-            rules: { 'import/exports-last': 'off', 'unicorn/prefer-module': 'off' },
-        },
-        {
-            files: ['**/tools/ast-grep/grammars/*.js'],
-            rules: { 'no-underscore-dangle': 'off' },
-        },
+        { files: ['**/plugins/claude/*/workflows/*.js'], rules: { 'import/exports-last': 'off', 'unicorn/prefer-module': 'off' } },
+        { files: ['**/tools/ast-grep/grammars/*.js'], rules: { 'no-underscore-dangle': 'off' } },
     ],
 });

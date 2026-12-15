@@ -15,7 +15,7 @@ type Site = Node | (Pick<Problem, 'fix'> & { readonly node: Node; readonly index
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REGEX_LITERAL = /^\/(?<body>.*)\/(?<flags>[a-z]*)$/u;
+const REGEX_LITERAL = /^\/(?<body>.*)\/(?<flags>[a-z]*)$/v;
 const STYLELINT_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disableFix'] as const;
 const ENABLED = Option.some(true as const);
 
@@ -46,10 +46,7 @@ const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
 const LintRule = {
     Pattern,
     Patterns: Schema.Array(Pattern).pipe(
-        Schema.decodeTo(Matcher, {
-            decode: SchemaGetter.transform((tests: readonly Predicate.Predicate<string>[]) => (text: string) => tests.some((test) => test(text))),
-            encode: SchemaGetter.forbidden(() => 'compiled patterns keep no source'),
-        }),
+        Schema.decodeTo(Matcher, { decode: SchemaGetter.transform((tests: readonly Predicate.Predicate<string>[]) => (text: string) => tests.some((test) => test(text))), encode: SchemaGetter.forbidden(() => 'compiled patterns keep no source') }),
         Schema.withDecodingDefaultKey(Effect.succeed([])),
     ),
 
@@ -85,10 +82,7 @@ const LintRule = {
             rule: Object.assign(
                 (actual: unknown, secondary: unknown) => {
                     const primary: Option.Option<P['Type'] | true> = actual === true ? ENABLED : (decodePrimary?.(actual) ?? Option.none());
-                    const options = Option.match(Option.fromNullishOr(secondary), {
-                        onNone: () => defaults,
-                        onSome: (supplied) => (Predicate.isObject(supplied) && Record.keys(supplied).every((key) => optionNames.has(key)) ? decodeOptions(supplied) : Option.none()),
-                    });
+                    const options = Option.match(Option.fromNullishOr(secondary), { onNone: () => defaults, onSome: (supplied) => (Predicate.isObject(supplied) && Record.keys(supplied).every((key) => optionNames.has(key)) ? decodeOptions(supplied) : Option.none()) });
                     return (root: Root, result: PostcssResult) => {
                         const { referenceRoots } = result.stylelint;
                         const isValid = stylelint.utils.validateOptions(result, ruleName, { actual, possible: () => Option.isSome(primary) }, { actual: secondary, possible: () => Option.isSome(options), optional: true });

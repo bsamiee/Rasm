@@ -825,35 +825,6 @@ const CASES: Record.ReadonlyRecord<
             },
         ],
     },
-    'prefer-tagged-handler': {
-        valid: [
-            `import { Effect } from 'effect'; Effect.catchIf(e => e._tag !== 'Missing', fail); Effect.catch(e => { switch (e._tag) { case 1: return step; default: return stop; } });`,
-
-            `import { Effect } from 'effect'; Effect.catch(e => e._tag === 10 ? ok : bad); Effect.catch(e => e.kind === 'x' ? fx : log(e._tag === 'y'));`,
-            `import { Effect } from 'effect'; Effect.catch(e => log(e._tag === 'Missing')); Effect.catch(e => e._tag === 'Busy' && retryable(e) ? retry : fail(e));`,
-            `import { Effect } from 'effect'; Effect.catchIf(e => e._tag === 'Busy' || other._tag === 'Gone', run); Effect.catchIf(e => e._tag === 'A' || e._tag === 'B' && can(e), run); Effect.catchIf(e => e._tag === 1, run);`,
-            `import { Effect } from 'effect'; task.pipe(Effect.catchTag('Gone', recover));`,
-            `import { Effect } from 'effect'; Effect.catchIf(e => e._tag === 'Read' && e.transient, retry);`,
-            `import { Effect } from 'effect'; Effect.catch(e => other._tag === 'Read' ? recover(e) : stop);`,
-            `import { Effect } from 'effect'; Effect.catch(e => rows.map(e => e._tag === 'Read'));`,
-            `const Effect = external; Effect.catch(e => e._tag === 'Read' ? retry : stop);`,
-        ],
-        invalid: [
-            {
-                code: `import { Effect } from 'effect'; Effect.catch(e => e._tag !== 'Busy' ? Effect.fail(e) : retry);\nEffect.catchIf(e => e.reason._tag === 'Busy' || e.reason._tag === 'Stale', retry);`,
-                errors: [
-                    ['tag', 1],
-                    ['reason', 2],
-                ],
-            },
-
-            { code: `import { Effect } from 'effect'; Effect.catchIf(job, e => e._tag === 'Busy' || 'Gone' === e._tag || e._tag === 'Lost', retry);`, errors: [['tag', 1]] },
-            { code: `import { Effect as Fx } from 'effect'; Fx.catch(e => e._tag === 'Read' ? retry : Fx.fail(e));`, errors: [['tag', 1]] },
-            { code: `import { catchIf } from 'effect/Effect'; catchIf(e => 'Read' === e['_tag'], retry);`, errors: [['tag', 1]] },
-            { code: `import { Effect } from 'effect'; Effect.catch(task, e => e.reason._tag === 'Busy' ? retry : stop);`, errors: [['reason', 1]] },
-            { code: `import * as Fx from 'effect/Effect'; Fx.catch(({ reason }) => { switch (reason._tag) { case 'Busy': return retry; } });`, errors: [['reason', 1]] },
-        ],
-    },
     'prefer-tagged-union': {
         valid: [
             `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', { kind: S.Literal('one') }), S.TaggedStruct('B', { kind: S.Literal('two') })]).pipe(S.toTaggedUnion('kind'));`,
@@ -866,6 +837,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Data } from 'effect'; type State = Data.TaggedEnum<{ Idle: {} }>; const Cases = Data.taggedEnum<State>(); function read(s: State, Cases: Other) { return s._tag === 'Idle'; }`,
             `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function read(s: typeof State.Type) { const State = fake; return s._tag === 'Idle'; }`,
             `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const isIdle = (s: Other) => s._tag === 'Idle';`,
+            `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' }; const ready = (s: typeof State.Type) => s._tag === 'Idle';`,
         ],
         invalid: [
             {
@@ -876,31 +848,6 @@ const CASES: Record.ReadonlyRecord<
                     ['data', 3],
                 ],
             },
-            {
-                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = { _tag: 'Idle' } satisfies typeof State.Type;`,
-                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = State.cases['Idle'].make({}) satisfies typeof State.Type;` }]]],
-            },
-            {
-                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => ({ _tag: 'Idle' });`,
-                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => (State.cases['Idle'].make({}));` }]]],
-            },
-            {
-                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return { _tag: 'Idle' }; }`,
-                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return State.cases['Idle'].make({}); }` }]]],
-            },
-            {
-                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' };`,
-                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = State.cases['Idle'].make({});` }]]],
-            },
-            {
-                code: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => 'Idle' !== s['_tag'];`,
-                errors: [['guard', 1, [{ messageId: 'guard', output: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => !State.guards['Idle'](s);` }]]],
-            },
-            {
-                code: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = { _tag: 'Sent' };`,
-                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = Events['Sent']();` }]]],
-            },
-            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function read(s: typeof State.Type) { switch (s._tag) { case 'Idle': return 1; } }`, errors: [['guard', 1]] },
         ],
     },
     'prefer-service-layer': {
@@ -1419,16 +1366,8 @@ const CASES: Record.ReadonlyRecord<
             },
         ],
     },
-    'no-nested-run': {
-        valid: [
-            `import { Effect, ManagedRuntime } from 'effect'; const held = ManagedRuntime.make(layer); register(() => held.runPromise(task), held.dispose); Effect.acquireRelease(Effect.sync(() => ManagedRuntime.make(layer)), r => r.disposeEffect);`,
-            `import { Effect } from 'effect'; host.on('x', () => Effect.runFork(run)); Effect.runPromise(Effect.gen(function* () { yield* run; }));`,
-            `import { Effect, Stream } from 'effect'; Effect.succeed(() => Effect.runSync(run)); Effect.as(run, { handler: () => Effect.runFork(run) }); Stream.make(() => Effect.runFork(run));`,
-            `import { Effect } from 'effect'; Effect.succeed({ run() { return Effect.runFork(task); } });`,
-            `import { Effect, Queue, Ref } from 'effect'; Queue.offer(queue, () => Effect.runFork(task)); Ref.make(() => Effect.runFork(task));`,
-            `import { Context, Effect } from 'effect'; Effect.sync(() => Effect.runSyncWith(Context.empty()));`,
-            `import { Effect } from 'effect'; const read = () => Effect.runSync(task); host.on('read', read);`,
-        ],
+    'no-abandoned-runtime': {
+        valid: [`import { Effect, ManagedRuntime } from 'effect'; const held = ManagedRuntime.make(layer); register(() => held.runPromise(task), held.dispose); Effect.acquireRelease(Effect.sync(() => ManagedRuntime.make(layer)), r => r.disposeEffect);`],
         invalid: [
             {
                 code: `import { ManagedRuntime } from 'effect';\nManagedRuntime.make(layer).context();\nconst services = ManagedRuntime.make(layer).contextEffect;`,
@@ -1438,24 +1377,6 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             { code: `import { ManagedRuntime as Runtime } from 'effect'; Runtime.make(services).runPromise(task);`, errors: [['abandoned', 1]] },
-            { code: `import { Context, Effect } from 'effect';\nEffect.sync(() => Effect.runSyncWith(Context.empty())(task));`, errors: [['nested', 2]] },
-            { code: `import { Effect } from 'effect';\nfunction read() { return Effect.runSync(task); }\nEffect.sync(read);`, errors: [['nested', 2]] },
-            { code: `import { Context, Effect } from 'effect';\nconst run = Effect.runSyncWith(Context.empty());\nEffect.sync(() => run(task));`, errors: [['nested', 3]] },
-            {
-                code: `import { Effect, Stream } from 'effect';\nEffect.map(a, () => Effect.runSync(b));\nEffect.tryPromise({ try: () => Effect.runPromise(b), catch: f });\nStream.map(s, () => Effect.runFork(b));`,
-                errors: [
-                    ['nested', 2],
-                    ['nested', 3],
-                    ['nested', 4],
-                ],
-            },
-            {
-                code: `import { Effect, SynchronizedRef, TxRef } from 'effect';\nSynchronizedRef.modify(state, () => Effect.runSync(task));\nTxRef.update(state, () => Effect.runSync(compute));`,
-                errors: [
-                    ['nested', 2],
-                    ['nested', 3],
-                ],
-            },
         ],
     },
     'no-piped-uninterruptible-fork': {
@@ -1922,12 +1843,12 @@ const CASES: Record.ReadonlyRecord<
             `import { SqlClient } from 'effect/sql'; SqlClient.SqlClient.use((service) => { service = substitute; return service.unsafe<{ a: number }>('select 1'); });`,
             `import { Statement } from 'other'; Statement.statement<{ a: number }>(acquire, compiler, strings, params, attributes, undefined);`,
             `import type { SqlClient } from 'effect/sql'; const select = (sql: SqlClient.Base | Other) => sql.unsafe<{ a: number }>('select 1');`,
+            `import type * as Sql from 'effect/sql'; const select = (sql: Sql.SqlClient.Base) => sql<{ a: number }>\`select 1\`;`,
         ],
         invalid: [
             { code: `import type { SqlClient } from 'effect/sql';\nconst select = (sql: SqlClient.SqlClient) => sql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 2]] },
             { code: `import { SqlClient } from 'effect/sql';\nSqlClient.SqlClient.use((service) => service.unsafe<{ a: number }>('select 1'));`, errors: [['asserted', 2]] },
             { code: `import { Effect } from 'effect'; import { SqlClient as Db } from 'effect/sql';\nEffect.gen(function* () { const client = yield* Db.SqlClient; const current = client; return current.unsafe<{ a: number }>('select 1'); });`, errors: [['asserted', 2]] },
-            { code: `import type * as Sql from 'effect/sql';\nconst select = (sql: Sql.SqlClient.Base) => sql<{ a: number }>\`select 1\`;`, errors: [['asserted', 2]] },
             { code: `import { Context } from 'effect'; import { SqlClient } from 'effect/sql';\nContext.get(context, SqlClient.SqlClient).unsafe<{ a: number }>('select 1');`, errors: [['asserted', 2]] },
             { code: `import type { SqlClient } from 'effect/sql';\nconst sql: SqlClient.SqlClient = make();\nsql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 3]] },
             { code: `import type { SqlClient } from 'effect/sql';\nconst select = (sql: SqlClient.Base & Config, strings: TemplateStringsArray) => sql<{ a: number }>(strings);`, errors: [['asserted', 2]] },
@@ -1942,18 +1863,13 @@ const CASES: Record.ReadonlyRecord<
     'no-readonly-wrapper': {
         valid: [
             `type A = Readonly<Record<string, number>>;`,
-            `type Readonly<T> = { value: T }; type A = Readonly<{ a: string }>;`,
-            `import type { Readonly } from 'other'; type A = Readonly<{ a: string }>;`,
-            `const read = <Readonly>() => { type A = Readonly<{ a: string }>; };`,
-            `type A = Readonly<{ consume(value: string): void }>;`,
-            `type A = Readonly<{ (): string; a: string }>; type B = Readonly<{ new (): string }>;`,
-            `type A = Readonly<{ get value(): string }>;`,
+            `type Readonly<T> = { value: T }; type A = Readonly<string[]>;`,
+            `import type { Readonly } from 'other'; type A = Readonly<string[]>;`,
+            `const read = <Readonly>() => { type A = Readonly<string[]>; };`,
             `type A<T> = Readonly<T[] | number[]>;`,
+            `type A = Readonly<{ a: string; readonly b: number }>;`,
         ],
         invalid: [
-            { code: `type A = Readonly<{ a: string; readonly b: number }>;`, errors: [['wrapped', 1]], output: `type A = { readonly a: string; readonly b: number };` },
-            { code: `type A = Readonly<{ [key: string]: string; flag?: string }>;`, errors: [['wrapped', 1]], output: `type A = { readonly [key: string]: string; readonly flag?: string };` },
-            { code: `type A = Readonly</* Derived */ { a: string }>;`, errors: [['wrapped', 1]] },
             { code: `type Words = Readonly<string[]>;`, errors: [['sequence', 1]], output: `type Words = readonly string[];` },
             { code: `type Word = Readonly<[first: string, ...rest: string[]]>[];`, errors: [['sequence', 1]], output: `type Word = (readonly [first: string, ...rest: string[]])[];` },
             { code: `type Word = Readonly<string[]>[number];`, errors: [['sequence', 1]], output: `type Word = (readonly string[])[number];` },

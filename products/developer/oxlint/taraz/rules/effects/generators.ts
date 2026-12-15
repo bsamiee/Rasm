@@ -8,7 +8,7 @@ import { Rule } from '#/rule';
 
 const CONSTRUCTORS = { Effect: ['all', 'fail', 'gen', 'promise', 'succeed', 'suspend', 'sync', 'try', 'tryPromise'] };
 const BUILDS = { Layer: ['build', 'buildWithMemoMap', 'buildWithScope', 'forkMemoMap', 'launch'] };
-const CONSUMES = { Stream: /^(?:run[A-Z]\w*|run|mk(?:String|ArrayBuffer|Uint8Array)|to(?:Pull|AsyncIterableEffect|ReadableStreamEffect|PubSub|PubSubTake|Queue))$/u };
+const CONSUMES = { Stream: /^(?:run[A-Z]\w*|mk(?:ArrayBuffer|String|Uint8Array)|run|to(?:AsyncIterableEffect|PubSub|PubSubTake|Pull|Queue|ReadableStreamEffect))$/v };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -48,9 +48,7 @@ const generators = Rule.family(import.meta.url, {
     'no-untraced-trailing-step': {
         type: 'problem',
         description: 'Report a trailing `Effect.fn` step returning no effect, which drops its span',
-        messages: {
-            untraced: '`{{step}}` returns a value outside `Effect`, so the span is dropped. Apply this step after the traced `Effect.fn` call.',
-        },
+        messages: { untraced: '`{{step}}` returns a value outside `Effect`, so the span is dropped. Apply this step after the traced `Effect.fn` call.' },
         uses: { Effect: ['fn'] },
         member: (member, { sourceCode }) => {
             const named = Nodes.call(member);
@@ -58,7 +56,7 @@ const generators = Rule.family(import.meta.url, {
             const operation = Nodes.head(Scopes.origin(sourceCode, step));
             const namedSpan = typeof Scopes.value(sourceCode, named?.arguments[0])?.value === 'string';
             const returnsEffect = Members.is(sourceCode, operation, BUILDS) || Members.is(sourceCode, operation, CONSUMES);
-            return step !== undefined && namedSpan && Members.is(sourceCode, operation, { Layer: /./u, Stream: /./u }) && !returnsEffect ? [{ node: step, messageId: 'untraced', data: { step: sourceCode.getText(step) } }] : [];
+            return step !== undefined && namedSpan && Members.is(sourceCode, operation, { Layer: /./v, Stream: /./v }) && !returnsEffect ? [{ node: step, messageId: 'untraced', data: { step: sourceCode.getText(step) } }] : [];
         },
     },
 });

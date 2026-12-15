@@ -11,7 +11,7 @@ import { Value } from '#/ast/value';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/iu;
+const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/iv;
 const SUBSTITUTIONS = new Set(['var', 'env', 'attr', 'if']);
 const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'revert-layer']);
 const IMPORT_CONDITIONS = new Set(['layer', 'supports']);
@@ -242,11 +242,7 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
             ? parsed(parseFunctionParameters([...prelude.nodes])).pipe(
                   Option.filter(({ length }) => length === 1),
                   Option.flatMap(Array.head),
-                  Option.map((parameter) => ({
-                      names: [parameter.getName()],
-                      syntax: { text: parameter.getParameterType(), value: undefined },
-                      initialValue: parameter.colon === null ? undefined : { value: prelude, nodes: parseListOfComponentValues(parameter.defaultValue) },
-                  })),
+                  Option.map((parameter) => ({ names: [parameter.getName()], syntax: { text: parameter.getParameterType(), value: undefined }, initialValue: parameter.colon === null ? undefined : { value: prelude, nodes: parseListOfComponentValues(parameter.defaultValue) } })),
               )
             : Option.some({
                   names: prelude.nodes.flatMap((item) => Array.fromOption(Value.dashed(item)).map(({ name }) => name)),

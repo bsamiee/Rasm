@@ -42,9 +42,7 @@ const hosts = Rule.family(import.meta.url, {
     'no-eval-worker': {
         type: 'problem',
         description: 'Report a worker built from source text',
-        messages: {
-            evaluated: 'Move inline worker code to a typed module and pass its URL',
-        },
+        messages: { evaluated: 'Move inline worker code to a typed module and pass its URL' },
         check: {
             NewExpression: (node, { sourceCode }) => {
                 const [source, options] = node.arguments;
@@ -66,10 +64,7 @@ const hosts = Rule.family(import.meta.url, {
     'no-undetached-listener': {
         type: 'problem',
         description: 'Report listeners on global hosts with no matching cleanup',
-        messages: {
-            attached: 'Remove the listener from `{{target}}` with the same event and listener, and match the capture option when present',
-            unmatched: 'A newly allocated listener cannot remove the registered listener, pass the registered listener',
-        },
+        messages: { attached: 'Remove the listener from `{{target}}` with the same event and listener, and match the capture option when present', unmatched: 'A newly allocated listener cannot remove the registered listener, pass the registered listener' },
         check: {
             Program: (program, { sourceCode }) => {
                 const native = Scopes.globals(sourceCode, HOSTS).flatMap((root) => {

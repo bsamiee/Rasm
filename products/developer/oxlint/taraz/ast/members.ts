@@ -8,8 +8,8 @@ type Selector = Readonly<Record<string, readonly string[] | RegExp>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FAMILY = /^(?:effect|@effect\/[^/]+)(?:\/|$)/u;
-const MODULE = /^[A-Z]/u;
+const FAMILY = /^(?:effect|@effect\/[^\/]+)(?:\/|$)/v;
+const MODULE = /^[A-Z]/v;
 const indexes = new WeakMap<ESTree.Program, { readonly nodes: ReadonlyMap<ESTree.Node, Member>; readonly modules: ReadonlyMap<string, readonly (readonly [ESTree.Node, Member])[]> }>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

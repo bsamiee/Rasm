@@ -27,10 +27,7 @@ const resources = Rule.family(import.meta.url, {
     'no-eager-acquire': {
         type: 'problem',
         description: 'Report creation of a scoped resource before its acquisition Effect runs',
-        messages: {
-            escape: 'This resource opens before the Effect runs and has no release here. Acquire it lazily in its owning scope',
-            eager: { suggest: 'Acquisition starts after this resource opens. Open it with `Effect.sync`, `Effect.try`, or `Effect.tryPromise` inside acquisition.' },
-        },
+        messages: { escape: 'This resource opens before the Effect runs and has no release here. Acquire it lazily in its owning scope', eager: { suggest: 'Acquisition starts after this resource opens. Open it with `Effect.sync`, `Effect.try`, or `Effect.tryPromise` inside acquisition.' } },
         uses: { Effect: [...ACQUIRE.Effect, 'succeed'] },
         member: (member, { sourceCode }) => {
             const direct = Members.is(sourceCode, member, { Effect: ['succeed'] });
@@ -100,7 +97,7 @@ const resources = Rule.family(import.meta.url, {
         },
         uses: { Layer: ['effect', 'sync', 'succeed'], Effect: ['provideService', 'provideServiceEffect'] },
         member: (member, { sourceCode, filename }) => {
-            const isSource = !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filename);
+            const isSource = !/\.(?:spec|test)\.[cm]?[jt]sx?$/v.test(filename);
             const boundary = Nodes.closest(member, (site): site is typeof site => Nodes.isCallable(site) || (site.type === 'CallExpression' && Members.is(sourceCode, site.callee, ROOTS)));
             const program = boundary?.parent;
             const assembled = program?.type === 'CallExpression' && Members.is(sourceCode, program.callee, { Effect: ['gen'] }) ? Pipes.next(sourceCode, program) : undefined;
@@ -114,7 +111,7 @@ const resources = Rule.family(import.meta.url, {
             const specifier = constructor?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, constructor))?.node : undefined;
             const imported = specifier?.type === 'ImportSpecifier' ? specifier : undefined;
             const name = imported === undefined ? undefined : Exports.name(imported.imported);
-            return isSource && !root && constructor !== undefined && imported?.parent.type === 'ImportDeclaration' && name !== undefined && /^make[A-Z]/u.test(name) && /^(?:\.\.?|#)\//u.test(imported.parent.source.value) ? [{ node: constructor, messageId: 'layer', data: { name } }] : [];
+            return isSource && !root && constructor !== undefined && imported?.parent.type === 'ImportDeclaration' && name !== undefined && /^make[A-Z]/v.test(name) && /^(?:\.\.?|#)\//v.test(imported.parent.source.value) ? [{ node: constructor, messageId: 'layer', data: { name } }] : [];
         },
     },
 });

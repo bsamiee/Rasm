@@ -23,9 +23,7 @@ const logging = Rule.family(import.meta.url, {
     'no-dropped-tracer-logger': {
         type: 'problem',
         description: 'Report a logger list that replaces the tracer logger of a traced program',
-        messages: {
-            dropped: { suggest: 'The composed layer replaces the tracer logger. Include `Logger.tracerLogger` or set `mergeWithExisting: true` to retain span log events' },
-        },
+        messages: { dropped: { suggest: 'The composed layer replaces the tracer logger. Include `Logger.tracerLogger` or set `mergeWithExisting: true` to retain span log events' } },
         uses: { Layer: ['merge', 'mergeAll', 'provideMerge'] },
         member: (member, { sourceCode }) => {
             const pair = Pipes.applied(sourceCode, member);

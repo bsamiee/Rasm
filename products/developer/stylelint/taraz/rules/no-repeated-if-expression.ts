@@ -11,12 +11,8 @@ const TESTS = new Set(['media', 'style', 'supports']);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noRepeatedIfExpression = LintRule.make(import.meta.url, {
-    messages: {
-        rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} properties in one block. Reuse one custom property for the test and retain branch order and fallbacks`,
-    },
-    options: {
-        threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
-    },
+    messages: { rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} properties in one block. Reuse one custom property for the test and retain branch order and fallbacks` },
+    options: { threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))) },
     check: ({ sheet, options, found }) =>
         Map.groupBy(new Set(sheet.calls('if').flatMap(({ value: { node } }) => (node.type === 'decl' ? [node] : []))), ({ parent }) => parent)
             .values()

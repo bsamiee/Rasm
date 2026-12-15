@@ -20,10 +20,7 @@ const read = (node: ComponentValue | undefined) => (isFunctionNode(node) && Valu
 
 const noRedundantReferences = LintRule.make(import.meta.url, {
     fixable: true,
-    messages: {
-        repeatedFallback: (name: string) => `Fallback repeats the lookup of "${name}", keep one var()`,
-        localForward: (name: string, target: string) => `Local custom property "${name}" forwards "${target}", read the source directly`,
-    },
+    messages: { repeatedFallback: (name: string) => `Fallback repeats the lookup of "${name}", keep one var()`, localForward: (name: string, target: string) => `Local custom property "${name}" forwards "${target}", read the source directly` },
     options: {},
     check: ({ sheet, lexer, found }) => [
         ...sheet.calls('var').flatMap(({ value, call }) =>

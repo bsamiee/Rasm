@@ -24,10 +24,7 @@ const options = Rule.family(import.meta.url, {
     'no-guarded-unwrap': {
         type: 'suggestion',
         description: 'Report a ternary testing a variant guard whose arm reads the narrowed payload by hand',
-        messages: {
-            unwrapped: { fix: '`{{guard}}` tests `{{subject}}` and an arm reads `{{subject}}.{{field}}`, fold both arms with `{{module}}.match`' },
-            direct: { fix: 'Read the value or its fallback with `{{module}}.{{method}}({{subject}})`' },
-        },
+        messages: { unwrapped: { fix: '`{{guard}}` tests `{{subject}}` and an arm reads `{{subject}}.{{field}}`, fold both arms with `{{module}}.match`' }, direct: { fix: 'Read the value or its fallback with `{{module}}.{{method}}({{subject}})`' } },
         uses: { Option: ['isNone', 'isSome'], Result: ['isFailure', 'isSuccess'], Exit: ['isFailure', 'isSuccess'] },
         member: (guard, { sourceCode }) => {
             const node = Nodes.call(guard);

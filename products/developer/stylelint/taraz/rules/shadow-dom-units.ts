@@ -5,26 +5,16 @@ import { LintRule } from '#/lint-rule';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Table = Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
-    Schema.decodeTo(Schema.Array(Schema.Tuple([LintRule.Pattern, Schema.Array(Schema.String)])), {
-        decode: SchemaGetter.transform((table) => Record.toEntries(Record.map(table, (units) => units.map((unit) => unit.toLowerCase())))),
-        encode: SchemaGetter.forbidden(() => 'compiled unit policies keep no source'),
-    }),
+    Schema.decodeTo(Schema.Array(Schema.Tuple([LintRule.Pattern, Schema.Array(Schema.String)])), { decode: SchemaGetter.transform((table) => Record.toEntries(Record.map(table, (units) => units.map((unit) => unit.toLowerCase())))), encode: SchemaGetter.forbidden(() => 'compiled unit policies keep no source') }),
 );
 const documentDefault = Schema.decodeSync(Table)({ '/^(font|font-size|line-height)$/i': ['px'] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const shadowDomUnits = LintRule.make(import.meta.url, {
-    messages: {
-        rejectedDecl: (unit: string, prop: string) => `Unexpected unit "${unit}" for property "${prop}"`,
-        rejectedQuery: (unit: string, atRule: string) => `Unexpected unit "${unit}" in @${atRule} inside Shadow DOM stylesheet`,
-    },
+    messages: { rejectedDecl: (unit: string, prop: string) => `Unexpected unit "${unit}" for property "${prop}"`, rejectedQuery: (unit: string, atRule: string) => `Unexpected unit "${unit}" in @${atRule} inside Shadow DOM stylesheet` },
     primary: Table,
-    options: {
-        isolated: Table.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ '/.*/': ['rcap', 'rch', 'rem', 'rex', 'ric', 'rlh'] }))),
-        ignoreProperties: LintRule.Patterns,
-        mode: Schema.Literals(['replace', 'merge']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('replace' as const))),
-    },
+    options: { isolated: Table.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ '/.*/': ['rcap', 'rch', 'rem', 'rex', 'ric', 'rlh'] }))), ignoreProperties: LintRule.Patterns, mode: Schema.Literals(['replace', 'merge']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('replace' as const))) },
     check: ({ sheet, options: { isolated, ignoreProperties, mode }, primary, found }) => {
         const document = primary === true ? documentDefault : primary;
         const shadow = mode === 'replace' ? isolated : [...document, ...isolated];

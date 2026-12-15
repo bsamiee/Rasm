@@ -14,12 +14,7 @@ const chain = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const annotations = Rule.family(import.meta.url, {
-    'no-chained-assertion': {
-        type: 'problem',
-        description: 'Report a sequence of type assertions on a single value',
-        messages: { chain: 'An intermediate assertion hides the original type. Check the value at its boundary or correct the receiving type' },
-        check: { TSAsExpression: chain, TSTypeAssertion: chain },
-    },
+    'no-chained-assertion': { type: 'problem', description: 'Report a sequence of type assertions on a single value', messages: { chain: 'An intermediate assertion hides the original type. Check the value at its boundary or correct the receiving type' }, check: { TSAsExpression: chain, TSTypeAssertion: chain } },
     'no-erased-literal': {
         type: 'problem',
         description: 'Preserve the inferred fields of a local literal',
@@ -33,25 +28,20 @@ const annotations = Rule.family(import.meta.url, {
     },
     'no-readonly-wrapper': {
         type: 'problem',
-        description: 'Report `Readonly` around an inline property, array, or tuple type',
-        messages: { wrapped: { fix: 'Write `readonly` on each member in place of `Readonly<{ … }>`' }, sequence: { fix: 'Write the array or tuple as `readonly` directly' } },
+        description: 'Report `Readonly` around an inline array or tuple type',
+        messages: { sequence: { fix: 'Write the array or tuple as `readonly` directly' } },
         check: {
             'TSTypeReference[typeName.name="Readonly"][typeArguments.params.length=1]': (node, { sourceCode }) => {
-                const literal = node.type === 'TSTypeReference' && Scopes.isGlobal(sourceCode, node.typeName, 'Readonly') ? node.typeArguments?.params[0] : undefined;
-                const members = literal?.type === 'TSTypeLiteral' ? literal.members.filter(Nodes.is('TSPropertySignature', 'TSIndexSignature')) : undefined;
-                const marked = literal?.type === 'TSTypeOperator' && literal.operator === 'readonly';
-                const sequence = literal?.type === 'TSArrayType' || literal?.type === 'TSTupleType' || marked;
-                const wrap = sequence && (node.parent?.type === 'TSArrayType' || (node.parent?.type === 'TSIndexedAccessType' && node.parent.objectType === node));
-                const prefix = (wrap ? '(' : '') + (sequence && !marked ? 'readonly ' : '');
-                return literal !== undefined && (sequence || (literal.type === 'TSTypeLiteral' && members?.length === literal.members.length))
+                const sequence = node.type === 'TSTypeReference' && Scopes.isGlobal(sourceCode, node.typeName, 'Readonly') ? node.typeArguments?.params[0] : undefined;
+                const marked = sequence?.type === 'TSTypeOperator' && sequence.operator === 'readonly';
+                const wrap = node.parent?.type === 'TSArrayType' || (node.parent?.type === 'TSIndexedAccessType' && node.parent.objectType === node);
+                return sequence?.type === 'TSArrayType' || sequence?.type === 'TSTupleType' || marked
                     ? [
                           {
                               node,
-                              messageId: sequence ? 'sequence' : 'wrapped',
+                              messageId: 'sequence',
                               to: (fixer: Fixer) =>
-                                  sourceCode.getCommentsInside(node).every((comment) => Nodes.contains(literal, comment))
-                                      ? [fixer.replaceTextRange([node.range[0], literal.range[0]], prefix), ...(members ?? []).filter(({ readonly }) => !readonly).map((member) => fixer.insertTextBefore(member, 'readonly ')), fixer.replaceTextRange([literal.range[1], node.range[1]], wrap ? ')' : '')]
-                                      : null,
+                                  sourceCode.getCommentsInside(node).every((comment) => Nodes.contains(sequence, comment)) ? [fixer.replaceTextRange([node.range[0], sequence.range[0]], (wrap ? '(' : '') + (marked ? '' : 'readonly ')), fixer.replaceTextRange([sequence.range[1], node.range[1]], wrap ? ')' : '')] : null,
                           },
                       ]
                     : [];

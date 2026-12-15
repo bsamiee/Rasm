@@ -53,9 +53,7 @@ const promises = Rule.family(import.meta.url, {
     'no-promise-in-callback': {
         type: 'problem',
         description: 'Report a promise settled by hand into an effect callback',
-        messages: {
-            settled: 'A promise is settled into the callback by hand, return it from `Effect.tryPromise`, or feed `Stream.fromAsyncIterable` or `Queue.into`',
-        },
+        messages: { settled: 'A promise is settled into the callback by hand, return it from `Effect.tryPromise`, or feed `Stream.fromAsyncIterable` or `Queue.into`' },
         uses: { Effect: ['callback'], Stream: ['callback'] },
         member: (member, { sourceCode }) => {
             const [register] = Nodes.call(member)?.arguments ?? [];

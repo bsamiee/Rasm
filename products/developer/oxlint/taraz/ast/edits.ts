@@ -47,8 +47,8 @@ const SLOTS = new Map<string, Readonly<Record<string, number>>>([
 ]);
 const INVERSE: Partial<Record<ESTree.BinaryOperator, string>> = { '==': '!=', '!=': '==', '===': '!==', '!==': '===' };
 const isTyped = Nodes.is('TSTypeAnnotation', 'TSTypeParameterInstantiation');
-const CONTINUATIONS = /^[([+\-/`<]/u;
-const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/u;
+const CONTINUATIONS = /^[\(+\-\/<\[`]/v;
+const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

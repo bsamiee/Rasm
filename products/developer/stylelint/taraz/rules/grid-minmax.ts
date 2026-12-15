@@ -35,10 +35,7 @@ const gridMinmax = LintRule.make(import.meta.url, {
         rejectedFlex: (track: string) => `Unexpected track size "${track}" outside minmax(). Use "minmax(0, ${track})" to prevent intrinsic min-content overflow`,
         rejectedAutoRepeat: (track: string) => `Unexpected fixed minimum in "${track}" inside auto-fill/auto-fit repeat(). Wrap minimum in min(100%, ...) to prevent narrow-container overflow`,
     },
-    options: {
-        axes: Schema.Literals(Struct.keys(AXES)).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(Struct.keys(AXES)))),
-        ignoreSelectors: LintRule.Patterns,
-    },
+    options: { axes: Schema.Literals(Struct.keys(AXES)).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(Struct.keys(AXES)))), ignoreSelectors: LintRule.Patterns },
     check: ({ sheet, options, lexer, found }) => {
         const axes = new Set(options.axes);
         const tracks = (value: Value, nodes: readonly ComponentValue[], rows = flexible): readonly ReturnType<typeof found>[] =>

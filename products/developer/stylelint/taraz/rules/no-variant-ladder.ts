@@ -13,8 +13,8 @@ import { LintRule } from '#/lint-rule';
 const PSEUDO_ELEMENTS = [':after', ':before', '::after', '::before'];
 const ORIGIN_PSEUDO_ELEMENTS = new Set([...PSEUDO_ELEMENTS, '::marker']);
 const INTERACTIVE_PSEUDOS = new Set([...PSEUDO_ELEMENTS, ':hover', ':focus', ':focus-visible', ':focus-within', ':active', ':disabled', ':enabled', ':checked', ':indeterminate', ':popover-open', ':open', ':visited', ':target']);
-const BEM_NAME = /^[a-z][\w-]*$/iu;
-const ASCII_UPPER = /[A-Z]/gu;
+const BEM_NAME = /^[a-z][\w\-]*$/iv;
+const ASCII_UPPER = /[A-Z]/gv;
 const POSITION = new Map([
     [':nth-child', { counter: 'sibling-index()', operand: 'sibling-index()' }],
     [':nth-last-child', { counter: 'calc(sibling-count() - sibling-index() + 1)', operand: '(sibling-count() - sibling-index() + 1)' }],

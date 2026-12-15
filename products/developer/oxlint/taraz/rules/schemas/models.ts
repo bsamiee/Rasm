@@ -87,10 +87,7 @@ const models = Rule.family(import.meta.url, {
     'no-redundant-schema-type': {
         type: 'problem',
         description: 'Report a duplicate schema type or a class that only forwards a struct to its owner',
-        messages: {
-            paired: { fix: 'Use `typeof {{name}}` directly and remove the redundant alias' },
-            forwarded: 'Declare the struct on `{{owner}}.{{name}}` directly and derive its input from `typeof {{owner}}.{{name}}.Type`',
-        },
+        messages: { paired: { fix: 'Use `typeof {{name}}` directly and remove the redundant alias' }, forwarded: 'Declare the struct on `{{owner}}.{{name}}` directly and derive its input from `typeof {{owner}}.{{name}}.Type`' },
         uses: { Schema: ['Opaque'] },
         member: (use, { sourceCode }) => {
             const factory = Nodes.call(use);

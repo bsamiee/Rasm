@@ -31,7 +31,7 @@ const consumesKey = (sourceCode: SourceCode, key: ESTree.Node): boolean => {
     const call = parent?.type === 'CallExpression' ? parent : undefined;
     const [first, second] = call?.arguments ?? [];
     const member = first === node || second === node ? Members.of(sourceCode, call?.callee) : undefined;
-    const arity = member !== undefined && (member.source === 'effect' || member.source.startsWith('effect/')) && /^(?:Mutable)?Hash(?:Map|Set)$/u.test(member.module) ? HASH_ARGS.get(member.name) : undefined;
+    const arity = member !== undefined && (member.source === 'effect' || member.source.startsWith('effect/')) && /^(?:Mutable)?Hash(?:Map|Set)$/v.test(member.module) ? HASH_ARGS.get(member.name) : undefined;
     const method = first === node && call?.callee.type === 'MemberExpression' ? Nodes.key(call.callee) : undefined;
     const native = method !== undefined && NATIVE.has(method) && call?.callee.type === 'MemberExpression' ? call.callee.object : undefined;
     const receiver = Scopes.origin(sourceCode, native);
@@ -50,7 +50,7 @@ const consumesKey = (sourceCode: SourceCode, key: ESTree.Node): boolean => {
     return (
         (arity !== undefined && call?.arguments.length === arity - Number(first === node)) ||
         (!fixed && receiver?.type === 'NewExpression' && (Scopes.isGlobal(sourceCode, receiver.callee, 'Map') || Scopes.isGlobal(sourceCode, receiver.callee, 'Set'))) ||
-        (annotation?.type === 'TSTypeReference' && annotation.typeName.type === 'Identifier' && /^(?:Readonly)?(?:Map|Set)$/u.test(annotation.typeName.name) && !Scopes.binds(sourceCode.getScope(annotation), annotation.typeName.name)) ||
+        (annotation?.type === 'TSTypeReference' && annotation.typeName.type === 'Identifier' && /^(?:Readonly)?(?:Map|Set)$/v.test(annotation.typeName.name) && !Scopes.binds(sourceCode.getScope(annotation), annotation.typeName.name)) ||
         (owner?.type === 'NewExpression' && owner.arguments[0] === entries && Scopes.isGlobal(sourceCode, owner.callee, 'Set')) ||
         (entries?.elements[0] === node && owner?.type === 'ArrayExpression' && owner.parent.type === 'NewExpression' && owner.parent.arguments[0] === owner && Scopes.isGlobal(sourceCode, owner.parent.callee, 'Map')) ||
         Scopes.reads(Scopes.bound(sourceCode, node)).some((use) => use.range[0] >= node.range[1] && consumesKey(sourceCode, use))
@@ -63,9 +63,7 @@ const arrays = Rule.family(import.meta.url, {
     'no-dedupe-by-index-of': {
         type: 'problem',
         description: 'Report deduplication by searching the list for each element',
-        messages: {
-            scan: { suggest: '`filter` searches the same array for each element. Index stable keys once, preserving equality and which occurrence survives' },
-        },
+        messages: { scan: { suggest: '`filter` searches the same array for each element. Index stable keys once, preserving equality and which occurrence survives' } },
         check: {
             CallExpression: ({ callee, arguments: [callback], optional }, { sourceCode }) => {
                 const filter = callee.type === 'MemberExpression' && !callee.optional && !optional && Nodes.key(callee) === 'filter' && Nodes.isCallable(callback) ? callee : undefined;
@@ -104,9 +102,7 @@ const arrays = Rule.family(import.meta.url, {
     'no-joined-key': {
         type: 'problem',
         description: 'Report compound keys built by joining parts into one string',
-        messages: {
-            joined: 'Joined key parts can collide. Use structural equality on the parts or a nested `Map` for identity keys',
-        },
+        messages: { joined: 'Joined key parts can collide. Use structural equality on the parts or a nested `Map` for identity keys' },
         check: {
             TemplateLiteral: (node, { sourceCode }) => (node.expressions.length > 1 && consumesKey(sourceCode, node) && (stringParts(sourceCode, node) ?? 0) > 1 ? [{ node, messageId: 'joined' }] : []),
             BinaryExpression: (node, { sourceCode }) => (node.operator === '+' && consumesKey(sourceCode, node) && (stringParts(sourceCode, node) ?? 0) > 1 ? [{ node, messageId: 'joined' }] : []),
@@ -120,9 +116,7 @@ const arrays = Rule.family(import.meta.url, {
     'no-range-by-last-index': {
         type: 'problem',
         description: 'Report deriving a possibly empty interval with the non-empty `Array.range`',
-        messages: {
-            range: { suggest: '`Array.range` includes its first element even when the last index precedes it. Iterate the source array keys or construct an array from the interval length' },
-        },
+        messages: { range: { suggest: '`Array.range` includes its first element even when the last index precedes it. Iterate the source array keys or construct an array from the interval length' } },
         uses: { Array: ['range'] },
         member: (member, { sourceCode }) => {
             const call = Nodes.call(member);

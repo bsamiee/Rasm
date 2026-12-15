@@ -10,17 +10,13 @@ type Bindings = ReadonlyMap<string, { readonly nodes: readonly ComponentValue[];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HOLE = /@(?<type>[\w-]+)/u;
-const ORDINAL = /\d+$/u;
-const LEADING = /^\s*/u;
+const HOLE = /@(?<type>[\w\-]+)/v;
+const ORDINAL = /(?<!\d)\d+$/v;
+const LEADING = /^\s*/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Template<M extends string> extends Data.Class<{
-    readonly message: M;
-    readonly find: readonly ComponentValue[];
-    readonly parts: readonly string[];
-}> {
+class Template<M extends string> extends Data.Class<{ readonly message: M; readonly find: readonly ComponentValue[]; readonly parts: readonly string[] }> {
     // --- [ROWS]
 
     static table<const M extends string>(rows: readonly { readonly message: M; readonly find: string; readonly replace: string }[]) {
