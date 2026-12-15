@@ -1,11 +1,12 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Display;
-using Rasm.RhinoCommon.Document.Files;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
 using Rasm.Testing;
 using Rhino.Geometry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Pure.Tests;
+namespace Rasm.RhinoCommon.Pure.Tests.Display.Modes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,14 +18,13 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
     public void ModeKeyTechnicalComputesBitMasksColorsAndThicknesses() {
         Color edge = Color.FromArgb(12, 34, 56);
         Color intersection = Color.FromArgb(90, 80, 70);
-        HashMap<ModeKey, ModeValue> keys = ModeKey.Technical([
+        HashMap<ModeKey, ModeValue> keys = TechnicalStyle.Edits([
             new(TechnicalLine.Hidden, None, 1),
             new(TechnicalLine.Edges, Some(edge), 3),
             new(TechnicalLine.Intersections, Some(intersection), 2),
-        ]);
+        ]).Keys;
 
         Assert.Equal(HashMap<ModeKey, ModeValue>(
-            (new(@"Objects\Technical", "TechnicalMask"), new ModeValue.Whole(1 | 2 | 32)),
             (new(@"Objects\Technical", "TechnicalUsageMask"), new ModeValue.Whole(2 | 32)),
             (new(@"Objects\Technical", "THThickness"), new ModeValue.Whole(1)),
             (new(@"Objects\Technical", "TEColor"), new ModeValue.Colour(edge)),
@@ -63,7 +63,7 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
     [Fact]
     public async Task PackagedPathsResolveOnlyExistingAssets() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        Option<FolderPath> package = Some(FolderPath.Of(folder.FullName).ThrowIfFail());
+        Option<FolderPath> package = Some(FolderPath.From(folder.FullName).ThrowIfFail());
         ModeValue.Packaged value = new("env.hdr");
         string asset = Path.Join(folder.FullName, value.Path);
         _ = Expect.FailedReason(value.Formatted(package), RhinoReason.Missing);
@@ -88,25 +88,25 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
 
     [Fact]
     public void IniRoundTripPreservesMetadataButOnlyOwnedSettingsAffectCoverage() {
-        FolderPath package = FolderPath.Of(Path.GetTempPath()).ThrowIfFail();
+        FolderPath package = FolderPath.From(Path.GetTempPath()).ThrowIfFail();
         Guid modeId = Guid.NewGuid();
         ModeKey width = new(@"Objects\Lines", "LineWidth");
         HashMap<ModeKey, ModeValue> declared = HashMap<ModeKey, ModeValue>(
-            (ModeKey.s_englishName, new ModeValue.Text("Drafting")),
-            (ModeKey.s_order, new ModeValue.Whole(0)),
-            (ModeKey.s_derivedFrom, new ModeValue.Id(modeId)),
+            (ModeKey.Name, new ModeValue.Text("Drafting")),
+            (ModeKey.Order, new ModeValue.Whole(0)),
+            (ModeKey.DerivedFrom, new ModeValue.Id(modeId)),
             (new ModeKey(@"Objects\Shading", "ShadeObjects"), new ModeValue.Flag(Value: true)),
             (width, new ModeValue.Whole(2)));
 
         ModeTable table = ModeTable.Of(declared, Some(package)).ThrowIfFail();
         Assert.Equal(table, ModeTable.Parse(table.Rendered(modeId)));
-        Assert.Equal(table.Rows.Remove(ModeKey.s_order).Remove(ModeKey.s_derivedFrom), table.Owned.Rows);
+        Assert.Equal(table.Rows.Remove(ModeKey.Order).Remove(ModeKey.DerivedFrom), table.Owned.Rows);
         Assert.True(table.Covers(table.Owned));
         Assert.False(table.Covers(ModeTable.Unconfigured));
         Assert.True(table.Holds(table.Owned, declared, package));
 
         ModeTable edited = table.With(new(HashMap((width, "4"))));
-        ModeTable renamed = edited.With(new(HashMap((ModeKey.s_order, "5"), (ModeKey.s_englishName, "Ink"))));
+        ModeTable renamed = edited.With(new(HashMap((ModeKey.Order, "5"), (ModeKey.Name, "Ink"))));
         Assert.Equal(HashMap((width, "4")), renamed.Since(table).Rows);
         Assert.False(edited.Covers(table.Owned));
         Assert.False(edited.Holds(table.Owned, declared, package));

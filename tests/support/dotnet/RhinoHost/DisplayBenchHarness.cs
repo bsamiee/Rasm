@@ -1,28 +1,31 @@
 using System.Drawing;
 using System.Globalization;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
 using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum ViewportDisplayMode {
-    Wireframe = 0,
-    Shaded = 1,
-    Rendered = 2,
-    Arctic = 3,
-    Ghosted = 4,
-    Monochrome = 5,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class ViewportDisplayMode {
+    public static readonly ViewportDisplayMode Wireframe = new(static () => DisplayModeDescription.WireframeId);
+    public static readonly ViewportDisplayMode Shaded = new(static () => DisplayModeDescription.ShadedId);
+    public static readonly ViewportDisplayMode Rendered = new(static () => DisplayModeDescription.RenderedId);
+    public static readonly ViewportDisplayMode Arctic = new(static () => DisplayModeDescription.AmbientOcclusionId);
+    public static readonly ViewportDisplayMode Ghosted = new(static () => DisplayModeDescription.GhostedId);
+    public static readonly ViewportDisplayMode Monochrome = new(static () => DisplayModeDescription.MonochromeId);
+
+    [UseDelegateFromConstructor]
+    public partial Guid Id();
+}
 
 public sealed record ViewportSpec(
     string Title,
     Size Size,
-    ViewportDisplayMode Mode = ViewportDisplayMode.Shaded,
+    ViewportDisplayMode Mode,
     DefinedViewportProjection Projection = DefinedViewportProjection.Perspective);
 
 public sealed record SpeedTestOptions(
@@ -47,24 +50,14 @@ public static class DisplayBenchHarness {
     // --- [VIEWPORTS]
 
     public static DisplayModeDescription ResolveDisplayMode(ViewportDisplayMode mode)
-        => DisplayModeDescription.GetDisplayMode(DisplayModeId(mode))
-        ?? (mode is ViewportDisplayMode.Arctic ? DisplayModeDescription.FindByName("Arctic") : null)
-        ?? throw new InvalidOperationException($"Rhino display mode '{mode}' could not be resolved.");
-
-    private static Guid DisplayModeId(ViewportDisplayMode mode)
-        => mode switch {
-            ViewportDisplayMode.Wireframe => DisplayModeDescription.WireframeId,
-            ViewportDisplayMode.Shaded => DisplayModeDescription.ShadedId,
-            ViewportDisplayMode.Rendered => DisplayModeDescription.RenderedId,
-            ViewportDisplayMode.Arctic => DisplayModeDescription.AmbientOcclusionId,
-            ViewportDisplayMode.Ghosted => DisplayModeDescription.GhostedId,
-            ViewportDisplayMode.Monochrome => DisplayModeDescription.MonochromeId,
-        };
+        => DisplayModeDescription.GetDisplayMode(mode.Id())
+        ?? (mode == ViewportDisplayMode.Arctic ? DisplayModeDescription.FindByName("Arctic") : null)
+        ?? throw new InvalidOperationException($"Rhino display mode '{mode.Id()}' could not be resolved.");
 
     public static RhinoView OpenViewport(RhinoDoc doc, ViewportSpec spec, BoundingBox bounds) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.Size.Width, nameof(spec));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.Size.Height, nameof(spec));
-        return RhinoBenchHost.OnUiThread(() => {
+        return RhinoBenchHost.OnMainThread(() => {
             RhinoView view = Conversions.Required(doc.Views.Add(spec.Title, spec.Projection, new Rectangle(0, 0, spec.Size.Width, spec.Size.Height), floating: true)).ThrowIfFail();
             using DisplayModeDescription mode = ResolveDisplayMode(spec.Mode);
             RhinoViewport viewport = view.MainViewport;
@@ -78,7 +71,7 @@ public static class DisplayBenchHarness {
 
     public static double WarmUp(RhinoView view, int warmupFrames = 24, double angleDeltaRadians = 0.03) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(warmupFrames);
-        return RhinoBenchHost.OnUiThread(() => view.SpeedTest(warmupFrames, freezeDrawList: false, direction: 0, angleDeltaRadians));
+        return RhinoBenchHost.OnMainThread(() => view.SpeedTest(warmupFrames, freezeDrawList: false, direction: 0, angleDeltaRadians));
     }
 
     // --- [SPEED_TEST]
@@ -93,13 +86,13 @@ public static class DisplayBenchHarness {
             from elapsed in IO.lift(() => view.SpeedTest(options.FrameCount, options.FreezeDrawList, options.Direction, options.AngleDeltaRadians))
             select double.IsFinite(elapsed) && elapsed > 0d
                 ? new SpeedTestResult(options.FrameCount, options.FreezeDrawList, elapsed)
-                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"RhinoView.SpeedTest returned invalid elapsed seconds: {elapsed}."))).OnUiThread());
+                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"RhinoView.SpeedTest returned invalid elapsed seconds: {elapsed}."))).OnMainThread);
     }
 
     // --- [AUDIT]
 
     public static AuditReport Audit(RhinoDoc doc)
-        => RhinoBenchHost.OnUiThread(() => {
+        => RhinoBenchHost.OnMainThread(() => {
             using TextLog log = new();
             return new AuditReport(doc.Audit(log, attemptRepair: false), log.ToString());
         });
