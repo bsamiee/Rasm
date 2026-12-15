@@ -3,9 +3,6 @@
     "private": true,
     "description": "Custom .clang-tidy diagnostic and native alias ast-grep rule suites over fixture translation units",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@types/node": "catalog:",
         "effect": "catalog:",

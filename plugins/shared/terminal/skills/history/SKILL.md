@@ -11,12 +11,12 @@ History holds each owner and agent shell command with exit code, working directo
 
 MCP calls answer each need, the CLI adds time, folder, and exit bounds, and DuckDB adds counts:
 
-| [INDEX] | [NEED]                                     | [CALL]                                                                 |
-| :-----: | :----------------------------------------- | :--------------------------------------------------------------------- |
+| [INDEX] | [NEED]                                     | [CALL]                                                                     |
+| :-----: | :----------------------------------------- | :------------------------------------------------------------------------- |
 |  [01]   | Failed or owner commands                   | `atuin_history` `only_failed: true`, `authors` `$all-agent` or `$all-user` |
-|  [02]   | Owner command output, never agent output   | `atuin_output` `ranges: [[-80, -1]]`, `atuin_output_search` `terms`    |
-|  [03]   | Commands in a time window, folder, or exit | `atuin search` `--after`, `--before`, `--cwd`, `-e <code>`, `--author` |
-|  [04]   | Counts, rates, and durations               | DuckDB `READ_ONLY` attach on `history.db`, `sqlite` loads itself       |
+|  [02]   | Owner command output, never agent output   | `atuin_output` `ranges: [[-80, -1]]`, `atuin_output_search` `terms`        |
+|  [03]   | Commands in a time window, folder, or exit | `atuin search` `--after`, `--before`, `--cwd`, `-e <code>`, `--author`     |
+|  [04]   | Counts, rates, and durations               | DuckDB `READ_ONLY` attach on `history.db`, `sqlite` loads itself           |
 
 ## [02]-[LIMITS]
 

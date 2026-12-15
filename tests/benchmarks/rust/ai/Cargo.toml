@@ -54,6 +54,7 @@ tokio     = { workspace = true, features = ["io-util", "macros", "net", "process
 
 [dev-dependencies]
 axum                = { workspace = true }
+backon              = { workspace = true }
 bytes               = { workspace = true }
 dap-types           = { workspace = true }
 derang              = { workspace = true }

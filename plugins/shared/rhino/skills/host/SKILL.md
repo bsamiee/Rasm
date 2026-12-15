@@ -12,7 +12,7 @@ Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Com
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper definitions of each Rhino the router reaches
-- [02]-[START_HOPS](scripts/StartHops.csx): Run inside Rhino on Mac to start the packaged GH1 worker at the configured loopback address
+- [02]-[STARTHOPS](scripts/StartHops.csx): Run inside Rhino on Mac to start the packaged GH1 worker at the configured loopback address
 
 ## [01]-[TOOLS]
 

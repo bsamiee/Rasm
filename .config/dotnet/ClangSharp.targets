@@ -6,6 +6,7 @@
         <_BindingOutputDir>$([MSBuild]::NormalizeDirectory('$(BaseIntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
         <_BindingLanguage>c</_BindingLanguage>
         <_BindingStandard>c23</_BindingStandard>
+        <_InterfaceDigestScript>$(RepositoryRoot).config/cmake/digest.cmake</_InterfaceDigestScript>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -84,9 +85,9 @@
         <OnError ExecuteTargets="DeletePartialBindings" />
     </Target>
 
-    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="PrepareBindingSets" Condition="'@(BindingHeader)' != '' and '$(NativeMember)' != ''" Inputs="@(BindingHeader->HasMetadata('LibraryPath'));@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');$(RepositoryRoot).config/cmake/digest.cmake;$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')">
+    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="PrepareBindingSets" Condition="'@(BindingHeader)' != '' and '$(NativeMember)' != ''" Inputs="@(BindingHeader->HasMetadata('LibraryPath'));@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');$(_InterfaceDigestScript);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')">
         <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without the IncludeDirectory its interface digest names headers from" />
-        <Exec Command="cmake -Dinterface_headers:STRING=&quot;@(BindingHeader->HasMetadata('LibraryPath')->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec Command="cmake -Dinterface_headers:STRING=&quot;@(BindingHeader->HasMetadata('LibraryPath')->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;$(_InterfaceDigestScript)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
         <WriteLinesToFile File="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" Lines="using Rasm.ClangSharp%3B;@(_BindingLibrary->'namespace %(Namespace)%3B');@(_BindingLibrary->'static partial class %(Identity) {');@(_BindingLibrary->'    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B');@(_BindingLibrary->'    static %(Identity)() => BundledNativeLibrary.Register(typeof(%(Identity)).Assembly, &quot;%(LibraryPath)&quot;)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />

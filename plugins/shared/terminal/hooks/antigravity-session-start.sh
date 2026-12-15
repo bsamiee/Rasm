@@ -1,5 +1,4 @@
 #!/usr/bin/env -S -u BASH_ENV bash
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 payload=$(</dev/stdin)

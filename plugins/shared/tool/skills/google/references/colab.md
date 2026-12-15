@@ -24,11 +24,11 @@ Use Apple silicon for desktop work and Metal. Use a Colab assignment for a bound
 ## [03]-[EXECUTION]
 
 For a separate compute task, inspect `colab help <command>` for installed transfer and timeout options.
-- Transfer the selected inputs with `colab upload` or regional Cloud Storage. Retrieve durable checkpoints before disconnecting.
+- Transfer the selected inputs with `colab upload` or regional Cloud Storage. Retrieve durable checkpoints before disconnecting
 - Prepend binary folders to `LD_LIBRARY_PATH` (`/content/bin:/usr/lib64-nvidia:${LD_LIBRARY_PATH:-}`) so `/usr/lib64-nvidia` CUDA libs stay visible
 - Match prebuilt CUDA binaries and `cudart` libraries to the driver version `nvidia-smi` reports
 - `colab exec` aborts after 30s of stdout silence by default; pass `--timeout <seconds>` (or `0`) and flush a periodic heartbeat from long scripts
-- Use a dedicated assignment for disposable jobs. Stop the named session after retrieving results. In the browser, disconnect and delete the runtime after saving the notebook.
+- Use a dedicated assignment for disposable jobs. Stop the named session after retrieving results. In the browser, disconnect and delete the runtime after saving the notebook
 
 ## [04]-[TUNNELS]
 

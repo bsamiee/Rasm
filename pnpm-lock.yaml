@@ -6373,9 +6373,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
-      '@rasm/benchmark':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/benchmark
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -6865,9 +6862,6 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       '@rasm/testing':
         specifier: workspace:*
         version: link:../testing
