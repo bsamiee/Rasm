@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -21,14 +22,14 @@ public closed record ColorValue {
             Mixed mixed => from start in mixed.From.Literal
                            from end in mixed.To.Literal
                            select start.Mix(end, mixed.Space, (float)mixed.Amount, mixed.Hue),
-            Contrasting contrasting => from over in contrasting.Over.Literal.Map(static over => new Unicolour(over.Configuration, ColourSpace.Rgb, over.Rgb.Tuple))
+            Contrasting contrasting => from over in contrasting.Over.Literal
                                        from candidates in contrasting.Candidates.Traverse(static candidate => candidate.Literal).As()
-                                       from strongest in Optional(candidates.MaxBy(candidate => candidate.Blend(over, BlendMode.Normal).Contrast(over)))
+                                       from strongest in Optional(candidates.MaxBy(candidate => candidate.ContrastOver(over)))
                                        select strongest,
             Relative relative => relative.From.Literal.Map(origin => relative.Shifted(origin.ToSKColorF())),
             Ground or Ink or Fill or Hue or Current or Data => None,
         } || Fallback.Bind(static fallback => fallback.Literal))
-            .Map(color => new Unicolour(color.Configuration, ColourSpace.Rgb, color.Rgb.Tuple, color.Alpha.A * (float)Alpha));
+            .Map(color => color.WithAlpha(color.Alpha.A * (float)Alpha));
 
     // --- [CASES]
 
@@ -78,3 +79,40 @@ public sealed record DataSeries(uint Ordinal) {
 }
 
 public sealed record Stop(ColorValue Color, Fraction At);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class SkiaColors {
+    private static readonly SKRuntimeColorFilterBuilder s_tint = SKRuntimeEffect.BuildColorFilter("""
+        layout(color) uniform half4 tint;
+        half4 main(half4 drawn) {
+            return half4(tint.rgb, 1.0) * (tint.a * drawn.a);
+        }
+        """);
+
+    extension(SKColorF color) {
+        internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
+
+        internal double Contrast(SKColorF ground) => color.ToUnicolour().ContrastOver(ground.ToUnicolour());
+
+        internal SKColorFilter Tinting() => new SKRuntimeEffectUniforms(s_tint.Effect) { ["tint"] = color }.Using(static uniforms => s_tint.Effect.ToColorFilter(uniforms));
+    }
+}
+
+internal static class Unicolours {
+    extension(Unicolour colour) {
+        internal SKColorF ToSKColorF() {
+            Rgb standard = (colour.Configuration == Configuration.Default ? colour : colour.ConvertToConfiguration(Configuration.Default)).Rgb;
+            return new((float)standard.R, (float)standard.G, (float)standard.B, (float)colour.Alpha.A);
+        }
+
+        internal SKColorF Mapped(Configuration gamut) => colour.ConvertToConfiguration(gamut).MapToRgbGamut().ToSKColorF();
+
+        internal Unicolour WithAlpha(double alpha) => new(colour.Configuration, ColourSpace.Rgb, colour.Rgb.Tuple, alpha);
+
+        internal double ContrastOver(Unicolour ground) {
+            Unicolour opaque = ground.WithAlpha(1d);
+            return colour.Blend(opaque, BlendMode.Normal).Contrast(opaque);
+        }
+    }
+}

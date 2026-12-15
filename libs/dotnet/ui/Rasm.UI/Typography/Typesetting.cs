@@ -148,12 +148,13 @@ internal static class Typesetting {
     private const int FirstRightToLeft = 0x0590;
     private const string EmojiScript = "und-Zsye";
 
-    internal static Seq<(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction)> Itemized(Shaping shaping, TextBlock block)
+    internal static Seq<(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, float Visual)> Itemized(Shaping shaping, TextBlock block)
         => block.BaseDirection is TextDirection.LTR && block.StyleRuns.All(static run => run.Style.TextDirection is TextDirection.Auto) && !Bidirectional(block.CodePoints.AsSlice().AsSpan())
             ? (from run in toSeq(block.StyleRuns)
                from face in toSeq(FontFallback.GetFontRuns(run.CodePoints, shaping.Mapper.TypefaceFromStyle(run.Style, ignoreFontVariants: false), run.Style.ReplacementCharacter))
-               select (run.CodePoints.SubSlice(face.Start, face.Length), (TextStyle)run.Style, face.Typeface, TextDirection.LTR)).Strict()
-            : toSeq(block.FontRuns).Map(static run => (run.CodePoints, (TextStyle)run.Style, run.Typeface, run.Direction)).Strict();
+               let text = run.CodePoints.SubSlice(face.Start, face.Length)
+               select (text, (TextStyle)run.Style, face.Typeface, TextDirection.LTR, (float)text.Start)).Strict()
+            : toSeq(block.FontRuns).Map(static run => (run.CodePoints, (TextStyle)run.Style, run.Typeface, run.Direction, run.XCoord)).Strict();
 
     private static bool Bidirectional(ReadOnlySpan<int> points)
         => points.ContainsAnyExceptInRange(0, FirstRightToLeft - 1) && points.ToArray().Any(static point => point >= FirstRightToLeft && UChar.GetDirection(point)
@@ -198,7 +199,7 @@ internal static class Typesetting {
 
     // --- [SHAPES]
 
-    internal static Typeset.Run Shaped(Shaping shaping, Slice<int> text, Slice<int> context, int offset, TextStyle style, SKTypeface typeface, TextDirection direction, CultureInfo culture, FontRunKind kind = FontRunKind.Normal) {
+    internal static Typeset.Run Shaped(Shaping shaping, Slice<int> text, Slice<int> context, int offset, TextStyle style, SKTypeface typeface, TextDirection direction, float visual, CultureInfo culture, FontRunKind kind = FontRunKind.Normal) {
         Font font = shaping.HarfBuzzFont(typeface);
         HarfBuzzSharp.Buffer buffer = shaping.Buffer;
         bool rtl = direction is TextDirection.RTL;
@@ -219,7 +220,7 @@ internal static class Typesetting {
         float[] advances = [.. Enumerable.Range(0, edges.Length - 1).Select(group => TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..edges[group + 1])) + style.LetterSpacing)];
         float[] snapped = style.Cell.Filter(_ => !masked).Map(cell => System.Array.ConvertAll(advances, advance => advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance)).IfNone(advances);
         float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, static (pen, advance) => pen + advance)];
-        return new Typeset.Run(text, style, typeface, direction,
+        return new Typeset.Run(text, style, typeface, direction, visual,
             System.Array.ConvertAll(infos, static info => (ushort)info.Codepoint),
             (SKPoint[])[.. Enumerable.Range(0, advances.Length).SelectMany(group => Enumerable.Range(edges[group], edges[group + 1] - edges[group]).Select(index => new SKPoint(
                 pens[group] + (snapped[group] - advances[group]) / 2f + TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..index)) + at[index].XOffset * scale * em,

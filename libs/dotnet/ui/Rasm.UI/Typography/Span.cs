@@ -1,7 +1,12 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using HarfBuzzSharp;
+using Rasm.UI.Media;
 using Rasm.UI.Parts;
 using Rasm.UI.Styling;
+using SkiaSharp;
 using SuperLinq;
+using Topten.RichTextKit;
 
 namespace Rasm.UI.Typography;
 
@@ -22,5 +27,88 @@ public sealed record Span(string Text) {
         return toSeq(runs.Offsets(0, static (start, run) => start + run.Text.Length, (run, start) => cuts.Filter(at => at > start && at < start + run.Text.Length).AsEnumerable()
                 .Prepend(start).Append(start + run.Text.Length).Window(2, edges => run with { Text = run.Text[(edges[0] - start)..(edges[1] - start)] }))
             .SelectMany(identity).Where(static run => run.Text.Length > 0)).Strict();
+    }
+}
+
+public sealed record TextSelection(string Text, int Anchor, int Focus) {
+    public Option<(int Start, int End)> Marked { get; init; }
+
+    public (int Start, int End) Range => (int.Clamp(int.Min(Anchor, Focus), 0, Text.Length), int.Clamp(int.Max(Anchor, Focus), 0, Text.Length));
+
+    public string Selected => Text[Range.Start..Range.End];
+
+    public TextSelection Inserted(string text) => Replaced(text, text.Length, None);
+
+    public TextSelection Composed(string marked, int caret) => Replaced(marked, int.Clamp(caret, 0, marked.Length), marked.Length is 0 ? None : Some(marked.Length));
+
+    private TextSelection Replaced(string text, int caret, Option<int> marked) {
+        (int start, int end) = Marked.IfNone(Range);
+        return new TextSelection(string.Concat(Text.AsSpan(..start), text, Text.AsSpan(end..)), start + caret, start + caret) { Marked = marked.Map(length => (start, start + length)) };
+    }
+}
+
+public sealed record Halo(ColorValue Color, float Width, float Blur);
+
+public sealed record TextFace : Monoid<TextFace> {
+    public static TextFace Empty { get; } = new();
+
+    public static TextFace Tabular { get; } = new() { Features = HashMap((Tag.Parse("tnum"), 1u)) };
+
+    [SetsRequiredMembers]
+    public TextFace() { }
+
+    private TextFace(Unit _) { }
+
+    public required Option<string> Family { get; init; }
+    public required Option<SKFontStyleWeight> Weight { get; init; }
+    public required Option<SKFontStyleWidth> Width { get; init; }
+    public required Option<bool> Italic { get; init; }
+    public required HashMap<Tag, float> Variations { get; init; }
+    public required Option<float> LetterSpacing { get; init; }
+    public required Option<float> LineHeight { get; init; }
+    public required Option<UnderlineStyle> Underline { get; init; }
+    public required Option<StrikeThroughStyle> StrikeThrough { get; init; }
+    public required Option<FontVariant> Variant { get; init; }
+    public required HashMap<Tag, uint> Features { get; init; }
+    public required HashMap<ushort, ColorValue> Palette { get; init; }
+    public required Option<ColorValue> Background { get; init; }
+    public required Option<Halo> Halo { get; init; }
+    public required Option<float> Stroked { get; init; }
+    public required Option<char> Replacement { get; init; }
+    public required Option<TextDirection> Direction { get; init; }
+
+    public TextFace Combine(TextFace rhs)
+        => new(unit) {
+            Family = rhs.Family | Family,
+            Weight = rhs.Weight | Weight,
+            Width = rhs.Width | Width,
+            Italic = rhs.Italic | Italic,
+            Variations = Variations.AddOrUpdateRange(rhs.Variations),
+            LetterSpacing = rhs.LetterSpacing | LetterSpacing,
+            LineHeight = rhs.LineHeight | LineHeight,
+            Underline = rhs.Underline | Underline,
+            StrikeThrough = rhs.StrikeThrough | StrikeThrough,
+            Variant = rhs.Variant | Variant,
+            Features = Features.AddOrUpdateRange(rhs.Features),
+            Palette = Palette.AddOrUpdateRange(rhs.Palette),
+            Background = rhs.Background | Background,
+            Halo = rhs.Halo | Halo,
+            Stroked = rhs.Stroked | Stroked,
+            Replacement = rhs.Replacement | Replacement,
+            Direction = rhs.Direction | Direction,
+        };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class SeqOffsets {
+    extension<T>(Seq<T> items) {
+        internal Seq<TResult> Offsets<TAt, TResult>(TAt seed, Func<TAt, T, TAt> step, Func<T, TAt, TResult> join) => items.Zip(items.Scan(seed, step), join);
+    }
+}
+
+internal static class TextInfoLists {
+    extension(TextInfo text) {
+        internal string Listed(Seq<string> items) => string.Join($"{text.ListSeparator} ", items);
     }
 }

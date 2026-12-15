@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Reflection;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Rendering;
 using SkiaSharp;
 
@@ -96,4 +98,93 @@ public readonly partial struct Corners {
         Vector4 ratios = Vector4.ConditionalSelect(Vector4.GreaterThan(sides, Vector4.Zero), new Vector4(size.Width, size.Height, size.Width, size.Height) / sides, Vector4.One);
         return new(Clockwise * float.Min(1f, float.Min(float.Min(ratios.X, ratios.Y), float.Min(ratios.Z, ratios.W))));
     }
+}
+
+public closed record Icon {
+
+    // --- [RESOURCES]
+
+    private static readonly Seq<string> s_kinds = ["svg", "json"];
+
+    public static Fin<Icon> Embedded(Assembly assembly, string name) {
+        Seq<(string Light, string Dark)> tried = s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}")).Strict();
+        return tried
+            .Choose(resources => from light in Read(assembly, resources.Light)
+                                 let dark = Read(assembly, resources.Dark)
+                                 select (Icon)new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) { Dark = dark })
+            .Head
+            .ToFin(Fault.Of(UIReason.Missing, tried.Map(static resources => resources.Light)));
+    }
+
+    private static Option<SKData> Read(Assembly assembly, string resource)
+        => Optional(assembly.GetManifestResourceStream(resource)).Map(static stream => stream.Using(static held => SKData.Create(held)));
+
+    // --- [CASES]
+
+    public sealed record Outlined(Shape.Icon Shape) : Icon;
+
+    public sealed record Art(string Key, SKData Light) : Icon {
+        private const double Flare = 0.05d;
+        private static readonly double s_crossover = double.Sqrt((Flare + 1d) * Flare) - Flare;
+
+        public Option<SKData> Dark { get; init; }
+        public bool Tinted { get; init; }
+        public HashMap<string, ColorValue> Classes { get; init; }
+
+        internal bool Animated => Light.AsSpan().TrimStart(" \t\r\n\uFEFF"u8) is [(byte)'{', ..];
+
+        public bool Equals([NotNullWhen(true)] Art? other)
+            => ReferenceEquals(this, other) || (other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal) && Tinted == other.Tinted && Classes == other.Classes
+                && Same(Light, other.Light) && (from one in Dark from shade in other.Dark select Same(one, shade)).IfNone(Dark.IsNone && other.Dark.IsNone));
+
+        public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Dark.IsSome, Tinted);
+
+        internal bool Shaded(SKColorF under) => Dark.IsSome && under.ToUnicolour().RelativeLuminance < s_crossover;
+
+        internal SKData Shown(bool shaded) => shaded ? Dark.IfNone(Light) : Light;
+
+        private static bool Same(SKData one, SKData other) => ReferenceEquals(one, other) || one.AsSpan().SequenceEqual(other.AsSpan());
+    }
+}
+
+public closed record PathEffect {
+    internal bool Timed
+        => this switch {
+            Dash { Drift: not 0f } => true,
+            Dash or Trim or Stamp or Corner => false,
+        };
+
+    internal SKPathEffect? Effect(float width, float clock)
+        => this switch {
+            Dash dash => SKPathEffect.CreateDash([.. dash.Rhythm.Map(beat => beat * width)], dash.Drift * width * clock),
+            Trim { From: var from, To: var to } when from > to => SKPathEffect.CreateTrim((float)to, (float)from, SKTrimPathEffectMode.Inverted),
+            Trim { From: var from, To: var to } => SKPathEffect.CreateTrim((float)from, (float)to),
+            Stamp { Mark.Path: var mark, Advance: var advance } => SKPathEffect.Create1DPath(mark, (float)advance, 0f, SKPath1DPathEffectStyle.Rotate),
+            Corner { Radius: var radius } => SKPathEffect.CreateCorner((float)radius),
+        };
+
+    public sealed record Dash : PathEffect {
+        private Dash(Seq<float> rhythm) => Rhythm = rhythm;
+
+        public Seq<float> Rhythm { get; }
+        public float Drift { get; init; }
+
+        public static Fin<Dash> Validated(Seq<float> rhythm)
+            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f),
+                UIReason.Range, rhythm).Map(_ => new Dash(rhythm));
+    }
+
+    public sealed record Trim(Fraction From, Fraction To) : PathEffect;
+
+    public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect;
+
+    public sealed record Corner(Factor Radius) : PathEffect;
+}
+
+public sealed record Stroke(ColorValue Color) {
+    public Seq<Seq<PathEffect>> Patterns { get; init; }
+    public SKStrokeCap Cap { get; init; } = SKStrokeCap.Round;
+    public SKStrokeJoin Join { get; init; } = SKStrokeJoin.Round;
+
+    internal bool Timed => Patterns.Exists(static cycle => cycle.Exists(static pattern => pattern.Timed));
 }
