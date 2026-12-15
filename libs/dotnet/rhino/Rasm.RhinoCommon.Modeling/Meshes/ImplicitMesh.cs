@@ -1,0 +1,63 @@
+using Rasm.Geometry;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.RhinoCommon.Modeling.Placement;
+using Rhino;
+
+namespace Rasm.RhinoCommon.Modeling.Meshes;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record ImplicitMesh(int Resolution) : IOperation<ScalarField, Shapes<Mesh>> {
+    public int RootSteps { get; init; } = 4;
+
+    public Option<BoundingBox> Within { get; init; }
+
+    public IO<Shapes<Mesh>> Run(Conditions conditions, ScalarField field)
+        => from grid in IO.lift(() =>
+               from sized in Fault.Unless(Resolution is > 0 and < int.MaxValue - 2 && RootSteps > 0, RhinoReason.OutOfRange, (Resolution, RootSteps))
+               from found in Conversions.Required(Within.Map(given => (Box: given, Resolution))
+                   | field.Bounds.Bind(bounds => bounds.Inflated(bounds.ToBoundingBox().Diagonal.MaximumCoordinate / Resolution).ToOption())
+                       .Map(inflated => (Box: inflated.ToBoundingBox(), Resolution: Resolution + 2)))
+               from valid in Fault.Unless(found.Box.IsValid && found.Box.IsDegenerate(0d) is 0, RhinoReason.Invalid, found.Box)
+               select found)
+           from rejected in IO.lift(static () => Atom(0d))
+           from meshed in IO.lift(() => Mesh.CreateFromIsosurface(point => field.Distance(point.ToVector3D()) switch {
+               var distance when double.IsFinite(distance) => distance,
+               var distance => rejected.Swap(_ => distance),
+           }, grid.Box, grid.Resolution, RootSteps))
+           from mesh in double.IsFinite(rejected.Value)
+               ? Products.Of(() => meshed)
+               : IO.lift(() => meshed?.Dispose()).Bind(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, rejected.Value)))
+           select new Shapes<Mesh>(mesh);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class GeometryFields {
+    public static Fin<ScalarField.Moved> Solid(Box box)
+        => from valid in Fault.Unless(box.IsValid, RhinoReason.Invalid, box)
+           from extent in Bounds.Validated(new(box.X.Min, box.Y.Min, box.Z.Min), new(box.X.Max, box.Y.Max, box.Z.Max))
+           from map in Transform.PlaneToPlane(Plane.WorldXY, box.Plane).ToAffine()
+           from moved in ScalarField.Moved.Of(new ScalarField.Box(extent), map, RhinoMath.ZeroTolerance)
+           select moved;
+
+    public static IO<ScalarField> Distance(GeometryBase source)
+        => from measured in source is Extrusion { CapCount: > 0 } extrusion ? Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))) : IO.pure(source)
+           let box = measured.GetBoundingBox(accurate: true)
+           from bounds in IO.lift(() => box.ToBounds())
+           from reachable in IO.lift(() => Closest.Distance(measured, box.Center))
+           select (ScalarField)new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds);
+
+    public static Fin<ScalarField> Signed(Tolerances tolerances, Interior region)
+        => (region switch {
+            Interior.Solid solid => Some<GeometryBase>(solid.Brep),
+            Interior.Closed closed => Some<GeometryBase>(closed.Mesh),
+            Interior.Planar => Option<GeometryBase>.None,
+        })
+            .Traverse(static held => held.GetBoundingBox(accurate: true).ToBounds())
+            .As()
+            .Map(ScalarField (bounds) => new ScalarField.Measured(point => region.Distance(tolerances, point.ToPoint3d()).IfFail(double.NaN), bounds));
+}

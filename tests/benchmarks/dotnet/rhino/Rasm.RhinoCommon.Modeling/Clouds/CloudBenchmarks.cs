@@ -1,12 +1,13 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Modeling.Clouds;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks;
+namespace Rasm.RhinoCommon.Modeling.Benchmarks.Clouds;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Points")]
-public class PointsBenchmarks : IDisposable {
+[BenchmarkCategory("Clouds")]
+public class CloudBenchmarks : IDisposable {
     private readonly PointCloud _cloud = [];
 
     [Params(32, 128)]
@@ -21,12 +22,16 @@ public class PointsBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public (int Count, bool HasNormals) Normals() => RhinoBenchHost.Run(Points.Normals(_cloud, 12)
-        .Map(static cloud => (cloud.Count, cloud.ContainsNormals)).Bracket());
+    public (int Count, bool HasNormals) Normals() {
+        using Shapes<PointCloud> made = RhinoBenchHost.Run(new CloudEdit.Normals(12).Run(ModelingFixtures.Tolerances, _cloud));
+        return (made.Values[0].Count, made.Values[0].ContainsNormals);
+    }
 
     [Benchmark]
-    public (int Above, int Below) Split() => RhinoBenchHost.Run(Points.Split(_cloud, Plane.WorldXY)
-        .Map(static clouds => (clouds.Above.Count, clouds.Below.Count)).Bracket());
+    public (int Above, int Below) Split() {
+        using CloudHalves halves = RhinoBenchHost.Run(new CloudCut(Plane.WorldXY).Run(ModelingFixtures.Tolerances, _cloud));
+        return (halves.Above.Map(static cloud => cloud.Count).IfNone(0), halves.Below.Map(static cloud => cloud.Count).IfNone(0));
+    }
 
     [GlobalCleanup]
     public void Verify() {

@@ -3,32 +3,33 @@ using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Modeling.Meshes;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks;
+namespace Rasm.RhinoCommon.Modeling.Benchmarks.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ScalarFieldsCase(string Name, int Resolution, ScalarField Field) {
+public sealed record ImplicitMeshCase(string Name, int Resolution, ScalarField Field) {
     public override string ToString() => Name;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Modeling")]
-public class ScalarFieldsBenchmarks {
+public class ImplicitMeshBenchmarks {
     private static readonly BoundingBox s_domain = new(new Point3d(-4d, -4d, -4d), new Point3d(4d, 4d, 4d));
     private (int Vertices, int Faces) _expected;
 
     [ParamsSource(nameof(Cases))]
-    public ScalarFieldsCase Case { get; init; } = Cases().First();
+    public ImplicitMeshCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<ScalarFieldsCase> Cases()
+    public static IEnumerable<ImplicitMeshCase> Cases()
         => from field in Seq<(string Label, ScalarField Value)>(("gyroid", new ScalarField.Level(static p =>
                    DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y)
                    + DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z)
                    + DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X))), ("csg", Composite()))
            from resolution in Seq(32, 128)
-           select new ScalarFieldsCase(string.Create(CultureInfo.InvariantCulture, $"{field.Label}-{resolution}"), resolution, field.Value);
+           select new ImplicitMeshCase(string.Create(CultureInfo.InvariantCulture, $"{field.Label}-{resolution}"), resolution, field.Value);
 
     [GlobalSetup]
     public void Prepare() {
@@ -38,8 +39,8 @@ public class ScalarFieldsBenchmarks {
 
     [Benchmark]
     public (int Vertices, int Faces) Isosurface() {
-        using Mesh mesh = RhinoBenchHost.Run(ScalarFields.Isosurface(Case.Field, Case.Resolution, rootFindingSteps: 4, Some(s_domain)));
-        return (mesh.Vertices.Count, mesh.Faces.Count);
+        using Shapes<Mesh> made = RhinoBenchHost.Run(new ImplicitMesh(Case.Resolution) { RootSteps = 4, Within = Some(s_domain) }.Run(ModelingFixtures.Tolerances, Case.Field));
+        return (made.Values[0].Vertices.Count, made.Values[0].Faces.Count);
     }
 
     [GlobalCleanup]
