@@ -12,16 +12,16 @@ from refurb_taraz.readers import ErrorNameReaders
 RULES = (ErrorNameReaders,)
 CASES = frozendict(
     nested_readers=dedent("""\
-        def _within(value: float) -> float:  # expect: TRZ106 `_within` `nested_readers.summed` "one reader"
-            return value * 2.0
+        def _within(value: float) -> int:  # expect: TRZ106 `_within` `round` `nested_readers.summed` "one reader"
+            return round(value)
 
-        def _beyond(value: float) -> float:  # expect: TRZ106 `_beyond` `nested_readers.counted` "one reader"
-            return value * 3.0
+        def _beyond(value: float) -> float:  # expect: TRZ106 `_beyond` `abs` `nested_readers.counted` "one reader"
+            return abs(value)
 
         def _shared(value: float) -> float:
             return value * 4.0
 
-        def _layered(values: list[float]) -> float:  # expect: TRZ106 `_layered` `nested_readers.layered` "one reader"
+        def _layered(values: list[float]) -> float:
             total = 0.0
             for value in values:
                 if value:
@@ -34,6 +34,13 @@ CASES = frozendict(
 
         def _unread(value: float) -> float:  # expect: TRZ106 `_unread` "no reader, delete"
             return value
+
+        def _kind(value: float) -> str:
+            match value:
+                case 0.0:
+                    return "zero"
+                case _:
+                    return "other"
 
         def summed(rows: list[list[float]], flag: bool) -> float:
             total = 0.0
@@ -54,6 +61,9 @@ CASES = frozendict(
 
         def layered(values: list[float]) -> float:
             return _layered(values) + _twice(_twice(1.0))
+
+        def kinds(values: list[float]) -> tuple[str, ...]:
+            return tuple(_kind(value) for value in values)
     """),
     _shapes=dedent("""\
         def _hidden(value: float) -> float:
@@ -107,7 +117,7 @@ CASES = frozendict(
             first: _SHARED_ANNOT
             second: _SHARED_ANNOT
 
-            def _only_once(self, value: int) -> int:  # expect: TRZ106 `_only_once` `class_members._Helper.run` "one reader"
+            def _only_once(self, value: int) -> int:
                 return value + 1
 
             def _never_read(self, value: int) -> int:  # expect: TRZ106 `_never_read` "no reader, delete"
@@ -119,11 +129,82 @@ CASES = frozendict(
             def run(self, value: int) -> int:
                 return self._only_once(value) + self._shared_step(value)
 
-            def other(self, value: int) -> int:
+            def other(self, value: int) -> int:  # expect: TRZ106 `other` `self._shared_step` `class_members.entry` "one reader"
                 return self._shared_step(value)
 
         def entry(helper: _Helper) -> int:
             return helper.run(1) + helper.other(2)
+    """),
+    private_classes=dedent("""\
+        import ast
+        import json
+        from typing import Any, ClassVar, override, Protocol
+
+        import msgspec
+
+        class _Box(msgspec.Struct, frozen=True):
+            plain: str
+
+            @classmethod  # expect: TRZ106 `of` `cls` `private_classes.boxed` "one reader"
+            def of(cls, *, plain: str) -> _Box:
+                return cls(plain=plain)
+
+        class Base:
+            def step(self) -> int:
+                return 0
+
+        class _Step(Base):
+            @override
+            def step(self) -> int:
+                return 1
+
+        class _Visitor(ast.NodeVisitor):
+            def visit_Name(self, node: ast.Name) -> None:
+                print(node.id)
+
+        class _Sink:
+            def write(self, text: str) -> int:
+                return len(text)
+
+        class Handler(Protocol):
+            def opened(self) -> None: ...
+
+            def closed(self) -> None: ...
+
+        def served(handler: Handler | object) -> None:
+            print(handler)
+
+        class _Partial:
+            def opened(self) -> None:
+                print(self)
+
+        class _Emitter:
+            factor: ClassVar[float] = 1.0
+
+            def scaled(self, value: float) -> float:
+                return value * self.factor
+
+        class _Sphere(_Emitter):
+            factor = 4.0
+
+        class _Callbacks:
+            def on_event(self, name: bytes) -> None:
+                print(name)
+
+        class _Transformer(Any):
+            @override
+            def leave_Import(self, node: object) -> object:
+                return node
+
+            def leave_Name(self, node: object) -> object:
+                return node
+
+        def boxed(host: Any) -> tuple[object, ...]:
+            _Visitor().visit(ast.parse("x"))
+            host(_Callbacks())
+            json.dump({}, _Sink())
+            served(_Partial()), served(_Partial())
+            return _Box.of(plain="x"), _Step().step(), _Transformer(), _Sphere().scaled(1.0)
     """),
     rebuilt_constants=dedent("""\
         _FOLDED = 42  # expect: TRZ106 `_FOLDED` `rebuilt_constants.read` "one reader"
@@ -189,7 +270,8 @@ REPAIRS = frozendict(
 def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A name reports by the readers the build graph gives it, each message naming its kind.
 
-    A function one unit reads once reports with the unit to rebuild, whatever the nesting of its read or the depth of its body, and one read twice in its unit or one two units read passes.
+    A function forwarding its parameters that one unit reads once reports with its callee and the unit to call it from, whatever the nesting of its read, and one read twice in its unit, one two units read, and a stage or per-element decision doing more than forward pass.
+    A public member of a private class reads as a private member, and an override, a member a subclass redeclares, a member of a protocol a parameter names where a call passes its class, a member of a class passed to an untyped callee, and a member of a host subclass or of a class with an unresolved base pass.
     An unread private function reports for deletion.
     A private name another module imports or reads through a module alias reports there, a private module's export no other file reads reports at its `__all__`, and an export read under an import alias or a public module's export passes.
     """

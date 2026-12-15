@@ -1,4 +1,4 @@
-"""Package-internal module names and private class members whose readers, counted across every file of the run, number one, and private-module exports no other file reads."""
+"""Package-internal module constants and forwarding functions, private class members, and members of private classes whose readers, counted across every file of the run, number one, and private-module exports no other file reads."""
 
 from collections import Counter
 from collections.abc import Iterable
@@ -8,6 +8,7 @@ from typing import override, Self
 import msgspec
 from mypy.nodes import (
     AssignmentStmt,
+    AwaitExpr,
     BytesExpr,
     CallExpr,
     ClassDef,
@@ -16,6 +17,7 @@ from mypy.nodes import (
     Decorator,
     EllipsisExpr,
     Expression,
+    ExpressionStmt,
     FloatExpr,
     FuncDef,
     IfStmt,
@@ -26,20 +28,23 @@ from mypy.nodes import (
     Node,
     OpExpr,
     OverloadedFuncDef,
+    ReturnStmt,
     Statement,
     StrExpr,
     TempNode,
     TupleExpr,
+    TypeInfo,
     UnaryExpr,
     Var,
 )
-from mypy.types import Type
+from mypy.semanal_shared import find_dataclass_transform_spec
+from mypy.types import AnyType, Instance, Type, TypeOfAny, TypeType
 from mypy.util import correct_relative_import
 
 from .edits import Edit
 from .rules import File, Rule
-from .symbols import fullname, resolved
-from .traversal import inert, walked
+from .symbols import classed, formals, fullname, resolved, typed
+from .traversal import inert, steps, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -96,6 +101,34 @@ def _assigned(statement: Statement, /) -> tuple[tuple[NameExpr, Expression], ...
             return ()
 
 
+def _hosted(info: TypeInfo, modules: frozenset[str], /) -> bool:
+    """Whether a class derives from a host type: a class outside the run declaring members its host calls back, which builtins and record bases declare none of."""
+    return any(
+        _hosted(base, modules)
+        if base.module_name in modules
+        else base.module_name != "builtins"
+        and base.dataclass_transform_spec is None
+        and find_dataclass_transform_spec(base) is None
+        and any(not name.startswith("__") for held in base.mro if held.module_name != "builtins" for name in held.names)
+        for base in (instance.type for instance in info.bases)
+    )
+
+
+def _forwarded(declaration: Node, /) -> CallExpr | None:
+    """Call a function or method makes as its one step, passing every parameter past its receiver through unchanged and in order, none where it does more."""
+    function = declaration.func if isinstance(declaration, Decorator) else declaration
+    match function, steps(function) if isinstance(function, FuncDef) else ():
+        case (
+            FuncDef(arguments=arguments, info=info, is_static=static),
+            [ReturnStmt(expr=(CallExpr() as call) | AwaitExpr(expr=CallExpr() as call)) | ExpressionStmt(expr=(CallExpr() as call) | AwaitExpr(expr=CallExpr() as call))],
+        ) if [(argument.variable, argument.kind.is_star()) for argument in arguments[bool(info) and not static :]] == [
+            (argument.node if isinstance(argument, NameExpr) else None, kind.is_star()) for argument, kind in zip(call.args, call.arg_kinds)
+        ]:
+            return call
+        case _:
+            return None
+
+
 def _units(statement: Statement, /) -> tuple[tuple[str | int | None, Node, bool], ...]:
     """Parts of a module statement, each with its reader and whether it holds names as values."""
     match statement:
@@ -118,20 +151,23 @@ def _units(statement: Statement, /) -> tuple[tuple[str | int | None, Node, bool]
 
 
 class ErrorNameReaders(Rule):
-    """Package-internal module function or constant, or private class member, read once by one function, method, or statement across the member or by none, a private name another file reads, or a private module's `__all__` name no other file reads.
+    """Package-internal constant or forwarding function, of a module or a class, read once by one function, method, or statement across the member or by none, a private name another file reads, or a private module's `__all__` name no other file reads.
 
-    Candidates are module functions, constants, and private class members no base declares, each read under the scope mypy resolves for it: its module, or the class whose body declares a member read through an instance, a class, or `self`.
+    Candidates are module constants and functions, private class members, and members of a private class, each read under the scope mypy resolves for it: its module, or the class whose body declares a member read through an instance, a class, or `self`.
+    A function or method reports one reader only where it forwards, its one step a call passing every parameter past its receiver through unchanged, as a function doing more names a decision or stage and reports only where private and unread.
+    A member overriding a base or protocol member, marked `@override`, or redeclared by a subclass, a member a protocol declares where a call passes its class to a parameter naming that protocol, and every member of a class a call passes to a callee mypy cannot type are no candidates.
+    Members of an enum, a protocol, a class deriving from a host type outside the run, or a class with a base mypy cannot resolve are no candidates.
     A name an entry exports, an `__all__` name of a module an entry exports or of a module with no private path part, a class field an annotation declares, and a constant each read builds again with a reader outside import time are no candidates.
 
     Bad:
 
     ```
-    def _scaled(value: float) -> float:
-        return value * 2.0
+    def _rounded(value: float) -> int:
+        return round(value)
 
 
     def area(width: float, height: float) -> float:
-        return _scaled(width) * height
+        return _rounded(width) * height
 
 
     __all__ = ["area", "helper"]
@@ -141,7 +177,7 @@ class ErrorNameReaders(Rule):
 
     ```
     def area(width: float, height: float) -> float:
-        return width * 2.0 * height
+        return round(width) * height
 
 
     __all__ = ["area"]
@@ -157,7 +193,22 @@ class ErrorNameReaders(Rule):
         """Reports a candidate read once, a private candidate nothing reads, another module's private name the file imports or reads through that module, and a private module's `__all__` name no other file reads."""
         node, module, project = file.tree, file.tree.fullname, file.project
         entry = node.is_package_init_file()
-        deferred = file.version >= (3, 14) or node.is_future_flag_set("annotations")
+        contracts = frozenset((
+            *(
+                (info.fullname, name)
+                for call in file.nodes(CallExpr)
+                for passed in ({index: info for index, info in enumerate(map(classed, call.args)) if info is not None and info.module_name == module},)
+                if passed
+                for callee in (typed(call.callee),)
+                for index, members in (dict.fromkeys(passed, (AnyType(TypeOfAny.special_form),)) if callee is None or isinstance(callee, AnyType) else formals(call)).items()
+                if index in passed
+                for info in (passed[index],)
+                for member in members
+                for protocol in (member.item if isinstance(member, TypeType) else member,)
+                for name in (info.names if isinstance(protocol, AnyType) else protocol.type.protocol_members if isinstance(protocol, Instance) and protocol.type.is_protocol else ())
+            ),
+            *((base.fullname, name) for found in file.nodes(ClassDef) for base in found.info.mro[1:] for name in found.info.names),
+        ))
         declared = tuple(
             ((scope, name), declaration, value)
             for scope, info, body in (() if entry else ((module, None, node.defs), *((found.info.fullname, found.info, found.defs.body) for found in node.defs if isinstance(found, ClassDef))))
@@ -172,7 +223,13 @@ class ErrorNameReaders(Rule):
             if (
                 not name.startswith("__")
                 if info is None
-                else not info.is_enum and name.startswith("_") and not name.endswith("_") and not info.names[name].plugin_generated and not any(name in base.names for base in info.mro[1:])
+                else (name.startswith("_") or info.name.startswith("_"))
+                and not name.endswith("_")
+                and not (info.is_enum or info.is_protocol or info.fallback_to_any or info.names[name].plugin_generated)
+                and not (isinstance(member := declaration.func if isinstance(declaration, Decorator) else declaration, FuncDef) and member.is_explicit_override)
+                and not any(name in base.names for base in info.mro[1:])
+                and (info.fullname, name) not in contracts
+                and not _hosted(info, project.modules)
             )
         )
         callees = frozenset(call.callee for call in file.nodes(CallExpr))
@@ -195,7 +252,9 @@ class ErrorNameReaders(Rule):
             (
                 cls.at(
                     declaration,
-                    f"`{name}` has one reader, rebuild `{use.reader if isinstance(use.reader, str) else f'{module}:{use.reader}'}` to perform its steps and delete it",
+                    f"`{name}` has one reader, rebuild `{reader}` to perform its steps and delete it"
+                    if call is None
+                    else f"`{name}` forwards its parameters to `{file.text(call.callee)}` for one reader, call it in `{reader}` and delete `{name}`",
                     file.inlined(declaration, declaration.node, file.text(value))
                     if value is not None
                     and isinstance(declaration, NameExpr)
@@ -205,18 +264,21 @@ class ErrorNameReaders(Rule):
                     else (),
                 )
                 for (scope, name), declaration, value in declared
+                for call in (_forwarded(declaration),)
+                if value is not None or call is not None
                 if (scope, name) not in project.imported
                 if (project.loads.get((module, name), 0) <= len(reads.get((scope, name), ())) if scope == module else project.members.get(name, frozenset()) <= {module})
-                for uses in ((*reads.get((scope, name), ()), *(_Read(reader=line) for line in project.annotations.get((scope, name), ()) if deferred or declaration.line < line)),)
+                for uses in ((*reads.get((scope, name), ()), *(_Read(reader=line) for line in project.annotations.get((scope, name), ()) if file.deferred or declaration.line < line)),)
                 if len(uses) == 1
                 for use in uses
                 if use.reader not in {None, f"{scope}.{name}"}
+                for reader in (use.reader if isinstance(use.reader, str) else f"{module}:{use.reader}",)
                 if (not use.value if value is None else (isinstance(use.reader, int) or not _rebuilt(value)) and not (use.compared and _inexact(value)))
             ),
             (
                 cls.at(declaration, f"`{name}` has no reader, delete it", (Edit.of(declaration),) if name not in project.spelled and not computed and (value is None or inert(value)) else ())
                 for (scope, name), declaration, value in declared
-                if name.startswith("_") and (scope, name) not in project.imported and (scope, name) not in project.annotations
+                if (name.startswith("_") or (scope != module and scope.rpartition(".")[2].startswith("_"))) and (scope, name) not in project.imported and (scope, name) not in project.annotations
                 if ((module, name) not in project.loads if scope == module else (scope, name) not in reads and name not in project.members)
             ),
             (

@@ -27,11 +27,10 @@ from mypy.nodes import (
 )
 from refurb.checks.common import is_true_literal
 
-from .consumption import populations
 from .edits import Edit
 from .patterns import captured
 from .rules import File, Rule
-from .symbols import classed, fullname, resolved
+from .symbols import based, fullname, resolved
 from .traversal import inert, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -68,7 +67,7 @@ def _unobserved(generator: GeneratorExpr, /) -> bool:
     """Whether stopping early shows: each source is a collection, whose iteration leaves nothing consumed, and each element and condition is inert."""
     return (
         not any(generator.is_async)
-        and all((info := classed(sequence)) is not None and info.has_base("typing.Collection") for sequence in generator.sequences)
+        and all(based(sequence, "typing.Collection") for sequence in generator.sequences)
         and all(map(inert, (generator.left_expr, *generator.sequences[1:], *chain.from_iterable(generator.condlists))))
     )
 
@@ -144,9 +143,7 @@ class ErrorMaterializedTest(Rule):
             written = frozenset(
                 chain(chain.from_iterable(map(declared, chain.from_iterable(walked(part, *_BINDERS) for part in parts))), (found.node for index in indices for found in walked(index, NameExpr)))
             )
-            fixed = (
-                (info := classed(named)) is not None and info.has_base("typing.Collection") and not any(map(info.has_base, ("typing.MutableSequence", "typing.MutableSet", "typing.MutableMapping")))
-            )
+            fixed = based(named, "typing.Collection") and not based(named, "typing.MutableSequence", "typing.MutableSet", "typing.MutableMapping")
             mutated = not fixed and any(isinstance(call.callee, MemberExpr) and resolved(call.callee.expr) == resolved(named) for part in parts for call in walked(part, CallExpr))
             return inert(named if captured(items, *_COLLECTIONS) is named else items) and not mutated and not any(found.node in written - own for found in walked(items, NameExpr))
 
@@ -187,7 +184,7 @@ class ErrorMaterializedTest(Rule):
             if found in comparisons and hoisted(held["items"], named, parts, indices)
         )
         members = tuple((found, member(held["items"])) for found, held in tests if found not in rebuilt and _built(held["items"]))
-        counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in populations(file) if (held := counted(count)) is not None)
+        counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in file.populations if (held := counted(count)) is not None)
         truths = ((found, existing(coerced.get(found, found), found, "")) for found in file.truths if _built(found))
         return chain(
             (

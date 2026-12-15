@@ -10,9 +10,8 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, BreakStmt, BytesExpr, CallExpr, Context, Expression, ForStmt, GeneratorExpr, IntExpr, ListComprehension, ListExpr, ReturnStmt, StarExpr, StrExpr, TupleExpr
 from refurb.checks.common import is_true_literal
 
-from .consumption import COPIES, firsts
 from .patterns import captured
-from .rules import File, Rule
+from .rules import COPIES, File, Rule
 from .symbols import fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -74,7 +73,7 @@ class ErrorUnorderedEntry(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each listing read at an index, through `next` or `pop`, as the last item of an unpacking, or by a loop leaving at its first entry."""
         taken: Iterable[tuple[Context, Expression]] = chain(
-            firsts(file),
+            file.firsts,
             ((found, held["source"]) for found, held in file.matches("source.pop()", "source.pop(index)")),
             ((found, held["source"]) for found, held in file.matches("source[index]", "source[-index]") if isinstance(held["index"], IntExpr)),
             (

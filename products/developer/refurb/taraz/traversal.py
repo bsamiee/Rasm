@@ -14,6 +14,7 @@ from mypy.nodes import (
     CallExpr,
     ConditionalExpr,
     Expression,
+    ExpressionStmt,
     FuncItem,
     GeneratorExpr,
     ListComprehension,
@@ -22,6 +23,8 @@ from mypy.nodes import (
     OpExpr,
     SetComprehension,
     StarExpr,
+    Statement,
+    StrExpr,
     TemplateStrExpr,
     TupleExpr,
     TypeFormExpr,
@@ -140,6 +143,13 @@ def paired(target: Expression, value: Expression | None, /) -> tuple[tuple[Expre
             return ((target, value),)
 
 
+def steps(function: FuncItem, /) -> tuple[Statement, ...]:
+    """Statements of a function body past its docstring."""
+    match function.body.body:
+        case [ExpressionStmt(expr=StrExpr()), *rest] | rest:
+            return tuple(rest)
+
+
 def fields(node: Node, /) -> tuple[object, ...]:
     """Values a node states, in the order its class patterns bind them, with the asynchronous flags mypy leaves out, less its own note that a starred item may stand there."""
     return (node.expr,) if isinstance(node, StarExpr) else (*(getattr(node, name) for name in getattr(node, "__match_args__", ())), *getattr(node, "is_async", ()))
@@ -181,4 +191,4 @@ def _childless(_node: TypeFormExpr | None, _visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("bound", "descended", "evaluated", "fields", "inert", "paired", "same", "walked")
+__all__ = ("bound", "descended", "evaluated", "fields", "inert", "paired", "same", "steps", "walked")

@@ -1,16 +1,15 @@
-"""TRZ112, TRZ113, TRZ122, TRZ123, and TRZ124 distinguish record fields, owned state, and descriptor bindings."""
+"""TRZ112, TRZ122, and TRZ124: mutable record fields, properties forwarding another object's state, and partials bound as methods."""
 
 from textwrap import dedent
 
+import pytest
 from refurb_taraz.forwarding import ErrorForwardingProperty
-from refurb_taraz.module_cells import ErrorModuleCell
 from refurb_taraz.partials import ErrorPartialAttribute
-from refurb_taraz.sentinels import ErrorIdentitySentinel
 from refurb_taraz.structs import ErrorMutableStruct
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorForwardingProperty, ErrorIdentitySentinel, ErrorModuleCell, ErrorMutableStruct, ErrorPartialAttribute)
+RULES = (ErrorForwardingProperty, ErrorMutableStruct, ErrorPartialAttribute)
 CASES = frozendict(
     record=dedent("""\
         from collections.abc import Mapping
@@ -69,23 +68,6 @@ CASES = frozendict(
 
             relay = property(attrgetter("state.number"))  # expect: TRZ122 `relay`
     """),
-    scope=dedent("""\
-        import os
-        from collections import deque as queue
-
-        if os.name == "posix":
-            pending: queue[int] = queue()  # expect: TRZ113 "module cell"
-
-        missing = object()  # expect: TRZ123 `missing` `Nothing`
-
-        class Item:
-            def __init__(self) -> None:
-                self.pending: list[int] = []
-
-        def owned() -> tuple[list[int], object]:
-            pending: list[int] = []
-            return pending, object()
-    """),
     descriptors=dedent("""\
         from functools import partial
 
@@ -106,10 +88,32 @@ CASES = frozendict(
             local("local", 2)
     """),
 )
+REPAIRS = frozendict(
+    bound=(
+        dedent("""\
+            from functools import partial
+
+            class Codec:
+                decode = partial(int, base=2)
+        """),
+        dedent("""\
+            from functools import partial
+
+            class Codec:
+                decode = staticmethod(partial(int, base=2))
+        """),
+    )
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_state_and_behavior_report_at_the_binding_that_owns_them(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
-    """Distinguishes immutable records, nontrivial accessors, local state, and explicitly unbound descriptors."""
+def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+    """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report, and a nontrivial accessor, a `staticmethod` partial, and a local partial pass."""
     assert unmatched[case] == ((), ())
+
+
+@pytest.mark.parametrize("version", ["3.13"], scope="module")
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """A class attribute holding a `partial` stays unbound below Python 3.14, where `partial` is no method descriptor."""
+    assert repaired[repair] == REPAIRS[repair][1]

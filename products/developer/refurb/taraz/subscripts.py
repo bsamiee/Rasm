@@ -4,12 +4,11 @@ from collections.abc import Iterable
 import ctypes
 from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, NameExpr, RefExpr, TypeAlias
-from mypy.types import get_proper_type, Instance
+from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, NameExpr, RefExpr
 
 from .edits import Edit
 from .rules import File, Rule
-from .symbols import fullname
+from .symbols import fullname, named
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,13 +41,6 @@ class ErrorUnsubscriptableBuiltin(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each assigned value or base class subscripting such a class or an alias of one, under the name typeshed declares it by at the checked version."""
 
-        def named(reference: RefExpr) -> str:
-            match reference.node:
-                case TypeAlias(target=target) if isinstance(proper := get_proper_type(target), Instance):
-                    return proper.type.fullname
-                case _:
-                    return reference.fullname
-
         def declared(statement: AssignmentStmt) -> tuple[Edit, ...]:
             match statement.lvalues:
                 case [NameExpr(name=name)]:
@@ -64,5 +56,5 @@ class ErrorUnsubscriptableBuiltin(Rule):
         return (
             cls.at(value, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted", edits)
             for value, edits in sites
-            if isinstance(value, IndexExpr) and isinstance(value.base, RefExpr) and (name := named(value.base)) in _UNSUBSCRIPTABLE
+            if isinstance(value, IndexExpr) and isinstance(value.base, RefExpr) and (name := info.fullname if (info := named(value.base.node)) is not None else value.base.fullname) in _UNSUBSCRIPTABLE
         )

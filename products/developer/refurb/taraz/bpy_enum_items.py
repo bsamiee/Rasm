@@ -7,7 +7,7 @@ from mypy.nodes import MemberExpr, NameExpr, TupleExpr
 
 from .edits import Edit
 from .rules import File, Rule
-from .symbols import classed
+from .symbols import based
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -49,6 +49,5 @@ class ErrorEnumItemWithoutValue(Rule):
             if isinstance(head := found.items[0] if found.items else None, MemberExpr)
             and isinstance(receiver := head.expr, NameExpr)
             and tuple(item.name if isinstance(item, MemberExpr) and isinstance(item.expr, NameExpr) and item.expr.node is receiver.node else "" for item in found.items) in {_FIELDS[:3], _FIELDS[:4]}
-            and (info := classed(receiver)) is not None
-            and info.has_base("bpy.types.EnumPropertyItem")
+            and based(receiver, "bpy.types.EnumPropertyItem")
         )

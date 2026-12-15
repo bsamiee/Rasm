@@ -1,42 +1,17 @@
 """Values iterated while they can hold `Nothing` or `Error`."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from itertools import chain, repeat
 from typing import override, Self
 
-import expression
-from mypy.argmap import map_actuals_to_formals
-from mypy.erasetype import erase_typevars
 from mypy.maptype import map_instance_to_supertype
-from mypy.nodes import (
-    ArgKind,
-    AssignmentStmt,
-    CallExpr,
-    ComparisonExpr,
-    Decorator,
-    DictionaryComprehension,
-    Expression,
-    ForStmt,
-    GeneratorExpr,
-    ListExpr,
-    OverloadedFuncDef,
-    RefExpr,
-    StarExpr,
-    TupleExpr,
-    TypeInfo,
-    YieldFromExpr,
-)
+from mypy.nodes import ArgKind, AssignmentStmt, CallExpr, ComparisonExpr, DictionaryComprehension, Expression, ForStmt, GeneratorExpr, ListExpr, StarExpr, TupleExpr, TypeInfo, YieldFromExpr
 from mypy.subtypes import is_subtype
-from mypy.typeops import type_object_type
-from mypy.types import AnyType, CallableType, flatten_nested_unions, FunctionLike, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeOfAny
+from mypy.types import AnyType, flatten_nested_unions, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeOfAny
 from refurb.checks.common import stringify
 
 from .rules import File, Rule
-from .symbols import fullname, typed
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
+from .symbols import EMPTY, formals, typed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -47,7 +22,7 @@ def _typed(expression: Expression, /) -> Type:
 
 
 def _held(found: Type, /) -> tuple[TypeInfo, ...]:
-    return tuple(item.type for item in map(get_proper_type, flatten_nested_unions([found])) if is_named_instance(item, _EMPTY))
+    return tuple(item.type for item in map(get_proper_type, flatten_nested_unions([found])) if is_named_instance(item, EMPTY))
 
 
 def _iterating(info: TypeInfo, /) -> bool:
@@ -77,34 +52,13 @@ def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[E
 
 
 def _passed(call: CallExpr, /) -> tuple[tuple[Expression, Type], ...]:
-    """Arguments a call's matched signature takes as an iterable, the signature a class's constructor or the function, overload set, or decorated function its callee resolves to."""
+    """Arguments a call's matched signature takes as an iterable."""
     actuals = tuple(map(_typed, call.args))
-    callee, declared = typed(call.callee), call.callee.node if isinstance(call.callee, RefExpr) else None
-    signatures = (
-        made.items
-        for made in (
-            type_object_type(callee) if isinstance(callee, TypeInfo) else callee,
-            get_proper_type(declared.type) if isinstance(declared, OverloadedFuncDef | Decorator) and declared.type else None,
-        )
-        if isinstance(made, FunctionLike)
-    )
-
-    def formals(signature: CallableType) -> Mapping[int, tuple[Type, ...]]:
-        """Members of each argument's declared type that accept it, none where the signature does not take the call."""
-        mapped = map_actuals_to_formals(call.arg_kinds, call.arg_names, signature.arg_kinds, signature.arg_names, actuals.__getitem__)
-        fits = sorted(chain.from_iterable(mapped)) == list(range(len(actuals))) and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
-        accepted = {
-            index: tuple(member for member in map(get_proper_type, flatten_nested_unions([erase_typevars(formal)])) if is_subtype(actuals[index], member))
-            for indices, formal in zip(mapped, signature.arg_types)
-            for index in indices
-        }
-        return accepted if fits and all(accepted.values()) else {}
-
-    selected = next(filter(None, map(formals, next(signatures, ()))), {}) if any(map(_held, actuals)) else {}
+    selected = formals(call) if any(map(_held, actuals)) else {}
     return tuple(
         (argument, actual)
         for index, (argument, actual, kind) in enumerate(zip(call.args, actuals, call.arg_kinds))
-        if kind is ArgKind.ARG_STAR or (index in selected and all(isinstance(member, Instance) and _iterating(member.type) for member in selected[index]))
+        if kind is ArgKind.ARG_STAR or (index in selected and all(isinstance(member, Instance) and _iterating(member.type) for member in selected[index] if is_subtype(actual, member)))
     )
 
 

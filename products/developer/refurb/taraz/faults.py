@@ -5,16 +5,14 @@ from functools import cache
 from itertools import chain
 from typing import override, Self
 
-import expression
 from mypy.nodes import Decorator, FuncDef, OverloadedFuncDef, TypeAlias, TypeInfo
 from mypy.types import CallableType, get_proper_type, Instance, TupleType, Type, TypeAliasType, UnionType, UnpackType
 
 from .rules import File, Rule
-from .symbols import fullname
+from .symbols import EMPTY, fullname
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_RESULTS = frozenset(map(fullname, (expression.Nothing, expression.Error)))
 _REJECTED = frozenset(map(fullname, (str, Exception, BaseException)))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -36,7 +34,7 @@ def _faults(declared: TypeAlias | FuncDef | Type, /, *within: Type) -> tuple[Typ
             return tuple(info for info in _faults(get_proper_type(named)) if info not in owned)
         case TypeAliasType() as named, _ if named not in within:
             return _faults(get_proper_type(named), *within, named)
-        case Instance(type=info, args=[error]) as owner, () if info.fullname in _RESULTS:
+        case Instance(type=info, args=[error]) as owner, () if info.fullname in EMPTY:
             return _faults(error, owner)
         case Instance(type=info), (_, *_) if info.fullname in _REJECTED:
             return (info,)

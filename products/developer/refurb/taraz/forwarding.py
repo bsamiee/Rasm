@@ -17,7 +17,6 @@ from mypy.nodes import (
     Decorator,
     DelStmt,
     Expression,
-    ExpressionStmt,
     FuncDef,
     LambdaExpr,
     MemberExpr,
@@ -34,6 +33,7 @@ from refurb.checks.common import is_equivalent
 
 from .rules import File, Rule
 from .symbols import fullname
+from .traversal import steps
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,13 +42,6 @@ _PROPERTIES = frozenset((fullname(property), fullname(enum.property), fullname(t
 _GETTER = f"{operator.__name__}.attrgetter"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _steps(function: FuncDef, /) -> tuple[Statement, ...]:
-    """Statements of a function body past its docstring."""
-    match function.body.body:
-        case [ExpressionStmt(expr=StrExpr()), *rest] | rest:
-            return tuple(rest)
 
 
 def _forwarded(value: Expression, owner: str, /, *, cached: bool) -> bool:
@@ -98,7 +91,7 @@ class ErrorForwardingProperty(Rule):
 
         def plain(target: Expression, accessor: Decorator) -> bool:
             """Whether a setter or deleter only assigns its value to the forwarded member or deletes it."""
-            match accessor.func.arguments, _steps(accessor.func):
+            match accessor.func.arguments, steps(accessor.func):
                 case [_, value], (AssignmentStmt(lvalues=[written], rvalue=NameExpr(name=name)),) if name == value.variable.name:
                     return is_equivalent(written, target)
                 case [_], (DelStmt(expr=deleted),):
@@ -129,7 +122,7 @@ class ErrorForwardingProperty(Rule):
                     return ((statement, name, read),) if read is not None and {"fget", "doc"}.issuperset(slots) else ()
                 case _:
                     return ()
-            match function.arguments, _steps(function):
+            match function.arguments, steps(function):
                 case [parameter], (ReturnStmt(expr=Expression() as returned),) if (
                     all(isinstance(decorator, RefExpr) and (decorator.fullname in _PROPERTIES or decorator.fullname in OVERRIDE_DECORATOR_NAMES) for decorator in decorators)
                     and _forwarded(returned, parameter.variable.name, cached=any(isinstance(decorator, RefExpr) and decorator.fullname == _CACHED for decorator in decorators))

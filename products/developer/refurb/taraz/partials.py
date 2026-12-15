@@ -9,7 +9,7 @@ from mypy.nodes import AssignmentStmt, CallExpr, ClassDef, Decorator, DictExpr, 
 
 from .edits import Edit
 from .rules import File, Rule
-from .symbols import classed, fullname
+from .symbols import based, fullname
 from .traversal import bound, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -85,12 +85,7 @@ class ErrorPartialAttribute(Rule):
         )
         assigned = ((value, True) for _, target, value in file.bindings if value is not None and isinstance(target, MemberExpr) and owner(target.expr))
         called = ((value, True) for name, call in file.calls(("builtins.setattr", "builtins.type")) for value in installed(name, call))
-        partials = (
-            (part, undecided)
-            for value, undecided in chain(assigned, called, attributes)
-            for part in bound((value,))
-            if isinstance(part, CallExpr) and (info := classed(part)) is not None and info.has_base(_PARTIAL)
-        )
+        partials = ((part, undecided) for value, undecided in chain(assigned, called, attributes) for part in bound((value,)) if isinstance(part, CallExpr) and based(part, _PARTIAL))
         return (
             cls.at(
                 value,

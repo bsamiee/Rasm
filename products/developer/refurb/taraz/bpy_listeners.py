@@ -8,7 +8,7 @@ from typing import override, Self
 from mypy.nodes import CallExpr, Expression, ExpressionStmt, IndexExpr, LambdaExpr, MemberExpr, RefExpr, Var
 
 from .rules import File, Rule
-from .symbols import classed, fullname, resolved
+from .symbols import based, fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -78,7 +78,7 @@ class ErrorUnreleasedListener(Rule):
                 case RefExpr(node=Var(fullname=name)):
                     return name.rpartition(".")[0] == _HANDLERS
                 case RefExpr():
-                    return (info := classed(receiver)) is not None and any(map(info.has_base, _EXTENDED))
+                    return based(receiver, *_EXTENDED)
                 case _:
                     return False
 
@@ -99,7 +99,7 @@ class ErrorUnreleasedListener(Rule):
             (
                 cls.at(call, f"`{file.line(call)}` discards the draw handle, bind it and pass it to `draw_handler_remove` at unregistration")
                 for call, callee in calls
-                if callee.name == "draw_handler_add" and call in statements and (info := classed(callee.expr)) is not None and info.has_base("bpy.types.Space")
+                if callee.name == "draw_handler_add" and call in statements and based(callee.expr, "bpy.types.Space")
             ),
             (
                 cls.at(call, f"`{file.line(call)}` subscribes under an owner no name holds, bind the owner and pass it to `bpy.msgbus.clear_by_owner` at unregistration")

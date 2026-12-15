@@ -7,10 +7,9 @@ from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, CallExpr, Context, Expression, MemberExpr, NameExpr
 
-from .consumption import COPIES, firsts, populations
 from .edits import Edit
 from .patterns import captured
-from .rules import File, Rule
+from .rules import COPIES, File, Rule
 from .symbols import fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -77,14 +76,14 @@ class ErrorCollectedSearch(Rule):
             return () if (search := searching(call)) is None else (Edit.of(site, f"{search}{test}"),)
 
         taken = chain(
-            ((found, _collected(source)) for found, source in firsts(file)),
+            ((found, _collected(source)) for found, source in file.firsts),
             (
                 (found.rvalue, call)
                 for found, target, value in file.bindings
                 if value is found.rvalue and len(found.lvalues) == 1 and isinstance(target, NameExpr) and (call := _collected(value)) is not None and first_alone(target)
             ),
         )
-        counted = ((found, held, " is not None" if populated else " is None") for found, count, populated in populations(file) if (held := captured(count, "len(source)")) is not None)
+        counted = ((found, held, " is not None" if populated else " is None") for found, count, populated in file.populations if (held := captured(count, "len(source)")) is not None)
         return (
             *(
                 cls.at(

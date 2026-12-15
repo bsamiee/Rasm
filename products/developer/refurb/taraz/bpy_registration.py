@@ -7,11 +7,8 @@ from mypy.nodes import AssignmentStmt, RefExpr, TypeInfo
 from mypy.types import UnboundType
 
 from .rules import File, Rule
+from .symbols import special
 from .traversal import descended
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_ANNOTATED = frozenset(("typing.Annotated", "typing_extensions.Annotated"))
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -47,7 +44,7 @@ class ErrorAnnotatedRegistration(Rule):
 
         def annotated(part: UnboundType) -> bool:
             head, dot, rest = part.name.partition(".")
-            return head in file.tree.names and f"{file.tree.names[head].fullname}{dot}{rest}" in _ANNOTATED
+            return head in file.tree.names and f"{file.tree.names[head].fullname}{dot}{rest}" in special("Annotated")
 
         return (
             cls.at(

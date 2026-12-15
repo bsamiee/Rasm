@@ -3,17 +3,15 @@
 from collections.abc import Iterable, MutableMapping, MutableSequence, MutableSet
 from typing import override, Self
 
-import msgspec
 from mypy.nodes import AssignmentStmt, ClassDef, Context, NameExpr, TypeAlias, Var
 from mypy.types import get_proper_type, Instance, TupleType, Type, TypeAliasType, UnionType, UnpackType
 from refurb.checks.common import is_true_literal
 
 from .rules import File, Rule
-from .symbols import fullname
+from .symbols import STRUCT
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_STRUCT = fullname(msgspec.Struct)
 _MUTABLE = tuple(f"typing.{kind.__name__}" for kind in (MutableMapping, MutableSequence, MutableSet))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -76,4 +74,4 @@ class ErrorMutableStruct(Rule):
                 else ((definition, f"`{definition.name}` leaves a `msgspec.Struct` record mutable, declare `frozen=True` or hold changing state in a slotted class"),)
             )
 
-        return (cls.at(site, message) for definition in file.nodes(ClassDef) if definition.info.has_base(_STRUCT) and definition.info.fullname != _STRUCT for site, message in faults(definition))
+        return (cls.at(site, message) for definition in file.nodes(ClassDef) if definition.info.has_base(STRUCT) and definition.info.fullname != STRUCT for site, message in faults(definition))

@@ -1,6 +1,7 @@
 """Rules stating a defect, its message, and its rewrite once, over one shared analysis of each checked file."""
 
 import ast
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
@@ -12,14 +13,17 @@ from typing import ClassVar, override, Self
 import msgspec
 from mypy.nodes import (
     AssertStmt,
+    AssignmentExpr,
     AssignmentStmt,
     CallExpr,
     ClassDef,
     CLASSDEF_NO_INFO,
     ConditionalExpr,
     Context,
+    DelStmt,
     DictionaryComprehension,
     Expression,
+    ForStmt,
     GDEF,
     GeneratorExpr,
     IfStmt,
@@ -31,13 +35,17 @@ from mypy.nodes import (
     Node,
     OperatorAssignmentStmt,
     OpExpr,
+    RefExpr,
     SetComprehension,
     StrExpr,
     SymbolNode,
+    TryStmt,
     TupleExpr,
     UnaryExpr,
     WhileStmt,
+    WithStmt,
 )
+from mypy.patterns import AsPattern, MappingPattern, StarredPattern
 from refurb.error import Error
 from refurb.settings import Settings
 import refurb.types
@@ -47,6 +55,10 @@ from .patterns import matched, pattern, symbol
 from .project import Project, project
 from .symbols import resolved
 from .traversal import descended, evaluated, paired, walked
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+COPIES = ("list(source)", "tuple(source)", "[*source]", "(*source,)")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -83,6 +95,11 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         return {key: tuple(group) for key, group in groupby(sorted(self.nodes(CallExpr), key=name), key=name)}
 
     @cached_property
+    def deferred(self) -> bool:
+        """Whether the module evaluates annotations at their first read alone, as Python 3.14 and the `annotations` future do."""
+        return self.version >= (3, 14) or self.tree.is_future_flag_set("annotations")
+
+    @cached_property
     def outer(self) -> frozenset[Node]:
         """Nodes importing the module evaluates, outside every function body."""
         return frozenset(evaluated(self.tree, Node))
@@ -91,6 +108,28 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
     def bindings(self) -> tuple[tuple[AssignmentStmt, Expression, Expression | None], ...]:
         """Targets assignment statements bind, each with the value it takes where the source spells one."""
         return tuple((found, target, value) for found in self.nodes(AssignmentStmt) for written in found.lvalues for target, value in paired(written, found.rvalue))
+
+    @cached_property
+    def written(self) -> Counter[SymbolNode | None]:
+        """Bindings of each declaration across every statement, clause, and pattern writing a name or member."""
+        return Counter(
+            part.node
+            for target in (
+                *(target for found in self.nodes(AssignmentStmt) for target in found.lvalues),
+                *(target for found in self.nodes(TryStmt) for target in found.vars),
+                *(target for found in self.nodes(WithStmt) for target in found.target),
+                *(found.target for found in self.nodes(AssignmentExpr)),
+                *(found.expr for found in self.nodes(DelStmt)),
+                *(found.index for found in self.nodes(ForStmt)),
+                *(found.lvalue for found in self.nodes(OperatorAssignmentStmt)),
+                *(found.name for found in self.nodes(AsPattern)),
+                *(found.rest for found in self.nodes(MappingPattern)),
+                *(found.capture for found in self.nodes(StarredPattern)),
+            )
+            if target is not None
+            for part, _ in paired(target, None)
+            if isinstance(part, RefExpr)
+        )
 
     @cached_property
     def exports(self) -> tuple[StrExpr, ...]:
@@ -137,6 +176,19 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
                 ),
                 lambda part: (part.left, part.right) if isinstance(part, OpExpr) and part.op in {"and", "or"} else (),
             )
+        )
+
+    @cached_property
+    def firsts(self) -> tuple[tuple[Expression, Expression], ...]:
+        """Reads of a collection's first item, each with the collection."""
+        return tuple((found, held["source"]) for found, held in self.matches("next(iter(source))", "next(iter(source), other)", "next(source)", "next(source, other)", "source[0]", "source.pop(0)"))
+
+    @cached_property
+    def populations(self) -> tuple[tuple[Expression, Expression, bool], ...]:
+        """Comparisons of a count against zero or one, each with the count and whether it holds for a populated collection."""
+        return (
+            *((found, held["count"], True) for found, held in self.matches("count > 0", "count != 0", "count >= 1", "0 < count", "0 != count", "1 <= count")),
+            *((found, held["count"], False) for found, held in self.matches("count == 0", "count <= 0", "count < 1", "0 == count", "0 >= count", "1 > count")),
         )
 
     def nodes[N: Node](self, *kinds: type[N]) -> tuple[N, ...]:
@@ -264,4 +316,4 @@ class Rule(Error):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("File", "Form", "Rule")
+__all__ = ("COPIES", "File", "Form", "Rule")

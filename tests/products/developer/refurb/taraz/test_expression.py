@@ -1,4 +1,4 @@
-"""TRZ101: `Result` error types other than the package fault, and values iterated while they can hold `Nothing` or `Error`."""
+"""TRZ101 and TRZ117: `Result` error types other than the package fault, and values iterated while they can hold `Nothing` or `Error`."""
 
 from textwrap import dedent
 

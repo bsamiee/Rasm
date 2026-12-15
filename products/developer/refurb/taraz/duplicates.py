@@ -19,7 +19,6 @@ from mypy.nodes import (
     DictionaryComprehension,
     EllipsisExpr,
     Expression,
-    ExpressionStmt,
     FloatExpr,
     FuncDef,
     GeneratorExpr,
@@ -48,7 +47,7 @@ from .edits import Edit
 from .patterns import captured
 from .rules import File, Rule
 from .symbols import fullname
-from .traversal import descended, fields
+from .traversal import descended, fields, steps
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -124,8 +123,7 @@ class ErrorDuplicateDefinition(Rule):
         def computed(function: FuncDef) -> tuple[Hashable, bool] | None:
             """Key of a typed function of single assignments and a result past one name or literal, and whether it is a traversal callers collect or take the first result of."""
             signature = get_proper_type(function.type)
-            steps = function.body.body[isinstance(function.body.body[0], ExpressionStmt) and isinstance(function.body.body[0].expr, StrExpr) :]
-            match steps:
+            match steps(function):
                 case [ReturnStmt(expr=NameExpr() | StrExpr() | BytesExpr() | IntExpr() | FloatExpr() | ComplexExpr() | EllipsisExpr() | MemberExpr())]:
                     return None
                 case [*assignments, ReturnStmt(expr=Expression() as returned)] if (

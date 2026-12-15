@@ -1,25 +1,30 @@
-"""Statements discarding the selection or iteration they build."""
+"""Statements discarding the selection, iteration, `Option`, or `Result` they build."""
 
 from collections.abc import Iterable, Iterator
 from itertools import chain
 from typing import override, Self
 
+import expression
 from mypy.nodes import AssignmentStmt, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension
+from mypy.types import flatten_nested_unions, get_proper_type, Instance, Type
 
-from .consumption import COPIES
 from .patterns import captured
-from .rules import File, Rule
-from .symbols import classed
+from .rules import COPIES, File, Rule
+from .symbols import classed, fullname, typed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _CONSUMED = (*COPIES, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
+_OUTCOMES = frozenset(map(fullname, (expression.Some, expression.Nothing, expression.Ok, expression.Error)))
+_ABSENT = fullname(expression.Nothing)
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
 class ErrorDiscardedIteration(Rule):
-    """Statement building a selection or iteration for its effects alone, whose results and failures the caller never receives.
+    """Statement building a selection, an iteration, an `Option`, or a `Result` for its effects alone, whose results and failures the caller never receives.
+
+    An `Option` or `Result` statement (`Some(item).filter(measured).map(effect)`) drops the failure or absence it holds, and one typed `Nothing` alone holds neither.
 
     Bad:
 
@@ -40,7 +45,7 @@ class ErrorDiscardedIteration(Rule):
     @override
     @classmethod
     def found(cls, file: File, /) -> Iterable[Self]:
-        """Reports each expression statement, or assignment to `_`, whose value is built to be dropped."""
+        """Reports each expression statement, or assignment to `_`, whose value is built to be dropped, an iteration's or selection's apart from an outcome's."""
         discarded = chain(
             ((found, found.expr) for found in file.nodes(ExpressionStmt)),
             ((found, found.rvalue) for found in file.nodes(AssignmentStmt) for target in found.lvalues if len(found.lvalues) == 1 and isinstance(target, NameExpr) and target.name == "_"),
@@ -48,11 +53,25 @@ class ErrorDiscardedIteration(Rule):
         return (
             cls.at(
                 found,
-                f"`{file.line(found)}` builds a selection or iteration and discards it, return or bind the value it builds, or run the per-item effect inside the expression whose result the caller receives (`catch(...)(tuple)`, `anyio` gather)",
+                f"`{file.line(found)}` builds an `Option` or `Result` and discards it, return or bind it, or match its cases where the caller handles each"
+                if held
+                else f"`{file.line(found)}` builds a selection or iteration and discards it, return or bind the value it builds, or run the per-item effect inside the expression whose result the caller receives (`catch(...)(tuple)`, `anyio` gather)",
             )
             for found, value in discarded
             for source in (captured(value, *_CONSUMED),)
-            if isinstance(value, ConditionalExpr | ListComprehension | SetComprehension | DictionaryComprehension)
+            for kind in (typed(value),)
+            for kinds in (
+                frozenset(
+                    outcome
+                    for member in (map(get_proper_type, flatten_nested_unions([kind])) if isinstance(kind, Type) else ())
+                    if isinstance(member, Instance)
+                    for outcome in _OUTCOMES
+                    if member.type.has_base(outcome)
+                ),
+            )
+            for held in (bool(kinds - {_ABSENT}),)
+            if held
+            or isinstance(value, ConditionalExpr | ListComprehension | SetComprehension | DictionaryComprehension)
             or (isinstance(value, OpExpr) and value.op in {"and", "or"})
             or (isinstance(source, GeneratorExpr) and not any(source.is_async))
             or (source is not None and (iterated := classed(source)) is not None and iterated.get(Iterator.__next__.__name__) is not None)

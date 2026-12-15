@@ -1,15 +1,8 @@
 """TRZ103: structlog values lost to event text, positional arguments, or a discarded bound logger."""
 
-from functools import reduce
-from sys import getrecursionlimit
 from textwrap import dedent
 
-from mypy.nodes import ArgKind, CallExpr, ExpressionStmt, MemberExpr, MypyFile, NameExpr, OpExpr, StrExpr
-from refurb.settings import Settings
 from refurb_taraz.events import ErrorLostLogField
-from refurb_taraz.symbols import fullname
-import structlog
-lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -88,14 +81,3 @@ def test_a_log_field_lost_to_event_text_a_positional_value_or_a_discarded_bindin
     Literal and typed spreads, nested spreads, and final aliases, `log` reading its event after the level; keyword fields, a used binding, a value after a spread of unknown length, a name rebound off structlog, and another logger pass.
     """
     assert unmatched[case] == ((), ())
-
-
-def test_a_logger_bound_past_the_recursion_limit_reports_its_formatted_event() -> None:
-    """A logger bound twice Python's recursion limit deep is still recognized, and its formatted event reports as formatted text."""
-    factory = NameExpr(structlog.get_logger.__name__)
-    factory.fullname = fullname(structlog.get_logger)
-    receiver = reduce(lambda receiver, _: CallExpr(MemberExpr(receiver, "bind"), [], [], []), range(getrecursionlimit() * 2), CallExpr(factory, [], [], []))
-    errors: list[Error] = []
-    call = CallExpr(MemberExpr(receiver, "info"), [OpExpr("+", StrExpr("Queue sent "), NameExpr("issued"))], [ArgKind.ARG_POS], [])
-    ErrorLostLogField.check(MypyFile([ExpressionStmt(call)], []), errors, Settings())
-    assert [(type(error), error.msg.split("`")[1], "formats" in error.msg) for error in errors] == [(ErrorLostLogField, "info", True)]

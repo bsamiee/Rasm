@@ -1,15 +1,18 @@
-"""TRZ102: keyword arguments restating the literal default a same-module function or a `msgspec.Struct` field declares, which a caller can omit with no change to what the call returns or prints."""
+"""TRZ102, TRZ110, TRZ119, and TRZ129: restated literal defaults, discarded removal failures, blocking calls inside coroutines, and silenced parameters."""
 
 from pathlib import Path
 from runpy import run_path
 from textwrap import dedent
 
 import pytest
+from refurb_taraz.blocking_calls import ErrorBlockingCall
 from refurb_taraz.defaults import ErrorRestatedDefault
+from refurb_taraz.removals import ErrorDiscardedRemovalFailure
+from refurb_taraz.silenced_parameters import ErrorSilencedParameter
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorRestatedDefault,)
+RULES = (ErrorBlockingCall, ErrorDiscardedRemovalFailure, ErrorRestatedDefault, ErrorSilencedParameter)
 CASES = frozendict(
     declared=dedent("""\
         import textwrap
@@ -137,10 +140,53 @@ CASES = frozendict(
             local = observer
             return local(width=80)
 
+        def looped() -> int:
+            local = plain
+            for local in (observer,):
+                print(local.__name__)
+            return local(width=80)
+
         reassigned()
+        looped()
 
         def forwarded(options: dict[str, int]) -> int:
             return plain(width=80, **options)
+    """),
+    effects=dedent("""\
+        from collections.abc import Callable
+        from pathlib import Path
+        from shutil import rmtree
+        from tempfile import gettempdir
+
+        def clear(folder: Path) -> None:
+            rmtree(folder, True)  # expect: TRZ110 `ignore_errors=True` "discards every removal failure"
+            rmtree(folder, ignore_errors=True)  # expect: TRZ110 `ignore_errors=True` "discards every removal failure"
+            rmtree(folder, ignore_errors=False)
+
+        async def ambient() -> str:
+            return gettempdir()  # expect: TRZ119 `anyio.gettempdir` "blocks the event loop"
+
+        async def deferred() -> Callable[[], str]:
+            return lambda: gettempdir()
+
+        async def eager() -> list[str]:
+            return [gettempdir() for _ in range(2)]  # expect: TRZ119 `anyio.gettempdir`
+
+        async def captured() -> Callable[[], str]:
+            return lambda folder=gettempdir(): folder  # expect: TRZ119 `anyio.gettempdir`
+    """),
+    discards=dedent("""\
+        def drawn(layout: list[str], context: object) -> None:
+            _ = context  # expect: TRZ129 `context`
+            layout.append("row")
+
+        def dropped(value: int, extra: int) -> int:
+            del extra  # expect: TRZ129 `extra`
+            return value
+
+        def used(value: int) -> int:
+            _ = value
+            return value
     """),
 )
 REPAIRS = frozendict(
@@ -171,30 +217,50 @@ REPAIRS = frozendict(
                 )
             )
         """),
-    )
+    ),
+    awaited=(
+        dedent("""\
+            from tempfile import gettempdir
+
+            import anyio
+
+            async def waited() -> str:
+                await anyio.sleep(0)
+                return gettempdir()
+        """),
+        dedent("""\
+            import anyio
+
+            async def waited() -> str:
+                await anyio.sleep(0)
+                return await anyio.gettempdir()
+        """),
+    ),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_a_keyword_restating_the_literal_default_its_call_resolves_to_reports(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_only_restated_defaults_discarded_failures_blocking_calls_and_silenced_parameters_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A function keyword and a struct field equal to their literal default report, through every declaration a call resolves to.
 
     Aliases, final methods and final classes, overload implementations, struct subclasses, and template interpolations report.
-    A changed value, a non-literal or factory default, a keyword a variadic parameter takes, a struct whose metaclass observes its fields, another module's default, an overridable method, a required field, a decorated function, and a rebound name pass.
+    A changed value, a non-literal or factory default, a keyword a variadic parameter takes, a struct whose metaclass observes its fields, another module's default, an overridable method, a required field, a decorated function, and a name an assignment or loop rebinds pass.
+    `rmtree` ignoring its errors, a blocking call a coroutine evaluates, and a parameter discarded by `_ =` or `del` report, and a deferred call or a read parameter passes.
     """
     assert unmatched[case] == ((), ())
 
 
-def test_omitting_restatements_preserves_results_and_observable_keywords(sources: frozendict[str, Path], rewritten: frozendict[str, Path], case: str, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("restated", ["declared", "resolved", "wrapped"])
+def test_omitting_restatements_preserves_results_and_observable_keywords(sources: frozendict[str, Path], rewritten: frozendict[str, Path], restated: str, capsys: pytest.CaptureFixture[str]) -> None:
     """A wrapper or metaclass can observe even an argument equal to its default."""
-    assert rewritten[case].read_bytes() != sources[case].read_bytes()
-    run_path(str(sources[case]))
+    assert rewritten[restated].read_bytes() != sources[restated].read_bytes()
+    run_path(str(sources[restated]))
     before = capsys.readouterr()
-    run_path(str(rewritten[case]))
+    run_path(str(rewritten[restated]))
     assert capsys.readouterr() == before
 
 
 def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
-    """Each restated keyword goes with its separator, or with its line and the comments on it."""
+    """Each restated keyword goes with its separator, or with its line and the comments on it, and a blocking call awaits its event loop's own member."""
     assert repaired[repair] == REPAIRS[repair][1]

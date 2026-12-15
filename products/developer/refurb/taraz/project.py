@@ -1,4 +1,4 @@
-"""Reads of module names and private members across every file of one Refurb run, from source text a typed tree leaves out."""
+"""Reads of module names and class members across every file of one Refurb run, from source text a typed tree leaves out."""
 
 import ast
 from collections import Counter
@@ -7,7 +7,6 @@ from functools import lru_cache
 from io import StringIO
 from itertools import chain, groupby
 from pathlib import Path
-import tomllib
 from types import MappingProxyType
 
 from expression.extra.result import catch
@@ -30,6 +29,30 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     public: frozenset[tuple[str, str]]
     members: Mapping[str, frozenset[str]]
     spelled: frozenset[str]
+
+
+class _Table(msgspec.Struct, frozen=True, rename="kebab"):
+    """`[project]` table of a manifest, as far as its commands go."""
+
+    scripts: Mapping[str, str] = MappingProxyType({})
+    gui_scripts: Mapping[str, str] = MappingProxyType({})
+    entry_points: Mapping[str, Mapping[str, str]] = MappingProxyType({})
+
+
+class _Manifest(msgspec.Struct, frozen=True, rename="kebab"):
+    """`pyproject.toml` document."""
+
+    project: _Table = _Table()
+
+    @property
+    def entries(self) -> Iterator[tuple[str, str]]:
+        """Modules and names the manifest starts as commands and entry points."""
+        return (
+            (module, name)
+            for group in (self.project.scripts, self.project.gui_scripts, *self.project.entry_points.values())
+            for target in group.values()
+            for module, _, name in (target.partition(":"),)
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -66,18 +89,15 @@ def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
             return chain.from_iterable(map(_loads, ast.iter_child_nodes(node)))
 
 
-def _entries(root: Path, /) -> Iterator[tuple[str, str]]:
-    """Modules and names the nearest manifest above a root starts as commands and entry points."""
-    return (
-        (module, name)
-        for manifest in (next(filter(Path.is_file, (folder / "pyproject.toml" for folder in (root, *root.parents))), None),)
-        if manifest is not None
-        for group in catch(Path.read_text, exception=OSError)(manifest)
-        .map(lambda text: tomllib.loads(text).get("project", {}))
-        .map(lambda project: msgspec.convert((project.get("scripts", {}), project.get("gui-scripts", {}), *project.get("entry-points", {}).values()), type=tuple[dict[str, str], ...]))
-        .default_value(())
-        for target in group.values()
-        for module, _, name in (target.partition(":"),)
+def _manifest(folder: Path, /) -> _Manifest:
+    """Nearest `pyproject.toml` at or above a folder, empty where none exists or reads."""
+    return next(
+        (
+            catch(Path.read_bytes, exception=OSError)(found).map(lambda raw: msgspec.toml.decode(raw, type=_Manifest)).default_value(_Manifest())
+            for found in (above / "pyproject.toml" for above in (folder, *folder.parents))
+            if found.is_file()
+        ),
+        _Manifest(),
     )
 
 
@@ -89,7 +109,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
     """Reads the files one mypy build checks, once per build."""
 
     def members(nodes: tuple[ast.AST, ...]) -> Iterator[str]:
-        """Private members read past a method's own receiver."""
+        """Members read past a method's own receiver."""
         own = frozenset(
             read
             for owner in nodes
@@ -102,7 +122,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
             for read in ast.walk(statement)
             if isinstance(read, ast.Attribute) and isinstance(read.value, ast.Name) and read.value.id == receiver.arg
         )
-        return (read.attr for read in nodes if isinstance(read, ast.Attribute) and read not in own and read.attr.startswith("_") and not read.attr.endswith("_"))
+        return (read.attr for read in nodes if isinstance(read, ast.Attribute) and read not in own)
 
     sources, _ = process_options(
         [*map(str, roots), *options, "--exclude", r".*\.pyi", "--explicit-package-bases", "--namespace-packages", "--allow-redefinition"], stdout=StringIO(), stderr=StringIO()
@@ -162,7 +182,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         ),
         imported=qualified | frozenset((source, name) for module, source, name in imports if module != source),
         public=frozenset((
-            *chain.from_iterable(map(_entries, roots)),
+            *chain.from_iterable(_manifest(root).entries for root in roots),
             *((module, name) for module, names in exports.items() if not any(part.startswith("_") for part in module.split(".")) for name in names),
             *((source, name) for literal in literals for source, colon, name in (literal.partition(":"),) if colon and source in trees),
             *(

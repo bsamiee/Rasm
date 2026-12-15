@@ -29,35 +29,34 @@ from mypy.nodes import (
     UnaryExpr,
     Var,
 )
-from mypy.types import CallableType, get_proper_type, Instance
+from mypy.types import CallableType
 from refurb.checks.common import is_bool_literal, is_equivalent, is_none_literal, stringify
 
 from .edits import Edit
 from .rules import File, Rule
-from .symbols import classed, fullname, typed
+from .symbols import classed, fullname, named, STRUCT, typed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_STRUCT = fullname(msgspec.Struct)
 _FIELD = fullname(msgspec.field)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _declared(assigned: Counter[Var], callee: Expression, /) -> SymbolNode | None:
+def _declared(written: Counter[SymbolNode | None], callee: Expression, /) -> SymbolNode | None:
     """Declaration a call reaches: its referenced symbol, the member of its receiver's type, or the function a callable variable holds where it is final or bound once, since Refurb types a rebound variable by its first binding."""
     unresolved = isinstance(callee, MemberExpr) and callee.node is None
     member = owner.get(callee.name) if unresolved and (owner := classed(callee.expr)) is not None else None
     symbol = callee.node if isinstance(callee, RefExpr) and not unresolved else None if member is None else member.node
     match callee, symbol:
         case IndexExpr(analyzed=TypeApplication(expr=constructor)), _:
-            return _declared(assigned, constructor)
+            return _declared(written, constructor)
         case _, Decorator(func=function) | OverloadedFuncDef(impl=Decorator(func=function) | (FuncDef() as function)):
             return function
-        case _, Var() as variable if (variable.is_final or assigned[variable] == 1) and isinstance(signature := typed(callee), CallableType):
+        case _, Var() as variable if (variable.is_final or written[variable] == 1) and isinstance(signature := typed(callee), CallableType):
             return signature.type_object() if signature.is_type_obj() else get_func_def(signature)
-        case _, TypeAlias(target=target, python_3_12_type_alias=False) if isinstance(named := get_proper_type(target), Instance):
-            return named.type
+        case _, TypeAlias(python_3_12_type_alias=False) as alias if (info := named(alias)) is not None:
+            return info
         case _:
             return symbol
 
@@ -68,7 +67,7 @@ def _defaults(declared: FuncDef | TypeInfo, /) -> Mapping[str, Expression]:
     match declared:
         case FuncDef(arguments=arguments, info=info) if not info or declared.is_final or info.is_final:
             return {argument.variable.name: argument.initializer for argument in arguments if not argument.pos_only and argument.initializer is not None}
-        case TypeInfo(mro=mro) if any(base.fullname == _STRUCT and base.metaclass_type == declared.metaclass_type for base in mro):
+        case TypeInfo(mro=mro) if any(base.fullname == STRUCT and base.metaclass_type == declared.metaclass_type for base in mro):
             return {
                 target.name: next((argument for name, argument in zip(value.arg_names, value.args) if name == "default"), value)
                 if isinstance(value := statement.rvalue, CallExpr) and isinstance(value.callee, RefExpr) and value.callee.fullname == _FIELD
@@ -119,7 +118,6 @@ class ErrorRestatedDefault(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each keyword argument restating the literal default a final or same-module function or a `msgspec.Struct` field declares."""
         functions = frozenset((*(found for found in file.nodes(FuncDef) if not found.is_decorated), *(found.func for found in file.nodes(Decorator) if not found.decorators)))
-        assigned = Counter(target.node for found in file.nodes(AssignmentStmt) for target in found.lvalues if isinstance(target, NameExpr) and isinstance(target.node, Var))
         return (
             cls.at(value, f"`{name}={stringify(value)}` restates the default `{declared.name}` declares, omit `{name}`", (Edit.of(value),))
             for call in file.nodes(CallExpr)
@@ -136,7 +134,7 @@ class ErrorRestatedDefault(Rule):
                     )
                 ),
             )
-            if stated and (isinstance(declared := _declared(assigned, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in functions))
+            if stated and (isinstance(declared := _declared(file.written, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in functions))
             for name, value in stated
             if is_equivalent(value, _defaults(declared).get(name))
         )
