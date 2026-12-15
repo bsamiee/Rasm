@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Incremental MSBuild evaluation, binary-log outcome reader, and upgrades of a solution's central package versions to their newest releases for the .NET Nx plugin</Description>
+        <Description>Incremental MSBuild evaluation, binary-log outcome reader, and upgrades of a solution's central package versions and pinned workload manifests to their newest releases for the .NET Nx plugin</Description>
         <IsPublishable>true</IsPublishable>
     </PropertyGroup>
 

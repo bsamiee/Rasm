@@ -114,6 +114,7 @@ Family toolchains:
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `macos/__config_site` turns on libc++ availability annotations, so `xcode` headers call no symbol the macOS libc++ lacks
 - `macos/project.cmake` runs after each `project()` and sets `-fatal_warnings`, as CMake passes LLD the GNU spelling on macOS
+- `clang.cmake` compiles and links `Release` with ThinLTO where `TOOLCHAIN_LTO_CACHE_DIR` is set, and `package.cmake` passes each member link that cache and its pruning after `TOOLCHAIN_LTO_CACHE_EXPIRATION` seconds unread, so a configure applies a changed value
 - `unreal.cmake` compiles as the engine at `UNREAL_ENGINE_ROOT` does (`-fvisibility-ms-compat`, `-fno-rtti`), and preset `unreal` sets its standard
 - `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
@@ -237,6 +238,7 @@ Clang tooling:
 
 `@rasm/nx-cpp` matches `**/CMakePresets.json`, with `CMakeUserPresets.json` beside it, and builds the graph from CMake's File API:
 - `configure` runs `cmake --preset` with a File API query (codemodel, cmakeFiles, toolchains, cache) and records each reply under Nx workspace data
+- A configure that runs then removes, through `ninja -t cleandead`, every output of an earlier build that no rule of the new build file writes
 - Graph creation reads recorded replies and runs no configure, and a clone or `nx reset` lists no C++ project until `nx run rasm:configure`
 - Projects are `project()` folders with a target and installed overlay ports named by port, and root `rasm` owns tree-wide targets
 - Each visible configure preset holding a project is one Nx configuration, and each visible workflow preset adds one running its own steps
@@ -263,12 +265,13 @@ Executables are classified once from the link graph:
 |  [08]   | `bench`      | Member with benchmarks        | Google Benchmark executables of `Release` presets                                |
 |  [09]   | `install`    | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
 |  [10]   | `pack`       | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
-|  [11]   | `upgrade`    | `rasm`                        | `vcpkg x-update-baseline` beside every other root upgrade                        |
+|  [11]   | `upgrade`    | `rasm`                        | `vcpkg x-update-baseline`, then empties the binary cache and `git-trees`         |
 |  [12]   | `clean`      | `rasm`                        | Build trees and installed ports, `-c cache` adding port staging and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
 - `bench` takes configurations `update` and `smoke`, and tags its project `bench:host` or `bench:headless` by the hosted classification
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out
+- `clean` removes the tree of a recorded preset the presets no longer declare, and with `-c cache` its port staging, and drops the record once the tree is gone
 
 ```sh
 nx run rasm:configure
@@ -358,7 +361,8 @@ Upgrade:
 2. Move a new LLVM major through the `sysroot` row of `flake.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Move overlay port `oidn` to a new release through its `version` and `SHA512`, rebuilding both patches against the new source
-5. Run `nx run rasm:configure`, which configures every tree from scratch once the toolchain identity changed
+5. Move overlay port `benchmark` to the newest Google Benchmark commit through its `REF`, `SHA512`, and `version-date`, until a registry release holds every fix the harness reads
+6. Run `nx run rasm:configure`, which configures every tree from scratch once the toolchain identity changed
 
 Add a suite or benchmark:
 1. Gate `tests/libs/cpp/<category>/<package>/CMakeLists.txt` on the member's target, or a benchmark folder on `rasm-bench`

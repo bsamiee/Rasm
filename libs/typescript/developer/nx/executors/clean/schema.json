@@ -32,7 +32,7 @@
             "default": [],
             "items": { "type": "object", "properties": { "variable": { "type": "string" }, "directory": { "type": "string" }, "home": { "type": "string" } }, "required": ["variable"], "additionalProperties": true }
         },
-        "patterns": { "type": "array", "description": "Globs removed beside declared target outputs, relative to the workspace root", "default": [], "items": { "type": "string" } },
+        "patterns": { "type": "array", "description": "Globs removed beside declared target outputs, relative to the workspace root, each led by ! keeping its matches from every other glob", "default": [], "items": { "type": "string" } },
         "cache": { "type": "boolean", "description": "Includes cacheCommands, cacheFolders, and cachePatterns when true", "default": false },
         "cacheCommands": {
             "type": "array",
@@ -62,7 +62,7 @@
             "default": [],
             "items": { "type": "object", "properties": { "variable": { "type": "string" }, "directory": { "type": "string" }, "home": { "type": "string" } }, "required": ["variable"], "additionalProperties": true }
         },
-        "cachePatterns": { "type": "array", "description": "Additional globs removed when cache is true", "default": [], "items": { "type": "string" } },
+        "cachePatterns": { "type": "array", "description": "Additional globs removed when cache is true, joining patterns and its ! exclusions", "default": [], "items": { "type": "string" } },
         "dryRun": { "type": "boolean", "description": "Prints planned commands and removals without modifying files, default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

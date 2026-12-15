@@ -33,10 +33,10 @@ Generated paths, which Git ignores:
 | :-----: | :----------------------------------- | :---------------------------------------------------------------- |
 |  [01]   | `.venv`, `libs/python/blender/.venv` | Synced environment of each uv root, `.nix` interpreter GC root    |
 |  [02]   | `$XDG_CACHE_HOME/uv/<abi>`           | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
-|  [03]   | `.cache/{ruff,mypy,refurb,pytest}`   | Checker caches, Hypothesis storage inside `.cache/pytest`         |
-|  [04]   | `.cache/blender/wheels`              | Registry wheels `pack` downloads, named by SHA-256                |
+|  [03]   | `.cache/{ruff,mypy,refurb,pytest}`   | Checker caches, Nx task caches under `nx/<project>`               |
+|  [04]   | `.cache/blender/wheels/<project>`    | Registry wheels `pack` downloads, named by SHA-256                |
 |  [05]   | `.cache/editor-tools`                | Nix `ruff` and `ty` the editor runs                               |
-|  [06]   | `.cache/uv/envs`                     | Nx environments per uv root, package selection and group          |
+|  [06]   | `.cache/uv/envs/<toolchain>`         | Nx environments per uv root, package selection and group          |
 |  [07]   | `.artifacts/uv/<project>`            | Wheel and sdist of `build`                                        |
 |  [08]   | `.artifacts/blender/<project>`       | Extension archives of `pack`                                      |
 
@@ -90,6 +90,7 @@ Nix and uv ownership:
 - Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
 - Forge wraps each interpreter with the native prefix on `DYLD_FALLBACK_LIBRARY_PATH` or `LD_LIBRARY_PATH`, and extension modules load flake libraries
 - `UV_CACHE_DIR` ends in a hash of interpreters, compiler, SDK, deployment target, and native prefix, as source-built wheels hold store paths
+- Each shell keys its own child of `.cache/uv/cache`, and setup step `uv-cache` removes through `uv cache clean` every child no shell keys
 - Setup steps `uv` and `blender` sync each root's `.venv` through `uv sync --locked --no-active --all-packages` on the shell interpreter
 - Each step links its interpreter at `.venv/.nix` as a garbage collection root, and `dev-setup <step>` reruns one
 - Steps sync only where the shell interpreter matches the root's `tool.uv.environments`, and ARM Linux gets interpreters and uv without `.venv`
@@ -181,7 +182,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [14]   | `constraint-dependencies`                                    | Blender root           | Versions Blender bundles, wherever requested     |
 |  [15]   | `[tool.uv.workspace] exclude = ["**/blender*"]`              | Root                   | Blender folders outside root member globs        |
 |  [16]   | `strict`, `disallow_any_*`, `warn_unreachable`               | Root `[tool.mypy]`     | Strict checks ty lacks                           |
-|  [17]   | `disable_error_code`, `enable_error_code`                    | Root `[tool.mypy]`     | Codes ty owns off, `exhaustive-match` on         |
+|  [17]   | `disable_error_code`, `enable_error_code`                    | Root `[tool.mypy]`     | Codes ty or Ruff own off, `exhaustive-match` on  |
 |  [18]   | `num_workers = "auto"`, `plugins = ["pydantic.mypy"]`        | Root `[tool.mypy]`     | Parallel mypy, typed pydantic signatures         |
 |  [19]   | `enable_all`, `mypy_args = ["-n0"]`                          | Root `[tool.refurb]`   | Every FURB check over a serial mypy build        |
 |  [20]   | `preview`, `select = ["ALL"]`                                | Root `[tool.ruff]`     | Every rule, preview rules included               |
@@ -226,7 +227,7 @@ Tool behavior that decides where each setting sits:
 |  [07]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                  |
 |  [08]   | `test`               | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                   |
 |  [09]   | `bench`              | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                         |
-|  [10]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv`, `uv cache prune`       |
+|  [10]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv` and `uv cache prune`    |
 
 `@rasm/nx-blender` infers projects from `**/blender_manifest.toml`, each owned by the uv root whose lock lists its folder or one above it as a member:
 
@@ -251,11 +252,13 @@ Inference rules:
 - Task hashes hold the lock, uv version, interpreter path and version, platform, uv and native build variables, and projection link targets
 - `UV_PREVIEW_FEATURES`, `UV_CONFIG_FILE`, `UV_NO_CONFIG`, `UV_PYTHON`, and `UV_PYTHON_PREFERENCE` change graph discovery and its cache key
 - `clean -c cache` removes the selected member’s environments, bytecode and tool caches. Sibling environments under `environmentPath` remain available
+- Root `rasm` `clean` removes environments of other toolchain hashes and Nx task caches of projects absent from the graph
+- Each uv root's `clean` prunes the cache its shell names, so a Blender cache prune runs from `libs/python/blender`
+- `pack` of every platform removes store wheels the lock no longer selects, and `clean -c cache` empties the store
 - Use `docs/Nx.md` for hashing and selection rules every plugin shares
 
 Diagnostic coverage:
-- `hk check --all --profile=ci --profile=python` runs Ruff, formatting, Vulture outside members and script lock and ty checks
-- Add `--profile=lint` for ast-grep and TOML diagnostics
+- `hk check --all` runs Ruff, formatting, ast-grep, TOML checks, mypy, refurb, and Vulture outside members, and script lock and ty checks
 - Run both workspace checks and each member check for project diagnostics. An affected run can skip unchanged projects
 
 Commands:

@@ -165,7 +165,7 @@ const bench = Object.assign(
         function* ({ packagePath, mode, target, executable, buildCachePath, outputDir, rounds, baseRef, dryRun, __unparsed__: words, ...gating }, { root, project }) {
             const cwd = join(root, packagePath);
             const scratch = resolve(root, (yield* SwiftPackage.scratch)(packagePath));
-            const buildCache = buildCachePath === undefined ? Array.empty<string>() : SwiftPackage.buildCacheArgs(resolve(root, buildCachePath));
+            const buildCache = buildCachePath === undefined ? Array.empty<string>() : (yield* SwiftPackage.buildCache(root))(resolve(root, buildCachePath));
             const fs = yield* FileSystem.FileSystem;
             const gate = (suite: string, host: { readonly gpu?: string | undefined; readonly toolchain?: string | undefined } = {}) =>
                 BenchGate.open({ root, project: project.data.root, ecosystem: 'swift', suite, ...host, diagnostic: mode !== 'bench', words, ...(outputDir !== undefined && { artifact: resolve(root, outputDir, `${suite}.json`) }), ...gating });

@@ -28,7 +28,7 @@ describe('python clean', () => {
         expect([checked.success, tested.success]).toStrictEqual([true, true]);
         expect([...written].filter((file) => file.endsWith('/pyvenv.cfg'))).toHaveLength(2);
         expect([...written].some((file) => file.startsWith('proj/library/'))).toBe(true);
-        expect(['mypy', 'refurb', 'pytest'].every((tool) => written.has(`.cache/${tool}/library/CACHEDIR.TAG`))).toBe(true);
+        expect(['mypy', 'refurb', 'pytest'].every((tool) => written.has(`.cache/${tool}/nx/library/CACHEDIR.TAG`))).toBe(true);
         expect(written.isSubsetOf(plain)).toBe(true);
         expect(remaining.symmetricDifference(sibling).size).toBe(0);
     });

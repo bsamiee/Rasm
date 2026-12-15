@@ -53,6 +53,7 @@ const test = it
                 runtime: [],
                 checks: [],
                 artifacts: '.artifacts/dotnet',
+                artifactsName: '',
                 releases: null,
                 ...node,
             })),

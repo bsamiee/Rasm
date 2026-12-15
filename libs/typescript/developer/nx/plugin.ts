@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     AggregateCreateNodesError,
@@ -111,7 +111,7 @@ const decodeTsconfig = Schema.decodeUnknownOption(
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const requestToken = new AsyncLocalStorage<object>();
-const freshOnDisk = (): boolean => env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon() || env['VITEST'] === 'true';
+const freshOnDisk = (): boolean => process.env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon() || process.env['VITEST'] === 'true';
 const makeMemory = <T>(create: () => T): (() => T) => {
     const persistent = new Map<string, T>();
     const perRequest = new WeakMap<object, T>();
@@ -139,7 +139,7 @@ const importSession = makeMemory(() => ({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPluginDisabled = (name: string): boolean =>
-    Option.exists(Option.fromUndefinedOr(env['NX_DISABLE_PLUGINS']), (raw) =>
+    Option.exists(Option.fromUndefinedOr(process.env['NX_DISABLE_PLUGINS']), (raw) =>
         raw
             .split(',')
             .map(String.trim)
@@ -286,7 +286,9 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
     const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => (e.executables?.length ?? 0) > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
     return entries.map(({ installed, environment, executables = [] }, i) => {
         const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, hashFileMemo(at)])));
-        const envPairs = environment.flatMap((n): readonly (readonly [string, string | null])[] => (n.endsWith('*') ? Array.sortWith(Record.toEntries(Record.filter(env, (v, k): v is string => k.startsWith(n.slice(0, -1)) && Predicate.isString(v))), ([k]) => k, Order.String) : [[n, env[n] ?? null] as const]));
+        const envPairs = environment.flatMap((n): readonly (readonly [string, string | null])[] =>
+            n.endsWith('*') ? Array.sortWith(Record.toEntries(Record.filter(process.env, (v, k): v is string => k.startsWith(n.slice(0, -1)) && Predicate.isString(v))), ([k]) => k, Order.String) : [[n, process.env[n] ?? null] as const],
+        );
         const bins =
             executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
         return hashArray([sourceHashes[i] ?? '', hashArray((listed[i] ?? []).flat().toSorted()), installedHash, hashObject(envPairs), ...bins]);
@@ -360,7 +362,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), PackageTargets), { onNone: Record.empty, onSome: ({ nx }) => nx.targets }),
             ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'project.json'), DeclaredTargets), { onNone: Record.empty, onSome: Struct.get('targets') }),
         }),
-        env: (n: string) => Option.liftPredicate(env[n] ?? '', String.isNonEmpty),
+        env: (n: string) => Option.liftPredicate(process.env[n] ?? '', String.isNonEmpty),
         unregistered: (root: string, extraSources: readonly string[] = []): NodeResult => ({ sources: Array.dedupe([...PROJECT_MANIFESTS.map((n) => escapeGlob(posix.join(NxWorkspace.normalizeRoot(root), n))), ...NxWorkspace.MANIFESTS, ...extraSources]) }),
         glob: (globs: readonly string[], exclude: readonly string[] = []) =>
             Effect.forEach(globs, (p) => Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, [p, ...exclude.map((i) => (i.startsWith('!') ? i : `!${i}`))]), catch: (c) => new Cause.UnknownError(c, `workspace glob ${p}`) }), { concurrency: 'unbounded' }),
@@ -383,7 +385,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             name: RELEASE_PUBLISH,
             target: { executor: row.executor ?? `${NxWorkspace.library.name}:release-publish`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...(row.files !== undefined && { inputs: row.files.map((g) => ({ dependentTasksOutputFiles: g })) }), options: row.options, metadata: describe(row) },
         }),
-        upgrade: (row: Described & { readonly dependsOn?: readonly string[]; readonly parallelism?: boolean; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
+        upgrade: (row: Described & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly parallelism?: boolean; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             verb: 'upgrade',
             merge: true,
@@ -501,7 +503,7 @@ const Plugin = Object.assign(
                     onNonEmpty: Effect.fnUntraced(function* (missed) {
                         const stamp = hashArray(NxWorkspace.MANIFESTS.map((at) => hashFileMemo(join(workspaceRoot, at)) ?? ''));
                         const workspace = Option.fromUndefinedOr(memory().matchers.get(workspaceRoot)).pipe(
-                            Option.filter((c) => env['VITEST'] !== 'true' && c.stamp === stamp),
+                            Option.filter((c) => process.env['VITEST'] !== 'true' && c.stamp === stamp),
                             Option.getOrElse(() => ({ stamp, match: buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (f: string) => readJsonFile<PackageJson>(join(workspaceRoot, f)))) })),
                         );
                         memory().matchers.set(workspaceRoot, workspace);

@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { upgrade } from '@rasm/nx-swift/executors/upgrade/executor';
+import { executor } from '@rasm/nx/executor';
+import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, Formatter, Option, Order, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -25,6 +26,7 @@ const SHARED = '.config/shared.xcconfig';
 const Described = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ path: Schema.String, sources: Schema.Array(Schema.String) })) }));
 const Settings = Schema.Struct({ buildSettings: Schema.Struct({ SRCROOT: Schema.String, INFOPLIST_FILE: Schema.String, CODE_SIGN_ENTITLEMENTS: Schema.String, DSTROOT: Schema.String, TARGET_BUILD_DIR: Schema.String, WRAPPER_NAME: Schema.String }) }).pipe(Schema.Array, Schema.fromJsonString);
 const PlatformsMetadata = Schema.Struct({ platforms: Schema.Array(Schema.String) });
+const decodeEntries = Schema.decodeUnknownSync(Schema.Array(executor.Step.Entry));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,12 +41,12 @@ const compiledBy = (workspace: Workspace, folder: string) => Schema.decodeSync(D
 const test = it.extend('fixture', { scope: 'file' }, ({ fileWorkspace }, { onCleanup }) =>
     Effect.runPromise(
         Effect.gen(function* () {
-            const temporary = Option.fromUndefinedOr(env['TMPDIR']);
+            const temporary = Option.fromUndefinedOr(process.env['TMPDIR']);
             const scratch = join(fileWorkspace.root, 'tmp');
             mkdirSync(scratch, { recursive: true });
-            Object.assign(env, { TMPDIR: scratch });
+            Object.assign(process.env, { TMPDIR: scratch });
             onCleanup(() => {
-                Option.match(temporary, { onNone: () => Reflect.deleteProperty(env, 'TMPDIR'), onSome: (at) => Object.assign(env, { TMPDIR: at }) });
+                Option.match(temporary, { onNone: () => Reflect.deleteProperty(process.env, 'TMPDIR'), onSome: (at) => Object.assign(process.env, { TMPDIR: at }) });
                 Fixture.unregisterLaunchServices(fileWorkspace.root);
             });
             vi.stubEnv('XCODE_XCCONFIG_FILE', join(fileWorkspace.root, SHARED));
@@ -139,7 +141,7 @@ describe('Xcode projects and their shared schemes', () => {
 
     test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {
         const located = ['Debug', 'Release']
-            .flatMap((configuration) => settings(workspace, ['-project', 'apps/Viewer/Viewer.xcodeproj', '-configuration', configuration]))
+            .flatMap((configuration) => settings(workspace, ['-project', 'apps/Viewer/Viewer.xcodeproj', '-derivedDataPath', join(root, '.cache', 'xcode', 'DerivedData'), '-configuration', configuration]))
             .flatMap(({ buildSettings: { SRCROOT, INFOPLIST_FILE, CODE_SIGN_ENTITLEMENTS } }) => [resolve(SRCROOT, INFOPLIST_FILE), resolve(SRCROOT, CODE_SIGN_ENTITLEMENTS)])
             .map((at) => join('{workspaceRoot}', relative(root, realpathSync(at))));
         const hashed = graph.nodes['Viewer']?.data.targets?.['build']?.inputs?.filter(Predicate.isString) ?? [];
@@ -248,15 +250,25 @@ describe('a package a workspace scheme lists', () => {
         });
     });
 
-    test('merges SwiftPM and Xcode upgrade on Fixture-Package without self-dependence and depends Viewer upgrade on Fixture-Package', async ({ fixture: { graph } }) => {
-        const upgrades = Record.collect(graph.nodes, (name, { data }) => ({ name, dependsOn: data.targets?.['upgrade']?.dependsOn ?? [] })).filter(({ dependsOn }) => dependsOn.length > 0);
-        const packageOptions = await Workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' });
+    test('merges the SwiftPM and Xcode upgrade steps on Fixture-Package without self-dependence, then cleans the package and the workspace once, as Viewer resolves through Fixture-Package', async ({ fixture: { graph } }) => {
+        const { commands, cacheCommands = [] } = await Workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' });
 
-        expect({ dependencies: Record.fromIterableWith(upgrades, ({ name, dependsOn }) => [name, dependsOn]), packages: packageOptions.packages, requirements: packageOptions.requirements, seeds: packageOptions.containers?.map(({ seed }) => seed) }).toStrictEqual({
-            dependencies: { Viewer: [{ projects: ['Fixture-Package'], target: 'upgrade', params: 'forward' }] },
-            packages: ['.'],
-            requirements: [],
-            seeds: ['Package.resolved'],
+        expect({
+            viewer: Record.has(graph.nodes['Viewer']?.data.targets ?? {}, 'upgrade'),
+            dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [],
+            commands,
+            cleans: decodeEntries(cacheCommands).map((entry) => ('command' in entry ? entry.command.slice(0, 2) : [entry.executor])),
+        }).toMatchObject({
+            viewer: false,
+            dependsOn: [],
+            commands: [
+                { executor: '@rasm/nx-swift:upgrade', options: { packages: ['.'], requirements: [] } },
+                { executor: '@rasm/nx-swift:upgrade', options: { containers: [{ seed: 'Package.resolved' }] } },
+            ],
+            cleans: [
+                ['swift', 'package'],
+                ['xcodebuild', 'clean'],
+            ],
         });
     });
 });

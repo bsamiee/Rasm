@@ -71,7 +71,7 @@ Sources of each tool and variable:
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
 |  [10]   | `legacyPackages.windows-toolchain` | Node, pnpm, .NET, LLVM, ClangSharp, and icon tool releases the Windows actions install      |
 
-Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the macOS workload pinned in `.config/dotnet/workloads.json`. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
+Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the macOS workload pinned in `.config/dotnet/workloads.json`, then `dotnet workload clean` removes packs earlier installs left. `upgrade` of the solution above that file moves each pinned manifest to the newest release of its feature band, which the plugin option `workloads` names. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`, dump and trace tools)
@@ -179,7 +179,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 
 | [INDEX] | [SETTING]                                                        | [FILE]          | [ENABLES]                                    |
 | :-----: | :--------------------------------------------------------------- | :-------------- | :------------------------------------------- |
-|  [01]   | `AnalysisLevel` `latest-all`, `WarningLevel` `9999`              | Root props      | Every CA rule and compiler warning wave      |
+|  [01]   | `AnalysisLevel<Category>` `latest-all`, `WarningLevel` `9999`    | Root props      | CA rules but Security, every warning wave    |
 |  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild`    | Root props      | Code style analyzer rules reported by builds |
 |  [03]   | `Features` `strict`                                              | Root props      | Compiler strict mode                         |
 |  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`          | Root props      | Compiler and MSBuild warnings fail           |
@@ -243,7 +243,9 @@ Inference rules:
 - `build` batches tasks of one command into one `batch.proj` MSBuild run, reads each outcome from its binary log, and keeps failed logs
 - `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
-- `nx clean rasm -c cache` runs `dotnet nuget locals all --clear` beside the workspace cache reset
+- `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
+- `nx clean rasm -c cache` stops the build servers, purges the Roslyn compiler cache through `VBCSCompiler -purgecache`, and empties the NuGet package folder
+- `upgrade` empties the NuGet package folder before its restore and purges the Roslyn compiler cache once every command succeeds
 
 `upgrade` candidates per catalog row:
 - Prereleases count when published no earlier than the current pin, and labels holding a commit hash never count
@@ -286,7 +288,7 @@ Rhino host harness:
 - `Headless` suites skip tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
-- The host requires the same major as `RhinoSdkLine` and a build at least as recent as its lower bound. Projects compile against SDK packages alone
+- Hosts require the same major as `RhinoSdkLine` and a build at least as recent as its lower bound. Projects compile against SDK packages alone
 - Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 - Headless and Interface test runs collect a hang dump when a native call stops responding
@@ -382,7 +384,8 @@ Cases that cost sessions time:
 - `NETSDK1147` or `XCODE_27_0_PREVIEW` on the Metal projects -> run `dev-setup workloads`, which installs the pinned macOS workload
 - `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row with a range below that major
-- `AnalysisLevel` `preview-all` -> keep `latest-all`, as the SDK holds no `all` configuration for the preview level
+- `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level
+- `CA` Security rule reported -> keep `AnalysisLevelSecurity` `latest-none`, as a whole-level `all` enables the rules its `none` file omits
 - File-based C# app -> pin `#:package` versions, and turn off `ManagePackageVersionsCentrally` and `ImportDirectoryBuildTargets` for plugin caches
 - Rhino ScriptEditor script -> name it `.csx`, as editors build a loose `.cs` file as a file-based app and reject `#r`
 - Graph holds no .NET project and no error -> set `NX_DOTNET_REQUIRE_PROJECT_GRAPH=true` to fail when `dotnet` is off `PATH`

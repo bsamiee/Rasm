@@ -1,11 +1,13 @@
+import { homedir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Option, Predicate, Pull, Record, Result, Schema, SchemaAST, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, FileSystem, Function, type Layer, Option, Path, PathFilter, Predicate, Pull, Record, Result, Schema, SchemaAST, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { Runtime } from '#/runtime';
+import { NxWorkspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,6 +64,30 @@ class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmp
 }
 
 const isStep = Schema.is(Step);
+
+class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.String, directory: Schema.optionalKey(Schema.String), home: Schema.optionalKey(Schema.String) })) {
+    static readonly remove = Effect.fnUntraced(function* (paths: readonly string[], { root, dryRun }: { readonly root: string; readonly dryRun: boolean }) {
+        const fs = yield* FileSystem.FileSystem;
+        const [, unremoved] = yield* Effect.partition(paths, (at) => (dryRun ? Console.log(`would remove: ${at}`) : Effect.andThen(fs.remove(resolve(root, at), { recursive: true, force: true }), Console.log(`removed: ${at}`))), { concurrency: 'unbounded' });
+        return unremoved;
+    });
+    static readonly empty = Effect.fnUntraced(function* (folders: readonly Folder[], { root, project, projectGraph, dryRun }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly dryRun: boolean }) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const named = yield* Effect.forEach(folders, ({ variable, directory = '.', home }) =>
+            Config.option(Config.NonEmptyString(variable)).pipe(Config.map(Option.match({ onSome: (base) => path.resolveWithin(base, directory), onNone: () => Option.flatMap(Option.fromUndefinedOr(home), (rel) => path.resolveWithin(homedir(), rel)) }))),
+        );
+        const owned = new Set([
+            NxWorkspace.dataDirectory(root),
+            ...Record.values(projectGraph.nodes)
+                .filter(({ name }) => name !== project.name)
+                .map(({ data }) => path.resolve(root, data.root)),
+        ]);
+        const ownedAncestors = new Set(Array.fromIterable(owned).flatMap(NxWorkspace.ancestorsOrSelf));
+        const [listed, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((e) => path.join(folder, e)))), { concurrency: 'unbounded' });
+        const contents = listed.flat().filter((e) => !ownedAncestors.has(e) && NxWorkspace.ancestors(e).every((a) => !owned.has(a)));
+        return [...unread, ...(yield* Folder.remove(contents, { root, dryRun }))];
+    });
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -171,6 +197,7 @@ const executor = Object.assign(
         },
         Command,
         Step,
+        Folder,
         defaulted,
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),

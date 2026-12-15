@@ -295,12 +295,13 @@ const plugin = Plugin({
             const targetScopes = Array.dedupe([...Array.fromNullishOr(HOST_TRIPLES[`${process.platform}:${process.arch}`]), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
-            const cleanMeta = { description: 'Removes the build and target folders of the workspace, and under configuration cache every registry and git download of CARGO_HOME', help: Plugin.help('cargo clean --help', '--dry-run') };
+            const drivers = linted ? [{ variable: 'DYLINT_HOME', directory: 'drivers' }] : [];
+            const cleanMeta = { description: `Removes the build and target folders of the workspace${drivers.map(({ variable }) => ` and the Dylint drivers under ${variable}`).join('')}, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`, help: Plugin.help('cargo clean --help', '--dry-run') };
             const clean = {
                 cwd,
                 commands: [['cargo', 'clean'] as const],
-                cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc', '--max-download-age=0 seconds'] as const, env: { RUSTC_BOOTSTRAP: '1' } }],
-                ...(linted && { cacheFolders: [{ variable: 'DYLINT_HOME', directory: 'drivers', home: '.dylint_drivers' }] }),
+                cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }],
+                folders: drivers,
                 parallelism: false,
                 metadata: cleanMeta,
             };

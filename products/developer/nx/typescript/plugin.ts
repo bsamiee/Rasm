@@ -27,6 +27,7 @@ const MANIFEST = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
+const KNIP_CACHE = '.cache/knip';
 const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?|,json[5c]?)*\})$/v;
 const STYLESHEETS = '**/*.css';
 const THEME_CONFIG = 'theme.config.ts';
@@ -492,7 +493,7 @@ const plugin = Plugin({
                                         technology: 'knip',
                                         target: {
                                             executor: 'nx:run-commands',
-                                            options: { command: ['knip', '--cache', '--cache-location', '.cache/knip', ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])], cwd: '.' },
+                                            options: { command: ['knip', '--cache', '--cache-location', KNIP_CACHE, ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])], cwd: '.' },
                                             dependsOn: Array.match(workspaces, { onEmpty: Array.empty, onNonEmpty: (projects) => [{ projects, target: targetName('codegen') }] }),
                                             cache: true,
                                             inputs: [
@@ -512,6 +513,7 @@ const plugin = Plugin({
                 const rootProgram = yield* UndefinedOr.match(programs[TSCONFIG], { onUndefined: () => Effect.succeedNone, onDefined: (result) => result.pipe(Effect.fromResult, Effect.asSome) });
                 const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
                 const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
+                const knipCache = knip.pipe(Option.as(KNIP_CACHE), Option.toArray);
                 return {
                     projects: {
                         '.': {
@@ -540,7 +542,12 @@ const plugin = Plugin({
                                     help: `${context.exec()} nx run --help`,
                                 }),
                             ],
-                            clean: { cacheCommands: [prune], metadata: { description: `Under configuration cache, runs ${prune.join(' ')}`, help: Plugin.help(`${prune.join(' ')} --help`) } },
+                            clean: {
+                                cacheCommands: [prune],
+                                cacheFolders: [{ variable: 'NODE_COMPILE_CACHE' }],
+                                cachePatterns: knipCache,
+                                metadata: { description: `Under configuration cache, runs ${prune.join(' ')} and empties NODE_COMPILE_CACHE${knipCache.map((at) => ` and ${at}`).join('')}`, help: Plugin.help(`${prune.join(' ')} --help`) },
+                            },
                         },
                     },
                     sources: Array.dedupe([

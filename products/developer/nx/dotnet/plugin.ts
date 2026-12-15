@@ -12,13 +12,13 @@ const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) })) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) })) {}
 
 const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents', 'testFrameworks'], Schema.Array(Schema.String)) });
 
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
-        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'artifacts'], Schema.String),
+        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
         version: Schema.NullOr(Schema.String),
         ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
@@ -39,7 +39,7 @@ const decodeReport = Schema.decodeEffect(
     Schema.fromJsonString(
         Schema.Struct({
             nodes: Schema.Array(Node),
-            solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)))),
+            solutions: Schema.Record(Schema.String, Schema.Struct({ ...Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)), compilers: Schema.Array(Schema.Struct(Struct.Record(['server', 'cache'], Schema.String))) })),
             failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
             ...Struct.Record(['evaluated', 'probed', 'variables'], Schema.Array(Schema.String)),
         }),
@@ -116,6 +116,8 @@ const plugin = Plugin({
                         ...sources,
                     ]),
                 });
+                const solutionRoots = new Set(Record.keys(report.solutions).map((file) => posix.dirname(file)));
+                const rollback = UndefinedOr.map(options.workloads, (at) => ({ at, owner: Array.findFirst(NxWorkspace.ancestorsOrSelf(posix.dirname(at)), (folder) => solutionRoots.has(folder)) }));
                 return {
                     ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => Effect.fail(new Cause.UnknownError(file, message))] as const),
                     ...Record.map(report.solutions, (stated, file) => () => {
@@ -125,12 +127,15 @@ const plugin = Plugin({
                         const root = posix.dirname(file);
                         const solution = posix.basename(file);
                         const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
-                        const move = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer)), 'upgrade', solution] as const;
+                        const rolled = rollback !== undefined && Option.contains(rollback.owner, root) ? [rollback.at] : [];
+                        const move = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer)), 'upgrade', solution, ...rolled.flatMap((at) => ['--workloads', posix.relative(root, at)])] as const;
+                        const purge = stated.compilers.map(({ server, cache }) => ({ command: Array.make('dotnet', server, '-purgecache', ...(String.isNonEmpty(cache) ? [`-cachepath:${cache}`] : [])), cwd: root }));
+                        const clear = { command: Array.make('dotnet', 'nuget', 'locals', 'global-packages', '--clear'), cwd: root };
                         return {
                             projects: {
                                 [root]: {
                                     name: context.readProjectName(root, posix.parse(file).name),
-                                    clean: { cacheCommands: [{ command: ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] as const, cwd: root }] },
+                                    clean: { cacheCommands: [{ command: Array.make('dotnet', 'build-server', 'shutdown'), cwd: root }, ...purge, clear] },
                                     targets: [
                                         {
                                             verb: 'check',
@@ -138,9 +143,9 @@ const plugin = Plugin({
                                             target: { executor: 'nx:run-commands', options: { command: ['dotnet', 'restore', solution], cwd: root }, cache: true, inputs: [...declared, { runtime: 'dotnet --version' }], metadata: { description: `Restores NuGet packages for ${solution}, writing its lock files outside CI` } },
                                         },
                                         context.upgrade({
-                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
-                                            inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
-                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then restores the moved versions into an emptied package folder and updates lock files`,
+                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }], cacheCommands: purge },
+                                            inputs: Array.dedupe([...declared, ...[...upgrade, ...rolled].map((at) => NxWorkspace.fileset(at))]),
+                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${Array.match(rolled, { onEmpty: () => '', onNonEmpty: ([at]) => ` and the workload manifests ${at} pins to the newest releases of their feature bands` })}, then restores the moved versions into an emptied package folder, updates lock files, and purges the Roslyn compiler cache whose every key the moved compiler and analyzers changed`,
                                         }),
                                     ],
                                 },
@@ -187,7 +192,7 @@ const plugin = Plugin({
                                 });
                                 const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
                                 const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
-                                const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
+                                const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
                                 const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));

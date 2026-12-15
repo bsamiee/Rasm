@@ -61,6 +61,7 @@ internal sealed record Node(
     ImmutableArray<string> Runtime,
     ImmutableArray<string> Checks,
     string Artifacts,
+    string ArtifactsName,
     Tracking? Releases);
 
 internal sealed record Failure(string File, string Message);
@@ -69,7 +70,9 @@ internal sealed record Location(Seq<string> Build, Seq<string> NuGet) {
     public Seq<string> Loaded => Build + NuGet;
 }
 
-internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade);
+internal sealed record Compiler(string Server, string Cache);
+
+internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade, ImmutableArray<Compiler> Compilers);
 
 internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<string, Solution> Solutions, ImmutableArray<Failure> Failures, ImmutableArray<string> Evaluated, ImmutableArray<string> Probed, ImmutableArray<string> Variables);
 
@@ -241,7 +244,14 @@ internal static partial class Workspace {
                let loaded = evaluated.Bind(static instance => toSeq(instance.ImportPaths).Filter(import => !Under(import, Extensions(instance))).Add(LockFile(instance))).Filter(probing.FileExists)
                let inputs = (wrapper + loaded).Where(at => Under(at, root)).Map(at => Relative(root, at))
                let projects = members + evaluated.Map(instance => Relative(root, instance.FullPath))
-               select new Solution([.. projects.Distinct().Order(StringComparer.Ordinal)], [.. (state.Build + memberSettings + inputs).Distinct().Order(StringComparer.Ordinal)], [.. state.NuGet.Order(StringComparer.Ordinal)]);
+               let compilers = evaluated
+                   .Filter(static instance => Flag(instance, "UseRoslynCompilerCache"))
+                   .Map(static instance => new Compiler(Path.Combine(instance.GetPropertyValue("RoslynTargetsPath"), "bincore", "VBCSCompiler.dll"), instance.GetPropertyValue("ROSLYN_CACHE_PATH")))
+               select new Solution(
+                   [.. projects.Distinct().Order(StringComparer.Ordinal)],
+                   [.. (state.Build + memberSettings + inputs).Distinct().Order(StringComparer.Ordinal)],
+                   [.. state.NuGet.Order(StringComparer.Ordinal)],
+                   [.. compilers.Distinct().AsEnumerable().OrderBy(static compiler => compiler.Server, StringComparer.Ordinal).ThenBy(static compiler => compiler.Cache, StringComparer.Ordinal)]);
     }
 
     private static Seq<string> SolutionImports(SolutionFile solution, string path, string folder, IDictionary<string, string> properties, EvaluationContext context, ProjectCollection collection) {
@@ -467,6 +477,7 @@ internal static partial class Workspace {
                 Stated("NxRuntimeInput"),
                 Stated("NxCheckTarget"),
                 Relative(root, outer.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $([MSBuild]::ValueOrDefault('$(ArtifactsPath)', '$(BaseOutputPath)'))))")),
+                Flag(outer, "IncludeProjectNameInArtifactsPaths") ? outer.GetPropertyValue("ArtifactsProjectName") : "",
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),
             Seq(file.Replace('\\', '/')) + inside + held.Loaded,
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at))),

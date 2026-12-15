@@ -100,7 +100,7 @@ Dry runs count once the tool is known to honor them, as a clean executor ignorin
 
 Cases:
 - Project outputs and caches -> the project clean from its root, once peer sessions end and `machines.md` [03] shows the project's VM idle
-- `uv` -> Use `uv cache dir` outside and inside the project shell. Run `UV_CACHE_DIR=<root> uv cache prune` for each root with no active lock holder
+- `uv` -> `uv cache prune` in each shell for the cache `uv cache dir` names, `uv cache clean --cache-dir <dir>` for one no shell names
 - Nix store under a deploy tool -> that tool's clean, its dry run first (`<deploy tool> clean --dry`), as the tool owns retention
 - Nix generations -> `nh clean all --keep 1 --optimise` and `nix profile wipe-history` per profile, as `switch` retires the system one alone
 - Nix GC roots -> `nix-store --gc --print-roots` names scratch and `result` links keeping builds alive, `--print-dead` what a GC frees

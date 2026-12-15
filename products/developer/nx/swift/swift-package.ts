@@ -14,6 +14,7 @@ const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
+const CACHE_LIMIT = /^COMPILATION_CACHE_LIMIT_SIZE\s*=\s*(?<size>\S+)/mv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -74,6 +75,13 @@ const scratch = Config.NonEmptyString('CACHE_DIR').pipe(
     Config.map((root) => (folder: string) => join(root, 'swiftpm', folder, '.build')),
 );
 
+const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const xcconfig = yield* Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE'));
+    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => Effect.map(fs.readFileString(resolve(workspaceRoot, at)), (text) => Option.fromNullishOr(CACHE_LIMIT.exec(text)?.groups?.['size'])) });
+    return (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, ...Option.toArray(limit).flatMap((size) => ['--build-cache-size-limit', size]), '--enable-build-cache-prefix-mapping'];
+});
+
 const toolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const [developer, swift, selected, compilerVersion, toolchains, externalToolchains] = yield* Effect.all(
@@ -103,7 +111,7 @@ const SwiftPackage = {
     scratch,
     products: (scratchDir: string, configuration: 'Debug' | 'Release') => join(scratchDir, 'out', 'Products', configuration),
     traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
-    buildCacheArgs: (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const,
+    buildCache,
     toolchain,
     open: Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
         const [{ developer, installed, stamp }, scratchFor, sources] = yield* Effect.all(

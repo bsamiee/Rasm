@@ -201,7 +201,7 @@ const plugin = Plugin({
     nodes: (_missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
-                  const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish } = context;
+                  const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish, upgrade } = context;
                   const fs = yield* FileSystem.FileSystem;
                   const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, target: { executor: executor('run'), cache: true, ...target } });
                   const allFiles = new Set(configFiles);
@@ -210,7 +210,10 @@ const plugin = Plugin({
                   const containerFiles = configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))).toSorted();
                   const markerOf = (containerPath: string) => containerFiles.find((file) => dirname(file) === containerPath) ?? containerPath;
                   const [{ machine }, { SwiftPackage }, { bench }] = yield* Effect.all([Effect.promise(() => import('node:os')), Effect.promise(() => import('#/swift-package')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
-                  const [reader, scratchOf, cacheRoot, bundledGlob] = yield* Effect.all([SwiftPackage.open(workspaceRoot, manifests), SwiftPackage.scratch, Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), glob(['**/{Info.plist,*.entitlements}'])], { concurrency: 'unbounded' });
+                  const [reader, scratchOf, cacheRoot, bundledGlob, buildCache] = yield* Effect.all(
+                      [SwiftPackage.open(workspaceRoot, manifests), SwiftPackage.scratch, Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), glob(['**/{Info.plist,*.entitlements}']), SwiftPackage.buildCache(workspaceRoot)],
+                      { concurrency: 'unbounded' },
+                  );
                   const xcodeCache = relativize(resolve(workspaceRoot, join(cacheRoot, 'xcode')));
                   const derivedData = join(xcodeCache, 'DerivedData');
                   const sourcePackages = join(xcodeCache, 'SourcePackages');
@@ -382,9 +385,10 @@ const plugin = Plugin({
                           const releaseDefault = Array.isReadonlyArrayNonEmpty(shipped) || products.some(({ type }) => type.library?.[0] === 'dynamic');
                           const fileProducts = Array.isReadonlyArrayNonEmpty(products) && products.every(({ binary }) => binary !== undefined) && targets.every(({ resources }) => resources.length === 0);
                           const listOutputs = (bin: string) => (fileProducts && NxWorkspace.isWorkspacePath(bin) ? products.flatMap(({ binary }) => Array.fromNullishOr(binary)).map((at) => NxWorkspace.fileset(join(bin, at))) : []);
-                          const located = ['--package-path', folder, '--scratch-path', scratch] as const;
+                          const scratches = Array.dedupe([scratch, ...(isBenchmarkPackage ? Record.values(bench.modes).map(({ traits }) => SwiftPackage.traited(scratch, traits).scratch) : [])]);
+                          const sweep = (action: 'clean' | 'reset') => scratches.map((at) => ({ command: ['swift', 'package', '--package-path', folder, '--scratch-path', at, action], when: ['test', '-d', at] }) as const);
                           const pin = (at: string, ...flags: readonly string[]) =>
-                              ['--package-path', folder, '--scratch-path', at, ...flags, ...(hasRemote ? ['--force-resolved-versions'] : []), ...SwiftPackage.buildCacheArgs(casPath), '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
+                              ['--package-path', folder, '--scratch-path', at, ...flags, ...(hasRemote ? ['--force-resolved-versions'] : []), ...buildCache(casPath), '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
                           const buildCmd = ['swift', 'build', ...pin(scratch)] as const;
                           const releaseCmd = [...buildCmd, '--configuration', 'release'] as const;
                           const macosFlag = Array.match(platforms.filter((e) => e.name.toLowerCase() === 'macos').map(Struct.get('version')), { onEmpty: Array.empty<string>, onNonEmpty: (vs) => [`-mmacosx-version-min=${Array.max(vs, (a, b) => Order.Number(a.localeCompare(b, undefined, { numeric: true }), 0))}`] });
@@ -404,12 +408,18 @@ const plugin = Plugin({
                                             runTarget('swift', 'test', { dependsOn: [buildTarget], inputs: testInputs, options: { runs: [['swift', 'test', '--parallel', ...pin(scratch)]] }, metadata: { help: Plugin.help('swift test --help', '--filter', tested) } }),
                                         ),
                                     ]),
-                              { verb: 'upgrade', technology: 'swift', target: { executor: executor('upgrade'), inputs: testInputs, options: { packages: [folder], requirements }, metadata: { help: { command: 'swift package update --help', example: { options: { dryRun: true } } } } } },
+                              upgrade({
+                                  technology: 'swift',
+                                  inputs: testInputs,
+                                  options: { commands: [{ executor: executor('upgrade'), options: { packages: [folder], requirements } }], cacheCommands: sweep('clean') },
+                                  description: `Moves the remote requirements of ${title} to the newest releases their ranges allow and updates Package.resolved, then removes the build artifacts the moved versions left stale`,
+                                  help: 'swift package update --help',
+                              }),
                           ];
                           const packageClean: CleanContribution = {
-                              commands: [['swift', 'package', ...located, 'clean']],
-                              cacheCommands: [['swift', 'package', ...located, 'reset']],
-                              metadata: { description: `Removes the build artifacts of ${title}, and under configuration cache its whole build folder, dependency checkouts included`, help: Plugin.help('swift package clean --help') },
+                              commands: sweep('clean'),
+                              cacheCommands: sweep('reset'),
+                              metadata: { description: `Removes the build artifacts of each build folder of ${title}, trait builds included, and under configuration cache each whole build folder, dependency checkouts included`, help: Plugin.help('swift package clean --help') },
                           };
                           const tidyTargets = (target: DescribedPackage['targets'][number]): readonly TargetRow[] => {
                               const reached = reach([target]);
@@ -573,6 +583,7 @@ const plugin = Plugin({
                           const codegenTarget = targetName('codegen');
                           const isWorkspace = extname(built) === '.xcworkspace';
                           const released = extname(path) === '.xcodeproj';
+                          const lead = built === path ? Array.head(schemes) : Option.none<AnalyzedScheme>();
                           const lock = join(built, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                           const flags = [isWorkspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
                           const cacheFlags = ['-derivedDataPath', derivedData, '-clonedSourcePackagesDirPath', sourcePackages] as const;
@@ -739,25 +750,19 @@ const plugin = Plugin({
                                                   }),
                                               ]
                                             : []),
-                                        {
-                                            verb: 'upgrade',
-                                            technology: 'xcode' as const,
-                                            target: {
-                                                executor: executor('upgrade'),
-                                                parallelism: false,
-                                                inputs: buildInputs,
-                                                ...(otherPackageNames.length > 0 && { dependsOn: [{ projects: otherPackageNames, target: upgradeTarget, params: 'forward' as const }] }),
-                                                options: {
-                                                    containers: schemes.slice(0, 1).map(({ name: scheme }) => ({ lock, cloned: sourcePackages, ...(seed !== undefined && { seed }), resolve: ['xcodebuild', '-resolvePackageDependencies', ...flags, '-clonedSourcePackagesDirPath', sourcePackages, '-scheme', scheme] })),
-                                                },
-                                                metadata: {
-                                                    description: seed === undefined ? `Moves Package.resolved of ${name} to the newest releases its requirements allow` : `Links Package.resolved of ${name} to ${seed}, then resolves its packages`,
-                                                    help: { command: 'xcodebuild -resolvePackageDependencies -help', example: { options: { dryRun: true } } },
-                                                },
-                                            },
-                                        },
                                     ]
                                   : []),
+                              ...Option.toArray(lead).map(({ name: scheme }) =>
+                                  upgrade({
+                                      technology: 'xcode',
+                                      parallelism: false,
+                                      inputs: buildInputs,
+                                      ...(otherPackageNames.length > 0 && { dependsOn: [{ projects: otherPackageNames, target: upgradeTarget, params: 'forward' as const }] }),
+                                      options: { commands: [{ executor: executor('upgrade'), options: { containers: [{ lock, ...(seed !== undefined && { seed }), resolve: ['xcodebuild', '-resolvePackageDependencies', ...flags, ...cacheFlags, '-scheme', scheme] }] } }], cacheCommands: [invoke('clean', scheme)] },
+                                      description: `${seed === undefined ? `Moves Package.resolved of ${name} to the newest releases its requirements allow` : `Links Package.resolved of ${name} to ${seed}, then resolves its packages`}, then removes the build folders of every scheme of ${built}`,
+                                      help: 'xcodebuild -resolvePackageDependencies -help',
+                                  }),
+                              ),
                               ...(tests.length > 0
                                   ? [
                                         runTarget('xcode', 'test', {
@@ -809,14 +814,14 @@ const plugin = Plugin({
                                   : []),
                               ...sparklePublish,
                           ];
-                          const clean: CleanContribution | undefined =
-                              schemes.length > 0
-                                  ? {
-                                        commands: schemes.map(({ name: s }) => invoke('clean', s)),
-                                        cachePatterns: Array.dedupe([Glob.escape(derivedData), Glob.escape(sourcePackages), Glob.escape(casPath)]),
-                                        metadata: { description: 'Removes the build products of each shared scheme, and under configuration cache the Xcode DerivedData, CAS, and SourcePackages folders', help: Plugin.help('xcodebuild clean -help', '-quiet') },
-                                    }
-                                  : undefined;
+                          const clean = lead.pipe(
+                              Option.map(({ name: scheme }): CleanContribution => ({
+                                  commands: [invoke('clean', scheme)],
+                                  cachePatterns: [Glob.escape(derivedData), Glob.escape(sourcePackages), Glob.escape(casPath)],
+                                  metadata: { description: `Removes the build folders of every scheme of ${built}, and under configuration cache the Xcode DerivedData, CAS, and SourcePackages folders`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
+                              })),
+                              Option.getOrUndefined,
+                          );
                           const hostedSuites = defaults.length === 0 ? [] : testScope.packageMembers.flatMap((m) => ('type' in m && m.host !== undefined ? [{ member: m, host: m.host }] : []));
                           const compiled = [...generating, ...(released ? [buildTarget] : [])];
                           const hostedOutputs = resolvedOutput !== undefined && defaults.length > 0 && { outputs: Array.makeBy(defaults.length, (i) => `{options.results.${i}}`) };
@@ -996,9 +1001,9 @@ const plugin = Plugin({
                                   Match.when('Package.swift', () =>
                                       entryOf(file, {
                                           available: Array.isReadonlyArrayNonEmpty(reader.installed),
-                                          cacheable: true,
+                                          cacheable: xcodeCacheable,
                                           edges: [...(edgesByFile.get(file) ?? []), ...hostedEdges(file)],
-                                          globs: [...['**/Package.swift', '**/{Info.plist,*.entitlements}'].map((p) => join(escapeGlob(dirname(file)), p)), WORKSPACE_SCHEME_GLOB],
+                                          globs: [...['**/Package.swift', '**/{Info.plist,*.entitlements}'].map((p) => join(escapeGlob(dirname(file)), p)), WORKSPACE_SCHEME_GLOB, ...xcconfigOverride.map(escapeGlob)],
                                           packages: packageClosure(packageAt(dirname(file))),
                                       }),
                                   ),

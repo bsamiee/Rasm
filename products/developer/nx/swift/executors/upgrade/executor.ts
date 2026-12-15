@@ -13,7 +13,7 @@ const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String,
 
 const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
 
-class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(Schema.Struct({ lock: Schema.String, cloned: Schema.String, seed: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) })) {}
+class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(Schema.Struct({ lock: Schema.String, seed: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) })) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -66,15 +66,17 @@ const upgrade = executor(
         yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* Effect.forEach(
             containers,
-            Effect.fnUntraced(function* ({ lock, cloned, seed, resolve }) {
+            Effect.fnUntraced(function* ({ lock, seed, resolve }) {
                 const lockPath = join(root, lock);
                 const seeded = yield* Effect.filter(Array.fromNullishOr(seed), (held) => fs.exists(join(root, held)));
                 yield* dryRun
-                    ? Console.log(`would clean: ${cloned}`).pipe(Effect.andThen(Effect.forEach(Array.fromNullishOr(seed), (held) => Console.log(`would link: ${lock} -> ${relative(dirname(lock), held)}`), { discard: true })), Effect.andThen(Console.log(`would run: ${CommandLine.display(resolve)}`)))
-                    : Effect.forEach([join(root, cloned, 'workspace-state.json'), join(root, cloned, 'checkouts'), lockPath], (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
-                          Effect.andThen(Effect.forEach(seeded, (held) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), held), lockPath))), { discard: true })),
-                          Effect.andThen(runSanitized(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
-                      );
+                    ? Effect.forEach(Array.fromNullishOr(seed), (held) => Console.log(`would link: ${lock} -> ${relative(dirname(lock), held)}`), { discard: true }).pipe(Effect.andThen(Console.log(`would run: ${CommandLine.display(resolve)}`)))
+                    : fs
+                          .remove(lockPath, { force: true })
+                          .pipe(
+                              Effect.andThen(Effect.forEach(seeded, (held) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), held), lockPath))), { discard: true })),
+                              Effect.andThen(runSanitized(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+                          );
             }),
             { discard: true },
         );

@@ -1,10 +1,11 @@
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Config, Console, Effect, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Config, Console, Effect, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Yaml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,6 +32,12 @@ const PLUGIN_CONFORMANCE_INPUTS: Record.ReadonlyRecord<string, readonly string[]
     vitest: ['{workspaceRoot}/**/*.bench.*'],
 };
 const HOOKS = '.config/hk.pkl';
+const AST_GREP = 'sgconfig.yml';
+const AstGrepProject = Schema.Struct({
+    ruleDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    utilDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    testConfigs: Schema.Struct({ testDir: Schema.String, snapshotDir: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+});
 const UPDATE_ACTIONS = String.raw`set -euo pipefail
 mode=$1
 shift
@@ -70,6 +77,7 @@ const plugin = Plugin({
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
                       const [workflows, [flake = false, hooks = false]] = yield* Effect.all([Effect.map(glob(ACTIONS), (found) => found.flat()), Effect.map(glob(['flake.nix', HOOKS]), (found) => found.map(Array.isReadonlyArrayNonEmpty))], { concurrency: 'unbounded' });
+                      const astGrep = Result.try(() => readFileSync(join(workspaceRoot, AST_GREP), 'utf-8')).pipe(Result.flatMap(Yaml.parse), Result.getSuccess, Option.flatMap(Schema.decodeUnknownOption(AstGrepProject)));
                       const rules = nxJsonConfiguration.conformance?.rules ?? [];
                       const ruleFolders = rules.flatMap(({ rule }) => {
                           const normalized = NxWorkspace.normalizeRoot(rule);
@@ -104,7 +112,7 @@ const plugin = Plugin({
                           ...(flake && hooks ? [{ apply: Array.make('bash', '-c', PIN_HOOKS, 'hooks'), preview: Array.make('bash', '-c', PIN_HOOKS, 'hooks', '--preview') }] : []),
                       ];
                       return {
-                          ...unregistered('.', ['nx.json', ...Array.dedupe([...ruleFolders.flat(), ...pluginFolders]).flatMap((folder) => unregistered(folder).sources ?? [])]),
+                          ...unregistered('.', ['nx.json', AST_GREP, ...Array.dedupe([...ruleFolders.flat(), ...pluginFolders]).flatMap((folder) => unregistered(folder).sources ?? [])]),
                           listings: ACTIONS,
                           projects: {
                               '.': {
@@ -138,6 +146,21 @@ const plugin = Plugin({
                                                 },
                                             ]
                                           : []),
+                                      ...Option.match(astGrep, {
+                                          onNone: () => [],
+                                          onSome: ({ ruleDirs = [], utilDirs = [], testConfigs = [] }) => [
+                                              {
+                                                  verb: 'test',
+                                                  tool: 'ast-grep',
+                                                  target: {
+                                                      cache: true,
+                                                      command: 'ast-grep test',
+                                                      inputs: [NxWorkspace.fileset(AST_GREP), ...[...ruleDirs, ...utilDirs, ...testConfigs.map(Struct.get('testDir'))].map((folder) => NxWorkspace.fileset(folder, '**', '*')), { runtime: 'ast-grep --version' }],
+                                                      metadata: { description: `Runs the rule tests ${AST_GREP} lists against each rule's valid and invalid cases and its snapshots`, help: Plugin.help('ast-grep test --help') },
+                                                  },
+                                              },
+                                          ],
+                                      }),
                                       ...Array.match(commands, {
                                           onEmpty: () => [],
                                           onNonEmpty: (steps) => [

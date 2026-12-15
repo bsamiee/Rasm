@@ -32,8 +32,8 @@ describe('checker targets', () => {
                 .toArray()
                 .toSorted(),
         ).toStrictEqual(['dev', 'test']);
-        expect(files.has('.cache/mypy/library/CACHEDIR.TAG')).toBe(true);
-        expect(files.has('.cache/pytest/library/CACHEDIR.TAG')).toBe(true);
+        expect(files.has('.cache/mypy/nx/library/CACHEDIR.TAG')).toBe(true);
+        expect(files.has('.cache/pytest/nx/library/CACHEDIR.TAG')).toBe(true);
     });
 
     test.for([

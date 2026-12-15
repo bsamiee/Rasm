@@ -60,7 +60,7 @@ const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
-        wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256' }),
+        wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory of this extension caching downloaded third-party wheels by SHA-256, a pack of every platform removing wheels it no longer selects' }),
         platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
     }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv' }),
@@ -193,6 +193,18 @@ const pack = executor(
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
                 );
+                yield* platform === undefined
+                    ? Effect.flatMap(fs.readDirectory(store), (entries) =>
+                          Effect.forEach(
+                              Array.difference(
+                                  entries,
+                                  chosen.map(({ sha256 }) => `${sha256}.whl`),
+                              ),
+                              (entry) => fs.remove(path.join(store, entry), { recursive: true }),
+                              { discard: true },
+                          ),
+                      )
+                    : Effect.void;
                 return { wheels: chosen.map(({ file }) => `./wheels/${file}`), interpreter: Option.some(whole['requires-python']) };
             }),
         });

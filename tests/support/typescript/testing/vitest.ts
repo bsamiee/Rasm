@@ -9,7 +9,7 @@ import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfigu
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ISOLATED = ['nx', '@nx/devkit'];
-const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance', 'selenium-webdriver'];
+const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -86,7 +86,7 @@ const chromium = (artifacts: string) => ({
     instances: [{ browser: 'chromium' as const }],
     locators: { errorFormat: 'aria' as const },
     screenshotDirectory: join(artifacts, 'screenshots'),
-    trace: { mode: 'retain-on-failure' as const, tracesDir: join(artifacts, 'traces', String(pid)) },
+    trace: { mode: 'retain-on-failure' as const, tracesDir: join(artifacts, 'traces') },
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -22,7 +22,7 @@ class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString),
         outputPath: Plugin.outputPath,
-        ...Record.map({ wheelStore: '.cache/blender/wheels', credential: 'BLENDER_EXTENSIONS_TOKEN' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        ...Record.map({ wheelStore: '.cache/blender/wheels/{projectName}', credential: 'BLENDER_EXTENSIONS_TOKEN' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         testSupport: Schema.optionalKey(NxWorkspace.Root),
         testsRoot: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('tests'))),
         storeUrl: Manifest.store,
@@ -87,6 +87,7 @@ const plugin = Plugin({
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
+            const wheelStore = resolveOutput(options.wheelStore, root, projectName);
             const suiteTargets = ({ dir, workspace, dependsOn }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) =>
                     Struct.keys(SUITES)
@@ -111,6 +112,7 @@ const plugin = Plugin({
                     [root]: {
                         name: projectName,
                         ...hosted(ownSuites),
+                        clean: { cachePatterns: [escapeGlob(wheelStore)] },
                         ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(supported !== undefined && { platforms: supported }) } } } }),
                         targets: [
                             {
@@ -122,7 +124,7 @@ const plugin = Plugin({
                                     ...(nameOf(root) !== undefined && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }],
                                     outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],
-                                    options: { outputPath, wheelStore: options.wheelStore, ...(owner !== undefined && { workspace: owner }), ...(builderIdentity !== undefined && { builderIdentity }) },
+                                    options: { outputPath, wheelStore, ...(owner !== undefined && { workspace: owner }), ...(builderIdentity !== undefined && { builderIdentity }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
                             },

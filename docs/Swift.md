@@ -38,6 +38,8 @@ Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, or `<package>/.build` where `package.json` `files` publishes a product
+- Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
+- SwiftPM builds share the Xcode CAS, capped at the `COMPILATION_CACHE_LIMIT_SIZE` of the file `XCODE_XCCONFIG_FILE` names
 - Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,SourcePackages,CAS}`
 
 ## [02]-[TOOLCHAIN]
@@ -192,7 +194,7 @@ Metal compilation:
 | [INDEX] | [PROJECT]                   | [ROOT]                           | [TARGETS]                                                       |
 | :-----: | :-------------------------- | :------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `upgrade`, `clean`                    |
-|  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `install`, `pack`, `upgrade`, `clean`       |
+|  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `install`, `pack`, `clean`                  |
 |  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                       |
 |  [04]   | Benchmark packages          | Package folder                   | `upgrade`, `clean`                                              |
 |  [05]   | Benchmark executables       | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound |
@@ -226,8 +228,9 @@ Commands:
 - `nx install <App>` -> archives and installs the app, `-c debug` installing a Debug build
 - `nx bench <benchmark target>` -> runs one gated suite, `-c stacks` recording allocation stacks
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
-- `nx upgrade <App>` -> upgrades `Rasm-Package`, relinks the workspace lock to the root lock, and resolves through `xcodebuild`
-- `nx clean <project> -c cache` -> deletes build products, SwiftPM scratch, and Xcode DerivedData, CAS, and SourcePackages
+- Its upgrade then relinks the workspace lock to the root lock, resolves through `xcodebuild`, and runs both clean commands
+- `nx clean Rasm-Package` -> runs `swift package clean` and one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
+- `nx clean <project> -c cache` -> also resets each SwiftPM scratch, and on `Rasm-Package` deletes Xcode DerivedData, CAS, and SourcePackages
 
 ## [06]-[TESTING]
 
@@ -302,7 +305,7 @@ Change a setting:
 3. For the deployment target, edit `xcode.xcconfig` and `.macOS(.v<N>)` of each manifest, then let `flakenv` reload
 
 Upgrade:
-1. Run `nx upgrade`, which upgrades every project, or `nx upgrade <App>` for one app, which upgrades `Rasm-Package` first
+1. Run `nx upgrade`, which upgrades every project, or `nx upgrade Rasm-Package`, which resolves the workspace every app builds in
 2. After an Xcode or toolchain bump, set `swift-tools-version` of each manifest to the SwiftPM release that loads it
 
 Add a suite:

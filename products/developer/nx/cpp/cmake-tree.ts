@@ -1,6 +1,6 @@
 import { type } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
 import { FileLock, globWithWorkspaceContext, hashObject } from '@nx/devkit/internal';
@@ -151,8 +151,8 @@ const allocateName = (name: string, allocated: ReadonlySet<string>): string => (
 const expandMacros = (text: string, macros: Record.ReadonlyRecord<string, string>, values: Record.ReadonlyRecord<string, string | null> = {}, seen: ReadonlySet<string> = new Set()): string =>
     text.replaceAll(MACRO, (macro, ns: string | undefined, key: string) =>
         Match.value(ns).pipe(
-            Match.when('penv', () => env[key] ?? ''),
-            Match.when('env', () => (seen.has(key) ? '' : Record.get(values, key).pipe(Option.match({ onNone: () => env[key] ?? '', onSome: (v) => (v === null ? '' : expandMacros(v, macros, values, new Set(seen).add(key))) })))),
+            Match.when('penv', () => process.env[key] ?? ''),
+            Match.when('env', () => (seen.has(key) ? '' : Record.get(values, key).pipe(Option.match({ onNone: () => process.env[key] ?? '', onSome: (v) => (v === null ? '' : expandMacros(v, macros, values, new Set(seen).add(key))) })))),
             Match.when(undefined, () => macros[key] ?? macro),
             Match.orElse(() => macro),
         ),
@@ -227,7 +227,9 @@ const readVcpkg = Effect.fnUntraced(function* (stated: { readonly manifest: stri
     const { manifest, installed, triplet } = stated;
     const manifests = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (f) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, f)), UNBOUNDED));
     const declared = manifests.flatMap((e) => [e.configuration, e['vcpkg-configuration'], e]).filter(Predicate.isNotUndefined);
-    const overlay = Record.map(OVERLAYS, (name, key) => Array.dedupe([...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(env[name] ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)), ...declared.flatMap((h) => (h[key] ?? []).map((at) => resolve(manifest, at)))]));
+    const overlay = Record.map(OVERLAYS, (name, key) =>
+        Array.dedupe([...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(process.env[name] ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)), ...declared.flatMap((h) => (h[key] ?? []).map((at) => resolve(manifest, at)))]),
+    );
     const active = Array.dedupe([triplet, ...Option.toArray(hostTriplet)]);
     const seedTriplets = Array.getSomes(
         yield* Effect.forEach(
@@ -248,7 +250,11 @@ const readVcpkg = Effect.fnUntraced(function* (stated: { readonly manifest: stri
         Record.fromEntries(
             statusDocs.flatMap((text) =>
                 text.split(/\r?\n\r?\n+/v).flatMap((stanza) => {
-                    const fields = Record.fromEntries([...stanza.matchAll(/^(?<key>Architecture|Feature|Package|Status|Version):(?:\s*(?<value>\S.*)|(?![\s\S]*\S)\s*(?<value>[\s--[\n\r\u{2028}\u{2029}]]))$/gmv)].flatMap(({ groups }) => (groups?.['key'] !== undefined && groups['value'] !== undefined ? [[groups['key'], groups['value'].trim()] as const] : [])));
+                    const fields = Record.fromEntries(
+                        [...stanza.matchAll(/^(?<key>Architecture|Feature|Package|Status|Version):(?:\s*(?<value>\S.*)|(?![\s\S]*\S)\s*(?<value>[\s--[\n\r\u{2028}\u{2029}]]))$/gmv)].flatMap(({ groups }) =>
+                            groups?.['key'] !== undefined && groups['value'] !== undefined ? [[groups['key'], groups['value'].trim()] as const] : [],
+                        ),
+                    );
                     const { Package: name, Version: version, Architecture: archTriplet, Status: status } = fields;
                     return 'Feature' in fields || name === undefined || version === undefined || archTriplet === undefined || status === undefined ? [] : [[`${name}:${archTriplet}`, { name, version, triplet: archTriplet, installed: status.split(/\s+/v).at(-1) === 'installed' }] as const];
                 }),
@@ -397,7 +403,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         record: (name: string) => {
             const chain = Array.dedupe(presetLineage(kinds.configure, name));
             const variables = Array.dedupe([...includedPenv, ...externalEnv(chain.map(Struct.get('preset')), new Set(chain.flatMap(({ preset: { environment = {} } }) => Record.keys(environment))))]).toSorted();
-            return join(records, `${hashArray([tree, name, ...variables.map((each) => `${each}=${env[each] ?? ''}`)])}.json`);
+            return join(records, `${hashArray([tree, name, ...variables.map((each) => `${each}=${process.env[each] ?? ''}`)])}.json`);
         },
         environment: Array.dedupe([...externalEnv(read, new Set()), ...Record.values(OVERLAYS)]),
     };
@@ -460,6 +466,10 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     return {
         ...located,
         buildType: Option.getOrUndefined(variable('CMAKE_BUILD_TYPE')),
+        cleanDead: Option.filter(variable('CMAKE_GENERATOR'), String.startsWith('Ninja')).pipe(
+            Option.flatMap(() => variable('CMAKE_MAKE_PROGRAM')),
+            Option.map((ninja) => [ninja, '-C', located.folder, '-t', 'cleandead'] as const),
+        ),
         installPrefix: variable('CMAKE_INSTALL_PREFIX'),
         source,
         built,
@@ -568,18 +578,27 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     }
 
     prune(declared: ReadonlySet<string>) {
-        const { records } = this;
-        return Effect.gen(function* () {
+        const { records, workspaceRoot } = this;
+        return Effect.gen({ self: this }, function* () {
             const fs = yield* FileSystem.FileSystem;
-            yield* Effect.forEach(
+            const orphaned = yield* Effect.forEach(
                 yield* NxWorkspace.list(records),
                 (entry) =>
                     NxWorkspace.decodeFile(RecordFile, entry, { root: records }).pipe(
-                        Effect.filterOrFail(({ preset }) => declared.has(preset)),
-                        Effect.catch(() => fs.remove(join(records, entry), { force: true })),
+                        Effect.flatMap(({ preset, folder }) =>
+                            declared.has(preset)
+                                ? Effect.succeedNone
+                                : fs.exists(folder).pipe(
+                                      Effect.filterOrFail(identity),
+                                      Effect.andThen(this.reply(join(records, entry)).pipe(Effect.map(Struct.get('cachePatterns')), Effect.orElseSucceed(Array.empty<string>))),
+                                      Effect.map((cachePatterns) => Option.some({ folder: NxWorkspace.relativize(workspaceRoot, folder), cachePatterns })),
+                                  ),
+                        ),
+                        Effect.catch(() => Effect.as(fs.remove(join(records, entry), { force: true }), Option.none())),
                     ),
-                { ...UNBOUNDED, discard: true },
+                UNBOUNDED,
             );
+            return Array.getSomes(orphaned);
         });
     }
 
@@ -618,7 +637,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 cwd,
                 Option.getOrElse(cliBuildDir, () => configuration.binaryDir(preset)),
             );
-            const stamp = words.length === 0 ? hashArray([record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map((name) => `${name}=${env[name] ?? ''}`)]) : undefined;
+            const stamp =
+                words.length === 0 ? hashArray([record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map((name) => `${name}=${process.env[name] ?? ''}`)]) : undefined;
             const prepared = yield* stamp === undefined
                 ? Effect.succeedNone
                 : NxWorkspace.decodeFile(RecordFile, record).pipe(
@@ -654,7 +674,9 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             ),
                         ),
                     );
-                    return yield* this.reply(record);
+                    const configured = yield* this.reply(record);
+                    yield* Effect.forEach(Option.toArray(configured.cleanDead), (argv) => run(argv, { cwd, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+                    return configured;
                 }),
             });
             const own = targets.filter((t) => t.root === root && t.abstract !== true);
@@ -665,8 +687,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 installPrefix,
                 projectRoots: Array.dedupe(projects.map(Struct.get('root'))),
                 fixesDirs: Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : members.map((dir) => resolve(dir, fixesDir))))),
-                build: (held: readonly string[], arguments_: readonly string[]) =>
-                    Array.isReadonlyArrayNonEmpty(ownNames) ? run(['cmake', '--build', ...held, '--target', ...ownNames, ...arguments_], { cwd, stdout: 'inherit', stderr: 'inherit' }) : Effect.fail(new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)),
+                build: (held: readonly string[], forwarded: readonly string[]) =>
+                    Array.isReadonlyArrayNonEmpty(ownNames) ? run(['cmake', '--build', ...held, '--target', ...ownNames, ...forwarded], { cwd, stdout: 'inherit', stderr: 'inherit' }) : Effect.fail(new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)),
             };
         });
     }

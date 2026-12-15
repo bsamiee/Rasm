@@ -68,6 +68,12 @@
                 ]
             }
         },
+        "cacheFolders": {
+            "type": "array",
+            "description": "Folders emptied after cacheCommands, for stores the moved versions leave stale that no tool command prunes, while preserving Nx workspace data and other project roots",
+            "default": [],
+            "items": { "type": "object", "properties": { "variable": { "type": "string" }, "directory": { "type": "string" }, "home": { "type": "string" } }, "required": ["variable"], "additionalProperties": true }
+        },
         "cwd": { "type": "string", "description": "Folder the commands run in, relative to the workspace root", "default": "." },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

@@ -60,20 +60,16 @@ endif()
 
 # --- [LTO]
 
-set(TOOLCHAIN_LTO_CACHE_DIR "" CACHE PATH "Incremental ThinLTO cache directory for Release builds")
+set(TOOLCHAIN_LTO_CACHE_DIR "" CACHE PATH "Incremental ThinLTO cache directory of Release links, which member targets pass to the linker on every configure")
+set(TOOLCHAIN_LTO_CACHE_EXPIRATION 86400 CACHE STRING "Seconds a ThinLTO cache entry no link reads stays before the linker prunes it")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES TOOLCHAIN_LTO_CACHE_DIR)
 if(TOOLCHAIN_LTO_CACHE_DIR AND NOT TOOLCHAIN_SANITIZERS)
     file(MAKE_DIRECTORY "${TOOLCHAIN_LTO_CACHE_DIR}")
     foreach(language IN ITEMS C CXX)
         string(APPEND CMAKE_${language}_FLAGS_RELEASE_INIT " -flto=thin")
     endforeach()
-    if(clang_target_system STREQUAL "Darwin")
-        set(lto_cache_flag "-Wl,-cache_path_lto,${TOOLCHAIN_LTO_CACHE_DIR}")
-    else()
-        set(lto_cache_flag "-Wl,--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}")
-    endif()
     foreach(kind IN ITEMS EXE SHARED MODULE)
-        string(APPEND CMAKE_${kind}_LINKER_FLAGS_RELEASE_INIT " -flto=thin \"${lto_cache_flag}\"")
+        string(APPEND CMAKE_${kind}_LINKER_FLAGS_RELEASE_INIT " -flto=thin")
     endforeach()
 endif()
 

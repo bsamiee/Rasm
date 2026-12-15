@@ -112,7 +112,7 @@ describe('inferred projects', () => {
                     ],
                 },
             },
-            clean: { executor: '@rasm/nx:clean', options: { cacheFolders: [{ variable: 'DYLINT_HOME', directory: 'drivers', home: '.dylint_drivers' }] }, configurations: { cache: { cache: true } } },
+            clean: { executor: '@rasm/nx:clean', options: { folders: [{ variable: 'DYLINT_HOME', directory: 'drivers' }] }, configurations: { cache: { cache: true } } },
         });
     });
 });

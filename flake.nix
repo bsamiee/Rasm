@@ -110,7 +110,6 @@
                   NODE_COMPILE_CACHE = "@root@/.cache/node";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
-                  SE_CACHE_PATH = "@root@/.cache/selenium";
                   TOMBI_CACHE_HOME = "@root@/.cache/tombi";
                   UV_CACHE_DIR = "@root@/.cache/uv/cache";
                   BUILDX_EXPERIMENTAL = "1";
@@ -268,6 +267,7 @@
                     dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
                       --source https://api.nuget.org/v3/index.json \
                       --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
+                    dotnet workload clean
                   '';
                 };
               };

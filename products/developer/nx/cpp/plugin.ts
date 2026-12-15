@@ -139,7 +139,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const host = [...HOST, context.platformInput];
     const presets = yield* source.presets;
     const presetFiles = Record.keys(presets.read);
-    yield* source.prune(presets.declared);
+    const orphans = yield* source.prune(presets.declared);
     const { configures, planned } = presets;
     const testable = new Set(planned.filter(({ test }) => test !== undefined).map(Struct.get('configure')));
     const hostPackages: Record.ReadonlyRecord<string, string> = { ...DEFAULT_HOST_PACKAGES, ...options.hostPackages };
@@ -332,9 +332,10 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                             const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`, `--x-install-root=${locate(root, installed)}`, '--x-wait-for-lock');
                             return { apply, preview: [...apply, '--dry-run'] };
                         }),
+                        cacheFolders: [{ variable: 'VCPKG_DEFAULT_BINARY_CACHE' }, { variable: 'X_VCPKG_REGISTRIES_CACHE', directory: 'git-trees' }],
                     },
                     inputs: held.map(({ manifest }) => NxWorkspace.fileset(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json')),
-                    description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry`,
+                    description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry, then empties the binary cache and the extracted registry port trees, whose ABIs and versions the moved baselines leave stale`,
                     help: 'vcpkg help x-update-baseline',
                 }),
             ),
@@ -342,13 +343,14 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         const active = [...building, ...linted, ...fixing, ...tested, ...installing, ...packing];
         const governing = configuring ? configures : (active.length > 0 ? active : rows).map(({ configuration }) => configuration.configure);
         const platforms = Option.all(governing.map((preset) => presets.platforms(preset))).pipe(Option.map(Array.flatten), Option.filter(Array.isReadonlyArrayNonEmpty<typeof NxWorkspace.Platform.Type>), Option.getOrUndefined);
-        const cleaned = Array.dedupe([...(configuring ? readings.map(Struct.get('folder')) : []), ...manifests.map(Struct.get('installed'))]).filter(NxWorkspace.isContained);
-        const cached = configuring ? Array.dedupe(readings.flatMap(Struct.get('cachePatterns'))) : [];
+        const orphaned = root === tree ? orphans : [];
+        const cleaned = Array.dedupe([...(configuring ? readings.map(Struct.get('folder')) : []), ...orphaned.map(Struct.get('folder')), ...manifests.map(Struct.get('installed'))]).filter(NxWorkspace.isContained);
+        const cached = Array.dedupe([...(configuring ? readings : []), ...orphaned].flatMap(Struct.get('cachePatterns')));
         const project = {
             name,
             ...((platforms !== undefined || runner !== undefined) && { metadata: { ...(platforms !== undefined && { platforms }), ...(runner !== undefined && { host: runner }) } }),
             ...(versioned && { release: {} }),
-            ...((configuring || manifests.length > 0) && {
+            ...((configuring || orphaned.length > 0 || manifests.length > 0) && {
                 clean: { ...(cleaned.length > 0 && { patterns: cleaned }), ...(cached.length > 0 && { cachePatterns: cached }), ...(manifests.length > 0 && { cacheFolders: [{ variable: 'VCPKG_DEFAULT_BINARY_CACHE' }, { variable: 'VCPKG_DOWNLOADS' }, { variable: 'X_VCPKG_REGISTRIES_CACHE' }] }) },
             }),
             targets,
@@ -377,6 +379,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...Array.difference(Array.dedupe([presets.user, ...presetFiles]), presets.tracked).map((at) => join(workspaceRoot, at)),
             ...configures.map((preset) => presets.record(preset)),
             ...readings.flatMap(Struct.get('stamps')),
+            ...orphans.map(({ folder }) => join(workspaceRoot, folder, 'CMakeCache.txt')),
             ...recorded.filter(Predicate.not(NxWorkspace.isContained)).map((at) => join(workspaceRoot, at)),
         ]),
         environment: presets.environment,

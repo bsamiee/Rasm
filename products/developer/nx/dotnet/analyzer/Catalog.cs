@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -28,6 +29,12 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
     public string Spelled(NuGetVersion version) => new VersionRange(version, Range.IsMinInclusive, Range.MaxVersion, Range.IsMaxInclusive).ToShortString();
 }
 
+internal sealed record Manifest(string Id, string Written, NuGetVersion Version, string Band) {
+    public string Package => $"{Id}.Manifest-{Band}";
+
+    public string Spelled(NuGetVersion version) => $"{version.ToNormalizedString()}/{Band}";
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Catalog {
@@ -39,13 +46,46 @@ internal static partial class Catalog {
     [GeneratedRegex("""(?<=^|[\r\n])(?<row>[ \t]*<(?:PackageVersion|GlobalPackageReference)\s[^\r\n]*?>)[ \t]*(?=<!--)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commented { get; }
 
-    public static IO<int> Upgrade(string root, string solution, bool dry)
+    public static IO<int> Upgrade(string root, string solution, Option<string> workloads, bool dry)
         => from pins in IO.lift(() => Pinned(solution))
-           from released in Released(root, pins.Bind(static pin => pin.Ids).Distinct())
+           from manifests in IO.lift(() => workloads.Map(Manifests).IfNone(Seq<Manifest>()))
+           from released in Released(root, (pins.Bind(static pin => pin.Ids) + manifests.Map(static manifest => manifest.Package)).Distinct())
            let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
            from settled in IO.lift(() => Settled(ranked, released))
            from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version > current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
-           select moved;
+           from rolled in IO.lift(() => workloads.Map(file => Rolled(file, manifests.Choose(manifest => Newest(manifest, released).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version)))), dry)).IfNone(0))
+           select moved | rolled;
+
+    private static Seq<Manifest> Manifests(string file) {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
+        return toSeq(document.RootElement.EnumerateObject())
+            .Choose(static entry => entry.Value.GetString() is { } written && written.Split('/') is [var version, var band] && NuGetVersion.TryParse(version, out NuGetVersion? parsed)
+                ? Some(new Manifest(entry.Name, written, parsed, band))
+                : None)
+            .Strict();
+    }
+
+    private static Option<NuGetVersion> Newest(Manifest manifest, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
+        Option<DateTimeOffset> prior = Release(released, manifest.Package, manifest.Version).Bind(static found => Optional(found.Published));
+        return toSeq(released.Find(manifest.Package).ToSeq()
+                .Bind(static versions => versions.Values.ToSeq())
+                .Filter(found => found.Identity.Version > manifest.Version && Admitted(found, prior))
+                .Map(static found => found.Identity.Version)
+                .AsEnumerable()
+                .OrderDescending())
+            .Head;
+    }
+
+    private static int Rolled(string file, Seq<(Manifest Manifest, string Spelled)> moves, bool dry) {
+        Optional(moves.Fold(File.ReadAllText(file), static (held, move) => held.Replace($"\"{move.Manifest.Written}\"", $"\"{move.Spelled}\"", StringComparison.Ordinal)))
+            .Filter(_ => !dry && !moves.IsEmpty)
+            .Iter(rolled => File.WriteAllText(file, rolled));
+        moves.Iter(static move => Console.Out.WriteLine($"{move.Manifest.Id}: {move.Manifest.Written} -> {move.Spelled}"));
+        return 0;
+    }
+
+    private static bool Admitted(IPackageSearchMetadata found, Option<DateTimeOffset> prior)
+        => !found.Identity.Version.IsPrerelease || (!found.Identity.Version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published));
 
     private static Seq<Pin> Pinned(string solution) {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
@@ -130,7 +170,7 @@ internal static partial class Catalog {
             => (from id in pin.Ids
                 let prior = Release(released, id, current).Bind(static found => Optional(found.Published))
                 select Release(released, id, version).Exists(found =>
-                    (!version.IsPrerelease || (!version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published))) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
+                    Admitted(found, prior) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
             .ForAll(identity);
         return Optional(pin.Range.MinVersion).ToSeq().Bind(current => toSeq(pin.Ids.Bind(id => released.Find(id).ToSeq()).Bind(static versions => versions.Keys.ToSeq()).Distinct().OrderDescending())
             .Filter(version => version > current && pin.Range.Satisfies(version) && Usable(current, version))

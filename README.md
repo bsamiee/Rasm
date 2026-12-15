@@ -80,7 +80,7 @@ Rasm/
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
 - Tools write caches under `.cache/<tool>` and outputs under `.artifacts/<tool>/<project>`, set through each tool's own setting
 - Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
-- Checkers report every finding as an error
+- Checkers fail their run on every finding
 - Ecosystems pin packages in their root catalog and lock, and targets build from the committed lock
 - `flake.lock` pins toolchains and CLIs through Forge, and the Windows SDK action pins the same releases where Nix does not run
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
@@ -213,7 +213,7 @@ Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` cat
 
 Pin NuGet versions in `Directory.Packages.props`. Keep the analyzer suite and Roslyn components outside the package references.
 - `Taraz.Analyzers` uses a `GlobalPackageReference` for general rules, code fixes and banned APIs. Remove their references and the targets import
-- `Taraz.Analyzers.Rhino` replaces its project reference with a private `PackageReference` under the same host and SDK conditions
+- `Taraz.Analyzers.Rhino` replaces its project references and targets import with a private `PackageReference` under the same host and SDK conditions
 - `Rasm.Rhino.Rui` replaces the writer reference and targets import in `products/apps/rhino/Directory.Build.targets` with a private `PackageReference`
 
 Set `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]` in `Cargo.toml` under `[workspace.metadata.dylint]`.
