@@ -215,6 +215,7 @@ fn predicate(text: &str) -> bool { parse(text).is_ok_and(|value| value > 1) }
 fn statements(text: &str) {
     drop(effect(text)); //~ discarded_error
     _ = effect(text); //~ discarded_error
+    let _ = effect(text); //~ discarded_error `let _` drops
     let _ignored = effect(text); //~ discarded_error
 }
 

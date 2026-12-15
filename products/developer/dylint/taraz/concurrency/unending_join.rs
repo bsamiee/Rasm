@@ -77,7 +77,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             })
         };
-        let _: Option<()> = try {
+        _ = try {
             let (join, operands, evaluated) = if let Some(future) = desugar_await(expr).map(origin)
                 && let ExprKind::Call(_, operands) = future.kind
                 && let Some(called) = fn_def_id(cx, future).filter(|called| self.joins.contains(called))

@@ -8,10 +8,12 @@ avoid-breaking-exported-api = false
 
 allow-mixed-uninlined-format-args            = false
 check-inconsistent-struct-field-initializers = true
-enforce-iter-loop-reborrow                   = true
 lint-commented-code                          = true
-matches-for-let-else                         = "AllTypes"
 warn-on-all-wildcard-imports                 = true
+
+# --- [SAFETY]
+
+warn-unsafe-macro-metavars-in-private-macros = true
 
 # --- [NAMING]
 
@@ -312,7 +314,11 @@ disallowed-methods          = [
     { path = "itertools::Itertools::intersperse", replacement = "core::iter::Iterator::intersperse", reason = "Use the `core` operation" },
     { path = "itertools::Itertools::intersperse_with", replacement = "core::iter::Iterator::intersperse_with", reason = "Use the `core` operation" },
     { path = "itertools::Itertools::next_array", replacement = "core::iter::Iterator::next_chunk", reason = "`core` provides the operation, convert to `Option` with `.ok()`" },
-    { path = "itertools::Itertools::try_collect", replacement = "core::iter::Iterator::try_collect", reason = "Use the `core` operation" },
+
+    # --- [COLLECTION]
+
+    { path = "core::iter::Iterator::try_collect", replacement = "core::iter::Iterator::collect", reason = "Collect into `Result<C, _>` or `Option<C>`, which needs no feature gate and no choice between `Iterator` and `Itertools`" },
+    { path = "itertools::Itertools::try_collect", replacement = "core::iter::Iterator::collect", reason = "Collect into `Result<C, _>` or `Option<C>`, which needs no feature gate and no choice between `Iterator` and `Itertools`" },
 ]
 disallowed-types            = [
     { path = "core::convert::Infallible", reason = "Write `!` and delete the unused import" },

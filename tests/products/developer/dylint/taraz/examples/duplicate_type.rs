@@ -1,4 +1,4 @@
-#![cfg_attr(dylint_lib = "taraz", allow(discarded_error, single_reader, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "taraz", allow(discarded_error, let_discard, single_reader, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -973,7 +973,7 @@ mod mapped_fields {
 
     const fn projected(source: Source) -> Projected {
         match source {
-            Source::Pair(_, _) => Projected::Empty,
+            Source::Pair(..) => Projected::Empty,
             Source::Empty => Projected::Pair,
         }
     }

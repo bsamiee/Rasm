@@ -141,7 +141,7 @@ lint!(|tcx, _| Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let _: Option<()> = try {
+        _ = try {
             (matches!(expr.kind, ExprKind::MethodCall(..) | ExprKind::Call(..))
                 && matches!(
                     cx.enclosing_body.and_then(|body| cx.tcx.coroutine_kind(cx.tcx.hir_body_owner_def_id(body))),

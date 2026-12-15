@@ -7,11 +7,12 @@ style_edition = "2027"
 
 # --- [LAYOUT]
 
-fn_single_line       = true
-match_arm_blocks     = false
-max_width            = 200
-use_small_heuristics = "Max"
-where_single_line    = true
+fn_single_line          = true
+match_arm_blocks        = false
+max_width               = 200
+overflow_delimited_expr = true
+use_small_heuristics    = "Max"
+where_single_line       = true
 
 # --- [IMPORTS]
 
@@ -20,8 +21,9 @@ imports_granularity = "Module"
 
 # --- [SYNTAX]
 
-format_macro_matchers    = true
-use_field_init_shorthand = true
+condense_wildcard_suffixes = true
+format_macro_matchers      = true
+use_field_init_shorthand   = true
 
 # --- [COMMENTS]
 

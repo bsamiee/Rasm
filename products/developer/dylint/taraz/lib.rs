@@ -57,7 +57,7 @@ macro_rules! lint {
         lint!(@ '_ [] |$tcx, $shared| { $($($prelude)+)? } { $($state)+ });
     };
     ($pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
-        $(::rustc_lint::declare_lint! { $visibility $lint, Deny, $description })+
+        $(::rustc_lint::declare_lint! { $visibility $lint, Warn, $description })+
         ::rustc_lint::impl_lint_pass!($pass => [$($lint),+]);
     };
     ($($lints:tt)+) => {

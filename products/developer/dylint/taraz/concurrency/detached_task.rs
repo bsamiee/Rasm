@@ -90,7 +90,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Access::Copied | Access::Borrowed => false,
             })
             .and_then(|binding| self.unowned.swap_remove(&binding));
-        let _: Option<()> = try {
+        _ = try {
             (!expanded_externally(cx, expr.span)).then_some(())?;
             let dropped = match expr.kind {
                 ExprKind::Call(_, [argument]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => self.detached(cx, argument).map(|handle| (handle, expr.span)),

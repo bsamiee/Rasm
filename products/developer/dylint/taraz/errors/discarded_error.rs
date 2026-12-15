@@ -371,13 +371,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
         if let Some(init) = local.init
             && !expanded_externally(cx, local.span.source_callsite())
-            && let Some((discard, label, error)) = match (self.failure(cx, init, init), local.pat.kind, local.els) {
-                (Some(error), PatKind::Wild, None) if matches!(local.source, LocalSource::AssignDesugar) => Some((Discard::Statement, Cow::Borrowed("_ ="), error)),
-                (Some(error), PatKind::Binding(_, binding, ident, None), None) if get_enclosing_block(cx, local.hir_id).is_some_and(|block| !is_local_used(cx, block, binding)) =>
+            && let Some((discard, label, error)) = match (self.failure(cx, init, init), local.pat.kind, local.els, local.source) {
+                (Some(error), PatKind::Wild, None, LocalSource::AssignDesugar) => Some((Discard::Statement, Cow::Borrowed("_ ="), error)),
+                (Some(error), PatKind::Wild, None, LocalSource::Normal) => Some((Discard::Statement, Cow::Borrowed("let _"), error)),
+                (Some(error), PatKind::Binding(_, binding, ident, None), None, _) if get_enclosing_block(cx, local.hir_id).is_some_and(|block| !is_local_used(cx, block, binding)) =>
                     Some((Discard::Statement, Cow::Owned(format!("let {ident}")), error)),
-                (Some(error), PatKind::TupleStruct(qpath, ..), Some(_)) if cx.qpath_res(&qpath, local.pat.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::ResultOk) =>
+                (Some(error), PatKind::TupleStruct(qpath, ..), Some(_), _) if cx.qpath_res(&qpath, local.pat.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::ResultOk) =>
                     Some((Discard::Unmatched, Cow::Borrowed("let Ok(..) else"), error)),
-                (failure, PatKind::Or(_), None) => match failure {
+                (failure, PatKind::Or(_), None, _) => match failure {
                     Some(error) => Some((Discard::Statement, error)),
                     None => result_parts(cx, cx.typeck_results().expr_ty(init)).filter(|&(_, error)| error.is_adt() && !self.query_result(cx, error)).map(|(_, error)| (Discard::Unnamed, error)),
                 }

@@ -71,7 +71,7 @@ lint!(|tcx, _| {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>) {
-        let _: Option<()> = try {
+        _ = try {
             (!self.updates.is_empty() && fn_def_id(cx, call).is_some_and(|method| self.updates.contains(&method)) && !expanded_externally(cx, call.span)).then_some(())?;
             let update = match call.kind {
                 ExprKind::MethodCall(_, _, [update], _) | ExprKind::Call(_, [_, update]) => Some(expr_or_init(cx, update.peel_borrows())),
@@ -111,9 +111,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             };
             let mut pending = vec![root];
             let mut reached = FxHashSet::default();
-            let _: Option<()> = iter::repeat(()).try_for_each(|()| {
+            _ = iter::repeat(()).try_for_each(|()| {
                 let executed = pending.pop()?;
-                let _: Option<()> = for_each_expr(cx.tcx, executed, |expr| {
+                _ = for_each_expr::<(), _>(cx.tcx, executed, |expr| {
                     let method = fn_def_id(cx, expr);
                     let callback = match expr.kind {
                         ExprKind::Call(_, [_, args @ ..]) | ExprKind::MethodCall(_, _, args, _) if method.is_some_and(|method| self.eager.contains(&method)) => args,

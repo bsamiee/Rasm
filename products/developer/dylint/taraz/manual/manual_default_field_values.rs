@@ -86,7 +86,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let (infcx, param_env) = cx.tcx.infer_ctxt().build_with_typing_env(TypingEnv::non_body_analysis(cx.tcx, definition));
                 let obligations = ObligationCtxt::new(&infcx);
                 let cause = ObligationCause::dummy();
-                let _: Option<()> = for_each_expr_without_closures(built, |part| match fn_def_id_with_node_args(&construction, part) {
+                _ = for_each_expr_without_closures::<(), _>(built, |part| match fn_def_id_with_node_args(&construction, part) {
                     _ if implicit.contains(&part.hir_id) => ControlFlow::Continue(Descend::No),
                     Some((called, arguments)) if cx.tcx.is_conditionally_const(called) => {
                         obligations.register_obligations(
