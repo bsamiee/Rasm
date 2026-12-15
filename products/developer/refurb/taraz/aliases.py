@@ -42,9 +42,28 @@ from .traversal import paired, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_DOMAINS = frozenset(f"{module}.{name}" for module in ("typing", "typing_extensions") for name in ("Annotated", "Literal"))
+_TYPING = frozenset(("typing", "typing_extensions"))
+_DOMAINS = frozenset(f"{module}.{name}" for module in _TYPING for name in ("Annotated", "Literal"))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _evaluates(index: IndexExpr, modules: frozenset[str], /) -> bool:
+    """Whether subscripting an index's base runs on interpreters that evaluate annotations eagerly.
+
+    Generic aliases, typing special forms, `type`, classes whose MRO declares `__class_getitem__`, and generic classes of `typing` or of the run subscript at runtime.
+    A class stubs alone make generic, as `numpy.generic` or `bpy.types.bpy_prop_collection`, raises `TypeError` there.
+    """
+    node = index.base.node if isinstance(index.base, RefExpr) else None
+    info = node if isinstance(node, TypeInfo) else proper.type if isinstance(node, TypeAlias) and isinstance(proper := get_proper_type(node.target), Instance) else None
+    return (
+        (isinstance(node, TypeAlias) and bool(node.alias_tvars))
+        or (isinstance(node, Var) and isinstance(form := get_proper_type(node.type), Instance) and form.type.fullname == "typing._SpecialForm")
+        or (
+            info is not None
+            and (info.fullname == "builtins.type" or any("__class_getitem__" in held.names for held in info.mro) or (info.is_generic() and (info.module_name in _TYPING or info.module_name in modules)))
+        )
+    )
 
 
 def _named(target: Expression | None, value: Expression | None, /) -> Iterable[tuple[RefExpr, Expression | None]]:
@@ -118,7 +137,7 @@ class ErrorAliasedBinding(Rule):
         executed = frozenset(found.node for found in file.nodes(NameExpr) if isinstance(found.node, TypeAlias))
 
         def renamed(statement: TypeAliasStmt) -> bool:
-            """Whether a `type` statement names a class or alias again, or forwards a generic class its own parameters or names an instantiation one site of its module reads, where the subscript evaluates or no runtime read meets it."""
+            """Whether a `type` statement names a class or alias again, or forwards a generic class its own parameters or names an instantiation one site of its module reads, where each subscript it holds evaluates or no runtime read meets it."""
             value, alias = statement.value.expr(), statement.alias_node
             references = walked(value, NameExpr, MemberExpr)
             match value:
@@ -128,16 +147,15 @@ class ErrorAliasedBinding(Rule):
                     return False
                 case RefExpr():
                     return True
-                case IndexExpr(base=RefExpr(fullname=head, node=node), index=index) if head not in _DOMAINS and not walked(value, StarExpr, CallExpr):
+                case IndexExpr(base=RefExpr(fullname=head), index=index) if head not in _DOMAINS and not walked(value, StarExpr, CallExpr):
                     key = (module, statement.name.name)
                     arguments = index.items if isinstance(index, TupleExpr) else [index]
                     forwarded = bool(statement.type_args) and [part.name if isinstance(part, NameExpr) else None for part in arguments] == [parameter.name for parameter in statement.type_args]
                     once = project.loads.get(key, 0) <= 1 and key not in project.imported and key not in project.public
-                    info = node if isinstance(node, TypeInfo) else proper.type if isinstance(node, TypeAlias) and isinstance(proper := get_proper_type(node.target), Instance) else None
-                    subscriptable = (isinstance(node, TypeAlias) and bool(node.alias_tvars)) or (
-                        info is not None and (any("__class_getitem__" in held.names for held in info.mro) or (info.is_generic() and info.module_name in project.modules))
+                    return (forwarded or once) and (
+                        all(_evaluates(found, project.modules) for found in walked(value, IndexExpr))
+                        or (alias not in executed and (file.version >= (3, 14) or file.tree.is_future_flag_set("annotations")))
                     )
-                    return (forwarded or once) and (subscriptable or (alias not in executed and (file.version >= (3, 14) or file.tree.is_future_flag_set("annotations"))))
                 case _:
                     return False
 

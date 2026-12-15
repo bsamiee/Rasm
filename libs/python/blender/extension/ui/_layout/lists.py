@@ -34,6 +34,7 @@ from .rows import ConditionalRow, FUNCTIONS, Keywords, Property, realized, RowCo
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type _Predicate[O: Struct] = Condition | Callable[[bpy.types.Context, bpy.types.UIList, O], Outcome[bool]]
+type _Placement = tuple[bpy.types.bpy_prop_collection_idprop[Struct], int, int]
 _T_co = TypeVar("_T_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
 _O_contra = TypeVar("_O_contra", bound=Struct, contravariant=True, default=Struct)
 
@@ -427,11 +428,11 @@ def _placed(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]]
     """Moves the selected item to the clamped target row, the stated move or the host collection's own, and points the selection at it."""
 
     @catch(exception=ReferenceError)
-    def targeted() -> tuple[bpy.types.bpy_prop_collection_idprop[Struct], int, int]:
+    def targeted() -> _Placement:
         members, current = getattr(*state.items), getattr(*state.selection)
         return members, current, min(max(target, 0), len(members) - 1)
 
-    def reordered(placement: tuple[bpy.types.bpy_prop_collection_idprop[Struct], int, int]) -> Outcome[None]:
+    def reordered(placement: _Placement) -> Outcome[None]:
         members, current, row = placement
 
         @catch(exception=TypeError)
