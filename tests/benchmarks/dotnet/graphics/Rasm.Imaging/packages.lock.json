@@ -322,7 +322,8 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )"
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "QuikGraph": "[2.5.0, )"
         }
       },
       "rasm.ui": {
