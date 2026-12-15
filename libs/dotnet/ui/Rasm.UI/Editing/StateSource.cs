@@ -4,6 +4,8 @@ namespace Rasm.UI.Editing;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public sealed record Commit<T>(string Name, Func<T, Fin<T>> Change) where T : notnull;
+
 public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,7 +58,7 @@ public static class StateSource {
             commit =>
                 from ones in first.Read
                 from twos in second.Read
-                from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(join(one, two)).Map(state => split(state).Item1)).IfNone(() => one))
+                from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(join (one, two)).Map(state => split(state).Item1)).IfNone(() => one))
                 from __ in Written(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(join(one, two)).Map(state => split(state).Item2)).IfNone(() => two))
                 select unit);
 
@@ -66,45 +68,33 @@ public static class StateSource {
         => Join(
             Join(first, second, static (one, two) => (one, two), static pair => pair), third,
             (pair, three) => join(pair.Item1, pair.Item2, three),
-            state => {
-                (T1 one, T2 two, T3 three) = split(state);
-                return ((one, two), three);
-            });
+            compose(split, static parts => ((parts.Item1, parts.Item2), parts.Item3)));
 
     public static StateSource<TState> Join<T1, T2, T3, T4, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, Func<T1, T2, T3, T4, TState> join, Func<TState, (T1, T2, T3, T4)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where TState : notnull
         => Join(
-            Join(first, second, third, static (one, two, three) => (one, two, three), static triple => triple), fourth,
-            (triple, four) => join(triple.Item1, triple.Item2, triple.Item3, four),
-            state => {
-                (T1 one, T2 two, T3 three, T4 four) = split(state);
-                return ((one, two, three), four);
-            });
+            Join(first, second, third, static (one, two, three) => (one, two, three), static parts => parts), fourth,
+            (parts, four) => join(parts.Item1, parts.Item2, parts.Item3, four),
+            compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3), parts.Item4)));
 
     public static StateSource<TState> Join<T1, T2, T3, T4, T5, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, StateSource<T5> fifth,
         Func<T1, T2, T3, T4, T5, TState> join, Func<TState, (T1, T2, T3, T4, T5)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where T5 : notnull where TState : notnull
         => Join(
-            Join(first, second, third, fourth, static (one, two, three, four) => (one, two, three, four), static quad => quad), fifth,
-            (quad, five) => join(quad.Item1, quad.Item2, quad.Item3, quad.Item4, five),
-            state => {
-                (T1 one, T2 two, T3 three, T4 four, T5 five) = split(state);
-                return ((one, two, three, four), five);
-            });
+            Join(first, second, third, fourth, static (one, two, three, four) => (one, two, three, four), static parts => parts), fifth,
+            (parts, five) => join(parts.Item1, parts.Item2, parts.Item3, parts.Item4, five),
+            compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4), parts.Item5)));
 
     public static StateSource<TState> Join<T1, T2, T3, T4, T5, T6, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, StateSource<T5> fifth, StateSource<T6> sixth,
         Func<T1, T2, T3, T4, T5, T6, TState> join, Func<TState, (T1, T2, T3, T4, T5, T6)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where T5 : notnull where T6 : notnull where TState : notnull
         => Join(
-            Join(first, second, third, fourth, fifth, static (one, two, three, four, five) => (one, two, three, four, five), static quint => quint), sixth,
-            (quint, six) => join(quint.Item1, quint.Item2, quint.Item3, quint.Item4, quint.Item5, six),
-            state => {
-                (T1 one, T2 two, T3 three, T4 four, T5 five, T6 six) = split(state);
-                return ((one, two, three, four, five), six);
-            });
+            Join(first, second, third, fourth, fifth, static (one, two, three, four, five) => (one, two, three, four, five), static parts => parts), sixth,
+            (parts, six) => join(parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5, six),
+            compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5), parts.Item6)));
 
     private static IO<Unit> Written<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
         => IO.lift(() => held.Traverse(change).As()).Bind(next => when(next != held, part.Write(new Commit<T>(name, change))).As());

@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using PolyType;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using Rasm.UI.Editing.Quantities;
@@ -35,64 +36,30 @@ public closed partial record StateShape {
 
     public static StateShape Of(Type type) => s_shapes.FindOrAdd(type, () => Shaped(type));
 
-    private static StateShape Shaped(Type type) => (Wrapped(type) || Chosen(type) || Cased(type) || Measured(type) || Listed(type)).IfNone(() => Structured(type));
-
-    private static Option<StateShape> Wrapped(Type type)
-        => (Nullable.GetUnderlyingType(type), type) switch {
-            ({ } inner, _) => new Optional(Of(inner)) { Type = type },
-            (_, { IsGenericType: true } held) when held.GetGenericTypeDefinition() == typeof(Option<>) && held.GetGenericArguments() is [var inner]
-                => new Optional(Of(inner)) { Type = type },
-            _ => None,
-        };
-
-    private static Option<StateShape> Chosen(Type type)
-        => (type.IsEnum, MetadataLookup.Find(type)) switch {
-            (true, _) or (_, Metadata.Keyed.SmartEnum or Metadata.KeylessSmartEnum) => new Choice(toSeq(type.GetFields(BindingFlags.Public | BindingFlags.Static))
-                .Filter(field => field.FieldType == type)
-                .Choose(static field => Prelude.Optional(field.GetValue(null))
-                    .Map(item => (Titled(Prelude.Optional(field.GetCustomAttribute<DisplayAttribute>()), field.Name), item)))) { Type = type },
-            _ => None,
-        };
-
-    private static Option<StateShape> Cased(Type type)
-        => toSeq(type.GetCustomAttributesData()).Find(static held => held.AttributeType.FullName == typeof(IsClosedTypeAttribute).FullName)
-            .Map(held => toSeq(held.NamedArguments)
-                .Filter(static argument => argument.MemberName == nameof(IsClosedTypeAttribute.DerivedTypes))
-                .Bind(static argument => argument.TypedValue.Value is IEnumerable<CustomAttributeTypedArgument> cases ? toSeq(cases) : Seq<CustomAttributeTypedArgument>())
-                .Choose(static entry => entry.Value is Type derived ? Some(derived) : None)
-                .Map(derived => derived.IsGenericTypeDefinition ? derived.MakeGenericType(type.GetGenericArguments()) : derived)
-                .Strict())
-            .Map<StateShape>(cases => new Cases(
-                cases.Map(static derived => (Titled(Prelude.Optional(derived.GetCustomAttribute<DisplayAttribute>()), derived.Name), Of(derived)))) {
-                Type = type,
-                Instances = cases.Choose(Instanced),
-            });
-
-    private static Option<object> Instanced(Type type)
-        => toSeq(type.GetConstructors()).Find(static held => held.GetParameters().All(static parameter => parameter.HasDefaultValue))
-            .Map(static held => held.Invoke([.. held.GetParameters().Select(static parameter => parameter.DefaultValue)]));
-
-    private static Option<StateShape> Measured(Type type)
+    private static StateShape Shaped(Type type)
         => (type, MetadataLookup.Find(type)) switch {
+            ( { IsGenericType: true } held, _) when held.GetGenericTypeDefinition() == typeof(Option<>) => new Optional(Of(held.GetGenericArguments()[0])) { Type = type },
+            (_, Metadata.Keyed.SmartEnum { Items.Value: var items }) => Chosen(type, toSeq(items).Map(static item => (item.Identifier, item.Item))),
+            (_, Metadata.KeylessSmartEnum { Items.Value: var items }) => Chosen(type, toSeq(items).Map(static item => (item.Identifier, item.Item))),
             (_, Metadata.Keyed.ValueObject { KeyType: var key }) => Of(key) with { Type = type },
-            ({ } quantity, _) when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
+            ( { } quantity, _) when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
                 => new Value(new Quantity.Unit(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.Value)) { Type = type },
-            ({ } day, _) when day == typeof(NodaTime.LocalDate) => new Value(new Quantity.Time(NodaTime.Duration.FromDays(1))) { Type = type },
-            ({ Namespace: nameof(NodaTime) }, _) => new Value(new Quantity.Time(NodaTime.Duration.FromSeconds(1))) { Type = type },
-            _ => None,
+            ( { } day, _) when day == typeof(NodaTime.LocalDate) => new Value(new Quantity.Time(NodaTime.Duration.FromDays(1))) { Type = type },
+            ( { Namespace: nameof(NodaTime) }, _) => new Value(new Quantity.Time(NodaTime.Duration.FromSeconds(1))) { Type = type },
+            _ => Kinded(type, s_provider.GetTypeShape(type)),
         };
 
-    private static Option<StateShape> Listed(Type type)
-        => s_provider.GetTypeShape(type) switch {
+    private static StateShape Kinded(Type type, ITypeShape? shape)
+        => shape switch {
+            IOptionalTypeShape { ElementType.Type: var element } => new Optional(Of(element)) { Type = type },
+            IEnumTypeShape => Chosen(type, toSeq(Enum.GetNames(type)).Map(name => (name, Enum.Parse(type, name)))),
             IEnumerableTypeShape { ElementType.Type: var element } => new Sequence(Of(element)) { Type = type },
             IDictionaryTypeShape { ValueType.Type: var element } => new Sequence(Of(element)) { Type = type },
-            _ => None,
-        };
-
-    private static StateShape Structured(Type type)
-        => s_provider.GetTypeShape(type) switch {
-            IObjectTypeShape { Properties: { Count: > 0 } properties } owner
-                when owner.IsRecordType || owner.IsTupleType || properties.Any(static property => property is { HasSetter: true, IsSetterPublic: true })
+            ISurrogateTypeShape { SurrogateType.Type: var surrogate } => Of(surrogate) with { Type = type },
+            IUnionTypeShape { UnionCases: var cases } => Cased(type, toSeq(cases).Map(static held => held.UnionCaseType.Type)),
+            IObjectTypeShape when Closed(type) is { IsEmpty: false } cases => Cased(type, cases),
+            IObjectTypeShape { Constructor.Parameters: { Count: > 0 } parameters, Properties: var properties } owner
+                when parameters.All(parameter => properties.Any(property => string.Equals(property.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)))
                 => new Record(toSeq(properties)
                     .Filter(static property => property is { HasGetter: true, IsGetterPublic: true })
                     .Map(property => Membered(owner, property))) { Type = type },
@@ -103,6 +70,31 @@ public closed partial record StateShape {
             }) { Type = type },
         };
 
+    private static Choice Chosen(Type type, Seq<(string Identifier, object Item)> items)
+        => new(items.Map(item => (Titled(Prelude.Optional(type.GetField(item.Identifier)).Bind(static field => Prelude.Optional(field.GetCustomAttribute<DisplayAttribute>())), item.Identifier), item.Item))) {
+            Type = type,
+        };
+
+    private static Cases Cased(Type type, Seq<Type> cases)
+        => new(cases.Map(static derived => (Titled(Prelude.Optional(derived.GetCustomAttribute<DisplayAttribute>()), derived.Name), Of(derived)))) {
+            Type = type,
+            Instances = cases.Choose(Instanced),
+        };
+
+    private static Seq<Type> Closed(Type type)
+        => toSeq(type.GetCustomAttributesData())
+            .Filter(static held => held.AttributeType.FullName == typeof(IsClosedTypeAttribute).FullName)
+            .Bind(static held => toSeq(held.NamedArguments))
+            .Filter(static argument => argument.MemberName == nameof(IsClosedTypeAttribute.DerivedTypes))
+            .Bind(static argument => argument.TypedValue.Value is IEnumerable<CustomAttributeTypedArgument> cases ? toSeq(cases) : [])
+            .Choose(static entry => entry.Value is Type derived ? Some(derived) : None)
+            .Map(derived => derived.IsGenericTypeDefinition ? derived.MakeGenericType(type.GetGenericArguments()) : derived)
+            .Strict();
+
+    private static Option<object> Instanced(Type type)
+        => toSeq(type.GetConstructors()).Find(static held => held.GetParameters().All(static parameter => parameter.HasDefaultValue))
+            .Map(static held => held.Invoke([.. held.GetParameters().Select(static parameter => parameter.DefaultValue)]));
+
     // --- [MEMBERS]
 
     [GeneratedRegex(@"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})")]
@@ -110,25 +102,11 @@ public closed partial record StateShape {
 
     internal static string Worded(string name) => Boundaries().Replace(name, " ");
 
-    internal static Func<object, object?> Held(MemberInfo member)
-        => member switch {
-            PropertyInfo property => property.GetValue,
-            FieldInfo field => field.GetValue,
-            _ => static _ => null,
-        };
-
-    internal static Type Typed(MemberInfo member)
-        => member switch {
-            PropertyInfo property => property.PropertyType,
-            FieldInfo field => field.FieldType,
-            _ => typeof(object),
-        };
-
     private static string Titled(Option<DisplayAttribute> display, string name) => display.Bind(static held => Prelude.Optional(held.GetName())).IfNone(() => Worded(name));
 
     private static Option<TAttribute> Stated<TAttribute>(IPropertyShape property, Option<IParameterShape> parameter) where TAttribute : Attribute
-        => Prelude.Optional(property.AttributeProvider.GetCustomAttribute<TAttribute>())
-            || parameter.Bind(static held => Prelude.Optional(held.AttributeProvider.GetCustomAttribute<TAttribute>()));
+        => Prelude.Optional(property.AttributeProvider.GetCustomAttribute<TAttribute>(inherit: true))
+            || parameter.Bind(static held => Prelude.Optional(held.AttributeProvider.GetCustomAttribute<TAttribute>(inherit: true)));
 
     private static Member Membered(IObjectTypeShape owner, IPropertyShape property) {
         Option<IParameterShape> parameter = Prelude.Optional(owner.Constructor)
@@ -139,7 +117,11 @@ public closed partial record StateShape {
             Default = Prelude.Optional(owner.Type.GetProperty(nameof(Member.Default), BindingFlags.Public | BindingFlags.Static))
                     .Filter(held => held.PropertyType == owner.Type)
                     .Bind(static held => Prelude.Optional(held.GetValue(null)))
-                    .Bind(rest => info.Bind(member => Prelude.Optional(Held(member)(rest))))
+                    .Bind(rest => info.Bind(member => Prelude.Optional(member switch {
+                        PropertyInfo held => held.GetValue(rest),
+                        FieldInfo held => held.GetValue(rest),
+                        _ => null,
+                    })))
                 || parameter.Filter(static held => held.HasDefaultValue).Bind(static held => Prelude.Optional(held.DefaultValue)),
             Info = info,
             Written = info.Bind(member => Cloned(owner.Type, member) || Rebuilt(owner.Type, member)),

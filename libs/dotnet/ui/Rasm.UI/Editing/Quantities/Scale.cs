@@ -8,9 +8,9 @@ namespace Rasm.UI.Editing.Quantities;
 public sealed record Scale(Quantity Quantity) {
     public static Scale Free { get; } = new(new Quantity.Number());
     public static Scale Count { get; } = new(new Quantity.Number(Places: 0)) { Step = 1d };
-    public static Scale Percent { get; } = new(new Quantity.Unit(RatioUnit.Percent)) { Low = 0d, High = 1d };
+    public static Scale Percent { get; } = new(new Quantity.Unit(RatioUnit.Percent)) { Low = 0d, High = 1d, Step = 0.01d };
     public static Scale Length { get; } = new(new Quantity.Length());
-    public static Scale Angle { get; } = new(new Quantity.Angle());
+    public static Scale Angle { get; } = new(new Quantity.Angle()) { Step = double.DegreesToRadians(1d) };
 
     public double Low { get; init; } = double.NegativeInfinity;
     public double High { get; init; } = double.PositiveInfinity;
@@ -58,4 +58,41 @@ public sealed record Scale(Quantity Quantity) {
         };
 
     private double Snapped(double value) => Snaps.Find(snap => double.Abs(value - snap) <= Step).IfNone(value);
+}
+
+public closed record ScaleCurve {
+    internal double Warped(double value)
+        => this switch {
+            Linear or Periodic => value,
+            Log { Base: var radix } => double.Log(value, radix),
+            SymmetricLog { Threshold: var threshold } => double.CopySign(double.LogP1(double.Abs(value) / threshold), value),
+            Power { Exponent: var exponent } => double.CopySign(double.Pow(double.Abs(value), exponent), value),
+        };
+
+    internal double Unwarped(double warped)
+        => this switch {
+            Linear or Periodic => warped,
+            Log { Base: var radix } => double.Pow(radix, warped),
+            SymmetricLog { Threshold: var threshold } => double.CopySign(threshold * double.ExpM1(double.Abs(warped)), warped),
+            Power { Exponent: var exponent } => double.CopySign(double.Pow(double.Abs(warped), 1d / exponent), warped),
+        };
+
+    public sealed record Linear : ScaleCurve;
+
+    public sealed record Log(double Base = 10d) : ScaleCurve;
+
+    public sealed record SymmetricLog(double Threshold) : ScaleCurve;
+
+    public sealed record Power(double Exponent) : ScaleCurve;
+
+    public sealed record Periodic(double Period) : ScaleCurve;
+}
+
+[SmartEnum]
+public sealed partial class Gear {
+    public static readonly Gear Fine = new(factor: 0.1);
+    public static readonly Gear Normal = new(factor: 1d);
+    public static readonly Gear Coarse = new(factor: 10d);
+
+    public double Factor { get; }
 }

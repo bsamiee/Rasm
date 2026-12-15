@@ -10,6 +10,7 @@ public abstract record Bound(Key Key, string Name) {
     public bool Settable { get; init; }
     public bool Mixed { get; init; }
     public Option<Error> Refused { get; init; }
+    public QuantityFormat Format { get; init; } = new(CultureInfo.InvariantCulture);
 
     public abstract bool Changed { get; }
 
@@ -26,7 +27,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
 
-    public override string Text => Value.Map(value => Domain.Written(new QuantityFormat(CultureInfo.CurrentCulture), value)).IfNone("");
+    public override string Text => Value.Map(value => Domain.Written(Format, value)).IfNone("");
 
     public override IO<Unit> Reset => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO);
 

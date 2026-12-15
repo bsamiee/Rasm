@@ -18,12 +18,6 @@ public closed record Key {
             Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => $"{Joint}{segment.Identifier}"))}",
         };
 
-    private Seq<Key> Flat
-        => this switch {
-            Path { Segments: var segments } => segments,
-            Named or Ordinal or Handle => [this],
-        };
-
     public Key Under(Key outer) => new Path([outer, this]);
 
     private static string Escaped(string name)
@@ -36,7 +30,12 @@ public closed record Key {
     public sealed record Handle : Key;
 
     public sealed record Path(Seq<Key> Segments) : Key {
-        public Seq<Key> Segments { get; } = Segments.Bind(static segment => segment.Flat).Strict();
+        public Seq<Key> Segments { get; } = Segments
+            .Bind(static segment => segment switch {
+                Path { Segments: var inner } => inner,
+                Named or Ordinal or Handle => [segment],
+            })
+            .Strict();
     }
 }
 

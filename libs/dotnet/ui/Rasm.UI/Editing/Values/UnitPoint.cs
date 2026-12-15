@@ -11,3 +11,7 @@ public readonly record struct UnitPoint(Fraction X, Fraction Y) {
 
     public Vector2 Vector => new((float)X, (float)Y);
 }
+
+public readonly record struct UnitLine(UnitPoint From, UnitPoint To);
+
+public readonly record struct UnitRect(UnitPoint Low, UnitPoint High);
