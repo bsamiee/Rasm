@@ -41,7 +41,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="Delaunator" />
         <PackageReference Include="GraphShape" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="Singulink.Collections.Weak" />

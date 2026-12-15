@@ -198,7 +198,6 @@
         <PackageVersion Include="CavalierContours"                                        Version="2.0.0" />                             <!-- 2D polyline offsetting and boolean operations with arcs -->
         <PackageVersion Include="CDT.NET"                                                 Version="1.1.0" />                             <!-- Constrained and conforming Delaunay triangulation with hole detection -->
         <PackageVersion Include="Clipper2"                                                Version="2.0.0" />                             <!-- Integer polygon clipping, offsetting, and Minkowski sums -->
-        <PackageVersion Include="Delaunator"                                              Version="1.0.11" />                            <!-- Delaunay triangulation of plain 2D points, with no constraints -->
         <PackageVersion Include="Evergine.Bindings.MeshOptimizer"                         Version="2026.12.13.23" />                     <!-- Bindings for vertex cache optimization, simplification, and mesh compression -->
         <PackageVersion Include="GeometRi"                                                Version="1.5.0.8" />                           <!-- Analytic 3D primitives with distances and intersections -->
         <PackageVersion Include="ManifoldRust"                                            Version="0.5.3" />                             <!-- Guaranteed-manifold mesh booleans through the Rust port of Manifold -->
