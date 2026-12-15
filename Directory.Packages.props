@@ -86,7 +86,6 @@
         <PackageVersion Include="Thinktecture.Runtime.Extensions"                         Version="11.0.0-beta02" />                     <!-- Smart enums, value objects, and unions with generated factories, equality, and exhaustive switches -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions.EntityFrameworkCore10"   Version="11.0.0-beta02" />                     <!-- EF Core value converters storing smart enums and value objects as their keys -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions.Json"                    Version="11.0.0-beta02" />                     <!-- System.Text.Json converters writing smart enums and value objects as their keys -->
-        <PackageVersion Include="Thinktecture.Runtime.Extensions.MessagePack"             Version="11.0.0-beta02" />                     <!-- MessagePack formatters writing smart enums and value objects as their keys -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions.SourceGenerator"         Version="11.0.0-beta02" />                     <!-- Generator and analyzers behind every Thinktecture attribute -->
     </ItemGroup>
 
@@ -519,7 +518,6 @@
         <PackageVersion Include="Google.Protobuf"                                         Version="3.38.0-rc1" />                        <!-- Protobuf runtime generated messages need -->
         <PackageVersion Include="JsonSchema.Net"                                          Version="9.7.3" />                             <!-- JSON Schema evaluation and validation -->
         <PackageVersion Include="MessagePack"                                             Version="4.1.1" />                             <!-- Compact binary serialization with generated formatters -->
-        <PackageVersion Include="MessagePackAnalyzer"                                     Version="3.1.12" />                            <!-- Reports MessagePack types with missing or conflicting keys -->
         <PackageVersion Include="System.Formats.Cbor"                                     Version="$(DotNetRuntimeVersion)" />           <!-- Reads and writes CBOR, the encoding of COSE and WebAuthn -->
         <PackageVersion Include="YamlDotNet"                                              Version="18.1.1" />                            <!-- YAML parsing, serialization, and object mapping -->
     </ItemGroup>
@@ -574,7 +572,7 @@
         <PackageVersion Include="Google.Cloud.Kms.V1"                                     Version="3.28.0" />                            <!-- Google Cloud KMS keys for envelope encryption and signing -->
         <PackageVersion Include="Google.Cloud.Storage.V1"                                 Version="5.1.0" />                             <!-- Google Cloud Storage uploads, downloads, and signed URLs -->
         <PackageVersion Include="HiraokaHyperTools.sqlite-vec"                            Version="0.1.10-alpha.4" />                    <!-- `vec0` vector tables for SQLite, loaded by `SqliteConnection.LoadExtension`, the embedded counterpart of pgvector -->
-        <PackageVersion Include="linq2db"                                                 Version="6.6.0" />                             <!-- Query engine `linq2db.EntityFrameworkCore` runs on -->
+        <PackageVersion Include="linq2db"                                                 Version="6.6.0" />                             <!-- Typed queries, bulk copy, merge, and schema reads over one mapping -->
         <PackageVersion Include="linq2db.EntityFrameworkCore"                             Version="11.0.0" />                            <!-- MERGE, bulk copy, CTEs, and window functions over an EF Core model -->
         <PackageVersion Include="Marten"                                                  Version="10.2.0" />                            <!-- JSON documents and event sourcing on PostgreSQL, in place of a document database -->
         <PackageVersion Include="Marten.EntityFrameworkCore"                              Version="10.2.0" />                            <!-- Projects Marten events into EF Core entities -->

@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Version>0.1.0</Version>
+        <Description>Storage operations as values, run by one interpreter per engine</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework />
+        <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Parsec" />
+        <PackageReference Include="LanguageExt.Streaming" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
+    </ItemGroup>
+
+    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Processes and Platform">
+        <PackageReference Include="Mono.Unix" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
+    </ItemGroup>
+
+    <ItemGroup Label="Serialization">
+        <PackageReference Include="MessagePack" PrivateAssets="analyzers" />
+        <PackageReference Include="System.Formats.Cbor" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Storage">
+        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+    </ItemGroup>
+</Project>

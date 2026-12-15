@@ -8,6 +8,9 @@
     <Folder Name="/libs/dotnet/collections/">
         <Project Path="libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
+    <Folder Name="/libs/dotnet/data/">
+        <Project Path="libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/drawing/">
         <Project Path="libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
     </Folder>
