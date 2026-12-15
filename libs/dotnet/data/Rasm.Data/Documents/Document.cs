@@ -33,8 +33,13 @@ public static class KeyRule {
         => new(info => from path in Members(array.Body).Filter(static path => !path.IsEmpty).ToFin(Fault.Of(DataReason.Invalid, (Rule: typeof(T), Array: array.ToString())))
                        from found in path.FoldM(
                                (Info: info, Pointer: string.Empty),
-                               (held, member) => Named(held.Info, member).Map(property => (Info: info.Options.GetTypeInfo(property.PropertyType), Pointer: $"{held.Pointer}/{Escaped(property.Name)}")))
+                               (held, member) => Named(Element(held.Info), member)
+                                   .Map(property => (Info: info.Options.GetTypeInfo(property.PropertyType), Pointer: $"{held.Pointer}/{Escaped(property.Name)}")))
                            .As()
+                       from items in Fault.Unless(
+                           found.Info is { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } element } && typeof(TItem).IsAssignableFrom(element),
+                           DataReason.Invalid,
+                           (Rule: typeof(T), Array: array.ToString(), Item: typeof(TItem)))
                        from member in Members(key.Body).Filter(static path => path.Count is 1).Bind(static path => path.Head)
                            .ToFin(Fault.Of(DataReason.Invalid, (Rule: typeof(TItem), Key: key.ToString())))
                        from named in Named(info.Options.GetTypeInfo(typeof(TItem)), member)
@@ -46,8 +51,21 @@ public static class KeyRule {
         => node switch {
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Operand: var inner } => Members(inner),
             MemberExpression { Member: var member, Expression: var owner } => Members(owner).Map(path => path.Add(member)),
+            MethodCallExpression { Arguments: [.., LambdaExpression { Body: var items }] } call => Nested(call, items),
+            MethodCallExpression { Arguments: [.., UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression { Body: var items } }] } call => Nested(call, items),
             ParameterExpression => Some(Seq<MemberInfo>()),
             _ => None,
+        };
+
+    private static Option<Seq<MemberInfo>> Nested(MethodCallExpression call, Expression items)
+        => from outer in Members(call.Object ?? call.Arguments[0])
+           from inner in Members(items)
+           select outer + inner;
+
+    private static JsonTypeInfo Element(JsonTypeInfo info)
+        => info switch {
+            { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } element } => info.Options.GetTypeInfo(element),
+            _ => info,
         };
 
     private static Fin<JsonPropertyInfo> Named(JsonTypeInfo owner, MemberInfo member)
@@ -100,10 +118,9 @@ public static class Document {
 
     private static Writer<Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)>, Side> Merged(
         Map<string, string> rules, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
-        => (Keyed(schema.Bind(rules.Find), ancestor, local, remote) || Fields(schema, ancestor, local, remote))
+        => (Keyed(schema.Bind(rules.Find), schema, ancestor, local, remote) || Fields(schema, ancestor, local, remote))
             .Map(split => split.Children
-                .Traverse(child => Merged(rules, $"{pointer}/{KeyRule.Escaped(child.Name)}", split.Schema.Map(path => $"{path}/{KeyRule.Escaped(child.Name)}"),
-                        child.Ancestor, child.Local, child.Remote)
+                .Traverse(child => Merged(rules, $"{pointer}/{KeyRule.Escaped(child.Name)}", split.Schema(child.Name), child.Ancestor, child.Local, child.Remote)
                     .Map(draft => (child.Name, Draft: draft)))
                 .As()
                 .Map(Side (drafts) => new Side.Held(split.Rebuild(drafts.Choose(static draft => draft.Draft switch {
@@ -117,23 +134,41 @@ public static class Document {
                     (false, false) => (local.Cloned, [(pointer, ancestor.Text, local.Text, remote.Text)]),
                 }));
 
-    private static Option<Split> Keyed(Option<string> key, Side ancestor, Side local, Side remote)
+    private static Option<Split> Keyed(Option<string> key, Option<string> schema, Side ancestor, Side local, Side remote)
         => from name in key
-           from held in Elements(ancestor.Node, name)
-           from mine in Elements(local.Node, name)
-           from theirs in Elements(remote.Node, name)
-           select new Split(Aligned((mine + theirs + held).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs)), None, static drafts => new JsonArray([.. drafts.Map(static draft => draft.Node)]));
+           from mine in Elements(local, name)
+           from theirs in Elements(remote, name)
+           from held in Based(ancestor, side => Elements(side, name))
+           select new Split(
+               Aligned(
+                   Ordered(held.Map(static row => row.Name), mine.Map(static row => row.Name), theirs.Map(static row => row.Name)),
+                   toHashMap(held),
+                   toHashMap(mine),
+                   toHashMap(theirs)),
+               _ => schema,
+               static drafts => new JsonArray([.. drafts.Map(static draft => draft.Node)]));
 
     private static Option<Split> Fields(Option<string> schema, Side ancestor, Side local, Side remote)
-        => from held in Properties(ancestor.Node)
-           from mine in Properties(local.Node)
-           from theirs in Properties(remote.Node)
+        => from mine in Properties(local)
+           from theirs in Properties(remote)
+           from held in Based(ancestor, Properties)
            let children = Aligned((held + mine + theirs).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs))
-           where children.Filter(static child => child.Name.StartsWith('$')).ForAll(static child => child.Ancestor.Same(child.Local) && child.Local.Same(child.Remote))
-           select new Split(children, schema, static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))));
+           where children
+               .Filter(static child => child.Name.StartsWith('$'))
+               .ForAll(child => child.Local.Same(child.Remote) && (ancestor is Side.Absent || child.Ancestor.Same(child.Local)))
+           select new Split(
+               children,
+               name => schema.Map(path => $"{path}/{KeyRule.Escaped(name)}"),
+               static drafts => new JsonObject(drafts.Map(static draft => KeyValuePair.Create(draft.Name, draft.Node))));
 
-    private static Option<Seq<(string Name, Side Child)>> Elements(JsonNode? node, string key)
-        => node switch {
+    private static Option<Seq<(string Name, Side Child)>> Based(Side ancestor, Func<Side, Option<Seq<(string Name, Side Child)>>> read)
+        => ancestor switch {
+            Side.Absent => Some(Seq<(string Name, Side Child)>()),
+            Side.Held => read(ancestor),
+        };
+
+    private static Option<Seq<(string Name, Side Child)>> Elements(Side side, string key)
+        => side.Node switch {
             JsonArray elements => toSeq(elements)
                 .Traverse(element => element is JsonObject keyed && keyed.TryGetPropertyValue(key, out JsonNode? id)
                     ? Some((Name: id?.ToJsonString() ?? "null", Child: (Side)new Side.Held(keyed)))
@@ -143,11 +178,28 @@ public static class Document {
             _ => None,
         };
 
-    private static Option<Seq<(string Name, Side Child)>> Properties(JsonNode? node)
-        => node switch {
+    private static Option<Seq<(string Name, Side Child)>> Properties(Side side)
+        => side.Node switch {
             JsonObject fields => Some(toSeq(fields).Map(static field => (Name: field.Key, Child: (Side)new Side.Held(field.Value)))),
             _ => None,
         };
+
+    private static Seq<string> Ordered(Seq<string> ancestor, Seq<string> local, Seq<string> remote) {
+        (Seq<string> spine, Seq<string> grafts) = (Moved(ancestor, local), Moved(ancestor, remote)) switch {
+            (false, true) => (remote, local),
+            (_, _) => (local, remote),
+        };
+        LanguageExt.HashSet<string> held = toHashSet(spine);
+        HashMap<Option<string>, Seq<string>> runs = grafts
+            .Fold(
+                (Anchor: Option<string>.None, Runs: HashMap<Option<string>, Seq<string>>()),
+                (state, key) => held.Contains(key) ? (Some(key), state.Runs) : (state.Anchor, state.Runs.AddOrUpdate(state.Anchor, run => run.Add(key), Seq(key))))
+            .Runs;
+        return runs.Find(Option<string>.None).IfNone(Seq<string>()) + spine.Bind(key => key.Cons(runs.Find(Some(key)).IfNone(Seq<string>())));
+    }
+
+    private static bool Moved(Seq<string> ancestor, Seq<string> side)
+        => toHashSet(ancestor) is var before && toHashSet(side) is var after && side.Filter(key => before.Contains(key)) != ancestor.Filter(key => after.Contains(key));
 
     private static Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Aligned(Seq<string> names, HashMap<string, Side> ancestor, HashMap<string, Side> local,
         HashMap<string, Side> remote)
@@ -188,7 +240,7 @@ public static class Document {
         internal sealed record Absent : Side;
     }
 
-    private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Option<string> Schema,
+    private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Func<string, Option<string>> Schema,
         Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild);
 }
 

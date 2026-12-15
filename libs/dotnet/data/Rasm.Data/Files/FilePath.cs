@@ -55,6 +55,12 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 
     public FilePath With(FileExtension extension) => new(Path.ChangeExtension(_value, extension.To()));
 
+    internal IO<FileStream> Opened()
+        => use(() => new FileStream(_value, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
+            .Catch(
+                static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
+                error => IO.fail<FileStream>(Fault.Of(DataReason.NotFound, this, inner: error)));
+
     public static Fin<FilePath> Of(Assembly installed, string relative)
         => installed.Location switch {
             { Length: 0 } => Fault.Of(DataReason.NotFound, (Assembly: installed.GetName().Name, Relative: relative)),

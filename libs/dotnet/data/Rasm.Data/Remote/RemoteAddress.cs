@@ -1,7 +1,7 @@
+using System.Collections.Generic;
 using System.IO.Pipelines;
 using System.Net;
-using System.Net.Http.Headers;
-using System.Runtime.CompilerServices;
+using CommunityToolkit.HighPerformance.Buffers;
 using MessagePack;
 using NodaTime;
 using Rasm.Data.Documents;
@@ -17,37 +17,61 @@ public sealed record RemoteAddress(Uri Endpoint, RemoteCatalog Catalog, Option<H
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Client.Match(
             Some: client => Welcomed(now, client, None),
-            None: () => IO.lift(static () => new HttpClient())
+            None: () => IO.lift(static () => new HttpClient(new SocketsHttpHandler { EnableMultipleHttp2Connections = true, KeepAlivePingDelay = TimeSpan.FromMinutes(1) }) {
+                Timeout = Timeout.InfiniteTimeSpan,
+            })
                 .Bind(client => Welcomed(now, client, Some(client)).IfFail(error => IO.lift(fun(client.Dispose)).Bind(_ => IO.fail<StoreInterpreter>(error)))));
 
-    internal IO<(RemoteFrame First, HttpResponseMessage Response, PipeReader Body)> Sent(HttpClient client, IAsyncEnumerable<RemoteFrame> frames)
+    internal IO<HttpResponseMessage> Sent(HttpClient client, HttpContent content)
         => (from request in IO.lift(() => new HttpRequestMessage(HttpMethod.Post, Endpoint) {
-            Content = new FramesContent(frames) { Headers = { ContentType = new MediaTypeHeaderValue("application/x-msgpack") } },
+            Content = content,
             Version = HttpVersion.Version20,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         })
             from authenticated in Authenticate.Traverse(authenticate => authenticate(request)).As()
             from response in IO.liftAsync(env => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, env.Token))
-            from received in IO.lift(Fin<Unit> () => (response.StatusCode, response.IsSuccessStatusCode) switch {
-                (_, true) => unit,
+            from accepted in IO.lift(Fin<HttpResponseMessage> () => (response.StatusCode, response.IsSuccessStatusCode) switch {
+                (_, true) => response,
                 (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden, _) => Fault.Of(DataReason.AccessDenied, (Endpoint, response.StatusCode)),
-                (HttpStatusCode.TooManyRequests, _) => Fault.Of(DataReason.Throttled, (Endpoint, response.StatusCode)),
-                ( >= HttpStatusCode.InternalServerError, _) => Fault.Of(DataReason.Unavailable, (Endpoint, response.StatusCode)),
+                (HttpStatusCode.TooManyRequests, _) => Fault.Of(DataReason.Throttled, (Endpoint, response.StatusCode, response.Headers.RetryAfter)),
+                (HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError, _)
+                    => Fault.Of(DataReason.Unavailable, (Endpoint, response.StatusCode, response.Headers.RetryAfter)),
                 _ => Fault.Of(DataReason.Invalid, (Endpoint, response.StatusCode)),
             })
-                .Bind(_ => IO.liftAsync(env => response.Content.ReadAsStreamAsync(env.Token)))
-                .Map(static stream => PipeReader.Create(stream))
-                .Bind(body => IO.liftVAsync(env => MessagePackSerializer.DeserializeAsync<RemoteFrame>(body, RemoteFrame.Options, env.Token))
-                    .Map(first => (First: first, Response: response, Body: body)))
-                .MapFail(error => error.HasException<MessagePackSerializationException>() ? Fault.Of(DataReason.Unreadable, (Endpoint, response.StatusCode), inner: error) : error)
-                .IfFail(error => IO.lift(fun(response.Dispose)).Bind(_ => IO.fail<(RemoteFrame First, HttpResponseMessage Response, PipeReader Body)>(error)))
-            select received)
-            .MapFail(error => error.HasException<HttpRequestException>() || error.HasException<TimeoutException>() || error.Is(Errors.TimedOut)
-                ? Fault.Of(DataReason.Unavailable, Endpoint, inner: error)
-                : error);
+                .IfFail(error => IO.lift(fun(response.Dispose)).Bind(_ => IO.fail<HttpResponseMessage>(error)))
+            select accepted)
+            .MapFail(Refused);
+
+    internal IO<(RemoteFrame First, PipeReader Body)> Opened(HttpResponseMessage response)
+        => IO.liftAsync(env => response.Content.ReadAsStreamAsync(env.Token))
+            .Map(static stream => PipeReader.Create(stream))
+            .Bind(static body => RemoteFrame.Read(body).Map(first => (First: first, Body: body)))
+            .MapFail(Refused);
 
     internal IO<RemoteFrame> Posted(HttpClient client, RemoteFrame frame)
-        => Sent(client, Seq(frame).ToAsyncEnumerable()).Bind(static sent => IO.lift(fun(sent.Response.Dispose)).Map(_ => sent.First));
+        => use(
+                IO.lift(() => MessagePackSerializer.Serialize(frame, RemoteFrame.Options))
+                    .Bind(bytes => Sent(client, new ReadOnlyMemoryContent(bytes) { Headers = { ContentType = RemoteFrame.Media } })),
+                static response => response.Dispose())
+            .Bind(response => Opened(response))
+            .Map(static opened => opened.First)
+            .Bracket();
+
+    internal Error Refused(Error error)
+        => error.Exception
+            .Bind(static thrown => thrown.GetBaseException() is ErrorException raised ? Some(raised.ToError()) : None)
+            .IfNone(() => (error.Is(Errors.TimedOut)
+                    ? Some(DataReason.Unavailable)
+                    : error.Exception.Bind(static thrown => thrown switch {
+                        HttpRequestException { HttpRequestError: HttpRequestError.UserAuthenticationError } => Some(DataReason.AccessDenied),
+                        HttpRequestException { HttpRequestError: HttpRequestError.VersionNegotiationError or HttpRequestError.ExtendedConnectNotSupported }
+                            => Some(DataReason.Unsupported),
+                        HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } or MessagePackSerializationException => Some(DataReason.Unreadable),
+                        HttpRequestException or IOException or TimeoutException => Some(DataReason.Unavailable),
+                        _ => Option<DataReason>.None,
+                    }))
+                .Map<Error>(reason => Fault.Of(reason, Endpoint, inner: error))
+                .IfNone(error));
 
     private IO<StoreInterpreter> Welcomed(IO<Instant> now, HttpClient client, Option<HttpClient> owned)
         => Posted(client, new RemoteFrame.Hello(RemoteFrame.Version))
@@ -166,38 +190,32 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
     protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Remote(RemoteHooks.HeadBlob, key);
 
     protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
-        => Streamed(
-            RemoteHooks.ReadBlob,
-            (key, read),
-            IO.pure(AsyncEnumerable.Empty<RemoteFrame>()),
-            static (meta, response, body) => meta.Match(
-                Some: found => from pipe in IO.lift(static () => new Pipe())
-                               from pumped in Completed(pipe.Writer, Source.lift(Frames(response, body)).ReduceIO(unit, (_, frame) => frame switch {
-                                   RemoteFrame.Chunk { Bytes: var bytes } => IO.liftVAsync(env => pipe.Writer.WriteAsync(bytes, env.Token)).Map(static _ => Reduced.Unit),
-                                   RemoteFrame.Closed { Refusals.IsEmpty: true } => Reduced.DoneIO(unit),
-                                   RemoteFrame.Closed { Refusals: var refusals } => IO.fail<Reduced<Unit>>(RemoteRefusal.Raised(refusals)),
-                                   RemoteFrame.Hello or RemoteFrame.Welcome or RemoteFrame.Run or RemoteFrame.Ran or RemoteFrame.Open or RemoteFrame.Noticed => Reduced.ContinueIO(unit),
-                               }))
-                                   .Fork()
-                               select Some((Meta: found, Content: pipe.Reader.AsStream())),
-                None: () => IO.lift(fun(response.Dispose)).Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None)));
+        => Streamed(RemoteHooks.ReadBlob, (key, read)).Map(call => address.Sent(client, Framed(call, AsyncEnumerable.Empty<RemoteFrame>()))
+            .Bind(response => Opened(RemoteHooks.ReadBlob, response)
+                .Bind(opened => opened.Reply.Match(
+                    Some: found => Piped(response, opened.Body, read, found).Map(content => Some((Meta: found, Content: content))),
+                    None: () => IO.lift(fun(response.Dispose)).Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None)))
+                .IfFail(error => IO.lift(fun(response.Dispose)).Bind(_ => IO.fail<Option<(BlobMeta Meta, Stream Content)>>(error))))
+            .Staged());
 
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => source switch {
-            BlobSource.Bytes { Data: var data } => Remote(RemoteHooks.WriteBlob, (target, Some(data), None, headers, when)),
+            BlobSource.Bytes { Data: var data } when batch.IsSome || data.Length <= RemoteFrame.ChunkBytes
+                => Remote(RemoteHooks.WriteBlob, (target, Some(data), None, headers, when)),
+            BlobSource.Bytes { Data: var data } => Uploaded(target, headers, when, IO.pure(Enumerable
+                .Sequence(0, data.Length - 1, RemoteFrame.ChunkBytes)
+                .Select(RemoteFrame (offset) => new RemoteFrame.Chunk(data.Slice(offset, int.Min(RemoteFrame.ChunkBytes, data.Length - offset))))
+                .ToAsyncEnumerable())),
             BlobSource.Stored { Key: var key } => Remote(RemoteHooks.WriteBlob, (target, None, Some(key), headers, when)),
-            BlobSource.File { Path: var path } => Streamed(
-                RemoteHooks.WriteBlob,
-                (target, None, None, headers, when),
-                IO.lift(() => RemoteFrame.Chunks(File.OpenRead(path.To()))),
-                static (outcome, response, _) => IO.lift(fun(response.Dispose)).Map(_ => outcome)),
-            BlobSource.Writer { Encode: var encode } => Streamed(
-                RemoteHooks.WriteBlob,
-                (target, None, None, headers, when),
-                from pipe in IO.lift(static () => new Pipe())
-                from encoding in Completed(pipe.Writer, encode(pipe.Writer.AsStream())).Fork()
-                select RemoteFrame.Chunks(pipe.Reader.AsStream()),
-                static (outcome, response, _) => IO.lift(fun(response.Dispose)).Map(_ => outcome)),
+            BlobSource.File { Path: var path } => Uploaded(target, headers, when,
+                from content in path.Opened()
+                from buffer in use(static () => MemoryOwner<byte>.Allocate(RemoteFrame.ChunkBytes))
+                select RemoteFrame.Chunks(content, buffer.Memory)),
+            BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when,
+                from pipe in IO.lift(static () => new System.IO.Pipelines.Pipe(new PipeOptions(useSynchronizationContext: false)))
+                from encoding in use(Completed(pipe.Writer, encode(pipe.Writer.AsStream())).Fork(), static fork => fork.Cancel)
+                from buffer in use(static () => MemoryOwner<byte>.Allocate(RemoteFrame.ChunkBytes))
+                select RemoteFrame.Chunks(pipe.Reader.AsStream(), buffer.Memory)),
         };
 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when) => Remote(RemoteHooks.DeleteBlob, (key, when));
@@ -238,16 +256,14 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
     // --- [NOTICES]
 
     protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => Streamed(
-            RemoteHooks.Watch,
-            (channel, prefix),
-            IO.pure(AsyncEnumerable.Empty<RemoteFrame>()),
-            static (_, response, body) => IO.pure(Source.lift(Frames(response, body)).Bind(static frame => frame switch {
-                RemoteFrame.Noticed { Notice: var notice } => Source.pure(notice),
-                RemoteFrame.Closed { Refusals.IsEmpty: true } => Source.empty<ChangeNotice>(),
-                RemoteFrame.Closed { Refusals: var refusals } => MonadIO.liftIO<Source, ChangeNotice>(IO.fail<ChangeNotice>(RemoteRefusal.Raised(refusals))).As(),
-                RemoteFrame.Hello or RemoteFrame.Welcome or RemoteFrame.Run or RemoteFrame.Ran or RemoteFrame.Open or RemoteFrame.Chunk => Source.empty<ChangeNotice>(),
-            })));
+        => Streamed(RemoteHooks.Watch, (channel, prefix)).Map(call => IO.pure(MonadIO
+                .liftIO<Source, PipeReader>(use(address.Sent(client, Framed(call, AsyncEnumerable.Empty<RemoteFrame>())), static response => response.Dispose())
+                    .Bind(response => Opened(RemoteHooks.Watch, response))
+                    .Map(static opened => opened.Body))
+                .As()
+                .Bind(static body => RemoteFrame.Received(body))
+                .Bind(static frame => MonadIO.liftIO<Source, ChangeNotice>(IO.lift(frame.Expect<RemoteFrame.Noticed>().Map(static noticed => noticed.Notice))).As()))
+            .Staged());
 
     protected internal override Fin<IO<IO<Option<long>>>> Publish(string channel, string message) => Remote(RemoteHooks.Publish, (channel, message));
 
@@ -261,16 +277,35 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
             Some: held => held.Calls.SwapIO(calls => calls.Add(call)).Map(calls => IO.lift(() => hook.Read(held.Replies.Value, calls.Count - 1))),
             None: () => Replied(new RemoteFrame.Run(None, [call])).Map(replies => IO.lift(hook.Read(replies, 0)))));
 
-    private Fin<IO<IO<TValue>>> Streamed<TArgs, TResult, TValue>(RemoteHook<TArgs, TResult> hook, TArgs arguments, IO<IAsyncEnumerable<RemoteFrame>> chunks,
-        Func<TResult, HttpResponseMessage, PipeReader, IO<TValue>> answer)
-        => Fault.Unless(batch.IsNone, DataReason.Unsupported, (address.Endpoint, Hook: hook.Name, Scope: typeof(Scope)))
-            .Bind(_ => Called(hook, arguments, None))
-            .Map(call => chunks
-                .Bind(tail => address.Sent(client, tail.Prepend(new RemoteFrame.Open(call))))
-                .Bind(sent => IO.lift(sent.First.Expect<RemoteFrame.Ran>().Bind(ran => hook.Read(ran.Replies, 0)))
-                    .Bind(result => answer(result, sent.Response, sent.Body))
-                    .IfFail(error => IO.lift(fun(sent.Response.Dispose)).Bind(_ => IO.fail<TValue>(error))))
-                .Staged());
+    private Fin<RemoteCall> Streamed<TArgs, TResult>(RemoteHook<TArgs, TResult> hook, TArgs arguments)
+        => Fault.Unless(batch.IsNone, DataReason.Unsupported, (address.Endpoint, Hook: hook.Name, Scope: typeof(Scope))).Bind(_ => Called(hook, arguments, None));
+
+    private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(BlobTarget target, BlobHeaders headers, Option<Precondition> when, IO<IAsyncEnumerable<RemoteFrame>> chunks)
+        => Streamed(RemoteHooks.WriteBlob, (target, None, None, headers, when)).Map(call => chunks
+            .Bind(body => use(address.Sent(client, Framed(call, body.Append(new RemoteFrame.Closed([])))), static response => response.Dispose()))
+            .Bind(response => Opened(RemoteHooks.WriteBlob, response))
+            .Map(static opened => opened.Reply)
+            .Bracket()
+            .Staged());
+
+    private IO<(TResult Reply, PipeReader Body)> Opened<TArgs, TResult>(RemoteHook<TArgs, TResult> hook, HttpResponseMessage response)
+        => address.Opened(response)
+            .Bind(opened => IO.lift(opened.First.Expect<RemoteFrame.Ran>().Bind(ran => hook.Read(ran.Replies, 0)).Map(reply => (Reply: reply, opened.Body))));
+
+    private IO<Stream> Piped(HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
+        => from pipe in IO.lift(static () => new System.IO.Pipelines.Pipe(new PipeOptions(useSynchronizationContext: false)))
+           from pump in Completed(pipe.Writer, RemoteFrame.Received(body)
+                   .ReduceIO(unit, (_, frame) => IO.lift(frame.Expect<RemoteFrame.Chunk>())
+                       .Bind(chunk => IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token)))
+                       .Map(static flushed => flushed.IsCompleted ? Reduced.Done(unit) : Reduced.Unit))
+                   .MapFail(address.Refused))
+               .IfFail(unit)
+               .Finally(IO.lift(fun(response.Dispose)))
+               .Fork()
+           select read switch {
+               BlobRead.Verified => meta.Digest.Fold(pipe.Reader.AsStream(), static (content, digest) => new DigestStream(content, digest.Kind, expected: digest)),
+               BlobRead.Full or BlobRead.Range => pipe.Reader.AsStream(),
+           };
 
     private IO<Seq<RemoteReply>> Replied(RemoteFrame.Run run) => address.Posted(client, run).Bind(static answer => IO.lift(answer.Expect<RemoteFrame.Ran>().Map(static ran => ran.Replies)));
 
@@ -280,12 +315,10 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
             .ToFin(Fault.Of(DataReason.Unsupported, (address.Endpoint, Type: typeof(T))));
 
     private static IO<Unit> Completed(PipeWriter writer, IO<Unit> fill)
-        => fill.Match(Succ: static _ => (Exception?)null, Fail: static error => error.ToException()).Bind(fault => IO.liftVAsync(() => writer.CompleteAsync(fault).ToUnit()));
+        => fill
+            .Bind(_ => IO.liftVAsync(() => writer.CompleteAsync().ToUnit()))
+            .IfFail(error => IO.liftVAsync(() => writer.CompleteAsync(error.ToException()).ToUnit()).Bind(_ => IO.fail<Unit>(error)));
 
-    private static async IAsyncEnumerable<RemoteFrame> Frames(HttpResponseMessage response, PipeReader body, [EnumeratorCancellation] CancellationToken token = default) {
-        using HttpResponseMessage held = response;
-        await foreach (RemoteFrame frame in MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(body, RemoteFrame.Options, token).ConfigureAwait(false)) {
-            yield return frame;
-        }
-    }
+    private static HttpContent Framed(RemoteCall call, IAsyncEnumerable<RemoteFrame> body)
+        => new FramesContent(body.Prepend(new RemoteFrame.Open(call))) { Headers = { ContentType = RemoteFrame.Media } };
 }

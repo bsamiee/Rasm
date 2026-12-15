@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text;
 using LanguageExt.Traits.Domain;
+using Mono.Unix.Native;
 
 namespace Rasm.Data.Files;
 
@@ -96,10 +98,14 @@ public sealed partial class OutputConvention {
 public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, Seq<NamePart> Parts, Option<SequenceNumber> Number, FileExtension Extension) {
     public static IO<Seq<(OutputName Name, FilePath Path)>> Plan(FolderPath folder, NamePart stem, Seq<OutputName> names, Option<OutputConvention> convention = default,
         FileWriteMode mode = FileWriteMode.CreateNew)
-        => from entries in names.Exists(static name => name.Version is OutputVersioning.Next)
+        => from entries in names.Exists(static name => name.Version is OutputVersioning.Next) || mode is FileWriteMode.CreateNew
                ? FilePublication.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder)).Map(static entry => Path.GetFileName(entry)).Strict())
                    .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<string>())))
                : IO.pure(Seq<string>())
+           from limit in OperatingSystem.IsWindows()
+               ? IO.pure(Option<long>.None)
+               : IO.lift(() => Some(Syscall.pathconf(Mounted(folder), PathconfName._PC_NAME_MAX)).Filter(static held => held > 0))
+           let taken = entries.ToFrozenSet(StringComparer.OrdinalIgnoreCase)
            let rules = convention.IfNone(OutputConvention.Default)
            from placed in IO.lift(() => names
                .Filter(static name => name.Version is OutputVersioning.Next)
@@ -124,10 +130,21 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
                            .As(),
                        named.Traverse(row => Fault.Unless(mode switch {
                            FileWriteMode.Overwrite => true,
-                           FileWriteMode.CreateNew => !Path.Exists(row.Path),
+                           FileWriteMode.CreateNew => !taken.Contains(Path.GetFileName(row.Path.To())),
                        }, DataReason.Taken, row.Path))
+                           .As(),
+                       named.Traverse(row => Fault.Unless(
+                               limit.ForAll(held => Encoding.UTF8.GetByteCount(Path.GetFileName(row.Path.To().AsSpan())) <= held),
+                               DataReason.Invalid,
+                               (row.Path, Limit: limit)))
                            .As())
-                   .Apply((_, _) => named)
+                   .Apply((_, _, _) => named)
                    .As()))
            select placed;
+
+    private static string Mounted(string folder)
+        => (Directory.Exists(folder), Path.GetDirectoryName(folder)) switch {
+            (false, { } parent) => Mounted(parent),
+            _ => folder,
+        };
 }

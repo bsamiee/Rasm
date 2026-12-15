@@ -51,13 +51,11 @@ public closed record BlobSource {
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
     Option<Revision> Revision = default) {
     internal static IO<(ContentDigest Digest, long ByteCount)> Hashed(FilePath path, DigestKind digest)
-        => (from file in use(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
+        => (from file in path.Opened()
             from hashing in use(() => new DigestStream(file, digest))
             from copied in IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
             select (hashing.Digest, ByteCount: hashing.Position))
-            .Bracket()
-            .Catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
-                error => IO.fail<(ContentDigest Digest, long ByteCount)>(Fault.Of(DataReason.NotFound, path, inner: error)));
+            .Bracket();
 
     internal IO<bool> Owns(FilePath path)
         => from identity in FilePublication.Identity(path)

@@ -1,8 +1,9 @@
-using System.Buffers;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO.Pipelines;
+using System.Net.Http.Headers;
 using System.Reflection;
-using System.Runtime.CompilerServices;
+using CommunityToolkit.HighPerformance.Buffers;
 using MessagePack;
 using Rasm.Data.Documents;
 using Rasm.Data.Files;
@@ -16,9 +17,13 @@ namespace Rasm.Data.Remote;
 [UnionTag<RemoteFrame.Hello>(0), UnionTag<RemoteFrame.Welcome>(1), UnionTag<RemoteFrame.Run>(2), UnionTag<RemoteFrame.Ran>(3)]
 [UnionTag<RemoteFrame.Open>(4), UnionTag<RemoteFrame.Chunk>(5), UnionTag<RemoteFrame.Noticed>(6), UnionTag<RemoteFrame.Closed>(7)]
 internal closed record RemoteFrame {
-    internal const int Version = 1;
+    internal const int Version = 2;
 
     internal static MessagePackSerializerOptions Options { get; } = StoreCodec.MessagePackOptions().WithFraming();
+
+    internal static int ChunkBytes { get; } = (int)PipeOptions.Default.PauseWriterThreshold;
+
+    internal static MediaTypeHeaderValue Media => new("application/x-msgpack");
 
     internal Fin<TFrame> Expect<TFrame>() where TFrame : RemoteFrame
         => this switch {
@@ -27,19 +32,33 @@ internal closed record RemoteFrame {
             Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fault.Of(DataReason.Unreadable, (Expected: typeof(TFrame), Frame: GetType())),
         };
 
-    internal IO<Unit> Written(PipeWriter output) => IO.liftAsync(env => MessagePackSerializer.SerializeAsync(output, this, Options, env.Token).ToUnit());
+    internal IO<bool> Written(PipeWriter output)
+        => IO.lift(() => MessagePackSerializer.Serialize(output, this, Options))
+            .Bind(_ => IO.liftVAsync(env => output.FlushAsync(env.Token)))
+            .Map(static flushed => !flushed.IsCompleted);
 
-    internal static async IAsyncEnumerable<RemoteFrame> Chunks(Stream content, [EnumeratorCancellation] CancellationToken token = default) {
-        PipeReader reader = PipeReader.Create(content);
-        try {
-            for (ReadResult read = await reader.ReadAsync(token).ConfigureAwait(false); !read.IsCompleted || !read.Buffer.IsEmpty; read = await reader.ReadAsync(token).ConfigureAwait(false)) {
-                yield return new Chunk(read.Buffer.ToArray());
-                reader.AdvanceTo(read.Buffer.End);
-            }
-        } finally {
-            await reader.CompleteAsync().ConfigureAwait(false);
-        }
-    }
+    internal static IO<RemoteFrame> Read(PipeReader input) => IO.liftVAsync(env => MessagePackSerializer.DeserializeAsync<RemoteFrame>(input, Options, env.Token));
+
+    internal static Source<RemoteFrame> Received(PipeReader input)
+        => MonadIO.liftIO<Source, IAsyncEnumerable<Option<RemoteFrame>>>(IO.token.Map(token => MessagePackSerializer
+                .DeserializeMessagesAsync<RemoteFrame>(input, Options, token)
+                .Select(static frame => Some(frame))
+                .Append(Option<RemoteFrame>.None)
+                .TakeWhile(static frame => !frame.Exists(static held => held is Closed { Refusals.IsEmpty: true }))))
+            .As()
+            .Bind(static frames => Source.lift(frames))
+            .Bind(static frame => MonadIO.liftIO<Source, RemoteFrame>(IO.lift(frame
+                .ToFin(Fault.Of(DataReason.Unavailable, typeof(Closed)))
+                .Bind(static held => held switch {
+                    Closed { Refusals: var refusals } => Fin.Fail<RemoteFrame>(RemoteRefusal.Raised(refusals)),
+                    Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fin.Succ(held),
+                }))).As());
+
+    internal static IAsyncEnumerable<RemoteFrame> Chunks(Stream content, Memory<byte> buffer)
+        => AsyncEnumerable.InfiniteSequence(0, 1)
+            .Select((int _, CancellationToken token) => content.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, token))
+            .TakeWhile(static count => count > 0)
+            .Select(RemoteFrame (count) => new Chunk(buffer[..count]));
 
     internal sealed record Hello(int Version) : RemoteFrame;
 
@@ -128,11 +147,12 @@ public sealed class RemoteCatalog {
     internal Option<StoreCodec<T>> Codec<T>() where T : class => _entries.Find(Named<T>()).Bind(static entry => entry is Entry<T> typed ? Some(typed.Codec) : None);
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
-        => IO.liftVAsync(env => MessagePackSerializer.DeserializeAsync<RemoteFrame>(input, RemoteFrame.Options, env.Token))
+        => RemoteFrame.Read(input)
             .Bind(frame => Answered(target, frame, input, output))
-            .IfFail(error => new RemoteFrame.Closed(RemoteRefusal.Of(error)).Written(output));
+            .IfFail(error => new RemoteFrame.Closed(RemoteRefusal.Of(error)).Written(output))
+            .Map(static _ => unit);
 
-    private IO<Unit> Answered(Store target, RemoteFrame frame, PipeReader input, PipeWriter output)
+    private IO<bool> Answered(Store target, RemoteFrame frame, PipeReader input, PipeWriter output)
         => frame switch {
             RemoteFrame.Hello { Version: RemoteFrame.Version } => Welcomed(target.Interpreter).Written(output),
             RemoteFrame.Run run => target.Run(run.Scope.Fold(run.Calls.Traverse(call => Planned(call)).As(), static (calls, scope) => calls.In(scope)))
@@ -142,7 +162,7 @@ public sealed class RemoteCatalog {
             RemoteFrame.Open { Call: var call } => IO.lift(RemoteHooks.Streamed.Find(call.Hook).ToFin(Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))))
                 .Bind(open => open(target, call.Arguments, input, output)),
             RemoteFrame.Hello or RemoteFrame.Welcome or RemoteFrame.Ran or RemoteFrame.Chunk or RemoteFrame.Noticed or RemoteFrame.Closed
-                => IO.fail<Unit>(Fault.Of(DataReason.Unsupported, frame)),
+                => IO.fail<bool>(Fault.Of(DataReason.Unsupported, frame)),
         };
 
     private RemoteFrame Welcomed(StoreInterpreter target)
@@ -271,26 +291,35 @@ internal static class RemoteHooks {
         EvictTag.Served(static (target, arguments, _) => target.EvictTag(arguments.Region, arguments.Tag)),
         Publish.Served(static (target, arguments, _) => target.Publish(arguments.Channel, arguments.Message))));
 
-    internal static readonly HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<Unit>>> Streamed =
-        HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<Unit>>>(
+    internal static readonly HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>> Streamed =
+        HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>>(
             (Watch.Name, static (target, arguments, _, output) => target
                 .Run(Watch.Planned(arguments, static (interpreter, watched, _) => interpreter.Watch(watched.Channel, watched.Prefix)))
                 .Bind(source => Watch.Done(unit).Written(output)
-                    .Bind(_ => source.ReduceIO(unit, (_, notice) => new RemoteFrame.Noticed(notice).Written(output).Map(static held => Reduced.Continue(held))))
+                    .Bind(listening => source.ReduceIO(listening, (_, notice) => new RemoteFrame.Noticed(notice).Written(output)
+                        .Map(static heard => heard ? Reduced.Continue(heard) : Reduced.Done(heard))))
                     .Bind(_ => new RemoteFrame.Closed([]).Written(output)))),
             (ReadBlob.Name, static (target, arguments, _, output) => target
                 .Run(ReadBlob.Planned(arguments, static (interpreter, read, _) => interpreter.ReadBlob(read.Key, read.Read)))
-                .Bind(found => ReadBlob.Done(found.Map(static held => held.Meta)).Written(output)
-                    .Bind(_ => found
-                        .Traverse(held => IO.liftAsync(env => MessagePackSerializer.SerializeMessagesAsync(output, RemoteFrame.Chunks(held.Content), RemoteFrame.Options, env.Token).ToUnit()))
-                        .As())
-                    .Map(static _ => unit))),
+                .Bind(found => found.Match(
+                    Some: held => (from content in useAsync(IO.pure(held.Content))
+                                   from buffer in use(static () => MemoryOwner<byte>.Allocate(RemoteFrame.ChunkBytes))
+                                   from replied in ReadBlob.Done(Some(held.Meta)).Written(output)
+                                   from streamed in IO.liftAsync(env => MessagePackSerializer
+                                       .SerializeMessagesAsync(
+                                           output,
+                                           RemoteFrame.Chunks(content, buffer.Memory).Append(new RemoteFrame.Closed([])),
+                                           RemoteFrame.Options,
+                                           env.Token)
+                                       .ToUnit())
+                                   select replied).Bracket(),
+                    None: () => ReadBlob.Done(None).Written(output)))),
             (WriteBlob.Name, static (target, arguments, input, output) => target
                 .Run(WriteBlob.Planned(arguments, (interpreter, written, _) => interpreter.WriteBlob(
                     written.Target,
-                    new BlobSource.Writer(destination => Source
-                        .lift(MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(input, RemoteFrame.Options).OfType<RemoteFrame.Chunk>())
-                        .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()).Map(static held => Reduced.Continue(held)))),
+                    new BlobSource.Writer(destination => RemoteFrame.Received(input).ReduceIO(unit, (_, frame) => IO.lift(frame.Expect<RemoteFrame.Chunk>())
+                        .Bind(chunk => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()))
+                        .Map(static held => Reduced.Continue(held)))),
                     written.Headers,
                     written.When)))
                 .Bind(outcome => WriteBlob.Done(outcome).Written(output))));

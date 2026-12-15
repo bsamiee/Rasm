@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using MessagePack;
 using static LanguageExt.Parsec.Char;
 
@@ -21,42 +22,74 @@ public closed record SearchTerm(System.Range Span) {
 
     public sealed record Phrase(string Text, System.Range Span) : SearchTerm(Span);
 
-    public sealed record Field(string Name, string Value, System.Range Span) : SearchTerm(Span);
+    public sealed record Field(string Name, string Value, System.Range Span, CompareOp Op = CompareOp.Eq) : SearchTerm(Span);
 
     public sealed record Flag(string Name, System.Range Span) : SearchTerm(Span);
 
     public sealed record Negated(SearchTerm Inner, System.Range Span) : SearchTerm(Span);
+
+    internal bool IsBlank
+        => this switch {
+            Word { Text: var text } => string.IsNullOrWhiteSpace(text),
+            Phrase { Text: var text } => string.IsNullOrWhiteSpace(text),
+            Negated { Inner.IsBlank: var blank } => blank,
+            Field or Flag => false,
+        };
+
+    internal Fin<Either<Filter<T>, SearchTerm>> Lowered<T>() where T : class
+        => this switch {
+            Word or Phrase => Right<Filter<T>, SearchTerm>(this),
+            Field { Name: var name, Value: var value, Op: var op } => Column<T>(name)
+                .Map(column => Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, op, new FilterValue.Text(value)))),
+            Flag { Name: var name } => Column<T>(name)
+                .Map(static column => Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, CompareOp.Eq, new FilterValue.Flag(true)))),
+            Negated { Inner: var inner, Span: var span } => inner.Lowered<T>().Map(lowered => lowered.Match(
+                Left: static filter => Left<Filter<T>, SearchTerm>(!filter),
+                Right: text => Right<Filter<T>, SearchTerm>(new Negated(text, span)))),
+        };
+
+    private static Fin<ColumnRef<T>> Column<T>(string name) where T : class
+        => Optional(typeof(T).GetProperty(name))
+            .Map(static member => new ColumnRef<T>(member))
+            .ToFin(Fault.Of(DataReason.Invalid, (Row: typeof(T), Member: name)));
 }
 
 public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string, string> FieldAliases = default, Seq<string> Flags = default) {
-    internal Either<string, SearchTerm> Classified(SearchTerm term)
+    internal Either<string, SearchTerm> Classified(string input, SearchTerm term)
         => term switch {
             SearchTerm.Word { Text: var text, Span: var span } => (Scopes.Find(scope => StringComparer.OrdinalIgnoreCase.Equals(scope, text)).Map(Left<string, SearchTerm>)
                     || Flags.Find(flag => StringComparer.OrdinalIgnoreCase.Equals(flag, text)).Map(flag => Right<string, SearchTerm>(new SearchTerm.Flag(flag, span))))
                 .IfNone(Right<string, SearchTerm>(term)),
-            SearchTerm.Field { Name: var name, Value: var value, Span: var span } => toSeq(FieldAliases)
+            SearchTerm.Field { Name: var name, Span: var span } field => toSeq(FieldAliases)
                 .Find(alias => StringComparer.OrdinalIgnoreCase.Equals(alias.Key, name))
-                .Map(SearchTerm (alias) => new SearchTerm.Field(alias.Value, value, span))
-                .IfNone(() => new SearchTerm.Word($"{name}:{value}", span)),
-            SearchTerm.Negated { Inner: var inner, Span: var span } => Classified(inner).Map(SearchTerm (held) => new SearchTerm.Negated(held, span)),
+                .Map(SearchTerm (alias) => field with { Name = alias.Value })
+                .IfNone(() => new SearchTerm.Word(input[span], span)),
+            SearchTerm.Negated { Inner: var inner, Span: var span } => new SearchTerm.Negated(Classified(input, inner).IfLeft(inner), span),
             SearchTerm.Phrase or SearchTerm.Flag => term,
         };
 }
 
 [MessagePackObject(true)]
-public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTerm> Terms) {
+public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTerm> Terms) {
     private static readonly Parser<string> s_run = Prim.asString(Prim.many1(satisfy(static letter => !char.IsWhiteSpace(letter) && letter is not '"')));
-    private static readonly Parser<string> s_quoted = Prim.between(ch('"'), ch('"'), Prim.asString(Prim.many(Prim.either(
-        from slash in ch('\\') from escaped in anyChar select escaped,
-        noneOf("\"\\")))));
+    private static readonly Parser<string> s_quoted =
+        from open in ch('"')
+        from text in Prim.asString(Prim.many(Prim.either(Prim.attempt(from slash in ch('\\') from escaped in anyChar select escaped), noneOf("\""))))
+        from close in Prim.either(from quote in ch('"') select unit, Prim.eof)
+        select text;
+    private static readonly Parser<CompareOp> s_relation = Prim.choice(
+        Seq((Mark: ">=", Op: CompareOp.Ge), (Mark: "<=", Op: CompareOp.Le), (Mark: ">", Op: CompareOp.Gt), (Mark: "<", Op: CompareOp.Lt))
+            .Map(static relation => Prim.attempt(from mark in str(relation.Mark) select relation.Op))
+            .Add(Prim.result(CompareOp.Eq)));
     private static readonly Parser<SearchTerm> s_term = Prim.choice(
         Spanned(s_quoted, static (text, span) => new SearchTerm.Phrase(text, span)),
         Prim.attempt(Spanned(
             from name in Prim.asString(Prim.many1(satisfy(static letter => !char.IsWhiteSpace(letter) && letter is not ('"' or ':'))))
             from colon in ch(':')
-            from value in Prim.either(s_quoted, s_run)
-            select (Name: name, Value: value),
-            static (field, span) => new SearchTerm.Field(field.Name, field.Value, span))),
+            from relation in s_relation
+            from value in Prim.either(from text in s_quoted select (Op: relation, Value: text), from text in s_run select Affixed(relation, text))
+            select (Name: name, value.Op, value.Value),
+            static (field, span) => new SearchTerm.Field(field.Name, field.Value, span, field.Op))),
         Spanned(s_run, static (text, span) => new SearchTerm.Word(text, span)));
     private static readonly Parser<Seq<SearchTerm>> s_terms =
         from lead in spaces
@@ -74,29 +107,31 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
         from end in Prim.eof
         select terms;
 
+    [GeneratedRegex(@"[\p{L}\p{N}]+")]
+    private static partial Regex Token { get; }
+
     public static Fin<SearchQuery> Parse(string input, Option<SearchGrammar> grammar = default)
         => from terms in Prim.parse(s_terms, input).ToEither<Error>(message => Fault.Of(DataReason.Invalid, (Input: input, Message: message))).ToFin()
-           from _ in guard<Error>(!terms.IsEmpty, () => Fault.Of(DataReason.Invalid, input))
-           let parts = terms.Map(grammar.IfNone(static () => new SearchGrammar()).Classified).PartitionSequence()
+           let parts = terms
+               .Filter(static term => !term.IsBlank)
+               .Map(term => grammar.IfNone(static () => new SearchGrammar()).Classified(input, term))
+               .PartitionSequence()
+           from _ in guard<Error>(!parts.Lefts.IsEmpty || !parts.Rights.IsEmpty, () => Fault.Of(DataReason.Invalid, input))
            select new SearchQuery(input, parts.Lefts.Distinct(), parts.Rights);
 
     public Seq<System.Range> Highlight(string text) {
-        Seq<(char Folded, int Start, int End)> cells = Folded(text);
-        string haystack = string.Concat(cells.Map(static cell => cell.Folded));
+        Seq<(string Text, int Start, int End)> tokens = Tokens(text);
         return Terms
             .Choose(static term => term switch {
                 SearchTerm.Word { Text: var word } => Some(word),
                 SearchTerm.Phrase { Text: var phrase } => Some(phrase),
-                SearchTerm.Field { Value: var value } => Some(value),
-                SearchTerm.Flag or SearchTerm.Negated => Option<string>.None,
+                SearchTerm.Field or SearchTerm.Flag or SearchTerm.Negated => Option<string>.None,
             })
-            .Map(static needle => string.Concat(Folded(needle).Map(static cell => cell.Folded)))
-            .Filter(static needle => needle.Length > 0)
-            .Bind(needle => toSeq(LanguageExt.List.unfold(0, at => haystack.IndexOf(needle, at, StringComparison.Ordinal) switch {
-                < 0 => Option<(int, int)>.None,
-                var found => Some((found, found + 1)),
-            }))
-                .Map(found => (cells[found].Start, cells[found + needle.Length - 1].End)))
+            .Map(static needle => Tokens(needle).Map(static token => token.Text))
+            .Filter(static needle => !needle.IsEmpty)
+            .Bind(needle => toSeq(Enumerable.Range(0, int.Max(0, tokens.Count - needle.Count + 1)))
+                .Filter(at => needle.Map((token, offset) => tokens[at + offset].Text.StartsWith(token, StringComparison.Ordinal)).ForAll(static matched => matched))
+                .Map(at => (tokens[at].Start, tokens[at + needle.Count - 1].End)))
             .Order()
             .Aggregate(Seq<(int Start, int End)>(), static (merged, next) => merged.Last
                 .Filter(last => next.Start <= last.End)
@@ -105,11 +140,33 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
             .Map(static range => range.Start..range.End);
     }
 
+    internal Fin<(SearchQuery Text, Seq<Filter<T>> Where)> Lowered<T>() where T : class
+        => from parts in Terms.Traverse(static term => term.Lowered<T>()).As().Map(static lowered => lowered.PartitionSequence())
+           from _ in guard<Error>(
+               parts.Rights.Exists(static term => term is SearchTerm.Word or SearchTerm.Phrase),
+               () => Fault.Of(DataReason.Invalid, (Row: typeof(T), Query: Input)))
+           select (Text: this with { Terms = parts.Rights }, Where: parts.Lefts);
+
     private static Parser<SearchTerm> Spanned<TValue>(Parser<TValue> parser, Func<TValue, System.Range, SearchTerm> term)
         => from start in Prim.getIndex
            from value in parser
            from end in Prim.getIndex
            select term(value, start..end);
+
+    private static (CompareOp Op, string Value) Affixed(CompareOp relation, string text)
+        => (relation, text) switch {
+            (CompareOp.Eq, ['*', .. { Length: > 0 } inner, '*']) => (CompareOp.Contains, inner),
+            (CompareOp.Eq, [.. { Length: > 0 } head, '*']) => (CompareOp.StartsWith, head),
+            (CompareOp.Eq, ['*', .. { Length: > 0 } tail]) => (CompareOp.EndsWith, tail),
+            _ => (relation, text),
+        };
+
+    private static Seq<(string Text, int Start, int End)> Tokens(string text) {
+        Seq<(char Folded, int Start, int End)> cells = Folded(text);
+        return toSeq(Token.Matches(string.Concat(cells.Map(static cell => cell.Folded))))
+            .Map(match => (Text: match.Value, cells[match.Index].Start, cells[match.Index + match.Length - 1].End))
+            .Strict();
+    }
 
     private static Seq<(char Folded, int Start, int End)> Folded(string text) {
         Seq<Rune> runes = toSeq(text.EnumerateRunes());
@@ -131,6 +188,24 @@ public closed record SearchMode {
     public sealed record Vector(ReadOnlyMemory<float> Query) : SearchMode;
 
     public sealed record Hybrid(SearchQuery Query, ReadOnlyMemory<float> Embedding, double VectorWeight, HybridFusion Fusion) : SearchMode;
+
+    internal Fin<(SearchMode Mode, Seq<Filter<T>> Where)> Lowered<T>() where T : class
+        => this switch {
+            Lexical { Query: var query } => query.Lowered<T>().Map(static lowered => (Mode: (SearchMode)new Lexical(lowered.Text), lowered.Where)),
+            Vector { Query: var embedding } => Embedded(embedding).Map(_ => (Mode: this, Where: Seq<Filter<T>>())),
+            Hybrid { Query: var query, Embedding: var embedding, VectorWeight: var weight } hybrid => (
+                    query.Lowered<T>(),
+                    Embedded(embedding),
+                    Fault.Unless(weight is >= 0d and <= 1d, DataReason.Invalid, (Member: nameof(Hybrid.VectorWeight), Value: weight)))
+                .Apply((lowered, _, _) => (Mode: (SearchMode)(hybrid with { Query = lowered.Text }), lowered.Where))
+                .As(),
+        };
+
+    private static Fin<Unit> Embedded(ReadOnlyMemory<float> embedding)
+        => Fault.Unless(
+            !embedding.IsEmpty && !embedding.Span.ContainsAnyExceptInRange(float.MinValue, float.MaxValue),
+            DataReason.Invalid,
+            (Mode: typeof(SearchMode), Dimensions: embedding.Length));
 }
 
 [MessagePackObject(true)]
@@ -140,11 +215,10 @@ public sealed record Hit<T>(T Value, double Score, Seq<(string Field, Seq<System
 
 public static class SearchIndex {
     public static Op<Seq<Hit<T>>> Query<T>(SearchMode mode, int limit, Option<Filter<T>> filter = default) where T : class
-        => (Fault.Unless(limit >= 1, DataReason.Invalid, (Row: typeof(T), Limit: limit)),
-                Fault.Unless(mode is not (SearchMode.Vector { Query.IsEmpty: true } or SearchMode.Hybrid { Embedding.IsEmpty: true }), DataReason.Invalid, (Row: typeof(T), Mode: mode)))
-            .Apply(static (_, _) => unit)
+        => (Fault.Unless(limit >= 1, DataReason.Invalid, (Row: typeof(T), Limit: limit)), mode.Lowered<T>())
+            .Apply((_, lowered) => (lowered.Mode, Where: lowered.Where.Fold(filter, static (held, term) => Some(held.Map(prior => prior & term).IfNone(term)))))
             .As()
-            .Hooked<Seq<Hit<T>>>(true, (target, _) => target.QueryIndex(mode, filter, limit));
+            .Hooked<Seq<Hit<T>>>(true, (target, query) => target.QueryIndex(query.Mode, query.Where, limit));
 
     public static Op<Unit> Rebuild<T>() where T : class => new Planned<Unit>(true, static (target, _) => target.RebuildIndex<T>());
 }
