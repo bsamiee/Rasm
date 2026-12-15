@@ -116,3 +116,9 @@ fix: |-
         icu_segmenter::LineSegmenter::try_new_17_for_non_complex_script_unstable(&icu_provider::buf::AsDeserializingBufferProvider::as_deserializing(provider), $OPTIONS)
             .and_then(|mut segmenter| segmenter.$LOAD(provider).map(|()| segmenter))
     }
+---
+id: declaration-modules
+language: TypeScript
+rule: { kind: string, pattern: $SOURCE, regex: '^.\./' }
+transform: { MODULE: { replace: { source: $SOURCE, replace: '^.(.+?)(\.d\.ts|\.mjs)?.$', by: $1.mjs } } }
+fix: "'$MODULE'"

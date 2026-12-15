@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 shopt -s globstar inherit_errexit lastpipe nullglob
+enable mktemp
 trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s\n" "${BASH_COMMAND}" "$?" "${PIPESTATUS[*]}" "${BASH_SOURCE[0]}" "${LINENO}" >&2' ERR
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -179,27 +180,24 @@ declare -ar BAKED_MARKERS=(
     SegmenterLstmAutoV1
     SegmenterUnihanRadicalV1
 )
-declare -ar Build=(
-    cargo rustc --locked --crate-type=cdylib --no-default-features
-    '--features=std,compiled_data,buffer_provider,properties,segmenter,locale,casemap,icu_segmenter/unstable'
-)
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-work=${ mktemp -d;} staging='' crate_stage=''
+mktemp -d -v work
+staging='' crate_stage=''
 trap 'rm -rf -- "${work}" ${staging:+"${staging}"} ${crate_stage:+"${crate_stage}"}' EXIT
 root=${PWD}
-cache=${root}/.cache
+cache=${CACHE_DIR:?}/icu4x
 binaryen=${ em-config BINARYEN_ROOT;}
-mkdir -p "${cache}/crates" "${cache}/target"
-staging=${ mktemp -d "${cache}/codegen.XXXXXXXX";}
+mkdir -p "${cache}/crates"
+mktemp -d -v staging "${cache}/dist.XXXXXXXX"
 output=${staging}/dist
 mkdir "${output}"
 cd "${work}"
 icu4x-datagen --version | read -r _ version
 cached_crate=${cache}/crates/${CRATE}-${version}.crate
 [[ -f ${cached_crate} ]] || {
-    crate_stage=${ mktemp "${cache}/crates/.${CRATE}-${version}.XXXXXXXX";}
+    mktemp -v crate_stage "${cache}/crates/.${CRATE}-${version}.XXXXXXXX"
     curl --parallel --fail-early -fsSL \
         -o "${crate_stage}" "https://static.crates.io/crates/${CRATE}/${CRATE}-${version}.crate" \
         -o index "https://index.crates.io/${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
@@ -219,14 +217,7 @@ rule:
     inside: { stopBy: end, kind: statement_block, has: { pattern: 'const result = wasm.\$SYMBOL(\$\$\$)' } }
 constraints:
     SYMBOL: { regex: '^(${booleans})\$' }
-fix: return result === 1;
----
-id: declaration-modules
-language: TypeScript
-rule: { kind: string, pattern: \$SOURCE, regex: '^.\./' }
-transform: { MODULE: { replace: { source: \$SOURCE, replace: '^.(.+?)(\.d\.ts|\.mjs)?.\$', by: \$1.mjs } } }
-fix: \"'\$MODULE'\"" src bindings/js
-export CARGO_TARGET_DIR=${cache}/target
+fix: return result === 1;" src bindings/js
 icu4x-datagen --format baked --markers "${BAKED_MARKERS[@]}" --locales full --segmenter-models cjdict --out data
 icu4x-datagen \
     --format blob \
@@ -237,7 +228,11 @@ icu4x-datagen \
     --out "${output}/dictionaries.postcard"
 icu4x-datagen --format fs --markers SegmenterBreakWordOverrideV1 --locales full --out overrides
 jq -nc '$ARGS.positional | map(split("/")[-1] | rtrimstr(".json"))' --args overrides/*/**/*.json >"${output}/word-overrides.json"
-ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zunstable-options -Cpanic=immediate-abort -Copt-level=s -Clink-args=-zstack-size=100000' "${Build[@]}" \
+CARGO_TARGET_DIR="${cache}/target" ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zunstable-options -Cpanic=immediate-abort -Copt-level=s -Clink-args=-zstack-size=100000' cargo rustc \
+    --locked \
+    --crate-type=cdylib \
+    --no-default-features \
+    --features=std,compiled_data,buffer_provider,properties,segmenter,locale,casemap,icu_segmenter/unstable \
     --release \
     --config profile.release.codegen-units=1 \
     --config 'profile.release.lto="thin"' \

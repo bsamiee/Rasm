@@ -1,7 +1,7 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Codegen, Effect, FileSystem, Function, Number, Option, Order, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Codegen, Config, Effect, FileSystem, Function, Number, Option, Order, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml, Yaml } from 'effect/encoding';
 import type { PatternData } from 'justif/hyphenate/liang';
 
@@ -36,8 +36,6 @@ const PatternJson = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const divider = (label: string) => `// --- [${label}] `.padEnd(90, '-');
-
 const words = (text: string) => text.split(/\s+/u).filter((word) => word.length > 0);
 
 const canonical = (tag: string) => Effect.try({ try: () => new Intl.Locale(tag).toString(), catch: (cause) => new Cause.UnknownError(cause, `${tag} is not a BCP 47 language tag`) });
@@ -50,8 +48,8 @@ const encodePattern = Schema.encodeEffect(PatternJson);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const cacheRoot = path.join('.cache', 'tex-hyphen');
+    const [fs, path, cache] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('CACHE_DIR')]);
+    const cacheRoot = path.join(cache, 'tex-hyphen');
     const checkout = path.join(cacheRoot, SOURCE.revision);
     const at = (folder: keyof typeof SOURCE.folders, name: string) => path.join(checkout, SOURCE.folders[folder], name);
     yield* Effect.when(
@@ -152,12 +150,10 @@ const main = Effect.gen(function* () {
             .add(
                 Codegen.join(
                     [
-                        divider('CONSTANTS'),
                         Codegen.code`const languages = {\n${Codegen.join(
                             Array.sortWith([...chosen.map(({ key }) => ({ key, target: key })), ...aliases], Struct.get('key'), Order.String).map(({ key, target }) => Codegen.code`    ${Codegen.propertyKey(key)}: () => import(${Codegen.literal(`#/hyphenation/tables/${target}.json`)}, { with: { type: 'json' } }),`),
                             '\n',
                         )}\n} as const;`,
-                        divider('EXPORTS'),
                         'export { languages };',
                     ],
                     '\n\n',
@@ -174,6 +170,4 @@ const main = Effect.gen(function* () {
     });
 });
 
-if (import.meta.main) {
-    runMain(main.pipe(Effect.provide(layer)));
-}
+runMain(main.pipe(Effect.provide(layer)));

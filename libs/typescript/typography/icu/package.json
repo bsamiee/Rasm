@@ -39,6 +39,12 @@
                     },
                     {
                         "runtime": "rustc -vV"
+                    },
+                    {
+                        "runtime": "em-config BINARYEN_ROOT"
+                    },
+                    {
+                        "runtime": "ast-grep --version"
                     }
                 ],
                 "outputs": [

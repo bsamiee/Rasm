@@ -48,14 +48,25 @@
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.ts",
+                    "{projectRoot}/errors.ts",
                     "{projectRoot}/programs/carapace.ts",
                     "{projectRoot}/programs/usage.ts",
+                    {
+                        "input": "production",
+                        "projects": [
+                            "@rasm/errors",
+                            "@rasm/process"
+                        ]
+                    },
                     {
                         "runtime": "carapace --version"
                     },
                     "platform",
                     {
-                        "externalDependencies": []
+                        "externalDependencies": [
+                            "@effect/platform-node",
+                            "effect"
+                        ]
                     }
                 ],
                 "outputs": [

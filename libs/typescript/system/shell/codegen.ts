@@ -12,10 +12,6 @@ import { Usage } from '#/programs/usage';
 const encodeKey = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const encodeUsage = Schema.encodeEffect(Schema.fromJsonString(Usage));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const divider = (label: string) => `// --- [${label}] `.padEnd(90, '-');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
@@ -49,15 +45,11 @@ const main = Effect.gen(function* () {
     const manifest = [
         ...chunks.map(({ file }) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),
         '',
-        divider('CONSTANTS'),
-        '',
         `const chunks: { readonly [chunk in ${chunks.map(({ file }) => Codegen.literal(file)).join(' | ')}]: { readonly [program: string]: unknown } } = { ${chunks.map(Struct.get('file')).join(', ')} };`,
         'const programs: { readonly [program: string]: keyof typeof chunks } = {',
         ...placed.map(({ file, name }) => `    ${Codegen.propertyKey(name)}: ${Codegen.literal(file)},`),
         '};',
         `const manifest = { version: ${Codegen.literal(version)}, groups: [${groups.map(Codegen.literal).join(', ')}], chunks, programs } as const;`,
-        '',
-        divider('EXPORTS'),
         '',
         'export { manifest };',
         '',
@@ -74,6 +66,4 @@ const main = Effect.gen(function* () {
     });
 });
 
-if (import.meta.main) {
-    runMain(main.pipe(Effect.provide(layer)));
-}
+runMain(main.pipe(Effect.provide(layer)));

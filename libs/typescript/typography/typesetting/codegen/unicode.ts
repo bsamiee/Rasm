@@ -25,8 +25,6 @@ const Mapping = Schema.Struct({ original: Schema.String, italic: Schema.String }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const divider = (label: string) => `// --- [${label}] `.padEnd(90, '-');
-
 const render = (fragments: readonly Codegen.Fragment[]) => new Codegen.Module().add(Codegen.join(fragments, '\n\n')).print();
 
 const codePoints = (text: string) =>
@@ -106,9 +104,7 @@ const main = Effect.gen(function* () {
     yield* Effect.forEach(
         Record.toEntries({
             'composition/operator-dictionary.ts': render([
-                divider('TYPES'),
                 `type Entry = { ${Record.collect(fallback, (field, value) => `readonly ${field}: ${typeof value};`).join(' ')} };`,
-                divider('CONSTANTS'),
                 Codegen.code`const OperatorDictionary: { readonly entries: { readonly [content: string]: { readonly [form in ${Array.dedupe(entries.map(Struct.get('form')))
                     .toSorted(Order.String)
                     .map(Codegen.literal)
@@ -123,17 +119,10 @@ const main = Effect.gen(function* () {
                     ),
                     '\n',
                 )}\n    },\n    fallback: ${record(fallback)},\n    inline: new Set([${codePoints(inline).join(', ')}]),\n};`,
-                divider('EXPORTS'),
                 'export { OperatorDictionary };',
             ]),
-            'text/italic-mappings.ts': render([
-                divider('CONSTANTS'),
-                `const ItalicMappings: ReadonlyMap<string, string> = new Map([\n${italic.map((row) => `    [${Codegen.literal(character(row.original))}, ${Codegen.literal(character(row.italic))}],`).join('\n')}\n]);`,
-                divider('EXPORTS'),
-                'export { ItalicMappings };',
-            ]),
+            'text/italic-mappings.ts': render([`const ItalicMappings: ReadonlyMap<string, string> = new Map([\n${italic.map((row) => `    [${Codegen.literal(character(row.original))}, ${Codegen.literal(character(row.italic))}],`).join('\n')}\n]);`, 'export { ItalicMappings };']),
             'font/mac-encodings.ts': render([
-                divider('CONSTANTS'),
                 `const MacEncodings: { readonly [script in ${SOURCE.scripts.map(Codegen.literal).join(' | ')}]: { readonly characters: string; readonly leads: ReadonlySet<number> } } = {\n${scripts
                     .map(({ name, mapping }) => {
                         const [leads, singles] = Array.partition(
@@ -147,7 +136,6 @@ const main = Effect.gen(function* () {
                         return `    ${name}: { characters: ${Codegen.literal(Array.makeBy(0x1_00, (code) => characters.get(code) ?? String.fromCharCode(code)).join(''))}, leads: new Set([${Array.dedupe(leads).join(', ')}]) },`;
                     })
                     .join('\n')}\n};`,
-                divider('EXPORTS'),
                 'export { MacEncodings };',
             ]),
         }),

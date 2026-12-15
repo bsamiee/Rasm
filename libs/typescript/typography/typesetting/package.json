@@ -89,7 +89,12 @@
                 "inputs": [
                     "{projectRoot}/codegen/hyphenation.ts",
                     "{projectRoot}/codegen/unicode.ts",
-                    "{workspaceRoot}/libs/typescript/system/process/{package.json,errors.ts,child/{run,spawn}.ts,posix/signal.ts}",
+                    {
+                        "input": "production",
+                        "projects": [
+                            "@rasm/process"
+                        ]
+                    },
                     {
                         "runtime": "node --version"
                     },

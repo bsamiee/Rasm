@@ -1,7 +1,7 @@
 import { env } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Config, Effect, FileSystem, Function, Option, Path, PlatformError, Record, Schema, Stream } from 'effect';
+import { Config, Effect, FileSystem, Function, Path, PlatformError, Record, Schema, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -66,22 +66,17 @@ const capture = (command: string, args: readonly string[]) =>
 
 runMain(
     Effect.gen(function* () {
-        const [fs, path, configuredRoot, configuredCache] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT').pipe(Config.option, Effect.orDie), Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache'), Effect.orDie)]);
-        const workspace = Option.getOrElse(configuredRoot, () => path.resolve('../../../..'));
+        const [fs, path, workspace, configuredCache] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT'), Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache'))]).pipe(Effect.orDie);
         const cache = path.resolve(workspace, configuredCache);
         const artifacts = path.join(workspace, '.artifacts', 'darwin');
-        yield* Effect.all([fs.makeDirectory(cache, { recursive: true }), fs.makeDirectory(artifacts, { recursive: true })], { concurrency: 'unbounded', discard: true });
-        const scratch = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: 'darwin-sdk.' });
+        const staging = path.join(cache, 'darwin');
         const packageDir = path.join(workspace, 'libs/swift/macos/DarwinExports');
         const swiftpm = path.join(cache, 'swiftpm', 'libs/swift/macos/DarwinExports', '.build');
-        const buildCache = path.join(cache, 'xcode', 'CAS');
         const products = path.join(swiftpm, 'out', 'Products', 'Release');
-        yield* fs.makeDirectory(path.dirname(swiftpm), { recursive: true });
-        const [swiftBuildHelp, clangxx, sdkPath] = yield* Effect.all([capture('swift', ['build', '--help']).pipe(Effect.orElseSucceed(() => '')), capture('xcrun', ['--sdk', 'macosx', '--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], { concurrency: 'unbounded' }).pipe(
-            Effect.map(([help, compiler, sysroot]) => [help, compiler.trim(), sysroot.trim()] as const),
-        );
-        const buildCacheFlags = swiftBuildHelp.includes('--enable-build-caching') ? (['--enable-build-caching', '--build-cache-path', buildCache, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const) : ([] as const);
-        yield* run('/usr/bin/lockf', ['-k', `${swiftpm}.lock`, 'swift', 'build', '--package-path', packageDir, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, ...buildCacheFlags, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store']);
+        yield* Effect.forEach([staging, artifacts, path.dirname(swiftpm)], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
+        const scratch = yield* fs.makeTempDirectoryScoped({ directory: staging, prefix: 'sdk.' });
+        const { clangxx, sdkPath } = yield* Effect.all({ clangxx: capture('xcrun', ['--sdk', 'macosx', '--find', 'clang++']), sdkPath: capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path']) }, { concurrency: 'unbounded' }).pipe(Effect.map(Record.map(String.trim)));
+        yield* run('/usr/bin/lockf', ['-k', `${swiftpm}.lock`, 'swift', 'build', '--package-path', packageDir, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store']);
         const headers = path.join(workspace, 'libs/swift/macos/DarwinExportsABI');
         const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-shopt -s inherit_errexit lastpipe
+shopt -s inherit_errexit
+enable mktemp
 trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s\n" "${BASH_COMMAND}" "$?" "${PIPESTATUS[*]}" "${BASH_SOURCE[0]}" "${LINENO}" >&2' ERR
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-readonly REPO=https://github.com/harfbuzz/harfbuzzjs.git
 readonly REVISION=2c6aa35a4140e067767e0e72970a553af1c9dc39
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -14,23 +14,22 @@ readonly REVISION=2c6aa35a4140e067767e0e72970a553af1c9dc39
     printf '%s\n' 'Run the locked workspace dependency setup before codegen.' >&2
     exit 69
 }
-cache=${PWD}/.cache
-mirror=${cache}/harfbuzzjs
-mkdir -p "${cache}/emscripten"
-work=${ mktemp -d "${cache}/codegen.XXXXXXXX";}
+cache=${CACHE_DIR:?}/harfbuzzjs
+mirror=${cache}/checkout
+mkdir -p "${cache}" "${CACHE_DIR}/emscripten"
+mktemp -d -v work "${cache}/work.XXXXXXXX"
 mirror_stage=
 trap 'rm -rf -- "${work}" ${mirror_stage:+"${mirror_stage}"}' EXIT
 [[ -d "${mirror}/.git" && -e "${mirror}/harfbuzz/.git" && ${ git -C "${mirror}" rev-parse HEAD 2>/dev/null || :;} == "${REVISION}" ]] || {
-    mirror_stage=${ mktemp -d "${cache}/harfbuzzjs.XXXXXXXX";}
+    mktemp -d -v mirror_stage "${mirror}.XXXXXXXX"
     git --no-advice clone --quiet --depth 1 --revision "${REVISION}" \
-        --recurse-submodules --shallow-submodules "${REPO}" "${mirror_stage}"
+        --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git "${mirror_stage}"
     mkdir -p "${mirror}"
     mv --exchange --no-copy -T -- "${mirror_stage}" "${mirror}"
 }
 cp -a --reflink=auto "${mirror}/." "${work}/"
-git -C "${work}" apply "${PWD}/bindings.patch"
-work="${work}" awk '{ print >>(ENVIRON["work"] "/" FILENAME) }' config-override*.h
+git -C "${work}" apply "${NX_WORKSPACE_ROOT:?}/.config/patches/git/harfbuzzjs.patch"
 ln -s "${PWD}/node_modules" "${work}/node_modules"
-EM_CACHE="${cache}/emscripten" make --jobs --directory "${work}" --old-file node_modules CXX=em++
+EM_CACHE="${CACHE_DIR}/emscripten" make --jobs --directory "${work}" --old-file node_modules
 mkdir -p dist
 mv --exchange --no-copy -T -- "${work}/dist" dist

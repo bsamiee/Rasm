@@ -41,9 +41,7 @@
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.sh",
-                    "{projectRoot}/bindings.patch",
-                    "{projectRoot}/config-override.h",
-                    "{projectRoot}/config-override-subset.h",
+                    "{workspaceRoot}/.config/patches/git/harfbuzzjs.patch",
                     {
                         "runtime": "em++ --version"
                     },
@@ -60,18 +58,7 @@
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds harfbuzzjs and its subset module with Emscripten, bindings.patch applied and config-override.h and config-override-subset.h appended to their own, in a checkout private to the run, and moves the result into dist"
-                }
-            },
-            "clean": {
-                "executor": "@rasm/nx:clean",
-                "options": {
-                    "patterns": [
-                        "..."
-                    ]
-                },
-                "metadata": {
-                    "description": "Removes the harfbuzzjs build"
+                    "description": "Builds harfbuzzjs and its subset module with Emscripten from a patched checkout private to the run, and moves the result into dist"
                 }
             }
         }
