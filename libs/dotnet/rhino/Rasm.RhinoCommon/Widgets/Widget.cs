@@ -46,10 +46,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
     internal Seq<CameraPicture> Pictures => Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as CameraPicture));
 
-    internal HashMap<Key, Point3d> Targets(ScalarScope scope)
-        => toHashMap(Parts.Choose(part => part.Keyed.Bind(key => part.Placed(scope).ToOption()
-            .Map(moved => moved * part.Primitives.Bind(static primitive => primitive.Places).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin))
-            .Map(at => (key, at)))));
+    internal HashMap<Key, Point3d> Targets(ScalarScope scope) => toHashMap(Parts.Choose(part => part.Keyed.Map(key => (key, part.Anchor(scope)))));
 }
 
 public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
@@ -64,7 +61,8 @@ public closed record WidgetSource<TState> where TState : notnull {
         public IO<HashSet<Key>> Locked { get; init; } = IO.pure(HashSet<Key>());
         public ObjectResponses<TState> Responses { get; init; } = new();
         public bool Follows { get; init; }
-        public Atom<Option<Key>> Hover { get; init; } = Atom(Option<Key>.None);
+        public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
+        public Option<Func<Option<TState>, IO<Unit>>> Drafted { get; init; }
         public IO<Option<SolvedTheme>> Theme { get; init; } = IO.pure(Option<SolvedTheme>.None);
     }
 
@@ -144,9 +142,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + DocumentEvents.PropertiesChanged.In(document).Signal
                    + DocumentEvents.UnitsChanged.In(document).Signal
                    + RhinoAppearance.Changed
-                   + HostEvent.Of(source.Hover).Signal)
+                   + HostEvent.Of(source.Hovered).Signal)
                .PerTurn
                .Within(_ => hosted.Refreshed)
+           from drafted in source.Drafted.Traverse(draft => Drafts(draft, store)).As()
            from pressed in Answered(source.Source, store)
            select hosted.Shown;
 
@@ -160,7 +159,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from units in DocumentUnits.Read(document)
            from theme in source.Theme
            from locked in source.Locked
-           from hovered in source.Hover.ValueIO
+           from hovered in source.Hovered.ValueIO
            let state = new WidgetState<TState>(snapshot, source.Source.Write, locked, document, units, theme)
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
            from resolved in Built(widget, document, units.Tolerances, builds, refreshed)
@@ -210,6 +209,21 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                }).Strict(),
            };
 
+    // --- [DRAFTS]
+
+    private static IO<Unit> Drafts(Func<Option<TState>, IO<Unit>> drafted, Store<TState> store)
+        => from drafting in atomIO(false)
+           from followed in HostEvent.Of(store.Changed).Within(snapshot =>
+               from prior in drafting.ValueIO
+               from held in drafting.SwapIO(_ => snapshot.Held.IsSome)
+               from sent in (prior, held) switch {
+                   (_, true) => drafted(snapshot.Targets.Head),
+                   (true, false) => drafted(None),
+                   (false, false) => unitIO,
+               }
+               select unit)
+           select unit;
+
     // --- [COMMANDS]
 
     private IO<Unit> Answered(StateSource<TState> source, Store<TState> store)
@@ -222,7 +236,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     .Filter(row => held.HasFlag(row.Item1))
                     .Fold(KeyModifiers.None, static (modifiers, row) => modifiers | row.Item2)
                 from ran in snapshot.Targets.Head.Map(state => Commands
-                        .Filter(command => command.Shown(state) && command.Keys.Exists(keys => keys with { Key = (ConsoleKey)(int)key, Modifiers = struck } == keys))
+                        .Filter(command => command.Shown(state) && command.Ready(state).IsSucc && command.Keys.Exists(keys => keys with { Key = (ConsoleKey)(int)key, Modifiers = struck } == keys))
                         .Traverse(command => command.Read(new Pressing(source, state)))
                         .As()
                         .Map(static _ => unit))
@@ -232,7 +246,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     private sealed record Pressing(StateSource<TState> Source, TState State) : CommandReader<TState, IO<Unit>> {
         public override IO<Unit> Read(Update<TState> change) => Source.Write(new Commit<TState>(change.Name.IfNone(typeof(TState).Name), change.Apply));
 
-        public override IO<Unit> Read(Operation<TState> effect) => IO.lift(effect.Run(State)).Bind(static run => run);
+        public override IO<Unit> Read(Operation<TState> effect) => IO.lift(effect.Effect(State)).Bind(static run => run);
 
         public override IO<Unit> Read<T>(Offer<TState, T> offer)
             => offer.Offered(State).Head.Map(item => Source.Write(new Commit<TState>(offer.Name.IfNone(typeof(TState).Name), state => offer.Apply(state, item)))).IfNone(unitIO);

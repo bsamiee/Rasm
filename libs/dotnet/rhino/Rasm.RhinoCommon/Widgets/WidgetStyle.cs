@@ -316,11 +316,10 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     internal WidgetStyle this[WidgetRole role, Option<uint> series]
         => s_rows.GetOrAdd(this, static _ => []).GetOrAdd((role, series), static (key, sheet) => sheet.Styled(key.Role, key.Series), this);
 
-    private WidgetStyle Styled(WidgetRole role, Option<uint> series) {
-        WidgetStyle own = Styles.Find((role, Option<uint>.None)).IfNone(WidgetStyle.Empty)
+    private WidgetStyle Styled(WidgetRole role, Option<uint> series)
+        => new WidgetStyle { Preview = Styles.Find((WidgetRole.Preview, Option<uint>.None)).Bind(static preview => preview.Stroke) }
+            .Combine(Styles.Find((role, Option<uint>.None)).IfNone(WidgetStyle.Empty))
             .Combine(series.Bind(held => Styles.Find((role, Some(held)))).IfNone(WidgetStyle.Empty));
-        return own with { Preview = own.Preview | Styles.Find((WidgetRole.Preview, Option<uint>.None)).Bind(static preview => preview.Stroke) };
-    }
 
     public WidgetStyleSheet Combine(WidgetStyleSheet other)
         => (Styles.IsEmpty, other.Styles.IsEmpty) switch {

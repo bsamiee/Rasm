@@ -25,7 +25,7 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
 [InterpolatedStringHandler]
 public ref struct ReadoutText {
-    private static readonly ReadoutFormat s_plain = Scale.Free.Quantity;
+    private static readonly ReadoutFormat s_plain = Scale.Free.Dimension;
     private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
     public ReadoutText(int _, int __) : this() { }
@@ -35,7 +35,7 @@ public ref struct ReadoutText {
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
     public void AppendFormatted(Bound value)
-        => Runs += BoundComponents.Of(value)
+        => Runs += BoundComponents.For(value)
             .Map(codec => codec.Formats(value).Map((format, index) => (ReadoutRun)new ReadoutRun.Value(value.Number(index), format)).Intersperse(s_comma))
             .IfFail(_ => Seq<ReadoutRun>(new ReadoutRun.Text(value.Text)));
 
@@ -43,20 +43,20 @@ public ref struct ReadoutText {
 
     private static Option<ReadoutFormat> FormatOf(Scalar scalar)
         => scalar switch {
-            Scalar.Read { Of: var bound, Component: var component } => BoundComponents.Of(bound).ToOption().Bind(codec => codec.Formats(bound).At(component)),
+            Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Formats(bound).At(component)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
             Scalar.Constant or Scalar.Placed or Scalar.State or Scalar.Uniform => None,
         };
 }
 
 public closed record ReadoutFormat {
-    public sealed record Measured(Quantity Quantity) : ReadoutFormat;
+    public sealed record Measured(Rasm.UI.Editing.Quantities.Dimension Dimension) : ReadoutFormat;
 
     public sealed record Split(params Seq<SplitPiece> Pieces) : ReadoutFormat;
 
     public sealed record Named(Seq<string> Labels) : ReadoutFormat;
 
-    public static implicit operator ReadoutFormat(Quantity quantity) => new Measured(quantity);
+    public static implicit operator ReadoutFormat(Rasm.UI.Editing.Quantities.Dimension dimension) => new Measured(dimension);
 
     internal static Seq<SplitPiece> Clock { get; } = [new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":")];
 }

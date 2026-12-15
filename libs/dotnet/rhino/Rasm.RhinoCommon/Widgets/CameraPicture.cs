@@ -42,7 +42,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size
                .Enable(new Redraw.Overlays())
            from trimmed in HostEvent.Of(pictures).Within(shown => running.ValueIO
                .Map(runs => toSeq(runs).Filter(run => !shown.Exists(picture => picture.Identity.Equals(run.Key))))
-               .Bind(stale => stale.Traverse(static run => run.Value.Run.Cancel).As().Bind(_ => running.SwapIO(runs => runs.RemoveRange(stale.Map(static run => run.Key))))))
+               .Bind(stale => stale.Traverse(static run => run.Value.Run.Cancel).As().Bind(_ => running.SwapIO(runs => runs.RemoveRange(stale.Map(static run => run.Key)))))
                .Map(static _ => unit))
            select unit;
 

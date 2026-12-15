@@ -35,20 +35,14 @@ internal static class Following {
 
     private static IO<Unit> Synced<TState>(RhinoDoc doc, WidgetDefinition<TState> definition, CustomObjectDefinition<TState> objects, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
         where TState : notnull
-        => (from selected in IO.lift(() => Selected(doc, objects))
+        => (from owners in new ObjectTarget.Selected(Grips: true).In(doc)
+            let selected = owners.Filter(owner => objects.State(owner).IsSucc).Map(static owner => owner.Id).Distinct().Strict()
             let shown = toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber)
             from removed in shown.Filter(key => !selected.Exists(id => id == key.Owner)).Traverse(key => Products.Clear(widgets, key)).As()
             from added in selected.Filter(id => !shown.Exists(key => key.Owner == id))
                 .Traverse(id => Products.Replace(widgets, (doc.RuntimeSerialNumber, id), definition.Shown(new WidgetSource<TState>.State(Owner(doc, objects, id), new Residence.Grips(doc, id)), Some(objects))))
                 .As()
             select unit).OnMainThread;
-
-    private static Seq<Guid> Selected<TState>(RhinoDoc doc, CustomObjectDefinition<TState> objects) where TState : notnull
-        => toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: true))
-            .Map(static held => held is GripObject grip ? grip.OwnerId : held.Id)
-            .Distinct()
-            .Filter(id => Optional(doc.Objects.FindId(id)).Exists(owner => objects.State(owner).IsSucc))
-            .Strict();
 
     private static StateSource<TState> Owner<TState>(RhinoDoc doc, CustomObjectDefinition<TState> objects, Guid id) where TState : notnull
         => new(

@@ -1,5 +1,8 @@
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,6 +14,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -25,17 +29,21 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     // --- [STATE]
 
+    private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
+    private const int Samples = 64;
+
     private readonly WidgetSource<TState>.State _source;
     private readonly RhinoDoc _document;
     private readonly IO<(Widget Widget, WidgetState<TState> State)> _defined;
     private readonly Guid _group = Guid.NewGuid();
-    private readonly Atom<(Widget Widget, WidgetState<TState> State, Func<ThemeKey, Fin<Unicolour>> Palette)> _current;
+    private readonly Atom<(Widget Widget, Func<ThemeKey, Fin<Unicolour>> Palette)> _current;
     private readonly Atom<Option<WidgetPart>> _hovered = Atom(Option<WidgetPart>.None);
     private readonly Atom<Option<WidgetPart>> _pressed = Atom(Option<WidgetPart>.None);
     private readonly Atom<Seq<UserInterfaceObjectBase>> _objects = Atom(Seq<UserInterfaceObjectBase>());
     private readonly Atom<Seq<(GripUserInterfaceObject Grip, WidgetPart Part)>> _grips = Atom(Seq<(GripUserInterfaceObject Grip, WidgetPart Part)>());
+    private readonly Atom<HashMap<DisplayImage, Option<DisplayBitmap>>> _bitmaps = Atom(HashMap<DisplayImage, Option<DisplayBitmap>>());
 
-    private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, (Widget, WidgetState<TState>, Func<ThemeKey, Fin<Unicolour>>) first)
+    private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, (Widget, Func<ThemeKey, Fin<Unicolour>>) first)
         => (_source, _document, _defined, _current) = (source, document, defined, Atom(first));
 
     private Widget Shown => _current.Value.Widget;
@@ -52,9 +60,9 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs)
         => from first in defined
            from palette in Paletted
-           let host = new OverlayHost<TState>(source, document, defined, (first.Widget, first.State, palette))
+           let host = new OverlayHost<TState>(source, document, defined, (first.Widget, palette))
            from added in host.Added
-           from removed in Products.Released(host.Removed)
+           from removed in Products.Released(host.Removed.Bind(_ => host.Disposed))
            select (new ShownWidget(IO.lift(() => host.Bounds), needs) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
                Painted = pipeline => IO.lift(() => host.Paint(pipeline)),
@@ -77,6 +85,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             ? _objects.Value.Iter(static item => item.Unregister())
             : ignore(_document.ViewUserInterface.RemoveByGroupId(_group))).OnMainThread;
 
+    private IO<Unit> Disposed => IO.lift(() => toSeq(_bitmaps.Swap(static _ => []).Values).Somes().Iter(static bitmap => bitmap.Dispose()));
+
     private Seq<UserInterfaceObjectBase> Objects
         => _objects.Swap(_ => Seq<UserInterfaceObjectBase>(new PartControl(this) {
             BoundToActiveView = _source.Residence is Residence.Overlay { View: ViewScope.Active },
@@ -87,9 +97,9 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     internal IO<Unit> Refreshed
         => (from held in _defined
             from palette in Paletted
-            from installed in _current.SwapIO(_ => (held.Widget, held.State, palette))
+            from installed in _current.SwapIO(_ => (held.Widget, palette))
             from placed in _pressed.Value.IsSome
-                ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = Anchor(row.Part)))
+                ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = row.Part.Anchor(Scope)))
                 : Removed.Bind(_ => Added)
             from redrawn in IO.lift(() => _document.Views.Redraw())
             select unit).OnMainThread;
@@ -97,56 +107,61 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     // --- [GRIPS]
 
     private Option<GripUserInterfaceObject> Gripped(WidgetPart part)
-        => part.Input switch {
+        => (part.Input switch {
             PartInput.Hold { Drag.Motions: [Motion.Translate { Axes: var axes, Plane: var plane }] } when axes == Axes.X || axes == Axes.Y || axes == Axes.Z
                 => Some<GripUserInterfaceObject>(new AxisGrip(this, part, axes.Along(plane).Head.IfNone(plane.ZAxis))),
             PartInput.Hold { Drag.Motions: [Motion.Rotate rotate] } => Some<GripUserInterfaceObject>(new TurnGrip(this, part, rotate)),
             PartInput.Hold { Drag.Motions: [Motion.Along along] } => Some<GripUserInterfaceObject>(new PathGrip(this, part, along)),
             PartInput.Hold { Drag: { Motions: [Motion.Translate] } drag } => Some<GripUserInterfaceObject>(new FreeGrip(this, part, drag)),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Hold or PartInput.Enclose or PartInput.Carry => None,
+        }).Map(grip => part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Fold(grip, Dressed));
+
+    private static GripUserInterfaceObject Dressed(GripUserInterfaceObject grip, Primitive.Grip spec) {
+        spec.Shape.Iter(shape => grip.GripShape = shape);
+        spec.Radius.Iter(radius => grip.GripRadius = radius);
+        spec.Stroke.Iter(stroke => grip.GripStrokeWidth = stroke);
+        grip.GripShapeRotationRadians = (float)spec.Rotation;
+        _ = (grip, spec.Direction) switch {
+            (DirectionGripUserInterfaceObject direction, { IsSome: true } marked) => marked.Iter(mark => {
+                mark.Length.Iter(length => direction.DirectionLineLength = length);
+                mark.Arrow.Iter(arrow => direction.ArrowShape = arrow);
+                mark.ArrowRadius.Iter(radius => direction.ArrowRadius = radius);
+                direction.OneWay = mark.OneWay;
+                direction.GripPointVisible = mark.PointShown;
+            }),
+            _ => unit,
         };
+        return grip;
+    }
 
-    private Point3d Anchor(WidgetPart part)
-        => part.Placed(Scope).Map(moved => moved * part.Primitives.Bind(static primitive => primitive.Places).Head.Map(place => place.Value(Scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
-
-    private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase)
-        => part.Input switch {
-            PartInput.Hold { Drag: var drag } => drag.Motions
-                .Map((motion, index) => motion.Moved(Scope, Anchor(part), to).Bind(values => BoundComponents.Of(motion.By).Bind(codec => codec.Written(
-                    motion.By, Limited(drag, drag.Motions.Take(index).Sum(static held => BoundComponents.Of(held.By).Map(static codec => codec.Count).IfFail(0)), values).ToArray(), phase))))
-                .Traverse(static write => write).As()
-                .Match(Succ: static writes => writes.Traverse(static write => write).As().Map(static _ => unit), Fail: IO.fail<Unit>),
-            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => unitIO,
-        };
-
-    private Seq<double> Limited(Drag drag, int offset, Seq<double> values)
-        => values.Map((value, index) => drag.Limits.At(offset + index).Map(limit => double.Clamp(value, limit.Low.Value(Scope), double.Max(limit.Low.Value(Scope), limit.High.Value(Scope)))).IfNone(value));
+    private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase) => part.Moved(Scope, to, phase);
 
     // --- [INPUT]
 
     private Option<WidgetPart> Hit(Line line)
-        => Shown.Parts.Filter(static part => part.Input is not PartInput.Passive && part.Enabled)
-            .Map(part => (Part: part, Distance: line.DistanceTo(Anchor(part), limitToFiniteSegment: false)))
-            .Filter(static row => double.IsFinite(row.Distance))
-            .Fold(Option<(WidgetPart Part, double Distance)>.None, static (best, row) => best.Exists(held => held.Distance <= row.Distance) ? best : Some(row))
+        => toSeq(Shown.Parts.Filter(static part => part.Input is not PartInput.Passive && part.Enabled)
+                .Map(part => (Part: part, Distance: line.DistanceTo(part.Anchor(Scope), limitToFiniteSegment: false)))
+                .Filter(static row => double.IsFinite(row.Distance))
+                .OrderBy(static row => row.Distance))
+            .Head
             .Map(static row => row.Part);
 
     private bool Over(MouseState mouse)
         => Shown.Parts.Filter(static part => part.Input is not PartInput.Passive && part.Enabled)
-            .Find(part => mouse.IsMouseOver(Anchor(part)))
-            .Map(part => ignore(_hovered.Swap(_ => Some(part))).Return(ignore(_source.Hover.Swap(_ => part.Keyed))).Return(true))
+            .Find(part => mouse.IsMouseOver(part.Anchor(Scope)))
+            .Map(part => ignore(_hovered.Swap(_ => Some(part))).Return(ignore(_source.Hovered.Swap(_ => part.Keyed))).Return(true))
             .IfNone(false);
 
-    private Unit Left() => ignore(_hovered.Swap(static _ => None)).Return(ignore(_source.Hover.Swap(static _ => None)));
+    private Unit Left() => ignore(_hovered.Swap(static _ => None)).Return(ignore(_source.Hovered.Swap(static _ => None)));
 
     private IO<Unit> Run(RhinoDoc doc, WidgetPart part)
         => (from pressed in _pressed.SwapIO(_ => Some(part))
             from ran in part.Input switch {
-            PartInput.Press { Run: var edit } => edit.Ran(None, Anchor(part)),
-            PartInput.Choose { Of: var bound, Value: var value } => IO.lift(BoundComponents.Of(bound).Bind(codec => codec.Written(bound, [value], EditPhase.Commit))).Bind(static write => write),
+            PartInput.Press { Run: var edit } => edit.Ran(doc, None, part.Anchor(Scope)),
+            PartInput.Choose { Of: var bound, Value: var value } => IO.lift(BoundComponents.For(bound).Bind(codec => codec.Written(bound, [value], EditPhase.Commit))).Bind(static write => write),
             PartInput.Hold { Drag: var drag } => Prompt.Of(part.Tooltip.IfNone(part.Input.Held.Map(static bound => bound.Name).IfNone(string.Empty)), new PointRequest {
                 Guide = drag.Guide,
-                Base = Some(drag.Base.Map(place => place.Value(Scope)).IfNone(Anchor(part))),
+                Base = Some(drag.Base.Map(place => place.Value(Scope)).IfNone(part.Anchor(Scope))),
                 Distance = drag.Distance,
                 On = PickMoment.Release,
                 SnapPoints = drag.SnapPoints,
@@ -160,7 +175,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                         .Filter(member => area.Contains(System.Drawing.Point.Round(held.Viewport.WorldToClient(member.At.Value(Scope)))))
                         .Traverse(member => member.Flag.Write(EditPhase.Commit, true)).As().Map(static _ => unit))).IfNone(unitIO))).Ask(doc),
             PartInput.Carry { Drop: var drop, Onto: var onto } => Prompt.Of(part.Tooltip.IfNone(string.Empty), new ObjectRequest(onto), picked =>
-                picked.Head.Map(on => drop.Ran(Some(on), on.SelectionPoint())).IfNone(unitIO)).Ask(doc),
+                picked.Head.Map(on => drop.Ran(doc, Some(on), on.SelectionPoint())).IfNone(unitIO)).Ask(doc),
                 PartInput.Passive => unitIO,
             }
             select ran).Finally(_pressed.SwapIO(static _ => None).Map(static _ => unit));
@@ -175,9 +190,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             WidgetStyle style = Styled(part);
             Color stroke = Colored(style.Stroke).IfNone(Color.Black);
             int width = (int)double.Max(1d, style.Width.Map(held => held.Value(Scope)).IfNone(1d) * style.WidthFactor.IfNone(1d));
-            pipeline.PushModelTransform(moved);
-            part.Primitives.Iter(primitive => Drawn(pipeline, primitive, style, stroke, width));
-            pipeline.PopModelTransform();
+            part.Primitives.Iter(primitive => Drawn(pipeline, moved, primitive, style, stroke, width));
         }));
 
     private WidgetStyle Styled(WidgetPart part) => Stated(part, WidgetStyleSheet.Base.Combine(Shown.StyleSheet)[part.Role, part.Series].Combine(part.Style));
@@ -193,28 +206,171 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             WidgetPaint.Shifted => None,
         });
 
-    private Unit Drawn(DisplayPipeline pipeline, Primitive primitive, WidgetStyle style, Color stroke, int width)
+    private Unit Drawn(DisplayPipeline pipeline, Transform moved, Primitive primitive, WidgetStyle style, Color stroke, int width)
         => primitive switch {
-            Primitive.Geometry { Value: Curve curve } => fun(() => pipeline.DrawCurve(curve, stroke, width))(),
-            Primitive.Geometry { Value: Rhino.Geometry.Point point } => fun(() => pipeline.DrawPoint(point.Location, style.Point.IfNone(PointStyle.RoundControlPoint), (float)style.Extent.Map(held => held.Value(Scope)).IfNone(3d), stroke))(),
-            Primitive.Geometry { Value: var geometry } => fun(() => pipeline.DrawBox(geometry.GetBoundingBox(accurate: false), stroke, width))(),
-            Primitive.Path { Through: [var at] } or Primitive.Grip { At: var at } => fun(() => pipeline.DrawPoint(at.Value(Scope), style.Point.IfNone(PointStyle.RoundControlPoint), (float)style.Extent.Map(held => held.Value(Scope)).IfNone(3d), stroke))(),
-            Primitive.Path { Through: var through, Closed: var closed } => fun(() => pipeline.DrawPolyline(closed ? through.Add(through[0]).Map(place => place.Value(Scope)) : through.Map(place => place.Value(Scope)), stroke, width))(),
-            Primitive.Sector sector => fun(() => pipeline.DrawArc(new Arc(sector.Plane, sector.Outer.Value(Scope), new Interval(sector.From.Value(Scope), sector.To.Value(Scope))), stroke, width))(),
-            Primitive.Samples { Values: var values, Across: var across, Along: var along } => fun(() => pipeline.DrawPolyline(values.Map((value, index) => new Point3d(
+            Primitive.Geometry { Value: Curve curve } => Pushed(pipeline, moved, () => pipeline.DrawCurve(curve, stroke, width)),
+            Primitive.Geometry { Value: Rhino.Geometry.Point point } => Dotted(pipeline, moved * point.Location, style, stroke),
+            Primitive.Geometry { Value: Brep brep } => Pushed(pipeline, moved, () => pipeline.DrawBrepWires(brep, stroke)),
+            Primitive.Geometry { Value: Mesh mesh } => Pushed(pipeline, moved, () => pipeline.DrawMeshWires(mesh, stroke)),
+            Primitive.Geometry { Value: var geometry } => Pushed(pipeline, moved, () => pipeline.DrawBox(geometry.GetBoundingBox(accurate: false), stroke, width)),
+            Primitive.Grip grip => Pinned(pipeline, moved * grip.At.Value(Scope), grip, style, stroke),
+            Primitive.Path { Through: [var at] } => Dotted(pipeline, moved * at.Value(Scope), style, stroke),
+            Primitive.Path path => Pushed(pipeline, moved, () => Pathed(pipeline, path, path.Through.Map(place => place.Value(Scope)).Strict(), stroke, width)),
+            Primitive.Sector sector => Pushed(pipeline, moved, () => pipeline.DrawArc(new Arc(sector.Plane, sector.Outer.Value(Scope), new Interval(sector.From.Value(Scope), sector.To.Value(Scope))), stroke, width)),
+            Primitive.Samples { Values: var values, Across: var across, Along: var along } => Pushed(pipeline, moved, () => pipeline.DrawPolyline(values.Map((value, index) => new Point3d(
                 across.From.Value(Scope) + (across.To.Value(Scope) - across.From.Value(Scope)) * index / double.Max(1d, values.Count - 1d),
-                along.From.Value(Scope) + (along.To.Value(Scope) - along.From.Value(Scope)) * value, 0d)), stroke, width))(),
-            Primitive.Ruler { Rail: var rail } => rail.Shaped(Scope).Map(curve => fun(() => pipeline.DrawCurve(curve, stroke, width))()).IfFail(unit),
-            Primitive.Shape { Unit: var placed } => fun(() => pipeline.DrawBox(new BoundingBox(new BoundingBox(-1d, -1d, -1d, 1d, 1d, 1d).GetCorners().Select(corner => placed * corner)), stroke, width))(),
-            Primitive.Label { Readout: var readout, At: var at } => fun(() => pipeline.Draw2dText(Written(readout), Colored(style.Ink).IfNone(stroke), at.Value(Scope), middleJustified: true, (int)style.FontSize.Map(held => held.Value(Scope)).IfNone(12d)))(),
-            Primitive.Object { Id: var id } => Optional(_document.Objects.FindId(id)).Map(found => fun(() => pipeline.DrawObject(found))()).IfNone(unit),
-            Primitive.Built or Primitive.Image or CameraPicture => unit,
+                along.From.Value(Scope) + (along.To.Value(Scope) - along.From.Value(Scope)) * value, 0d)), stroke, width)),
+            Primitive.Ruler ruler => Ruled(pipeline, moved, ruler, style, stroke, width),
+            Primitive.Shape { Form: var form, Unit: var unit, Sweep: var sweep } => Pushed(pipeline, moved * unit, () => Shaped(pipeline, form, sweep, stroke, width)),
+            Primitive.Label label => Lettered(pipeline, Written(label.Readout), moved * label.At.Value(Scope), label.Offset, label.Horizontal, label.Vertical, style, stroke),
+            Primitive.Image image => Imaged(pipeline, moved * image.At.Value(Scope), image),
+            Primitive.Object { Id: var id } => Optional(_document.Objects.FindId(id)).Map(found => Pushed(pipeline, moved, () => pipeline.DrawObject(found))).IfNone(unit),
+            Primitive.Built or CameraPicture => unit,
         };
+
+    private static Unit Pushed(DisplayPipeline pipeline, Transform moved, Action draw) {
+        pipeline.PushModelTransform(moved);
+        draw();
+        pipeline.PopModelTransform();
+        return unit;
+    }
+
+    private Unit Dotted(DisplayPipeline pipeline, Point3d at, WidgetStyle style, Color stroke)
+        => fun(() => pipeline.DrawPoint(at, style.Point.IfNone(PointStyle.RoundControlPoint), (float)style.Extent.Map(held => held.Value(Scope)).IfNone(3d), stroke))();
+
+    private Unit Pinned(DisplayPipeline pipeline, Point3d at, Primitive.Grip grip, WidgetStyle style, Color stroke)
+        => fun(() => pipeline.DrawPoint(
+            at,
+            grip.Shape.Map(static shape => shape switch {
+                GripUserInterfaceObjectShape.Square => PointStyle.ControlPoint,
+                GripUserInterfaceObjectShape.Triangle => PointStyle.Triangle,
+                GripUserInterfaceObjectShape.X => PointStyle.X,
+                _ => PointStyle.RoundControlPoint,
+            }).IfNone(style.Point.IfNone(PointStyle.RoundControlPoint)),
+            stroke,
+            Colored(style.Fill).IfNone(Color.White),
+            grip.Radius.IfNone((float)style.Extent.Map(held => held.Value(Scope)).IfNone(3d)),
+            grip.Stroke.IfNone(1f),
+            0f,
+            (float)grip.Rotation,
+            diameterIsInPixels: true,
+            autoScaleForDpi: true))()
+            .Return(grip.Direction.Map(mark => fun(() => pipeline.DrawArrow(new Line(at, mark.Along * mark.Length.IfNone(1f)), stroke))()).IfNone(unit))
+            .Return(grip.Dot.Map(text => fun(() => pipeline.DrawDot(at, text, stroke, Colored(style.Ink).IfNone(Color.White)))()).IfNone(unit));
+
+    private static Unit Pathed(DisplayPipeline pipeline, Primitive.Path path, Seq<Point3d> through, Color stroke, int width)
+        => (path.Degree switch {
+            > 1 => Optional(path.Interpolated
+                    ? Curve.CreateInterpolatedCurve(Closed(through, path.Closed), path.Degree)
+                    : Curve.CreateControlPointCurve(Closed(through, path.Closed), path.Degree))
+                .Map(curve => fun(() => pipeline.DrawCurve(curve, stroke, width))())
+                .IfNone(unit),
+            _ => fun(() => pipeline.DrawPolyline(Closed(through, path.Closed), stroke, width))(),
+        })
+            .Return(Arrowed(pipeline, path.Start, through.Tail.Head, through.Head, stroke))
+            .Return(Arrowed(pipeline, path.End, through.Init.Last, through.Last, stroke));
+
+    private static Seq<Point3d> Closed(Seq<Point3d> through, bool closed) => closed ? through + through.Head.ToSeq() : through;
+
+    private static Unit Arrowed(DisplayPipeline pipeline, DimensionStyle.ArrowType arrow, Option<Point3d> tail, Option<Point3d> tip, Color stroke)
+        => arrow switch {
+            DimensionStyle.ArrowType.None => unit,
+            _ => tail.Bind(start => tip.Map(end => fun(() => pipeline.DrawArrow(new Line(start, end), stroke))())).IfNone(unit),
+        };
+
+    private static Unit Shaped(DisplayPipeline pipeline, WidgetShape form, Option<Sweep> sweep, Color stroke, int width)
+        => (form switch {
+            WidgetShape.Box => fun(() => pipeline.DrawBox(s_unit, stroke, width))(),
+            WidgetShape.Plane { Forward: var forward, Backward: var backward } => fun(() => pipeline.DrawPolyline(
+                    Seq(new Point3d(-1d, -1d, 0d), new Point3d(1d, -1d, 0d), new Point3d(1d, 1d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(-1d, -1d, 0d)), stroke, width))()
+                .Return(forward ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, Vector3d.ZAxis), stroke))() : unit)
+                .Return(backward ? fun(() => pipeline.DrawArrow(new Line(Point3d.Origin, -Vector3d.ZAxis), stroke))() : unit),
+            WidgetShape.Ellipsoid => fun(() => pipeline.DrawSphere(new Sphere(Point3d.Origin, 1d), stroke, width))(),
+            WidgetShape.Cylinder => fun(() => pipeline.DrawCylinder(new Cylinder(new Circle(new Plane(new Point3d(0d, 0d, -1d), Vector3d.ZAxis), 1d), 2d), stroke, width))(),
+        })
+            .Return(sweep.Map(held => Swept(pipeline, held, stroke, width)).IfNone(unit));
+
+    private static Unit Swept(DisplayPipeline pipeline, Sweep sweep, Color stroke, int width)
+        => toSeq(Range(0, sweep.Latitudes)).Iter(index => pipeline.DrawPolyline(
+                Shares(Samples).Map(share => Spherical(sweep.Horizontal.ParameterAt(share), sweep.Vertical.ParameterAt(Shares(sweep.Latitudes)[index]))),
+                stroke, sweep.LatitudeHighlight.Exists(held => held == index) ? 2 * width : width))
+            .Return(toSeq(Range(0, sweep.Longitudes)).Iter(index => pipeline.DrawPolyline(
+                Shares(Samples).Map(share => Spherical(sweep.Horizontal.ParameterAt(Shares(sweep.Longitudes)[index]), sweep.Vertical.ParameterAt(share))),
+                stroke, sweep.LongitudeHighlight.Exists(held => held == index) ? 2 * width : width)));
+
+    private static Seq<double> Shares(int count) => toSeq(Range(0, count)).Map(index => count > 1 ? index / (count - 1d) : 0.5d).Strict();
+
+    private static Point3d Spherical(double longitude, double latitude) => new(double.Cos(latitude) * double.Cos(longitude), double.Cos(latitude) * double.Sin(longitude), double.Sin(latitude));
+
+    // --- [RULERS]
+
+    private Unit Ruled(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, WidgetStyle style, Color stroke, int width)
+        => ruler.Drawn.Map(drawn => (From: drawn.From.Value(Scope), To: drawn.To.Value(Scope))).IfNone(() => (From: ruler.Rail.From.Value(Scope), To: ruler.Rail.To.Value(Scope))) switch {
+            var (start, end) when double.IsFinite(start) && double.IsFinite(end) => Shares(Samples)
+                .Map(share => ruler.Rail.At(Scope, start + (end - start) * share).Map(frame => moved * frame.Origin))
+                .Traverse(static at => at).As()
+                .Map(rail => fun(() => pipeline.DrawPolyline(rail, stroke, width))().Return(Ticked(pipeline, moved, ruler, style, stroke, (start, end), rail)))
+                .IfFail(unit),
+            _ => unit,
+        };
+
+    private Unit Ticked(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, WidgetStyle style, Color stroke, (double From, double To) span, Seq<Point3d> rail)
+        => (pipeline.Viewport.GetWorldToScreenScale(rail[rail.Count / 2], out double pixels), pixels, double.Abs(span.To - span.From)) switch {
+            (true, > 0d, > 0d and var values) => Graduated(ruler, rail.Zip(rail.Tail, static (first, second) => first.DistanceTo(second)).Sum(static step => step) / values * pixels)
+                .Map(graduation => Marked(pipeline, moved, ruler, graduation, span, 1d / pixels, style, stroke))
+                .IfNone(unit),
+            _ => unit,
+        };
+
+    private static Option<Graduation> Graduated(Primitive.Ruler ruler, double pixelsPerValue)
+        => ruler.Graduations.Find(held => held.Step * pixelsPerValue >= ruler.Spacing) || ruler.Graduations.Last;
+
+    private Unit Marked(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, Graduation graduation, (double From, double To) span, double perPixel, WidgetStyle style, Color stroke)
+        => (graduation.Marks.IsEmpty
+                ? Stepped(graduation.Step / double.Max(1, graduation.Divisions), span).Map(value => (Value: value, Major: double.Abs(double.IEEERemainder(value, graduation.Step)) <= graduation.Step * 1e-9))
+                : graduation.Marks.Map(mark => (Value: mark.Value(Scope), Major: true)))
+            .Iter(mark => ruler.Rail.At(Scope, mark.Value).Map(frame => (At: moved * frame.Origin, Across: Across(pipeline, moved, frame))).Iter(tick =>
+                Sided(ruler.Side).Iter(side => fun(() => pipeline.DrawLine(tick.At, tick.At + tick.Across * side * (mark.Major ? ruler.Major : ruler.Minor) * perPixel, stroke))())
+                    .Return(mark.Major && ruler.Labeled
+                        ? Lettered(pipeline, Written(new Readout(new ReadoutRun.Value(mark.Value, graduation.Format))), tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + style.Gap.IfNone(4d)) * perPixel,
+                            Vector2d.Zero, TextHorizontalAlignment.Center, TextVerticalAlignment.Middle, style, stroke)
+                        : unit)));
+
+    private static Seq<double> Stepped(double step, (double From, double To) span)
+        => step > 0d && double.IsFinite(step)
+            ? toSeq(Range((int)double.Ceiling(double.Min(span.From, span.To) / step), (int)double.Floor(double.Max(span.From, span.To) / step) - (int)double.Ceiling(double.Min(span.From, span.To) / step) + 1)).Map(index => index * step).Strict()
+            : [];
+
+    private static Seq<double> Sided(RulerSide side)
+        => Seq((rasm_rhino_ruler_flags.left, 1d), (rasm_rhino_ruler_flags.right, -1d)).Filter(row => side.Flags.HasFlag(row.Item1)).Map(static row => row.Item2);
+
+    private static Vector3d Across(DisplayPipeline pipeline, Transform moved, Plane frame)
+        => Vector3d.CrossProduct(pipeline.Viewport.CameraDirection, moved * frame.XAxis) switch {
+            { Length: > 0d } across => across / across.Length,
+            _ => Vector3d.Zero,
+        };
+
+    // --- [TEXT]
+
+    private Unit Lettered(DisplayPipeline pipeline, string text, Point3d at, Vector2d offset, TextHorizontalAlignment horizontal, TextVerticalAlignment vertical, WidgetStyle style, Color stroke)
+        => fun(() => pipeline.Draw2dText(
+            style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(CultureInfo.CurrentCulture) : text,
+            Colored(style.Ink).IfNone(stroke),
+            pipeline.Viewport.WorldToClient(at) + offset,
+            horizontal,
+            vertical,
+            (float)style.FontSize.Map(held => held.Value(Scope)).IfNone(12d),
+            style.Face.IfNone(AppearanceSettings.DefaultFontFaceName),
+            bold: style.Weight.Exists(static weight => weight >= Rhino.DocObjects.Font.FontWeight.Bold),
+            italic: style.Slant.Exists(static slant => slant != Rhino.DocObjects.Font.FontStyle.Upright),
+            underline: false,
+            strikethrough: false,
+            applyKerning: style.Tracking.IsNone))();
 
     private string Written(Readout readout)
         => string.Concat(readout.Runs.Map(run => run switch {
             ReadoutRun.Text { Content: var content } => content,
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Quantity: var quantity } } => new QuantityFormat(CultureInfo.CurrentCulture).Write(quantity, value.Value(Scope)),
+            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Dimension: var dimension } } => new QuantityFormat(CultureInfo.CurrentCulture).Write(dimension, value.Value(Scope)),
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Named { Labels: var labels } } => labels.At((int)double.Round(value.Value(Scope))).IfNone(string.Empty),
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Split { Pieces: var pieces } } => Pieced(value.Value(Scope), pieces),
             ReadoutRun.Displacement => string.Empty,
@@ -227,12 +383,44 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private static string Joined((string Text, double Rest) held) => string.Concat(((long)held.Rest).ToString(CultureInfo.CurrentCulture), held.Text);
 
+    // --- [IMAGES]
+
+    private Unit Imaged(DisplayPipeline pipeline, Point3d at, Primitive.Image image)
+        => (image.Of, pipeline.Viewport.WorldToClient(at), (int)image.Width.Value(Scope), (int)image.Height.Value(Scope)) switch {
+            (DisplayImage.Path { Outline: var outline, Stroke: var pen }, var corner, _, _) => outline.Figures.Iter(figure => pipeline.DrawPolyline(
+                (Seq(figure.Start) + figure.Segments.Bind(static segment => segment.Points)).Map(point => pipeline.Viewport.ClientToWorld(corner + new Vector2d(point.X, point.Y)).From),
+                pen.Map(static held => held.Color).IfNone(Color.Black))),
+            (var held, var corner, > 0 and var wide, > 0 and var high) => Bitmap(held).Map(bitmap => fun(() => pipeline.DrawBitmap(bitmap, (int)corner.X, (int)corner.Y, wide, high))()).IfNone(unit),
+            _ => unit,
+        };
+
+    private Option<DisplayBitmap> Bitmap(DisplayImage image)
+        => _bitmaps.Swap(held => held.ContainsKey(image) ? held : held.Add(image, Pictured(image).Map(static picture => new DisplayBitmap(picture)))).Find(image).Flatten();
+
+    private static Option<System.Drawing.Bitmap> Pictured(DisplayImage image)
+        => image switch {
+            DisplayImage.Svg { Text: var text, Pixels: var size } => Optional(DrawingUtilities.BitmapFromSvg(text, size.Width, size.Height)),
+            DisplayImage.Pixels pixels when pixels.Format == DisplayPixelFormat.Bgra8 || pixels.Format == DisplayPixelFormat.Rgba8 => Some(Copied(pixels)),
+            DisplayImage.Pixels or DisplayImage.Path => None,
+        };
+
+    private static System.Drawing.Bitmap Copied(DisplayImage.Pixels pixels) {
+        int stride = pixels.Size.Width * pixels.Format.Bytes;
+        uint[] words = [.. MemoryMarshal.Cast<byte, uint>(pixels.Data.Span).ToArray().Select(word => pixels.Format == DisplayPixelFormat.Rgba8 ? (word & 0xFF00FF00u) | ((word & 0xFFu) << 16) | ((word >> 16) & 0xFFu) : word)];
+        byte[] bytes = MemoryMarshal.AsBytes(words.AsSpan()).ToArray();
+        System.Drawing.Bitmap bitmap = new(pixels.Size.Width, pixels.Size.Height, PixelFormat.Format32bppArgb);
+        BitmapData rows = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, pixels.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        toSeq(Range(0, pixels.Size.Height)).Iter(row => Marshal.Copy(bytes, (pixels.BottomUp ? pixels.Size.Height - 1 - row : row) * stride, rows.Scan0 + row * rows.Stride, stride));
+        bitmap.UnlockBits(rows);
+        return bitmap;
+    }
+
     // --- [OBJECTS]
 
     private sealed class PartControl(OverlayHost<TState> host)
         : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Eto.Forms.Screen.DisplayBounds.Width, (int)Eto.Forms.Screen.DisplayBounds.Height)) {
     protected override void OnDraw(DrawEventArgs args)
-        => ignore(host._source.Residence is Residence.Overlay { Views: { IsSome: true } views } && !views.Exists(shows => shows(args.Viewport.ParentView)) ? unit : host.Paint(args.Display));
+        => ignore(host._source.Residence is Residence.Overlay { Viewports: { IsSome: true } views } && !views.Exists(shows => shows(args.Viewport.ParentView)) ? unit : host.Paint(args.Display));
 
     protected override bool IsMouseOver(MouseState mouse) => host.Over(mouse);
 
@@ -248,15 +436,15 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             None: static () => Result.Nothing);
 }
 
-private sealed class AxisGrip(OverlayHost<TState> host, WidgetPart part, Vector3d axis) : DirectionGripUserInterfaceObject(host.Anchor(part), axis) {
+private sealed class AxisGrip(OverlayHost<TState> host, WidgetPart part, Vector3d axis) : DirectionGripUserInterfaceObject(part.Anchor(host.Scope), axis) {
     protected override void OnDrag(Point3d newLocation, MouseState mouse) => ignore(Session.Run(host.Moved(part, newLocation, EditPhase.Preview)));
 
     protected override void OnMouseUp(MouseState mouse) => ignore(Session.Run(host.Moved(part, GripLocation, EditPhase.Commit)));
 }
 
-private sealed class TurnGrip(OverlayHost<TState> host, WidgetPart part, Motion.Rotate rotate) : RotationGripUserInterfaceObject(rotate.Plane, host.Anchor(part).DistanceTo(rotate.Plane.Origin)) {
+private sealed class TurnGrip(OverlayHost<TState> host, WidgetPart part, Motion.Rotate rotate) : RotationGripUserInterfaceObject(rotate.Plane, part.Anchor(host.Scope).DistanceTo(rotate.Plane.Origin)) {
     protected override void OnRotationDrag(double angle, MouseState mouse)
-        => ignore(Session.Run(host.Moved(part, Transform.Rotation(angle, rotate.Plane.ZAxis, rotate.Plane.Origin) * host.Anchor(part), EditPhase.Preview)));
+        => ignore(Session.Run(host.Moved(part, Transform.Rotation(angle, rotate.Plane.ZAxis, rotate.Plane.Origin) * part.Anchor(host.Scope), EditPhase.Preview)));
 
     protected override void OnMouseUp(MouseState mouse) => ignore(Session.Run(host.Moved(part, GripLocation, EditPhase.Commit)));
 }
@@ -265,7 +453,7 @@ private sealed class PathGrip : GripUserInterfaceObject {
     private readonly OverlayHost<TState> _host;
     private readonly WidgetPart _part;
 
-    public PathGrip(OverlayHost<TState> host, WidgetPart part, Motion.Along along) : base(host.Anchor(part)) {
+    public PathGrip(OverlayHost<TState> host, WidgetPart part, Motion.Along along) : base(part.Anchor(host.Scope)) {
         (_host, _part) = (host, part);
         along.Rail.Shaped(host.Scope).Iter(Constrain);
     }
@@ -279,7 +467,7 @@ private sealed class FreeGrip : GripUserInterfaceObject {
     private readonly OverlayHost<TState> _host;
     private readonly WidgetPart _part;
 
-    public FreeGrip(OverlayHost<TState> host, WidgetPart part, Drag drag) : base(host.Anchor(part)) {
+    public FreeGrip(OverlayHost<TState> host, WidgetPart part, Drag drag) : base(part.Anchor(host.Scope)) {
         (_host, _part) = (host, part);
         ObjectSnapPermitted = drag.Guide.Permits.HasFlag(GuidePermits.ObjectSnap);
         SetSnapPoints(drag.SnapPoints);

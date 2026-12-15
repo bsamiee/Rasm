@@ -34,15 +34,12 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
         (_source, _document, _defined, _shown, _objects) = (source, document, defined, shown, objects);
         _grips = widget.Parts.Filter(static part => part.Input is PartInput.Hold).Map(part => (Grip: new CustomGripObject(), Part: part)).Strict();
         _grips.Iter(row => {
-            row.Grip.OriginalLocation = Anchor(row.Part);
+            row.Grip.OriginalLocation = row.Part.Anchor(Scope);
             AddGrip(row.Grip);
         });
     }
 
     private static ScalarScope Scope => ScalarScope.Resting(static (_, _) => false, KeyModifiers.None, ModelAidSettings.MousePickboxRadius);
-
-    private static Point3d Anchor(WidgetPart part)
-        => part.Placed(Scope).Map(moved => moved * part.Primitives.Bind(static primitive => primitive.Places).Head.Map(place => place.Value(Scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
 
     // --- [HOSTING]
 
@@ -69,12 +66,12 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
 
     protected override GeometryBase NewGeometry()
         => Session.Run(
-                from written in _grips.Filter(static row => row.Grip.Moved).Traverse(row => Moved(row.Part, row.Grip.CurrentLocation, EditPhase.Preview)).As()
+                from written in _grips.Filter(static row => row.Grip.Moved).Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Preview)).As()
                 from held in _defined
                 from built in _objects.Match(
                     Some: definition => definition.Construct(_document, held.State.Value, Some(Dragging() ? Fidelity.Draft : Fidelity.Final)).Map(static made => made.Geometry.Duplicate()),
                     None: () => Products.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
-                from settled in Dragging() ? unitIO : _grips.Traverse(row => Moved(row.Part, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit)
+                from settled in Dragging() ? unitIO : _grips.Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit)
                 select built)
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
 
@@ -83,15 +80,6 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
             (var at, > 0 and var count) when wrap => Grip(((at % count) + count) % count),
             (var at, var count) when at >= 0 && at < count => Grip(at),
             _ => base.NeighborGrip(gripIndex, dr, ds, dt, wrap),
-        };
-
-    private static IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase)
-        => part.Input switch {
-            PartInput.Hold { Drag.Motions: var motions } => motions
-                .Map(motion => motion.Moved(Scope, Anchor(part), to).Bind(values => BoundComponents.Of(motion.By).Bind(codec => codec.Written(motion.By, values.ToArray(), phase))))
-                .Traverse(static write => write).As()
-                .Match(Succ: static writes => writes.Traverse(static write => write).As().Map(static _ => unit), Fail: IO.fail<Unit>),
-            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => unitIO,
         };
 }
 

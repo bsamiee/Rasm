@@ -89,28 +89,28 @@ public closed record Manipulator {
             Tape { From: var from, To: var to } => new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(from, to), 0d, ((ScalarPoint)from).Distance(to)), Graduations)) {
                 Role = WidgetRole.Tick, Readout = Some(Readout.Of($"{((ScalarPoint)from).Distance(to)}")),
             }
-                + (Handles.Point(from) with { Drag = Drag })
-                + (Handles.Point(to) with { Drag = Drag }),
+                + Held(new Motion.Translate(from, Plane.WorldXY, Axes.XYZ))
+                + Held(new Motion.Translate(to, Plane.WorldXY, Axes.XYZ)),
             Array { Count: var count, Spacing: var spacing, Source: var source, Plane: var plane } => Arrayed(count, spacing, source, plane),
             Timeline { Playhead: var playhead, Keys: var keys, Path: var path, Duration: var duration } => Timed(playhead, keys, new Rail(path, 0d, duration)),
             Graph { Nodes: var nodes, Joins: var joins } => new Widget(joins.Map(static join => new WidgetPart(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line }))
-                + nodes.Fold(Widget.Empty, (widget, node) => widget + (Handles.Point(node) with { Drag = Drag })),
+                + nodes.Fold(Widget.Empty, (widget, node) => widget + Held(new Motion.Translate(node, Plane.WorldXY, Axes.XYZ))),
             Radial { Choice: var choice, At: var at, Radius: var radius, Shown: var shown } => Radiated(choice, at, radius, shown),
             SunPath { Window: var window, Site: var site, Dome: var dome } => Pathed(window, site, dome),
         };
 
-    private Handle Held(Drag drag) => Handles.Of(drag) with { Drag = Drag, Graduations = Graduations };
+    private Handle Held(Drag drag) => Handles.Of(drag.Under(Drag)) with { Graduations = Graduations };
 
     private Seq<Graduation> Ladder(Bound value)
         => Graduations.IsEmpty
-            ? BoundComponents.Of(value).Bind(codec => codec.Rows(value)).ToOption().Bind(static rows => rows.Head).Map(static row => Graduation.Number(
+            ? BoundComponents.For(value).Bind(codec => codec.Rows(value)).ToOption().Bind(static rows => rows.Head).Map(static row => Graduation.Number(
                 row.Increment > 0d ? (int)-double.Floor(double.Log10(row.Increment)) : 0,
                 double.IsFinite(row.Range.Length) ? row.Range.Length : 0d,
                 row.Format)).IfNone(Seq<Graduation>())
             : Graduations;
 
     private static Seq<string> Labels(Bound choice)
-        => BoundComponents.Of(choice).Map(codec => codec.Formats(choice)).ToOption().Bind(static formats => formats.Head)
+        => BoundComponents.For(choice).Map(codec => codec.Formats(choice)).ToOption().Bind(static formats => formats.Head)
             .Bind(static format => format is ReadoutFormat.Named { Labels: var labels } ? Some(labels) : None)
             .IfNone(Seq<string>());
 
@@ -185,7 +185,7 @@ public closed record Manipulator {
         => Arrayed(new Motion.Translate(spacing, plane, Axes.X), count, spacing, source, plane);
 
     private Widget Arrayed(Motion step, Bound<int> count, Bound<double> spacing, Guid source, Plane plane)
-        => Read(Held(step) with { Steps = Some<Bound>(count) }, Readout.Of($"{count} × {spacing}"))
+        => Gripping(Held(step), grip => grip with { Step = Some<Bound>(count), Readout = Some(Readout.Of($"{count} × {spacing}")) })
             + new WidgetPart(new Primitive.Object(source)) {
                 Role = WidgetRole.Preview,
                 Repeat = Some<(Scalar Count, ScalarPoint Offset, Scalar Rotation)>((count - 1d, ScalarPoint.Origin.Offset(plane, spacing, 0d), 0d)),
@@ -239,17 +239,11 @@ public closed record Manipulator {
     // --- [LENSES]
 
     private static Bound<double> Lens(Bound<Interval> bound, int index)
-        => new(new Key.Ordinal((uint)index).Under(bound.Key), bound.Name, bound.Value.Map(held => held[index]),
-            edit => bound.Edited(edit.In<Interval>(held => Some(held[index]), (held, value) => index is 0 ? new Interval(value, held.T1) : new Interval(held.T0, value)))) {
-            Settable = bound.Settable, Mixed = bound.Mixed, Refused = bound.Refused, Format = bound.Format, Help = bound.Help,
-        };
+        => bound.Part(new Key.Ordinal((uint)index), held => held[index], (held, value) => index is 0 ? new Interval(value, held.T1) : new Interval(held.T0, value));
 
     private static Bound<double> Clocked(Bound<SunWindow> bound, Func<SunWindow, LocalDateTime> read, Func<SunWindow, LocalDateTime, Fin<SunWindow>> write)
-        => new(new Key.Named(nameof(LocalTime)).Under(bound.Key), bound.Name, bound.Value.Map(held => (double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond),
-            edit => bound.Edited(edit.In<SunWindow>(
-                held => Some((double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond),
-                (held, seconds) => write(held, read(held).Date.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)(seconds * NodaConstants.TicksPerSecond), 0L, NodaConstants.TicksPerDay - 1L))))))) {
-            Settable = bound.Settable, Mixed = bound.Mixed, Refused = bound.Refused, Format = bound.Format, Help = bound.Help,
-            Domain = new Domain<double>.Measured(new Scale(new Quantity.Time(NodaTime.Duration.FromMinutes(1))).Within(0d, NodaTime.Duration.FromDays(1).TotalSeconds)),
+        => bound.Part(new Key.Named(nameof(LocalTime)), held => (double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond,
+            (held, seconds) => write(held, read(held).Date.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)(seconds * NodaConstants.TicksPerSecond), 0L, NodaConstants.TicksPerDay - 1L))))) with {
+            Domain = new Domain<double>.Measured(new Scale(new Rasm.UI.Editing.Quantities.Dimension.Time(NodaTime.Duration.FromMinutes(1))).Within(0d, NodaTime.Duration.FromDays(1).TotalSeconds)),
         };
 }

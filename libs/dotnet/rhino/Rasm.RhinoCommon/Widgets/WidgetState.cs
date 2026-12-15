@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Linq.Expressions;
-using System.Reflection;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.UI.Editing;
@@ -14,13 +12,11 @@ namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record StateEdit(Func<Option<ObjRef>, Point3d, IO<Unit>> Ran);
+public sealed record StateEdit(Func<RhinoDoc, Option<ObjRef>, Point3d, IO<Unit>> Ran);
 
 public sealed record WidgetState<TState> where TState : notnull {
 
     // --- [STATE]
-
-    private static readonly ConcurrentDictionary<Type, Func<WidgetState<TState>, Property<TState>, Bound>> s_bounded = [];
 
     private readonly Scope _scope;
     private readonly Atom<bool> _seen;
@@ -58,21 +54,19 @@ public sealed record WidgetState<TState> where TState : notnull {
     public Bound<T> Of<TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member) where TInner : notnull where T : notnull
         => Of(Property.Of(outer, member));
 
-    public Seq<Bound> Derived
-        => Property.Derived<TState>().Map(property => s_bounded.GetOrAdd(property.GetType(), static type => typeof(WidgetState<TState>)
-            .GetMethod(nameof(Bounded), BindingFlags.NonPublic | BindingFlags.Static)!
-            .MakeGenericMethod(type.GetGenericArguments()[1])
-            .CreateDelegate<Func<WidgetState<TState>, Property<TState>, Bound>>())(this, property));
+    public Seq<Bound> Derived => Property.Derived<TState>().Map(property => StateShape.Of(property.GetType().GenericTypeArguments[1]).Read(new Bounding(this, property)));
 
-    private static Bound Bounded<T>(WidgetState<TState> state, Property<TState> property) where T : notnull => state.Of((Property<TState, T>)property);
+    private sealed record Bounding(WidgetState<TState> State, Property<TState> Property) : IShapeReader<Bound> {
+        public Bound Read<T>() where T : notnull => State.Of((Property<TState, T>)Property);
+    }
 
     // --- [EDITS]
 
-    public StateEdit Press(Func<TState, Fin<TState>> change) => new((_, _) => _scope.Commit(change));
+    public StateEdit Press(Func<TState, Fin<TState>> change) => new((_, _, _) => _scope.Commit(change));
 
-    public StateEdit Run(Func<TState, IO<TState>> work) => new((_, _) => Worked(work));
+    public StateEdit Run(Func<TState, IO<TState>> work) => new((_, _, _) => Worked(work));
 
-    public StateEdit Dropped(Func<TState, Seq<ObjRef>, Point3d, IO<TState>> work) => new((on, at) => Worked(state => work(state, on.ToSeq(), at)));
+    public StateEdit Dropped(Func<TState, Seq<ObjRef>, Point3d, IO<TState>> work) => new((_, on, at) => Worked(state => work(state, on.ToSeq(), at)));
 
     private IO<Unit> Worked(Func<TState, IO<TState>> work)
         => from targets in IO.lift(() => _scope.Targets)

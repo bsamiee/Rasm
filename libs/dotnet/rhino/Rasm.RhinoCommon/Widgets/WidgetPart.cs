@@ -67,5 +67,14 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
             PartFrame.Facing { Origin: var origin } => moved * Transform.Translation(origin.Value(scope) - Point3d.Origin),
         });
 
+    internal Point3d Anchor(ScalarScope scope)
+        => Placed(scope).Map(moved => moved * Primitives.Bind(static primitive => primitive.Places).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
+
+    internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase)
+        => Input switch {
+            PartInput.Hold { Drag: var drag } => IO.lift(drag.Written(scope, Anchor(scope), to, phase)).Bind(static writes => writes.Traverse(static write => write).As()).Map(static _ => unit),
+            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => unitIO,
+        };
+
     internal Option<Key> Keyed => (Input.Held || Step).Map(static bound => bound.Key);
 }

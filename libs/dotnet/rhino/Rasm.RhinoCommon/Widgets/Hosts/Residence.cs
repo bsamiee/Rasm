@@ -51,7 +51,7 @@ public closed record Residence {
         public Option<RhinoDoc> Document { get; init; }
         public ViewScope View { get; init; } = new ViewScope.Every();
         public Option<Guid> Owner { get; init; }
-        public Option<Func<RhinoView, bool>> Views { get; init; }
+        public Option<Func<RhinoView, bool>> Viewports { get; init; }
     }
 
     public sealed record DocumentObject(RhinoDoc Document, ObjectName Name) : Residence {

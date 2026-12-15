@@ -214,7 +214,7 @@ internal sealed unsafe class DisplayList : IDisposable {
 
     private uint First(Bound bound)
         => _bounds.TryGetValue(bound.Key, out (Bound Bound, uint First, BoundComponents Codec) held) ? held.First
-        : Settled(BoundComponents.Of(bound).Map(codec => {
+        : Settled(BoundComponents.For(bound).Map(codec => {
             uint first = (uint)_values.Rows.Length;
             _values.Add(codec.Values(bound).AsSpan());
             _bounds[bound.Key] = (bound, first, codec);
@@ -350,11 +350,11 @@ internal sealed unsafe class DisplayList : IDisposable {
     private uint Lowered(ReadoutFormat format)
         => _formatted.TryGetValue(format, out uint at) ? at
         : _formatted[format] = _formats.Add(format switch {
-            ReadoutFormat.Measured { Quantity: Rasm.UI.Editing.Quantities.Quantity.Number { Places: var places, Suffix: var suffix } }
+            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Number { Places: var places, Suffix: var suffix } }
                 => new rasm_rhino_format { kind = rasm_rhino_format_kind.number, factor = 1d, dimension = 1, digits = places, suffix = Lowered(suffix) },
-            ReadoutFormat.Measured { Quantity: Rasm.UI.Editing.Quantities.Quantity.Length { Dimension: var dimension, Places: var places } }
-                => new rasm_rhino_format { kind = rasm_rhino_format_kind.length, factor = 1d, dimension = dimension, digits = places.IfNone(-1) },
-            ReadoutFormat.Measured { Quantity: Rasm.UI.Editing.Quantities.Quantity.Angle { Unit: var unit, Places: var places } } => new rasm_rhino_format {
+            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Length { Power: var power, Places: var places } }
+                => new rasm_rhino_format { kind = rasm_rhino_format_kind.length, factor = 1d, dimension = power, digits = places.IfNone(-1) },
+            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: var unit, Places: var places } } => new rasm_rhino_format {
                 kind = rasm_rhino_format_kind.angle,
                 factor = 1d,
                 dimension = 1,
@@ -365,13 +365,13 @@ internal sealed unsafe class DisplayList : IDisposable {
                     _ => _angles,
                 },
             },
-            ReadoutFormat.Measured { Quantity: Rasm.UI.Editing.Quantities.Quantity.Time } => Split(ReadoutFormat.Clock),
-            ReadoutFormat.Measured { Quantity: Rasm.UI.Editing.Quantities.Quantity.Physical { Of: var unit, Places: var places } } => new rasm_rhino_format {
+            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Time } => Split(ReadoutFormat.Clock),
+            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Physical { Of: var unit, Places: var places } } => new rasm_rhino_format {
                 kind = rasm_rhino_format_kind.number,
-                factor = UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), 1).ToDouble(),
+                factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase.Evaluate(1d).ToDouble(),
                 dimension = 1,
                 digits = places.IfNone(-1),
-                suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(UnitsNet.Quantity.GetUnitInfo(unit), CultureInfo.CurrentUICulture)),
+                suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit), CultureInfo.CurrentUICulture)),
             },
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
             ReadoutFormat.Named { Labels: var labels } => new rasm_rhino_format { kind = rasm_rhino_format_kind.item, factor = 1d, dimension = 1, digits = -1, items = _texts.Add(labels, Lowered) },
@@ -958,7 +958,7 @@ private IO<Seq<Guid>> Ports
     => source.Residence switch {
         Residence.Overlay { View: ViewScope.One { Target: var target } } => Viewports.With(document, target, static held => IO.pure(Seq(held.Viewport.Id))),
         Residence.Overlay { View: ViewScope.Active } => IO.lift(() => Optional(document.Views.ActiveView).Map(static view => view.ActiveViewportID).ToSeq()),
-        Residence.Overlay { Views: { IsSome: true } views } => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All)).Filter(view => views.Exists(shows => shows(view))).Map(static view => view.ActiveViewportID).Strict()),
+        Residence.Overlay { Viewports: { IsSome: true } views } => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All)).Filter(view => views.Exists(shows => shows(view))).Map(static view => view.ActiveViewportID).Strict()),
         Residence.Overlay or Residence.DocumentObject or Residence.Unselectable or Residence.Grips or Residence.Drawn => IO.pure(Seq(Guid.Empty)),
     };
 
@@ -997,7 +997,7 @@ internal IO<Unit> Watched
         Residence.DocumentObject => Opened.Within(_ => Detached),
         Residence.Unselectable => (Opened + DocumentEvents.UnitsChanged.In(document).Signal).Within(_ => Detached),
         Residence.Overlay { View: ViewScope.Active } => HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Within(_ => Attached),
-        Residence.Overlay { Views.IsSome: true } => (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
+        Residence.Overlay { Viewports.IsSome: true } => (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
                 + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
             .Within(_ => Attached),
         Residence.Overlay or Residence.Grips or Residence.Drawn => unitIO,
@@ -1054,7 +1054,7 @@ private IO<rasm_rhino_status> Canceled
 private IO<rasm_rhino_status> Ran(rasm_rhino_display_event raised)
     => from shown in Shown
        from edit in IO.lift(shown.Edit(raised.edit).ToFin(Fault.Of(RhinoReason.OutOfRange, raised.edit)))
-       from ran in edit.Ran(Conversions.Present(raised.@object.id).Map(id => new ObjRef(document, id, raised.component)), raised.point)
+       from ran in edit.Ran(document, Conversions.Present(raised.@object.id).Map(id => new ObjRef(document, id, raised.component)), raised.point)
        select rasm_rhino_status.done;
 
 // --- [SHELLS]

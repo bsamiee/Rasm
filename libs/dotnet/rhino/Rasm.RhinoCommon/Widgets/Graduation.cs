@@ -50,7 +50,7 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     // --- [LENGTHS]
 
-    private static readonly ReadoutFormat s_lengths = new Rasm.UI.Editing.Quantities.Quantity.Length();
+    private static readonly ReadoutFormat s_lengths = new Rasm.UI.Editing.Quantities.Dimension.Length();
 
     private static readonly QuantityValue s_foot = UnitsNet.Length.FromFeet(1).Inches;
 
@@ -101,7 +101,7 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
         static row => toSeq(row.Value.AsEnumerable().TakeWhile(static graduation => graduation.Step < s_point).Append(new Graduation(s_point, 3, new ReadoutFormat.Named(s_points)))));
 
     private static Seq<Graduation> Turned(IEnumerable<(QuantityValue Count, int Divisions)> rows, AngleUnit measured)
-        => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Rasm.UI.Editing.Quantities.Quantity.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
+        => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Rasm.UI.Editing.Quantities.Dimension.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
 
     public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
 
