@@ -32,7 +32,7 @@ Rasm/
 ├── tools/                    # Checks other checkers lack
 │   ├── ast-grep/             # Rules and outline catalogs per language
 │   └── conformance/          # Nx project graph and workspace files
-├── assets/                   # Own repository Rasm-Assets, ignored here, holding assets no product owns
+├── assets/                   # Link to the Rasm-Assets checkout beside this one, ignored here, holding assets no product owns
 ├── infra/                    # Pulumi programs for cloud resources and local services
 ├── plugins/                  # Agent harness plugins, shared or per host
 ├── docs/                     # Repo guidelines and standards
