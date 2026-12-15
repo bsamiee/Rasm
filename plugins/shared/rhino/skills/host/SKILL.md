@@ -12,7 +12,7 @@ Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Com
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper definitions of each Rhino the router reaches
-- [02]-[STARTHOPS](scripts/StartHops.csx): One packaged GH1 worker per Rhino process at the Hops loopback port, an occupied port left alone
+- [02]-[STARTHOPS](scripts/StartHops.csx): Direct Mac worker for an unpatched Hops installation with a confirmed proxy startup failure
 
 ## [01]-[TOOLS]
 
@@ -45,6 +45,8 @@ Slots can change owners, and writes check their document:
 - Write an issue copy with `Write3dmFile` and `UpdateDocumentPath = false`
 - Reopen the written file with `File3dm.Read` and compare the changed object's ID, geometry, and units
 - `save_doc` success and a matching object count can describe another revision
+- Match `rhinocode list --json` to the process role and document path. A lone `compute.geometry` entry belongs to the worker
+- GH2 edits target the active canvas. Record its document and existing wires before replacing connections
 
 ## [03]-[GRASSHOPPER_COMPUTE]
 
@@ -53,12 +55,17 @@ Hops and Compute run GH1 definitions with named inputs and outputs:
 - Hops with Rhino 9 on both ends carries Model Objects and their attributes through Grasshopper serialization
 - Review returned objects, then open the working file for an explicit Content Cache push
 
-When the Hops proxy answers and `/activechildren` stays at zero, start the native Mac worker of Rhino 9.2 and Hops 9.0.2 in order:
-1. Set one HTTP loopback address and port in GH1 Hops preferences, with automatic local mode off
-2. Run `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"` in GH1
-3. Confirm the worker answers `/version` before sending a job
+On Rhino 9.2 or later for Mac, open GH1 with Hops 9.0.2 or later and the local instance enabled.
+Use the proxy on localhost, normally port 6500. Hops starts and replaces its children.
 
-Exported requests can hold a worker-local cache key, and moves to another worker follow cache rules:
+- `/activechildren` can return zero while idle. `/version` can start Rhino, and `/healthcheck` only establishes proxy health
+- On macOS 27 use the managed proxy correction for Hops 9.0.2 when a live child answers but the proxy times out
+- For an unpatched Mac with that failure, disable local mode and set one HTTP loopback server with a free port
+- Restart Rhino after changing servers. For direct mode alone, open GH1 and run `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"`
+
+A definition key can survive a child restart in the same user's disk cache. Send the source to a different host.
+
+- For native Model Objects use Hops **Export → REST API → Last Solve request**. The Python sample exports legacy values
 - Send a self-contained graph as reviewed GH bytes in `algo` (base64), with `pointer` cleared and `cachesolve` off
 - Keep referenced files of linked definitions in their original layout
 - Compare decoded geometry and units against the source, as equivalent Grasshopper archives can differ in compressed bytes
