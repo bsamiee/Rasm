@@ -23,6 +23,12 @@ namespace {
 using test::metal::buffer_span;
 using test::metal::Gpu_interval;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::uint32_t denoising_seed = 0x51A0'2026U;
+constexpr std::size_t channels_per_pixel = 4U;
+constexpr std::size_t alternating_frames = 2U;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface {
@@ -48,6 +54,8 @@ struct Timing_fold {
 auto checked_status(rasm_metal_status status, const std::unique_ptr<const rasm_metal_error, Destroys_error>& error, std::string_view fallback) -> std::expected<void, std::string> {
     return status == rasm_metal_status_done ? std::expected<void, std::string>{} : std::unexpected{std::string{error ? rasm_metal_error_message_read(error.get()) : fallback}};
 }
+
+constexpr auto guided(Fixture_spec spec) noexcept -> bool { return spec.kind == rasm_metal_denoise_kind_beauty; }
 
 constexpr auto wall_albedo(float across) noexcept -> std::array<float, 3> {
     return across < 0.22F ? std::array{0.78F, 0.24F, 0.20F} : across > 0.78F ? std::array{0.22F, 0.74F, 0.30F} : std::array{0.68F, 0.66F, 0.62F};
@@ -185,8 +193,8 @@ auto request_of(const Scene& scene, const Frame& frame) noexcept -> rasm_metal_d
     return rasm_metal_denoise_request{
         .image_buffer = (__bridge void*)frame.color,
         .output_buffer = (__bridge void*)scene.output,
-        .albedo_buffer = scene.spec.use_albedo ? (__bridge void*)scene.albedo : nullptr,
-        .normal_buffer = scene.spec.use_normal ? (__bridge void*)scene.normal : nullptr,
+        .albedo_buffer = guided(scene.spec) ? (__bridge void*)scene.albedo : nullptr,
+        .normal_buffer = guided(scene.spec) ? (__bridge void*)scene.normal : nullptr,
         .width = scene.width,
         .height = scene.height,
         .input_scale = 0.0F,
@@ -212,6 +220,12 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
                : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
 }
 
+auto sync(const Session& session) -> std::expected<void, std::string> {
+    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
+    const auto status = rasm_metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
+    return checked_status(status, error, "rasm_metal_denoiser_sync failed");
+}
+
 auto execute_request(const Session& session, const rasm_metal_denoise_request& request) -> std::expected<void, std::string> {
     std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
     const auto status = rasm_metal_denoiser_execute(session.denoiser.get(), &request, std::out_ptr(error));
@@ -221,12 +235,6 @@ auto execute_request(const Session& session, const rasm_metal_denoise_request& r
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto sync(const Session& session) -> std::expected<void, std::string> {
-    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
-    const auto status = rasm_metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
-    return checked_status(status, error, "rasm_metal_denoiser_sync failed");
-}
 
 auto submit(Fixture& fixture) -> std::expected<void, std::string> {
     return execute_request(fixture.session, fixture.requests[fixture.submitted % fixture.requests.size()]).transform([&fixture] { ++fixture.submitted; });
@@ -258,14 +266,14 @@ auto timing_of(const Session& session) -> std::expected<Queue_timing, std::strin
     });
 }
 
-auto fixture_of(const benchmark::State& state, Fixture_spec spec, std::size_t frames) -> std::expected<Fixture, std::string> {
+auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expected<Fixture, std::string> {
     const auto width = static_cast<std::uint32_t>(state.range(0));
     const auto height = static_cast<std::uint32_t>(state.range(1));
     return test::metal::select_device()
         .transform_error(described)
         .and_then([&](id<MTLDevice> _Nonnull device) {
             return session_of(device).and_then([&](Session session) {
-                return scene_of(device, width, height, spec, frames).transform([&](Scene scene) {
+                return scene_of(device, width, height, spec, alternating_frames).transform([&](Scene scene) {
                     auto requests = scene.frames | std::views::transform([&](const Frame& frame) { return request_of(scene, frame); }) | std::ranges::to<std::vector>();
                     return Fixture{.session = std::move(session), .scene = std::move(scene), .requests = std::move(requests)};
                 });
@@ -291,8 +299,7 @@ auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_ite
     verify_oracle(state, matched, "OIDN output differs from the digest its frame produced before the loop");
     const double mse = std::ranges::fold_left(fixture.expected, 0.0, [](double held, const Oracle& oracle) { return held + oracle.denoised_mse; }) / static_cast<double>(fixture.expected.size());
     const std::size_t alloc_after = fixture.scene.device.currentAllocatedSize;
-    const std::size_t aux_planes = (fixture.scene.spec.use_albedo ? 1UZ : 0UZ) + (fixture.scene.spec.use_normal ? 1UZ : 0UZ);
-    const std::size_t bytes_per_frame = fixture.scene.pixels() * fixture.scene.bytes_per_pixel * (2U + aux_planes);
+    const std::size_t bytes_per_frame = fixture.scene.pixels() * fixture.scene.bytes_per_pixel * (guided(fixture.scene.spec) ? 4UZ : 2UZ);
     state.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(state.iterations()) * static_cast<double>(per_iteration * fixture.scene.pixels()) / 1.0e6, benchmark::Counter::kIsRate};
     state.counters["denoised_mse"] = benchmark::Counter{mse};
     state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(fixture.scene.resource_bytes)};

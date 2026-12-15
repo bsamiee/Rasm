@@ -20,7 +20,7 @@ else()
     set(ledger_kind SHARED)
 endif()
 add_library(rasm-bench-ledger ${ledger_kind} ledger.cpp)
-target_sources(rasm-bench-ledger PRIVATE trace.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ledger.h)
+target_sources(rasm-bench-ledger PRIVATE FILE_SET private_headers TYPE HEADERS FILES trace.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ledger.h)
 target_link_libraries(rasm-bench-ledger PRIVATE xxHash::xxhash)
 
 add_library(
@@ -35,7 +35,7 @@ add_library(
 target_link_libraries(rasm-bench PUBLIC benchmark::benchmark magic_enum::magic_enum xxHash::xxhash PRIVATE rasm-bench-ledger cpptrace::cpptrace glaze::glaze)
 target_sources(
     rasm-bench
-    PRIVATE call_sites.hpp
+    PRIVATE FILE_SET private_headers TYPE HEADERS FILES call_sites.hpp
     PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES barriers.hpp deterministic_lcg.hpp host.hpp measurement.hpp metric.hpp oracle.hpp reading.hpp runner.hpp
 )
 
@@ -52,7 +52,7 @@ if(APPLE)
     enable_language(OBJCXX)
     find_library(foundation_framework Foundation NO_CACHE REQUIRED)
     find_library(iokit_framework IOKit NO_CACHE REQUIRED)
-    target_sources(rasm-bench-ledger PRIVATE trace_apple.cpp objc_traffic.hpp)
+    target_sources(rasm-bench-ledger PRIVATE trace_apple.cpp PRIVATE FILE_SET private_headers FILES objc_traffic.hpp)
     target_sources(rasm-bench PRIVATE host_apple.mm)
     target_link_libraries(rasm-bench PRIVATE "${foundation_framework}" "${iokit_framework}")
     set(counting_variable DYLD_INSERT_LIBRARIES)

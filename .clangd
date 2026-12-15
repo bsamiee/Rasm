@@ -60,7 +60,7 @@ CompileFlags:
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
 Diagnostics:
-    Suppress: [warn_func_effect_calls_func_without_effect, warn_unused_member_function]
+    Suppress: [warn_func_effect_calls_func_without_effect, warn_unused_const_variable, warn_unused_member_function]
     MissingIncludes: Strict
     Includes:
         AnalyzeAngledIncludes: true

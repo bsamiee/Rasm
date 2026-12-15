@@ -22,6 +22,7 @@ add_executable(
     present.mm
     pipeline.mm
 )
+target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET HEADERS FILES cases.hpp images.hpp)
 target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${imaging_library}")
 target_compile_definitions(rasm-imaging-shaders-bench PRIVATE "RASM_IMAGING_METALLIB=\"${imaging_library}\"")
 target_link_libraries(rasm-imaging-shaders-bench PRIVATE rasm-imaging-shaders rasm-bench rasm-bench-metal)

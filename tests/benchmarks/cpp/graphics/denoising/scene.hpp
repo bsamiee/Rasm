@@ -37,12 +37,6 @@
 
 namespace rasm::bench::denoising {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-inline constexpr std::uint32_t denoising_seed = 0x51A0'2026U;
-inline constexpr std::size_t channels_per_pixel = 4U;
-inline constexpr std::size_t alternating_frames = 2U;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Frame {
@@ -96,13 +90,11 @@ struct Fixture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto sync(const Session& session) -> std::expected<void, std::string>;
-
 auto submit(Fixture& fixture) -> std::expected<void, std::string>;
 
 auto timing_of(const Session& session) -> std::expected<Queue_timing, std::string>;
 
-auto fixture_of(const benchmark::State& state, Fixture_spec spec, std::size_t frames) -> std::expected<Fixture, std::string>;
+auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expected<Fixture, std::string>;
 
 auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration, std::size_t alloc_before) -> void;
 
@@ -111,8 +103,8 @@ inline auto reported(benchmark::State& state, std::expected<void, std::string> o
     return outcome;
 }
 
-auto run_fixture(benchmark::State& state, Fixture_spec spec, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
-    const auto measured = fixture_of(state, spec, frames).and_then([&](Fixture fixture) {
+auto run_fixture(benchmark::State& state, Fixture_spec spec, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
+    const auto measured = fixture_of(state, spec).and_then([&](Fixture fixture) {
         const std::size_t alloc_before = fixture.scene.device.currentAllocatedSize;
         return body(fixture).transform([&] { verify(state, fixture, per_iteration, alloc_before); });
     });
