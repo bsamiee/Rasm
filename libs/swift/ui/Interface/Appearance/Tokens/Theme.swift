@@ -1,7 +1,5 @@
-private import AppKit
 internal import Color
 internal import Foundation
-internal import Observation
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -51,57 +49,103 @@ public struct ThemeUniforms: Equatable, Hashable, Sendable, BitwiseCopyable {
 }
 
 public struct Theme: Equatable, Sendable {
+    // --- [STORAGE]
+
+    private struct Values: Equatable, Sendable {
+        var typography: Typography
+        var elevation: Elevation
+        var motion: MotionScale
+        var surface: SurfaceConfiguration
+        var controls: ControlMetrics
+        var panels: PanelMetrics
+        var spacing: SpacingScale?
+        var radii: CornerRadii?
+        var metrics = MetricsOverride()
+    }
+
+    private final class Storage: Equatable, Sendable {
+        let values: Values
+        let spacing: SpacingScale
+        let radii: CornerRadii
+
+        init(_ values: Values) {
+            self.values = values
+            spacing = (values.spacing ?? values.surface.defaultDensity.spacingScale).with(item: values.metrics.itemSpacing, contentPadding: values.metrics.contentPadding)
+            radii = (values.radii ?? values.surface.defaultDensity.cornerRadii).with(fixedRadius: values.metrics.cornerRadius)
+        }
+
+        static func == (lhs: Storage, rhs: Storage) -> Bool { lhs === rhs || lhs.values == rhs.values }
+    }
+
+    private var storage: Storage
+
+    private var values: Values {
+        get { storage.values }
+        set { storage = Storage(newValue) }
+    }
+
     // --- [PRESETS]
 
     public static let `default` = Self()
-    public static let system = Self(colors: Palette(standardScheme: Palette.default.standardScheme, highContrastScheme: Palette.default.highContrastScheme, accent: .system, usesNativeColors: true))
+    public static let system = Self(colors: .system)
 
     // --- [NAMESPACES]
 
     public var colors: Palette
-    public var typography: Typography
+    public var typography: Typography {
+        get { values.typography }
+        set { values.typography = newValue }
+    }
     public var spacing: SpacingScale {
-        get { (spacingOverride ?? surface.defaultDensity.spacingScale).with(item: metrics.itemSpacing, contentPadding: metrics.contentPadding) }
+        get { storage.spacing }
         set {
-            spacingOverride = newValue
-            metrics.itemSpacing = nil
-            metrics.contentPadding = nil
+            var updated = values
+            updated.spacing = newValue
+            updated.metrics.itemSpacing = nil
+            updated.metrics.contentPadding = nil
+            values = updated
         }
     }
     public var radii: CornerRadii {
-        get { (radiiOverride ?? surface.defaultDensity.cornerRadii).with(fixedRadius: metrics.cornerRadius) }
+        get { storage.radii }
         set {
-            radiiOverride = newValue
-            metrics.cornerRadius = nil
+            var updated = values
+            updated.radii = newValue
+            updated.metrics.cornerRadius = nil
+            values = updated
         }
     }
-    public var elevation: Elevation
-    public var motion: MotionScale
-    public var surface: SurfaceConfiguration
-    public var controls: ControlMetrics
-    public var panels: PanelMetrics
-
-    private var spacingOverride: SpacingScale?
-    private var radiiOverride: CornerRadii?
-    private var metrics = MetricsOverride()
+    public var elevation: Elevation {
+        get { values.elevation }
+        set { values.elevation = newValue }
+    }
+    public var motion: MotionScale {
+        get { values.motion }
+        set { values.motion = newValue }
+    }
+    public var surface: SurfaceConfiguration {
+        get { values.surface }
+        set { values.surface = newValue }
+    }
+    public var controls: ControlMetrics {
+        get { values.controls }
+        set { values.controls = newValue }
+    }
+    public var panels: PanelMetrics {
+        get { values.panels }
+        set { values.panels = newValue }
+    }
 
     public init(
         colors: Palette = .default, typography: Typography = Typography(), spacing: SpacingScale? = nil, radii: CornerRadii? = nil, elevation: Elevation = .standard, motion: MotionScale = .standard,
         surface: SurfaceConfiguration = .default, controls: ControlMetrics = .standard, panels: PanelMetrics = .standard
     ) {
         self.colors = colors
-        self.typography = typography
-        self.spacingOverride = spacing
-        self.radiiOverride = radii
-        self.elevation = elevation
-        self.motion = motion
-        self.surface = surface
-        self.controls = controls
-        self.panels = panels
+        storage = Storage(Values(typography: typography, elevation: elevation, motion: motion, surface: surface, controls: controls, panels: panels, spacing: spacing, radii: radii))
     }
 
     public init(accent: SwiftUI.Color) {
-        var palette = Self.system.colors
+        var palette = Palette.system
         palette.accentSource = .fixed(AdaptiveColor(accent))
         self.init(colors: palette)
     }
@@ -109,16 +153,19 @@ public struct Theme: Equatable, Sendable {
     public func surfaceShape(_ tier: SurfaceRadiusTier) -> ConcentricRectangle { ConcentricRectangle(corners: cornerPolicy(for: tier).cornerStyle, isUniform: true) }
 
     mutating func apply(_ updates: MetricsOverride) {
+        var updated = values
         switch updates.density {
         case let density?:
-            surface.defaultDensity = density
-            spacingOverride = nil
-            radiiOverride = nil
+            updated.surface.defaultDensity = density
+            updated.spacing = nil
+            updated.radii = nil
         case nil: break
         }
-        metrics = MetricsOverride(
-            itemSpacing: updates.itemSpacing ?? metrics.itemSpacing, contentPadding: updates.contentPadding ?? metrics.contentPadding, cornerRadius: updates.cornerRadius ?? metrics.cornerRadius)
-        surface.usesConcentricCorners = surface.usesConcentricCorners && updates.cornerRadius == nil
+        updated.metrics = MetricsOverride(
+            itemSpacing: updates.itemSpacing ?? updated.metrics.itemSpacing, contentPadding: updates.contentPadding ?? updated.metrics.contentPadding,
+            cornerRadius: updates.cornerRadius ?? updated.metrics.cornerRadius)
+        updated.surface.usesConcentricCorners = updated.surface.usesConcentricCorners && updates.cornerRadius == nil
+        values = updated
     }
 
     func cornerPolicy(for tier: SurfaceRadiusTier) -> SurfaceCornerPolicy {
@@ -133,7 +180,8 @@ public struct Theme: Equatable, Sendable {
     }
 
     public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
-        let channel = { (role: Palette.Role) in colors[role].color(in: environment).linearDisplayP3SIMD4 }
+        let resolved = colors.resolved(in: environment)
+        let channel = { (role: Palette.Role) in resolved[role].linearDisplayP3SIMD4 }
         let pixelLength = environment.pixelLength
         let contrast = environment.colorSchemeContrast
         let validPixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1.0
@@ -145,46 +193,11 @@ public struct Theme: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor @Observable private final class SystemColorObserver {
-    static let shared = SystemColorObserver()
-
-    private(set) var colors: Palette.SystemColors
-
-    @ObservationIgnored private var tokens: [NotificationCenter.ObservationToken] = []
-
-    private init() {
-        colors = Palette.SystemColors(accent: Self.sample())
-        let center = NotificationCenter.default
-        tokens = [
-            center.addObserver(of: NSColor.self, for: .systemColorsDidChange) { [weak self] _ in self?.refresh() },
-            center.addObserver(of: NSApplication.self, for: .didBecomeActive) { [weak self] _ in self?.refresh() }
-        ]
-    }
-
-    private func refresh() { colors = Palette.SystemColors(accent: Self.sample(), reusing: colors) }
-
-    private static func sample() -> AdaptiveColor {
-        let fallback = AdaptiveColor(SwiftUI.Color(nsColor: .controlAccentColor))
-        func color(in name: NSAppearance.Name, fallback: PerceptualColor) -> PerceptualColor {
-            var sample: PerceptualColor?
-            NSAppearance(named: name)?.performAsCurrentDrawingAppearance { sample = PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) }
-            return sample ?? fallback
-        }
-        return AdaptiveColor(
-            light: color(in: .aqua, fallback: fallback.light), dark: color(in: .darkAqua, fallback: fallback.dark),
-            lightIncreasedContrast: color(in: .accessibilityHighContrastAqua, fallback: fallback.lightIncreasedContrast),
-            darkIncreasedContrast: color(in: .accessibilityHighContrastDarkAqua, fallback: fallback.darkIncreasedContrast))
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension EnvironmentValues {
     @Entry package var configuredTheme: Theme = .system
     @Entry public var themeAccent: AdaptiveColor?
-    @Entry var systemColors: Palette.SystemColors?
 
     public var theme: Theme {
         get {
@@ -202,21 +215,19 @@ extension EnvironmentValues {
     }
 }
 
-private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorObserver.shared.colors) } }
-
 private struct MotionPolicyScope: ViewModifier {
     @Environment(\.motionPolicy) private var policy
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme.motion) private var motion
 
     func body(content: Content) -> some View {
-        let reduced = theme.motion.reducedCrossfadeAnimation
+        let reduced = motion.reducedCrossfadeAnimation
         content.transaction { transaction in policy.apply(to: &transaction, reducedAnimation: reduced) }
     }
 }
 
 private struct MotionAnimationModifier<Value: Equatable>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme.motion) private var motion
 
     let animation: (MotionScale) -> Animation?
     let value: Value
@@ -224,9 +235,8 @@ private struct MotionAnimationModifier<Value: Equatable>: ViewModifier {
     let isTracking: Bool
 
     func body(content: Content) -> some View {
-        let scale = theme.motion
-        let requested = animation(scale)
-        let reduced = scale.reducedCrossfadeAnimation
+        let requested = animation(motion)
+        let reduced = motion.reducedCrossfadeAnimation
         return content.transaction(value: value) { transaction in
             transaction = policy.resolving(transaction, animation: requested, fallback: fallback, isTracking: isTracking, reducedAnimation: reduced)
         }
@@ -234,8 +244,6 @@ private struct MotionAnimationModifier<Value: Equatable>: ViewModifier {
 }
 
 extension View {
-    package func observingSystemColors() -> some View { modifier(SystemColorHost()) }
-
     public func motionPolicy(_ policy: MotionPolicy) -> some View { modifier(MotionPolicyScope()).transformEnvironment(\.requestedMotionPolicy) { inherited in inherited = max(inherited, policy) } }
 
     public func motionAnimation(_ token: MotionScale.Token, value: some Equatable, fallback: MotionFallback = .fade, isTracking: Bool = false) -> some View {

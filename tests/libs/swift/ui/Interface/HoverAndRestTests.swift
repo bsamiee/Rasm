@@ -1,8 +1,6 @@
-internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Interface
-internal import SwiftUI
 internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,40 +76,5 @@ struct HoverAndRestTests {
         let immediate = HoverIntentState(isAllowed: true).next(on: .pointerChanged(inside: true), dwell: .immediate)
         expectNoDifference(immediate.engagementChanged, true)
         expectNoDifference(immediate.scheduleDelay, nil)
-    }
-
-    @Test @MainActor func trackingHoverOptionsViewAndSampleEmitExpectedPhases() throws {
-        let options: NSTrackingArea.Options = [.activeInKeyWindow, .inVisibleRect, .assumeInside]
-        var samples: [TrackingHoverSample] = []
-        let view = TrackingHoverView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), options: options) { sample in samples.append(sample) }
-        expectNoDifference(view.options, options.union([.mouseEnteredAndExited, .mouseMoved]))
-        #expect(view.isFlipped)
-        let hitTestIgnored = view.hitTest(NSPoint(x: 10, y: 10)) == nil
-        #expect(hitTestIgnored)
-
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = view
-        defer { window.contentView = nil }
-
-        let enter = unsafe NSEvent.enterExitEvent(
-            with: .mouseEntered, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0,
-            userData: nil)
-        let enterEvent = try #require(enter)
-        let move = NSEvent.mouseEvent(
-            with: .mouseMoved, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1.0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 0, pressure: 0)
-        let moveEvent = try #require(move)
-        view.mouseEntered(with: enterEvent)
-        view.mouseEntered(with: enterEvent)
-        view.mouseMoved(with: moveEvent)
-        view.isTrackingEnabled = false
-        view.resetTracking()
-
-        expectNoDifference(
-            samples,
-            [
-                TrackingHoverSample(phase: .entered(CGPoint(x: 12, y: 76)), modifiers: [.option]), TrackingHoverSample(phase: .moved(CGPoint(x: 12, y: 76)), modifiers: [.option]),
-                TrackingHoverSample(phase: .moved(CGPoint(x: 12, y: 76)), modifiers: [.option]), TrackingHoverSample(phase: .exited, modifiers: [])
-            ])
-        #expect(!view.isInside)
     }
 }

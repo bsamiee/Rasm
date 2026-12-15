@@ -145,7 +145,13 @@ public struct Typography: Codable, Hashable, Sendable {
 
     // --- [FONTS]
 
+    private struct Measured: Hashable, Sendable {
+        let font: Font
+        let context: Font.Context
+    }
+
     private static let validatedFontCache = Mutex(BoundedCache<String, (matches: Bool, fixedPitch: Bool)>(capacity: 256))
+    private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
 
     public var largeTitle: Font { font(for: .largeTitle) }
     public var title: Font { font(for: .title) }
@@ -179,9 +185,21 @@ public struct Typography: Codable, Hashable, Sendable {
         }
     }
 
-    public func opticalCapHeight(for role: Role, in context: Font.Context) -> CGFloat {
-        let resolved = font(for: role).resolve(in: context)
-        return CTFontGetCapHeight(resolved.ctFont)
+    public func opticalCapHeight(for role: Role, in context: Font.Context) -> CGFloat { Self.measured(font(for: role), in: context).capHeight }
+
+    static func lineHeight(of font: Font, in context: Font.Context) -> CGFloat { measured(font, in: context).lineHeight }
+
+    private static func measured(_ font: Font, in context: Font.Context) -> (capHeight: CGFloat, lineHeight: CGFloat) {
+        let key = Measured(font: font, context: context)
+        return measuredFontCache.withLock { cache in
+            cache.touch(key)
+                ?? {
+                    let resolved = font.resolve(in: context).ctFont
+                    let result = (capHeight: CTFontGetCapHeight(resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
+                    cache[key] = result
+                    return result
+                }()
+        }
     }
 
     private static func validatedFont(named postScriptName: String, for role: Role) -> String? {

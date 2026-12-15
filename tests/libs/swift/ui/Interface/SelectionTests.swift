@@ -23,7 +23,7 @@ struct SelectionTests {
 
         let dragging = InteractionState<String>(isEnabled: true, pointer: .dragging, focus: .keyboard, selection: .selected)
         expectNoDifference(dragging.visualPhase, .dragging)
-        expectNoDifference(dragging.surfacePhase, .dragging)
+        expectNoDifference(dragging.pointer, .dragging)
 
         let pressed = InteractionState<String>(isEnabled: true, pointer: .pressed, focus: .keyboard)
         expectNoDifference(pressed.visualPhase, .pressed)

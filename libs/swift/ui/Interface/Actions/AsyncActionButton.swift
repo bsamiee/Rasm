@@ -1,5 +1,4 @@
 public import ConcurrencyExtras
-internal import CoreText
 public import Foundation
 internal import Observation
 public import SwiftUI
@@ -27,21 +26,51 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct ControlFeedback: Hashable, Sendable {
+    public var hovered: SurfaceTier?
+    public var pressed: SurfaceTier?
+    public var release: MotionScale.Token
+
+    public init(hovered: SurfaceTier? = .selection(strength: .hover), pressed: SurfaceTier? = .selection(strength: .pressed), release: MotionScale.Token = .micro) {
+        self.hovered = hovered
+        self.pressed = pressed
+        self.release = release
+    }
+}
+
 public struct ActionPresentation: Equatable, Hashable, Sendable {
     public static let standard = Self()
+    public static let icon = Self(prominence: .subtle, shape: .circle)
 
     public var prominence: ControlProminence
     public var shape: ControlShape
     public var surface: SurfaceTier?
+    public var feedback: ControlFeedback
     public var preservesWidthWhileLoading: Bool
     public var showsProgress: Bool
 
-    public init(prominence: ControlProminence = .standard, shape: ControlShape = .automatic, surface: SurfaceTier? = nil, preservesWidthWhileLoading: Bool = true, showsProgress: Bool = true) {
+    public init(
+        prominence: ControlProminence = .standard, shape: ControlShape = .automatic, surface: SurfaceTier? = nil, feedback: ControlFeedback = ControlFeedback(),
+        preservesWidthWhileLoading: Bool = true, showsProgress: Bool = true
+    ) {
         self.prominence = prominence
         self.shape = shape
         self.surface = surface
+        self.feedback = feedback
         self.preservesWidthWhileLoading = preservesWidthWhileLoading
         self.showsProgress = showsProgress
+    }
+}
+
+public struct ButtonMetrics: Equatable, Sendable {
+    public let font: Font
+    public let padding: CGSize
+    public let minimumDimension: CGFloat
+
+    public init(font: Font, padding: CGSize, minimumDimension: CGFloat) {
+        self.font = font
+        self.padding = padding
+        self.minimumDimension = minimumDimension
     }
 }
 
@@ -185,19 +214,19 @@ extension EnvironmentValues {
     @Entry public var actionPresentation: ActionPresentation = .standard
     @Entry public var actionTriggerCenter: ActionTriggerCenter?
 
-    public var buttonMetrics: (font: Font, padding: CGSize, minimumDimension: CGFloat) {
-        let spacing = theme.spacing
+    public var buttonMetrics: ButtonMetrics {
+        let spacing = configuredTheme.spacing
+        let typography = configuredTheme.typography
         let (horizontal, vertical, font): (CGFloat, CGFloat, Font) =
             switch controlSize {
-            case .mini: (spacing.xs + spacing.xxs, spacing.xxs, theme.typography.caption)
-            case .small: (spacing.sm, spacing.xs, theme.typography.subheadline)
-            case .large: (spacing.lg, spacing.sm, theme.typography.headline)
-            case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, theme.typography.title3)
-            case .regular, _: (spacing.md, spacing.xs + spacing.xxs, theme.typography.body)
+            case .mini: (spacing.xs + spacing.xxs, spacing.xxs, typography.caption)
+            case .small: (spacing.sm, spacing.xs, typography.subheadline)
+            case .large: (spacing.lg, spacing.sm, typography.headline)
+            case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, typography.title3)
+            case .regular, _: (spacing.md, spacing.xs + spacing.xxs, typography.body)
             }
-        let resolved = font.resolve(in: fontResolutionContext).ctFont
-        let height = VerticalTextMetrics.snappedToPixel(CTFontGetAscent(resolved) + CTFontGetDescent(resolved), pixelLength: pixelLength)
-        return (font, CGSize(width: horizontal, height: vertical), max(spacing.xl, height + 2 * vertical))
+        let height = VerticalTextMetrics.snappedToPixel(Typography.lineHeight(of: font, in: fontResolutionContext), pixelLength: pixelLength)
+        return ButtonMetrics(font: font, padding: CGSize(width: horizontal, height: vertical), minimumDimension: max(spacing.xl, height + 2 * vertical))
     }
 }
 
@@ -249,40 +278,45 @@ public struct SurfaceButtonStyle: ButtonStyle {
     private func button(_ configuration: Configuration, in outline: some Shape, square: Bool = false) -> some View {
         let appearance = self.appearance(for: configuration)
         let target = metrics.minimumDimension
+        let isPressed = isEnabled && configuration.isPressed
         let layout = square ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
         let label = layout { configuration.label }.font(metrics.font).foregroundStyle(appearance.foreground).padding(.horizontal, square ? metrics.padding.height : metrics.padding.width).padding(
             .vertical, metrics.padding.height
         ).frame(minWidth: target, minHeight: target)
         return Group {
-            switch appearance.tier {
-            case nil, .some(.selection): label.background { appearance.tier.map { tier in SwiftUI.Color.clear.surface(tier, in: outline).allowsHitTesting(false).accessibilityHidden(true) } }
+            switch appearance.resting {
+            case nil, .some(.selection):
+                label.background { (appearance.wash ?? appearance.resting).map { tier in SwiftUI.Color.clear.surface(tier, in: outline).allowsHitTesting(false).accessibilityHidden(true) } }
             case let tier?: label.surface(tier, in: outline)
             }
-        }.contentShape([.interaction, .focusEffect], outline).interactiveControl(execution: actionExecution, isPressed: configuration.isPressed, in: outline) { state in
-            isHovered = state.pointer == .hovered
-        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(
-            isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0
-        ).motionAnimation(.micro, value: configuration.isPressed)
+        }.contentShape([.interaction, .focusEffect], outline).surfaceInteractionScope(phase: isPressed ? .pressed : .idle, followsPress: false) { isHovered = $0 }.focusEffectDisabled()
+            .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
+                configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
     }
 
     // --- [APPEARANCE]
 
-    private func appearance(for configuration: Configuration) -> (tier: SurfaceTier?, foreground: SwiftUI.Color) {
+    private func appearance(for configuration: Configuration) -> (resting: SurfaceTier?, wash: SurfaceTier?, foreground: SwiftUI.Color) {
         let prominence: ControlProminence =
             switch (configuration.role, presentation.prominence) {
             case (.some(.destructive), _): .destructive
             case (.some(.confirm), .standard): .prominent
             default: presentation.prominence
             }
-        let tier: SurfaceTier? =
+        let resting: SurfaceTier? =
             switch (explicitTier ?? presentation.surface, isEnabled, prominence) {
             case (let explicit?, _, _): explicit
-            case (nil, false, .subtle): nil
+            case (nil, _, .subtle): nil
             case (nil, false, _): .control(interactivity: .passive)
             case (nil, true, .destructive): .accent(theme.colors.destructive)
             case (nil, true, .prominent): .accent(theme.colors.accent)
-            case (nil, true, .subtle): configuration.isPressed ? .selection(strength: .pressed) : isHovered ? .selection(strength: .hover) : nil
             case (nil, true, .standard): .control()
+            }
+        let wash: SurfaceTier? =
+            switch (resting, isEnabled, configuration.isPressed, isHovered) {
+            case (nil, true, true, _): presentation.feedback.pressed
+            case (nil, true, false, true): presentation.feedback.hovered
+            default: nil
             }
         let ink =
             switch (isEnabled, actionExecution, prominence) {
@@ -292,12 +326,12 @@ public struct SurfaceButtonStyle: ButtonStyle {
             case (true, _, _): appearsActive ? theme.colors.primary : theme.colors.secondary
             }
         let foreground =
-            switch tier {
+            switch resting {
             case .some(.accent(let tint)): SwiftUI.Color(theme.colors.foreground(ink, on: tint ?? theme.colors.accent))
             case .some(.opaque(let role)): SwiftUI.Color(theme.colors.foreground(ink, on: theme.colors[role]))
             default: ink.swiftUIColor
             }
-        return (tier, foreground)
+        return (resting, wash, foreground)
     }
 }
 
@@ -323,7 +357,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
     private struct TriggerRegistration: Equatable {
         let id: ActionTriggerID?
         let center: ActionTriggerCenter?
-        let revision: UUID
+        let revision: UUID?
         let isEnabled: Bool
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.center === rhs.center && lhs.revision == rhs.revision && lhs.isEnabled == rhs.isEnabled }
@@ -336,7 +370,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
     private let action: @MainActor (ActionProgress) async throws(Failure) -> Void
     private let onFailure: (@MainActor (Failure) -> Void)?
     private let label: Label
-    private let revision = UUID()
+    private let revision: UUID?
 
     @Environment(\.actionTriggerCenter) private var triggerCenter
     @Environment(\.actionPresentation) private var presentation
@@ -354,6 +388,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
         self.action = action
         self.onFailure = onFailure
         self.label = label()
+        revision = triggerID.map { _ in UUID() }
     }
 
     public init(
@@ -443,7 +478,7 @@ struct CopyFeedbackButton: View {
     let feedbackDuration: Duration
     let action: @MainActor () -> Bool
 
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme.typography) private var typography
     @State private var copied: UUID?
 
     init(_ title: Text, feedbackDuration: Duration = .seconds(2), action: @escaping @MainActor () -> Bool) {
@@ -458,8 +493,12 @@ struct CopyFeedbackButton: View {
         Button {
             copied = action() ? UUID() : nil
         } label: {
-            ActionIconLabel(systemImage: copied == nil ? "doc.on.doc" : "checkmark", title: title).font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
-        }.buttonStyle(.plain).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
+            Label {
+                title
+            } icon: {
+                SystemSymbol(copied == nil ? "doc.on.doc" : "checkmark").resolved.image
+            }.labelStyle(.iconOnly).font(typography.caption)
+        }.buttonStyle(.surface).actionPresentation(.icon).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
             switch copied {
             case let token?:
                 switch await Result(catching: { try await Task.sleep(for: feedbackDuration) }) {

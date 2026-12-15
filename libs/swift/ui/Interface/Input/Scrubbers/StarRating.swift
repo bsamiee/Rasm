@@ -104,11 +104,9 @@ public struct StarRating: View {
                 proxy.size.width
             } action: { width in
                 stripWidth = width
-            }.onHoverIntent(onSample: { sample in hoveredRating = isInteractive && sample.isInside && drag == nil && stripWidth > 0 ? rating(at: sample.location.x) : nil }) { hovering in
-                hoveredRating = hovering ? hoveredRating : nil
-            }.pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal), isEnabled: isInteractive, onTransition: handleDrag).pointerStyle(isInteractive ? .link : nil).focusVisibleRing(
-                isFocused: isFocused
-            ).focusable(isInteractive).focused($isFocused).focusEffectDisabled().onKeyPress(
+            }.onPointerSample { sample in hoveredRating = isInteractive && sample.isInside && drag == nil && stripWidth > 0 ? rating(at: sample.location.x) : nil }.pointerDrag(
+                Drag.Configuration(minimumDistance: 0, axisLock: .horizontal), isEnabled: isInteractive, onTransition: handleDrag
+            ).pointerStyle(isInteractive ? .link : nil).focusVisibleRing(isFocused: isFocused).focusable(isInteractive).focused($isFocused).focusEffectDisabled().onKeyPress(
                 keys: [.leftArrow, .rightArrow, .downArrow, .delete, .home, .end], phases: [.down, .repeat], action: handleKeyPress)
             readout?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
             (canClear ? clearLabel : nil).map { label in FieldClearButton(label: label) { write(0) } }

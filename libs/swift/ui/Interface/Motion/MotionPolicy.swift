@@ -182,7 +182,7 @@ extension View {
 
 private struct MotionAnimationScope<Source: View, Content: View>: View {
     @Environment(\.motionPolicy) private var policy
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme.motion) private var motion
 
     let source: Source
     let animation: (MotionScale) -> Animation?
@@ -191,9 +191,8 @@ private struct MotionAnimationScope<Source: View, Content: View>: View {
     let transform: (PlaceholderContentView<Source>) -> Content
 
     var body: some View {
-        let scale = theme.motion
-        let requested = animation(scale)
-        let reduced = scale.reducedCrossfadeAnimation
+        let requested = animation(motion)
+        let reduced = motion.reducedCrossfadeAnimation
         return source.transaction(
             { transaction in transaction = policy.resolving(transaction, animation: requested, fallback: fallback, isTracking: isTracking, reducedAnimation: reduced) }, body: transform)
     }

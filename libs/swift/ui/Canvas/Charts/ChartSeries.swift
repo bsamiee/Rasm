@@ -2,6 +2,7 @@ internal import Algorithms
 public import Charts
 public import Foundation
 internal import Interface
+internal import Observation
 internal import OrderedCollections
 public import SwiftUI
 
@@ -530,6 +531,16 @@ struct ChartPlotFrames: Equatable {
     func plotPoint(at location: CGPoint) -> CGPoint { CGPoint(x: location.x + container.minX - plot.minX, y: location.y + container.minY - plot.minY) }
 }
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor @Observable final class ChartPlotPointer { var location: CGPoint? }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var chartPlotPointer: ChartPlotPointer? }
+
+extension View { func chartPlotHover(_ isInteractive: Bool) -> some View { modifier(ChartPlotHover(isInteractive: isInteractive)) } }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct ChartInspectionCallout<Body: View>: View {
@@ -553,14 +564,11 @@ struct ChartInspectionCallout<Body: View>: View {
 
 struct ChartPlotHoverOverlay<Revision: Equatable>: View {
     let proxy: ChartProxy
-    let isInteractive: Bool
     let revision: Revision
     let onFramesChange: (ChartPlotFrames?) -> Void
     let onHover: (CGPoint?, ChartPlotFrames?) -> Void
 
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.suppressesPointerHover) private var suppressesHover
-    @State private var location: CGPoint?
+    @Environment(\.chartPlotPointer) private var pointer
 
     private struct Projection: Equatable {
         let location: CGPoint?
@@ -572,16 +580,23 @@ struct ChartPlotHoverOverlay<Revision: Equatable>: View {
         GeometryReader { geometry in
             let frames = proxy.plotFrame.map { anchor in ChartPlotFrames(plot: geometry[anchor], container: geometry[proxy.plotContainerFrame ?? anchor]) }
             let container = frames?.container ?? .zero
-            let admitted = isInteractive && isEnabled && !suppressesHover ? location : nil
-            Color.clear.frame(width: container.width, height: container.height).onTrackingHover(isEnabled: isInteractive && isEnabled, options: [.activeInKeyWindow, .inVisibleRect]) { sample in
-                location = sample.location
-            }.position(x: container.midX, y: container.midY).onChange(of: frames, initial: true) { onFramesChange(frames) }.onChange(
-                of: Projection(location: admitted, frames: frames, revision: revision), initial: true
-            ) { _, current in
+            let location = pointer?.location.map { point in CGPoint(x: point.x - container.minX, y: point.y - container.minY) }
+            Color.clear.onChange(of: frames, initial: true) { onFramesChange(frames) }.onChange(of: Projection(location: location, frames: frames, revision: revision), initial: true) { _, current in
                 let point = current.location.flatMap { CGRect(origin: .zero, size: container.size).contains($0) ? $0 : nil }
                 onHover(point, current.frames)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct ChartPlotHover: ViewModifier {
+    let isInteractive: Bool
+
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var pointer = ChartPlotPointer()
+
+    func body(content: Content) -> some View {
+        content.environment(\.chartPlotPointer, pointer).onPointerSample(isEnabled: isInteractive && appearsActive) { sample in pointer.location = sample.isInside ? sample.location : nil }
     }
 }
 

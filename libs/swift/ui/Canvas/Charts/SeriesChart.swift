@@ -111,10 +111,10 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             }
             selectableChart.chartOverlay { proxy in
                 ChartPlotHoverOverlay(
-                    proxy: proxy, isInteractive: showsHover, revision: model.observations, onFramesChange: { frames in updatePlotFrames(frames, using: proxy) },
+                    proxy: proxy, revision: model.observations, onFramesChange: { frames in updatePlotFrames(frames, using: proxy) },
                     onHover: { point, frames in hovered = point.flatMap { point in frames.flatMap { nearestPosition(at: point, in: $0, using: proxy) } } }
                 ).onChange(of: model.lineViewport?.positions) { updatePlotFrames(plotFrames, using: proxy) }
-            }.focusable(isEnabled).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
+            }.chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
                 keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
             ) { press in navigate(press) }.accessibilityAdjustableAction { direction in
                 switch direction {

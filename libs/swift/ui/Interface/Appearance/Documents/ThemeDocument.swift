@@ -29,6 +29,16 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                 }
         }
 
+        var traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)? {
+            switch self {
+            case .all: nil
+            case .light: (.light, .standard)
+            case .dark: (.dark, .standard)
+            case .lightIncreasedContrast: (.light, .increased)
+            case .darkIncreasedContrast: (.dark, .increased)
+            }
+        }
+
         public var layers: [Self] {
             switch self {
             case .all: [.all]

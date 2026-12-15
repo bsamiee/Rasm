@@ -3,22 +3,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable public enum PointerInteraction: Hashable, CaseIterable, Sendable {
-    case idle
-    case hovered
-    case pressed
-    case dragging
-
-    var surfacePhase: SurfaceInteraction.Phase {
-        switch self {
-        case .idle: .idle
-        case .hovered: .hovered
-        case .pressed: .pressed
-        case .dragging: .dragging
-        }
-    }
-}
-
 @CasePathable public enum SelectionState: Hashable, CaseIterable, Sendable {
     case unselected
     case mixed
@@ -63,14 +47,14 @@ public enum SelectionCueProminence: Equatable, Hashable, Sendable {
 public struct InteractionState<Failure: Sendable>: Sendable {
     public var isEnabled: Bool
     public var appearsActive: Bool
-    public var pointer: PointerInteraction
+    public var pointer: SurfaceInteraction.Phase
     public var focus: FocusModality?
     public var selection: SelectionState
     public var execution: ExecutionState<Failure>
     public var validation: ValidationStatus
 
     public init(
-        isEnabled: Bool = true, appearsActive: Bool = true, pointer: PointerInteraction = .idle, focus: FocusModality? = nil, selection: SelectionState = .unselected,
+        isEnabled: Bool = true, appearsActive: Bool = true, pointer: SurfaceInteraction.Phase = .idle, focus: FocusModality? = nil, selection: SelectionState = .unselected,
         execution: ExecutionState<Failure> = .idle, validation: ValidationStatus = .valid
     ) {
         self.isEnabled = isEnabled
@@ -95,76 +79,88 @@ public struct InteractionState<Failure: Sendable>: Sendable {
         case (true, .idle, _, _, _): .idle
         }
     }
-
-    public var surfacePhase: SurfaceInteraction.Phase { pointer.surfacePhase }
 }
 
 extension InteractionState: Equatable where Failure: Equatable {}
 extension InteractionState: Hashable where Failure: Hashable {}
 
+private struct SurfaceInteractionDemand: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func interactiveControl<Failure: Sendable, Outline: Shape>(
+    public func interactiveControl<Failure: Sendable>(
         execution: ExecutionState<Failure>, selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate,
-        isPressed: Bool? = nil, isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: CornerRadii.regular.control),
+        isPressed: Bool? = nil, isDragging: Bool = false, in shape: some Shape = RoundedRectangle(cornerRadius: CornerRadii.regular.control),
         onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
     ) -> some View {
         modifier(
-            InteractiveSurfaceModifier(
+            InteractiveControlModifier(
                 selection: selection, execution: execution, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, shape: shape,
-                onStateChange: onStateChange)
-        ).windowFocusScope()
+                onStateChange: onStateChange))
     }
 
-    public func interactiveControl<Outline: Shape>(
+    public func interactiveControl(
         selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil,
-        isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
+        isDragging: Bool = false, in shape: some Shape = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
     ) -> some View {
-        let execution: ExecutionState<Never> = .idle
-        return interactiveControl(
-            execution: execution, selection: selection, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape,
+        interactiveControl(
+            execution: ExecutionState<Never>.idle, selection: selection, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape,
             onStateChange: onStateChange)
     }
 
-    public func interactiveSurface<Outline: Shape>(
-        selection: SelectionState = .unselected, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil, isDragging: Bool = false,
-        in shape: Outline = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
-    ) -> some View { interactiveControl(selection: selection, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape, onStateChange: onStateChange) }
-}
+    public func surfaceInteractionScope(
+        in shape: some Shape = Rectangle(), phase: SurfaceInteraction.Phase = .idle, followsPress: Bool = true, dwell: HoverDwell = .immediate, onHover: (@MainActor (Bool) -> Void)? = nil
+    ) -> some View {
+        modifier(
+            SurfaceInteractionScope(
+                shape: shape, phase: phase, intent: onHover.map { PointerHoverResponse.Intent(dwell: dwell, action: $0) }, press: followsPress ? PointerHoverResponse.Press(changed: nil) : nil))
+    }
 
-extension View {
+    public func surfaceInteractionDemand(_ isDemanded: Bool = true) -> some View { preference(key: SurfaceInteractionDemand.self, value: isDemanded) }
+
     public func selectionCue<S: InsettableShape>(_ isSelected: Bool, in shape: S, prominence: SelectionCueProminence = .automatic) -> some View {
-        modifier(SelectionCueModifier(isSelected: isSelected, prominence: prominence) { color, width in shape.strokeBorder(color, lineWidth: width) })
+        selectionCue(isSelected, prominence) { color, width in shape.strokeBorder(color, lineWidth: width) }
     }
 
     public func selectionCue<S: Shape>(_ isSelected: Bool, in shape: S, prominence: SelectionCueProminence = .automatic) -> some View {
-        modifier(SelectionCueModifier(isSelected: isSelected, prominence: prominence) { color, width in shape.stroke(color, lineWidth: width) })
+        selectionCue(isSelected, prominence) { color, width in shape.stroke(color, lineWidth: width) }
+    }
+
+    private func selectionCue<Outline: View>(_ isSelected: Bool, _ prominence: SelectionCueProminence, outline: @escaping @MainActor (AdaptiveColor, CGFloat) -> Outline) -> some View {
+        overlay { isSelected ? SelectionCue(prominence: prominence, outline: outline) : nil }.accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: ViewModifier {
-    @MainActor private final class ChannelRelay {
-        let channel = SurfaceInteractionChannel()
-        var boundsSize: CGSize = .zero
-        var lastSample: PointerSample = .idle
-        var phase: SurfaceInteraction.Phase = .idle
+private struct SurfaceInteractionScope<Outline: Shape>: ViewModifier {
+    let shape: Outline
+    let phase: SurfaceInteraction.Phase
+    var intent: PointerHoverResponse.Intent?
+    var press: PointerHoverResponse.Press?
 
-        func sync(phase nextPhase: SurfaceInteraction.Phase? = nil, sample nextSample: PointerSample? = nil) {
-            phase = nextPhase ?? phase
-            lastSample = nextSample ?? lastSample
-            channel.update(phase == .idle ? .idle : lastSample.surfaceInteraction(in: boundsSize, phase: phase))
-        }
+    @State private var channel: SurfaceInteractionChannel?
 
-        func reset() {
-            lastSample = .idle
-            phase = .idle
-            channel.reset()
-        }
+    func body(content: Content) -> some View {
+        let response = PointerHoverResponse(intent: intent, sampling: channel.map { PointerHoverResponse.Sampling(channel: $0) { _ in } }, press: press)
+        return content.modifier(PointerHoverModifier(shape: shape, coordinateSpace: .local, response: response)).transformEnvironment(\.surfaceInteractionChannel) { inherited in
+            inherited = channel ?? inherited
+        }.onPreferenceChange(SurfaceInteractionDemand.self) { isDemanded in channel = isDemanded ? channel ?? SurfaceInteractionChannel(initial: SurfaceInteraction(phase: phase)) : nil }
+            .transformPreference(SurfaceInteractionDemand.self) { isDemanded in isDemanded = false }.onChange(of: phase) { _, held in
+                switch channel {
+                case let channel?: channel.update(SurfaceInteraction(phase: held, normalizedLocation: channel.current.normalizedLocation, velocity: channel.current.velocity))
+                case nil: break
+                }
+            }
     }
+}
 
+private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: ViewModifier {
     let selection: SelectionState
     let execution: ExecutionState<Failure>
     let validation: ValidationStatus
@@ -177,86 +173,69 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var isSuppressed
+    @State private var isHovered = false
+    @State private var sampledPress = false
+
+    func body(content: Content) -> some View {
+        let allowed = isEnabled && !isSuppressed
+        let held: SurfaceInteraction.Phase =
+            switch (allowed, isDragging, isPressed ?? sampledPress) {
+            case (false, _, _), (true, false, false): .idle
+            case (true, true, _): .dragging
+            case (true, false, true): .pressed
+            }
+        let pointer: SurfaceInteraction.Phase = allowed && isHovered && held == .idle ? .hovered : held
+        let hover = onStateChange.map { _ in PointerHoverResponse.Intent(dwell: dwell) { isHovered = $0 } }
+        let press: PointerHoverResponse.Press? = isPressed == nil ? PointerHoverResponse.Press(changed: onStateChange == nil ? nil : .some({ sampledPress = $0 })) : nil
+        return content.modifier(SurfaceInteractionScope(shape: shape, phase: held, intent: hover, press: press)).pointerStyle(allowed ? pointerStyle : nil).selectionCue(
+            selection == .selected, in: shape
+        ).background {
+            onStateChange.map { report in InteractionStateReporter(pointer: pointer, selection: selection, execution: execution, validation: validation, report: report).windowFocusScope() }
+        }
+    }
+}
+
+private struct InteractionStateReporter<Failure: Sendable>: View {
+    let pointer: SurfaceInteraction.Phase
+    let selection: SelectionState
+    let execution: ExecutionState<Failure>
+    let validation: ValidationStatus
+    let report: @MainActor (InteractionState<Failure>) -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isFocused) private var isFocused
     @Environment(\.resolvedFocusModality) private var focusModality
 
-    @State private var isHovered = false
-    @State private var sampledPress = false
-    @State private var channelRelay = ChannelRelay()
-
-    private func pointerState(hovered: Bool, pressed: Bool) -> PointerInteraction {
-        switch (isEnabled && !isSuppressed, isDragging, isPressed ?? pressed, hovered) {
-        case (false, _, _, _): .idle
-        case (true, true, _, _): .dragging
-        case (true, false, true, _): .pressed
-        case (true, false, false, true): .hovered
-        case (true, false, false, false): .idle
-        }
-    }
-
-    func body(content: Content) -> some View {
-        let resolvedState = InteractionState(
-            isEnabled: isEnabled, appearsActive: appearsActive, pointer: pointerState(hovered: isHovered, pressed: sampledPress), focus: isFocused ? focusModality : nil, selection: selection,
-            execution: execution, validation: validation)
-        let executionKey: ExecutionState<Never?> =
+    var body: some View {
+        let focus: FocusModality? = isFocused ? focusModality : nil
+        let outcome: ExecutionState<Never?> =
             switch execution {
             case .idle: .idle
             case .running(let progress): .running(progress: progress)
             case .succeeded: .succeeded
             case .failed: .failed(nil)
             }
-        let key = InteractionState(
-            isEnabled: resolvedState.isEnabled, appearsActive: resolvedState.appearsActive, pointer: resolvedState.pointer, focus: resolvedState.focus, selection: resolvedState.selection,
-            execution: executionKey, validation: resolvedState.validation)
-        let phase = resolvedState.surfacePhase
-        let pressChanged: (@MainActor (Bool) -> Void)? =
-            switch isPressed {
-            case nil:
-                { pressed in
-                    sampledPress = pressed
-                    channelRelay.sync(phase: pointerState(hovered: isHovered, pressed: pressed).surfacePhase)
-                }
-            case .some: nil
-            }
-        content.onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            channelRelay.boundsSize = size
-            channelRelay.sync()
-        }.modifier(
-            PointerHoverModifier(
-                coordinateSpace: .local, dwell: dwell, shape: shape,
-                engagementChanged: { engaged in
-                    isHovered = engaged
-                    channelRelay.sync(phase: pointerState(hovered: engaged, pressed: sampledPress).surfacePhase)
-                }, perform: { sample in channelRelay.sync(sample: sample) }, pressChanged: pressChanged)
-        ).pointerStyle(isEnabled && !isSuppressed ? pointerStyle : nil).selectionCue(selection == .selected, in: shape).environment(\.surfaceInteractionChannel, channelRelay.channel).onChange(
-            of: key, initial: true
-        ) { _, _ in onStateChange?(resolvedState) }.onChange(of: phase, initial: true) { _, updatedPhase in channelRelay.sync(phase: updatedPhase) }.onChange(of: isPressed == nil) {
-            sampledPress = false
-        }.onDisappear {
-            isHovered = false
-            sampledPress = false
-            channelRelay.reset()
-        }
+        let key = InteractionState(isEnabled: isEnabled, appearsActive: appearsActive, pointer: pointer, focus: focus, selection: selection, execution: outcome, validation: validation)
+        Color.clear.onChange(of: key, initial: true) {
+            report(InteractionState(isEnabled: isEnabled, appearsActive: appearsActive, pointer: pointer, focus: focus, selection: selection, execution: execution, validation: validation))
+        }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
-private struct SelectionCueModifier<Outline: View>: ViewModifier {
-    let isSelected: Bool
+private struct SelectionCue<Outline: View>: View {
     let prominence: SelectionCueProminence
     let outline: @MainActor (AdaptiveColor, CGFloat) -> Outline
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.theme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.theme.colors) private var colors
+    @Environment(\.configuredTheme.controls) private var controls
 
-    func body(content: Content) -> some View {
-        let showsCue = isSelected && (prominence == .always || differentiateWithoutColor)
-        let color = appearsActive ? theme.colors.accent : theme.colors.muted
-        let width = theme.controls.focusRingWidth(for: colorSchemeContrast)
-        content.overlay { (showsCue ? color : nil).map { color in outline(color, width).allowsHitTesting(false).accessibilityHidden(true) } }.accessibilityAddTraits(isSelected ? .isSelected : [])
+    var body: some View {
+        (prominence == .always || differentiateWithoutColor ? appearsActive ? colors.accent : colors.muted : nil).map { color in
+            outline(color, controls.focusRingWidth(for: contrast)).allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }

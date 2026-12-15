@@ -172,15 +172,7 @@ public struct ThemeEditor<Preview: View>: View {
         }
     }
 
-    private var appearance: (ColorScheme, ColorSchemeContrast) {
-        switch layer {
-        case .all: (systemScheme, systemContrast)
-        case .light: (.light, .standard)
-        case .dark: (.dark, .standard)
-        case .lightIncreasedContrast: (.light, .increased)
-        case .darkIncreasedContrast: (.dark, .increased)
-        }
-    }
+    private var appearance: (ColorScheme, ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
 
     private func colorPicker(_ title: LocalizedStringResource, selection: Binding<PerceptualColor>) -> some View {
         let (scheme, contrast) = appearance

@@ -58,6 +58,29 @@ internal import Keyboard
     isolated deinit { cancel() }
 }
 
+@MainActor final class MouseMoveDelivery {
+    private static let active = NSMapTable<NSWindow, MouseMoveDelivery>.weakToWeakObjects()
+    private weak var window: NSWindow?
+    private let originallyEnabled: Bool
+
+    static func acquire(for window: NSWindow) -> MouseMoveDelivery {
+        active.object(forKey: window)
+            ?? {
+                let delivery = MouseMoveDelivery(window: window)
+                active.setObject(delivery, forKey: window)
+                return delivery
+            }()
+    }
+
+    private init(window: NSWindow) {
+        self.window = window
+        originallyEnabled = window.acceptsMouseMovedEvents
+        window.acceptsMouseMovedEvents = true
+    }
+
+    isolated deinit { window?.acceptsMouseMovedEvents = originallyEnabled }
+}
+
 enum WindowInputInterruption {
     case window
     case visibility

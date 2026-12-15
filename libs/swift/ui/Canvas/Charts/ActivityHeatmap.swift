@@ -188,13 +188,13 @@ public struct ActivityHeatmap: View {
             }
         }.chartOverlay { proxy in
             ChartPlotHoverOverlay(
-                proxy: proxy, isInteractive: showsHover, revision: dates,
+                proxy: proxy, revision: dates,
                 onFramesChange: { frames in
                     let weekWidth = max(theme.spacing.sm, cellMetric)
                     let width = frames?.container.width ?? 0
                     visibleWeekCount = max(1, Int(exactly: (width / weekWidth).rounded(.down)) ?? 1)
                 }, onHover: { point, frames in hovered = point.flatMap { location in frames.flatMap { cell(at: $0.plotPoint(at: location), in: cells, using: proxy)?.date } } })
-        }.chartXAxis {
+        }.chartPlotHover(showsHover).chartXAxis {
             AxisMarks(values: months.keys.elements) { tick in
                 switch tick.as(Double.self).flatMap({ months[$0] }) {
                 case let date?: AxisValueLabel { Text(date, format: dateFormat.month(.abbreviated)).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)

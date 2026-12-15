@@ -50,12 +50,12 @@ public struct Histogram: View {
             }.chartXSelection(value: isEnabled ? position : .constant(position.wrappedValue)).chartGesture { proxy in SpatialTapGesture().onEnded { tap in proxy.selectXValue(at: tap.location.x) } }
                 .chartOverlay { proxy in
                     ChartPlotHoverOverlay(
-                        proxy: proxy, isInteractive: showsHover, revision: bins, onFramesChange: { _ in },
+                        proxy: proxy, revision: bins, onFramesChange: { _ in },
                         onHover: { point, frames in
                             let value = point.flatMap { location in frames.flatMap { proxy.value(atX: $0.plotPoint(at: location).x, as: Double.self) } }
                             hovered = value.flatMap(binIndex(containing:)).map { bins[$0].range }
                         })
-                }.focusable(isEnabled).onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end], phases: [.down, .repeat]) { press in
+                }.chartPlotHover(showsHover).focusable(isEnabled).onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end], phases: [.down, .repeat]) { press in
                     switch press.modifiers {
                     case [] where isEnabled:
                         let destination: ClosedRange<Double>? =

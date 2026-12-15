@@ -38,7 +38,7 @@ extension View {
 
     public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ViewBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View {
         let chain = effects()
-        return background { source().surfaceEffect(chain, drivers: drivers, isEnabled: isEnabled).allowsHitTesting(false).accessibilityHidden(true) }
+        return background { source().surfaceEffect(chain, drivers: drivers, isEnabled: isEnabled).allowsHitTesting(false).accessibilityHidden(true) }.surfaceInteractionScope()
     }
 
     public func surfaceEffectBackground(
@@ -63,7 +63,7 @@ extension View {
                 default: EmptyView()
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)
-        }
+        }.surfaceInteractionScope()
     }
 
     public func rippleEffect(
@@ -142,25 +142,21 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.onTrackingHover(isEnabled: tracksHover) { sample in
-            switch tracksHover ? sample : nil {
-            case let sample?: hoverLocation = sample.location
-            case nil: ()
-            }
-        }.simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
-                interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
-            }, isEnabled: tracksDrag
-        ).simultaneousGesture(SpatialTapGesture().onEnded { event in emitRipple(at: event.location) }, isEnabled: motionAllowed && ripple?.onTap == true).onChange(of: trigger) {
-            switch (motionAllowed, ripple) {
-            case (true, let ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
-            default: ()
-            }
-        }.onAppear { appeared = true }.onDisappear {
-            appeared = false
-            hoverLocation = nil
-            updateClock(running: false)
-        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }
+        }.surfaceInteractionDemand(active && !requested.isDisjoint(with: [.hover, .drag])).onPointerSample(isEnabled: tracksHover) { sample in hoverLocation = sample.isInside ? sample.location : nil }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
+                    interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
+                }, isEnabled: tracksDrag
+            ).simultaneousGesture(SpatialTapGesture().onEnded { event in emitRipple(at: event.location) }, isEnabled: motionAllowed && ripple?.onTap == true).onChange(of: trigger) {
+                switch (motionAllowed, ripple) {
+                case (true, let ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
+                default: ()
+                }
+            }.onAppear { appeared = true }.onDisappear {
+                appeared = false
+                hoverLocation = nil
+                updateClock(running: false)
+            }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }
             .task(id: wakeup) {
                 switch wakeup {
                 case let wakeup?:

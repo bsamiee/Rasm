@@ -359,6 +359,7 @@ extension Drag {
     var minimumDistance: CGFloat = 2
     var button: MouseButton = .left
     var cancelsOnEscape = true
+    var recognizesSimultaneously = false
     private(set) var startEvent: NSEvent?
     private(set) var activationEvent: NSEvent?
     private(set) var currentEvent: NSEvent?
@@ -372,6 +373,10 @@ extension Drag {
         defer { currentEvent = previous }
         return projection()
     }
+
+    override func canPrevent(_ other: NSGestureRecognizer) -> Bool { !recognizesSimultaneously && super.canPrevent(other) }
+
+    override func canBePrevented(by other: NSGestureRecognizer) -> Bool { !recognizesSimultaneously && super.canBePrevented(by: other) }
 
     override func reset() {
         super.reset()
@@ -482,24 +487,29 @@ extension View {
         _ configuration: Drag.Configuration = .init(), coordinateSpace: some CoordinateSpaceProtocol = .local, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil,
         onTransition: @escaping @MainActor (Drag.Transition) -> Void
     ) -> some View { modifier(PointerDragModifier(configuration: configuration, coordinateSpace: coordinateSpace, isEnabled: isEnabled, shouldBegin: shouldBegin, onTransition: onTransition)) }
+
+    func pointerPress(coordinateSpace: some CoordinateSpaceProtocol, isEnabled: Bool, onTransition: @escaping @MainActor (Drag.Transition) -> Void) -> some View {
+        modifier(
+            PointerDragModifier(
+                configuration: Drag.Configuration(minimumDistance: 0, cancelsOnEscape: false, allowsSimultaneousRecognition: true), coordinateSpace: coordinateSpace, isEnabled: isEnabled,
+                shouldBegin: { _ in !NSEvent.modifierFlags.contains(.control) }, onTransition: onTransition, reportsInteraction: false))
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier {
     @MainActor private final class Tracker {
-        var drag: Drag
         var boundsSize: CGSize = .zero
+        private var drag = Drag()
         private weak var activeChannel: SurfaceInteractionChannel?
         private let source = UUID()
-
-        init(configuration: Drag.Configuration) { drag = Drag(configuration: configuration) }
 
         isolated deinit { activeChannel?.update(nil, from: source) }
 
         func handleRecognizer(
-            _ recognizer: DragPanRecognizer, coordinateSpace: Space, converter: NSGestureRecognizerRepresentableCoordinateSpaceConverter, channel: SurfaceInteractionChannel?,
-            onTransition: @MainActor (Drag.Transition) -> Void
+            _ recognizer: DragPanRecognizer, configuration: Drag.Configuration, coordinateSpace: Space, converter: NSGestureRecognizerRepresentableCoordinateSpaceConverter,
+            channel: SurfaceInteractionChannel?, onTransition: @MainActor (Drag.Transition) -> Void
         ) {
             switch (recognizer.state, recognizer.startEvent, recognizer.currentEvent) {
             case (let state, let start?, let event?) where state == .began || state == .changed || state == .ended:
@@ -508,6 +518,7 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
                 let projectedStart = recognizer.project(start) { converter.location(in: coordinateSpace) }
                 switch drag.phase {
                 case .idle, .cancelled, .ended:
+                    drag = Drag(configuration: configuration)
                     let began = drag.receive(.began(location: projectedStart, timestamp: start.timestamp, modifiers: EventModifiers(appKitFlags: start.modifierFlags)))
                     let localStart = recognizer.project(start) { converter.localLocation }
                     switch began {
@@ -566,11 +577,6 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
             }
         }
 
-        func updateConfiguration(_ configuration: Drag.Configuration, onTransition: @MainActor (Drag.Transition) -> Void) {
-            cancel(onTransition: onTransition)
-            drag = Drag(configuration: configuration)
-        }
-
         private func emit(_ transition: Drag.Transition, location: CGPoint?, channel: SurfaceInteractionChannel?, onTransition: @MainActor (Drag.Transition) -> Void) {
             let contribution: SurfaceInteraction? =
                 switch (transition.phase, transition.sample, location) {
@@ -593,33 +599,30 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
     let isEnabled: Bool
     let shouldBegin: (@MainActor (CGPoint) -> Bool)?
     let onTransition: @MainActor (Drag.Transition) -> Void
+    var reportsInteraction = true
 
     @Environment(\.isEnabled) private var environmentEnabled
     @Environment(\.suppressesPointerHover) private var isSuppressed
-    @Environment(\.surfaceInteractionChannel) private var channel
-    @State private var tracker: Tracker
-
-    init(configuration: Drag.Configuration, coordinateSpace: Space, isEnabled: Bool, shouldBegin: (@MainActor (CGPoint) -> Bool)?, onTransition: @escaping @MainActor (Drag.Transition) -> Void) {
-        self.configuration = configuration
-        self.coordinateSpace = coordinateSpace
-        self.isEnabled = isEnabled
-        self.shouldBegin = shouldBegin
-        self.onTransition = onTransition
-        _tracker = State(initialValue: Tracker(configuration: configuration))
-    }
-
-    private var activeEnabled: Bool { isEnabled && environmentEnabled && !isSuppressed }
+    @Environment(\.surfaceInteractionChannel) private var inherited
+    @State private var tracker = Tracker()
 
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size.finiteOrZero
-        } action: { size in
-            tracker.boundsSize = size
+        let channel = reportsInteraction ? inherited : nil
+        return content.background {
+            channel.map { _ in
+                Color.clear.onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size.finiteOrZero
+                } action: { size in
+                    tracker.boundsSize = size
+                }.allowsHitTesting(false).accessibilityHidden(true)
+            }
         }.gesture(
             PointerDragGesture(
-                configuration: configuration, coordinateSpace: coordinateSpace, isEnabled: activeEnabled, shouldBegin: shouldBegin,
-                receive: { recognizer, converter in tracker.handleRecognizer(recognizer, coordinateSpace: coordinateSpace, converter: converter, channel: channel, onTransition: onTransition) })
-        ).onChange(of: configuration) { _, updated in tracker.updateConfiguration(updated, onTransition: onTransition) }.onDisappear { tracker.cancel(onTransition: onTransition) }
+                configuration: configuration, coordinateSpace: coordinateSpace, isEnabled: isEnabled && environmentEnabled && !isSuppressed, shouldBegin: shouldBegin,
+                receive: { recognizer, converter in
+                    tracker.handleRecognizer(recognizer, configuration: configuration, coordinateSpace: coordinateSpace, converter: converter, channel: channel, onTransition: onTransition)
+                })
+        ).onChange(of: configuration) { tracker.cancel(onTransition: onTransition) }.onDisappear { tracker.cancel(onTransition: onTransition) }
     }
 }
 
@@ -670,6 +673,7 @@ private struct PointerDragGesture<Space: CoordinateSpaceProtocol>: NSGestureReco
         recognizer.minimumDistance = max(0, configuration.minimumDistance)
         recognizer.button = configuration.button
         recognizer.cancelsOnEscape = configuration.cancelsOnEscape
+        recognizer.recognizesSimultaneously = configuration.allowsSimultaneousRecognition
         recognizer.isCancellableByScrollGesture = configuration.isCancellableByScrollGesture
         recognizer.isEnabled = isEnabled
     }
