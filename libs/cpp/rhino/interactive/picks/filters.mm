@@ -167,23 +167,18 @@ public:
     }
 
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> bool override {
-        return attached_.load(std::memory_order_acquire) == 0U
-               || flags_of(context, ignore_selection, ignore_locking, ignore_visibility)
-                      .transform([&](rasm_rhino_pick_flags flags) { return judge(context, values::borrowed(object), flags); })
-                      .value_or(false);
+        return attached_.load(std::memory_order_acquire) == 0U || judge(context, values::borrowed(object), flags_of(context, ignore_selection, ignore_locking, ignore_visibility));
     }
 
 private:
-    static auto flags_of(const CRhinoPickContext& context, bool ignore_selection, bool ignore_locking, bool ignore_visibility) noexcept -> std::expected<rasm_rhino_pick_flags, values::Rhino_error> {
-        const std::array held{
+    static auto flags_of(const CRhinoPickContext& context, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> rasm_rhino_pick_flags {
+        return values::held_flags(std::array{
             values::Row{.encoded = rasm_rhino_pick_flags_sub_object_selection, .decoded = context.m_bSubSelect},
             values::Row{.encoded = rasm_rhino_pick_flags_pick_groups, .decoded = context.m_bPickGroups},
             values::Row{.encoded = rasm_rhino_pick_flags_ignore_selection, .decoded = ignore_selection},
             values::Row{.encoded = rasm_rhino_pick_flags_ignore_layer_locking, .decoded = ignore_locking},
             values::Row{.encoded = rasm_rhino_pick_flags_ignore_layer_visibility, .decoded = ignore_visibility}
-        };
-        auto stated = held | std::views::filter([](const auto& row) static { return row.decoded; }) | std::views::transform([](const auto& row) static { return std::to_underlying(row.encoded); });
-        return values::flag_set_of(static_cast<rasm_rhino_pick_flags>(std::ranges::fold_left(stated, 0U, std::bit_or{})));
+        });
     }
 
     auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, rasm_rhino_pick_flags flags) const -> bool {

@@ -31,13 +31,6 @@ struct Binding {
     friend auto operator==(const Binding&, const Binding&) -> bool = default;
 };
 
-struct Eased {
-    rasm_rhino_handle list;
-    std::uint32_t component;
-    double target;
-    std::unique_ptr<CRhinoAnimatingDouble> value;
-};
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Focusable {
@@ -180,7 +173,6 @@ public:
     std::vector<Target> targets;
     std::uint64_t layout_revision{};
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
-    std::vector<Eased> eased;
     Gesture gesture;
     std::optional<Part> focus;
     std::optional<Pointer_position> pointer;
@@ -215,7 +207,7 @@ struct Overlays {
 
 auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObject>& object) -> bool;
 
-auto retire(CRhinoUserInterfaceObject& object) -> void;
+auto retire(CRhinoUserInterfaceObject& object) -> bool;
 
 auto add_ui_object(scene::Scene& display, Overlays& overlays, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, values::Rhino_error>;

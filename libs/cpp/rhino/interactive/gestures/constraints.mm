@@ -22,6 +22,7 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/primitives.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
@@ -173,7 +174,15 @@ auto bounds_of(bool stated, const rasm_rhino_bounding_box& bounds) -> std::expec
 
 }
 
-// --- [CONSTRAINTS]
+// --- [SHAPES]
+
+auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
+    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags{})}
+                                   : reader.rows().geometries[rail.geometry].visit(values::Overloaded{
+                                         [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
+                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { __builtin_verbose_trap("rasm-rhino", "rail geometry decoded as a curve holds another class"); }
+                                     });
+}
 
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error> {

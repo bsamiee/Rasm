@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <expected>
+#include <flat_set>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -107,7 +108,7 @@ struct Look {
 };
 
 struct Settings {
-    std::vector<unsigned int> viewports;
+    std::flat_set<unsigned int> viewports;
     std::vector<Look> looks;
     std::vector<ON_ClippingPlaneInfo> clipping;
     std::optional<ON_Interval> depth;
@@ -169,10 +170,8 @@ public:
 
     auto rebind(const CRhinoViewport& from, const CRhinoViewport& to) -> std::expected<void, values::Rhino_error> override {
         return values::require(ReplaceBinding(from, to), values::Rhino_error::declined).transform([&] {
-            const unsigned int bound = to.RuntimeSerialNumber();
-            std::erase(settings_.viewports, from.RuntimeSerialNumber());
-            const auto at = std::ranges::lower_bound(settings_.viewports, bound);
-            settings_.viewports.insert(at, at == settings_.viewports.end() || *at != bound ? 1U : 0U, bound);
+            settings_.viewports.erase(from.RuntimeSerialNumber());
+            settings_.viewports.insert(to.RuntimeSerialNumber());
             std::ranges::for_each(std::array{std::cref(from), std::cref(to)}, [this](const CRhinoViewport& viewport) { refresh(viewport, true); });
         });
     }
@@ -446,11 +445,9 @@ auto settings_of(const rasm_rhino_conduit& spec) -> std::expected<Settings, valu
             std::optional<Lighting> lighting,
             ON::active_space space,
             rasm_rhino_conduit_flags flags) {
-            std::ranges::sort(viewports);
-            viewports.erase(std::ranges::unique(viewports).begin(), viewports.end());
             const auto look_channels = std::ranges::fold_left(looks | std::views::transform(&Look::channels), 0U, std::bit_or{});
             return Settings{
-                .viewports = std::move(viewports),
+                .viewports = std::flat_set<unsigned int>{std::move(viewports)},
                 .looks = std::move(looks),
                 .clipping = std::move(clipping),
                 .depth = depth,
@@ -489,13 +486,6 @@ auto add_conduit(scene::Scene& display, rasm_rhino_handle list, const rasm_rhino
                     [&](rasm_rhino_handle) -> std::expected<std::unique_ptr<scene::Host>, values::Rhino_error> { return std::make_unique<Conduit>(display.weak_from_this(), list, std::move(ready)); });
             });
         });
-}
-
-auto rebind(State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
-    return values::build_from([](const std::shared_ptr<scene::Host>& held, const CRhinoViewport& old_viewport, const CRhinoViewport& new_viewport) { return held->rebind(old_viewport, new_viewport); },
-        state.scene->hosts.find(host),
-        values::present(CRhinoViewport::FromViewportId(from), values::Rhino_error::missing),
-        values::present(CRhinoViewport::FromViewportId(to), values::Rhino_error::missing));
 }
 
 auto extents_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit> { return std::make_unique<Extents>(state); }

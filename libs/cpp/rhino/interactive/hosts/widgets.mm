@@ -350,13 +350,7 @@ public:
         });
     }
 
-    auto BoundingBox() const -> ON_BoundingBox override {
-        const scene::Clock::time_point now = scene::Clock::now();
-        return values::contain(ON_BoundingBox::EmptyBoundingBox, [this, now] {
-            const std::optional<scene::List_access> shown = access();
-            return shown ? scene::bounds_of(*shown->list, std::nullopt, now) : ON_BoundingBox::EmptyBoundingBox;
-        });
-    }
+    auto BoundingBox() const -> ON_BoundingBox override { return BoundingBox(nullptr); }
 
     auto BoundingBox(const CRhinoViewport* viewport) const -> ON_BoundingBox override {
         const scene::Clock::time_point now = scene::Clock::now();

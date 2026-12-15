@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -157,11 +158,11 @@ auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<c
     getter.SetDocument(document);
     getter.AcceptNothing(pressed ? FALSE : TRUE);
     return pressed.transform([&getter](const Settings& settings) { return getter.configure(settings); }).value_or(std::expected<void, values::Rhino_error>{}).and_then([&getter] {
-        return getter.get(scene::Clock::now);
+        return getter.get();
     });
 }
 
-auto Defined_drag::get(decltype(scene::Clock::now)& clock) -> std::expected<Drag_result, values::Rhino_error> {
+auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
     const values::Protected_region region;
     const bool feedback = ObjectList().DisplayFeedbackEnabled();
     show_feedback(true);
@@ -173,7 +174,7 @@ auto Defined_drag::get(decltype(scene::Clock::now)& clock) -> std::expected<Drag
     const Drag_result ended{.result = result, .command = CommandResult(), .number = result == CRhinoGet::number ? std::optional{Number()} : std::nullopt, .view = values::borrowed(View())};
     const auto complete = [&](CRhinoViewport& viewport) {
         const ON_2iPoint window = Point2d();
-        return sample(viewport, Point(), values::borrowed(window == ON_2iPoint::Unset ? nullptr : &window), clock()).and_then([&](const Sampled& final) {
+        return sample(viewport, Point(), values::borrowed(window == ON_2iPoint::Unset ? nullptr : &window), scene::Clock::now()).and_then([&](const Sampled& final) {
             const auto settled = [&](const Sampled& prior) {
                 Pointer held = prior.pointer;
                 held.at = final.pointer.at;
@@ -609,30 +610,39 @@ auto enclose(scene::Scene&, const std::shared_ptr<scene::List>& list, std::uint3
     CRhinoGetPoint getter;
     getter.SetDocument(document.RuntimeSerialNumber());
     const bool drawn = getter.Get2dRectangle(mouse.View(), &corner) == CRhinoGet::rect2d;
-    const auto enclosed = [&](const rasm_rhino_input& input, const CRhinoPickContext& context, const CRhinoDisplayPipeline& pipeline) {
+    const auto picked = [&](const rasm_rhino_input& input, const CRhinoPickContext& context, const CRhinoDisplayPipeline& pipeline) {
+        const scene::Reader reader{*list, scene::evaluation_of(*list, pipeline, now), part};
         const std::span<const rasm_rhino_join> members = scene::slice(list->rows->joins, input.joins);
         const std::vector<std::uint32_t> flags = members | std::views::transform(&rasm_rhino_join::component) | std::ranges::to<std::vector>();
-        return press(list, flags, document.RuntimeSerialNumber()).transform([&](Hold held) {
-            const scene::Reader reader{*list, scene::evaluation_of(*list, pipeline, now), part};
-            const auto places = places_of(reader, input.places) | std::ranges::to<std::vector>();
-            const auto writable = [&](const auto& entry) { return !scene::is_locked(*list->rows, std::get<1>(entry).component); };
-            const auto applied = values::each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
-                const auto& [place, join] = entry;
-                double depth = 0.0;
-                double distance = 0.0;
-                const bool inside = context.PickPoint(reader.placement().frame.sized * place, &depth, &distance);
-                return apply_move(*held, join.component, chooses(scene::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
+        const std::vector<ON_COMPONENT_INDEX> components = scene::enclosed(reader, context);
+        const std::uint64_t defined = list->defined;
+        const std::uint32_t edit = input.edit;
+        const auto writable = [&](const auto& entry) { return !scene::is_locked(*list->rows, std::get<1>(entry).component); };
+        const auto flagged = press(list, flags, document.RuntimeSerialNumber())
+                                 .transform([&](Hold held) {
+                                     const auto places = places_of(reader, input.places) | std::ranges::to<std::vector>();
+                                     const auto applied = values::each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
+                                         const auto& [place, join] = entry;
+                                         double depth = 0.0;
+                                         double distance = 0.0;
+                                         const bool inside = context.PickPoint(reader.placement().frame.sized * place, &depth, &distance);
+                                         return apply_move(*held, join.component, chooses(scene::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
+                                     });
+                                     return finish_move(std::move(held), applied, now);
+                                 })
+                                 .value_or(std::expected<void, values::Rhino_error>{});
+        return result_of(flagged.and_then([&] {
+            return values::each(components, [&](const ON_COMPONENT_INDEX& component) {
+                return list->current(defined) ? raise(*list, {.component = std::bit_cast<rasm_rhino_component_index>(component), .edit = edit, .kind = rasm_rhino_display_event_kind_ran})
+                                              : std::expected<void, values::Rhino_error>{};
             });
-            return result_of(finish_move(std::move(held), applied, now));
-        });
+        }));
     };
     const auto selected = [&](const rasm_rhino_input& input) {
         return values::borrowed(drawn ? getter.View() : nullptr)
             .and_then([&](CRhinoView& view) {
                 return window_pick_of(view, getter.Rectangle2d()).and_then([&](const CRhinoPickContext& context) {
-                    return values::borrowed(view.ActiveViewport().DisplayPipeline()).transform([&](const CRhinoDisplayPipeline& pipeline) {
-                        return enclosed(input, context, pipeline).value_or(getter.CommandResult());
-                    });
+                    return values::borrowed(view.ActiveViewport().DisplayPipeline()).transform([&](const CRhinoDisplayPipeline& pipeline) { return picked(input, context, pipeline); });
                 });
             })
             .value_or(getter.CommandResult());
@@ -702,9 +712,7 @@ auto step_gizmo(scene::Scene& state, const std::shared_ptr<scene::List>& list, s
                  : number.transform([&](double value) { return enter_number(list, value, serial, cursor); }).value_or(std::expected<void, values::Rhino_error>{});
         return result == CRhinoGet::nothing || placed.error_or(values::Rhino_error::declined) != values::Rhino_error::declined ? std::optional{placed} : std::nullopt;
     };
-    const auto proceed = [&](const Drag_result& ended) {
-        return accepts(ended.result) ? advanced(ended.result) : interrupted(ended.command == CRhinoCommand::failure ? values::Rhino_error::failed : values::Rhino_error::declined);
-    };
+    const auto proceed = [&](const Drag_result& ended) { return accepts(ended.result) ? advanced(ended.result) : interrupted(refusal_of(ended.command)); };
     return answer ? proceed(*answer) : interrupted(answer.error());
 }
 

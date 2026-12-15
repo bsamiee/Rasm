@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <expected>
-#include <span>
+#include <ranges>
 #include <vector>
 
 #include "rhino/interactive/hosts/hosts.h"
@@ -18,9 +18,9 @@ namespace rhino::interactive::hosts {
 
 // --- [VIEWPORTS]
 
-inline auto covers(unsigned int document, std::span<const unsigned int> viewports, const CRhinoViewport& viewport) -> bool {
+auto covers(unsigned int document, const std::ranges::random_access_range auto& viewports, const CRhinoViewport& viewport) -> bool {
     return (document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber())
-           && (viewports.empty() || std::ranges::binary_search(viewports, viewport.RuntimeSerialNumber()));
+           && (std::ranges::empty(viewports) || std::ranges::binary_search(viewports, viewport.RuntimeSerialNumber()));
 }
 
 inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {

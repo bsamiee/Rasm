@@ -232,20 +232,20 @@ class Dragger final : public CRhinoGumballDisplayConduit, public gestures::Subje
 public:
     // --- [LIFETIME]
 
-    Dragger(CRhinoGumball base, std::vector<CRhinoObjRef> previews, Steps steps, rasm_rhino_gumball_menu menu)
-        : CRhinoGumballDisplayConduit{base.ActiveSpace()}, start_{std::move(base)}, previews_{std::move(previews)}, steps_{steps}, menu_{menu} {
-        SetBaseGumball(start_);
-        EnableGumballDraw(true);
-    }
+    Dragger(const CRhinoGumball& base, std::vector<CRhinoObjRef> previews, Steps steps, rasm_rhino_gumball_menu menu)
+        : CRhinoGumballDisplayConduit{base.ActiveSpace()}, start_{base}, previews_{std::move(previews)}, steps_{steps}, menu_{menu} {}
 
     // --- [DRAWING]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override {
-        values::contain([&] {
+        return values::contain(true, [&] {
             const auto hovered = channel == CSupportChannels::SC_DRAWOVERLAY ? state_.hovered() : std::nullopt;
-            hovered ? BaseGumball().DrawStaticGumball(pipeline, *hovered) : static_cast<void>(CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate));
+            const auto highlighted = [&](GUMBALL_MODE mode) {
+                BaseGumball().DrawStaticGumball(pipeline, mode);
+                return true;
+            };
+            return hovered ? highlighted(*hovered) : CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate);
         });
-        return true;
     }
 
     auto on_draw(CRhinoDisplayPipeline&, const ON_3dPoint&, scene::Clock::time_point) -> void override {}
@@ -598,7 +598,7 @@ auto end_of(Dragger& dragger, const gestures::Drag_result& answer) -> std::optio
     const auto placed = typed ? answer.number.and_then([&](double number) { return dragger.place(number) ? std::optional{dragger.TotalTransform()} : std::nullopt; }) : answer.transform;
     const bool resting = answer.result == CRhinoGet::nothing || (answer.result == CRhinoGet::point && mode != gb_mode_nothing && mode != gb_mode_menu && !placed);
     return resting                                         ? dragged(dragger.BaseGumball(), ON_Xform::IdentityTransformation, gb_mode_nothing, -1)
-           : !typed && answer.result != CRhinoGet::point   ? std::optional{End{answer.command == CRhinoCommand::failure ? values::Rhino_error::failed : values::Rhino_error::declined}}
+           : !typed && answer.result != CRhinoGet::point   ? std::optional{End{gestures::refusal_of(answer.command)}}
            : mode == gb_mode_nothing || (typed && !placed) ? again()
            : mode == gb_mode_menu                          ? choose()
            : dragger.m_drag_settings.m_bRelocateGumball    ? relocate()
@@ -608,13 +608,16 @@ auto end_of(Dragger& dragger, const gestures::Drag_result& answer) -> std::optio
 auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame frame, const std::vector<std::reference_wrapper<const CRhinoObject>>& objects)
     -> std::expected<rasm_rhino_gumball_drag, values::Rhino_error> {
     const ON::active_space space = objects.empty() ? document.ActiveSpace() : objects.front().get().Attributes().m_space;
-    const auto shown = [&document](CRhinoGumballDisplayConduit& conduit, std::invocable auto drag) {
-        const boost::scope::scope_exit disabled{[&conduit, &document] noexcept {
-            values::contain([&conduit] { conduit.Disable(); });
-            values::contain([&document] { document.Redraw(); });
-        }};
-        conduit.Enable(document.RuntimeSerialNumber());
-        return std::invoke(drag);
+    const auto shown = [&document](CRhinoGumballDisplayConduit& conduit, const CRhinoGumball& base, std::invocable auto drag) {
+        return values::require(conduit.SetBaseGumball(base), values::Rhino_error::declined).and_then([&] {
+            const boost::scope::scope_exit disabled{[&conduit, &document] noexcept {
+                values::contain([&conduit] { conduit.Disable(); });
+                values::contain([&document] { document.Redraw(); });
+            }};
+            conduit.EnableGumballDraw(true);
+            conduit.Enable(document.RuntimeSerialNumber());
+            return std::invoke(drag);
+        });
     };
     return values::require(!document.IsHeadless(), values::Rhino_error::unsupported)
         .and_then([&objects, space] {
@@ -630,12 +633,9 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
                 values::Overloaded{
                     [&](magic_enum::enum_constant<rasm_rhino_gumball_drag_kind_stepped>) -> std::expected<rasm_rhino_gumball_drag, values::Rhino_error> {
                         Dragger dragger{
-                            std::move(base),
-                            objects | std::views::transform([](const CRhinoObject& object) { return CRhinoObjRef{&object}; }) | std::ranges::to<std::vector>(),
-                            options.steps,
-                            options.menu
+                            base, objects | std::views::transform([](const CRhinoObject& object) { return CRhinoObjRef{&object}; }) | std::ranges::to<std::vector>(), options.steps, options.menu
                         };
-                        return shown(dragger, [&] {
+                        return shown(dragger, base, [&] {
                             const auto step = [&] {
                                 const auto answer = gestures::Defined_drag::run(dragger, document.RuntimeSerialNumber());
                                 return answer ? end_of(dragger, *answer) : std::optional{End{answer.error()}};
@@ -646,21 +646,18 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
                     },
                     [&](magic_enum::enum_constant<rasm_rhino_gumball_drag_kind_whole>) -> std::expected<rasm_rhino_gumball_drag, values::Rhino_error> {
                         CRhinoGumballDisplayConduit conduit{space};
-                        conduit.SetBaseGumball(base);
-                        conduit.EnableGumballDraw(true);
-                        return shown(conduit, [&] {
+                        return shown(conduit, base, [&] {
                             CRhinoGumballDragger getter{conduit};
                             getter.SetDocument(document.RuntimeSerialNumber());
                             const CRhinoGet::result answer = getter.DragGumball();
-                            return values::require(answer == CRhinoGet::point, getter.CommandResult() == CRhinoCommand::failure ? values::Rhino_error::failed : values::Rhino_error::declined)
-                                .transform([&conduit] {
-                                    return rasm_rhino_gumball_drag{
-                                        .frame = encode(conduit.Gumball().m_frame),
-                                        .xform = std::bit_cast<rasm_rhino_xform>(conduit.GumballTransform()),
-                                        .mode = conduit.m_pick_result.m_gumball_mode,
-                                        .direction = -1
-                                    };
-                                });
+                            return values::require(answer == CRhinoGet::point, gestures::refusal_of(getter.CommandResult())).transform([&conduit] {
+                                return rasm_rhino_gumball_drag{
+                                    .frame = encode(conduit.Gumball().m_frame),
+                                    .xform = std::bit_cast<rasm_rhino_xform>(conduit.GumballTransform()),
+                                    .mode = conduit.m_pick_result.m_gumball_mode,
+                                    .direction = -1
+                                };
+                            });
                         });
                     }
                 });

@@ -10,9 +10,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <type_traits>
+#include <utility>
 
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/gestures/pointers.hpp"
@@ -114,7 +114,7 @@ private:
 
     explicit Defined_drag(Subject& subject);
 
-    auto get(decltype(scene::Clock::now)& clock) -> std::expected<Drag_result, values::Rhino_error>;
+    auto get() -> std::expected<Drag_result, values::Rhino_error>;
 
     auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, values::Rhino_error>;
 
@@ -157,8 +157,11 @@ auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::
 
 template <std::invocable Step>
 auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
-    auto settled = std::views::iota(std::uint64_t{0}) | std::views::transform([&step](std::uint64_t) { return std::invoke(step); }) | std::views::join;
-    return *settled.begin();
+    auto answer = std::invoke(step);
+    while (!answer) {
+        answer = std::invoke(step);
+    }
+    return *std::move(answer);
 }
 
 auto gizmo(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;

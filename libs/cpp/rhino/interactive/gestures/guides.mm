@@ -8,7 +8,6 @@
 #include <bit>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -16,6 +15,7 @@
 
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -36,22 +36,40 @@ constexpr std::array constraint_flags{
     values::Row{.encoded = rasm_rhino_guide_flags_off_object, .decoded = rasm_rhino_drag_flags_off_object}
 };
 
-constexpr std::uint32_t point_flags =
-    rasm_rhino_guide_flags_through_base | rasm_rhino_guide_flags_projects_snaps | rasm_rhino_guide_flags_shaded_meshes | rasm_rhino_guide_flags_immediate_timeout | rasm_rhino_guide_flags_off_object;
+// --- [MODELS] --------------------------------------------------------------------------
 
-constexpr std::uint32_t object_flags = rasm_rhino_guide_flags_immediate_timeout | rasm_rhino_guide_flags_ignores_history_dependents;
+struct Kind_fields {
+    rasm_rhino_getter_kind kind;
+    std::uint32_t flags;
+    bool points;
+    bool tasks;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIELDS]
 
-auto has_point_fields(const rasm_rhino_getter_guide& guide) -> bool {
-    return guide.geometry != nullptr || guide.constraint != nullptr || guide.base_object != nullptr || guide.excluded != nullptr || guide.draw_bounds != nullptr || guide.preview.units != nullptr
-           || guide.preview.count != 0U;
-}
+constexpr std::array kind_fields{
+    Kind_fields{
+        .kind = rasm_rhino_getter_kind_point,
+        .flags = rasm_rhino_guide_flags_through_base
+                 | rasm_rhino_guide_flags_projects_snaps
+                 | rasm_rhino_guide_flags_shaded_meshes
+                 | rasm_rhino_guide_flags_immediate_timeout
+                 | rasm_rhino_guide_flags_off_object,
+        .points = true,
+        .tasks = false
+    },
+    Kind_fields{.kind = rasm_rhino_getter_kind_object, .flags = rasm_rhino_guide_flags_immediate_timeout | rasm_rhino_guide_flags_ignores_history_dependents, .points = false, .tasks = false},
+    Kind_fields{.kind = rasm_rhino_getter_kind_cancel, .flags = rasm_rhino_guide_flags_none, .points = false, .tasks = true}
+};
 
-auto fits(const rasm_rhino_getter_guide& guide, std::uint32_t flags, bool pointed, bool limited) -> std::expected<void, values::Rhino_error> {
-    return values::require((std::to_underlying(guide.flags) & ~flags) == 0U && (pointed || !has_point_fields(guide)) && (limited || guide.concurrent_tasks == 0), values::Rhino_error::mismatched);
+static_assert(scene::indexed(kind_fields, &Kind_fields::kind));
+
+auto fits(const rasm_rhino_getter_guide& guide, const Kind_fields& taken) -> std::expected<void, values::Rhino_error> {
+    const bool points = guide.geometry != nullptr || guide.constraint != nullptr || guide.base_object != nullptr || guide.excluded != nullptr || guide.draw_bounds != nullptr
+                        || guide.preview.units != nullptr || guide.preview.count != 0U;
+    return values::require((std::to_underlying(guide.flags) & ~taken.flags) == 0U && (taken.points || !points) && (taken.tasks || guide.concurrent_tasks == 0), values::Rhino_error::mismatched);
 }
 
 auto time_out(CRhinoGet& getter, const rasm_rhino_getter_guide& guide) -> void {
@@ -64,15 +82,14 @@ auto time_out(CRhinoGet& getter, const rasm_rhino_getter_guide& guide) -> void {
 auto settings_of(const rasm_rhino_getter_guide& guide) -> std::expected<Settings, values::Rhino_error> {
     return values::build_from(
         [&guide](Constraint constraint, std::optional<CRhinoObjRef> base_object, std::optional<CRhinoObjRef> excluded, std::optional<ON_BoundingBox> bounds) {
-            auto stated = constraint_flags
-                          | std::views::filter([&guide](const auto& row) { return magic_enum::enum_flags_test(guide.flags, row.encoded); })
-                          | std::views::transform([](const auto& row) { return std::to_underlying(row.decoded); });
             return Settings{
                 .constraint = std::move(constraint),
                 .base_object = std::move(base_object),
                 .excluded = std::move(excluded),
                 .draw_bounds = bounds,
-                .flags = static_cast<rasm_rhino_drag_flags>(std::ranges::fold_left(stated, 0U, std::bit_or{}))
+                .flags = values::held_flags(constraint_flags | std::views::transform([&guide](const auto& row) {
+                    return values::Row{.encoded = row.decoded, .decoded = magic_enum::enum_flags_test(guide.flags, row.encoded)};
+                }))
             };
         },
         values::borrowed(guide.constraint)
@@ -91,34 +108,41 @@ auto settings_of(const rasm_rhino_getter_guide& guide) -> std::expected<Settings
 }
 
 auto guide_point(CRhinoGetPoint& getter, const rasm_rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
-    return fits(guide, point_flags, true, false).and_then([&] {
-        return values::build_from(
-            [&](const Settings& settings, const ON_wString& preview) {
-                return aid(settings, getter).transform([&] {
-                    getter.SetStringPreview(preview);
-                    time_out(getter, guide);
-                });
-            },
-            settings_of(guide),
-            values::wide_text(guide.preview));
-    });
+    return values::build_from(
+        [&](const Settings& settings, const ON_wString& preview) {
+            return aid(settings, getter).transform([&] {
+                getter.SetStringPreview(preview);
+                time_out(getter, guide);
+            });
+        },
+        settings_of(guide),
+        values::wide_text(guide.preview));
 }
 
 // --- [OBJECTS]
 
 auto guide_object(CRhinoGetObject& getter, const rasm_rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
-    return fits(guide, object_flags, false, false).transform([&] {
-        getter.EnableIgnoreHistoryDependents(magic_enum::enum_flags_test(guide.flags, rasm_rhino_guide_flags_ignores_history_dependents));
-        time_out(getter, guide);
-    });
+    getter.EnableIgnoreHistoryDependents(magic_enum::enum_flags_test(guide.flags, rasm_rhino_guide_flags_ignores_history_dependents));
+    time_out(getter, guide);
+    return {};
 }
 
 // --- [WAITS]
 
 auto guide_cancel(CRhinoGetCancel& getter, const rasm_rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
-    return fits(guide, rasm_rhino_guide_flags_none, false, true).and_then([&guide] { return values::require(guide.concurrent_tasks >= 0, values::Rhino_error::out_of_range); }).transform([&] {
+    return values::require(guide.concurrent_tasks >= 0, values::Rhino_error::out_of_range).transform([&] {
         const auto limit = [&guide] { return guide.concurrent_tasks > 0 ? std::optional{guide.concurrent_tasks} : std::nullopt; };
         std::ranges::for_each(limit(), [&getter](std::int32_t tasks) { getter.SetMaxConcurrentTasks(tasks); });
+    });
+}
+
+// --- [KINDS]
+
+template <typename Getter>
+auto guided(void* getter, const rasm_rhino_getter_guide& guide, auto (*set)(Getter&, const rasm_rhino_getter_guide&)->std::expected<void, values::Rhino_error>)
+    -> std::expected<void, values::Rhino_error> {
+    return values::present(static_cast<Getter*>(getter), values::Rhino_error::invalid).and_then([&](Getter& held) {
+        return fits(guide, kind_fields[guide.kind]).and_then([&] { return set(held, guide); });
     });
 }
 
@@ -132,23 +156,32 @@ extern "C" rasm_rhino_status rasm_rhino_getter_guide_set(void* getter, const ras
             return values::flag_set_of(stated.flags).and_then([&](rasm_rhino_guide_flags) {
                 return values::visit_enumerator(stated.kind,
                     values::Overloaded{
-                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_point>) {
-                            return values::present(static_cast<CRhinoGetPoint*>(getter), values::Rhino_error::invalid).and_then([&stated](CRhinoGetPoint& held) { return guide_point(held, stated); });
-                        },
-                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_object>) {
-                            return values::present(static_cast<CRhinoGetObject*>(getter), values::Rhino_error::invalid).and_then([&stated](CRhinoGetObject& held) {
-                                return guide_object(held, stated);
-                            });
-                        },
-                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_cancel>) {
-                            return values::present(static_cast<CRhinoGetCancel*>(getter), values::Rhino_error::invalid).and_then([&stated](CRhinoGetCancel& held) {
-                                return guide_cancel(held, stated);
-                            });
-                        }
+                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_point>) { return guided(getter, stated, guide_point); },
+                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_object>) { return guided(getter, stated, guide_object); },
+                        [&](magic_enum::enum_constant<rasm_rhino_getter_kind_cancel>) { return guided(getter, stated, guide_cancel); }
                     });
             });
         },
         values::borrowed(guide));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_number_option_add(void* getter, const rasm_rhino_number_option* option, int32_t* index) noexcept {
+    return values::boundary(
+        values::borrowed(index),
+        [](CRhinoGet& held, const rasm_rhino_number_option& stated) {
+            return values::build_from(
+                [&](const ON_wString& english, const ON_wString& localized, double& value, rasm_rhino_number_format format) {
+                    const int added =
+                        held.AddCommandOptionNumber(CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
+                    return values::require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
+                },
+                values::wide_text(stated.english),
+                values::wide_text(stated.localized),
+                values::present(stated.value, values::Rhino_error::invalid),
+                values::enumerator_of(stated.format));
+        },
+        values::borrowed(static_cast<CRhinoGet*>(getter)),
+        values::borrowed(option));
 }
 
 }

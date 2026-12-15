@@ -25,7 +25,6 @@
 #include "rhino/interactive/hosts/dispatch.hpp"
 #include "rhino/interactive/hosts/hosts.h"
 #include "rhino/interactive/hosts/interactions.hpp"
-#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
@@ -36,50 +35,6 @@
 #include "rhino/values/retirement.hpp"
 
 namespace rhino::interactive::hosts {
-
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr values::Correspondence styles{
-    values::Row{.encoded = AnimationStyle::Linear, .decoded = rasm_rhino_easing_linear},
-    values::Row{.encoded = AnimationStyle::EaseIn, .decoded = rasm_rhino_easing_ease_in},
-    values::Row{.encoded = AnimationStyle::EaseInOut, .decoded = rasm_rhino_easing_ease_in_out}
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto animate(Overlay& overlay, CRhinoUserInterfaceObject& object, scene::List& list, std::optional<CRhinoDoc&> document) -> void {
-    const auto held = [&list](const Eased& entry) { return entry.list == list.handle; };
-    auto begun = scene::indices_of(list.values) | std::views::transform([&list](std::uint32_t component) {
-        const rasm_rhino_transition& transition = list.values[component].transition;
-        return (transition.seconds > 0.0 ? styles.encode(transition.easing) : std::nullopt).transform([component](AnimationStyle style) { return std::pair{component, style}; });
-    }) | std::views::join;
-    std::ranges::for_each(begun, [&](const auto& start) {
-        const auto [component, style] = start;
-        const scene::Value moved = list.values[component];
-        const auto prior = std::ranges::find_if(overlay.eased, [&](const Eased& entry) { return held(entry) && entry.component == component; });
-        Eased& eased = prior == overlay.eased.end() ? overlay.eased.emplace_back(list.handle, component, moved.requested, std::make_unique<CRhinoAnimatingDouble>(moved.current)) : *prior;
-        eased.target = moved.requested;
-        object.Animate(*eased.value, eased.target, moved.transition.seconds, style, document ? &*document : nullptr);
-        scene::track(list, component, eased.value->Value(), eased.target);
-    });
-    const auto edit = list.editing.lock();
-    std::erase_if(overlay.eased, [&](const Eased& entry) {
-        const auto superseded = [&] {
-            const scene::Value& value = list.values[entry.component];
-            return (edit && edit->components.contains(entry.component)) || value.transition.seconds > 0.0 || !scene::identical(value.requested, entry.target);
-        };
-        return held(entry) && (entry.component >= list.values.size() || superseded());
-    });
-    std::ranges::for_each(overlay.eased | std::views::filter(held), [&list](const Eased& entry) {
-        const double shown = entry.value->Value();
-        scene::track(list, entry.component, scene::equal(shown, entry.target) ? entry.target : shown, entry.target);
-    });
-    std::erase_if(overlay.eased, [&](const Eased& entry) { return held(entry) && scene::equal(entry.value->Value(), entry.target); });
-}
-
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -100,14 +55,8 @@ auto Defined_user_interface_object<Base>::draw(CRhinoDisplayPipeline& pipeline, 
     const std::shared_ptr<Overlay> owner = overlay_.lock();
     std::ranges::for_each(values::borrowed(owner.get()), [&](Overlay& shown) {
         shown.last_at = now;
-        const auto document = values::borrowed(pipeline.GetRhinoVP()).and_then([](const CRhinoViewport& viewport) {
-            return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(viewport.DocumentRuntimeSerialNumber()));
-        });
         std::ranges::for_each(targets(), [&](const Target& target) {
-            std::ranges::for_each(scene::access_of(shown.display, target.list), [&](const scene::List_access& access) {
-                animate(shown, *this, *access.list, document);
-                access.draw(pipeline, selection_of(target), now);
-            });
+            std::ranges::for_each(scene::access_of(shown.display, target.list), [&](const scene::List_access& access) { access.draw(pipeline, selection_of(target), now); });
         });
     });
 }
@@ -480,7 +429,6 @@ auto Overlay::detach(rasm_rhino_handle list, std::optional<scene::Clock::time_po
     const auto ending = [&] { return values::borrowed(concerned ? &gesture : nullptr); };
     std::ranges::for_each(ending(), [&](Gesture& held) { abandon(*this, held, timestamp); });
     focus = focus.and_then([list](Part held) { return held.list == list ? std::nullopt : std::optional{held}; });
-    std::erase_if(eased, [list](const Eased& entry) { return entry.list == list; });
     std::erase(lists, ended);
     layout(*this);
 }
@@ -541,9 +489,9 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
     return document != nullptr ? document->AddUserInterfaceObject(object, binding.owner) : binding.document == CRhinoDoc::NullRuntimeSerialNumber && object->RegisterForAllDocuments();
 }
 
-auto retire(CRhinoUserInterfaceObject& object) -> void {
+auto retire(CRhinoUserInterfaceObject& object) -> bool {
     CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(object.DocumentRuntimeSerialNumber());
-    document != nullptr ? static_cast<void>(document->RemoveUserInterfaceObject(object.RuntimeSerialNumber())) : static_cast<void>(object.UnregisterFromAllDocuments());
+    return document != nullptr ? document->RemoveUserInterfaceObject(object.RuntimeSerialNumber()) : object.UnregisterFromAllDocuments();
 }
 
 namespace {

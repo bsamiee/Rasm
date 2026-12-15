@@ -57,4 +57,11 @@ auto add(State& state, rasm_rhino_handle list, const rasm_rhino_host& host, scen
         });
 }
 
+auto rebind(State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
+    return values::build_from([](const std::shared_ptr<scene::Host>& held, const CRhinoViewport& old_viewport, const CRhinoViewport& new_viewport) { return held->rebind(old_viewport, new_viewport); },
+        state.scene->hosts.find(host),
+        values::present(CRhinoViewport::FromViewportId(from), values::Rhino_error::missing),
+        values::present(CRhinoViewport::FromViewportId(to), values::Rhino_error::missing));
+}
+
 }

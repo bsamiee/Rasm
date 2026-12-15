@@ -208,8 +208,6 @@ inline auto stepped(double value, double increment) noexcept -> double {
     return std::isfinite(snapped) ? snapped : value;
 }
 
-auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
-
 auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform;
 
 auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion>;
@@ -263,6 +261,8 @@ auto raise(const scene::List& list, const Event& event) -> std::expected<void, v
 auto notify(const scene::List& list, const Event& event) -> void;
 
 auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result;
+
+constexpr auto refusal_of(CRhinoCommand::result ended) noexcept -> values::Rhino_error { return ended == CRhinoCommand::failure ? values::Rhino_error::failed : values::Rhino_error::declined; }
 
 auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
 

@@ -490,16 +490,6 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
 
 }
 
-// --- [MOTION]
-
-auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags{})}
-                                   : reader.rows().geometries[rail.geometry].visit(values::Overloaded{
-                                         [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
-                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { __builtin_verbose_trap("rasm-rhino", "rail geometry decoded as a curve holds another class"); }
-                                     });
-}
-
 // --- [VALUES]
 
 auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, values::Rhino_error> {

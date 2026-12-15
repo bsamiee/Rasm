@@ -104,6 +104,8 @@ auto constraint_of(const rasm_rhino_constraint& stated, std::invocable auto geom
 
 // --- [SHAPES]
 
+auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
+
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error>;
 
