@@ -18,8 +18,8 @@ public sealed record Twirl(float Falloff = 1f, int Arms = 0) : IEffect<Twirl> {
     public static Twirl Default { get; } = new();
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => QuantityValue.IsZero(Angle.Value) switch {
-            true => Option<PixelPass>.None,
-            false => Some(Resampling.Displaced(input, new Displacement.Twirl((float)Angle.Radians, Radius, Falloff, Arms, (float)ArmOffset.Radians), Center)),
+        => (float)Angle.Radians switch {
+            0f => Option<PixelPass>.None,
+            var turn => Some(Resampling.Displaced(input, new Displacement.Twirl(turn, Radius, Falloff, Arms, (float)ArmOffset.Radians), Center)),
         };
 }

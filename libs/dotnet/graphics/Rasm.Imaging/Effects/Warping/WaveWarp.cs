@@ -28,13 +28,27 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
 
     public static WaveWarp Default { get; } = new();
 
-    public EffectNeeds Needs => Rate switch { 0f => EffectNeeds.None, _ => Clock.Needs };
+    private bool Still => Amount == Vector2.Zero || this is { MinAmplitude: 0f, MaxAmplitude: 0f };
+
+    public EffectNeeds Needs
+        => this switch { { Still: true } or { Rate: 0f } => EffectNeeds.None,
+            _ => Clock.Needs,
+        };
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => this switch { { Amount: { X: 0f, Y: 0f } } or { MinAmplitude: 0f, MaxAmplitude: 0f } => Option<PixelPass>.None,
-            _ => Displacement.Wave.Validated(
-                    Profile, Count, (MinWavelength, MaxWavelength), (MinAmplitude, MaxAmplitude), Amount, (float)Direction.Radians, (float)Spread.Radians,
-                    (float)Phase.Revolutions - Rate * (float)Hold.Held(Clock.At(context)).TotalSeconds, Front.Ring.Map(turn => (turn, Radius)), HashSeed.Of(NoiseStream.WaveWarp, Seed))
+        => Still switch {
+            true => Option<PixelPass>.None,
+            false => Displacement.Wave.Validated(
+                    Profile,
+                    Count,
+                    (MinWavelength, MaxWavelength),
+                    (MinAmplitude, MaxAmplitude),
+                    Amount,
+                    (float)Direction.Radians,
+                    (float)Spread.Radians,
+                    (float)Phase.Revolutions - Rate * (float)Hold.Held(Clock.At(context)).TotalSeconds,
+                    Front.Ring.Map(turn => (turn, Radius)),
+                    HashSeed.Of(NoiseStream.WaveWarp, Seed))
                 .Map(waves => Some(Resampling.Displaced(input, waves, Center))),
         };
 }

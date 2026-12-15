@@ -20,15 +20,23 @@ public sealed record Turbulence(float Rate = 0f, int Seed = 0) : IEffect<Turbule
 
     public static Turbulence Default { get; } = new();
 
-    public EffectNeeds Needs => Rate switch { 0f => EffectNeeds.None, _ => Clock.Needs };
+    private bool Still => Amount == Vector2.Zero;
+
+    public EffectNeeds Needs
+        => this switch { { Still: true } or { Rate: 0f } => EffectNeeds.None,
+            _ => Clock.Needs,
+        };
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Amount switch {
-            { X: 0f, Y: 0f } => Option<PixelPass>.None,
-            _ => Some(Resampling.Displaced(
+        => Still switch {
+            true => Option<PixelPass>.None,
+            false => Some(Resampling.Displaced(
                 input,
                 new Displacement.Turbulence(
-                    new NoiseSource(Basis, ScaleX, ScaleY, 0f, 0f, Rate), Amount, Hold.Held(Clock.At(context)).TotalSeconds, HashSeed.Of(NoiseStream.Turbulence, Seed)),
+                    new NoiseSource(Basis, ScaleX, ScaleY, DriftX: 0f, DriftY: 0f, Evolution: Rate),
+                    Amount,
+                    Hold.Held(Clock.At(context)).TotalSeconds,
+                    HashSeed.Of(NoiseStream.Turbulence, Seed)),
                 UnitPoint.Center.Vector)),
         };
 }
