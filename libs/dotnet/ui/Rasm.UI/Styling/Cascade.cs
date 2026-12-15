@@ -5,6 +5,7 @@ using Rasm.UI.Motion;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
+using Wacton.Unicolour;
 
 namespace Rasm.UI.Styling;
 
@@ -173,7 +174,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
                     Sheet = key.Role.Map(_ => style.Cascaded.Within).Filter(static within => !within.IsEmpty).Map(within => held.Sheet.Combine(new StyleSheet(within))).IfNone(held.Sheet),
                     Enclosing = style,
                     Background = key.Role.Filter(_ => key.Backs).Bind(_ => style.Solid).Bind(style.Color)
-                        .Map(color => color.ToUnicolour().Over(held.Background.ToUnicolour()).ToSKColorF()).IfNone(held.Background),
+                        .Map(color => color.ToUnicolour().Blend(held.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF()).IfNone(held.Background),
                 };
             }, sheeted),
         };
