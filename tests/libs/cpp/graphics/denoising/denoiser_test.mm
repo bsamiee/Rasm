@@ -82,7 +82,8 @@ struct Execution_statuses {
     auto operator==(const Execution_statuses&) const -> bool = default;
 };
 
-constexpr std::array refusals{Request_shape{.width = 0U},
+constexpr std::array refusals{
+    Request_shape{.width = 0U},
     Request_shape{.height = 0U},
     Request_shape{.width = std::numeric_limits<std::uint32_t>::max(), .height = std::numeric_limits<std::uint32_t>::max()},
     Request_shape{.input_scale = -0.01F},
@@ -103,9 +104,11 @@ constexpr std::array refusals{Request_shape{.width = 0U},
     Request_shape{.kind = rasm_metal_denoise_kind_albedo, .albedo = true},
     Request_shape{.input_scale = 0.5F, .kind = rasm_metal_denoise_kind_normal},
     Request_shape{.kind = rasm_metal_denoise_kind_normal, .flags = rasm_metal_denoise_flags_directional},
-    Request_shape{.kind = rasm_metal_denoise_kind_normal, .albedo = true}};
+    Request_shape{.kind = rasm_metal_denoise_kind_normal, .albedo = true}
+};
 
-constexpr std::array accepted{Denoise_case{.shape = {}},
+constexpr std::array accepted{
+    Denoise_case{.shape = {}},
     Denoise_case{.shape = {.albedo = true}},
     Denoise_case{.shape = {.albedo = true, .normal = true}},
     Denoise_case{.shape = {.flags = rasm_metal_denoise_flags_clean_aux, .albedo = true}},
@@ -118,7 +121,8 @@ constexpr std::array accepted{Denoise_case{.shape = {}},
     Denoise_case{.shape = {.quality = rasm_metal_denoise_quality_high}},
     Denoise_case{.shape = {.format = rasm_metal_pixel_format_half4}, .out_of_place = true},
     Denoise_case{.shape = {.input_scale = 0.35F, .format = rasm_metal_pixel_format_half4}, .out_of_place = true},
-    Denoise_case{.shape = {.format = rasm_metal_pixel_format_half4, .flags = rasm_metal_denoise_flags_ldr_srgb}, .out_of_place = true}};
+    Denoise_case{.shape = {.format = rasm_metal_pixel_format_half4, .flags = rasm_metal_denoise_flags_ldr_srgb}, .out_of_place = true}
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -168,7 +172,8 @@ struct Fixture {
     }
 
     auto request(const Request_shape& shape, id<MTLBuffer> image, id<MTLBuffer> output = nil) const -> rasm_metal_denoise_request {
-        return {.image_buffer = (__bridge void*)image,
+        return {
+            .image_buffer = (__bridge void*)image,
             .output_buffer = (__bridge void*)output,
             .albedo_buffer = shape.albedo ? (__bridge void*)albedo : nullptr,
             .normal_buffer = shape.normal ? (__bridge void*)normal : nullptr,
@@ -179,7 +184,8 @@ struct Fixture {
             .kind = shape.kind,
             .quality = shape.quality,
             .flags = shape.flags,
-            .reserved = shape.reserved};
+            .reserved = shape.reserved
+        };
     }
 
     // --- [EXECUTION]
@@ -282,10 +288,12 @@ auto reference_denoise(const Fixture& fixture, const Request_shape& shape, id<MT
     bind("output", output);
     const std::array guides{std::tuple{shape.albedo, "albedo", fixture.albedo}, std::tuple{shape.normal, "normal", fixture.normal}};
     std::ranges::for_each(guides | std::views::filter([](const auto& guide) static { return std::get<0>(guide); }), [&](const auto& guide) { bind(std::get<1>(guide), std::get<2>(guide)); });
-    const std::array options{std::tuple{rasm_metal_denoise_kind_beauty, "hdr", !flagged(rasm_metal_denoise_flags_ldr_srgb)},
+    const std::array options{
+        std::tuple{rasm_metal_denoise_kind_beauty, "hdr", !flagged(rasm_metal_denoise_flags_ldr_srgb)},
         std::tuple{rasm_metal_denoise_kind_beauty, "srgb", flagged(rasm_metal_denoise_flags_ldr_srgb)},
         std::tuple{rasm_metal_denoise_kind_beauty, "cleanAux", flagged(rasm_metal_denoise_flags_clean_aux)},
-        std::tuple{rasm_metal_denoise_kind_lightmap, "directional", flagged(rasm_metal_denoise_flags_directional)}};
+        std::tuple{rasm_metal_denoise_kind_lightmap, "directional", flagged(rasm_metal_denoise_flags_directional)}
+    };
     std::ranges::for_each(
         options | std::views::filter([&shape](const auto& option) { return std::get<0>(option) == shape.kind; }), [&](const auto& option) { filter.set(std::get<1>(option), std::get<2>(option)); });
     filter.set("inputScale", shape.input_scale > 0.0F ? shape.input_scale : std::numeric_limits<float>::quiet_NaN());
@@ -329,10 +337,11 @@ auto matches_reference(const Denoise_case& row) -> void {
 
 TEST_CASE("Denoiser creation refuses a missing queue, handle slot, or foreign digest and clears the caller's handle", "[abi]") {
     @autoreleasepool {
-        const auto [queued, digest, stored, reported] = GENERATE(table<bool, std::uint64_t, bool, bool>({{false, RASM_DENOISING_INTERFACE_DIGEST, true, true},
-            {true, RASM_DENOISING_INTERFACE_DIGEST ^ 1ULL, true, true},
-            {true, RASM_DENOISING_INTERFACE_DIGEST ^ 1ULL, true, false},
-            {true, RASM_DENOISING_INTERFACE_DIGEST, false, true}}));
+        const auto [queued, digest, stored, reported] = GENERATE(table<bool, std::uint64_t, bool, bool>(
+            {{false, RASM_DENOISING_INTERFACE_DIGEST, true, true},
+                {true, RASM_DENOISING_INTERFACE_DIGEST ^ 1ULL, true, true},
+                {true, RASM_DENOISING_INTERFACE_DIGEST ^ 1ULL, true, false},
+                {true, RASM_DENOISING_INTERFACE_DIGEST, false, true}}));
         CAPTURE(queued, digest, stored, reported);
         const Fixture fixture;
         Error_slot error;
@@ -409,10 +418,11 @@ TEST_CASE("Denoise refuses malformed or unsupported requests without writing eit
 
 TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi][gpu]") {
     @autoreleasepool {
-        const auto [channel, member] = GENERATE(table<std::string_view, void* rasm_metal_denoise_request::*>({{"image", &rasm_metal_denoise_request::image_buffer},
-            {"output", &rasm_metal_denoise_request::output_buffer},
-            {"albedo", &rasm_metal_denoise_request::albedo_buffer},
-            {"normal", &rasm_metal_denoise_request::normal_buffer}}));
+        const auto [channel, member] = GENERATE(table<std::string_view, void* rasm_metal_denoise_request::*>(
+            {{"image", &rasm_metal_denoise_request::image_buffer},
+                {"output", &rasm_metal_denoise_request::output_buffer},
+                {"albedo", &rasm_metal_denoise_request::albedo_buffer},
+                {"normal", &rasm_metal_denoise_request::normal_buffer}}));
         const auto delta = GENERATE(-1, 0, 1);
         CAPTURE(channel, delta);
         const Fixture fixture;

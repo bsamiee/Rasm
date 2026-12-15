@@ -84,12 +84,17 @@ auto hold(List& list) noexcept -> void {
 }
 
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
-    return Drag_base{.snapshot = List_snapshot{.rows = list.rows,
-                         .values = list.values | std::views::transform([](const Value& value) {
-                             return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current};
-                         }) | std::ranges::to<std::vector>(),
-                         .interaction = list.interaction},
-        .evaluation = Evaluation{.memos = std::vector<Memo>(evaluation.memos.size()),
+    return Drag_base{
+        .snapshot =
+            List_snapshot{
+                .rows = list.rows,
+                .values = list.values | std::views::transform([](const Value& value) {
+                    return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current};
+                }) | std::ranges::to<std::vector>(),
+                .interaction = list.interaction
+            },
+        .evaluation = Evaluation{
+            .memos = std::vector<Memo>(evaluation.memos.size()),
             .stack = std::vector<double>(evaluation.stack.size()),
             .placements = evaluation.placements,
             .cell_inverses = evaluation.cell_inverses,
@@ -98,7 +103,9 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             .revision = evaluation.revision,
             .dpi = evaluation.dpi,
             .point_size = evaluation.point_size,
-            .viewport = evaluation.viewport}};
+            .viewport = evaluation.viewport
+        }
+    };
 }
 
 auto restore(List& list) noexcept -> void {

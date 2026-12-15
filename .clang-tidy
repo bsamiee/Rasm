@@ -87,8 +87,16 @@ Checks:
     - -readability-named-parameter
     # `performance-unnecessary-value-param` reports a parameter moved into a designated initializer of a type-dependent braced list as only read, and no option exempts that form
     - -performance-unnecessary-value-param
+    # clang-format `InsertBraces` owns braces
+    - -readability-braces-around-statements
+    - -readability-inconsistent-ifelse-braces
+    # clang-format `NumericLiteralCase` owns literal suffix case
+    - -readability-uppercase-literal-suffix
+    # clang-format `EnumTrailingComma` and `ast-grep` `no-trailing-comma` own trailing commas
+    - -readability-trailing-comma
 WarningsAsErrors: '*'
 ImplementationFileExtensions: [c, cc, cpp, cxx, m, mm]
+FormatStyle: file
 
 # --- [CHECK_OPTIONS]
 
@@ -109,6 +117,8 @@ CheckOptions:
     clang-analyzer-optin.performance.Padding:AllowedPad: 0
     clang-analyzer-osx.NumberObjectConversion:Pedantic: true
     cppcoreguidelines-avoid-capturing-lambda-coroutines.AllowExplicitObjectParameters: true
+    # A deleter releasing a C handle consumes it with no `gsl::owner` to name, while raw `new`, `delete`, and C producers stay reported
+    cppcoreguidelines-owning-memory.LegacyResourceConsumers: ''
     cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-const-correctness.WarnPointersAsValues: true
     # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`
@@ -118,9 +128,6 @@ CheckOptions:
     modernize-use-ranges.UseReversePipe: true
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
-    # A trailing comma pins clang-format to one element per line, so lists end without one and wrap by width. Counting a separator after an empty {} as its trailing comma removes required syntax.
-    readability-trailing-comma.MultiLineCommaPolicy: Remove
-    readability-trailing-comma.SingleLineCommaPolicy: Ignore
     # C's `&&` and `||` yield `int`, which `static_assert` in a shared header converts
     readability-implicit-bool-conversion.AllowLogicalOperatorConversion: true
     readability-identifier-length.MinimumVariableNameLength: 2
@@ -740,14 +747,35 @@ CustomChecks:
             Message: 'Fallback is built while the value is present, build it in the arm of a conditional that reads it'
     - Name: tested-optional
       Query: |-
+          let user unless(isExpansionInSystemHeader())
           let optional qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::optional"))))))
           let expected qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::expected"))))))
-          let engaged cxxMemberCallExpr(callee(cxxMethodDecl(anyOf(hasName("has_value"), cxxConversionDecl()))), onImplicitObjectArgument(ignoringParenImpCasts(declRefExpr(to(varDecl().bind("held"))))))
-          let read cxxOperatorCallExpr(hasAnyOverloadedOperatorName("*", "->"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(equalsBoundNode("held")))))))
-          let nullopt expr(hasType(qualType(hasDeclaration(namedDecl(hasName("::std::nullopt_t"))))))
-          let unexpected expr(hasType(qualType(hasDeclaration(namedDecl(hasName("::std::unexpected"))))))
-          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(ignoringParenImpCasts(cxxMemberCallExpr(engaged, onImplicitObjectArgument(hasType(optional))))), hasTrueExpression(hasDescendant(read)), hasFalseExpression(expr(anyOf(nullopt, hasDescendant(nullopt))))).bind("choice")
-          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(ignoringParenImpCasts(cxxMemberCallExpr(engaged, onImplicitObjectArgument(hasType(expected))))), hasTrueExpression(hasDescendant(read)), hasFalseExpression(expr(anyOf(unexpected, hasDescendant(unexpected))))).bind("choice")
+          let held ignoringParenImpCasts(expr(hasType(qualType(anyOf(optional, expected))), anyOf(declRefExpr(to(varDecl().bind("held"))), memberExpr(member(fieldDecl().bind("held"))))))
+          let same ignoringParenImpCasts(expr(anyOf(declRefExpr(to(varDecl(equalsBoundNode("held")))), memberExpr(member(fieldDecl(equalsBoundNode("held")))))))
+          let test cxxMemberCallExpr(callee(cxxMethodDecl(anyOf(hasName("has_value"), cxxConversionDecl()))), onImplicitObjectArgument(held))
+          let present ignoringParenImpCasts(test)
+          let absent ignoringParenImpCasts(unaryOperator(hasOperatorName("!"), hasUnaryOperand(ignoringParenImpCasts(test))))
+          let read expr(anyOf(cxxOperatorCallExpr(hasAnyOverloadedOperatorName("*", "->"), hasArgument(0, same)), cxxMemberCallExpr(callee(cxxMethodDecl(hasName("value"))), onImplicitObjectArgument(same))))
+          let bare ignoringImplicit(ignoringParens(expr(anyOf(read, cxxConstructExpr(argumentCountIs(1), hasArgument(0, ignoringImplicit(ignoringParens(read))))))))
+          let rewrap ignoringImplicit(expr(hasType(qualType(anyOf(optional, expected))), anyOf(cxxConstructExpr(argumentCountIs(1), hasArgument(0, bare)), cxxFunctionalCastExpr(hasSourceExpression(bare)))))
+          let mapped expr(anyOf(read, hasDescendant(read)), unless(bare), unless(rewrap))
+          let choice conditionalOperator(anyOf(allOf(hasCondition(present), hasTrueExpression(mapped)), allOf(hasCondition(absent), hasFalseExpression(mapped))))
+          match conditionalOperator(user, unless(isInTemplateInstantiation()), hasType(optional), hasCondition(hasDescendant(expr(hasType(optional)))), choice).bind("map")
+          match conditionalOperator(user, unless(isInTemplateInstantiation()), hasType(expected), hasCondition(hasDescendant(expr(hasType(expected)))), choice).bind("map")
+          let owning qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(hasAnyName("::std::basic_string", "::std::vector", "::std::map", "::std::shared_ptr", "::std::unique_ptr", "::std::function"))))))
+          let dynamic expr(anyOf(callExpr(), objcMessageExpr(), cxxNewExpr(), lambdaExpr(), cxxConstructExpr(hasType(owning)), declRefExpr(to(varDecl())), memberExpr()))
+          let constant expr(unless(dynamic), unless(hasDescendant(dynamic)))
+          let applied ignoringImplicit(ignoringParens(expr(anyOf(callExpr(unless(cxxOperatorCallExpr()), unless(cxxMemberCallExpr()), argumentCountIs(1), hasArgument(0, bare)), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), argumentCountIs(2), hasArgument(1, bare))))))
+          let taken expr(anyOf(bare, applied))
+          match conditionalOperator(user, unless(isInTemplateInstantiation()), unless(hasType(qualType(anyOf(optional, expected)))), anyOf(allOf(hasCondition(present), hasTrueExpression(taken), hasFalseExpression(constant)), allOf(hasCondition(absent), hasFalseExpression(taken), hasTrueExpression(constant)))).bind("fold")
+          let reached expr(anyOf(read, hasDescendant(read)))
+          let errored expr(anyOf(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("error"))), onImplicitObjectArgument(same)), hasDescendant(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("error"))), onImplicitObjectArgument(same)))))
+          let stepped lambdaExpr(hasDescendant(returnStmt(hasReturnValue(ignoringImplicit(conditionalOperator(user, unless(isInTemplateInstantiation()), unless(hasType(qualType(anyOf(optional, expected)))), anyOf(allOf(hasCondition(present), hasTrueExpression(reached), hasFalseExpression(errored)), allOf(hasCondition(absent), hasFalseExpression(reached), hasTrueExpression(errored)))).bind("step"))))))
+          match cxxMemberCallExpr(user, callee(cxxMethodDecl(hasAnyName("transform", "and_then"), ofClass(classTemplateSpecializationDecl(hasAnyName("::std::optional", "::std::expected"))))), hasArgument(0, ignoringImplicit(anyOf(stepped, declRefExpr(to(varDecl(hasInitializer(ignoringImplicit(stepped)))))))))
       Diagnostic:
-          - BindName: choice
-            Message: 'Optional or expected tested and then read, use `transform` or `and_then`'
+          - BindName: map
+            Message: 'Optional or expected tested and then read into an outcome of its own kind, map it through `transform` or `and_then` and supply the other arm through `or_else` or `transform_error`'
+          - BindName: fold
+            Message: 'Optional or expected tested and then read beside a constant fallback, read it through `value_or`, after `transform` when a function takes the value'
+          - BindName: step
+            Message: 'Expected tested and settled inside a monadic step, return it mapped through `transform` and `or_else` and chain the step through `and_then`'

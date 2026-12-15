@@ -69,7 +69,8 @@ inline auto spots(const thread Spot_parameters& spot, const uint2 fields, const 
     const uint2 position [[thread_position_in_grid]]) {
     const float4 color = frame.read(position);
     const metal::array<uint3, 5> fields{
-        mark_fields(marks.specks.mark, 0U), mark_fields(marks.dirt.mark, 1U), mark_fields(marks.blotches.mark, 2U), mark_fields(marks.scratches, 3U), mark_fields(marks.hairs, 4U)};
+        mark_fields(marks.specks.mark, 0U), mark_fields(marks.dirt.mark, 1U), mark_fields(marks.blotches.mark, 2U), mark_fields(marks.scratches, 3U), mark_fields(marks.hairs, 4U)
+    };
     const Damage_marks local = marks;
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 offset = pixel_offset(position, extent);

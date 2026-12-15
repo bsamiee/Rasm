@@ -36,10 +36,11 @@ auto trim_of(const ON_BrepFace& face, const rasm_rhino_bend_constraint& row) -> 
 auto constraint_of(const ON_BrepFace& face, double tolerance, const rasm_rhino_bend_constraint& row) -> std::expected<ON_BendFaceConstraint, Refusal> {
     ON_BendFaceConstraint held;
     return visit_enumerator(row.kind,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_trim_curve>) -> std::expected<bool, Refusal> {
-                       return build_from(
-                           [&](const ON_BrepTrim& trim, const ON_Curve& curve) { return held.SetCurveConstraint(&trim, &curve, tolerance); }, trim_of(face, row), geometry_of<ON_Curve>(row.geometry));
-                   },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_trim_curve>) -> std::expected<bool, Refusal> {
+                return build_from(
+                    [&](const ON_BrepTrim& trim, const ON_Curve& curve) { return held.SetCurveConstraint(&trim, &curve, tolerance); }, trim_of(face, row), geometry_of<ON_Curve>(row.geometry));
+            },
             [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_trim_surface>) -> std::expected<bool, Refusal> {
                 return build_from([&](const ON_BrepTrim& trim, const ON_Surface& surface) { return held.SetSurfaceConstraint(&trim, &surface, tolerance); },
                     trim_of(face, row),
@@ -66,7 +67,8 @@ auto constraint_of(const ON_BrepFace& face, double tolerance, const rasm_rhino_b
             },
             [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_seam>) -> std::expected<bool, Refusal> {
                 return side_of(row).transform([&](ON_Surface::ISO side) { return held.SetSurfaceSeamFromEndsConstraint(side); });
-            }})
+            }
+        })
         .and_then([](bool accepted) static { return require(accepted, Refusal::invalid); })
         .transform([&] { return held; });
 }
@@ -100,7 +102,8 @@ auto sample_tangents(const CRhinoPolyEdge& polyedge, double normalized) -> std::
         const auto uv = polyedge.SurfaceParameter(parameter);
         const auto* const face = polyedge.FaceAt(parameter);
         const auto* const edge = polyedge.EdgeAt(parameter);
-        return rasm_rhino_edge_tangents{.point = std::bit_cast<rasm_rhino_point>(surface_point),
+        return rasm_rhino_edge_tangents{
+            .point = std::bit_cast<rasm_rhino_point>(surface_point),
             .tangent = std::bit_cast<rasm_rhino_vector>(tangent),
             .binormal = std::bit_cast<rasm_rhino_vector>(binormal),
             .isocurve = std::bit_cast<rasm_rhino_vector>(isocurve),
@@ -114,7 +117,8 @@ auto sample_tangents(const CRhinoPolyEdge& polyedge, double normalized) -> std::
             .dvv = std::bit_cast<rasm_rhino_vector>(dvv),
             .uv = {.x = uv.x, .y = uv.y},
             .face = face == nullptr ? -1 : face->m_face_index,
-            .edge = edge == nullptr ? -1 : edge->m_edge_index};
+            .edge = edge == nullptr ? -1 : edge->m_edge_index
+        };
     });
 }
 

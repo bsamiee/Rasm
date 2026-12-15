@@ -4,125 +4,131 @@ cache_path: .cache/swiftlint
 excluded: [../.artifacts, ../.cache, ../assets, ../**/.archive, ../**/.build, ../**/dist, ../**/node_modules]
 strict: true
 
-# --- [ENABLED_RULES] --------------------------------------------------------------------
+# --- [RULES] ----------------------------------------------------------------------------
 
-only_rules:
-    - accessibility_label_for_image
-    - accessibility_trait_for_button
-    - anonymous_argument_in_multiline_closure
-    - array_init
-    - async_without_await
-    - blanket_disable_command
-    - block_based_kvo
-    - class_delegate_protocol
-    - comma_inheritance
-    - compiler_protocol_init
-    - computed_accessors_order
-    - contains_over_filter_count
-    - contains_over_filter_is_empty
-    - contains_over_first_not_nil
-    - contains_over_range_nil_comparison
-    - deployment_target
-    - discarded_notification_center_observer
-    - discouraged_assert
-    - discouraged_direct_init
-    - discouraged_none_name
-    - duplicate_conditions
-    - duplicate_enum_cases
-    - duplicate_imports
-    - duplicated_key_in_dictionary_literal
-    - dynamic_inline
-    - empty_collection_literal
-    - empty_count
-    - empty_enum_arguments
-    - empty_string
-    - explicit_init
-    - fallthrough
-    - fatal_error_message
-    - file_name_no_space
-    - first_where
-    - flatmap_over_map_reduce
-    - for_where
-    - force_cast
-    - force_try
-    - force_unwrapping
-    - function_default_parameter_at_end
-    - generic_type_name
-    - identical_operands
-    - implicit_optional_initialization
-    - implicitly_unwrapped_optional
-    - invalid_swiftlint_command
-    - invisible_character
-    - is_disjoint
-    - joined_default_parameter
-    - last_where
-    - legacy_cggeometry_functions
-    - legacy_constant
-    - legacy_constructor
-    - legacy_hashing
-    - legacy_multiple
-    - legacy_nsgeometry_functions
-    - legacy_objc_type
-    - legacy_random
-    - legacy_swiftui_aspect_ratio
-    - local_doc_comment
-    - lower_acl_than_parent
-    - modifier_order
+opt_in_rules: [all]
+disabled_rules:
+    # Layout, spacing, and line breaks belong to `swift-format`
+    - attribute_name_spacing
+    - attributes
+    - closing_brace
+    - closure_end_indentation
+    - closure_parameter_position
+    - closure_spacing
+    - collection_alignment
+    - colon
+    - comma
+    - conditional_returns_on_newline
+    - contrasted_opening_brace
+    - function_name_whitespace
+    - indentation_width
+    - leading_whitespace
+    - let_var_whitespace
+    - line_length
+    - literal_expression_end_indentation
+    - multiline_arguments
+    - multiline_arguments_brackets
+    - multiline_call_arguments
+    - multiline_function_chains
+    - multiline_literal_brackets
+    - multiline_parameters
+    - multiline_parameters_brackets
+    - no_space_in_method_call
+    - opening_brace
+    - operator_usage_whitespace
+    - return_arrow_whitespace
+    - statement_position
+    - switch_case_alignment
+    - switch_case_on_newline
+    - trailing_newline
+    - trailing_whitespace
+    - vertical_parameter_alignment
+    - vertical_parameter_alignment_on_call
+    - vertical_whitespace
+    - vertical_whitespace_between_cases
+    # Rewrites belong to `swift-format`, through the rule named beside each
+    - control_statement # NoParensAroundConditions
+    - discouraged_object_literal # NoPlaygroundLiterals
+    - duplicate_imports # OrderedImports
+    - empty_parentheses_with_trailing_closure # NoEmptyTrailingClosureParentheses
+    - extension_access_modifier # NoAccessLevelOnExtensionDeclaration
+    - identifier_name # AlwaysUseLowerCamelCase
+    - implicit_getter # UseSingleLinePropertyGetter
+    - implicit_return # OmitExplicitReturns
+    - multiple_closures_with_trailing_closure # OnlyOneTrailingClosureArgument
+    - no_extension_access_modifier # NoAccessLevelOnExtensionDeclaration
+    - no_fallthrough_only # NoCasesWithOnlyFallthrough
+    - number_separator # GroupNumericLiterals
+    - prefixed_toplevel_constant # AlwaysUseLowerCamelCase
+    - private_over_fileprivate # FileScopedDeclarationPrivacy
+    - redundant_void_return # NoVoidReturnOnFunctionSignature
+    - sorted_imports # OrderedImports
+    - strict_fileprivate # FileScopedDeclarationPrivacy
+    - syntactic_sugar # UseShorthandTypeNames
+    - trailing_comma # multilineTrailingCommaBehavior
+    - trailing_semicolon # DoNotUseSemicolons
+    - type_name # TypeNamesShouldBeCapitalized
+    - unneeded_synthesized_initializer # UseSynthesizedInitializer
+    - unused_optional_binding # UseExplicitNilCheckInConditions
+    - vertical_whitespace_closing_braces # NoEmptyLinesOpeningClosingBraces
+    - vertical_whitespace_opening_braces # NoEmptyLinesOpeningClosingBraces
+    - void_return # ReturnVoidInsteadOfEmptyTuple
+    # Comments and words belong to prose, and file names to hk
+    - comment_spacing
+    - expiring_todo
+    - file_header
+    - file_name
+    - inclusive_language
+    - mark
+    - period_spacing
+    - todo
+    # Size, count, or nesting limits
+    - closure_body_length
+    - cyclomatic_complexity
+    - enum_case_associated_values_count
+    - file_length
+    - function_body_length
+    - function_parameter_count
+    - large_tuple
     - nesting
-    - non_optional_string_data_conversion
-    - notification_center_detachment
-    - nslocalizedstring_require_bundle
-    - ns_number_init_as_function_reference
-    - nsobject_prefer_isequal
-    - orphaned_doc_comment
-    - overridden_super_call
-    - override_in_extension
-    - prefer_asset_symbols
-    - prefer_condition_list
-    - prefer_key_path
-    - prefer_self_type_over_type_of_self
-    - prefer_type_checking
-    - prefer_zero_over_explicit_init
-    - private_swiftui_state
-    - prohibited_super_call
-    - protocol_property_accessors_order
-    - reduce_boolean
-    - redundant_discardable_let
-    - redundant_final
-    - redundant_nil_coalescing
-    - redundant_objc_attribute
-    - redundant_self
-    - redundant_sendable
-    - redundant_set_access_control
-    - redundant_string_enum_value
-    - redundant_type_annotation
-    - self_binding
-    - self_in_property_initialization
-    - shorthand_argument
-    - shorthand_operator
-    - shorthand_optional_binding
-    - sorted_first_last
-    - static_operator
-    - static_over_final_class
-    - superfluous_disable_command
-    - superfluous_else
-    - toggle_bool
-    - unavailable_condition
-    - unavailable_function
-    - unneeded_break_in_switch
-    - unneeded_escaping
-    - unneeded_override
-    - unneeded_parentheses_in_closure_argument
-    - unowned_variable_capture
-    - untyped_error_in_catch
-    - unused_closure_parameter
-    - unused_control_flow_label
-    - unused_enumerated
-    - unused_optional_binding
-    - unused_parameter
-    - unused_setter_value
-    - weak_delegate
-    - yoda_condition
+    - type_body_length
+    # Refuse expression forms: magic literals stay at their one reader, `reduce(into:)` folds through `inout` mutation
+    - no_magic_numbers
+    - reduce_into
+    # Demand a declaration no reader uses
+    - explicit_acl
+    - explicit_enum_raw_value
+    - explicit_top_level_acl
+    - explicit_type_interface
+    - missing_docs
+    - raw_value_for_camel_cased_codable_enum
+    - required_deinit
+    # Ask for a form another owner refuses
+    - object_literal # NoPlaygroundLiterals
+    - pattern_matching_keywords # UseLetInEveryBoundCaseVariable
+    - prefer_nimble # Swift Testing `#expect`
+    - nimble_operator # Swift Testing `#expect`
+    - trailing_closure # OnlyOneTrailingClosureArgument for APIs taking several closures
+    # Report correct code
+    - convenience_type # Macro-attributed types such as `@OptionSet` expand to instances, `no-convenience-type` reads attributes
+    - direct_return # Typed bindings a `switch` expression needs to infer its cases
+    - discouraged_default_parameter # Defaulted parameters of public API
+    - discouraged_optional_boolean # `Bool?` inheriting an environment value when nil
+    - discouraged_optional_collection # Collection absent apart from empty
+    - file_types_order # Sections follow docs/FileOrganization.md
+    - incompatible_concurrency_annotation # Swift 6 public API needs no `@preconcurrency`
+    - no_empty_block # Defaulted closures `= {}` and empty initializers
+    - no_grouping_extension # Same-file extensions holding conformances
+    - one_declaration_per_file # Types sharing one concept in one file
+    - optional_data_string_conversion # `String(decoding:as:)` repairs invalid UTF-8 where the caller wants it
+    - optional_enum_case_matching # Optional tuple patterns, which match only with `?`
+    - prefer_self_in_static_references # Result builder attributes, which `@Self` cannot name
+    - sorted_enum_cases # Case order carries meaning
+    - type_contents_order # Sections follow docs/FileOrganization.md
+    - unhandled_throwing_task # Stored tasks whose cancellation ends a timer
+    - unneeded_throws_rethrows # Typed-throws closures that throw through `try`
+    - variable_shadowing # `if let value` shorthand rebinds the outer name
+    - void_function_in_ternary # Conditionals choosing enum cases or values
 
 # --- [RULE_CONFIGURATION] ---------------------------------------------------------------
 
@@ -134,8 +140,6 @@ legacy_objc_type:
     allowed_types: [NSNumber, NSString, NSURL]
 modifier_order:
     preferred_modifier_order: [acl, setterACL, override, isolation, dynamic, mutators, lazy, final, required, convenience, typeMethods, owned]
-nesting:
-    type_level: 3
 non_optional_string_data_conversion:
     include_variables: true
 shorthand_argument:

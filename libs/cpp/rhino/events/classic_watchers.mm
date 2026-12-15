@@ -19,12 +19,14 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto alias_events = Correspondence{Row{.encoded = rasm_rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
+constexpr auto alias_events = Correspondence{
+    Row{.encoded = rasm_rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
     Row{.encoded = rasm_rhino_alias_event_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
     Row{.encoded = rasm_rhino_alias_event_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
     Row{.encoded = rasm_rhino_alias_event_modified, .decoded = CRhinoEventWatcher::alias_modified},
     Row{.encoded = rasm_rhino_alias_event_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
-    Row{.encoded = rasm_rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}};
+    Row{.encoded = rasm_rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -56,7 +58,8 @@ public:
             return alias_events.encode(event).transform([&](rasm_rhino_alias_event encoded) {
                 const auto previous = borrowed(old_settings);
                 return events::Event{
-                    .value = static_cast<std::uint32_t>(encoded), .previous = previous ? 1U : 0U, .index = alias_index, .flag = previous.transform(&CRhinoCommandAlias::IsInstant).value_or(false)}
+                    .value = static_cast<std::uint32_t>(encoded), .previous = previous ? 1U : 0U, .index = alias_index, .flag = previous.transform(&CRhinoCommandAlias::IsInstant).value_or(false)
+                }
                     .with_groups(&events::Event::text,
                         previous.transform([](const CRhinoCommandAlias& settings) static { return utf16_of(settings.m_alias); }).value_or(std::vector<std::uint16_t>{}),
                         previous.transform([](const CRhinoCommandAlias& settings) static { return utf16_of(settings.m_macro); }).value_or(std::vector<std::uint16_t>{}));

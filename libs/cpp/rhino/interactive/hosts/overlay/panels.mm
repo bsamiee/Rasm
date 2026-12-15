@@ -126,7 +126,8 @@ private:
                          const rasm_rhino_cell_kind kind = cells[index].kind;
                          const auto held = std::ranges::find_if(cells_, [&](const Panel_cell& other) { return other.list == slot.list && other.index == index && other.cell.kind == kind; });
                          return Panel_cell{
-                             .list = slot.list, .index = index, .cell = cells[index], .child = held != cells_.end() ? held->child : cell_of(overlay.shared_from_this(), slot.list, index, kind)};
+                             .list = slot.list, .index = index, .cell = cells[index], .child = held != cells_.end() ? held->child : cell_of(overlay.shared_from_this(), slot.list, index, kind)
+                         };
                      }) | std::ranges::to<std::vector>();
                  })
                | std::views::join
@@ -191,12 +192,14 @@ private:
             const auto vertical = static_cast<ControlVerticalAlignment>(panel.vertical);
             const CRhinoAppSettings& settings = RhinoApp().AppSettings();
             SetLocation(
-                ON_2fPoint{panel.inset.width
-                               + (viewport.ShowWorldAxes() && vertical == ControlVerticalAlignment::Bottom && horizontal == ControlHorizontalAlignment::Left
-                                       ? static_cast<float>(settings.WorldCoordIconAxisSize() + settings.WorldCoordIconLabelSize())
-                                       : 0.0F),
+                ON_2fPoint{
+                    panel.inset.width
+                        + (viewport.ShowWorldAxes() && vertical == ControlVerticalAlignment::Bottom && horizontal == ControlHorizontalAlignment::Left
+                                ? static_cast<float>(settings.WorldCoordIconAxisSize() + settings.WorldCoordIconLabelSize())
+                                : 0.0F),
                     panel.inset.height
-                        + (settings.DisplayViewportTitles() && vertical == ControlVerticalAlignment::Top && horizontal == ControlHorizontalAlignment::Left ? static_cast<float>(look.extent) : 0.0F)},
+                        + (settings.DisplayViewportTitles() && vertical == ControlVerticalAlignment::Top && horizontal == ControlHorizontalAlignment::Left ? static_cast<float>(look.extent) : 0.0F)
+                },
                 horizontal,
                 vertical);
         };

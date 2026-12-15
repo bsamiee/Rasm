@@ -72,7 +72,8 @@ auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64
                 const bool configured = std::ranges::all_of(contexts, [&](CRhinoPickContext& context) {
                     const auto at = transform * fixture.spread_at(static_cast<std::uint32_t>(lcg.next_index(count)));
                     const ON_4iRect box{
-                        static_cast<int>(at.x - pickbox_radius), static_cast<int>(at.y - pickbox_radius), static_cast<int>(at.x + pickbox_radius), static_cast<int>(at.y + pickbox_radius)};
+                        static_cast<int>(at.x - pickbox_radius), static_cast<int>(at.y - pickbox_radius), static_cast<int>(at.x + pickbox_radius), static_cast<int>(at.y + pickbox_radius)
+                    };
                     context.m_view = viewport.ParentView();
                     context.m_pick_style = kind == ON_PickType::PointPick ? CRhinoPickContext::point_pick : CRhinoPickContext::crossing_pick;
                     ON_Xform clip;

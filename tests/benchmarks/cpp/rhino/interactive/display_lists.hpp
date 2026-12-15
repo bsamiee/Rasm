@@ -94,11 +94,13 @@ constexpr auto scalar(double value) noexcept -> rasm_rhino_scalar { return {.con
 constexpr auto parent_of(std::uint32_t part) noexcept -> std::uint32_t { return (part - 1U) / 2U; }
 
 inline auto world_plane(double angle) noexcept -> rasm_rhino_plane {
-    return {.origin = {},
+    return {
+        .origin = {},
         .xaxis = {.x = std::cos(angle), .y = std::sin(angle), .z = 0.0},
         .yaxis = {.x = -std::sin(angle), .y = std::cos(angle), .z = 0.0},
         .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-        .equation = {0.0, 0.0, 1.0, 0.0}};
+        .equation = {0.0, 0.0, 1.0, 0.0}
+    };
 }
 
 inline auto chained(std::uint32_t part, std::uint32_t first, std::uint32_t) -> std::vector<rasm_rhino_operation> {
@@ -112,17 +114,21 @@ inline auto sector_of(Deterministic_lcg& lcg) -> rasm_rhino_primitive {
     const double outer = 2.5 + (lcg.next_unit() * 4.0);
     const double angle = lcg.next_unit() * ON_2PI;
     const double sweep = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
-    return {.data = {.sector = {.plane = world_plane(angle),
-                         .origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)},
-                         .inner = scalar(0.5 * outer),
-                         .outer = scalar(outer),
-                         .from = scalar(0.0),
-                         .to = scalar(sweep),
-                         .start_arrow = 0,
-                         .end_arrow = 0}},
+    return {
+        .data =
+            {.sector =
+                    {.plane = world_plane(angle),
+                        .origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)},
+                        .inner = scalar(0.5 * outer),
+                        .outer = scalar(outer),
+                        .from = scalar(0.0),
+                        .to = scalar(sweep),
+                        .start_arrow = 0,
+                        .end_arrow = 0}},
         .fill = {},
         .kind = rasm_rhino_primitive_kind_sector,
-        .reserved = 0U};
+        .reserved = 0U
+    };
 }
 
 inline auto marker_of(Deterministic_lcg&) -> rasm_rhino_primitive {
@@ -149,7 +155,8 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     return Display_list{
         .parts = std::views::zip_transform(
                      [&lcg, odd_frame](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
-                         return rasm_rhino_part{.frame = world_plane(0.0),
+                         return rasm_rhino_part{
+                             .frame = world_plane(0.0),
                              .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
                              .repeat_offset = {},
                              .shown = scalar(1.0),
@@ -168,7 +175,8 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                              .readout_style = 0U,
                              .frame_kind = index % 2U == 0U ? rasm_rhino_frame_kind_model : odd_frame,
                              .flags = rasm_rhino_part_flags_none,
-                             .reserved = 0U};
+                             .reserved = 0U
+                         };
                      },
                      std::views::indices(count),
                      firsts,
@@ -180,24 +188,29 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
         .values = std::views::indices(components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
         .drags = {},
         .formats = {format},
-        .fonts = {rasm_rhino_font{.family = {.first = 0U, .count = static_cast<std::uint32_t>(font_family.size())},
+        .fonts = {rasm_rhino_font{
+            .family = {.first = 0U, .count = static_cast<std::uint32_t>(font_family.size())},
             .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
             .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
             .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
-            .reserved = 0U}},
-        .styles = {style}};
+            .reserved = 0U
+        }},
+        .styles = {style}
+    };
 }
 
 inline auto draggable(Display_list list) -> Display_list {
     constexpr std::uint32_t axes = 3U;
-    list.motions = {rasm_rhino_motion{.plane = world_plane(0.0),
+    list.motions = {rasm_rhino_motion{
+        .plane = world_plane(0.0),
         .origin = {},
         .spans = {},
         .components = {.first = 0U, .count = axes},
         .rail = 0U,
         .axes = (1U << axes) - 1U,
         .kind = rasm_rhino_motion_kind_translate,
-        .flags = rasm_rhino_motion_flags_none}};
+        .flags = rasm_rhino_motion_flags_none
+    }};
     list.drags.front().motions = {.first = 0U, .count = 1U};
     std::ranges::for_each(list.components | std::views::take(axes), [](rasm_rhino_component& component) { component.range = std::bit_cast<rasm_rhino_interval>(ON_Interval{-1000.0, 1000.0}); });
     return list;
@@ -208,7 +221,8 @@ inline auto with_list(benchmark::State& state, const Display_list& fixture, auto
     const auto session = open_session();
     const auto spec = fixture.spec();
     const rasm_rhino_display_callbacks callbacks{
-        .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases};
+        .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases
+    };
     rasm_rhino_handle handle{};
     const auto added = session && rasm_rhino_display_list_add(session.get(), &spec, callbacks, &handle) == rasm_rhino_status_done ? std::optional{handle} : std::nullopt;
     verify_oracle(state, added.has_value(), "Rhino refused the display list");

@@ -21,7 +21,8 @@
     [MTLPixelFormatASTC_##Width##x##Height##_sRGB] = BLOCK(16, Width, Height), [MTLPixelFormatASTC_##Width##x##Height##_LDR] = BLOCK(16, Width, Height), \
     [MTLPixelFormatASTC_##Width##x##Height##_HDR] = BLOCK(16, Width, Height)
 
-static const pixel_layout layouts[] = {BYTE(R, 1),
+static const pixel_layout layouts[] = {
+    BYTE(R, 1),
     BYTE(RG, 2),
     BYTE(RGB, 3),
     BYTE(RGBA, 4),
@@ -83,7 +84,8 @@ static const pixel_layout layouts[] = {BYTE(R, 1),
     ASTC(10, 8),
     ASTC(10, 10),
     ASTC(12, 10),
-    ASTC(12, 12)};
+    ASTC(12, 12)
+};
 
 #undef ASTC
 #undef SIGNED

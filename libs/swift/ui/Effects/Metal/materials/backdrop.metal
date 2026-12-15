@@ -204,7 +204,8 @@ struct Silk {
         const float3 normal = safe_normalize(float3(-slope, 1.0F));
         const float4 shade = perceptual_mix(record.shadow, record.light, 0.5F + 0.4F * height);
         const Surface_lighting silk{
-            normal, safe_normalize(float3(1.0F, 0.0F, slope.x)), shade.rgb, float3(0.0F, 0.0F, 1.0F), 0.41F, 0.0F, 0.68F, 0.0F, 0.28F, record.sheen, float4(0.0F, 1.0F, 1.0F, 0.0F)};
+            normal, safe_normalize(float3(1.0F, 0.0F, slope.x)), shade.rgb, float3(0.0F, 0.0F, 1.0F), 0.41F, 0.0F, 0.68F, 0.0F, 0.28F, record.sheen, float4(0.0F, 1.0F, 1.0F, 0.0F)
+        };
         const float3 glint = lit_lobe(surface_lobes(silk), float4(-0.32F, -0.22F, 0.91F, 0.45F));
         return float4(shade.rgb * 0.76F + metal::min(glint * record.highlight, 0.55F), shade.a);
     }

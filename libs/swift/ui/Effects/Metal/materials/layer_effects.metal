@@ -74,8 +74,6 @@ struct Edt_line {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LAYER_STYLES]
-
 static inline auto shadow_coverage(const float distance, const float radius) -> float {
     const float reach = metal::max(radius, 0.0F) + 0.5F;
     return 1.0F - metal::smoothstep(-reach, reach, distance);

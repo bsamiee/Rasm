@@ -21,13 +21,14 @@ namespace {
 
 auto refit(const ON_Geometry& geometry, rasm_rhino_fit_kind kind, double tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     return visit_enumerator(kind,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_fit_kind_straighten>) {
-                       const auto* const brep = ON_Brep::Cast(&geometry);
-                       return brep != nullptr ? modify(std::unique_ptr<ON_Brep>{ON_Brep::New(*brep)}, [&](ON_Brep& staged) { return RhinoStraightenBrep(staged, tolerance) > 0; })
-                                              : cast<ON_Surface>(geometry).and_then([&](const ON_Surface& surface) {
-                                                    return modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
-                                                });
-                   },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_fit_kind_straighten>) {
+                const auto* const brep = ON_Brep::Cast(&geometry);
+                return brep != nullptr ? modify(std::unique_ptr<ON_Brep>{ON_Brep::New(*brep)}, [&](ON_Brep& staged) { return RhinoStraightenBrep(staged, tolerance) > 0; })
+                                       : cast<ON_Surface>(geometry).and_then([&](const ON_Surface& surface) {
+                                             return modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
+                                         });
+            },
             [&](magic_enum::enum_constant<rasm_rhino_fit_kind_linearize>) {
                 return cast<ON_NurbsSurface>(geometry).and_then([&](const ON_NurbsSurface& surface) {
                     return modify(std::make_unique<ON_NurbsSurface>(), [&](ON_NurbsSurface& made) { return RhinoMakePiecewiseLinearSurface(surface, tolerance, made); });
@@ -36,18 +37,21 @@ auto refit(const ON_Geometry& geometry, rasm_rhino_fit_kind kind, double toleran
             [&](magic_enum::enum_constant<rasm_rhino_fit_kind_polyline>) {
                 return cast<ON_NurbsCurve>(geometry).and_then(
                     [&](const ON_NurbsCurve& curve) { return modify(std::make_unique<ON_NurbsCurve>(), [&](ON_NurbsCurve& made) { return RhinoMakePiecewiseLinearCurve(curve, tolerance, made); }); });
-            }});
+            }
+        });
 }
 
 auto make_patches(const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_rhino_multiblend& options, ON_SimpleArray<ON_NurbsSurface*>& patches) -> std::expected<void, Refusal> {
     const auto make = [&](const auto&... center) { return require(RhinoMakeMultiBlend(boundaries, center..., options.tolerance, options.spans, options.continuity, patches), Refusal::declined); };
     return visit_enumerator(options.kind,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_multiblend_center_kind_automatic>) { return make(); },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_multiblend_center_kind_automatic>) { return make(); },
             [&](magic_enum::enum_constant<rasm_rhino_multiblend_center_kind_center>) { return point_of(options.center).and_then(make); },
             [&](magic_enum::enum_constant<rasm_rhino_multiblend_center_kind_center_and_normal>) {
                 const auto normal = std::bit_cast<ON_3dVector>(options.normal).UnitVector();
                 return build_from(make, point_of(options.center), require(normal.IsUnitVector(), Refusal::invalid).transform([&] { return normal; }));
-            }});
+            }
+        });
 }
 
 auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_rhino_multiblend& options, ON_SimpleArray<ON_Geometry*>& result) -> std::expected<void, Refusal> {

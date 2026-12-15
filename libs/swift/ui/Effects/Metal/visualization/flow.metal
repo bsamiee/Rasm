@@ -86,10 +86,12 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     const float2 local = float2(side.x * (0.5F * travel + reach), side.y * reach);
     const float2 at = 0.5F * (from + end) + along * local.x + float2(-along.y, along.x) * local.y;
     const float opacity = next.z < 0.0F ? 0.0F : metal::saturate(1.0F - next.z / next.w);
-    return {opacity > 0.0F ? visualization_clip(at, viewport.xy) : float4(2.0F, 2.0F, 0.0F, 1.0F),
+    return {
+        opacity > 0.0F ? visualization_clip(at, viewport.xy) : float4(2.0F, 2.0F, 0.0F, 1.0F),
         premultiply(visualization_ramp(colors, count, travel / metal::max(viewport.w, FLT_MIN))) * opacity,
         local,
-        0.5F * travel};
+        0.5F * travel
+    };
 }
 
 [[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float4& viewport [[buffer(0)]]) -> float4 {

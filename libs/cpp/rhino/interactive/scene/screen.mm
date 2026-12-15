@@ -73,8 +73,10 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
     const bool filled = visible(fill_color);
-    const std::array layers{Layer{.border = halo, .breadth = width + (2.0F * halo_width), .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
-        Layer{.border = stroke, .breadth = stroked ? width : 0.0F, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}};
+    const std::array layers{
+        Layer{.border = halo, .breadth = width + (2.0F * halo_width), .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
+        Layer{.border = stroke, .breadth = stroked ? width : 0.0F, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}
+    };
     std::ranges::for_each(layers | std::views::filter(&Layer::shown),
         [&](const Layer& layer) { pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, layer.border, layer.breadth, layer.face); });
 }
@@ -166,9 +168,11 @@ auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const 
         const auto bands = [corner](int size, int from, int to) -> std::array<Band, 3> {
             const int edge = (size - 1) / 2;
             const int outer = static_cast<int>(std::min(static_cast<double>(std::max(0, (to - from) / 2)), std::max(0.0, corner)));
-            return {{{.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
-                {.source = edge, .source_size = size - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
-                {.source = size - edge, .source_size = edge, .destination = to - outer, .destination_size = outer}}};
+            return {
+                {{.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
+                    {.source = edge, .source_size = size - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
+                    {.source = size - edge, .source_size = edge, .destination = to - outer, .destination_size = outer}}
+            };
         };
         const auto filled = std::views::filter([](const auto& entry) static { return std::get<0>(entry).source_size > 0 && std::get<0>(entry).destination_size > 0; });
         const std::array<Band, 3> columns = bands(pixels.width, frame.left, frame.right);

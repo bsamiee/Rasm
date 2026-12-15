@@ -71,7 +71,8 @@ struct Published {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array published{Published{.metric = {.name = "instructions", .budget = Budget::instructions}, .value = Quantity::instructions},
+constexpr std::array published{
+    Published{.metric = {.name = "instructions", .budget = Budget::instructions}, .value = Quantity::instructions},
     Published{.metric = {.name = "cycles"}, .value = Quantity::cycles},
     Published{.metric = {.name = "energy_nj", .unit = Unit::nanojoules}, .value = Quantity::energy_nj},
     Published{.metric = {.name = "ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::instructions, .per = Quantity::cycles},
@@ -89,7 +90,8 @@ constexpr std::array published{Published{.metric = {.name = "instructions", .bud
     Published{.metric = {.name = "objc_msg_send", .budget = Budget::ceiling}, .value = Quantity::objc_msg_send},
     Published{.metric = {.name = "peak_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::peak_bytes, .per = std::nullopt},
     Published{.metric = {.name = "footprint_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::footprint_bytes, .per = std::nullopt},
-    Published{.metric = {.name = "resident_peak_bytes", .sampling = Sampling::context, .unit = Unit::bytes}, .value = Quantity::resident_peak_bytes, .per = std::nullopt}};
+    Published{.metric = {.name = "resident_peak_bytes", .sampling = Sampling::context, .unit = Unit::bytes}, .value = Quantity::resident_peak_bytes, .per = std::nullopt}
+};
 
 constexpr std::array beside{Metric{.name = "invalid", .sampling = Sampling::context}, Metric{.name = "oracle", .sampling = Sampling::context}, Metric{.name = "wall_ns", .unit = Unit::nanoseconds}};
 
@@ -111,18 +113,20 @@ auto ledger_reading() -> Reading {
 
 auto ledger_meter() -> Meter {
     rasm_bench_ledger_clear();
-    return {.start =
-                [] static {
-                    const auto reset = reset_footprint();
-                    const auto reading = ledger_reading();
-                    rasm_bench_ledger_start();
-                    return reset ? reading : reading.with(Quantity::footprint_bytes, std::numeric_limits<double>::quiet_NaN());
-                },
+    return {
+        .start =
+            [] static {
+                const auto reset = reset_footprint();
+                const auto reading = ledger_reading();
+                rasm_bench_ledger_start();
+                return reset ? reading : reading.with(Quantity::footprint_bytes, std::numeric_limits<double>::quiet_NaN());
+            },
         .stop =
             [] static {
                 rasm_bench_ledger_stop();
                 return ledger_reading();
-            }};
+            }
+    };
 }
 
 auto host_meter() -> Meter {
@@ -144,9 +148,11 @@ Measurement::Measurement(benchmark::State& state, std::vector<Count> counts)
       counting_{rasm_bench_ledger_hooked() && state.thread_index() == 0},
       thermal_{thermal_state()},
       counts_{counting_ ? std::move(counts) : std::vector<Count>{}},
-      meter_{counting_                    ? ledger_meter()
-             : rasm_bench_ledger_hooked() ? idle_meter()
-                                          : host_meter()},
+      meter_{
+          counting_                    ? ledger_meter()
+          : rasm_bench_ledger_hooked() ? idle_meter()
+                                       : host_meter()
+      },
       overhead_{Reading::none()},
       total_{Reading::none()},
       counts_total_(counts_.size()) {
@@ -179,12 +185,16 @@ auto Measurement::publish() -> void {
         [this](const auto& row) { state_.counters[std::get<0>(row).name] = benchmark::Counter{static_cast<double>(std::get<1>(row)) / total_[Quantity::iterations], benchmark::Counter::kDefaults}; });
     const std::array defects{
         std::pair{
-            state_.threads() == 1 && total_[Quantity::cycles] > settled_cycles && total_[Quantity::performance_cycles] < minimum_performance_share * total_[Quantity::cycles], Defect::efficiency_core},
+            state_.threads() == 1 && total_[Quantity::cycles] > settled_cycles && total_[Quantity::performance_cycles] < minimum_performance_share * total_[Quantity::cycles], Defect::efficiency_core
+        },
         std::pair{std::isfinite(began_[Quantity::cycles]) && !std::isfinite(total_[Quantity::cycles]), Defect::host_stopped_counting},
-        std::pair{!counting_ && thermal_state() != thermal_, Defect::thermal_change}};
-    const Note note{.defects = defects | std::views::filter(&std::pair<bool, Defect>::first) | std::views::values | std::ranges::to<std::vector>(),
+        std::pair{!counting_ && thermal_state() != thermal_, Defect::thermal_change}
+    };
+    const Note note{
+        .defects = defects | std::views::filter(&std::pair<bool, Defect>::first) | std::views::values | std::ranges::to<std::vector>(),
         .sites = counting_ ? call_sites(total_[Quantity::iterations] * state_.threads()) : std::vector<Call_site>{},
-        .counts = counts_ | std::views::transform(&Count::name) | std::ranges::to<std::vector>()};
+        .counts = counts_ | std::views::transform(&Count::name) | std::ranges::to<std::vector>()
+    };
     state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
     const auto label = note.states_anything() ? std::optional{glz::ex::write_json(note)} : std::nullopt;
     std::ranges::for_each(label, [this](const std::string& value) { state_.SetLabel(value); });

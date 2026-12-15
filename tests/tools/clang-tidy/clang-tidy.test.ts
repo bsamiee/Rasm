@@ -782,10 +782,31 @@ auto given(std::optional<std::vector<int>> value, std::vector<int> other) -> std
     {
         rule: 'tested-optional',
         unit: 'optional.cpp',
-        source: `#include <optional>
+        source: `#include <expected>
+#include <optional>
+auto compute() -> int;
+auto shut(int value) -> long;
+auto settled(const std::expected<void, int>& outcome) -> long;
+struct Slot { std::optional<int> held; auto read() const -> int { return held ? *held : 0; } }; // diagnostic
 auto tested(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::nullopt; } // diagnostic
+auto rewrapped(std::optional<int> value) -> std::optional<int> { return value ? std::optional{*value + 1} : std::optional{compute()}; } // diagnostic
+auto folded(std::optional<int> value) -> int { return value ? *value : 0; } // diagnostic
+auto negated(std::optional<int> value) -> int { return !value.has_value() ? 0 : *value; } // diagnostic
+auto projected(std::optional<int> value) -> int { return value ? *value * 2 : 0; }
 auto mapped(std::optional<int> value) -> std::optional<int> { return value.transform([](int held) { return held + 1; }); }
-auto folded(std::optional<int> value) -> int { return value ? *value : 0; }
+auto defaulted(std::optional<int> value) -> int { return value.value_or(0); }
+auto computed(std::optional<int> value) -> int { return value ? *value : compute(); }
+auto address(const std::optional<int>& value) -> const int* { return value ? &*value : nullptr; }
+auto pointer(const int* value) -> int { return value ? *value : 0; }
+auto applied(std::optional<int> value) -> long { return value ? shut(*value) : 0L; } // diagnostic
+auto settles(const std::expected<int, int>& answer) -> long { return answer ? shut(*answer) : settled(std::unexpected{answer.error()}); }
+auto stepped(std::expected<int, int> start) -> std::expected<long, int> {
+    const auto step = [](int seed) {
+        const std::expected<int, int> answer{seed};
+        return answer ? shut(*answer) : settled(std::unexpected{answer.error()}); // diagnostic
+    };
+    return start.transform(step);
+}
 `,
     },
 ]

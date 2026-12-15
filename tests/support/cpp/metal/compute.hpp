@@ -84,7 +84,8 @@ struct Dispatch {
     std::string pass_label{};
 
     auto over(MTLSize extent, std::span<const Texture_binding> leading_textures, std::span<const Buffer_binding> leading_buffers = {}) const -> Dispatch {
-        return Dispatch{.entry = entry,
+        return Dispatch{
+            .entry = entry,
             .grid = extent,
             .buffers = std::views::concat(leading_buffers, buffers) | std::ranges::to<std::vector>(),
             .textures = std::views::concat(leading_textures, textures) | std::ranges::to<std::vector>(),
@@ -94,7 +95,8 @@ struct Dispatch {
             .constants = constants,
             .stitched = stitched,
             .threadgroups = threadgroups,
-            .pass_label = pass_label};
+            .pass_label = pass_label
+        };
     }
 };
 
@@ -232,7 +234,8 @@ auto collected(Outcomes outcomes) -> std::expected<std::vector<typename Outcome:
 
 template <typename Scalar>
 consteval auto scalar_type() -> MTLDataType {
-    constexpr std::array scalars{std::pair{std::same_as<Scalar, bool>, MTLDataTypeBool},
+    constexpr std::array scalars{
+        std::pair{std::same_as<Scalar, bool>, MTLDataTypeBool},
         std::pair{std::same_as<Scalar, std::int8_t>, MTLDataTypeChar},
         std::pair{std::same_as<Scalar, std::uint8_t>, MTLDataTypeUChar},
         std::pair{std::same_as<Scalar, std::int16_t>, MTLDataTypeShort},
@@ -240,7 +243,8 @@ consteval auto scalar_type() -> MTLDataType {
         std::pair{std::same_as<Scalar, std::int32_t>, MTLDataTypeInt},
         std::pair{std::same_as<Scalar, std::uint32_t>, MTLDataTypeUInt},
         std::pair{std::same_as<Scalar, _Float16>, MTLDataTypeHalf},
-        std::pair{std::same_as<Scalar, float>, MTLDataTypeFloat}};
+        std::pair{std::same_as<Scalar, float>, MTLDataTypeFloat}
+    };
     const auto match = std::ranges::find(scalars, true, [](const auto& entry) { return entry.first; });
     return match != scalars.end() ? match->second : MTLDataTypeNone;
 }

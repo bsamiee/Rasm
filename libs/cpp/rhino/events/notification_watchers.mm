@@ -108,7 +108,8 @@ constexpr auto notification_sources = Correspondence{
     Row{.encoded = rasm_rhino_event_kind_ui_file_closed, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_closed, &file_closed_event>},
     Row{.encoded = rasm_rhino_event_kind_ui_file_macro_new, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_new, &file_macro_new_event>},
     Row{.encoded = rasm_rhino_event_kind_ui_file_macro_delete, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_modified, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>}};
+    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_modified, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>}
+};
 
 }
 

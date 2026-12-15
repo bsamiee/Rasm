@@ -92,13 +92,15 @@ static inline auto line_offset(const float4 clip, const float2 offset, const flo
     const bool projected_arc = attributes.y > 0.0F;
     const float arc_length = projected_arc ? segment_pixels : arc_range.y - arc_range.x;
     const float2 depths = float2(first.z / metal::max(first.w, 1e-6F), second.z / metal::max(second.w, 1e-6F));
-    return {clipped.x > clipped.y ? float4(2.0F, 2.0F, 2.0F, 1.0F) : position,
+    return {
+        clipped.x > clipped.y ? float4(2.0F, 2.0F, 2.0F, 1.0F) : position,
         float4(start_pixel, end_pixel),
         float4(projected_arc ? start.w : arc_range.x, arc_length, depths),
         float4(clipped, attributes.z, attributes.y),
         1.0F / metal::max(float2(first.w, second.w), 1e-6F),
         as_type<uint>(attributes.x),
-        pass};
+        pass
+    };
 }
 
 [[fragment]] float4 viewport_draft_fragment(const Draft_varying in [[stage_in]],

@@ -23,7 +23,9 @@ RemoveEmptyLinesInUnwrappedLines: true
 AlignEscapedNewlines: DontAlign
 AlignAfterOpenBracket: false
 BreakAfterAttributes: Never
+BreakAfterOpenBracketBracedList: true
 BreakBeforeBinaryOperators: NonAssignment
+BreakBeforeCloseBracketBracedList: true
 BreakBinaryOperations: { PerOperator: [{ Operators: ['|'] }] }
 BreakTemplateDeclarations: 'Yes'
 PackArguments: { BinPack: OnePerLine }
@@ -47,7 +49,6 @@ InsertBraces: true
 QualifierAlignment: Custom
 QualifierOrder: [friend, static, inline, constexpr, const, volatile, type]
 NumericLiteralCase: { ExponentLetter: Lower, HexDigit: Upper, Prefix: Lower, Suffix: Upper }
-RemoveParentheses: ReturnStatement
 RemoveSemicolon: true
 
 # --- [MACROS]

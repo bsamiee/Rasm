@@ -88,11 +88,14 @@ constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
         };
         const std::vector initialized(source.size(), sentinel);
         const auto output = texture(initialized, MTLTextureUsageShaderWrite);
-        const std::array textures{Texture_binding{.index = 0, .texture = output},
+        const std::array textures{
+            Texture_binding{.index = 0, .texture = output},
             Texture_binding{.index = 1, .texture = texture(backdrop, MTLTextureUsageShaderRead)},
-            Texture_binding{.index = 2, .texture = texture(source, MTLTextureUsageShaderRead)}};
+            Texture_binding{.index = 2, .texture = texture(source, MTLTextureUsageShaderRead)}
+        };
         const std::array bindings{
-            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::array{parameters})}, Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{origin})}};
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::array{parameters})}, Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{origin})}
+        };
         checked(harness.dispatch("composited", MTLSizeMake(source.size() - origin.x, 1, 1), bindings, {}, textures));
         return checked(harness.read_texture<std::array<float, 4>>(output));
     }
@@ -177,17 +180,18 @@ TEST_CASE("Camera log remains continuous and invertible across its linear join",
 }
 
 TEST_CASE("Exponent transforms preserve their declared negative-domain extension and moncurve join", "[gpu][color]") {
-    const auto [form, light, signal, decoded] = GENERATE(table<Exponent_form, float, double, double>({{Exponent_form::power, -0.5F, 0.0, 0.0},
-        {Exponent_form::power, 0.5F, 0.25, 0.5},
-        {Exponent_form::mirror, -0.5F, -0.25, -0.5},
-        {Exponent_form::pass_through, -0.5F, -0.5, -0.5},
-        {Exponent_form::pass_through, 0.5F, 0.25, 0.5},
-        {Exponent_form::mon_curve, 0.2499F, 0.159936, 0.2499},
-        {Exponent_form::mon_curve, 0.25F, 0.16, 0.25},
-        {Exponent_form::mon_curve, 0.2501F, 0.1600640064, 0.2501},
-        {Exponent_form::mon_curve, 0.75F, 0.64, 0.75},
-        {Exponent_form::mon_curve_mirror, -0.125F, -0.08, -0.125},
-        {Exponent_form::mon_curve_mirror, -0.75F, -0.64, -0.75}}));
+    const auto [form, light, signal, decoded] = GENERATE(table<Exponent_form, float, double, double>(
+        {{Exponent_form::power, -0.5F, 0.0, 0.0},
+            {Exponent_form::power, 0.5F, 0.25, 0.5},
+            {Exponent_form::mirror, -0.5F, -0.25, -0.5},
+            {Exponent_form::pass_through, -0.5F, -0.5, -0.5},
+            {Exponent_form::pass_through, 0.5F, 0.25, 0.5},
+            {Exponent_form::mon_curve, 0.2499F, 0.159936, 0.2499},
+            {Exponent_form::mon_curve, 0.25F, 0.16, 0.25},
+            {Exponent_form::mon_curve, 0.2501F, 0.1600640064, 0.2501},
+            {Exponent_form::mon_curve, 0.75F, 0.64, 0.75},
+            {Exponent_form::mon_curve_mirror, -0.125F, -0.08, -0.125},
+            {Exponent_form::mon_curve_mirror, -0.75F, -0.64, -0.75}}));
     CAPTURE(form, light, signal);
     const auto parameter = static_cast<float>(std::to_underlying(form));
     const auto actual = compute("exponent", std::array{gray(light, parameter), gray(static_cast<float>(signal), parameter)});
@@ -196,15 +200,16 @@ TEST_CASE("Exponent transforms preserve their declared negative-domain extension
 }
 
 TEST_CASE("ACES Reference Gamut Compression fixes neutrals and maps each published limit to zero", "[gpu][color]") {
-    const auto [source, expected] = GENERATE(table<std::array<float, 4>, std::array<double, 4>>({{{0.0F, 0.0F, 0.0F, 1.0F}, {0.0, 0.0, 0.0, 1.0}},
-        {{0.75F, 0.75F, 0.75F, 1.0F}, {0.75, 0.75, 0.75, 1.0}},
-        {{-0.25F, -0.25F, -0.25F, 1.0F}, {-0.25, -0.25, -0.25, 1.0}},
-        {{1.0F, 0.25F, 0.5F, 1.0F}, {1.0, 0.25, 0.5, 1.0}},
-        {{-0.147F, 1.0F, -0.312F, 1.0F}, {0.0, 1.0, 0.0, 1.0}},
-        {{1.0F, -0.264F, 0.5F, 1.0F}, {1.0, 0.0, 0.5, 1.0}},
-        {{1.0F, -0.1F, -0.2F, 1.0F}, {1.0, 0.03348334022603994, 0.008588461205588094, 1.0}},
-        {{1.0F, -0.6F, 0.03F, 1.0F}, {1.0, -0.03392929354671348, 0.05773075715265441, 1.0}},
-        {{0.4F, 0.25F, -0.8F, 1.0F}, {0.4, 0.25, -0.008812740805968278, 1.0}}}));
+    const auto [source, expected] = GENERATE(table<std::array<float, 4>, std::array<double, 4>>(
+        {{{0.0F, 0.0F, 0.0F, 1.0F}, {0.0, 0.0, 0.0, 1.0}},
+            {{0.75F, 0.75F, 0.75F, 1.0F}, {0.75, 0.75, 0.75, 1.0}},
+            {{-0.25F, -0.25F, -0.25F, 1.0F}, {-0.25, -0.25, -0.25, 1.0}},
+            {{1.0F, 0.25F, 0.5F, 1.0F}, {1.0, 0.25, 0.5, 1.0}},
+            {{-0.147F, 1.0F, -0.312F, 1.0F}, {0.0, 1.0, 0.0, 1.0}},
+            {{1.0F, -0.264F, 0.5F, 1.0F}, {1.0, 0.0, 0.5, 1.0}},
+            {{1.0F, -0.1F, -0.2F, 1.0F}, {1.0, 0.03348334022603994, 0.008588461205588094, 1.0}},
+            {{1.0F, -0.6F, 0.03F, 1.0F}, {1.0, -0.03392929354671348, 0.05773075715265441, 1.0}},
+            {{0.4F, 0.25F, -0.8F, 1.0F}, {0.4, 0.25, -0.008812740805968278, 1.0}}}));
     CAPTURE(source, expected);
     const std::array<float, 4> reference{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), static_cast<float>(expected[3])};
     const auto actual = compute("gamut", std::array{source, reference});
@@ -221,33 +226,35 @@ TEST_CASE("ACES RGC inverse leaves distances beyond its asymptote unchanged", "[
 TEST_CASE("Opaque compositing evaluates every declared blend mode on asymmetric colors", "[gpu][color]") {
     constexpr std::array<float, 4> backdrop{0.125F, 0.5F, 0.875F, 1.0F};
     constexpr std::array<float, 4> source{0.75F, 0.25F, 0.375F, 1.0F};
-    constexpr std::array<std::pair<Blending_mode_code, std::array<double, 4>>, magic_enum::enum_count<Blending_mode_code>()> rows{{{blending_mode_code_normal, {0.75, 0.25, 0.375, 1.0}},
-        {blending_mode_code_multiply, {0.09375, 0.125, 0.328125, 1.0}},
-        {blending_mode_code_screen, {0.78125, 0.625, 0.921875, 1.0}},
-        {blending_mode_code_overlay, {0.1875, 0.25, 0.84375, 1.0}},
-        {blending_mode_code_darken, {0.125, 0.25, 0.375, 1.0}},
-        {blending_mode_code_lighten, {0.75, 0.5, 0.875, 1.0}},
-        {blending_mode_code_color_dodge, {0.5, 2.0 / 3.0, 1.0, 1.0}},
-        {blending_mode_code_color_burn, {0.0, 0.0, 2.0 / 3.0, 1.0}},
-        {blending_mode_code_hard_light, {0.5625, 0.25, 0.65625, 1.0}},
-        {blending_mode_code_soft_light, {0.234375, 0.375, 0.84765625, 1.0}},
-        {blending_mode_code_difference, {0.625, 0.25, 0.5, 1.0}},
-        {blending_mode_code_exclusion, {0.6875, 0.5, 0.59375, 1.0}},
-        {blending_mode_code_hue, {0.933125, 0.183125, 0.370625, 1.0}},
-        {blending_mode_code_saturation, {0.22625, 0.47625, 0.72625, 1.0}},
-        {blending_mode_code_color, {0.765, 0.265, 0.39, 1.0}},
-        {blending_mode_code_luminosity, {0.11, 0.485, 0.86, 1.0}},
-        {blending_mode_code_add, {0.875, 0.75, 1.25, 1.0}},
-        {blending_mode_code_subtract, {-0.625, 0.25, 0.5, 1.0}},
-        {blending_mode_code_divide, {1.0 / 6.0, 2.0, 7.0 / 3.0, 1.0}},
-        {blending_mode_code_linear_light, {0.625, 0.0, 0.625, 1.0}},
-        {blending_mode_code_dissolve, {0.75, 0.25, 0.375, 1.0}},
-        {blending_mode_code_linear_burn, {-0.125, -0.25, 0.25, 1.0}},
-        {blending_mode_code_darker_color, {0.75, 0.25, 0.375, 1.0}},
-        {blending_mode_code_lighter_color, {0.125, 0.5, 0.875, 1.0}},
-        {blending_mode_code_vivid_light, {0.25, 0.0, 5.0 / 6.0, 1.0}},
-        {blending_mode_code_pin_light, {0.5, 0.5, 0.75, 1.0}},
-        {blending_mode_code_hard_mix, {0.0, 0.0, 1.0, 1.0}}}};
+    constexpr std::array<std::pair<Blending_mode_code, std::array<double, 4>>, magic_enum::enum_count<Blending_mode_code>()> rows{
+        {{blending_mode_code_normal, {0.75, 0.25, 0.375, 1.0}},
+            {blending_mode_code_multiply, {0.09375, 0.125, 0.328125, 1.0}},
+            {blending_mode_code_screen, {0.78125, 0.625, 0.921875, 1.0}},
+            {blending_mode_code_overlay, {0.1875, 0.25, 0.84375, 1.0}},
+            {blending_mode_code_darken, {0.125, 0.25, 0.375, 1.0}},
+            {blending_mode_code_lighten, {0.75, 0.5, 0.875, 1.0}},
+            {blending_mode_code_color_dodge, {0.5, 2.0 / 3.0, 1.0, 1.0}},
+            {blending_mode_code_color_burn, {0.0, 0.0, 2.0 / 3.0, 1.0}},
+            {blending_mode_code_hard_light, {0.5625, 0.25, 0.65625, 1.0}},
+            {blending_mode_code_soft_light, {0.234375, 0.375, 0.84765625, 1.0}},
+            {blending_mode_code_difference, {0.625, 0.25, 0.5, 1.0}},
+            {blending_mode_code_exclusion, {0.6875, 0.5, 0.59375, 1.0}},
+            {blending_mode_code_hue, {0.933125, 0.183125, 0.370625, 1.0}},
+            {blending_mode_code_saturation, {0.22625, 0.47625, 0.72625, 1.0}},
+            {blending_mode_code_color, {0.765, 0.265, 0.39, 1.0}},
+            {blending_mode_code_luminosity, {0.11, 0.485, 0.86, 1.0}},
+            {blending_mode_code_add, {0.875, 0.75, 1.25, 1.0}},
+            {blending_mode_code_subtract, {-0.625, 0.25, 0.5, 1.0}},
+            {blending_mode_code_divide, {1.0 / 6.0, 2.0, 7.0 / 3.0, 1.0}},
+            {blending_mode_code_linear_light, {0.625, 0.0, 0.625, 1.0}},
+            {blending_mode_code_dissolve, {0.75, 0.25, 0.375, 1.0}},
+            {blending_mode_code_linear_burn, {-0.125, -0.25, 0.25, 1.0}},
+            {blending_mode_code_darker_color, {0.75, 0.25, 0.375, 1.0}},
+            {blending_mode_code_lighter_color, {0.125, 0.5, 0.875, 1.0}},
+            {blending_mode_code_vivid_light, {0.25, 0.0, 5.0 / 6.0, 1.0}},
+            {blending_mode_code_pin_light, {0.5, 0.5, 0.75, 1.0}},
+            {blending_mode_code_hard_mix, {0.0, 0.0, 1.0, 1.0}}}
+    };
     static_assert(std::ranges::equal(rows | std::views::keys, magic_enum::enum_values<Blending_mode_code>()));
     const auto [mode, expected] = GENERATE_COPY(from_range(rows));
     CAPTURE(mode, backdrop, source);
@@ -293,10 +300,12 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
             {pixel_alpha_composition_mode_code_dest_out, false, false, true, false},
             {pixel_alpha_composition_mode_code_clear, false, false, false, false},
             {pixel_alpha_composition_mode_code_xor, true, false, true, false},
-            {pixel_alpha_composition_mode_code_plus, true, true, true, true}}};
+            {pixel_alpha_composition_mode_code_plus, true, true, true, true}}
+    };
     static_assert(std::ranges::equal(rows | std::views::transform([](const auto& row) { return std::get<0>(row); }), magic_enum::enum_values<Pixel_alpha_composition_mode_code>()));
     const auto [mode, source_only, source_overlap, backdrop_only, backdrop_overlap] = GENERATE_COPY(from_range(rows));
-    constexpr std::array alphas{std::pair{0.0, 0.0},
+    constexpr std::array alphas{
+        std::pair{0.0, 0.0},
         std::pair{0.0, 0.625},
         std::pair{0.0, 1.0},
         std::pair{0.375, 0.0},
@@ -304,7 +313,8 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
         std::pair{0.375, 1.0},
         std::pair{1.0, 0.0},
         std::pair{1.0, 0.625},
-        std::pair{1.0, 1.0}};
+        std::pair{1.0, 1.0}
+    };
     const auto premultiplied = [](const auto& colors, double alpha) {
         return std::array{static_cast<float>(colors[0] * alpha), static_cast<float>(colors[1] * alpha), static_cast<float>(colors[2] * alpha), static_cast<float>(alpha)};
     };
@@ -319,7 +329,8 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
         const double src = (source_only ? src_alpha - intersection : 0.0) + (source_overlap ? intersection : 0.0);
         const double dst = (backdrop_only ? dst_alpha - intersection : 0.0) + (backdrop_overlap ? intersection : 0.0);
         const std::array<double, 4> expected{
-            (src * source_color[0]) + (dst * backdrop_color[0]), (src * source_color[1]) + (dst * backdrop_color[1]), (src * source_color[2]) + (dst * backdrop_color[2]), std::min(1.0, src + dst)};
+            (src * source_color[0]) + (dst * backdrop_color[0]), (src * source_color[1]) + (dst * backdrop_color[1]), (src * source_color[2]) + (dst * backdrop_color[2]), std::min(1.0, src + dst)
+        };
         CAPTURE(mode, src_alpha, dst_alpha);
         CHECK_THAT(actual, approx_vec(expected, fp32_tolerance, fp32_tolerance));
     });
@@ -360,10 +371,11 @@ TEST_CASE("Dissolve chooses covered or uncovered pixels rather than interpolatin
 }
 
 TEST_CASE("Association and unassociation preserve straight color across partial and endpoint alpha", "[gpu][color]") {
-    const auto [straight, premultiplied] = GENERATE(table<std::array<float, 4>, std::array<float, 4>>({{{0.75F, -0.25F, 2.0F, 0.25F}, {0.1875F, -0.0625F, 0.5F, 0.25F}},
-        {{0.75F, -0.25F, 2.0F, 0.875F}, {0.65625F, -0.21875F, 1.75F, 0.875F}},
-        {{0.75F, -0.25F, 2.0F, 0.0F}, {0.75F, -0.25F, 2.0F, 0.0F}},
-        {{0.75F, -0.25F, 2.0F, 1.0F}, {0.75F, -0.25F, 2.0F, 1.0F}}}));
+    const auto [straight, premultiplied] = GENERATE(table<std::array<float, 4>, std::array<float, 4>>(
+        {{{0.75F, -0.25F, 2.0F, 0.25F}, {0.1875F, -0.0625F, 0.5F, 0.25F}},
+            {{0.75F, -0.25F, 2.0F, 0.875F}, {0.65625F, -0.21875F, 1.75F, 0.875F}},
+            {{0.75F, -0.25F, 2.0F, 0.0F}, {0.75F, -0.25F, 2.0F, 0.0F}},
+            {{0.75F, -0.25F, 2.0F, 1.0F}, {0.75F, -0.25F, 2.0F, 1.0F}}}));
     CAPTURE(straight, premultiplied);
     const auto actual = compute("association", std::array{straight, premultiplied});
     CHECK_THAT(actual[0], approx_vec(premultiplied, fp32_tolerance, fp32_tolerance));
@@ -384,11 +396,13 @@ TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu
         Flare_layer settings{};
         settings.anchor.position = {0.5F, 0.75F};
         settings.frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}};
-        settings.spectra = {.hotspot = {.first = 0U, .count = 3U, .offset = 0.0F},
+        settings.spectra = {
+            .hotspot = {.first = 0U, .count = 3U, .offset = 0.0F},
             .starburst = {.first = 3U, .count = 1U, .offset = 0.0F},
             .bar = {.first = 4U, .count = 2U, .offset = offset},
             .ring = {.first = 6U, .count = 1U, .offset = 0.0F},
-            .ghosts = {.first = 0U, .count = 1U, .offset = 0.0F}};
+            .ghosts = {.first = 0U, .count = 1U, .offset = 0.0F}
+        };
         settings.hotspot_size = 1.0F;
         settings.hotspot_band = 1.0F;
         settings.starburst_length = 1.0F;
@@ -398,8 +412,10 @@ TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu
         settings.bar_turn = {1.0F, 0.0F};
         settings.ring_width = 1.0F;
         settings.ring_band = 1.0F;
-        const std::array bindings{Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::views::single(settings))},
-            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{rasm_metal_grid_origin{}})}};
+        const std::array bindings{
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::views::single(settings))},
+            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{rasm_metal_grid_origin{}})}
+        };
         const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = spectrum}, Texture_binding{.index = 2, .texture = visibility}};
         checked(harness.dispatch("flare_layer", point, bindings, std::nullopt, textures));
         constexpr float gain = 0.75F * 0.75F;

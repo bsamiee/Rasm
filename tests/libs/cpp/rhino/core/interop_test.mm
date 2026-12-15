@@ -39,11 +39,13 @@ constexpr double pi = std::numbers::pi_v<double>;
 constexpr double tolerance = 1e-12;
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double infinity = std::numeric_limits<double>::infinity();
-constexpr rasm_rhino_plane displaced{.origin = {.x = 3.0, .y = -4.0, .z = 5.0},
+constexpr rasm_rhino_plane displaced{
+    .origin = {.x = 3.0, .y = -4.0, .z = 5.0},
     .xaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
     .yaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
     .zaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
-    .equation = {0.0, 0.0, 1.0, 100.0}};
+    .equation = {0.0, 0.0, 1.0, 100.0}
+};
 constexpr rasm_rhino_plane collinear{.origin = displaced.origin, .xaxis = displaced.xaxis, .yaxis = displaced.xaxis, .zaxis = displaced.zaxis, .equation = {}};
 constexpr rasm_rhino_plane left_handed{.origin = displaced.origin, .xaxis = displaced.xaxis, .yaxis = displaced.yaxis, .zaxis = {.x = -1.0, .y = 0.0, .z = 0.0}, .equation = {}};
 constexpr rasm_rhino_plane degenerate{.origin = displaced.origin, .xaxis = {}, .yaxis = displaced.yaxis, .zaxis = displaced.zaxis, .equation = {}};
@@ -78,23 +80,24 @@ TEST_CASE("wide text masks an illegal code point without losing its neighbours",
 }
 
 TEST_CASE("scalars inside the open sentinel bounds are valid, and only those above zero are positive", "[unit][rhino]") {
-    const auto [input, valid, positive] = GENERATE(table<double, std::expected<double, Refusal>, std::expected<double, Refusal>>({{-12.5, -12.5, std::unexpected{Refusal::out_of_range}},
-        {-0.0, -0.0, std::unexpected{Refusal::out_of_range}},
-        {std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::denorm_min()},
-        {std::nextafter(ON_UNSET_VALUE, 0.0), std::nextafter(ON_UNSET_VALUE, 0.0), std::unexpected{Refusal::out_of_range}},
-        {std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0), std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0), std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0)},
-        {ON_UNSET_VALUE, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}},
-        {ON_UNSET_POSITIVE_VALUE, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}},
-        {nan, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}},
-        {infinity, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}}}));
+    const auto [input, valid, positive] = GENERATE(table<double, std::expected<double, Refusal>, std::expected<double, Refusal>>(
+        {{-12.5, -12.5, std::unexpected{Refusal::out_of_range}},
+            {-0.0, -0.0, std::unexpected{Refusal::out_of_range}},
+            {std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::denorm_min()},
+            {std::nextafter(ON_UNSET_VALUE, 0.0), std::nextafter(ON_UNSET_VALUE, 0.0), std::unexpected{Refusal::out_of_range}},
+            {std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0), std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0), std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0)},
+            {ON_UNSET_VALUE, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}},
+            {ON_UNSET_POSITIVE_VALUE, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}},
+            {nan, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}},
+            {infinity, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}}}));
     CAPTURE(input);
     CHECK_THAT(rasm::rhino::valid(input), expected_value(valid));
     CHECK_THAT(rasm::rhino::positive(input), expected_value(positive));
 }
 
 TEST_CASE("geometry decoders refuse a malformed shape as invalid", "[unit][rhino]") {
-    const auto [shape, outcome] =
-        GENERATE(table<std::string_view, std::expected<void, Refusal>>({{"point with an unset coordinate", rasm::rhino::point_of({.x = 2.0, .y = -3.0, .z = ON_UNSET_VALUE}).transform(discard)},
+    const auto [shape, outcome] = GENERATE(table<std::string_view, std::expected<void, Refusal>>(
+        {{"point with an unset coordinate", rasm::rhino::point_of({.x = 2.0, .y = -3.0, .z = ON_UNSET_VALUE}).transform(discard)},
             {"plane with collinear axes", rasm::rhino::plane_of(collinear).transform(discard)},
             {"left-handed plane", rasm::rhino::plane_of(left_handed).transform(discard)},
             {"line with coincident endpoints", rasm::rhino::line_of({.from = line_from, .to = line_from}).transform(discard)},

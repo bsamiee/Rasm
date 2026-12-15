@@ -23,11 +23,13 @@ namespace rasm::bench::render {
     const auto width = static_cast<std::int32_t>(state.range(0));
     const auto height = static_cast<std::int32_t>(state.range(1));
     const auto pixels = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    const rasm_rhino_pixel_buffer buffer{.region = {.x = 0, .y = 0, .width = width, .height = height},
+    const rasm_rhino_pixel_buffer buffer{
+        .region = {.x = 0, .y = 0, .width = width, .height = height},
         .count = pixels * sizeof(float),
         .stride = static_cast<std::size_t>(width) * sizeof(float),
         .pixel_size = sizeof(float),
-        .reserved = 0U};
+        .reserved = 0U
+    };
     const auto input = std::views::indices(pixels)
                        | std::views::transform([&](auto index) { return std::bit_cast<std::array<std::uint8_t, sizeof(float)>>(static_cast<float>(index + 1U) / static_cast<float>(pixels)); })
                        | std::views::join

@@ -31,11 +31,13 @@ struct Submission_timing {
     double stall_ns;
 
     auto operator+(const Submission_timing& other) const -> Submission_timing {
-        return {.gpu_seconds = gpu_seconds + other.gpu_seconds,
+        return {
+            .gpu_seconds = gpu_seconds + other.gpu_seconds,
             .encode_ns = encode_ns + other.encode_ns,
             .schedule_ns = schedule_ns + other.schedule_ns,
             .wait_ns = wait_ns + other.wait_ns,
-            .stall_ns = stall_ns + other.stall_ns};
+            .stall_ns = stall_ns + other.stall_ns
+        };
     }
 };
 
@@ -61,11 +63,13 @@ auto submitted(Fixture& fixture, std::size_t frames, const std::function<std::ch
         .and_then([&](NSArray<id<MTLCommandBuffer>>* _Nonnull commands) {
             const auto encoded = now();
             return sync(fixture.session).and_then([&] { return timing_of(commands, 0.0); }).transform([&](const Queue_timing& queue) {
-                return Submission_timing{.gpu_seconds = queue.gpu.seconds(),
+                return Submission_timing{
+                    .gpu_seconds = queue.gpu.seconds(),
                     .encode_ns = nanoseconds(encoded - start),
                     .schedule_ns = queue.schedule.seconds() * 1.0e9,
                     .wait_ns = nanoseconds(now() - encoded),
-                    .stall_ns = queue.stall_seconds * 1.0e9};
+                    .stall_ns = queue.stall_seconds * 1.0e9
+                };
             });
         });
 }
@@ -97,11 +101,13 @@ auto published(benchmark::State& state, const Submission_timing& totals) -> void
                 return timing_of(finished.commands, previous_end).and_then([&](const Queue_timing& queue) -> std::expected<Submission_timing, std::string> {
                     const bool ordered = queue.gpu.start >= previous_end;
                     previous_end = queue.gpu.end;
-                    return ordered ? std::expected<Submission_timing, std::string>{Submission_timing{.gpu_seconds = queue.gpu.seconds(),
+                    return ordered ? std::expected<Submission_timing, std::string>{Submission_timing{
+                                         .gpu_seconds = queue.gpu.seconds(),
                                          .encode_ns = finished.encode_ns,
                                          .schedule_ns = queue.schedule.seconds() * 1.0e9,
                                          .wait_ns = nanoseconds(now() - waiting),
-                                         .stall_ns = queue.stall_seconds * 1.0e9}}
+                                         .stall_ns = queue.stall_seconds * 1.0e9
+                                     }}
                                    : std::unexpected{std::string{"OIDN command buffers of consecutive frames overlapped, so their GPU intervals stretch each other"}};
                 });
             });

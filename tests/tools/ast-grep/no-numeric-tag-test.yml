@@ -2,5 +2,8 @@ id: no-numeric-tag
 valid:
     - 'float4 f(float seed) { return Draw(pcg(seed)); }'
     - 'float4 f(uint seed) { return Draw(uint(seed)); }'
+    - 'float f(uint4 counts) { return counts.x == 0U ? 0.0F : 1.0F; }'
+    - 'float f(uint count) { return count == 0U ? 0.0F : count == 1U ? 1.0F : 2.0F; }'
 invalid:
     - 'half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }'
+    - 'float f(uint4 parameters) { return parameters.x == 0U ? 1.0F : parameters.x == 1U ? 2.0F : 3.0F; }'

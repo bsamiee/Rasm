@@ -43,9 +43,11 @@ struct Owned {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr rasm::rhino::Correspondence compass{rasm::rhino::Row{.encoded = 19, .decoded = std::string_view{"east"}},
+constexpr rasm::rhino::Correspondence compass{
+    rasm::rhino::Row{.encoded = 19, .decoded = std::string_view{"east"}},
     rasm::rhino::Row{.encoded = -6, .decoded = std::string_view{"west"}},
-    rasm::rhino::Row{.encoded = 42, .decoded = std::string_view{"north"}}};
+    rasm::rhino::Row{.encoded = 42, .decoded = std::string_view{"north"}}
+};
 
 constexpr std::array lent{12, -4, 37};
 
@@ -60,14 +62,15 @@ constexpr auto decode_signed = [](int value) static -> std::expected<int, Refusa
 // --- [STATUS]
 
 TEST_CASE("ABI statuses decode to their refusal and unknown codes decode as failed without truncation", "[rhino][status]") {
-    const auto [raw, want, encoded] = GENERATE(table<std::uint32_t, std::expected<void, Refusal>, rasm_rhino_status>({{0U, std::expected<void, Refusal>{}, rasm_rhino_status_done},
-        {1U, std::unexpected{Refusal::declined}, rasm_rhino_status_declined},
-        {7U, std::unexpected{Refusal::out_of_memory}, rasm_rhino_status_out_of_memory},
-        {8U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
-        {9U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
-        {256U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
-        {257U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
-        {std::numeric_limits<std::uint32_t>::max(), std::unexpected{Refusal::failed}, rasm_rhino_status_failed}}));
+    const auto [raw, want, encoded] = GENERATE(table<std::uint32_t, std::expected<void, Refusal>, rasm_rhino_status>(
+        {{0U, std::expected<void, Refusal>{}, rasm_rhino_status_done},
+            {1U, std::unexpected{Refusal::declined}, rasm_rhino_status_declined},
+            {7U, std::unexpected{Refusal::out_of_memory}, rasm_rhino_status_out_of_memory},
+            {8U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
+            {9U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
+            {256U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
+            {257U, std::unexpected{Refusal::failed}, rasm_rhino_status_failed},
+            {std::numeric_limits<std::uint32_t>::max(), std::unexpected{Refusal::failed}, rasm_rhino_status_failed}}));
     CAPTURE(raw);
     const auto outcome = rasm::rhino::outcome_of(static_cast<rasm_rhino_status>(raw));
     CHECK(outcome == want);
@@ -138,11 +141,12 @@ TEST_CASE("optional input decodes present values once, keeps absence empty, and 
 }
 
 TEST_CASE("a borrowed array is refused when null with elements or wider than the address space", "[rhino][decoding]") {
-    const auto [first, count, want] = GENERATE(table<const int*, std::size_t, std::expected<std::size_t, Refusal>>({{nullptr, 0UZ, 0UZ},
-        {nullptr, 3UZ, std::unexpected{Refusal::invalid}},
-        {lent.data(), 3UZ, 3UZ},
-        {lent.data(), beyond_address_space, std::unexpected{Refusal::out_of_range}},
-        {lent.data(), std::numeric_limits<std::size_t>::max(), std::unexpected{Refusal::out_of_range}}}));
+    const auto [first, count, want] = GENERATE(table<const int*, std::size_t, std::expected<std::size_t, Refusal>>(
+        {{nullptr, 0UZ, 0UZ},
+            {nullptr, 3UZ, std::unexpected{Refusal::invalid}},
+            {lent.data(), 3UZ, 3UZ},
+            {lent.data(), beyond_address_space, std::unexpected{Refusal::out_of_range}},
+            {lent.data(), std::numeric_limits<std::size_t>::max(), std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(count);
     const auto got = rasm::rhino::elements_of(first, count);
     CHECK_THAT(got.transform(std::ranges::size), expected_value(want));
@@ -150,11 +154,12 @@ TEST_CASE("a borrowed array is refused when null with elements or wider than the
 }
 
 TEST_CASE("sequence decoding keeps order and stops at the first refusal", "[rhino][decoding]") {
-    const auto [input, want, visited] = GENERATE(table<std::vector<int>, std::expected<std::vector<int>, Refusal>, std::vector<int>>({{{}, std::vector<int>{}, {}},
-        {{4, 7, 0}, std::vector{10, 19, -2}, {4, 7, 0}},
-        {{-7, -11, 5}, std::unexpected{Refusal::invalid}, {-7}},
-        {{9, -11, -7, 8}, std::unexpected{Refusal::missing}, {9, -11}},
-        {{9, 5, -7}, std::unexpected{Refusal::invalid}, {9, 5, -7}}}));
+    const auto [input, want, visited] = GENERATE(table<std::vector<int>, std::expected<std::vector<int>, Refusal>, std::vector<int>>(
+        {{{}, std::vector<int>{}, {}},
+            {{4, 7, 0}, std::vector{10, 19, -2}, {4, 7, 0}},
+            {{-7, -11, 5}, std::unexpected{Refusal::invalid}, {-7}},
+            {{9, -11, -7, 8}, std::unexpected{Refusal::missing}, {9, -11}},
+            {{9, 5, -7}, std::unexpected{Refusal::invalid}, {9, 5, -7}}}));
     CAPTURE(input);
     std::vector<int> seen;
     const auto got = rasm::rhino::decode_each(input, [&seen](int value) {
@@ -166,11 +171,12 @@ TEST_CASE("sequence decoding keeps order and stops at the first refusal", "[rhin
 }
 
 TEST_CASE("a builder runs once on ordered parts only when every part holds, and the first refusal wins", "[rhino][decoding]") {
-    const auto [left, right, want, calls] = GENERATE(table<std::expected<int, Refusal>, std::expected<int, Refusal>, std::expected<int, Refusal>, int>({{17, -8, 33, 1},
-        {-17, -8, std::unexpected{Refusal::declined}, 1},
-        {std::unexpected{Refusal::missing}, -8, std::unexpected{Refusal::missing}, 0},
-        {17, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}, 0},
-        {std::unexpected{Refusal::missing}, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::missing}, 0}}));
+    const auto [left, right, want, calls] = GENERATE(table<std::expected<int, Refusal>, std::expected<int, Refusal>, std::expected<int, Refusal>, int>(
+        {{17, -8, 33, 1},
+            {-17, -8, std::unexpected{Refusal::declined}, 1},
+            {std::unexpected{Refusal::missing}, -8, std::unexpected{Refusal::missing}, 0},
+            {17, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::invalid}, 0},
+            {std::unexpected{Refusal::missing}, std::unexpected{Refusal::invalid}, std::unexpected{Refusal::missing}, 0}}));
     CAPTURE(left, right);
     int invoked = 0;
     const auto got = rasm::rhino::build_from(
@@ -185,12 +191,13 @@ TEST_CASE("a builder runs once on ordered parts only when every part holds, and 
 }
 
 TEST_CASE("headless flag decoding accepts every union of known bits and refuses any unknown bit", "[rhino][decoding]") {
-    const auto [raw, want] = GENERATE(table<std::uint32_t, std::expected<rasm_rhino_headless_flags, Refusal>>({{0U, rasm_rhino_headless_flags_none},
-        {1U, rasm_rhino_headless_flags_documents},
-        {3U, static_cast<rasm_rhino_headless_flags>(3U)},
-        {4U, std::unexpected{Refusal::invalid}},
-        {5U, std::unexpected{Refusal::invalid}},
-        {(1U << 31U) | 3U, std::unexpected{Refusal::invalid}}}));
+    const auto [raw, want] = GENERATE(table<std::uint32_t, std::expected<rasm_rhino_headless_flags, Refusal>>(
+        {{0U, rasm_rhino_headless_flags_none},
+            {1U, rasm_rhino_headless_flags_documents},
+            {3U, static_cast<rasm_rhino_headless_flags>(3U)},
+            {4U, std::unexpected{Refusal::invalid}},
+            {5U, std::unexpected{Refusal::invalid}},
+            {(1U << 31U) | 3U, std::unexpected{Refusal::invalid}}}));
     CAPTURE(raw);
     CHECK_THAT(rasm::rhino::flag_set_of(static_cast<rasm_rhino_headless_flags>(raw)), expected_value(want));
 }

@@ -45,7 +45,7 @@ auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::t
         return borrowed(viewport.DisplayPipeline()).and_then(view_of).and_then([&](const View& view) -> std::optional<Evaluation&> { return prepare(list, view, at); });
     };
     const auto defined = held.and_then([](const Evaluation& evaluation) { return evaluation.refreshed.transform([](const Refresh_key& key) static { return key.values.lettering.defined; }); });
-    return defined == list.defined ? held : (held ? std::optional{held->at} : unseen).and_then(renewed);
+    return defined == list.defined ? held : held.transform([](const Evaluation& evaluation) { return evaluation.at; }).or_else([&] { return unseen; }).and_then(renewed);
 }
 
 auto placed_parts(const Reader& reader) {
@@ -74,13 +74,15 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
             const ON_BoundingBox box = screen_box_of(reader, transform);
             const double distance = box.IsValid() ? box.MinimumDistanceTo(ON_3dPoint{pointer}) : std::numeric_limits<double>::infinity();
             const ON_3dPoint origin = reader.placement().frame.origin;
-            return distance <= pixels ? std::optional{Hit{.distance = distance / evaluation.dpi,
+            return distance <= pixels ? std::optional{Hit{
+                                            .distance = distance / evaluation.dpi,
                                             .depth = 0.0,
                                             .origin = origin,
                                             .part = reader.part(),
                                             .selection_distance = distance / pixels,
                                             .selection_depth = 1.0,
-                                            .selection_point = origin}}
+                                            .selection_point = origin
+                                        }}
                                       : std::nullopt;
         });
     };
@@ -93,13 +95,15 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
             const auto nearest = nearest_of(indices_of(reader.row().primitives), sample);
             return nearest.transform([&](const Pick_sample& picked) {
                 const ON_3dPoint origin = placement.frame.xform * repeated * ON_3dPoint::Origin;
-                return Hit{.distance = picked.distance * pixels / evaluation.dpi,
+                return Hit{
+                    .distance = picked.distance * pixels / evaluation.dpi,
                     .depth = camera ? -(*camera * origin).z : 0.0,
                     .origin = origin,
                     .part = reader.part(),
                     .selection_distance = picked.distance,
                     .selection_depth = picked.selection_depth,
-                    .selection_point = picked.point ? picking.placed * *picked.point : origin};
+                    .selection_point = picked.point ? picking.placed * *picked.point : origin
+                };
             });
         };
         return nearest_of(std::views::indices(placement.copies), near_copy);
@@ -143,11 +147,13 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
         const auto lettered = [&](const Look& look) { return std::optional{look.font_size * reader.evaluation().dpi}; };
         const auto height =
             !viewport ? std::nullopt
-                      : reader.rows().primitives[primitive].shape.visit(Overloaded{[&](const rasm_rhino_ruler& ruler) { return lettered(look_with(reader, ruler.label_style, placement.state, now)); },
+                      : reader.rows().primitives[primitive].shape.visit(Overloaded{
+                            [&](const rasm_rhino_ruler& ruler) { return lettered(look_with(reader, ruler.label_style, placement.state, now)); },
                             [&](const rasm_rhino_label&) { return lettered(look_with(reader, reader.row().style, placement.state, now)); },
                             [](const One_of<rasm_rhino_geometry_primitive, rasm_rhino_place, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_shape, rasm_rhino_image, rasm_rhino_uuid> auto&) static {
                                 return std::optional<double>{};
-                            }});
+                            }
+                        });
         return std::ranges::fold_left(copies, joined, [&](ON_BoundingBox box, const ON_Xform& transform) {
             ON_BoundingBox placed = local;
             double pixels = 0.0;

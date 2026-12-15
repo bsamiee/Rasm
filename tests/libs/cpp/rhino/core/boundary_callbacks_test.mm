@@ -104,7 +104,8 @@ auto refused() -> std::expected<int, Refusal> { return std::unexpected{Refusal::
 auto objc_failure() -> std::expected<int, Refusal> { return [[NSArray<NSNumber*> array] objectAtIndex:1].intValue; }
 
 auto callbacks(Callback_state& state) -> Callbacks {
-    return {.context = &state,
+    return {
+        .context = &state,
         .on =
             [](void* context, const int* event) {
                 auto& observed = *static_cast<Callback_state*>(context);
@@ -113,7 +114,8 @@ auto callbacks(Callback_state& state) -> Callbacks {
                 observed.alive_in_callback = observed.releases == 0;
                 return rasm_rhino_status_declined;
             },
-        .released = [](void* context) { ++static_cast<Callback_state*>(context)->releases; }};
+        .released = [](void* context) { ++static_cast<Callback_state*>(context)->releases; }
+    };
 }
 
 auto prepare() -> void { REQUIRE(Protected_region::prepare().has_value()); }
@@ -122,12 +124,14 @@ auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array outcomes{Outcome{.work = held, .status = rasm_rhino_status_done, .output = 137, .contained = 137, .fallbacks = 0},
+constexpr std::array outcomes{
+    Outcome{.work = held, .status = rasm_rhino_status_done, .output = 137, .contained = 137, .fallbacks = 0},
     Outcome{.work = refused, .status = rasm_rhino_status_mismatched, .output = 0, .contained = std::unexpected{Refusal::mismatched}, .fallbacks = 0},
     Outcome{.work = allocation_failure, .status = rasm_rhino_status_out_of_memory, .output = 0, .contained = 29, .fallbacks = 1},
     Outcome{.work = standard_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
     Outcome{.work = unknown_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
-    Outcome{.work = objc_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1}};
+    Outcome{.work = objc_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1}
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

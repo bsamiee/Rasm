@@ -101,7 +101,8 @@ static inline auto surface_lobes(const Surface_lighting surface) -> Surface_lobe
     const float aspect = metal::sqrt(1.0F - 0.9F * metal::abs(surface.anisotropy));
     const float2 stretched = surface.anisotropy >= 0.0F ? float2(alpha / aspect, alpha * aspect) : float2(alpha * aspect, alpha / aspect);
     const float cloth_alpha = metal::max(0.2F, surface.roughness);
-    return {frame,
+    return {
+        frame,
         surface.view * frame,
         metal::mix(float3(0.04F), surface.base, surface.metalness),
         surface.base * ((1.0F - surface.metalness) * M_1_PI_F),
@@ -110,7 +111,8 @@ static inline auto surface_lobes(const Surface_lighting surface) -> Surface_lobe
         stretched * stretched,
         0.5F / cloth_alpha,
         surface.coat,
-        surface.coat_roughness * surface.coat_roughness};
+        surface.coat_roughness * surface.coat_roughness
+    };
 }
 
 static inline auto lit_lobe(const Surface_lobes surface, const float4 source) -> float3 {

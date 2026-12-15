@@ -25,10 +25,12 @@ auto visible(CRhinoView& view, std::optional<const rasm_rhino_viewport_rectangle
     return require(!region || (region->width > 0 && region->height > 0), Refusal::invalid).transform([&] {
         const ON_4iRect rect = region
                                    .transform([&client](const rasm_rhino_viewport_rectangle& area) {
-                                       return ON_4iRect{std::max(area.left, client.left),
+                                       return ON_4iRect{
+                                           std::max(area.left, client.left),
                                            std::max(area.top, client.top),
                                            static_cast<int>(std::min(std::int64_t{area.left} + area.width, std::int64_t{client.right})),
-                                           static_cast<int>(std::min(std::int64_t{area.top} + area.height, std::int64_t{client.bottom}))};
+                                           static_cast<int>(std::min(std::int64_t{area.top} + area.height, std::int64_t{client.bottom}))
+                                       };
                                    })
                                    .value_or(client);
         ON_SimpleArray<const CRhinoObject*> objects;
@@ -45,7 +47,8 @@ auto hit(CRhinoDisplayPipeline& pipeline, const ON_4iRect& client, const rasm_rh
     return borrowed(object)
         .transform([&component](const CRhinoObject& found) {
             return rasm_rhino_screen_hit{
-                .object_id = std::bit_cast<rasm_rhino_uuid>(found.ModelObjectId()), .component_type = static_cast<std::uint32_t>(component.m_type), .component_index = component.m_index};
+                .object_id = std::bit_cast<rasm_rhino_uuid>(found.ModelObjectId()), .component_type = static_cast<std::uint32_t>(component.m_type), .component_index = component.m_index
+            };
         })
         .value_or(rasm_rhino_screen_hit{});
 }

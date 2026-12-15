@@ -58,9 +58,11 @@ struct Scenario_row {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-constexpr std::array token_rows{Token_row{.token = Token::literal, .kind = rasm_rhino_operation_kind_constant},
+constexpr std::array token_rows{
+    Token_row{.token = Token::literal, .kind = rasm_rhino_operation_kind_constant},
     Token_row{.token = Token::add, .kind = rasm_rhino_operation_kind_add},
-    Token_row{.token = Token::unknown, .kind = std::bit_cast<rasm_rhino_operation_kind>(99U)}};
+    Token_row{.token = Token::unknown, .kind = std::bit_cast<rasm_rhino_operation_kind>(99U)}
+};
 static_assert(indexed(token_rows, &Token_row::token));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

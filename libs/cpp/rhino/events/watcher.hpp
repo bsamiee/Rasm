@@ -63,7 +63,8 @@ struct Event {
     }
 
     auto encode(rasm_rhino_event_kind kind, std::span<std::int32_t> layers = {}) const -> rasm_rhino_event {
-        return {.ids = ids.data(),
+        return {
+            .ids = ids.data(),
             .numbers = numbers.data(),
             .text = text.data(),
             .layers = layers.data(),
@@ -80,7 +81,8 @@ struct Event {
             .previous = previous,
             .index = index,
             .flag = flag,
-            .reserved = {}};
+            .reserved = {}
+        };
     }
 };
 

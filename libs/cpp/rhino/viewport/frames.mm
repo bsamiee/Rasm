@@ -53,14 +53,17 @@ struct Attachments {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-constexpr auto channels = std::to_array<Channel>({{.channel = CSupportChannels::SC_PREDRAWOBJECTS, .technical_color = true},
-    {.channel = CSupportChannels::SC_POSTDRAWOBJECTS},
-    {.channel = CSupportChannels::SC_DRAWFOREGROUND},
-    {.channel = CSupportChannels::SC_DRAWOVERLAY, .post_processed_resolve = true}});
+constexpr auto channels = std::to_array<Channel>(
+    {{.channel = CSupportChannels::SC_PREDRAWOBJECTS, .technical_color = true},
+        {.channel = CSupportChannels::SC_POSTDRAWOBJECTS},
+        {.channel = CSupportChannels::SC_DRAWFOREGROUND},
+        {.channel = CSupportChannels::SC_DRAWOVERLAY, .post_processed_resolve = true}});
 
-constexpr Correspondence color_formats{Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .decoded = MTLPixelFormatRGBA8Unorm},
+constexpr Correspondence color_formats{
+    Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .decoded = MTLPixelFormatRGBA8Unorm},
     Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_MEDIUM, .decoded = MTLPixelFormatRGBA16Float},
-    Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_HIGH, .decoded = MTLPixelFormatRGBA32Float}};
+    Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_HIGH, .decoded = MTLPixelFormatRGBA32Float}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,11 +80,13 @@ auto attachments_of(CRhinoDisplayPipeline& pipeline) -> std::optional<Attachment
                      .transform([&](MTLPixelFormat color) {
                          const bool resolved = channel->post_processed_resolve && engine->LinearWorkflow().PostProcessFrameBufferOn();
                          const std::array<NSUInteger, 4> counts{resolved ? 1U : static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount), 4U, 2U, 1U};
-                         return std::optional{Attachments{.render_encoder = encoder,
+                         return std::optional{Attachments{
+                             .render_encoder = encoder,
                              .color = color,
                              .technical_color = channel->technical_color && attributes->m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
                              .depth_stencil = MTLPixelFormatDepth32Float_Stencil8,
-                             .samples = *std::ranges::find_if(counts, [device](NSUInteger count) { return static_cast<bool>([device supportsTextureSampleCount:count]); })}};
+                             .samples = *std::ranges::find_if(counts, [device](NSUInteger count) { return static_cast<bool>([device supportsTextureSampleCount:count]); })
+                         }};
                      })
                      .value_or(std::nullopt);
 }
@@ -92,7 +97,8 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_f
     const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
     const bool thick = viewport != nullptr && viewport->IsThickDisplayActive(&thickness);
     const auto attachments = attachments_of(pipeline).value_or(Attachments{});
-    return {.thickness_scale = thick ? thickness : 0.0,
+    return {
+        .thickness_scale = thick ? thickness : 0.0,
         .print_info = CRhinoPrintInfo::GetActiveDrawPrintInfo(),
         .command_queue = (__bridge void*)pipeline.GetMetalCommandQueue(),
         .render_encoder = attachments.render_encoder,
@@ -102,7 +108,8 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_f
         .flags = (thick ? rasm_rhino_frame_flags_thick_display_active : rasm_rhino_frame_flags_none)
                  | (pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance) ? rasm_rhino_frame_flags_display_precision_error_greater : rasm_rhino_frame_flags_none)
                  | (pipeline.RequiresCompleteDraw() ? rasm_rhino_frame_flags_requires_complete_draw : rasm_rhino_frame_flags_none),
-        .reserved = 0U};
+        .reserved = 0U
+    };
 }
 
 auto lights_of(const CRhinoDisplayEngine& engine) -> std::vector<ON_Light> {
@@ -189,11 +196,13 @@ auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::e
 
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, Refusal> {
     return try_for_each(
-        std::array{apply_when(pushed.color_write, [&] { return present(pipeline.Engine(), Refusal::declined).transform([](CRhinoDisplayEngine& held) static { held.PopColorWriting(); }); }),
+        std::array{
+            apply_when(pushed.color_write, [&] { return present(pipeline.Engine(), Refusal::declined).transform([](CRhinoDisplayEngine& held) static { held.PopColorWriting(); }); }),
             apply_when(pushed.lights.has_value(), [&] { return present(pipeline.Engine(), Refusal::declined).transform([&](CRhinoDisplayEngine& held) { replace_lights(held, *pushed.lights); }); }),
             apply_when(pushed.projection, [&] { return std::expected<void, Refusal>{}.transform([&] { pipeline.PopProjection(); }); }),
             apply_when(pushed.depth, [&] { return require(pipeline.RestoreDepthBuffer(), Refusal::declined); }),
-            apply_when(pushed.back_buffer, [&] { return require(pipeline.RestoreBackBuffer(), Refusal::declined); })},
+            apply_when(pushed.back_buffer, [&] { return require(pipeline.RestoreBackBuffer(), Refusal::declined); })
+        },
         std::identity{});
 }
 

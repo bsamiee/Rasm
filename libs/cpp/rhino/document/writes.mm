@@ -14,10 +14,12 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto write_states = Correspondence{Row{.encoded = rasm_rhino_write_state_idle, .decoded = CRhinoFileWriteOptions::kNotWriting},
+constexpr auto write_states = Correspondence{
+    Row{.encoded = rasm_rhino_write_state_idle, .decoded = CRhinoFileWriteOptions::kNotWriting},
     Row{.encoded = rasm_rhino_write_state_writing, .decoded = CRhinoFileWriteOptions::kWriteInProgress},
     Row{.encoded = rasm_rhino_write_state_succeeded, .decoded = CRhinoFileWriteOptions::kWriteSucceeded},
-    Row{.encoded = rasm_rhino_write_state_failed, .decoded = CRhinoFileWriteOptions::kWriteFailed}};
+    Row{.encoded = rasm_rhino_write_state_failed, .decoded = CRhinoFileWriteOptions::kWriteFailed}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +36,8 @@ auto write_facts(const CRhinoFileWriteOptions& options, ON_wString& path, ON_wSt
     const auto* const description = options.WriteFailedReasonDescription();
     reason = description != nullptr ? description : L"";
     return require(state.has_value(), Refusal::unsupported).transform([&] {
-        return rasm_rhino_document_write{.destination = destination,
+        return rasm_rhino_document_write{
+            .destination = destination,
             .state = *state,
             .file_type = std::bit_cast<rasm_rhino_uuid>(options.FileTypeId()),
             .file_type_index = options.FileTypeIndex(),
@@ -42,7 +45,8 @@ auto write_facts(const CRhinoFileWriteOptions& options, ON_wString& path, ON_wSt
             .autosave = static_cast<std::uint8_t>(autosave),
             .selected = static_cast<std::uint8_t>(selected),
             .batch = static_cast<std::uint8_t>(options.UseBatchMode()),
-            .reserved = 0U};
+            .reserved = 0U
+        };
     });
 }
 

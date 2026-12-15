@@ -86,14 +86,16 @@ template <typename Record>
 
 template <typename Effect>
 [[gnu::always_inline]] static inline auto view_site(const float2 position, const half4 color, const float4 bounds, const device void* const record, const device half4* const palette) -> Site {
-    return {bounds,
+    return {
+        bounds,
         position,
         swiftui_pixel_width(position),
         swiftui_display_encoding(palette[0], palette[1]),
         color,
         metal::half2x4(metal::dfdx(color), metal::dfdy(color)),
         palette + 2,
-        payload_of<Effect>(record)};
+        payload_of<Effect>(record)
+    };
 }
 
 template <typename Effect>
@@ -147,15 +149,17 @@ template <typename Effect>
     const SwiftUI::Layer layer{source, {float2(scale.x, 0.0F), float2(0.0F, scale.y), float2(0.0F), texel, 1.0F - texel}};
     const auto read = [&](const float2 offset) { return layer.sample(position + offset * frame.pixel); };
     const half4 color = read(float2(0.0F));
-    return {{float4(float2(0.0F), float2(extent) * frame.pixel),
-                position,
-                frame.pixel,
-                frame.encoding,
-                color,
-                metal::half2x4(read(float2(1.0F, 0.0F)) - color, read(float2(0.0F, 1.0F)) - color),
-                colors,
-                payload_of<Effect>(record)},
-        layer};
+    return {
+        {float4(float2(0.0F), float2(extent) * frame.pixel),
+            position,
+            frame.pixel,
+            frame.encoding,
+            color,
+            metal::half2x4(read(float2(1.0F, 0.0F)) - color, read(float2(0.0F, 1.0F)) - color),
+            colors,
+            payload_of<Effect>(record)},
+        layer
+    };
 }
 
 template <typename Effect>

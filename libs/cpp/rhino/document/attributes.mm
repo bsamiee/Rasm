@@ -50,9 +50,10 @@ auto restage_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, st
 auto edit_decals(ON_3dmObjectAttributes& attributes, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
     ON_DecalObjectAttributesWrapper decals{attributes};
     return visit_enumerator(edit.operation,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_decal_operation_update>) {
-                       return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
-                   },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_update>) {
+                return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
+            },
             [&](magic_enum::enum_constant<rasm_rhino_decal_operation_transform>) {
                 return check(std::bit_cast<ON_Xform>(edit.transform)).and_then([&](const ON_Xform& by) {
                     return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.ApplyTransformation(by); });
@@ -61,7 +62,8 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rasm_rhino_decal_edit
             [&](magic_enum::enum_constant<rasm_rhino_decal_operation_show>) { return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.SetIsVisible(edit.visible != 0U); }); },
             [&](magic_enum::enum_constant<rasm_rhino_decal_operation_order>) { return move_decal(decals, edit.crc, edit.position).transform([&] { return edit.crc; }); },
             [&](magic_enum::enum_constant<rasm_rhino_decal_operation_remove>) { return require(decals.RemoveDecal(edit.crc), Refusal::missing).transform([] static { return 0U; }); },
-            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_cull>) { return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; }); }});
+            [&](magic_enum::enum_constant<rasm_rhino_decal_operation_cull>) { return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; }); }
+        });
 }
 
 auto remove_override(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> std::expected<void, Refusal> {
@@ -102,7 +104,8 @@ auto decal_states(const ON_3dmObjectAttributes& held) -> std::expected<std::vect
         const std::unique_ptr<const ON_Decal> decal{decals.NewDecalForRead(id)};
         return present(decal.get(), Refusal::missing).transform([id](const ON_Decal& row) {
             return rasm_rhino_decal_state{
-                .crc = static_cast<std::uint32_t>(id), .asset = std::bit_cast<rasm_rhino_uuid>(row.AssetInstanceId()), .visible = static_cast<std::uint8_t>(row.IsVisible()), .reserved = {}};
+                .crc = static_cast<std::uint32_t>(id), .asset = std::bit_cast<rasm_rhino_uuid>(row.AssetInstanceId()), .visible = static_cast<std::uint8_t>(row.IsVisible()), .reserved = {}
+            };
         });
     });
 }

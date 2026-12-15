@@ -15,13 +15,15 @@ inline auto hlg_transfer(const float3 color, const float peak, const uint invert
 inline auto aces_cc_transfer(const float3 color, const float, const uint inverted) -> float3 { return transfer_aces_cc_applied(color, Transfer_parameters{.inverted = inverted}); }
 
 inline auto camera_log_transfer(const float3 color, const float, const uint inverted) -> float3 {
-    constexpr Log_curve_parameters curve{.log2_slope = packed_float3(0.5F),
+    constexpr Log_curve_parameters curve{
+        .log2_slope = packed_float3(0.5F),
         .log_side_offset = packed_float3(0.25F),
         .lin_side_slope = packed_float3(2.0F),
         .lin_side_offset = packed_float3(1.0F),
         .has_camera = 1U,
         .lin_side_break = packed_float3(0.5F),
-        .linear_slope = packed_float3(0.75F)};
+        .linear_slope = packed_float3(0.75F)
+    };
     return log_applied(color, Log_parameters{.curve = curve, .inverted = inverted});
 }
 
@@ -34,10 +36,12 @@ inline auto exponent_transfer(const float3 color, const float form, const uint i
 inline auto gamut_transfer(const float3 color, const float, const uint inverted) -> float3 {
     constexpr float3 threshold = float3(0.815F, 0.803F, 0.880F);
     constexpr float power = 1.2F;
-    const Gamut_compression_parameters parameters{.threshold = packed_float3(threshold),
+    const Gamut_compression_parameters parameters{
+        .threshold = packed_float3(threshold),
         .scale = packed_float3((1.0F - threshold) / metal::powr(1.0F - metal::powr((1.0F - threshold) / (float3(1.147F, 1.264F, 1.312F) - threshold), power), 1.0F / power)),
         .power = power,
-        .inverted = inverted};
+        .inverted = inverted
+    };
     return gamut_compression_applied(color, parameters);
 }
 

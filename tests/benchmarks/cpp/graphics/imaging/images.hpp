@@ -145,7 +145,8 @@ constexpr auto default_seed(std::uint32_t frame) noexcept -> rasm_metal_seed_par
 constexpr auto default_projection(
     Extent extent, rasm_metal_projection_code kind = rasm_metal_projection_code_rectilinear, std::optional<rasm_metal_lens_distortion_parameters> distortion = {}) noexcept
     -> rasm_metal_projection_parameters {
-    return rasm_metal_projection_parameters{.kind = kind,
+    return rasm_metal_projection_parameters{
+        .kind = kind,
         .upright = 1U,
         .width = extent.width,
         .height = extent.height,
@@ -158,13 +159,15 @@ constexpr auto default_projection(
         .sweep = 2.2F,
         .focal_ratio = 0.5F,
         .panini = {1.2F, 0.0F},
-        .alpha = 0.5F};
+        .alpha = 0.5F
+    };
 }
 
 constexpr auto default_camera(Extent extent) noexcept -> rasm_metal_camera_parameters { return {.view_to_world = identity_mat4(), .lens = default_projection(extent)}; }
 
 constexpr auto default_noise(rasm_metal_noise_basis_code basis = rasm_metal_noise_basis_code_perlin) noexcept -> rasm_metal_noise_source_parameters {
-    return rasm_metal_noise_source_parameters{.scale_x = 6.0F,
+    return rasm_metal_noise_source_parameters{
+        .scale_x = 6.0F,
         .scale_y = 6.0F,
         .drift_x = 0.1F,
         .drift_y = 0.2F,
@@ -177,28 +180,35 @@ constexpr auto default_noise(rasm_metal_noise_basis_code basis = rasm_metal_nois
         .voronoi = {.feature = rasm_metal_voronoi_feature_code_f1, .exponent = 0.5F, .randomness = 1.0F, .smoothness = 0.25F},
         .gabor = {.frequency = 0.5F, .anisotropy = 0.5F, .orientation = 0.25F},
         .magic = {.depth = 2U},
-        .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0.5F, .detail_scale = 2.0F}};
+        .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0.5F, .detail_scale = 2.0F}
+    };
 }
 
 constexpr auto default_style() noexcept -> Grading_style_parameters {
-    return Grading_style_parameters{.saturation_scale = 1.0F,
+    return Grading_style_parameters{
+        .saturation_scale = 1.0F,
         .style = grading_style_code_video,
-        .encoding = {.log2_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+        .encoding = {
+            .log2_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
             .log_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
             .lin_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
             .lin_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
             .has_camera = 0U,
             .lin_side_break = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
-            .linear_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}};
+            .linear_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F}
+        }
+    };
 }
 
 constexpr auto centered(std::uint32_t width, std::uint32_t height) noexcept -> Convolution {
-    return Convolution{.width = width,
+    return Convolution{
+        .width = width,
         .height = height,
         .origin_x = -static_cast<std::int32_t>(width / 2U),
         .origin_y = -static_cast<std::int32_t>(height / 2U),
         .across = rasm_metal_wrap_mode_code_clamp,
-        .down = rasm_metal_wrap_mode_code_clamp};
+        .down = rasm_metal_wrap_mode_code_clamp
+    };
 }
 
 auto sort_group_of(std::uint32_t width) -> MTLSize;

@@ -28,7 +28,8 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto rendering_infos = Correspondence{Row{.encoded = rasm_rhino_rendering_info_dithering, .decoded = CRhRdkEventWatcher::ri_dithering},
+constexpr auto rendering_infos = Correspondence{
+    Row{.encoded = rasm_rhino_rendering_info_dithering, .decoded = CRhRdkEventWatcher::ri_dithering},
     Row{.encoded = rasm_rhino_rendering_info_custom_reflective_environment, .decoded = CRhRdkEventWatcher::ri_custom_reflective_env},
     Row{.encoded = rasm_rhino_rendering_info_rhino_settings, .decoded = CRhRdkEventWatcher::ri_rhino_settings},
     Row{.encoded = rasm_rhino_rendering_info_render_channels, .decoded = CRhRdkEventWatcher::ri_render_channels},
@@ -39,16 +40,21 @@ constexpr auto rendering_infos = Correspondence{Row{.encoded = rasm_rhino_render
     Row{.encoded = rasm_rhino_rendering_info_background_environment, .decoded = CRhRdkEventWatcher::ri_background_env},
     Row{.encoded = rasm_rhino_rendering_info_custom_skylight_environment, .decoded = CRhRdkEventWatcher::ri_custom_skylight_env},
     Row{.encoded = rasm_rhino_rendering_info_gamma_linear_workflow, .decoded = CRhRdkEventWatcher::ri_gamma_linear_workflow},
-    Row{.encoded = rasm_rhino_rendering_info_post_effects, .decoded = CRhRdkEventWatcher::ri_post_effects}};
+    Row{.encoded = rasm_rhino_rendering_info_post_effects, .decoded = CRhRdkEventWatcher::ri_post_effects}
+};
 
-constexpr auto render_mesh_changes = Correspondence{Row{.encoded = rasm_rhino_render_mesh_change_single_object, .decoded = CRhRdkEventWatcher::eCRMChanged::kSingleObject},
+constexpr auto render_mesh_changes = Correspondence{
+    Row{.encoded = rasm_rhino_render_mesh_change_single_object, .decoded = CRhRdkEventWatcher::eCRMChanged::kSingleObject},
     Row{.encoded = rasm_rhino_render_mesh_change_whole_document, .decoded = CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
-    Row{.encoded = rasm_rhino_render_mesh_change_document_render_meshes, .decoded = CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes}};
+    Row{.encoded = rasm_rhino_render_mesh_change_document_render_meshes, .decoded = CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes}
+};
 
-constexpr auto content_kinds = Correspondence{Row{.encoded = rasm_rhino_content_kind_unset, .decoded = CRhRdkContent::Kinds::Unset},
+constexpr auto content_kinds = Correspondence{
+    Row{.encoded = rasm_rhino_content_kind_unset, .decoded = CRhRdkContent::Kinds::Unset},
     Row{.encoded = rasm_rhino_content_kind_material, .decoded = CRhRdkContent::Kinds::Material},
     Row{.encoded = rasm_rhino_content_kind_environment, .decoded = CRhRdkContent::Kinds::Environment},
-    Row{.encoded = rasm_rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}};
+    Row{.encoded = rasm_rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,10 +69,12 @@ auto decal_event(const CRhinoObject& object, std::optional<const IRhRdkDecal&> d
 }
 
 auto content_event(std::optional<const CRhRdkContent&> content, std::uint32_t value = 0U, std::vector<rasm_rhino_uuid> ids = {}) -> Event {
-    return {.ids = std::move(ids),
+    return {
+        .ids = std::move(ids),
         .id = content.transform([](const CRhRdkContent& held) static { return std::bit_cast<rasm_rhino_uuid>(held.InstanceId()); }).value_or(rasm_rhino_uuid{}),
         .document = content.transform([](const CRhRdkContent& held) static { return CRhinoDoc::RuntimeSerialNumber(held.DocumentAssoc()); }).value_or(0U),
-        .value = value};
+        .value = value
+    };
 }
 
 auto filter_event(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) -> Event {
@@ -224,9 +232,11 @@ public:
     auto OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) -> void override {
         deliver_guarded(rasm_rhino_event_kind_custom_render_meshes_changed, [&] {
             return render_mesh_changes.encode(crmc).transform([&](rasm_rhino_render_mesh_change encoded) {
-                return Event{.document = rdk_document.RhinoDocSerial(),
+                return Event{
+                    .document = rdk_document.RhinoDocSerial(),
                     .serial = borrowed(object).transform([](const CRhinoObject& changed) { return changed.RuntimeSerialNumber(); }).value_or(0U),
-                    .value = static_cast<std::uint32_t>(encoded)};
+                    .value = static_cast<std::uint32_t>(encoded)
+                };
             });
         });
     }
@@ -303,11 +313,13 @@ private:
     std::vector<Prior_text> prior_texts_;
 };
 
-constexpr auto render_window_events = Correspondence{Row{.encoded = rasm_rhino_event_kind_render_window_channel, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Channel},
+constexpr auto render_window_events = Correspondence{
+    Row{.encoded = rasm_rhino_event_kind_render_window_channel, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Channel},
     Row{.encoded = rasm_rhino_event_kind_render_window_session_state, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::SessionState},
     Row{.encoded = rasm_rhino_event_kind_render_window_post_effect_progress, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectProgress},
     Row{.encoded = rasm_rhino_event_kind_render_window_histogram, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Histogram},
-    Row{.encoded = rasm_rhino_event_kind_render_window_post_effect_on_off, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectOnOff}};
+    Row{.encoded = rasm_rhino_event_kind_render_window_post_effect_on_off, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectOnOff}
+};
 
 class Render_window_watcher final : public IRhRdkRenderWindow::IEventWatcher, public Watcher {
 public:

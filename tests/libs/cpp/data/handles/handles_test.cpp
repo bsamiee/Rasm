@@ -64,8 +64,9 @@ TEST_CASE("a value destroyed by remove finds its slot vacant and can remove a pe
     const auto peer = pool.add([](Handle) { return std::shared_ptr<void>{std::make_shared<int>(17)}; });
     REQUIRE(peer.has_value());
     const auto added = pool.add([&, target = *peer](Handle self) {
-        return std::shared_ptr<void>{nullptr,
-            [&, self, target](std::nullptr_t) noexcept { reentered = armed ? std::optional{std::array{pool.find(self).transform(discarded), pool.remove(self), pool.remove(target)}} : std::nullopt; }};
+        return std::shared_ptr<void>{nullptr, [&, self, target](std::nullptr_t) noexcept {
+                                         reentered = armed ? std::optional{std::array{pool.find(self).transform(discarded), pool.remove(self), pool.remove(target)}} : std::nullopt;
+                                     }};
     });
     REQUIRE(added.has_value());
     armed = true;

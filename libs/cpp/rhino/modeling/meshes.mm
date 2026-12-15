@@ -83,13 +83,15 @@ auto field_of(const ON_Mesh& mesh, rasm_rhino_mesh_field field, ON_SimpleArray<d
     const auto accepted = [](bool computed) static { return require(computed, Refusal::declined); };
     const auto voronoi = [&](bool by_topology) { return require(mesh.QuadCount() == 0, Refusal::mismatched).and_then([&] { return accepted(MeshVoronoiAreas(mesh, values, by_topology)); }); };
     return visit_enumerator(field,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_mesh_field_voronoi>) { return voronoi(false); },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_voronoi>) { return voronoi(false); },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, values, &total_angle_defect)); },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, values)); },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, values)); },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, values)); },
-            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_laplacian_mean>) { return accepted(RhinoLaplacianMeanMeshCurvature(mesh, values)); }});
+            [&](magic_enum::enum_constant<rasm_rhino_mesh_field_laplacian_mean>) { return accepted(RhinoLaplacianMeanMeshCurvature(mesh, values)); }
+        });
 }
 
 }

@@ -71,11 +71,13 @@ constinit Sessions Sessions::open{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto pool_groups = std::tuple{Pool_group<&rasm_rhino_session::document, &document::State::release>{document::State::pool_count},
+constexpr auto pool_groups = std::tuple{
+    Pool_group<&rasm_rhino_session::document, &document::State::release>{document::State::pool_count},
     Pool_group<&rasm_rhino_session::events, &events::State::release>{1U},
     Pool_group<&rasm_rhino_session::viewport, [](viewport::State& owner, rasm_rhino_handle handle) static { return owner.images.remove(handle); }>{1U},
     Pool_group<&rasm_rhino_session::scene, &scene::release>{2U},
-    Pool_group<&rasm_rhino_session::render, &render::State::release>{render::State::pool_count}};
+    Pool_group<&rasm_rhino_session::render, &render::State::release>{render::State::pool_count}
+};
 
 constexpr auto pool_ends = std::apply(
     [](auto... group) static {

@@ -57,9 +57,10 @@ auto change_snapshot(CRhinoDoc& found, const ON_wString& name, const rasm_rhino_
     const auto key = present(static_cast<const ON_wString*>(change.key), Refusal::invalid);
     const auto apply = [&] {
         return visit_enumerator(change.operation,
-            Overloaded{[&](magic_enum::enum_constant<rasm_rhino_snapshot_operation_save>) {
-                           return clients_of(change).and_then([&](const auto& clients) { return accepted(clients ? properties.SaveSnapshot(name, *clients) : properties.SaveSnapshot(name)); });
-                       },
+            Overloaded{
+                [&](magic_enum::enum_constant<rasm_rhino_snapshot_operation_save>) {
+                    return clients_of(change).and_then([&](const auto& clients) { return accepted(clients ? properties.SaveSnapshot(name, *clients) : properties.SaveSnapshot(name)); });
+                },
                 [&](magic_enum::enum_constant<rasm_rhino_snapshot_operation_restore>) {
                     const bool skip_animation = change.animate == 0U;
                     const bool skip_warning = change.warn_unsaved == 0U;
@@ -78,7 +79,8 @@ auto change_snapshot(CRhinoDoc& found, const ON_wString& name, const rasm_rhino_
                 },
                 [&](magic_enum::enum_constant<rasm_rhino_snapshot_operation_client_partial>) {
                     return accepted(properties.SnapshotsEnableClientForPartialRestore(name, std::bit_cast<ON_UUID>(change.client), change.enabled != 0U));
-                }});
+                }
+            });
     };
     return require(change.operation == rasm_rhino_snapshot_operation_save || properties.SnapshotLookUp(name), Refusal::missing).and_then(apply);
 }
@@ -95,12 +97,14 @@ auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, 
             properties.SnapshotsClientCategory(id, category);
             properties.SnapshotsIsClientEnabled(name, id, enabled);
             properties.SnapshotsIsClientEnabledForPartialRestore(name, id, partial);
-            return rasm_rhino_snapshot_client{.id = std::bit_cast<rasm_rhino_uuid>(id),
+            return rasm_rhino_snapshot_client{
+                .id = std::bit_cast<rasm_rhino_uuid>(id),
                 .name = arena.text_of(title),
                 .category = arena.text_of(category),
                 .enabled = static_cast<std::uint8_t>(enabled),
                 .partial = static_cast<std::uint8_t>(partial),
-                .reserved = {}};
+                .reserved = {}
+            };
         }) | std::ranges::to<std::vector>();
     });
 }

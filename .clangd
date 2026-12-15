@@ -71,6 +71,13 @@ If:
 Diagnostics:
     Suppress: '*'
 ---
+If:
+    PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/package/consumer/.*']
+Diagnostics:
+    Suppress: '*'
+Index:
+    Background: Skip
+---
 # --- [INDEX] ----------------------------------------------------------------------------
 
 Index:

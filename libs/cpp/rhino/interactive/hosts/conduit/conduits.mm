@@ -48,14 +48,16 @@ struct Attribute {
     std::variant<ON_Color, Fade, Dither, rasm_rhino_look_hatch, Edges> value;
 
     auto apply(CDisplayPipelineAttributes& attrs) const -> void {
-        value.visit(Overloaded{[&](const ON_Color& color) { attrs.m_ObjectColor = color.WindowsRGB(); },
+        value.visit(Overloaded{
+            [&](const ON_Color& color) { attrs.m_ObjectColor = color.WindowsRGB(); },
             [&](const Fade& fade) { attrs.SetColorFadeEffect(fade.color, fade.amount); },
             [&](const Dither& dither) { attrs.SetDitherTransparencyEffect(dither.amount); },
             [&](const rasm_rhino_look_hatch& hatch) { attrs.SetDiagonalHatchEffect(hatch.strength, hatch.width); },
             [&](const Edges& edges) {
                 attrs.m_nTEColor = edges.edge.WindowsRGB();
                 attrs.m_nTSiColor = edges.silhouette.WindowsRGB();
-            }});
+            }
+        });
     }
 };
 
@@ -203,12 +205,14 @@ private:
     }
 
     auto execute_frame(CRhinoDisplayPipeline& pipeline, UINT channel, Clock::time_point now) -> bool {
-        static constexpr Correspondence handlers{Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = &Conduit::draw<Depth::tested>},
+        static constexpr Correspondence handlers{
+            Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = &Conduit::draw<Depth::tested>},
             Row{.encoded = CSupportChannels::SC_DRAWFOREGROUND, .decoded = &Conduit::draw<Depth::front>},
             Row{.encoded = CSupportChannels::SC_CALCBOUNDINGBOX, .decoded = &Conduit::include_bounds},
             Row{.encoded = CSupportChannels::SC_VIEWEXTENTS, .decoded = &Conduit::include_extents},
             Row{.encoded = CSupportChannels::SC_SETUPLIGHTING, .decoded = &Conduit::light},
-            Row{.encoded = CSupportChannels::SC_CALCCLIPPINGPLANES, .decoded = &Conduit::clip}};
+            Row{.encoded = CSupportChannels::SC_CALCCLIPPINGPLANES, .decoded = &Conduit::clip}
+        };
         contain([&] {
             std::ranges::for_each(borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& viewport) { return shows(viewport); }), [&](const CRhinoViewport& viewport) {
                 std::ranges::for_each(borrowed(m_pChannelAttrs),
@@ -357,7 +361,8 @@ auto fraction(float value) -> std::expected<float, Refusal> {
 auto effect_of(const rasm_rhino_look_effect& spec) -> std::expected<Effect, Refusal> {
     const auto& data = spec.data;
     return visit_enumerator(spec.kind,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_look_kind_tinted>) { return Effect{.attribute = Attribute{color_of(data.tint)}}; },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_look_kind_tinted>) { return Effect{.attribute = Attribute{color_of(data.tint)}}; },
             [&](magic_enum::enum_constant<rasm_rhino_look_kind_faded>) {
                 return fraction(data.fade.amount).transform([&data](float amount) { return Effect{.attribute = Attribute{Fade{.color = color_of(data.fade.toward), .amount = amount}}}; });
             },
@@ -373,7 +378,8 @@ auto effect_of(const rasm_rhino_look_effect& spec) -> std::expected<Effect, Refu
             [&](magic_enum::enum_constant<rasm_rhino_look_kind_placed>) {
                 return check(std::bit_cast<ON_Xform>(data.pose)).transform([](const ON_Xform& motion) static { return Effect{.pose = {.motion = motion}}; });
             },
-            [](magic_enum::enum_constant<rasm_rhino_look_kind_hidden>) static { return Effect{.pose = {.visible = false}}; }});
+            [](magic_enum::enum_constant<rasm_rhino_look_kind_hidden>) static { return Effect{.pose = {.visible = false}}; }
+        });
 }
 
 auto look_of(const rasm_rhino_object_look& spec) -> std::expected<Look, Refusal> {
@@ -381,9 +387,11 @@ auto look_of(const rasm_rhino_object_look& spec) -> std::expected<Look, Refusal>
         [&spec](std::span<const rasm_rhino_uuid> ids, rasm_rhino_selection_scope selection, const std::vector<Effect>& effects) {
             auto sorted = ids | std::views::transform([](const rasm_rhino_uuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
             std::ranges::sort(sorted, uuid_less);
-            return Look{.scope = {.objects = std::move(sorted), .geometry = spec.scope.geometry, .selection = selection},
+            return Look{
+                .scope = {.objects = std::move(sorted), .geometry = spec.scope.geometry, .selection = selection},
                 .attributes = effects | std::views::transform(&Effect::attribute) | std::views::join | std::ranges::to<std::vector>(),
-                .pose = std::ranges::fold_left(effects | std::views::transform(&Effect::pose), Pose{}, &Pose::then)};
+                .pose = std::ranges::fold_left(effects | std::views::transform(&Effect::pose), Pose{}, &Pose::then)
+            };
         },
         elements_of(spec.scope.objects, spec.scope.count),
         enumerator_of(spec.scope.selection),
@@ -418,7 +426,8 @@ auto settings_of(const rasm_rhino_conduit& spec) -> std::expected<Settings, Refu
             std::ranges::sort(viewports);
             viewports.erase(std::ranges::unique(viewports).begin(), viewports.end());
             const auto look_channels = std::ranges::fold_left(looks | std::views::transform(&Look::channels), 0U, std::bit_or{});
-            return Settings{.viewports = std::move(viewports),
+            return Settings{
+                .viewports = std::move(viewports),
                 .looks = std::move(looks),
                 .clipping = std::move(clipping),
                 .depth = depth,
@@ -426,7 +435,8 @@ auto settings_of(const rasm_rhino_conduit& spec) -> std::expected<Settings, Refu
                 .document = spec.document,
                 .space = space,
                 .flags = flags,
-                .look_channels = look_channels};
+                .look_channels = look_channels
+            };
         },
         elements_of(spec.viewports, spec.viewport_count).and_then([&serial_of](auto ids) { return decode_each(ids, serial_of); }),
         elements_of(spec.looks, spec.look_count).and_then([](auto rows) { return decode_each(rows, look_of); }),

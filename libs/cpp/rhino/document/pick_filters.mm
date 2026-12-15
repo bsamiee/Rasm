@@ -118,13 +118,15 @@ private:
         std::uint32_t accepted{};
         return !registration_
                || (registration_
-                       ->ask(rasm_rhino_pick_filter_event{.accepted = &accepted,
+                       ->ask(rasm_rhino_pick_filter_event{
+                           .accepted = &accepted,
                            .object = object.RuntimeSerialNumber(),
                            .object_type = std::to_underlying(object.ObjectType()),
                            .view = CRhinoView::RuntimeSerialNumber(context.m_view),
                            .style = std::to_underlying(context.m_pick_style),
                            .mode = std::to_underlying(context.m_pick_mode),
-                           .flags = flags})
+                           .flags = flags
+                       })
                        .has_value()
                    && accepted != 0U);
     }

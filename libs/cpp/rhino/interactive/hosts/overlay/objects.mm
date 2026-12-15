@@ -75,7 +75,8 @@ auto Defined_user_interface_object<Base>::port_at(const CRhinoMouseEventArgs& mo
 template <std::derived_from<CRhinoUserInterfaceObject> Base>
 auto Defined_user_interface_object<Base>::hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current, std::optional<ON_4iRect> port) -> std::optional<Part> {
     const auto pick = [&] {
-        const Mouse_key key{.viewport = borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(0U),
+        const Mouse_key key{
+            .viewport = borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(0U),
             .frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
             .revision = std::ranges::fold_left(current,
                 owner.layout_revision,
@@ -83,7 +84,8 @@ auto Defined_user_interface_object<Base>::hit(const Overlay& owner, const CRhino
                     const std::shared_ptr<scene::List> list = owner.list_of(target.list);
                     return scene::mixed(digest, list == nullptr ? 0U : list->revision);
                 }),
-            .at = mouse.MousePositionDP()};
+            .at = mouse.MousePositionDP()
+        };
         return scene::current(last_hit_, key, [&](const Mouse_key&) { return locate_in(owner, mouse, current, port); }).part;
     };
     const bool solving = owner.gesture.visit(Overloaded{[](const Solving&) { return true; }, [](const One_of<std::monostate, Waiting, Running, Pressing, Stepping> auto&) { return false; }});
@@ -424,14 +426,18 @@ auto Overlay::attach(const std::shared_ptr<scene::List>& list) -> std::expected<
 auto Overlay::detach(rasm_rhino_handle list, std::optional<scene::Clock::time_point> now) -> void {
     const scene::Clock::time_point timestamp = now.value_or(last_at);
     const std::shared_ptr<scene::List> ended = list_of(list);
-    const bool concerned = gesture.visit(Overloaded{[](const One_of<std::monostate, Running> auto&) { return false; },
+    const bool concerned = gesture.visit(Overloaded{
+        [](const One_of<std::monostate, Running> auto&) { return false; },
         [list](const Pressing& pressing) { return pressing.part.list == list; },
         [&ended](const One_of<Solving, Stepping> auto& active) { return active.held->list == ended; },
         [&](const Waiting& waiting) {
-            return waiting.visit(Overloaded{[](const Raising&) { return false; },
+            return waiting.visit(Overloaded{
+                [](const Raising&) { return false; },
                 [list](const Dragging& dragging) { return dragging.list == list; },
-                [&ended](const Committing& committing) { return committing.held->list == ended; }});
-        }});
+                [&ended](const Committing& committing) { return committing.held->list == ended; }
+            });
+        }
+    });
     const auto ending = [&] { return borrowed(concerned ? &gesture : nullptr); };
     std::ranges::for_each(ending(), [&](Gesture& held) { abandon(*this, held, timestamp); });
     focus = std::exchange(focus, std::nullopt).and_then([list](Focus held) { return held.part.list == list ? std::nullopt : std::optional{std::move(held)}; });
@@ -461,7 +467,8 @@ auto Overlay::end_typed(const Typed_entry& entry) -> void {
 Attachment::Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay)
     : Host{list},
       overlay_{std::move(overlay)},
-      gestures_{overlay_->list_of(list),
+      gestures_{
+          overlay_->list_of(list),
           overlay_->binding.document,
           [weak = std::weak_ptr{overlay_}, list](std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point at) {
               const auto held = weak.lock();
@@ -473,7 +480,8 @@ Attachment::Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay)
                   owner.last_at = at;
                   return mouse_at(owner, held->document).transform([&](const CRhinoMouseEventArgs& mouse) { return run(owner, mouse, Committing{.held = std::move(held)}, at); });
               });
-          }} {}
+          }
+      } {}
 
 Attachment::~Attachment() noexcept {
     contain([this] { overlay_->detach(list(), overlay_->last_at); });

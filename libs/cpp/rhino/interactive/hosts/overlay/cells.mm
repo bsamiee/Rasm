@@ -400,10 +400,12 @@ auto child_of(const std::shared_ptr<Overlay>& overlay, Cell cell) -> Child {
     return Child{.control = made, .focusable = *made};
 }
 
-constexpr std::array cell_kinds{Cell_kind{.kind = rasm_rhino_cell_kind_row, .make = child_of<Label>},
+constexpr std::array cell_kinds{
+    Cell_kind{.kind = rasm_rhino_cell_kind_row, .make = child_of<Label>},
     Cell_kind{.kind = rasm_rhino_cell_kind_drawn, .make = child_of<Label>},
     Cell_kind{.kind = rasm_rhino_cell_kind_entry, .make = child_of<Cell_entry>},
-    Cell_kind{.kind = rasm_rhino_cell_kind_list, .make = child_of<Choice>}};
+    Cell_kind{.kind = rasm_rhino_cell_kind_list, .make = child_of<Choice>}
+};
 
 static_assert(scene::indexed(cell_kinds, &Cell_kind::kind));
 

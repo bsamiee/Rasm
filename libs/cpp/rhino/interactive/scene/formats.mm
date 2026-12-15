@@ -137,9 +137,11 @@ auto split_writer(const Stated& stated) -> std::function<std::optional<ON_wStrin
             const double shown = std::round(part * unit) / unit;
             const bool carries = shown >= piece.radix;
             const int width = std::clamp(piece.padding, 0, 64) + (held.places > 0 ? held.places + 1 : 0);
-            return Split{.after = std::format(L"{}{:0{}.{}f}{}", std::wstring_view{text_of(stated.rows, piece.separator)}, carries ? 0.0 : shown, width, held.places, held.after),
+            return Split{
+                .after = std::format(L"{}{:0{}.{}f}{}", std::wstring_view{text_of(stated.rows, piece.separator)}, carries ? 0.0 : shown, width, held.places, held.after),
                 .rest = std::round((held.rest - part) / piece.radix) + (carries ? 1.0 : 0.0),
-                .places = 0};
+                .places = 0
+            };
         };
         const double whole = std::round(std::fabs(value) * scale) / scale;
         const auto written = [&] {
@@ -160,10 +162,12 @@ auto item_writer(const Stated& stated) -> std::function<std::optional<ON_wString
 // --- [READING]
 
 auto angle_unit_of(const rasm_rhino_format& format) -> ON::AngleUnitSystem {
-    constexpr std::array units{Angle_unit{.format = ON_DimStyle::angle_format::DecimalDegrees, .unit = ON::AngleUnitSystem::Degrees},
+    constexpr std::array units{
+        Angle_unit{.format = ON_DimStyle::angle_format::DecimalDegrees, .unit = ON::AngleUnitSystem::Degrees},
         Angle_unit{.format = ON_DimStyle::angle_format::DegMinSec, .unit = ON::AngleUnitSystem::Degrees},
         Angle_unit{.format = ON_DimStyle::angle_format::Radians, .unit = ON::AngleUnitSystem::Radians},
-        Angle_unit{.format = ON_DimStyle::angle_format::Grads, .unit = ON::AngleUnitSystem::Gradians}};
+        Angle_unit{.format = ON_DimStyle::angle_format::Grads, .unit = ON::AngleUnitSystem::Gradians}
+    };
     static_assert(indexed(units, &Angle_unit::format));
     return units[std::to_underlying(ON_DimStyle::AngleFormatFromUnsigned(format.angle))].unit;
 }
@@ -252,11 +256,13 @@ struct Kind {
     auto (*read)(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error>;
 };
 
-constexpr std::array kinds{Kind{.kind = rasm_rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
+constexpr std::array kinds{
+    Kind{.kind = rasm_rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
     Kind{.kind = rasm_rhino_format_kind_angle, .writer = &angle_writer, .read = &angle_value},
     Kind{.kind = rasm_rhino_format_kind_number, .writer = &number_writer, .read = &factored_value},
     Kind{.kind = rasm_rhino_format_kind_split, .writer = &split_writer, .read = &split_value},
-    Kind{.kind = rasm_rhino_format_kind_item, .writer = &item_writer, .read = &item_value}};
+    Kind{.kind = rasm_rhino_format_kind_item, .writer = &item_writer, .read = &item_value}
+};
 
 static_assert(indexed(kinds, &Kind::kind));
 

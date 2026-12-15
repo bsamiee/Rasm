@@ -112,12 +112,14 @@ const auto split_list = [](std::vector<double> radices, const wchar_t* first, co
         return rasm_rhino_piece{.radix = radix, .separator = mark, .padding = 2, .reserved = 0U};
     }) | std::ranges::to<std::vector>();
     rows.strings = {
-        {key_of({}), ON_wString{}}, {key_of(separator), ON_wString{first}}, {key_of(minute_separator), ON_wString{second}}, {key_of(suffix), ON_wString{tail}}, {key_of(unset), ON_wString{L"unset"}}};
+        {key_of({}), ON_wString{}}, {key_of(separator), ON_wString{first}}, {key_of(minute_separator), ON_wString{second}}, {key_of(suffix), ON_wString{tail}}, {key_of(unset), ON_wString{L"unset"}}
+    };
     return List_snapshot{.rows = std::make_shared<const Rows>(std::move(rows))};
 };
 
 const auto split_format = [](std::uint32_t count, int digits) {
-    return rasm_rhino_format{.factor = 1.0,
+    return rasm_rhino_format{
+        .factor = 1.0,
         .items = {},
         .pieces = {.first = 0U, .count = count},
         .suffix = suffix,
@@ -126,7 +128,8 @@ const auto split_format = [](std::uint32_t count, int digits) {
         .dimension = 0,
         .kind = rasm_rhino_format_kind_split,
         .angle = static_cast<rasm_rhino_angle_format>(0),
-        .reserved = {}};
+        .reserved = {}
+    };
 };
 
 const auto text = [](const ON_wString& value) { return std::wstring{static_cast<const wchar_t*>(value)}; };
@@ -134,21 +137,22 @@ const auto text = [](const ON_wString& value) { return std::wstring{static_cast<
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Postfix arithmetic preserves operand order and scalar semantics", "[unit][evaluation]") {
-    const auto [kind, left, right, expected] = GENERATE(table<rasm_rhino_operation_kind, double, double, double>({{rasm_rhino_operation_kind_add, 8.0, -3.0, 5.0},
-        {rasm_rhino_operation_kind_subtract, 8.0, 3.0, 5.0},
-        {rasm_rhino_operation_kind_multiply, -3.0, 7.0, -21.0},
-        {rasm_rhino_operation_kind_divide, 9.0, 4.0, 2.25},
-        {rasm_rhino_operation_kind_power, 2.0, 3.0, 8.0},
-        {rasm_rhino_operation_kind_logarithm, 8.0, 2.0, 3.0},
-        {rasm_rhino_operation_kind_minimum, -3.0, 8.0, -3.0},
-        {rasm_rhino_operation_kind_maximum, 8.0, -3.0, 8.0},
-        {rasm_rhino_operation_kind_less, 2.0, 5.0, 1.0},
-        {rasm_rhino_operation_kind_less, 2.0, 2.0, 0.0},
-        {rasm_rhino_operation_kind_equal, 8.0, 8.000000001, 1.0},
-        {rasm_rhino_operation_kind_equal, 8.0, 3.0, 0.0},
-        {rasm_rhino_operation_kind_cosine, 3.0, pi, -3.0},
-        {rasm_rhino_operation_kind_sine, 6.0, pi / 6.0, 3.0},
-        {rasm_rhino_operation_kind_arctangent, 0.0, -1.0, pi}}));
+    const auto [kind, left, right, expected] = GENERATE(table<rasm_rhino_operation_kind, double, double, double>(
+        {{rasm_rhino_operation_kind_add, 8.0, -3.0, 5.0},
+            {rasm_rhino_operation_kind_subtract, 8.0, 3.0, 5.0},
+            {rasm_rhino_operation_kind_multiply, -3.0, 7.0, -21.0},
+            {rasm_rhino_operation_kind_divide, 9.0, 4.0, 2.25},
+            {rasm_rhino_operation_kind_power, 2.0, 3.0, 8.0},
+            {rasm_rhino_operation_kind_logarithm, 8.0, 2.0, 3.0},
+            {rasm_rhino_operation_kind_minimum, -3.0, 8.0, -3.0},
+            {rasm_rhino_operation_kind_maximum, 8.0, -3.0, 8.0},
+            {rasm_rhino_operation_kind_less, 2.0, 5.0, 1.0},
+            {rasm_rhino_operation_kind_less, 2.0, 2.0, 0.0},
+            {rasm_rhino_operation_kind_equal, 8.0, 8.000000001, 1.0},
+            {rasm_rhino_operation_kind_equal, 8.0, 3.0, 0.0},
+            {rasm_rhino_operation_kind_cosine, 3.0, pi, -3.0},
+            {rasm_rhino_operation_kind_sine, 6.0, pi / 6.0, 3.0},
+            {rasm_rhino_operation_kind_arctangent, 0.0, -1.0, pi}}));
     CAPTURE(kind, left, right);
     REQUIRE_THAT(binary(kind, left, right), WithinAbs(expected, 1e-12));
 }
@@ -156,7 +160,8 @@ TEST_CASE("Postfix arithmetic preserves operand order and scalar semantics", "[u
 TEST_CASE("Postfix programs preserve nested stack depth and grouping", "[unit][evaluation]") {
     Rows rows{};
     rows.operations = {
-        literal(11.0), literal(7.0), literal(3.0), opcode(rasm_rhino_operation_kind_subtract), opcode(rasm_rhino_operation_kind_multiply), literal(2.0), opcode(rasm_rhino_operation_kind_divide)};
+        literal(11.0), literal(7.0), literal(3.0), opcode(rasm_rhino_operation_kind_subtract), opcode(rasm_rhino_operation_kind_multiply), literal(2.0), opcode(rasm_rhino_operation_kind_divide)
+    };
     const auto list = make_list(std::move(rows));
     Evaluation evaluation{};
     evaluation.stack.resize(3U);
@@ -164,10 +169,11 @@ TEST_CASE("Postfix programs preserve nested stack depth and grouping", "[unit][e
 }
 
 TEST_CASE("Component, initial and requested opcodes distinguish ghosted values from current values", "[unit][evaluation]") {
-    const auto [kind, source, expected] = GENERATE(table<rasm_rhino_operation_kind, Source, double>({{rasm_rhino_operation_kind_component, Source::current, 13.0},
-        {rasm_rhino_operation_kind_component, Source::initial, 5.0},
-        {rasm_rhino_operation_kind_initial, Source::current, 5.0},
-        {rasm_rhino_operation_kind_requested, Source::current, -8.0}}));
+    const auto [kind, source, expected] = GENERATE(table<rasm_rhino_operation_kind, Source, double>(
+        {{rasm_rhino_operation_kind_component, Source::current, 13.0},
+            {rasm_rhino_operation_kind_component, Source::initial, 5.0},
+            {rasm_rhino_operation_kind_initial, Source::current, 5.0},
+            {rasm_rhino_operation_kind_requested, Source::current, -8.0}}));
     Rows rows{};
     rows.operations = {opcode(kind, 1U)};
     auto list = make_list(std::move(rows));
@@ -191,9 +197,10 @@ TEST_CASE("Modifier queries require every requested bit and reject an empty mask
 }
 
 TEST_CASE("Placed coordinates are relative to the reading part while state and point size are uniforms", "[unit][evaluation]") {
-    const auto [operation, component, axis, expected] = GENERATE(table<rasm_rhino_operation_kind, std::uint32_t, std::uint32_t, double>({{rasm_rhino_operation_kind_placed, 1U, 1U, 14.0},
-        {rasm_rhino_operation_kind_state, 1U, 0U, static_cast<double>(rasm_rhino_style_state_selected)},
-        {rasm_rhino_operation_kind_point_size, 0U, 0U, 6.5}}));
+    const auto [operation, component, axis, expected] = GENERATE(table<rasm_rhino_operation_kind, std::uint32_t, std::uint32_t, double>(
+        {{rasm_rhino_operation_kind_placed, 1U, 1U, 14.0},
+            {rasm_rhino_operation_kind_state, 1U, 0U, static_cast<double>(rasm_rhino_style_state_selected)},
+            {rasm_rhino_operation_kind_point_size, 0U, 0U, 6.5}}));
     Rows rows{};
     rows.operations = {opcode(operation, component, axis)};
     rows.parts.resize(2U);
@@ -269,11 +276,12 @@ TEST_CASE("A changed list revision invalidates cached component expressions but 
 }
 
 TEST_CASE("Cubic timing follows parametric Bezier landmarks instead of interpolating linearly in elapsed time", "[unit][evaluation]") {
-    const auto [transition, elapsed, expected] = GENERATE(table<rasm_rhino_transition, std::chrono::milliseconds, double>({{{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, -100ms, 10.0},
-        {{.seconds = 1.0, .x1 = 0.0, .y1 = 1.0, .x2 = 0.0, .y2 = 1.0}, 125ms, 27.5},
-        {{.seconds = 1.0, .x1 = 0.0, .y1 = 2.0, .x2 = 0.0, .y2 = 2.0}, 125ms, 42.5},
-        {{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, 1000ms, 30.0},
-        {{}, 0ms, 30.0}}));
+    const auto [transition, elapsed, expected] = GENERATE(table<rasm_rhino_transition, std::chrono::milliseconds, double>(
+        {{{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, -100ms, 10.0},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 1.0, .x2 = 0.0, .y2 = 1.0}, 125ms, 27.5},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 2.0, .x2 = 0.0, .y2 = 2.0}, 125ms, 42.5},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, 1000ms, 30.0},
+            {{}, 0ms, 30.0}}));
     Rows rows{};
     rows.scale = 1.0;
     auto list = make_list(std::move(rows));
@@ -289,10 +297,13 @@ TEST_CASE("Gradient paint clamps at endpoints and interpolates between authored 
         {{2.0, 6.0, -2.0, 255.0, 0.0}, {2.0, 6.0, 3.0, 191.25, 63.75}, {2.0, 6.0, 10.0, 0.0, 255.0}, {0.5, 0.5, 0.5, 255.0, 0.0}, {0.5, 0.5, 0.500001, 0.0, 255.0}}));
     rasm_rhino_style style{};
     std::span{style.states}[rasm_rhino_style_state_idle].fill = {
-        .at = {.constant = at, .program = {}}, .stops = {.first = 0U, .count = 2U}, .color_components = {}, .color = {.argb = 0xFF00FF00U}, .reserved = 0U};
+        .at = {.constant = at, .program = {}}, .stops = {.first = 0U, .count = 2U}, .color_components = {}, .color = {.argb = 0xFF00FF00U}, .reserved = 0U
+    };
     Rows rows{};
-    rows.stops = {{.position = {.constant = start, .program = {}}, .color_components = {}, .color = {.argb = 0xFFFF0000U}, .reserved = 0U},
-        {.position = {.constant = end, .program = {}}, .color_components = {}, .color = {.argb = 0xFF0000FFU}, .reserved = 0U}};
+    rows.stops = {
+        {.position = {.constant = start, .program = {}}, .color_components = {}, .color = {.argb = 0xFFFF0000U}, .reserved = 0U},
+        {.position = {.constant = end, .program = {}}, .color_components = {}, .color = {.argb = 0xFF0000FFU}, .reserved = 0U}
+    };
     rows.styles = {style};
     const auto list = make_list(std::move(rows));
     Evaluation evaluation{};
@@ -429,8 +440,8 @@ TEST_CASE("Additional opacity multiplies rather than replaces the existing opaci
 }
 
 TEST_CASE("Split formatting rounds before splitting, preserves signs and respects the authored radix", "[unit][format]") {
-    const auto [radices, delimiter, inner, tail, digits, value, expected] =
-        GENERATE(table<std::vector<double>, const wchar_t*, const wchar_t*, const wchar_t*, int, double, const wchar_t*>({{{60.0, 60.0}, L":", L":", L"", 1, 3723.4, L"1:02:03.4"},
+    const auto [radices, delimiter, inner, tail, digits, value, expected] = GENERATE(table<std::vector<double>, const wchar_t*, const wchar_t*, const wchar_t*, int, double, const wchar_t*>(
+        {{{60.0, 60.0}, L":", L":", L"", 1, 3723.4, L"1:02:03.4"},
             {{60.0, 60.0}, L":", L":", L"", 1, -3723.4, L"-1:02:03.4"},
             {{60.0, 60.0}, L":", L":", L"", 1, 3599.999, L"1:00:00.0"},
             {{60.0, 60.0}, L":", L":", L"", 1, -30.0, L"-0:00:30.0"},
@@ -449,8 +460,8 @@ TEST_CASE("Invalid split measurements display the designated unset value", "[uni
 }
 
 TEST_CASE("Split parsing reconstructs signed physical measures from independent written examples", "[host][format]") {
-    const auto [radices, delimiter, inner, tail, written, expected] =
-        GENERATE(table<std::vector<double>, const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, double>({{{60.0, 60.0}, L":", L":", L"", L"1:02:03.4", 3723.4},
+    const auto [radices, delimiter, inner, tail, written, expected] = GENERATE(table<std::vector<double>, const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, double>(
+        {{{60.0, 60.0}, L":", L":", L"", L"1:02:03.4", 3723.4},
             {{60.0, 60.0}, L":", L":", L"", L"-0:00:30.0", -30.0},
             {{60.0, 60.0}, L":", L":", L"", L"123.5", 123.5},
             {{60.0}, L":", L"", L"", L"1:00.0", 60.0},
@@ -472,7 +483,8 @@ TEST_CASE("Split parsing refuses negative subparts, malformed numbers and overfl
 
 TEST_CASE("Number parsing reverses display factor and rejects overflow and division by zero", "[host][format]") {
     const auto list = split_list({}, L"", L"", L"%");
-    const rasm_rhino_format shown{.factor = 100.0,
+    const rasm_rhino_format shown{
+        .factor = 100.0,
         .items = {},
         .pieces = {},
         .suffix = suffix,
@@ -481,7 +493,8 @@ TEST_CASE("Number parsing reverses display factor and rejects overflow and divis
         .dimension = 0,
         .kind = rasm_rhino_format_kind_number,
         .angle = static_cast<rasm_rhino_angle_format>(0),
-        .reserved = {}};
+        .reserved = {}
+    };
     const auto rendered = format(*list.rows, shown, 0.125, std::nullopt);
     REQUIRE(text(rendered) == L"12.5%");
     const auto parsed = parse(*list.rows, shown, ON_wString{L"12.5%"}, std::nullopt);
@@ -496,16 +509,18 @@ TEST_CASE("Number parsing reverses display factor and rejects overflow and divis
 TEST_CASE("Regular graduations derive decimal precision from their physical step", "[unit][format]") {
     const auto [step, value, expected] = GENERATE(table<double, double, const wchar_t*>({{2.0, 8.0, L"8"}, {0.25, 1.5, L"1.50"}, {0.01, -0.03, L"-0.03"}}));
     Rows rows{};
-    rows.formats = {{.factor = 1.0,
-        .items = {},
-        .pieces = {},
-        .suffix = {},
-        .unset = {},
-        .digits = -1,
-        .dimension = 0,
-        .kind = rasm_rhino_format_kind_number,
-        .angle = static_cast<rasm_rhino_angle_format>(0),
-        .reserved = {}}};
+    rows.formats = {
+        {.factor = 1.0,
+            .items = {},
+            .pieces = {},
+            .suffix = {},
+            .unset = {},
+            .digits = -1,
+            .dimension = 0,
+            .kind = rasm_rhino_format_kind_number,
+            .angle = static_cast<rasm_rhino_angle_format>(0),
+            .reserved = {}}
+    };
     rows.strings = {{key_of({}), ON_wString{}}};
     CAPTURE(step, value);
     REQUIRE(text(tick_writer_of(rows, {step, {}, 0U, 0U}, std::nullopt)({.value = value, .index = 0.0})) == expected);
@@ -514,16 +529,18 @@ TEST_CASE("Regular graduations derive decimal precision from their physical step
 TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduations", "[unit][format]") {
     const auto [units, value, resolution] = GENERATE(table<double, double, int>({{1.0, 15.0, 0}, {1.0 / 60.0, 15.0 + (7.0 / 60.0), 1}, {0.1 / 3600.0, 15.0 + (7.0 / 60.0) + (29.3 / 3600.0), 3}}));
     Rows rows{};
-    rows.formats = {{.factor = 1.0,
-        .items = {},
-        .pieces = {},
-        .suffix = {},
-        .unset = {},
-        .digits = -1,
-        .dimension = 0,
-        .kind = rasm_rhino_format_kind_angle,
-        .angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DegMinSec),
-        .reserved = {}}};
+    rows.formats = {
+        {.factor = 1.0,
+            .items = {},
+            .pieces = {},
+            .suffix = {},
+            .unset = {},
+            .digits = -1,
+            .dimension = 0,
+            .kind = rasm_rhino_format_kind_angle,
+            .angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DegMinSec),
+            .reserved = {}}
+    };
     rows.strings = {{key_of({}), ON_wString{}}};
     ON_DimStyle dimstyle{ON_DimStyle::Default};
     dimstyle.SetAngleFormat(ON_DimStyle::angle_format::DegMinSec);
@@ -536,7 +553,8 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
 
 TEST_CASE("Fractional-inch graduations select binary rather than decimal precision", "[unit][format]") {
     const auto [step, precision] = GENERATE(table<double, int>({{1.0 / 8.0, 3}, {0.2, 6}}));
-    const rasm_rhino_format shown{.factor = 1.0,
+    const rasm_rhino_format shown{
+        .factor = 1.0,
         .items = {},
         .pieces = {},
         .suffix = {},
@@ -545,7 +563,8 @@ TEST_CASE("Fractional-inch graduations select binary rather than decimal precisi
         .dimension = 1,
         .kind = rasm_rhino_format_kind_length,
         .angle = static_cast<rasm_rhino_angle_format>(0),
-        .reserved = {}};
+        .reserved = {}
+    };
     CAPTURE(step, precision);
     REQUIRE(graduation_digits(shown, {step, {}, 0U, 0U}, ON::OBSOLETE_DistanceDisplayMode::Fractional) == precision);
 }
@@ -556,16 +575,18 @@ TEST_CASE("Regular item graduations wrap negative and positive indices; explicit
     constexpr rasm_rhino_range green{.first = 11U, .count = 5U};
     constexpr rasm_rhino_range blue{.first = 16U, .count = 4U};
     Rows rows{};
-    rows.formats = {{.factor = 1.0,
-        .items = {.first = 0U, .count = 3U},
-        .pieces = {},
-        .suffix = {},
-        .unset = unset,
-        .digits = -1,
-        .dimension = 0,
-        .kind = rasm_rhino_format_kind_item,
-        .angle = static_cast<rasm_rhino_angle_format>(0),
-        .reserved = {}}};
+    rows.formats = {
+        {.factor = 1.0,
+            .items = {.first = 0U, .count = 3U},
+            .pieces = {},
+            .suffix = {},
+            .unset = unset,
+            .digits = -1,
+            .dimension = 0,
+            .kind = rasm_rhino_format_kind_item,
+            .angle = static_cast<rasm_rhino_angle_format>(0),
+            .reserved = {}}
+    };
     rows.scalars = {{.constant = 1.0, .program = {}}};
     rows.texts = {red, green, blue};
     rows.strings = {{key_of({}), ON_wString{}}, {key_of(red), ON_wString{L"red"}}, {key_of(green), ON_wString{L"green"}}, {key_of(blue), ON_wString{L"blue"}}, {key_of(unset), ON_wString{L"unset"}}};
@@ -576,7 +597,8 @@ TEST_CASE("Regular item graduations wrap negative and positive indices; explicit
 TEST_CASE("Item formats round-trip labels case-insensitively rather than interpreting them as numeric indices", "[host][format]") {
     constexpr rasm_rhino_range brass{.first = 0U, .count = 5U};
     constexpr rasm_rhino_range copper{.first = 5U, .count = 6U};
-    const rasm_rhino_format shown{.factor = 1.0,
+    const rasm_rhino_format shown{
+        .factor = 1.0,
         .items = {.first = 0U, .count = 2U},
         .pieces = {},
         .suffix = {},
@@ -585,7 +607,8 @@ TEST_CASE("Item formats round-trip labels case-insensitively rather than interpr
         .dimension = 0,
         .kind = rasm_rhino_format_kind_item,
         .angle = static_cast<rasm_rhino_angle_format>(0),
-        .reserved = {}};
+        .reserved = {}
+    };
     Rows rows{};
     rows.texts = {brass, copper};
     rows.strings = {{key_of({}), ON_wString{}}, {key_of(brass), ON_wString{L"Brass"}}, {key_of(copper), ON_wString{L"Copper"}}, {key_of(unset), ON_wString{L"unset"}}};
@@ -628,7 +651,8 @@ TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle", "[un
     const auto candidate = [](double px, double py, double width, std::int32_t priority, Verdict verdict = Verdict::pending) {
         return Candidate{.anchor = {.at = ON_2dPoint{px, py}, .box = ON_BoundingBox{ON_3dPoint{px, py, 0.0}, ON_3dPoint{px + width, py + width, 0.0}}}, .priority = priority, .verdict = verdict};
     };
-    const std::array original{candidate(-135.0, -1.0, 12.0, 4),
+    const std::array original{
+        candidate(-135.0, -1.0, 12.0, 4),
         candidate(-130.0, -1.0, 12.0, 4),
         candidate(-118.0, 3.0, 20.0, 2),
         candidate(127.0, 127.0, 2.0, 3),
@@ -639,7 +663,8 @@ TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle", "[un
         candidate(-25.0, 5.0, 5.0, 100),
         candidate(274'877'906'048.0, 3.0, 2.0, 5),
         candidate(274'877'906'049.0, 4.0, 2.0, 4),
-        candidate(500.0, 500.0, 4.0, -1, Verdict::refused)};
+        candidate(500.0, 500.0, 4.0, -1, Verdict::refused)
+    };
     auto expected = original;
     auto ordered = std::views::indices(expected.size()) | std::ranges::to<std::vector>();
     std::ranges::stable_sort(ordered, std::ranges::greater{}, [&expected](std::size_t index) { return expected[index].priority; });

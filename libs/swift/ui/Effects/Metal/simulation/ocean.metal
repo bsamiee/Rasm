@@ -10,14 +10,16 @@
 
 constexpr constant float ocean_gravity = 9.80665F;
 constexpr constant uint sixteenth_turns = 8U;
-constexpr constant float2 sixteenth_roots[sixteenth_turns] = {float2(1.0F, 0.0F),
+constexpr constant float2 sixteenth_roots[sixteenth_turns] = {
+    float2(1.0F, 0.0F),
     float2(0.92387953F, 0.38268343F),
     float2(M_SQRT1_2_F, M_SQRT1_2_F),
     float2(0.38268343F, 0.92387953F),
     float2(0.0F, 1.0F),
     float2(-0.38268343F, 0.92387953F),
     float2(-M_SQRT1_2_F, M_SQRT1_2_F),
-    float2(-0.92387953F, 0.38268343F)};
+    float2(-0.92387953F, 0.38268343F)
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

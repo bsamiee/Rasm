@@ -11,8 +11,6 @@ constant bool labeled_isolines [[function_constant(0)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PRINT]
-
 template <typename Plate>
 static inline auto print_layers(const float2 paper, const float2 footprint, const float spacing, const float scale, const Plate& plate) -> float {
     const float lod = metal::fast::log2(metal::max(scale * spacing, 1e-7F));

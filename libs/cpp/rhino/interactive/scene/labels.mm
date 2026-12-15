@@ -78,20 +78,24 @@ auto ranked(const Reader& reader, const View& view, Candidate candidate) -> std:
     return candidate.anchor.box.IsValid() && std::isfinite(candidate.depth) ? std::optional{candidate} : std::nullopt;
 }
 
-constexpr std::array horizontal_shares{Horizontal_share{.alignment = ON::TextHorizontalAlignment::Left, .left = 0.0, .right = 0.0},
+constexpr std::array horizontal_shares{
+    Horizontal_share{.alignment = ON::TextHorizontalAlignment::Left, .left = 0.0, .right = 0.0},
     Horizontal_share{.alignment = ON::TextHorizontalAlignment::Center, .left = 0.5, .right = 0.5},
     Horizontal_share{.alignment = ON::TextHorizontalAlignment::Right, .left = 0.0, .right = 1.0},
     Horizontal_share{.alignment = ON::TextHorizontalAlignment::Auto, .left = 0.0, .right = 0.0},
-    Horizontal_share{.alignment = ON::TextHorizontalAlignment::Justify, .left = 0.0, .right = 0.0}};
+    Horizontal_share{.alignment = ON::TextHorizontalAlignment::Justify, .left = 0.0, .right = 0.0}
+};
 static_assert(indexed(horizontal_shares, &Horizontal_share::alignment));
 
-constexpr std::array vertical_shares{Vertical_share{.alignment = ON::TextVerticalAlignment::Top, .bottom = 0.0, .top = 1.0},
+constexpr std::array vertical_shares{
+    Vertical_share{.alignment = ON::TextVerticalAlignment::Top, .bottom = 0.0, .top = 1.0},
     Vertical_share{.alignment = ON::TextVerticalAlignment::MiddleOfTop, .bottom = 0.5, .top = 0.5},
     Vertical_share{.alignment = ON::TextVerticalAlignment::BottomOfTop, .bottom = 0.0, .top = 0.0},
     Vertical_share{.alignment = ON::TextVerticalAlignment::Middle, .bottom = 0.5, .top = 0.5},
     Vertical_share{.alignment = ON::TextVerticalAlignment::MiddleOfBottom, .bottom = 0.5, .top = 0.5},
     Vertical_share{.alignment = ON::TextVerticalAlignment::Bottom, .bottom = 0.0, .top = 0.0},
-    Vertical_share{.alignment = ON::TextVerticalAlignment::BottomOfBoundingBox, .bottom = 1.0, .top = 0.0}};
+    Vertical_share{.alignment = ON::TextVerticalAlignment::BottomOfBoundingBox, .bottom = 1.0, .top = 0.0}
+};
 static_assert(indexed(vertical_shares, &Vertical_share::alignment));
 
 auto alignment_of(const Run& run, const rasm_rhino_label& label) -> ON_2dVector {

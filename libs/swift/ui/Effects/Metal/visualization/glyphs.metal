@@ -83,14 +83,16 @@ struct Glyph_surface {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr constant float2 glyph_grid[] = {float2(-0.375F, -0.125F),
+constexpr constant float2 glyph_grid[] = {
+    float2(-0.375F, -0.125F),
     float2(0.125F, -0.375F),
     float2(0.375F, 0.125F),
     float2(-0.125F, 0.375F),
     float2(-0.125F, -0.375F),
     float2(0.375F, -0.125F),
     float2(0.125F, 0.375F),
-    float2(-0.375F, 0.125F)};
+    float2(-0.375F, 0.125F)
+};
 
 constexpr constant float2 glyph_cross[] = {float2(-1.0F, 0.0F), float2(1.0F, 0.0F), float2(0.0F, -1.0F), float2(0.0F, 1.0F)};
 

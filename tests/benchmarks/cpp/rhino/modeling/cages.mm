@@ -61,12 +61,14 @@ auto cage_of(int side, Deterministic_lcg& lcg) -> std::optional<Cage_fixture> {
     std::array<ON_3dPoint, 8> corners{};
     const bool cornered = ON_BoundingBox{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}}.GetCorners(corners.data());
     const auto at = [side](int step) { return -cage_extent + (2.0 * cage_extent * static_cast<double>(step) / static_cast<double>(side - 1)); };
-    Cage_fixture fixture{.dimensions = {.box_corners = {}, .order = {cage_order, cage_order, cage_order}, .cv_count = {side, side, side}, .rational = false, .reserved = {}},
+    Cage_fixture fixture{
+        .dimensions = {.box_corners = {}, .order = {cage_order, cage_order, cage_order}, .cv_count = {side, side, side}, .rational = false, .reserved = {}},
         .homogeneous_points = std::views::indices(side * side * side) | std::views::transform([&](int index) {
             const auto [dx, dy, dz] = lcg.next_perturbation(0.25);
             return std::array{at(index / side / side) + dx, at((index / side) % side) + dy, at(index % side) + dz, 1.0};
         }) | std::views::join | std::ranges::to<std::vector>(),
-        .cage = {}};
+        .cage = {}
+    };
     std::ranges::transform(corners, std::span{fixture.dimensions.box_corners}.begin(), std::bit_cast<rasm_rhino_point, ON_3dPoint>);
     const bool created = cornered && fixture.cage.Create(corners.data(), cage_order, cage_order, cage_order, side, side, side) && lattice_into(fixture.cage, fixture.homogeneous_points);
     return created && fixture.cage.IsValid() ? std::optional{std::move(fixture)} : std::nullopt;
@@ -97,13 +99,15 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
     const auto built = cage_of(side, lcg);
     verify_oracle(state, built.has_value(), "ON_NurbsCage refused the cage fixture");
     std::ranges::for_each(built, [&](const Cage_fixture& fixture) {
-        const rasm_rhino_cage_definition definition{.dimensions = fixture.dimensions,
+        const rasm_rhino_cage_definition definition{
+            .dimensions = fixture.dimensions,
             .homogeneous_points = fixture.homogeneous_points.data(),
             .coordinate_count = fixture.homogeneous_points.size(),
             .knots = nullptr,
             .knot_count = 0U,
             .localizers = nullptr,
-            .localizer_size = 0U};
+            .localizer_size = 0U
+        };
         const double knot = fixture.cage.Domain(axis).ParameterAt(refined_fraction);
         rasm_rhino_cage cage{};
         ON_SimpleArray<double> points;

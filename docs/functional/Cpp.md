@@ -56,7 +56,7 @@ inline constexpr Overloaded decide{
     [](const Idle&, const Pressed& press) { return Step{.next = Dragging{press.at}, .commands = {Draw{press.at}}}; },
     [](const Dragging& drag, const Released& release) { return Step{.next = Idle{}, .commands = {Draw{drag.from}, Notify{release.at}}}; },
     [](const Idle& idle, const Released&) { return Step{.next = idle}; },
-    [](const Dragging& drag, const Pressed&) { return Step{.next = drag}; },
+    [](const Dragging& drag, const Pressed&) { return Step{.next = drag}; }
 };
 ```
 
@@ -139,6 +139,9 @@ auto catching(Refuse refuse, Work work) noexcept -> decltype(std::expected<void,
 - Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
 - Steps of `expected` return values, as `transform(&Row::width)` yields a reference it refuses, and `optional` holds as `optional<int&>`
+- `held ? f(*held) : other` of the same kind is `transform` or `and_then` beside `or_else`, and `held ? f(*held) : 0` is `transform(f).value_or(0)`
+- Steps chained through `and_then` return `answer.transform(f).or_else(g)`, never `answer ? f(*answer) : g(answer.error())`
+- `held ? *held : compute()` stays a conditional, as `value_or(compute())` runs `compute` while the value is present
 - Defects stop at `__builtin_verbose_trap("<category>", "<reason>")`, named in a debugger's stack, where `std::unreachable()` returns a wrong answer
 
 ## [06]-[EFFECTS]
@@ -175,13 +178,11 @@ Repeated declarations collapse into one derivation over a binding pack, a table,
 inline constexpr Overloaded each_leaf{
     [](this const auto&, const Scalar auto& leaf, const auto& visit) -> void { std::invoke(visit, leaf); },
     [](this const auto& self, const Choice auto& choice, const auto& visit) -> void { choice.visit([&](const auto& held) { self(held, visit); }); },
-    [](this const auto& self, const std::ranges::input_range auto& rows, const auto& visit) -> void {
-        std::ranges::for_each(rows, [&](const auto& row) { self(row, visit); });
-    },
+    [](this const auto& self, const std::ranges::input_range auto& rows, const auto& visit) -> void { std::ranges::for_each(rows, [&](const auto& row) { self(row, visit); }); },
     [](this const auto& self, const Record auto& record, const auto& visit) -> void {
         const auto& [... fields] = record;
         [&](const auto&... held) { (self(held, visit), ...); }(fields...);
-    },
+    }
 };
 ```
 
@@ -193,6 +194,15 @@ inline constexpr Overloaded each_leaf{
 - `magic_enum::enum_cast<Kind>(raw)` decodes C input, and values outside -128 to 127 drop silently without `customize::enum_range` or `as_flags<>`
 - `std::array{Column{.name = "width", .value = &Row::width}, ...}` drives each reader, members of unlike types taking `std::tuple` and `std::apply`
 - Rows with default member initializers state what differs, and rows of C structs copy one base value, as a designated list must name every C field
+
+Layout is what clang-format writes at 200 columns from the tokens alone, so code is written in that form and never repacked by hand:
+- Calls, declarations, braced lists, and enumerations stay on one line while they fit
+- Arguments past the limit move together to the next indented line when they fit there, else each argument after the first takes its own line
+- Braced lists past the limit break after `{` and before `}`, holding their elements on one indented line or one element per line
+- Enumerations past the limit put one enumerator per line
+- Lists end without a trailing comma, which pins one element per line
+- Trailing commas leave enumerations through clang-format `EnumTrailingComma` and braced lists through `ast-grep` `no-trailing-comma`
+- Branch and loop bodies take braces, qualifiers read `static inline constexpr const`, and literals take upper-case suffixes and hex digits
 
 ## [08]-[SMELLS]
 

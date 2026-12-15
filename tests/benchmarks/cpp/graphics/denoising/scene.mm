@@ -73,10 +73,12 @@ auto surface_of(float across, float down) noexcept -> Surface {
     const std::array<float, 3> albedo = sphere ? std::array{0.82F, 0.76F, 0.68F} : wall_albedo(across);
     const float key = std::ranges::max(0.12F, (nx * 0.45F) + (ny * 0.62F) + (nz * 0.64F));
     const float light = (std::fabs(dx) < 0.22F && down < 0.14F) ? 3.2F : 0.0F;
-    return Surface{.clean = {(albedo[0] * key * 1.45F) + light, (albedo[1] * key * 1.38F) + (light * 0.94F), (albedo[2] * key * 1.25F) + (light * 0.82F), 1.0F},
+    return Surface{
+        .clean = {(albedo[0] * key * 1.45F) + light, (albedo[1] * key * 1.38F) + (light * 0.94F), (albedo[2] * key * 1.25F) + (light * 0.82F), 1.0F},
         .albedo = {albedo[0], albedo[1], albedo[2], 1.0F},
         .normal = {nx * inverse_norm, ny * inverse_norm, nz * inverse_norm, 0.0F},
-        .noise = 0.26F * (0.4F + (0.6F * key))};
+        .noise = 0.26F * (0.4F + (0.6F * key))
+    };
 }
 
 auto target_texel(const Surface& surface, Fixture_spec spec) noexcept -> std::array<float, 4> {
@@ -154,7 +156,8 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
             return held;
         });
         const std::size_t total_res_bytes = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLBuffer> buf) { return sum + buf.allocatedSize; });
-        return Scene{.clean = std::move(clean),
+        return Scene{
+            .clean = std::move(clean),
             .frames = std::views::zip(std::views::iota(3UZ, planes.size()), squared) | std::views::transform([&](const auto& frame) {
                 const auto [at, error] = frame;
                 return Frame{.color = plane(at), .initial_mse = error / static_cast<double>(pixels * 3U)};
@@ -167,7 +170,8 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
             .bytes_per_pixel = bpp,
             .width = width,
             .height = height,
-            .spec = spec};
+            .spec = spec
+        };
     });
 }
 
@@ -186,7 +190,8 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
 }
 
 auto request_of(const Scene& scene, const Frame& frame) noexcept -> rasm_metal_denoise_request {
-    return rasm_metal_denoise_request{.image_buffer = (__bridge void*)frame.color,
+    return rasm_metal_denoise_request{
+        .image_buffer = (__bridge void*)frame.color,
         .output_buffer = (__bridge void*)scene.output,
         .albedo_buffer = guided(scene.spec) ? (__bridge void*)scene.albedo : nullptr,
         .normal_buffer = guided(scene.spec) ? (__bridge void*)scene.normal : nullptr,
@@ -197,7 +202,8 @@ auto request_of(const Scene& scene, const Frame& frame) noexcept -> rasm_metal_d
         .kind = scene.spec.kind,
         .quality = scene.spec.quality,
         .flags = scene.spec.flags,
-        .reserved = 0U};
+        .reserved = 0U
+    };
 }
 
 auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, std::string> {
@@ -250,10 +256,12 @@ auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous
     const auto folded = std::ranges::fold_left(submitted, Timing_fold{.gpu = empty, .schedule = empty, .previous_end = previous_end, .stall = 0.0}, [&](Timing_fold held, NSUInteger index) {
         const auto command = commands[index];
         const double gap = held.previous_end > 0.0 && command.GPUStartTime > held.previous_end ? command.GPUStartTime - held.previous_end : 0.0;
-        return Timing_fold{.gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime),
+        return Timing_fold{
+            .gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime),
             .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime),
             .previous_end = std::max(held.previous_end, command.GPUEndTime),
-            .stall = held.stall + gap};
+            .stall = held.stall + gap
+        };
     });
     return complete ? std::expected<Queue_timing, std::string>{Queue_timing{.gpu = folded.gpu, .schedule = folded.schedule, .stall_seconds = folded.stall}}
                     : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};

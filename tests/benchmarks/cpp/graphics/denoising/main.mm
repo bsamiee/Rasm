@@ -60,7 +60,8 @@ auto sized(benchmark::Benchmark& registered, std::span<const Size> sizes, std::o
 
 constexpr std::array resolutions{Size{.width = 512, .height = 512}, Size{.width = 1920, .height = 1080}, Size{.width = 3840, .height = 2160}};
 
-constexpr std::array execute_rows{Execute_row{.name = "denoising/execute/fast", .spec = beauty(rasm_metal_denoise_quality_fast, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
+constexpr std::array execute_rows{
+    Execute_row{.name = "denoising/execute/fast", .spec = beauty(rasm_metal_denoise_quality_fast, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
     Execute_row{.name = "denoising/execute/balanced", .spec = beauty(rasm_metal_denoise_quality_balanced, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
     Execute_row{.name = "denoising/execute/high", .spec = beauty(rasm_metal_denoise_quality_high, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
     Execute_row{.name = "denoising/execute/half4", .spec = beauty(rasm_metal_denoise_quality_fast, rasm_metal_pixel_format_half4, rasm_metal_denoise_flags_none)},
@@ -68,11 +69,14 @@ constexpr std::array execute_rows{Execute_row{.name = "denoising/execute/fast", 
     Execute_row{.name = "denoising/execute/lightmap", .spec = unguided(rasm_metal_denoise_kind_lightmap, rasm_metal_denoise_flags_none)},
     Execute_row{.name = "denoising/execute/lightmap_directional", .spec = unguided(rasm_metal_denoise_kind_lightmap, rasm_metal_denoise_flags_directional)},
     Execute_row{.name = "denoising/execute/albedo", .spec = unguided(rasm_metal_denoise_kind_albedo, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/normal", .spec = unguided(rasm_metal_denoise_kind_normal, rasm_metal_denoise_flags_none)}};
+    Execute_row{.name = "denoising/execute/normal", .spec = unguided(rasm_metal_denoise_kind_normal, rasm_metal_denoise_flags_none)}
+};
 
-constexpr std::array commit_rows{Commit_row{.name = "denoising/commit/fast", .spec = execute_rows[0].spec, .sizes = resolutions, .frames = 1},
+constexpr std::array commit_rows{
+    Commit_row{.name = "denoising/commit/fast", .spec = execute_rows[0].spec, .sizes = resolutions, .frames = 1},
     Commit_row{.name = "denoising/commit/balanced", .spec = execute_rows[1].spec, .sizes = resolutions, .frames = 1},
-    Commit_row{.name = "denoising/commit/fast/overlapped", .spec = execute_rows[0].spec, .sizes = std::span{resolutions}.subspan(1U), .frames = 2}};
+    Commit_row{.name = "denoising/commit/fast/overlapped", .spec = execute_rows[0].spec, .sizes = std::span{resolutions}.subspan(1U), .frames = 2}
+};
 
 }
 

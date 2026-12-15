@@ -72,9 +72,11 @@ extern "C" void rasm_bench_moved(std::size_t taken, std::size_t released) noexce
 auto rasm::bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_usable_size)).begin; }
 
 auto rasm::bench::start_trace() noexcept -> void {
-    Tracing::allocators = {image_of(std::bit_cast<std::uintptr_t>(&rasm_bench_ledger_start)),
+    Tracing::allocators = {
+        image_of(std::bit_cast<std::uintptr_t>(&rasm_bench_ledger_start)),
         image_of(std::bit_cast<std::uintptr_t>(&std::malloc)),
-        image_of(std::bit_cast<std::uintptr_t>(static_cast<void* (*)(std::size_t)>(&::operator new)))};
+        image_of(std::bit_cast<std::uintptr_t>(static_cast<void* (*)(std::size_t)>(&::operator new)))
+    };
     Tracing::record.store(&traced, std::memory_order_release);
 }
 
@@ -82,7 +84,8 @@ auto rasm::bench::stop_trace() noexcept -> void { Tracing::record.store(&untrace
 
 auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
-    return {.alloc_count = 0.0,
+    return {
+        .alloc_count = 0.0,
         .alloc_bytes = 0.0,
         .live_bytes = 0.0,
         .peak_bytes = 0.0,
@@ -90,5 +93,6 @@ auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
         .objc_retain = unread,
         .objc_release = unread,
         .objc_autorelease = unread,
-        .objc_msg_send = unread};
+        .objc_msg_send = unread
+    };
 }

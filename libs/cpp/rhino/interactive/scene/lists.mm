@@ -82,14 +82,16 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
     const auto latest = [](std::ranges::input_range auto times) static { return std::ranges::fold_left(times, Clock::time_point{}, std::ranges::max); };
     const auto settled = std::max(latest(values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, value.transition.seconds)); })),
         latest(changes | std::views::transform([longest](const Change& change) { return Clock::after(change.at, longest); })));
-    return {.rows = rows,
+    return {
+        .rows = rows,
         .values = std::move(values),
         .changes = std::move(changes),
         .marked = resized(live.marked),
         .revision = live.revision + 1U,
         .defined = live.defined + 1U,
         .settled = settled,
-        .interaction = {.hovered = remaining(live.interaction.hovered), .pressed = live.interaction.pressed, .focused = remaining(live.interaction.focused), .modifiers = live.interaction.modifiers}};
+        .interaction = {.hovered = remaining(live.interaction.hovered), .pressed = live.interaction.pressed, .focused = remaining(live.interaction.focused), .modifiers = live.interaction.modifiers}
+    };
 }
 
 auto adopt(List& list, List_snapshot next) -> void {

@@ -108,8 +108,10 @@ auto expected_frame(const Frame& frame) -> bool {
     const double half_height = frame.half_height();
     const ON_Mesh marker = grid_of(1, ON_2dPoint{marker_span[0] * half_width, marker_span[2] * half_height}, ON_2dPoint{marker_span[1] * half_width, marker_span[3] * half_height}, 0.0, marker_lift);
     const ON_Viewport projection = projection_of(frame);
-    const std::array objects{rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .id = ramp_id, .reserved = 0U},
-        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .id = marker_id, .reserved = 0U}};
+    const std::array objects{
+        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .id = ramp_id, .reserved = 0U},
+        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .id = marker_id, .reserved = 0U}
+    };
     const std::uint32_t bands = std::min(std::max(std::thread::hardware_concurrency(), 1U) * bands_per_worker, frame.height);
     std::unique_ptr<rasm_rhino_depth_scene, Releases<rasm_rhino_depth_scene_destroy>> scene;
     const auto created = rasm_rhino_depth_scene_create(&projection, frame.width, frame.height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));

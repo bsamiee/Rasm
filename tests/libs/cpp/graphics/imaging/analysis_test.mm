@@ -40,12 +40,14 @@ TEST_CASE("Spans selects inclusive hue and luminance intervals across wrap seams
                 {{0, 0, 1}, 0.3F, 0.5F, 0U, {{{0.4375F, 1, 0, 0}, {0.4375F, 1, 0, 0}, {0.5F, 1, 0, 0}, {0.25F, 0, 0, 0}, {0, 0, 0, 0}}}}}));
         CAPTURE(axis.x, axis.z, low, high, descending);
         const std::array<std::array<float, 4>, 5> stored{{{0.5F, 0, 0.375F, 0.5F}, {0.375F, 0, 0.5F, 0.5F}, {0, 1, 0, 1}, {1, 0, 0, 1}, {0.5F, 0, 0.5F, 0}}};
-        const std::array parameters{Spans_parameters{.axis = axis,
+        const std::array parameters{Spans_parameters{
+            .axis = axis,
             .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}},
             .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
             .low = low,
             .high = high,
-            .descending = descending}};
+            .descending = descending
+        }};
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const std::array bindings{Buffer_binding{.index = 0, .buffer = upload_buffer(harness, parameters)}};
         assert_pixels(rgba32f_pass(harness, "spans", MTLSizeMake(stored.size(), 1, 1), bindings, stored), expected, float_tolerance);

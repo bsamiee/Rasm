@@ -1,132 +1,190 @@
 id: no-numeric-tag
 snapshots:
-    'float f(Mark mark, float x) { return mark.shape == 0U ? x : mark.shape == 1U ? -x : 0.0F; }':
-        labels:
-            - source: 'mark.shape == 0U ? x : mark.shape == 1U ? -x : 0.0F'
-              style: primary
-              start: 37
-              end: 88
-            - source: ==
-              style: secondary
-              start: 48
-              end: 50
-            - source: 0U
-              style: secondary
-              start: 51
-              end: 53
-            - source: mark.shape
-              style: secondary
-              start: 37
-              end: 47
-            - source: mark.shape == 0U
-              style: secondary
-              start: 37
-              end: 53
-            - source: ==
-              style: secondary
-              start: 71
-              end: 73
-            - source: 1U
-              style: secondary
-              start: 74
-              end: 76
-            - source: mark.shape
-              style: secondary
-              start: 60
-              end: 70
-            - source: mark.shape == 1U
-              style: secondary
-              start: 60
-              end: 76
-            - source: 'mark.shape == 1U ? -x : 0.0F'
-              style: secondary
-              start: 60
-              end: 88
-    'float f(constant Fill& fill, float x) { return fill.mode == 1U ? x : fill.mode == 2U ? -x : 0.0F; }':
-        labels:
-            - source: 'fill.mode == 1U ? x : fill.mode == 2U ? -x : 0.0F'
-              style: primary
-              start: 47
-              end: 96
-            - source: ==
-              style: secondary
-              start: 57
-              end: 59
-            - source: 1U
-              style: secondary
-              start: 60
-              end: 62
-            - source: fill.mode
-              style: secondary
-              start: 47
-              end: 56
-            - source: fill.mode == 1U
-              style: secondary
-              start: 47
-              end: 62
-            - source: ==
-              style: secondary
-              start: 79
-              end: 81
-            - source: 2U
-              style: secondary
-              start: 82
-              end: 84
-            - source: fill.mode
-              style: secondary
-              start: 69
-              end: 78
-            - source: fill.mode == 2U
-              style: secondary
-              start: 69
-              end: 84
-            - source: 'fill.mode == 2U ? -x : 0.0F'
-              style: secondary
-              start: 69
-              end: 96
-    'half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }':
-        labels:
-            - source: Finish_kind(uint(kind))
-              style: primary
-              start: 49
-              end: 72
-            - source: Finish_kind
-              style: secondary
-              start: 49
-              end: 60
-            - source: uint
-              style: secondary
-              start: 61
-              end: 65
-            - source: kind
-              style: secondary
-              start: 66
-              end: 70
-            - source: kind
-              style: secondary
-              start: 66
-              end: 70
-            - source: uint(kind)
-              style: secondary
-              start: 61
-              end: 71
-            - source: (uint(kind))
-              style: secondary
-              start: 60
-              end: 72
-            - source: float
-              style: secondary
-              start: 19
-              end: 24
-            - source: kind
-              style: secondary
-              start: 25
-              end: 29
-            - source: float kind
-              style: secondary
-              start: 19
-              end: 29
-            - source: half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }
-              style: secondary
-              start: 0
-              end: 80
+  "float f(Mark mark, float x) { return mark.shape == 0U ? x : mark.shape == 1U ? -x : 0.0F; }":
+    labels:
+    - source: "mark.shape == 0U ? x : mark.shape == 1U ? -x : 0.0F"
+      style: primary
+      start: 37
+      end: 88
+    - source: ==
+      style: secondary
+      start: 48
+      end: 50
+    - source: 0U
+      style: secondary
+      start: 51
+      end: 53
+    - source: mark.shape
+      style: secondary
+      start: 37
+      end: 47
+    - source: mark.shape == 0U
+      style: secondary
+      start: 37
+      end: 53
+    - source: ==
+      style: secondary
+      start: 71
+      end: 73
+    - source: 1U
+      style: secondary
+      start: 74
+      end: 76
+    - source: mark.shape
+      style: secondary
+      start: 60
+      end: 70
+    - source: mark.shape == 1U
+      style: secondary
+      start: 60
+      end: 76
+    - source: "mark.shape == 1U ? -x : 0.0F"
+      style: secondary
+      start: 60
+      end: 88
+  "float f(constant Fill& fill, float x) { return fill.mode == 1U ? x : fill.mode == 2U ? -x : 0.0F; }":
+    labels:
+    - source: "fill.mode == 1U ? x : fill.mode == 2U ? -x : 0.0F"
+      style: primary
+      start: 47
+      end: 96
+    - source: ==
+      style: secondary
+      start: 57
+      end: 59
+    - source: 1U
+      style: secondary
+      start: 60
+      end: 62
+    - source: fill.mode
+      style: secondary
+      start: 47
+      end: 56
+    - source: fill.mode == 1U
+      style: secondary
+      start: 47
+      end: 62
+    - source: ==
+      style: secondary
+      start: 79
+      end: 81
+    - source: 2U
+      style: secondary
+      start: 82
+      end: 84
+    - source: fill.mode
+      style: secondary
+      start: 69
+      end: 78
+    - source: fill.mode == 2U
+      style: secondary
+      start: 69
+      end: 84
+    - source: "fill.mode == 2U ? -x : 0.0F"
+      style: secondary
+      start: 69
+      end: 96
+  "float f(uint4 parameters) { return parameters.x == 0U ? 1.0F : parameters.x == 1U ? 2.0F : 3.0F; }":
+    labels:
+    - source: "parameters.x == 0U ? 1.0F : parameters.x == 1U ? 2.0F : 3.0F"
+      style: primary
+      start: 35
+      end: 95
+    - source: ==
+      style: secondary
+      start: 48
+      end: 50
+    - source: x
+      style: secondary
+      start: 46
+      end: 47
+    - source: parameters.x
+      style: secondary
+      start: 35
+      end: 47
+    - source: 0U
+      style: secondary
+      start: 51
+      end: 53
+    - source: parameters.x
+      style: secondary
+      start: 35
+      end: 47
+    - source: parameters.x == 0U
+      style: secondary
+      start: 35
+      end: 53
+    - source: ==
+      style: secondary
+      start: 76
+      end: 78
+    - source: x
+      style: secondary
+      start: 74
+      end: 75
+    - source: parameters.x
+      style: secondary
+      start: 63
+      end: 75
+    - source: 1U
+      style: secondary
+      start: 79
+      end: 81
+    - source: parameters.x
+      style: secondary
+      start: 63
+      end: 75
+    - source: parameters.x == 1U
+      style: secondary
+      start: 63
+      end: 81
+    - source: "parameters.x == 1U ? 2.0F : 3.0F"
+      style: secondary
+      start: 63
+      end: 95
+  "half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }":
+    labels:
+    - source: Finish_kind(uint(kind))
+      style: primary
+      start: 49
+      end: 72
+    - source: Finish_kind
+      style: secondary
+      start: 49
+      end: 60
+    - source: uint
+      style: secondary
+      start: 61
+      end: 65
+    - source: kind
+      style: secondary
+      start: 66
+      end: 70
+    - source: kind
+      style: secondary
+      start: 66
+      end: 70
+    - source: uint(kind)
+      style: secondary
+      start: 61
+      end: 71
+    - source: (uint(kind))
+      style: secondary
+      start: 60
+      end: 72
+    - source: float
+      style: secondary
+      start: 19
+      end: 24
+    - source: kind
+      style: secondary
+      start: 25
+      end: 29
+    - source: float kind
+      style: secondary
+      start: 19
+      end: 29
+    - source: half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }
+      style: secondary
+      start: 0
+      end: 80

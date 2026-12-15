@@ -248,10 +248,13 @@ auto with_refreshes(Rows rows, std::span<const Reads> placements, std::span<cons
         Overloaded{[](const One_of<rasm_rhino_place, rasm_rhino_image, rasm_rhino_uuid, rasm_rhino_label> auto&) static { return false; }, [](const auto&) static { return true; }});
     const auto varying = built | std::views::filter(varies) | std::ranges::to<std::vector>();
     rows.valued = {
-        .frames = order | std::views::filter([&rows](std::uint32_t part) { return !is_fixed(rows.parts[part]); }) | std::ranges::to<std::vector>(), .presences = every, .primitives = varying};
-    rows.viewed = {.frames = order | std::views::filter(follows) | std::ranges::to<std::vector>(),
+        .frames = order | std::views::filter([&rows](std::uint32_t part) { return !is_fixed(rows.parts[part]); }) | std::ranges::to<std::vector>(), .presences = every, .primitives = varying
+    };
+    rows.viewed = {
+        .frames = order | std::views::filter(follows) | std::ranges::to<std::vector>(),
         .presences = every | std::views::filter([&](std::uint32_t part) { return follows(part) || fades(part); }) | std::ranges::to<std::vector>(),
-        .primitives = varying | std::views::filter(redraws) | std::ranges::to<std::vector>()};
+        .primitives = varying | std::views::filter(redraws) | std::ranges::to<std::vector>()
+    };
     rows.defined = {.frames = std::move(order), .presences = every, .primitives = built};
     rows.rulers = primitives_where(
         rows, {.first = 0U, .count = static_cast<std::uint32_t>(rows.primitives.size())}, Overloaded{[](const rasm_rhino_ruler&) static { return true; }, [](const auto&) static { return false; }});
@@ -275,7 +278,8 @@ auto facts_of(const Rows& rows, std::uint32_t index, std::vector<std::uint32_t> 
                                 ? std::expected<std::optional<const ON_Viewport&>, Refusal>{}
                                 : cast<ON_Viewport>(rows.geometries[part.projection.first]).transform([](const ON_Viewport& viewport) { return std::optional<const ON_Viewport&>{viewport}; });
     return projection.transform([&](std::optional<const ON_Viewport&> stated) {
-        return Part_facts{.reads = std::move(reads),
+        return Part_facts{
+            .reads = std::move(reads),
             .writes = std::move(writes).extract(),
             .points = primitives_where(rows, part.primitives, Overloaded{[](const rasm_rhino_place&) static { return true; }, [](const auto&) static { return false; }}),
             .strokes = primitives_where(rows, part.primitives, Overloaded{[](const rasm_rhino_place&) static { return false; }, [](const auto&) static { return true; }}),
@@ -284,7 +288,8 @@ auto facts_of(const Rows& rows, std::uint32_t index, std::vector<std::uint32_t> 
             .projection = stated,
             .in_cell = in_cell,
             .locked = locked,
-            .responsive = input.kind != rasm_rhino_input_kind_passive || part.step.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U};
+            .responsive = input.kind != rasm_rhino_input_kind_passive || part.step.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U
+        };
     });
 }
 

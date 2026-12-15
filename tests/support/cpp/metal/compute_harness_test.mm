@@ -38,8 +38,8 @@ TEST_CASE("Compute harness returns every GPU-written element and preserves an ex
         const auto partial_simd = std::views::iota(1, 36) | std::ranges::to<std::vector>();
         auto partial_expected = std::views::iota(4, 39) | std::ranges::to<std::vector>();
         partial_expected.push_back(-99);
-        auto [grid, group, source, expected] =
-            GENERATE_COPY(table<MTLSize, std::optional<MTLSize>, std::vector<std::int32_t>, std::vector<std::int32_t>>({{MTLSizeMake(35, 1, 1), std::nullopt, partial_simd, partial_expected},
+        auto [grid, group, source, expected] = GENERATE_COPY(table<MTLSize, std::optional<MTLSize>, std::vector<std::int32_t>, std::vector<std::int32_t>>(
+            {{MTLSizeMake(35, 1, 1), std::nullopt, partial_simd, partial_expected},
                 {MTLSizeMake(5, 3, 1), MTLSizeMake(4, 2, 1), {-3, 8, 1, 0, 5}, {0, 11, 4, 3, 8, 0, 22, 8, 6, 16, 0, 33, 12, 9, 24, -99}}}));
         CAPTURE(grid.width, grid.height);
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
@@ -59,7 +59,8 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const MTLSize extent = MTLSizeMake(3, 2, 1);
         const std::array<std::array<float, 4>, 6> source{
-            {{1.0F, 0.5F, 0.25F, 0.0F}, {0.0F, 2.0F, -1.0F, 0.25F}, {0.5F, 0.5F, 0.5F, 0.5F}, {-2.0F, 1.0F, 0.0F, 0.75F}, {3.0F, -0.5F, 4.0F, 0.125F}, {0.25F, 0.75F, 1.25F, 0.5F}}};
+            {{1.0F, 0.5F, 0.25F, 0.0F}, {0.0F, 2.0F, -1.0F, 0.25F}, {0.5F, 0.5F, 0.5F, 0.5F}, {-2.0F, 1.0F, 0.0F, 0.75F}, {3.0F, -0.5F, 4.0F, 0.125F}, {0.25F, 0.75F, 1.25F, 0.5F}}
+        };
         const std::array<float, 1> scale{2.0F};
         const auto output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
         const auto input = checked(harness.texture(extent, output.pixelFormat, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
@@ -84,10 +85,14 @@ TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU
         const auto input = upload_buffer(harness, source);
         const auto output = upload_buffer(harness, initialized);
         const auto frame = [&](std::int32_t bias) {
-            const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 2> steps{Fill{.buffer = output, .value = 0U},
-                Dispatch{.entry = "compute_probe",
+            const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 2> steps{
+                Fill{.buffer = output, .value = 0U},
+                Dispatch{
+                    .entry = "compute_probe",
                     .grid = MTLSizeMake(source.size(), 1, 1),
-                    .buffers = {{.index = 2, .buffer = input}, {.index = 5, .buffer = upload_buffer(harness, std::array{bias})}, {.index = 7, .buffer = output}}}};
+                    .buffers = {{.index = 2, .buffer = input}, {.index = 5, .buffer = upload_buffer(harness, std::array{bias})}, {.index = 7, .buffer = output}}
+                }
+            };
             return checked(harness.compile(steps));
         };
         const auto first_frame = frame(5);
@@ -128,9 +133,11 @@ TEST_CASE("Compute harness refuses a dispatch that omits, repeats, or overruns a
         CAPTURE(slot);
         const std::array valid{Buffer_binding{.index = 2, .buffer = word}, Buffer_binding{.index = 5, .buffer = word}, Buffer_binding{.index = 7, .buffer = word}};
         const auto bound = valid | std::views::filter([slot](const Buffer_binding& binding) { return binding.index != slot; }) | std::ranges::to<std::vector>();
-        const std::array malformed{bound,
+        const std::array malformed{
+            bound,
             std::vector{valid[0], valid[1], valid[2], Buffer_binding{.index = slot, .buffer = word}},
-            std::vector{bound[0], bound[1], Buffer_binding{.index = slot, .buffer = word, .offset = sizeof(std::int32_t)}}};
+            std::vector{bound[0], bound[1], Buffer_binding{.index = slot, .buffer = word, .offset = sizeof(std::int32_t)}}
+        };
         std::ranges::for_each(malformed, [&](const std::vector<Buffer_binding>& bindings) {
             const auto refused = harness.dispatch("compute_probe", MTLSizeMake(1, 1, 1), bindings);
             REQUIRE_FALSE(refused.has_value());

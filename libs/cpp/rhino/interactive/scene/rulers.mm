@@ -142,11 +142,11 @@ auto sight_of(const Track& track, const ON_Interval& drawn, const View& view, co
     const auto between = [&](std::size_t from, std::size_t to) {
         const std::vector<ON_2dPoint> flats =
             std::span{points}.subspan(from, to - from + 1U) | std::views::transform([&view](const ON_3dPoint& point) { return flat_of(view, point); }) | std::ranges::to<std::vector>();
-        return Sight{.range = ON_Interval{fraction(from), fraction(to)},
+        return Sight{
+            .range = ON_Interval{fraction(from), fraction(to)},
             .length = std::ranges::fold_left(
-                flats | std::views::pairwise_transform([](const ON_2dPoint& start, const ON_2dPoint& end) { return start.IsValid() && end.IsValid() ? start.DistanceTo(end) : 0.0; }),
-                0.0,
-                std::plus{})};
+                flats | std::views::pairwise_transform([](const ON_2dPoint& start, const ON_2dPoint& end) { return start.IsValid() && end.IsValid() ? start.DistanceTo(end) : 0.0; }), 0.0, std::plus{})
+        };
     };
     const auto every = std::views::indices(chords);
     const auto first = std::ranges::find_if(every, seen);
@@ -254,7 +254,8 @@ auto across_of(const ON_Curve& curve, const rasm_rhino_ruler& ruler, const View&
             const double foreshortening = step.Length();
             const ON_2dVector along = foreshortening > ON_ZERO_TOLERANCE ? step / foreshortening : ON_2dVector{1.0, 0.0};
             ON_Plane frame;
-            return Ruler_frame{.point = point,
+            return Ruler_frame{
+                .point = point,
                 .screen = screen,
                 .facing = magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_faces_plane) ? ON_CrossProduct(frame_of(ruler.plane).zaxis, tangent).UnitVector()
                           : magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_faces_normal) && curve.FrameAt(parameter, frame) ? frame.yaxis.UnitVector()
@@ -262,7 +263,8 @@ auto across_of(const ON_Curve& curve, const rasm_rhino_ruler& ruler, const View&
                 .along = along,
                 .left = ON_2dVector{along.y, -along.x},
                 .pixel = pixel,
-                .foreshortening = foreshortening};
+                .foreshortening = foreshortening
+            };
         });
     });
 }
@@ -307,7 +309,8 @@ auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, 
     const ON_2dPoint on{across.screen};
     const Anchor anchor = anchor_of(run, on + (normal * (tick + (lettering.gap * context.dpi) + extent)) - middle, angle, lettering, context.dpi);
     return Mark{
-        .anchor = anchor, .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box), .fade = fade, .graduation = rank.index, .major = major};
+        .anchor = anchor, .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box), .fade = fade, .graduation = rank.index, .major = major
+    };
 }
 
 auto ticks_of(const Ruler_context& context, const Rank& rank) -> std::vector<Tick> {
@@ -381,7 +384,8 @@ auto rule(const Reader& reader, const rasm_rhino_ruler& ruler, const CRhinoDispl
     const ON_Interval drawn{low, high};
     const auto sighted = track_of(reader, ruler.rail).and_then([&](const Track& track) {
         return sight_of(track, drawn, view, pipeline).transform([&](const Sight& sight) {
-            return Ruler_context{.reader = reader,
+            return Ruler_context{
+                .reader = reader,
                 .track = track,
                 .view = view,
                 .ruler = ruler,
@@ -390,7 +394,8 @@ auto rule(const Reader& reader, const rasm_rhino_ruler& ruler, const CRhinoDispl
                 .visible = drawn.ParameterAt(sight.range),
                 .size = size,
                 .length = sight.length,
-                .dpi = reader.evaluation().dpi};
+                .dpi = reader.evaluation().dpi
+            };
         });
     });
     marks.lines.clear();
@@ -417,12 +422,15 @@ auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const 
                                                                         : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
                                                                               Overloaded{[](const std::shared_ptr<const ON_Curve>& held) { return held; }, [](const auto&) { return nullptr; }});
         const bool closed = curve && curve->IsClosed();
-        return curve ? std::optional{Track{.curve = std::move(curve),
-                           .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)},
-                               .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic)},
-                           .by_length = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length),
-                           .closed = closed}}
-                     : std::nullopt;
+        return curve
+                   ? std::optional{Track{
+                         .curve = std::move(curve),
+                         .scale =
+                             {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic)},
+                         .by_length = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length),
+                         .closed = closed
+                     }}
+                   : std::nullopt;
     };
     const Rail_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, rail)}, built);
     return held.track ? std::optional<const Track&>{*held.track} : std::nullopt;
@@ -481,10 +489,9 @@ auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, 
                 const ON_2dPoint at{across.screen};
                 const ON_2dVector outward = outward_of(across, label_direction_of(ruler, placed, across));
                 const ON_2dVector along{outward.y, -outward.x};
-                const Margin labeled{.at = at,
-                    .outward = outward,
-                    .extent = ON_Interval::EmptyInterval,
-                    .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max)};
+                const Margin labeled{
+                    .at = at, .outward = outward, .extent = ON_Interval::EmptyInterval, .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max)
+                };
                 auto segments = built.marks.lines | std::views::transform([&placed](const ON_Line& tick) {
                     const ON_2dPoint base = flat_of(placed, tick.from);
                     const ON_2dPoint tip = flat_of(placed, tick.to);

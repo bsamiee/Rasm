@@ -85,13 +85,15 @@ auto lock_unfair(os_unfair_lock_t lock) noexcept -> void { static_cast<void>(os_
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[gnu::used, gnu::section("__DATA,__interpose")]] constinit const std::tuple interpositions{Interposition<&system_realloc>{.replacement = resize<&system_realloc>},
+[[gnu::used, gnu::section("__DATA,__interpose")]] constinit const std::tuple interpositions{
+    Interposition<&system_realloc>{.replacement = resize<&system_realloc>},
     Interposition<&reallocf>{.replacement = resize<&reallocf>},
     Interposition<&malloc_zone_realloc>{.replacement = resize<&malloc_zone_realloc>},
     Interposition<&malloc_type_realloc>{.replacement = resize<&malloc_type_realloc>},
     Interposition<&malloc_type_zone_realloc>{.replacement = resize<&malloc_type_zone_realloc>},
     Interposition<&pthread_mutex_lock>{.replacement = lock_mutex},
-    Interposition<&os_unfair_lock_lock>{.replacement = lock_unfair}};
+    Interposition<&os_unfair_lock_lock>{.replacement = lock_unfair}
+};
 static_assert(sizeof(interpositions) == std::tuple_size_v<decltype(interpositions)> * 2U * sizeof(void*));
 
 }

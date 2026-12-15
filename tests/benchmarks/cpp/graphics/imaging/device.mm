@@ -42,7 +42,8 @@ auto words_of(const Compute_harness& harness, std::size_t bytes, std::uint32_t f
         return joined(harness.buffer(NSUInteger{bytes}), words_of(harness, bytes, 0U), words_of(harness, bytes, 1U)).transform([&](const auto& held) {
             const auto& [destination, first, second] = held;
             return Gpu_workload{
-                .frames = {{Copy{.source = first, .destination = destination}}, {Copy{.source = second, .destination = destination}}}, .output = destination, .bytes = bytes * 2U, .complexity = bytes};
+                .frames = {{Copy{.source = first, .destination = destination}}, {Copy{.source = second, .destination = destination}}}, .output = destination, .bytes = bytes * 2U, .complexity = bytes
+            };
         });
     });
 }

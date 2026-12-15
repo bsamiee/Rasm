@@ -139,10 +139,10 @@ Kernel bodies read, call pure functions, and write once per thread, and one wind
 
 ```metal
 [[kernel]] void edges(texture2d<float, access::write> out [[texture(0)]],
-                      texture2d<float, access::read> source [[texture(1)]],
-                      constant float3x3* weights [[buffer(0)]],
-                      constant uint& count [[buffer(1)]],
-                      uint2 at [[thread_position_in_grid]]) {
+    texture2d<float, access::read> source [[texture(1)]],
+    constant float3x3* weights [[buffer(0)]],
+    constant uint& count [[buffer(1)]],
+    uint2 at [[thread_position_in_grid]]) {
     constexpr sampler edge(coord::pixel, address::clamp_to_edge);
     const auto window = [&](const auto... tap) { return array<float3, 9>{{source.read(edge, int2(at), int2(tap % 3 - 1, tap / 3 - 1)).rgb...}}; };
     out.write(float4(strongest(window(0, 1, 2, 3, 4, 5, 6, 7, 8), weights, count), 1.0F), at);
@@ -168,9 +168,9 @@ inline auto inverted(const float4 color) -> float4 { return float4(color.a - col
 
 template <auto& Step>
 [[kernel]] void pass(texture2d<float, access::write> out [[texture(0)]],
-                     texture2d<float, access::read> image [[texture(1)]],
-                     texture2d<float, access::read> mask [[texture(2), function_constant(masked)]],
-                     uint2 at [[thread_position_in_grid]]) {
+    texture2d<float, access::read> image [[texture(1)]],
+    texture2d<float, access::read> mask [[texture(2), function_constant(masked)]],
+    uint2 at [[thread_position_in_grid]]) {
     const float4 color = image.read(at);
     out.write(mix(color, Step(color), masked ? mask.read(at).r : 1.0F), at);
 }

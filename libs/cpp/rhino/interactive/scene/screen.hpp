@@ -11,7 +11,8 @@ namespace rasm::rhino::scene {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr Correspondence point_styles{Row{.encoded = rasm_rhino_point_style{0}, .decoded = RPS_SQUARE},
+inline constexpr Correspondence point_styles{
+    Row{.encoded = rasm_rhino_point_style{0}, .decoded = RPS_SQUARE},
     Row{.encoded = rasm_rhino_point_style{1}, .decoded = RPS_CONTROL_POINT},
     Row{.encoded = rasm_rhino_point_style{2}, .decoded = RPS_ACTIVE_POINT},
     Row{.encoded = rasm_rhino_point_style{3}, .decoded = RPS_X},
@@ -31,7 +32,8 @@ inline constexpr Correspondence point_styles{Row{.encoded = rasm_rhino_point_sty
     Row{.encoded = rasm_rhino_point_style{17}, .decoded = RPS_DIAMOND_CONTROL_POINT},
     Row{.encoded = rasm_rhino_point_style{50}, .decoded = RPS_VARIABLE_DOT},
     Row{.encoded = rasm_rhino_point_style{51}, .decoded = RPS_ROUND_DOT},
-    Row{.encoded = rasm_rhino_point_style{1000}, .decoded = RPS_SQUARE}};
+    Row{.encoded = rasm_rhino_point_style{1000}, .decoded = RPS_SQUARE}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -37,34 +37,42 @@ struct Program_row {
 constexpr auto program_of(Program program) -> Program_row {
     switch (program) {
     case Program::arithmetic:
-        return {.origin =
-                    [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-                        return std::vector{operation(rasm_rhino_operation_kind_component, first),
-                            operation(rasm_rhino_operation_kind_initial, second),
-                            operation(rasm_rhino_operation_kind_add),
-                            constant(0.75 + (0.01 * static_cast<double>(part % 19U))),
-                            operation(rasm_rhino_operation_kind_multiply),
-                            operation(rasm_rhino_operation_kind_requested, first),
-                            operation(rasm_rhino_operation_kind_minimum)};
-                    },
-            .odd_frame = rasm_rhino_frame_kind_model};
+        return {
+            .origin =
+                [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+                    return std::vector{
+                        operation(rasm_rhino_operation_kind_component, first),
+                        operation(rasm_rhino_operation_kind_initial, second),
+                        operation(rasm_rhino_operation_kind_add),
+                        constant(0.75 + (0.01 * static_cast<double>(part % 19U))),
+                        operation(rasm_rhino_operation_kind_multiply),
+                        operation(rasm_rhino_operation_kind_requested, first),
+                        operation(rasm_rhino_operation_kind_minimum)
+                    };
+                },
+            .odd_frame = rasm_rhino_frame_kind_model
+        };
     case Program::trig_placed:
-        return {.origin =
-                    [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-                        return part == 0U ? std::vector{constant(1.0)}
-                                          : std::vector{operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
-                                                operation(rasm_rhino_operation_kind_component, first),
-                                                operation(rasm_rhino_operation_kind_cosine),
-                                                operation(rasm_rhino_operation_kind_requested, second),
-                                                operation(rasm_rhino_operation_kind_initial, first),
-                                                operation(rasm_rhino_operation_kind_sine),
-                                                operation(rasm_rhino_operation_kind_arctangent),
-                                                constant(2.0),
-                                                operation(rasm_rhino_operation_kind_component, second),
-                                                operation(rasm_rhino_operation_kind_logarithm),
-                                                operation(rasm_rhino_operation_kind_add)};
-                    },
-            .odd_frame = rasm_rhino_frame_kind_screen};
+        return {
+            .origin =
+                [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+                    return part == 0U ? std::vector{constant(1.0)}
+                                      : std::vector{
+                                            operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
+                                            operation(rasm_rhino_operation_kind_component, first),
+                                            operation(rasm_rhino_operation_kind_cosine),
+                                            operation(rasm_rhino_operation_kind_requested, second),
+                                            operation(rasm_rhino_operation_kind_initial, first),
+                                            operation(rasm_rhino_operation_kind_sine),
+                                            operation(rasm_rhino_operation_kind_arctangent),
+                                            constant(2.0),
+                                            operation(rasm_rhino_operation_kind_component, second),
+                                            operation(rasm_rhino_operation_kind_logarithm),
+                                            operation(rasm_rhino_operation_kind_add)
+                                        };
+                },
+            .odd_frame = rasm_rhino_frame_kind_screen
+        };
     }
 }
 

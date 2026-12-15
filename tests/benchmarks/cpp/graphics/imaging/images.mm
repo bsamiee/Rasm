@@ -123,10 +123,12 @@ auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> 
 }
 
 auto quadrature_rule_of(const test::metal::Compute_harness& harness) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
-    constexpr std::array<std::array<float, 4>, 4> nodes{std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
+    constexpr std::array<std::array<float, 4>, 4> nodes{
+        std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
         std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
         std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
-        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F}};
+        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F}
+    };
     return texels_of(harness, MTLSizeMake(4U, 1U, 1U), nodes);
 }
 
@@ -142,7 +144,8 @@ auto generator_of(const test::metal::Compute_harness& harness,
             return shape.over(extent.size(), std::array{test::metal::Texture_binding{.index = 0, .texture = output}}, std::array{test::metal::Buffer_binding{.index = 0, .buffer = settings}});
         };
         return Gpu_workload{
-            .frames = {{frame(opening)}, {frame(closing)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels() * passes};
+            .frames = {{frame(opening)}, {frame(closing)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels() * passes
+        };
     });
 }
 
@@ -195,12 +198,15 @@ auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
 auto field_program_of(std::uint32_t shapes) -> Field_program {
     const auto instructions = std::views::indices(std::max(1U, shapes)) | std::views::transform([](std::uint32_t idx) {
         const float shift = -0.3F + (0.12F * static_cast<float>(idx));
-        const rasm_metal_field_instruction_parameters shape{.code = idx % 2U == 0U ? rasm_metal_distance_field_code_box : rasm_metal_distance_field_code_ellipse,
+        const rasm_metal_field_instruction_parameters shape{
+            .code = idx % 2U == 0U ? rasm_metal_distance_field_code_box : rasm_metal_distance_field_code_ellipse,
             .frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {shift, -shift * 0.5F}}},
             .first = {0.22F, 0.18F, 0.04F, 0.0F},
-            .second = {0.0F, 0.0F, 0.0F, 0.0F}};
+            .second = {0.0F, 0.0F, 0.0F, 0.0F}
+        };
         const rasm_metal_field_instruction_parameters combine{
-            .code = rasm_metal_distance_field_code_union, .frame = identity_frame(), .first = {0.03F, 0.0F, 0.0F, 0.0F}, .second = {0.0F, 0.0F, 0.0F, 0.0F}};
+            .code = rasm_metal_distance_field_code_union, .frame = identity_frame(), .first = {0.03F, 0.0F, 0.0F, 0.0F}, .second = {0.0F, 0.0F, 0.0F, 0.0F}
+        };
         return idx == 0U ? record_bytes(shape) : concat_records(std::array{record_bytes(shape), record_bytes(combine)});
     }) | std::ranges::to<std::vector>();
     return Field_program{.layout = {.count = (2U * static_cast<std::uint32_t>(instructions.size())) - 1U, .depth = instructions.size() > 1U ? 2U : 1U}, .steps = concat_records(instructions)};

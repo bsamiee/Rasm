@@ -27,10 +27,12 @@ struct Series_extent {
         const float4 highs = metal::select(float4(-INFINITY), values, finite);
         const float4 kept = metal::select(float4(0.0F), values, finite);
         const uint4 counted = uint4(finite);
-        return {metal::min(low, metal::min(metal::min3(lows.x, lows.y, lows.z), lows.w)),
+        return {
+            metal::min(low, metal::min(metal::min3(lows.x, lows.y, lows.z), lows.w)),
             metal::max(high, metal::max(metal::max3(highs.x, highs.y, highs.z), highs.w)),
             energy + metal::dot(kept, kept),
-            hits + counted.x + counted.y + counted.z + counted.w};
+            hits + counted.x + counted.y + counted.z + counted.w
+        };
     }
 };
 

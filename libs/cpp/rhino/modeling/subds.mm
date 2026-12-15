@@ -108,9 +108,10 @@ auto expand_edges(ON_SubD& subd, const ON_SimpleArray<ON_SubDEdgePtr>& edges, co
 auto symmetry_of(const rasm_rhino_subd_symmetry& args) -> std::expected<ON_Symmetry, Refusal> {
     const auto coordinates = args.world ? ON_Symmetry::Coordinates::World : ON_Symmetry::Coordinates::Object;
     return visit_enumerator(args.kind,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_subd_symmetry_kind_reflect>) -> std::expected<ON_Symmetry, Refusal> {
-                       return plane_of(args.mirror).transform([&](const ON_Plane& plane) { return ON_Symmetry::CreateReflectSymmetry(plane.plane_equation, coordinates); });
-                   },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_subd_symmetry_kind_reflect>) -> std::expected<ON_Symmetry, Refusal> {
+                return plane_of(args.mirror).transform([&](const ON_Plane& plane) { return ON_Symmetry::CreateReflectSymmetry(plane.plane_equation, coordinates); });
+            },
             [&](magic_enum::enum_constant<rasm_rhino_subd_symmetry_kind_rotate>) -> std::expected<ON_Symmetry, Refusal> {
                 return line_of(args.axis).transform([&](ON_Line axis) { return ON_Symmetry::CreateRotateSymmetry(axis, args.rotations, coordinates); });
             },
@@ -118,23 +119,25 @@ auto symmetry_of(const rasm_rhino_subd_symmetry& args) -> std::expected<ON_Symme
                 return build_from([&](const ON_Plane& plane, ON_Line axis) { return ON_Symmetry::CreateReflectAndRotateSymmetry(plane.plane_equation, axis, args.rotations, coordinates); },
                     plane_of(args.mirror),
                     line_of(args.axis));
-            }});
+            }
+        });
 }
 
 auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<const ON_SubDComponentPtr> rows) -> std::expected<void, Refusal> {
     const auto& params = edit.parameters;
     return visit_enumerator(edit.kind,
-        Overloaded{[&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_patch>) -> std::expected<void, Refusal> {
-                       return build_from(
-                           [&](const ON_SimpleArray<ON_SubDEdgePtr>& edges, ON_SubD::PatchStyle style, ON_SubDEdgeTag tag) {
-                               return require(style != ON_SubD::PatchStyle::Unset && std::ranges::all_of(rows, boundary_edge), Refusal::invalid).and_then([&] {
-                                   return require(subd.AutoMultiPatch(style, tag, edges, false) > 0, Refusal::declined);
-                               });
-                           },
-                           edges_of(rows),
-                           enumerator_of(static_cast<ON_SubD::PatchStyle>(params.patch.style)),
-                           enumerator_of(static_cast<ON_SubDEdgeTag>(params.patch.edge_tag)));
-                   },
+        Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_patch>) -> std::expected<void, Refusal> {
+                return build_from(
+                    [&](const ON_SimpleArray<ON_SubDEdgePtr>& edges, ON_SubD::PatchStyle style, ON_SubDEdgeTag tag) {
+                        return require(style != ON_SubD::PatchStyle::Unset && std::ranges::all_of(rows, boundary_edge), Refusal::invalid).and_then([&] {
+                            return require(subd.AutoMultiPatch(style, tag, edges, false) > 0, Refusal::declined);
+                        });
+                    },
+                    edges_of(rows),
+                    enumerator_of(static_cast<ON_SubD::PatchStyle>(params.patch.style)),
+                    enumerator_of(static_cast<ON_SubDEdgeTag>(params.patch.edge_tag)));
+            },
             [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_bridge>) -> std::expected<void, Refusal> {
                 return join_edges(
                     rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.AutoBridge(tag, first.Array(), second.Array(), first.UnsignedCount(), false); });
@@ -191,7 +194,8 @@ auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<con
                 return require(std::ranges::all_of(rows, [](ON_SubDComponentPtr row) static { return row.Vertex() != nullptr; }), Refusal::invalid)
                     .and_then([&] { return simple_array_of(rows, &ON_SubDComponentPtr::ComponentId); })
                     .and_then([&](const ON_SimpleArray<unsigned int>& vertices) { return require(subd.UpdateSymmetry(vertices, params.permit_topology_change), Refusal::declined); });
-            }});
+            }
+        });
 }
 
 auto edit_topology(ON_SubD& subd, const rasm_rhino_subd_edit& request, std::span<const rasm_rhino_subd_component> rows, ON_SimpleArray<int>& components) -> std::expected<void, Refusal> {
