@@ -287,7 +287,7 @@
                   "swift"
                 ];
                 packages = lib.optionals isDarwin [
-                  pkgs.swiftlint
+                  pkgs.local.swiftlint
                   pkgs.local.app-store-connect
                   pkgs.local.sparkle-tools
                 ];
