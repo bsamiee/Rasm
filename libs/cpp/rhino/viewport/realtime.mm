@@ -1,4 +1,4 @@
-#include "rhino/viewport/pipelines/realtime.h"
+#include "rhino/viewport/realtime.h"
 
 #include <magic_enum/magic_enum_flags.hpp>
 

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/events/events.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 
@@ -17,6 +18,11 @@ extern "C" {
 typedef enum rasm_rhino_bake_state : uint32_t { rasm_rhino_bake_state_written, rasm_rhino_bake_state_submitted, rasm_rhino_bake_state_canceled } rasm_rhino_bake_state;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct rasm_rhino_content_data_key {
+    rasm_rhino_uuid plugin;
+    rasm_rhino_uuid key;
+} rasm_rhino_content_data_key;
 
 typedef struct rasm_rhino_bake_surface {
     const uint32_t* _Nullable ancestors;
@@ -43,6 +49,22 @@ typedef struct rasm_rhino_bake_need {
 } rasm_rhino_bake_need;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DATA]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_data_register(rasm_rhino_content_data_key key);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_data_read(const void* content, rasm_rhino_content_data_key key, rasm_rhino_rows bytes);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_data_write(const void* content, rasm_rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
+
+// --- [SELECTION]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_selection_read(uint32_t document, rasm_rhino_content_kind kind, rasm_rhino_rows ids);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_selection_set(uint32_t document, rasm_rhino_content_kind kind, const rasm_rhino_uuid* _Nullable ids, size_t count);
+
+// --- [BAKING]
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_texture_bake_need_read(const rasm_rhino_bake_surface* surface, uint32_t functions, rasm_rhino_uuid renderer, rasm_rhino_bake_need* need);
 

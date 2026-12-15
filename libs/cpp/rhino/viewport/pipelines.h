@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "rhino/values/errors.h"
@@ -28,6 +29,15 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_pipeline_stages : uint32_t {
     rasm_rhino_pipeline_stages_show = 1U << 10U
 } rasm_rhino_pipeline_stages;
 
+typedef enum __attribute__((flag_enum)) rasm_rhino_viewport_flags : uint32_t {
+    rasm_rhino_viewport_flags_none = 0U,
+    rasm_rhino_viewport_flags_objects = 1U << 0U,
+    rasm_rhino_viewport_flags_level_of_detail = 1U << 1U,
+    rasm_rhino_viewport_flags_samples = 1U << 2U,
+    rasm_rhino_viewport_flags_model_pose = 1U << 3U,
+    rasm_rhino_viewport_flags_marked_pose = 1U << 4U
+} rasm_rhino_viewport_flags;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_pipeline {
@@ -52,6 +62,36 @@ typedef struct rasm_rhino_pipeline_callbacks {
     void (*released)(void* context);
     void* context;
 } rasm_rhino_pipeline_callbacks;
+
+typedef struct rasm_rhino_viewport_settings {
+    rasm_rhino_uuid viewport;
+    const rasm_rhino_object* _Nullable objects;
+    size_t object_count;
+    rasm_rhino_xform model_pose;
+    rasm_rhino_xform marked_pose;
+    int32_t mark;
+    uint32_t level_of_detail;
+    int32_t samples;
+    rasm_rhino_viewport_flags flags;
+} rasm_rhino_viewport_settings;
+
+typedef struct rasm_rhino_mode_row {
+    rasm_rhino_text section;
+    rasm_rhino_text key;
+    rasm_rhino_text value;
+} rasm_rhino_mode_row;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_mode_rows_read(const void* description, bool factory, rasm_rhino_rows rows);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_mode_rows_write(void* description, const rasm_rhino_mode_row* _Nullable rows, size_t count);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_mode_identity_set(void* description, rasm_rhino_uuid id, bool persistent);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_mode_pipeline_read(const void* description, rasm_rhino_uuid* pipeline);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_pipelines_reset(uint32_t document);
 
 #pragma clang assume_nonnull end
 

@@ -11,7 +11,7 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/render/windows/windows.h"
+#include "rhino/render/windows.h"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"

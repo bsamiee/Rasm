@@ -25,7 +25,7 @@
 #include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
-#include "rhino/viewport/frames/scopes.hpp"
+#include "rhino/viewport/frames.hpp"
 
 namespace rhino::interactive::hosts {
 

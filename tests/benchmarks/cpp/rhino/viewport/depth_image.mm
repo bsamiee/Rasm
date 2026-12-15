@@ -16,7 +16,7 @@
 #include "cases.hpp"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/viewport/depth/scenes.h"
+#include "rhino/viewport/depth.h"
 
 namespace rasm::bench::viewport {
 

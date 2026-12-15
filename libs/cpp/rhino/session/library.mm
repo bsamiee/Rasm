@@ -43,10 +43,9 @@
 #include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/values/retirement.hpp"
-#include "rhino/viewport/drawings/bitmaps.h"
-#include "rhino/viewport/pipelines/realtime.h"
-#include "rhino/viewport/pipelines/registrations.h"
-#include "rhino/viewport/pipelines/settings.h"
+#include "rhino/viewport/drawings.h"
+#include "rhino/viewport/pipelines.h"
+#include "rhino/viewport/realtime.h"
 #include "rhino/viewport/state.hpp"
 
 namespace rhino::session {

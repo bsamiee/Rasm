@@ -27,6 +27,13 @@ typedef struct rasm_rhino_depth_scene rasm_rhino_depth_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [READS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_depth_read(
+    void* pipeline, int32_t frame_height, rasm_rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
+
+// --- [SCENES]
+
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_depth_scene_create(const void* projection,
     uint32_t width,
     uint32_t height,

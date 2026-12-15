@@ -54,10 +54,10 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/viewport/depth/reads.h"
-#include "rhino/viewport/drawings/bitmaps.h"
-#include "rhino/viewport/frames/scopes.h"
-#include "rhino/viewport/frames/scopes.hpp"
+#include "rhino/viewport/depth.h"
+#include "rhino/viewport/drawings.h"
+#include "rhino/viewport/frames.h"
+#include "rhino/viewport/frames.hpp"
 
 namespace {
 

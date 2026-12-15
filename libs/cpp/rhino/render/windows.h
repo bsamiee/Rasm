@@ -54,6 +54,45 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_effect_histogram : uint32_t {
     rasm_rhino_effect_histogram_after_late = 1U << 3U
 } rasm_rhino_effect_histogram;
 
+typedef enum __attribute__((flag_enum)) rasm_rhino_overlay_features : uint32_t {
+    rasm_rhino_overlay_features_points = 1U << 0U,
+    rasm_rhino_overlay_features_lights = 1U << 1U,
+    rasm_rhino_overlay_features_mesh_wires = 1U << 2U,
+    rasm_rhino_overlay_features_isocurves = 1U << 3U,
+    rasm_rhino_overlay_features_edges = 1U << 4U,
+    rasm_rhino_overlay_features_text = 1U << 5U,
+    rasm_rhino_overlay_features_curves = 1U << 6U,
+    rasm_rhino_overlay_features_annotations = 1U << 7U,
+    rasm_rhino_overlay_features_subd_wires = 1U << 8U,
+    rasm_rhino_overlay_features_section_fill = 1U << 9U,
+    rasm_rhino_overlay_features_section_boundary = 1U << 10U
+} rasm_rhino_overlay_features;
+
+typedef enum rasm_rhino_overlay_format : uint32_t { rasm_rhino_overlay_format_rgba, rasm_rhino_overlay_format_coverage } rasm_rhino_overlay_format;
+
+typedef enum rasm_rhino_render_region_output : uint32_t {
+    rasm_rhino_render_region_output_window,
+    rasm_rhino_render_region_output_viewport,
+    rasm_rhino_render_region_output_enlarged
+} rasm_rhino_render_region_output;
+
+typedef enum rasm_rhino_render_session_status : uint32_t {
+    rasm_rhino_render_session_status_quiescent,
+    rasm_rhino_render_session_status_initializing,
+    rasm_rhino_render_session_status_rendering,
+    rasm_rhino_render_session_status_paused,
+    rasm_rhino_render_session_status_completed,
+    rasm_rhino_render_session_status_canceled,
+    rasm_rhino_render_session_status_aborted,
+    rasm_rhino_render_session_status_failed,
+    rasm_rhino_render_session_status_reusing,
+    rasm_rhino_render_session_status_disposed,
+    rasm_rhino_render_session_status_deleted,
+    rasm_rhino_render_session_status_waiting
+} rasm_rhino_render_session_status;
+
+typedef enum rasm_rhino_render_session_order : uint32_t { rasm_rhino_render_session_order_most_recent, rasm_rhino_render_session_order_oldest } rasm_rhino_render_session_order;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_channel_source {
@@ -72,6 +111,46 @@ typedef struct rasm_rhino_effect_run {
     bool rendering;
     uint8_t reserved[3];
 } rasm_rhino_effect_run;
+
+typedef struct rasm_rhino_render_overlay {
+    const void* view;
+    rasm_rhino_uuid mode;
+    uint32_t document;
+    rasm_rhino_overlay_features features;
+    rasm_rhino_overlay_format format;
+    bool combines;
+    uint8_t reserved[3];
+} rasm_rhino_render_overlay;
+
+typedef struct rasm_rhino_render_request {
+    rasm_rhino_uuid renderer;
+    rasm_rhino_region area;
+    uint32_t view;
+    rasm_rhino_render_region_output output;
+    bool preview;
+    bool scripted;
+    uint8_t reserved[2];
+} rasm_rhino_render_request;
+
+typedef struct rasm_rhino_render_session_request {
+    rasm_rhino_uuid id;
+    rasm_rhino_render_session_order order;
+    bool by_renderer;
+    bool quiescent;
+    bool initializing;
+    uint8_t reserved;
+} rasm_rhino_render_session_request;
+
+typedef struct rasm_rhino_render_session {
+    rasm_rhino_uuid id;
+    rasm_rhino_uuid renderer;
+    uint32_t document;
+    rasm_rhino_render_session_status status;
+    int32_t elapsed_seconds;
+    bool valuable;
+    bool canceled;
+    uint8_t reserved[2];
+} rasm_rhino_render_session;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -100,6 +179,22 @@ typedef struct rasm_rhino_effect_run {
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_effects_run(void* window, const rasm_rhino_effect_run* run, const rasm_rhino_pixels* pixels);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed);
+
+// --- [OVERLAYS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_overlay_read(const rasm_rhino_render_overlay* overlay, const rasm_rhino_pixels* pixels);
+
+// --- [STARTS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_start(uint32_t document, const rasm_rhino_render_request* request, uint32_t* command_result);
+
+// --- [SESSIONS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_session_read(const rasm_rhino_render_session_request* request, rasm_rhino_render_session* session);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_session_stop(rasm_rhino_uuid id);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_session_close(rasm_rhino_uuid id);
 
 #pragma clang assume_nonnull end
 

@@ -1,4 +1,4 @@
-#include "rhino/viewport/depth/scenes.h"
+#include "rhino/viewport/depth.h"
 
 #include <boost/scope/scope_exit.hpp>
 #include <opennurbs_plus_idimage.h>
@@ -94,6 +94,31 @@ struct Band {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [READS]
+
+auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_region region, std::span<float> pixels, std::optional<float&> nearest, std::optional<float&> farthest)
+    -> std::expected<void, values::Rhino_error> {
+    const ON_2iSize frame = pipeline.GetFrameSize();
+    const auto width = static_cast<std::size_t>(region.width);
+    const auto height = static_cast<std::size_t>(region.height);
+    return values::require(region.width > 0 && region.height > 0 && region.x >= 0 && region.y >= 0 && frame_height <= frame.cy && std::int64_t{region.x} + region.width <= frame.cx
+                               && std::int64_t{region.y} + region.height <= frame_height && width <= pixels.size() / height,
+        values::Rhino_error::invalid)
+        .and_then([&] {
+            float low = 0.0F;
+            float high = 0.0F;
+            return values::require(
+                pipeline.GetDepthBuffer(pixels.data(), region.x, frame_height - region.y - region.height, region.width, region.height, nearest ? &low : nullptr, farthest ? &high : nullptr),
+                values::Rhino_error::declined)
+                .transform([&] {
+                    std::ranges::for_each(std::views::indices(height / 2U),
+                        [&](std::size_t row) { const auto _ = std::ranges::swap_ranges(pixels.subspan(row * width, width), pixels.subspan((height - 1U - row) * width, width)); });
+                    std::ranges::fill(nearest, low);
+                    std::ranges::fill(farthest, high);
+                });
+        });
+}
 
 // --- [CAPTURE]
 
@@ -268,6 +293,21 @@ auto render_band(const rasm_rhino_depth_scene& scene, std::uint32_t top, std::ui
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [READS]
+
+extern "C" rasm_rhino_status rasm_rhino_depth_read(
+    void* pipeline, int32_t frame_height, rasm_rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
+    return values::boundary(
+        [=](CRhinoDisplayPipeline& target) {
+            return values::elements_of(pixels, count).and_then([&](std::span<float> buffer) {
+                return read_depth(target, frame_height, region, buffer, values::borrowed(nearest), values::borrowed(farthest));
+            });
+        },
+        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+}
+
+// --- [SCENES]
 
 extern "C" rasm_rhino_status rasm_rhino_depth_scene_create(const void* projection,
     uint32_t width,

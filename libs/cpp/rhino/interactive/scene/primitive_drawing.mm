@@ -20,8 +20,8 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
-#include "rhino/viewport/drawings/paths.h"
-#include "rhino/viewport/drawings/pens.hpp"
+#include "rhino/viewport/drawings.h"
+#include "rhino/viewport/state.hpp"
 
 namespace rhino::interactive::scene {
 

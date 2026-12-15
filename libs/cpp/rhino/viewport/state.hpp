@@ -2,6 +2,7 @@
 
 #include <magic_enum/magic_enum.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -9,6 +10,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -19,12 +22,29 @@
 #include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/values/retirement.hpp"
-#include "rhino/viewport/drawings/bitmaps.h"
-#include "rhino/viewport/drawings/paths.h"
-#include "rhino/viewport/drawings/pens.hpp"
-#include "rhino/viewport/pipelines/realtime.h"
-#include "rhino/viewport/pipelines/registrations.h"
-#include "rhino/viewport/pipelines/settings.h"
+#include "rhino/viewport/drawings.h"
+#include "rhino/viewport/pipelines.h"
+#include "rhino/viewport/realtime.h"
+
+extern "C" auto create_native_pen(std::int32_t color,
+    std::int32_t halo,
+    ON::LineCapStyle cap,
+    ON::LineJoinStyle join,
+    int pattern_count,
+    const float* _Nullable pattern,
+    float offset,
+    float scale,
+    bool by_segment,
+    bool autoscale,
+    bool world_lengths,
+    int thickness_space,
+    float thickness,
+    float taper_position,
+    float taper_thickness,
+    float end_thickness,
+    float halo_thickness) -> CRhinoDisplayPen* _Nonnull asm("_CRhinoDisplayPen_New");
+
+extern "C" auto destroy_native_pen(CRhinoDisplayPen* _Nonnull pen) noexcept -> void asm("_CRhinoDisplayPen_Delete");
 
 namespace rhino::viewport {
 
@@ -40,6 +60,10 @@ struct Bitmap {
     int height;
     int row_stride;
     bool bottom_up;
+};
+
+struct Release_pen {
+    static auto operator()(CRhinoDisplayPen* _Nonnull pen) noexcept -> void { destroy_native_pen(pen); }
 };
 
 struct Release_path {
@@ -161,27 +185,39 @@ struct State {
 
 // --- [DRAWINGS]
 
-auto bitmap_of(const rasm_rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error>;
-
-auto path_of(decltype(State::drawings)& drawings, const rasm_rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error>;
-
-auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
-
-auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
-
-inline auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return state.drawings.add([&](rasm_rhino_handle) {
-        return values::visit_enumerator(drawing.kind,
-            values::Overloaded{
-                [&](magic_enum::enum_constant<rasm_rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
-                [&](magic_enum::enum_constant<rasm_rhino_drawing_kind_path>) -> std::expected<Drawing, values::Rhino_error> { return path_of(state.drawings, drawing.data.path); }
-            });
+inline auto make_pen(const rasm_rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, Release_pen>, values::Rhino_error> {
+    const bool stated = std::in_range<int>(pen.pattern_count) && std::in_range<std::underlying_type_t<ON::LineCapStyle>>(pen.cap) && std::in_range<std::underlying_type_t<ON::LineJoinStyle>>(pen.join)
+                        && magic_enum::enum_contains<ON::coordinate_system>(pen.thickness_space);
+    return values::require(stated, values::Rhino_error::invalid).and_then([&pen] {
+        return values::build_from(
+            [&pen](std::span<const float> pattern, ON::LineCapStyle cap, ON::LineJoinStyle join) {
+                return std::unique_ptr<CRhinoDisplayPen, Release_pen>{create_native_pen(std::bit_cast<std::int32_t>(pen.color.argb),
+                    std::bit_cast<std::int32_t>(pen.halo.argb),
+                    cap,
+                    join,
+                    static_cast<int>(pattern.size()),
+                    pattern.empty() ? nullptr : pattern.data(),
+                    pen.pattern_offset,
+                    pen.pattern_scale,
+                    pen.pattern_by_segment,
+                    pen.pattern_autoscale,
+                    pen.pattern_world_lengths,
+                    static_cast<int>(pen.thickness_space),
+                    pen.thickness,
+                    pen.taper_position,
+                    pen.taper_thickness,
+                    pen.end_thickness,
+                    pen.halo_thickness)};
+            },
+            values::elements_of(pen.pattern, pen.pattern_count),
+            values::enumerator_of(static_cast<ON::LineCapStyle>(pen.cap)),
+            values::enumerator_of(static_cast<ON::LineJoinStyle>(pen.join)));
     });
 }
 
-inline auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error> {
-    return state.drawings.find(drawing).and_then([&](Drawing& found) { return found.visit([&](auto& held) { return draw(held, pipeline, destination); }); });
-}
+auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+
+auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
 // --- [PIPELINES]
 

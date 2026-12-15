@@ -10,10 +10,9 @@
 #include "rhino/interactive/picks/filters.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
-#include "rhino/viewport/drawings/bitmaps.h"
-#include "rhino/viewport/pipelines/realtime.h"
-#include "rhino/viewport/pipelines/registrations.h"
-#include "rhino/viewport/pipelines/settings.h"
+#include "rhino/viewport/drawings.h"
+#include "rhino/viewport/pipelines.h"
+#include "rhino/viewport/realtime.h"
 
 #ifdef __cplusplus
 extern "C" {
