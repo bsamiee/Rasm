@@ -1,8 +1,9 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks;
+namespace Rasm.RhinoCommon.Documents.Benchmarks.Events;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,8 +16,7 @@ public class EventsBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _scope = EnvIO.New(token: CancellationToken.None);
-        _ = RhinoBenchHost.Run((RhinoBenchHost.Native
-            >> Subscriptions.Changed(_raised).Coalesced(static count => count % Objects, static count => count).Attach(static _ => IO.pure(unit))).OnMainThread.Scoped(Some(_scope)));
+        _ = RhinoBenchHost.Run((RhinoBenchHost.Native >> HostEvent.Of(_raised).PerTurn.Within(static _ => IO.pure(unit), Delivery.Started)).OnMainThread.Scoped(Optional(_scope)));
     }
 
     [Benchmark(OperationsPerInvoke = Objects)]
