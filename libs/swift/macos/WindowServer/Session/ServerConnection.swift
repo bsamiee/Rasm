@@ -176,7 +176,7 @@ package struct ProcessSerial: Hashable, Sendable {
         case nil: throw WindowServerError(.absent)
         case let read?:
             switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
-            case nil: throw WindowServerError(.unanswered)
+            case nil: 0
             case let listed as [AnyObject]: listed.count
             case _?: throw WindowServerError(.refused)
             }
