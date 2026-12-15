@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Text;
@@ -20,6 +21,11 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options) {
     internal Compilation Compilation { get; } = compilation;
 
     internal AnalyzerOptions Options { get; } = options;
+
+    internal Compilation Whole
+        => Table(static host => CSharpCompilation.Create(
+            host.Compilation.AssemblyName, references: host.Compilation.References,
+            options: new(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All)));
 
     // --- [SYMBOLS]
 

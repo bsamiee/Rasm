@@ -55,6 +55,13 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
                 if (name.Length == 0) throw new ArgumentException(name);
                 doc.EndUndoRecord(serial);
             }
+
+            internal static void Skipped(BinaryArchiveWriter writer, uint code, bool empty) {
+                if (!{|#6:writer.BeginWrite3dmChunk(code, 1, 0)|}) return;
+                if (empty) return;
+                writer.WriteInt(0);
+                writer.EndWrite3dmChunk();
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("DisplayPipeline.PushModelTransform", "DisplayPipeline.PopModelTransform"),
@@ -62,7 +69,8 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
         Diagnostic().WithLocation(2).WithArguments("BinaryArchiveWriter.BeginWrite3dmChunk", "BinaryArchiveWriter.EndWrite3dmChunk"),
         Diagnostic().WithLocation(3).WithArguments("SolutionServer.EnableSolutions", "SolutionServer.EnableSolutions"),
         Diagnostic().WithLocation(4).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"),
-        Diagnostic().WithLocation(5).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"));
+        Diagnostic().WithLocation(5).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"),
+        Diagnostic().WithLocation(6).WithArguments("BinaryArchiveWriter.BeginWrite3dmChunk", "BinaryArchiveWriter.EndWrite3dmChunk"));
 
     [Fact]
     public Task KeepsHostStateClosedInAFinallyAfterATestedResultOrInThePairedCallback()

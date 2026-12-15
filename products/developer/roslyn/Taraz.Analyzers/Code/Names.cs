@@ -13,9 +13,9 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
         => [
             new Rule.Syntax([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], (node, analysis) => {
                 if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && Listed(use, left, host)
-                    && Hidden(use, left, right, analysis.SemanticModel, analysis.CancellationToken) is { } hidden)
+                    && Hidden(use, left, right, analysis.SemanticModel, analysis.CancellationToken) is { } hider)
                     analysis.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.s_shadowedName, use.GetLocation(), use, hidden.Hider.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), hidden.Owner.ToDisplayString()));
+                        Descriptors.s_shadowedName, use.GetLocation(), use, hider.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
             }),
         ];
 
@@ -31,7 +31,7 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
         => !use.AncestorsAndSelf().Any(static held => held is UsingDirectiveSyntax || (held.Parent is BaseNamespaceDeclarationSyntax space && space.Name == held))
         && (left is null || host.Table(static table => new Owners(table)).Names.Contains(left.GetLastToken().ValueText));
 
-    private static (ISymbol Hider, ISymbol Owner)? Hidden(ExpressionSyntax use, ExpressionSyntax? left, SimpleNameSyntax right, SemanticModel model, CancellationToken token)
+    private static ISymbol? Hidden(ExpressionSyntax use, ExpressionSyntax? left, SimpleNameSyntax right, SemanticModel model, CancellationToken token)
         => model.GetSymbolInfo(right, token).Symbol is { } target && !Sourced(target)
         && (left is null ? target : model.GetSymbolInfo(left, token).Symbol) is INamespaceOrTypeSymbol owner
         && (left is null || (target is not INamespaceSymbol
@@ -41,12 +41,11 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
             IdentifierNameSyntax root => model.GetAliasInfo(root, token) is null,
             _ => true,
         }
-        && (SyntaxFacts.IsInNamespaceOrTypeContext(use)
-            ? model.LookupNamespacesAndTypes(use.SpanStart, name: right.Identifier.ValueText)
-            : model.LookupSymbols(use.SpanStart, name: right.Identifier.ValueText))
-            .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target) && !Same(Typed(found), target)
-                && (found is not INamedTypeSymbol named || named.Arity == right.Arity)) is { } hider
-            ? (hider, owner)
+            ? (SyntaxFacts.IsInNamespaceOrTypeContext(use)
+                ? model.LookupNamespacesAndTypes(use.SpanStart, name: right.Identifier.ValueText)
+                : model.LookupSymbols(use.SpanStart, name: right.Identifier.ValueText))
+                .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target) && !Same(Typed(found), target)
+                    && (found is not INamedTypeSymbol named || named.Arity == right.Arity))
             : null;
 
     private static ITypeSymbol? Typed(ISymbol found)

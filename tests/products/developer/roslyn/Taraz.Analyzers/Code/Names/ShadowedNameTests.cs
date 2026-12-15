@@ -27,10 +27,10 @@ public sealed class ShadowedNameTests : CSharpAnalyzerVerifier<ShadowedNameRule>
             internal static {|#3:System.Collections.Immutable.ImmutableArray<int>|} TypeShadow => [];
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Prelude.unit", "int unit", "LanguageExt.Prelude"),
-        Diagnostic().WithLocation(1).WithArguments("Prelude.unit", "int unit", "LanguageExt.Prelude"),
-        Diagnostic().WithLocation(2).WithArguments("Prelude.unit", "int unit", "LanguageExt.Prelude"),
-        Diagnostic().WithLocation(3).WithArguments("System.Collections.Immutable.ImmutableArray<int>", "ImmutableArray<T>", "System.Collections.Immutable"));
+        Diagnostic().WithLocation(0).WithArguments("Prelude.unit", "int unit"),
+        Diagnostic().WithLocation(1).WithArguments("Prelude.unit", "int unit"),
+        Diagnostic().WithLocation(2).WithArguments("Prelude.unit", "int unit"),
+        Diagnostic().WithLocation(3).WithArguments("System.Collections.Immutable.ImmutableArray<int>", "ImmutableArray<T>"));
 
     [Fact]
     public Task ReportsAnImportedNameAndAGlobalQualifierAProjectTypeHides() => VerifyAnalyzerAsync(
@@ -53,8 +53,8 @@ public sealed class ShadowedNameTests : CSharpAnalyzerVerifier<ShadowedNameRule>
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("System.DateTime", "DateTime", "System"),
-        Diagnostic().WithLocation(1).WithArguments("global::System", "System", "System"));
+        Diagnostic().WithLocation(0).WithArguments("System.DateTime", "DateTime"),
+        Diagnostic().WithLocation(1).WithArguments("global::System", "System"));
 
     [Fact]
     public Task KeepsReferencedTypesThatClashAndMembersNoImportReaches() => VerifyAnalyzerAsync(

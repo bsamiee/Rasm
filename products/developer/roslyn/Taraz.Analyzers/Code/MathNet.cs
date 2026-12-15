@@ -15,7 +15,7 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.Rank",
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.L2Norm",
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.ConditionNumber");
-        ImmutableArray<ISymbol> queries = host.Members("T:System.Linq.Enumerable", "T:LanguageExt.Fin`1");
+        ImmutableArray<INamedTypeSymbol> queries = [.. new[] { host.Type(typeof(Enumerable)), host.Table(static held => new LanguageExtTypes(held)).Fin }.OfType<INamedTypeSymbol>()];
         bool UsesSpectrum(IOperation value)
             => Chain(value, static held => held.Parent is IConversionOperation { Conversion.IsIdentity: true, OperatorMethod: null } or IParenthesizedOperation ? held.Parent : null)
                     .Last() is var provided

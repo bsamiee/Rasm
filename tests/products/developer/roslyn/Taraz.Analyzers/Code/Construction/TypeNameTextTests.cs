@@ -114,6 +114,11 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
                 }
                 return new(name);
             }
+            internal static Label Replaced(Type type, bool replaced) {
+                string name = {|#6:type.Name|};
+                if (replaced) name = "display";
+                return new(name);
+            }
             internal static Func<Label> Captured(Type type) {
                 string name = {|#5:type.Name|};
                 return () => new(name);
@@ -160,7 +165,8 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
         Diagnostic().WithLocation(2).WithArguments("type.Name", "Label"),
         Diagnostic().WithLocation(3).WithArguments("typeof(T).Name", "Label"),
         Diagnostic().WithLocation(4).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(5).WithArguments("type.Name", "Label"));
+        Diagnostic().WithLocation(5).WithArguments("type.Name", "Label"),
+        Diagnostic().WithLocation(6).WithArguments("type.Name", "Label"));
 
     // --- [FILES]
 

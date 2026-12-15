@@ -250,7 +250,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_shadowedName = Rule(
         "TRZ3009", Categories.CSharp,
         "Project declaration hides a package name, rename the declaration",
-        "`{0}` is written qualified because project declaration `{1}` hides it, rename `{1}` and import `{2}`",
+        "`{0}` is written qualified because project declaration `{1}` hides it, rename `{1}`",
         "A project type, member, parameter, or local hiding a package or statically imported name forces each use of that name into a qualified or `global::` form.");
 
     internal static readonly DiagnosticDescriptor s_forwardingProperty = Rule(

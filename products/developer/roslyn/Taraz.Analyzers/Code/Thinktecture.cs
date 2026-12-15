@@ -9,8 +9,6 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchAll) {
-    private const string Switched = "Switch";
-
     private const string Arm = "Catch-all arm";
 
     private const string Conditional = "Conditional dispatch";
@@ -20,7 +18,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
     internal override IEnumerable<Rule> Rules(Host host) {
         Generated generated = host.Table(static held => new Generated(held));
         ImmutableArray<ISymbol> payloads = host.Members("P:System.Runtime.CompilerServices.IUnion.Value");
-        bool Switching(INamedTypeSymbol owner) => generated.Closed(owner) is not null && Members(owner, Switched).Any(method => !method.IsStatic && generated.Emitted(method));
+        bool Switching(INamedTypeSymbol owner) => !generated.Switches(owner).IsEmpty;
         INamedTypeSymbol? Owned(ITypeSymbol type)
             => type switch {
                 INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type)).OfType<INamedTypeSymbol>().ToImmutableArray() is [var sole] ? sole : null,
@@ -70,8 +68,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
         return [
             new Rule.Operation([OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
                 if (Dispatch(operation) is ({ } subject, var arms) && Union(subject, analysis.CancellationToken) is ({ } owner, var names)
-                    && arms.Any(arm => !CatchAllArmRule.CatchesAll(arm.Test, arm.Guard) && new[] { arm.Test, arm.Guard }.OfType<IOperation>().Any(part => part.DescendantsAndSelf().Any(names))))
-                    foreach (Diagnostic found in arms.Where(static arm => CatchAllArmRule.CatchesAll(arm.Test, arm.Guard))
+                    && arms.Any(arm => !CatchesAll(arm.Test, arm.Guard) && new[] { arm.Test, arm.Guard }.OfType<IOperation>().Any(part => part.DescendantsAndSelf().Any(names))))
+                    foreach (Diagnostic found in arms.Where(static arm => CatchesAll(arm.Test, arm.Guard))
                         .Select(arm => Caught(operation, subject, arm.Arm, owner, analysis.CancellationToken)).OfType<Diagnostic>())
                         analysis.ReportDiagnostic(found);
             }),
@@ -112,7 +110,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             IDeclarationPatternOperation { MatchedType: { } type } => [type],
             ITypePatternOperation { MatchedType: var type } => [type],
             IRecursivePatternOperation { MatchedType: var type } whole
-                when whole.DeconstructionSubpatterns.Concat(whole.PropertySubpatterns.Select(static part => part.Pattern)).All(static part => CatchAllArmRule.CatchesAll(part, guard: null))
+                when whole.DeconstructionSubpatterns.Concat(whole.PropertySubpatterns.Select(static part => part.Pattern)).All(static part => CatchesAll(part, guard: null))
                 => [type],
             _ => [],
         };
@@ -137,7 +135,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             ([], true) => Descriptors.s_closedCatchAll.With(
                 site, model, arm.Pattern is IDiscardPatternOperation ? [Edits.Replace(arm.Pattern.Syntax, $"null")] : [], token, Arm, owner.Name, "write `null` in its place"),
             _ when (owner.IsClosed && !owner.GetClosedDerivedTypeInfo(token).IsComplete) || unnamed.Any(known => !model.IsAccessible(arm.Syntax.SpanStart, known))
-                || CatchAllArmRule.Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol) => null,
+                || Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol) => null,
             _ => Diagnostic.Create(
                 Descriptors.s_closedCatchAll, site, Arm, owner.Name,
                 Naming([.. unnamed.Select(known => $"`{known.ToMinimalDisplayString(model, arm.Syntax.SpanStart)}`").Concat(absent ? ["`null`"] : [])])),
@@ -222,7 +220,7 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
     private sealed record Raisers(Host Host) {
         private readonly INamedTypeSymbol? _exception = Host.Type(typeof(Exception));
         private readonly INamedTypeSymbol? _ending = Host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
-        private readonly ImmutableArray<ISymbol> _lookups = Host.Members("M:Thinktecture.ISmartEnum`3.Get(`0)");
+        private readonly ImmutableArray<ISymbol> _lookups = Host.Table(static held => new Generated(held)).Gets;
         private readonly ImmutableArray<ISymbol> _parses = Host.Members(
             "M:System.IParsable`1.Parse(System.String,System.IFormatProvider)", "M:System.ISpanParsable`1.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)");
 
@@ -383,7 +381,7 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
     internal override IEnumerable<Rule> Rules(Host host) {
         Generated generated = host.Table(static held => new Generated(held));
         Scans scans = host.Table(static held => new Scans(held, held.Table(static package => new LanguageExtTypes(package))));
-        bool Listed(IPropertySymbol property) => property.IsStatic && Fulfilled(property).Any(contract => Among(contract, scans.Listings));
+        bool Listed(IPropertySymbol property) => property.IsStatic && Fulfilled(property).Any(contract => Among(contract, generated.Listings));
         IPropertyReferenceOperation? Items(IOperation source)
             => Stripped(source) switch {
                 IPropertyReferenceOperation { Property: var property } listing when Listed(property) => listing,
@@ -394,7 +392,7 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
         bool ReadsKey(IOperation read, IParameterSymbol item, ITypeSymbol owner)
             => Stripped(read) switch {
                 IMemberReferenceOperation { Instance: { } instance, Member: var member } => Same(Variable(Stripped(instance)), item) && generated.KeyMember(owner, member),
-                IInvocationOperation { Instance: { } instance, TargetMethod: var method } when Among(method, scans.Keys)
+                IInvocationOperation { Instance: { } instance, TargetMethod: var method } when Among(method, generated.Keys)
                     && owner is INamedTypeSymbol named && named.FindImplementationForInterfaceMember(method) is IMethodSymbol implementation && generated.Emitted(implementation)
                     => Same(Variable(Stripped(instance is IConversionOperation { Conversion.IsReference: true, Operand: var operand } ? operand : instance)), item),
                 _ => false,
@@ -405,10 +403,10 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
             && Chain(probe, static held => held is IMemberReferenceOperation { Instance: { } instance } ? Stripped(instance) : null).Last() is var root
             && (root is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or IMemberReferenceOperation || probe.ConstantValue.HasValue)
             && !Same(Variable(root), item)
-            && (type.SpecialType, Marked(owner, scans.KeyComparer)?.AttributeClass) switch {
+            && (type.SpecialType, Marked(owner, generated.KeyComparer)?.AttributeClass) switch {
                 (SpecialType.System_String, null) => comparison is StringComparison.OrdinalIgnoreCase,
-                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, scans.OrdinalAccessor) => comparison is StringComparison.Ordinal,
-                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, scans.OrdinalIgnoreCaseAccessor) => comparison is StringComparison.OrdinalIgnoreCase,
+                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalAccessor) => comparison is StringComparison.Ordinal,
+                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalIgnoreCaseAccessor) => comparison is StringComparison.OrdinalIgnoreCase,
                 (_, null) => type.TypeKind is TypeKind.Enum || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char
                     or SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16
                     or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64,
@@ -437,7 +435,7 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
                     _ => null,
                 };
         ImmutableArray<Edit> Lookup(IInvocationOperation call, IPropertyReferenceOperation listing, IOperation key)
-            => (Among(call.TargetMethod, scans.Required), listing.Syntax, Scans.Lookup(listing.Property.ContainingType, scans.Gets), Scans.Lookup(listing.Property.ContainingType, scans.TryGets)) switch {
+            => (Among(call.TargetMethod, scans.Required), listing.Syntax, Scans.Lookup(listing.Property.ContainingType, generated.Gets), Scans.Lookup(listing.Property.ContainingType, generated.TryGets)) switch {
                 (true, MemberAccessExpressionSyntax { Expression: var owner }, { } get, _) => [Edits.Replace(call.Syntax, $"{owner}.{get}({key})")],
                 (true, _, { } get, _) => [Edits.Replace(call.Syntax, $"{get}({key})")],
                 (false, MemberAccessExpressionSyntax { Expression: var owner }, _, { } find) when Among(call.TargetMethod, scans.Present)
@@ -473,14 +471,6 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
     // --- [TABLES]
 
     private sealed record Scans(Host Host, LanguageExtTypes Package) {
-        internal ImmutableArray<ISymbol> Listings { get; } = Host.Members("P:Thinktecture.ISmartEnum`3.Items");
-
-        internal ImmutableArray<ISymbol> Gets { get; } = Host.Members("M:Thinktecture.ISmartEnum`3.Get(`0)");
-
-        internal ImmutableArray<ISymbol> TryGets { get; } = Host.Members("M:Thinktecture.ISmartEnum`3.TryGet(`0,`1@)");
-
-        internal ImmutableArray<ISymbol> Keys { get; } = Host.Members("M:Thinktecture.IConvertible`1.ToValue");
-
         internal ImmutableArray<IMethodSymbol> Required { get; } = Searched(Host, nameof(Enumerable.First), nameof(Enumerable.Single));
 
         internal ImmutableArray<IMethodSymbol> Present { get; } = [.. Searched(Host, nameof(Enumerable.Any)), .. Package.Methods("Exists")];
@@ -504,12 +494,6 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
 
         internal ImmutableArray<ISymbol> OrdinalIgnoreCase { get; } = Host.Members("P:System.StringComparer.OrdinalIgnoreCase");
 
-        internal INamedTypeSymbol? KeyComparer { get; } = Host.Type("T:Thinktecture.KeyMemberEqualityComparerAttribute`2");
-
-        internal INamedTypeSymbol? OrdinalAccessor { get; } = Host.Type("T:Thinktecture.ComparerAccessors.StringOrdinal");
-
-        internal INamedTypeSymbol? OrdinalIgnoreCaseAccessor { get; } = Host.Type("T:Thinktecture.ComparerAccessors.StringOrdinalIgnoreCase");
-
         internal static IMethodSymbol? Lookup(INamedTypeSymbol owner, ImmutableArray<ISymbol> contracts)
             => owner.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method => method.IsStatic && Fulfills(method, contract => Among(contract, contracts)));
 
@@ -523,7 +507,7 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
         Generated generated = host.Table(static held => new Generated(held));
         Spans spans = host.Table(static held => new Spans(held));
         return [
-            new Rule.Call(spans.Lookups, (operation, analysis) => {
+            new Rule.Call([.. generated.Gets, .. generated.TryGets, .. generated.Validates], (operation, analysis) => {
                 if (operation is IInvocationOperation {
                         Syntax: InvocationExpressionSyntax syntax, SemanticModel: { } model,
                         TargetMethod: { IsStatic: true, IsGenericMethod: false, ContainingType: var owner, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] } method,
@@ -563,21 +547,16 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
     // --- [TABLES]
 
     private sealed record Spans(Host Host) {
-        private readonly INamedTypeSymbol? _comparer = Host.Type("T:Thinktecture.KeyMemberEqualityComparerAttribute`2");
-        private readonly INamedTypeSymbol? _accessors = Host.Type("T:Thinktecture.ComparerAccessors");
+        private readonly Generated _generated = Host.Table(static held => new Generated(held));
 
         internal INamedTypeSymbol? ReadOnlySpan { get; } = Host.Type("T:System.ReadOnlySpan`1");
 
         internal ImmutableArray<ISymbol> Texts { get; } = Host.Members("M:System.ReadOnlySpan`1.ToString", "M:System.Span`1.ToString");
 
-        internal ImmutableArray<ISymbol> Lookups { get; } = Host.Members(
-            "M:Thinktecture.ISmartEnum`3.Get(`0)", "M:Thinktecture.ISmartEnum`3.TryGet(`0,`1@)",
-            "M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)");
-
         internal bool Shared(INamedTypeSymbol owner)
-            => Marked(owner, _comparer) switch {
+            => Marked(owner, _generated.KeyComparer) switch {
                 null => true,
-                { AttributeClass.TypeArguments: [INamedTypeSymbol { ContainingType: var enclosing }, _] } => Same(enclosing, _accessors),
+                { AttributeClass.TypeArguments: [INamedTypeSymbol { ContainingType: var enclosing }, _] } => Same(enclosing, _generated.Accessors),
                 _ => false,
             };
     }

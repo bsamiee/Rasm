@@ -10,7 +10,8 @@ internal static class Depth {
 
     internal static int Of(SyntaxNode member) => Opened(member, 0, guarding: false).Select(static opened => opened.Level).DefaultIfEmpty().Max();
 
-    internal static SyntaxNode? Past(SyntaxNode member, int limit) => Opened(member, 0, guarding: false).FirstOrDefault(opened => opened.Level > limit).Scope;
+    internal static IEnumerable<SyntaxNode> Past(SyntaxNode member)
+        => Opened(member, 0, guarding: false).Where(static opened => opened.Level == Limit + 1).Select(static opened => opened.Scope);
 
     private static IEnumerable<(SyntaxNode Scope, int Level)> Opened(SyntaxNode region, int level, bool guarding)
         => from scope in region.DescendantNodesAndSelf(static node => !Scoped(node))

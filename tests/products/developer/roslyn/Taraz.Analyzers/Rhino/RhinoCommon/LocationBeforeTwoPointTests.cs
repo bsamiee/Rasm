@@ -26,10 +26,20 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 view.MainViewport.SetCameraLocation(position, true);
                 return {|#1:view.MainViewport.ChangeToTwoPointPerspectiveProjection(10)|};
             }
+
+            internal static bool Unrestored(RhinoViewport camera, Point3d position, bool quiet) {
+                camera.SetCameraLocation(position, true);
+                bool changed = {|#2:camera.ChangeToTwoPointPerspectiveProjection(10)|};
+                if (!changed) return false;
+                if (quiet) return true;
+                camera.SetCameraLocation(position, true);
+                return true;
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("camera"),
-        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"));
+        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"),
+        Diagnostic().WithLocation(2).WithArguments("camera"));
 
     [Fact]
     public Task KeepsALocationOnAnotherViewportAfterTheProjectionOrOnSomePaths()

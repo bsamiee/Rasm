@@ -10,12 +10,6 @@ namespace Taraz.Analyzers.Rhino;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record TableRows(RhinoSdk Sdk) {
-    internal ImmutableArray<ISymbol> Properties { get; } = Tabled(Sdk);
-
-    internal ImmutableArray<ISymbol> Sinks { get; } = [
-        .. Tabled(Sdk).OfType<IPropertySymbol>().SelectMany(static table => Bases(table.Type)).SelectMany(static type => type.GetMembers())
-            .Where(static member => Slots(member).Any(Slot)).Concat(Sdk.Placements).Concat(Sdk.AttributeIndexes).Distinct(SymbolEqualityComparer.Default),
-    ];
 
     // --- [SINKS]
 
@@ -29,27 +23,14 @@ internal sealed record TableRows(RhinoSdk Sdk) {
         };
 
     private static ImmutableArray<IOperation> Slotted(ImmutableArray<IArgumentOperation> arguments)
-        => [.. arguments.Where(static argument => argument.Parameter is { } parameter && Slot(parameter)).Select(static argument => argument.Value)];
-
-    private static ImmutableArray<IParameterSymbol> Slots(ISymbol member)
-        => member switch {
-            IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, Parameters: var parameters } => parameters,
-            IPropertySymbol { IsIndexer: true, Parameters: var parameters } => parameters,
-            _ => [],
-        };
-
-    private static bool Slot(IParameterSymbol parameter)
-        => parameter.Type.SpecialType is SpecialType.System_Int32 && parameter.Name.EndsWith("index", StringComparison.OrdinalIgnoreCase)
-        && !parameter.Name.StartsWith("start", StringComparison.OrdinalIgnoreCase);
-
-    private static ImmutableArray<ISymbol> Tabled(RhinoSdk sdk) => [.. sdk.Tables.Values.SelectMany(static held => held), .. sdk.Objects];
+        => [.. arguments.Where(static argument => argument.Parameter is { } parameter && RhinoSdk.TableIndex(parameter)).Select(static argument => argument.Value)];
 
     // --- [OWNERS]
 
     internal ImmutableArray<object> Owner(Flow flow, IOperation held)
         => flow.Origins(held) is [var origin]
             ? origin switch {
-                IPropertyReferenceOperation { Property: var property, Instance: { } document } when Among(property, Properties) => Documents.Identity(flow, document),
+                IPropertyReferenceOperation { Property: var property, Instance: { } document } when Among(property, Sdk.TableProperties) => Documents.Identity(flow, document),
                 IInvocationOperation { Instance: { } source } => Owner(flow, source),
                 IPropertyReferenceOperation { Instance: { } source } => Owner(flow, source),
                 IArrayElementReferenceOperation { ArrayReference: var source } => Owner(flow, source),
@@ -75,19 +56,7 @@ internal sealed record TableRows(RhinoSdk Sdk) {
 }
 
 internal sealed record ObjectRows(RhinoSdk Sdk) {
-    private static readonly ImmutableArray<string> s_writes = ["Add", "Clear", "Delete", "Remove", "Set", "Transform"];
-
-    internal ImmutableArray<ISymbol> Edits { get; } = [
-        .. Sdk.GeometryEdits,
-        .. Sdk.Host.Type("T:Rhino.DocObjects.ObjectAttributes")?.GetMembers().Where(static member =>
-            member is IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false } && s_writes.Any(write => member.Name.StartsWith(write, StringComparison.Ordinal))) ?? [],
-    ];
-
     internal ImmutableArray<INamedTypeSymbol> Holders { get; } = [.. Sdk.ObjectStates.OfType<IPropertySymbol>().Select(static state => state.Type).OfType<INamedTypeSymbol>()];
-
-    private ImmutableArray<ISymbol> Givers { get; } = Sdk.Host.Members("M:Rhino.DocObjects.ObjRef.Object", "M:Rhino.DocObjects.RhinoObject.FromRuntimeSerialNumber(System.UInt32)");
-
-    private ImmutableArray<ISymbol> Ids { get; } = Sdk.Host.Members("P:Rhino.DocObjects.RhinoObject.Id");
 
     private INamedTypeSymbol? Table { get; } = Sdk.Objects.OfType<IPropertySymbol>().Select(static objects => objects.Type).OfType<INamedTypeSymbol>().FirstOrDefault();
 
@@ -107,7 +76,7 @@ internal sealed record ObjectRows(RhinoSdk Sdk) {
 
     internal bool Given(Flow flow, IOperation held)
         => flow.Origins(held) is { IsEmpty: false } origins && origins.All(origin => origin switch {
-            IInvocationOperation { TargetMethod: var method } => Among(method, Givers) || Same(method.ContainingType, Table),
+            IInvocationOperation { TargetMethod: var method } => Among(method, Sdk.ObjectGivers) || Same(method.ContainingType, Table),
             IPropertyReferenceOperation { Property: var property } => Same(property.ContainingType, Table) || Among(property, Sdk.Objects),
             IArrayElementReferenceOperation { ArrayReference: var source } => Given(flow, source),
             IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var source } } => Given(flow, source),
@@ -123,7 +92,7 @@ internal sealed record ObjectRows(RhinoSdk Sdk) {
 
     private IOperation Unwrapped(IOperation committed)
         => Stripped(committed) switch {
-            IPropertyReferenceOperation { Property: var property, Instance: { } owner } when Among(property, Ids) => owner,
+            IPropertyReferenceOperation { Property: var property, Instance: { } owner } when Among(property, Sdk.ObjectIds) => owner,
             IObjectCreationOperation { Arguments: [.., var last] } => Unwrapped(last.Value),
             var held => held,
         };
@@ -136,7 +105,7 @@ internal sealed record HandlerRows(RhinoSdk Sdk, GrasshopperSdk Grasshopper) {
 
     private ImmutableArray<INamedTypeSymbol> Faces { get; } = [.. new[] { Sdk.Panel, Grasshopper.DocumentObject }.OfType<INamedTypeSymbol>()];
 
-    private ImmutableArray<INamedTypeSymbol> Lasting { get; } = [.. Sdk.Host.Members("T:Rhino.PlugIns.PlugIn", "T:Rhino.Commands.Command").OfType<INamedTypeSymbol>()];
+    private ImmutableArray<INamedTypeSymbol> Lasting { get; } = [.. new[] { Sdk.PlugIn, Sdk.Command }.OfType<INamedTypeSymbol>()];
 
     internal bool Rhino(IEventSymbol notification) => notification.IsStatic && Hosts.Any(held => Same(notification.ContainingAssembly, held));
 
@@ -277,7 +246,7 @@ public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTa
     internal override IEnumerable<Rule> Rules(Host host) {
         TableRows rows = host.Table(static held => new TableRows(held.Table(static sdk => new RhinoSdk(sdk))));
         return [
-            new Rule.Call(rows.Sinks, (found, analysis) => {
+            new Rule.Call(rows.Sdk.IndexSinks, (found, analysis) => {
                 if (TableRows.Sunk(found) is ({ } holder, { IsEmpty: false } values) && Target(found) is { } member
                     && host.Flow(found, analysis.GetControlFlowGraph()) is var flow && rows.Owner(flow, holder) is { IsEmpty: false } target
                     && values.Select(value => rows.Foreign(flow, found, value, target)).OfType<ISymbol>().FirstOrDefault() is { } giver)
@@ -298,7 +267,7 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
         }
 
         return rows.Sdk.ObjectStates.IsEmpty || rows.Sdk.Commits.IsEmpty ? [] : [
-            new Rule.Call(rows.Edits, Find),
+            new Rule.Call([.. rows.Sdk.GeometryEdits, .. rows.Sdk.AttributeEdits], Find),
             new Rule.Operation([OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment], Find),
         ];
     }

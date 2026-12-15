@@ -7,6 +7,7 @@ namespace Taraz.Analyzers.Rhino;
 
 internal sealed record RhinoSdk(Host Host) {
     private static readonly ImmutableArray<string> s_edits = ["Add", "Delete", "Duplicate", "GripUpdate", "Modify", "Replace", "Transform", "Undelete"];
+    private static readonly ImmutableArray<string> s_writes = ["Add", "Clear", "Delete", "Remove", "Set", "Transform"];
     private static readonly ImmutableArray<(string Owner, ImmutableArray<string> Edits)> s_shaping = [
         ("GeometryBase", ["Transform", "Translate", "Scale", "Rotate", "MakeDeformable", "SetUserString", "DeleteUserString", "DeleteAllUserStrings"]),
         ("AnnotationBase", ["ClearPropertyOverrides", "RunReplace", "SetBold", "SetFacename", "SetItalic", "SetOverrideDimStyle", "SetRichText", "SetUnderline", "WrapText"]),
@@ -55,6 +56,10 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal INamedTypeSymbol? App { get; } = Host.Type("T:Rhino.RhinoApp");
 
+    internal INamedTypeSymbol? PlugIn { get; } = Host.Type("T:Rhino.PlugIns.PlugIn");
+
+    internal INamedTypeSymbol? Command { get; } = Host.Type("T:Rhino.Commands.Command");
+
     internal INamedTypeSymbol? CommandStyle { get; } = Host.Type("T:Rhino.Commands.CommandStyleAttribute");
 
     internal INamedTypeSymbol? RhinoObject { get; } = Host.Type("T:Rhino.DocObjects.RhinoObject");
@@ -96,9 +101,32 @@ internal sealed record RhinoSdk(Host Host) {
     internal ImmutableArray<ISymbol> AttributeIndexes { get; } = Host.Members(
         "P:Rhino.DocObjects.ObjectAttributes.LayerIndex", "P:Rhino.DocObjects.ObjectAttributes.LinetypeIndex", "P:Rhino.DocObjects.ObjectAttributes.MaterialIndex");
 
-    internal ImmutableArray<ISymbol> Placements { get; } = Host.Members("O:Rhino.DocObjects.Tables.ObjectTable.AddInstanceObject");
+    internal ImmutableArray<ISymbol> TableProperties => field.IsDefault ? field = [.. Tables.Values.SelectMany(static held => held), .. Objects] : field;
+
+    internal ImmutableArray<ISymbol> IndexSinks
+        => field.IsDefault
+            ? field = [
+                .. TableProperties.OfType<IPropertySymbol>().SelectMany(static table => Bases(table.Type)).SelectMany(static type => type.GetMembers())
+                    .Where(static member => (member switch {
+                        IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, Parameters: var parameters } => parameters,
+                        IPropertySymbol { IsIndexer: true, Parameters: var parameters } => parameters,
+                        _ => [],
+                    }).Any(TableIndex))
+                    .Concat(AttributeIndexes).Distinct(SymbolEqualityComparer.Default),
+            ]
+            : field;
 
     internal ImmutableArray<ISymbol> ObjectStates { get; } = Host.Members("P:Rhino.DocObjects.RhinoObject.Attributes", "P:Rhino.DocObjects.RhinoObject.Geometry");
+
+    internal ImmutableArray<ISymbol> ObjectGivers { get; } = Host.Members(
+        "M:Rhino.DocObjects.ObjRef.Object", "M:Rhino.DocObjects.RhinoObject.FromRuntimeSerialNumber(System.UInt32)");
+
+    internal ImmutableArray<ISymbol> ObjectIds { get; } = Host.Members("P:Rhino.DocObjects.RhinoObject.Id");
+
+    internal ImmutableArray<ISymbol> AttributeEdits { get; } = [
+        .. Host.Type("T:Rhino.DocObjects.ObjectAttributes")?.GetMembers().Where(static member =>
+            member is IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false } && s_writes.Any(write => member.Name.StartsWith(write, StringComparison.Ordinal))) ?? [],
+    ];
 
     internal ImmutableArray<ISymbol> Commits { get; } = Host.Members(
         "O:Rhino.DocObjects.RhinoObject.CommitChanges", "O:Rhino.DocObjects.Tables.ObjectTable.ModifyAttributes", "O:Rhino.DocObjects.Tables.ObjectTable.Replace");
@@ -111,7 +139,9 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal IFieldSymbol? ScriptRunner { get; } = Host.Members("F:Rhino.Commands.Style.ScriptRunner").OfType<IFieldSymbol>().FirstOrDefault();
 
-    internal ImmutableArray<ISymbol> Scripts { get; } = Host.Members("O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.RunMenuScript");
+    internal ImmutableArray<ISymbol> Scripts { get; } = Host.Members("O:Rhino.RhinoApp.RunScript");
+
+    internal ImmutableArray<ISymbol> MenuScripts { get; } = Host.Members("O:Rhino.RhinoApp.RunMenuScript");
 
     internal ImmutableDictionary<string, ImmutableArray<ISymbol>> ScriptedCommands { get; } = Scripted(Host);
 
@@ -132,9 +162,12 @@ internal sealed record RhinoSdk(Host Host) {
 
     // --- [THREADS]
 
-    internal ImmutableArray<ISymbol> Dispatchers { get; } = Host.Members(
-        "O:Rhino.RhinoApp.InvokeOnUiThread", "O:Rhino.RhinoApp.InvokeAndWait",
-        "O:Eto.Forms.Application.Invoke", "O:Eto.Forms.Application.InvokeAsync", "O:Eto.Forms.Application.AsyncInvoke");
+    internal ImmutableArray<ISymbol> AppDispatchers { get; } = Host.Members("O:Rhino.RhinoApp.InvokeOnUiThread", "O:Rhino.RhinoApp.InvokeAndWait");
+
+    internal ImmutableArray<ISymbol> Dispatchers
+        => field.IsDefault
+            ? field = [.. AppDispatchers, .. Host.Members("O:Eto.Forms.Application.Invoke", "O:Eto.Forms.Application.InvokeAsync", "O:Eto.Forms.Application.AsyncInvoke")]
+            : field;
 
     internal ImmutableArray<ISymbol> Backgrounds { get; } = [
         .. Host.Members(
@@ -211,6 +244,8 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal ImmutableArray<ISymbol> MainViewport { get; } = Host.Members("P:Rhino.Display.RhinoView.MainViewport");
 
+    internal ImmutableArray<ISymbol> PipelineAttributes { get; } = Host.Members("P:Rhino.Display.DisplayPipeline.DisplayPipelineAttributes");
+
     internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Closes { get; } = Paired(Host);
 
     internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Snapshots { get; } = Pairs(
@@ -224,8 +259,8 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal ImmutableArray<ISymbol> Unsets { get; } = [
         .. Host.Members("F:Rhino.RhinoMath.UnsetValue", "F:Rhino.RhinoMath.UnsetSingle", "F:Rhino.RhinoMath.UnsetIntIndex"),
-        .. Host.Type("T:Rhino.Geometry.Point3d")?.ContainingNamespace.GetTypeMembers()
-            .Where(static type => type.IsValueType).SelectMany(static type => type.GetMembers("Unset")) ?? [],
+        .. Host.Type("T:Rhino.Geometry.Point3d")?.ContainingNamespace.GetTypeMembers().Where(static type => type.TypeKind is TypeKind.Struct)
+            .SelectMany(static type => type.GetMembers("Unset").Where(member => member.IsStatic && Same(type, Typed(member)))) ?? [],
     ];
 
     internal ImmutableArray<ISymbol> UnsetInputs { get; } = Host.Members(
@@ -264,6 +299,14 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Attempts { get; } = Attempted(Host);
 
+    internal ImmutableArray<ISymbol> Keys { get; } = Host.Members("P:Rhino.PersistentSettings.Keys", "P:Rhino.Collections.ArchivableDictionary.Keys");
+
+    internal ImmutableHashSet<ISymbol> KeyTests => field ??= [
+        with(SymbolEqualityComparer.Default),
+        .. Host.Members("M:Rhino.PersistentSettings.ContainsKey(System.String)", "M:Rhino.Collections.ArchivableDictionary.ContainsKey(System.String)"),
+        .. Attempts.Values.SelectMany(static attempts => attempts),
+    ];
+
     internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Pointers { get; } = Pairs(
         from accessor in Host.Type("T:Rhino.Runtime.Interop")?.GetMembers().OfType<IMethodSymbol>() ?? []
         where accessor is { IsStatic: true, ReturnType.SpecialType: SpecialType.System_IntPtr, Parameters.IsEmpty: false }
@@ -277,6 +320,10 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal bool InterfaceType(ITypeSymbol? type)
         => type?.ContainingNamespace is { } space && Containers(Host.Compilation.GetCompilationNamespace(space)).Any(held => Same(held, _interface));
+
+    internal static bool TableIndex(IParameterSymbol parameter)
+        => parameter.Type.SpecialType is SpecialType.System_Int32 && parameter.Name.EndsWith("index", StringComparison.OrdinalIgnoreCase)
+        && !parameter.Name.StartsWith("start", StringComparison.OrdinalIgnoreCase);
 
     internal bool Tolerance(IParameterSymbol parameter)
         => parameter.Type.SpecialType is SpecialType.System_Double && parameter.Name.IndexOf("tol", StringComparison.OrdinalIgnoreCase) >= 0
@@ -350,7 +397,8 @@ internal sealed record RhinoSdk(Host Host) {
                    _ => null,
                })?.AllInterfaces.Any(static face => face.SpecialType is SpecialType.System_IDisposable) is true
                select member,
-            .. host.Members("O:Grasshopper2.Eto.Drawing.StandardFonts.Sans", "O:Grasshopper2.Eto.Drawing.StandardFonts.Mono"),
+            .. host.Members(
+                "O:Grasshopper2.Eto.Drawing.StandardFonts.Sans", "O:Grasshopper2.Eto.Drawing.StandardFonts.Mono", "O:Grasshopper2.Eto.Drawing.StandardFonts.Serif"),
         ];
 
     private static ImmutableArray<ISymbol> Effects(Host host) => host.Members(
@@ -387,16 +435,33 @@ internal sealed record RhinoSdk(Host Host) {
         => Pairs(
             from owner in host.Members("T:Rhino.PersistentSettings", "T:Rhino.Collections.ArchivableDictionary").OfType<INamedTypeSymbol>()
             from getter in owner.GetMembers().OfType<IMethodSymbol>()
-            where getter.MethodKind is MethodKind.Ordinary && getter.Name.StartsWith("Get", StringComparison.Ordinal)
-            from attempt in owner.GetMembers($"Try{getter.Name}").OfType<IMethodSymbol>()
+            let indexed = getter.AssociatedSymbol is IPropertySymbol { IsIndexer: true }
+            where indexed || (getter.MethodKind is MethodKind.Ordinary && getter.Name.StartsWith("Get", StringComparison.Ordinal))
+            from attempt in owner.GetMembers(indexed ? "TryGetValue" : $"Try{getter.Name}").OfType<IMethodSymbol>()
             where attempt.Arity == getter.Arity
                 && (attempt.Arity is 0 ? attempt : attempt.Construct([.. getter.TypeParameters])).Parameters is [.. var inputs, { RefKind: RefKind.Out, Type: var result }]
                 && SymbolEqualityComparer.Default.Equals(result, getter.ReturnType) && Alike(inputs, getter.Parameters)
-            select ((ISymbol)getter, (ISymbol)attempt));
+            select (Member(getter), (ISymbol)attempt));
 }
 
 internal sealed record GrasshopperSdk(Host Host) {
+    private static readonly ImmutableArray<(string Access, string Read, ImmutableArray<string> Others)> s_accesses = [
+        ("F:Grasshopper2.Parameters.Access.Item", "M:Grasshopper2.Components.IDataAccess.GetItem``1(System.Int32,``0@)", [
+            "O:Grasshopper2.Components.IDataAccess.GetNull", "O:Grasshopper2.Components.IDataAccess.GetMeta",
+            "O:Grasshopper2.Components.IDataAccess.GetPear", "O:Grasshopper2.Components.IDataAccess.GetIPear",
+        ]),
+        ("F:Grasshopper2.Parameters.Access.Twig", "M:Grasshopper2.Components.IDataAccess.GetTwig``1(System.Int32,Grasshopper2.Data.Twig{``0}@)", [
+            "O:Grasshopper2.Components.IDataAccess.GetItemArray", "O:Grasshopper2.Components.IDataAccess.GetNullArray",
+            "O:Grasshopper2.Components.IDataAccess.GetMetaArray", "O:Grasshopper2.Components.IDataAccess.GetITwig",
+        ]),
+        ("F:Grasshopper2.Parameters.Access.Tree", "M:Grasshopper2.Components.IDataAccess.GetTree``1(System.Int32,Grasshopper2.Data.Tree{``0}@)", [
+            "O:Grasshopper2.Components.IDataAccess.GetITree",
+        ]),
+    ];
+
     internal INamedTypeSymbol? Component { get; } = Host.Type("T:Grasshopper2.Components.Component");
+
+    internal INamedTypeSymbol? DataAccess { get; } = Host.Type("T:Grasshopper2.Components.IDataAccess");
 
     internal INamedTypeSymbol? DocumentObject { get; } = Host.Type("T:Grasshopper2.Doc.IDocumentObject");
 
@@ -434,7 +499,17 @@ internal sealed record GrasshopperSdk(Host Host) {
 
     internal ImmutableArray<ISymbol> UnitScales { get; } = Host.Members("O:Grasshopper2.Components.IDataAccess.GetUnitScaling");
 
-    internal ImmutableDictionary<ISymbol, ISymbol> Reads { get; } = Accessed(Host);
+    internal ImmutableDictionary<ISymbol, ISymbol> Reads { get; } = (
+        from row in s_accesses
+        from access in Host.Members(row.Access)
+        from member in Host.Members([row.Read, .. row.Others])
+        select (Member: member, Access: access)).ToImmutableDictionary(static row => row.Member, static row => row.Access, SymbolEqualityComparer.Default);
+
+    internal ImmutableDictionary<ISymbol, ISymbol> Fits { get; } = (
+        from row in s_accesses
+        from access in Host.Members(row.Access)
+        from read in Host.Members(row.Read)
+        select (Access: access, Read: read)).ToImmutableDictionary(static row => row.Access, static row => row.Read, SymbolEqualityComparer.Default);
 
     internal ImmutableArray<ISymbol> TreeEdits { get; } = Edited([
         .. Host.Members(
@@ -443,22 +518,6 @@ internal sealed record GrasshopperSdk(Host Host) {
     ]);
 
     // --- [OPERATIONS]
-
-    private static ImmutableDictionary<ISymbol, ISymbol> Accessed(Host host)
-        => (from row in new[] {
-                (Access: "F:Grasshopper2.Parameters.Access.Item", Members: host.Members(
-                    "M:Grasshopper2.Components.IDataAccess.GetItem``1(System.Int32,``0@)",
-                    "O:Grasshopper2.Components.IDataAccess.GetNull", "O:Grasshopper2.Components.IDataAccess.GetMeta",
-                    "O:Grasshopper2.Components.IDataAccess.GetPear", "O:Grasshopper2.Components.IDataAccess.GetIPear")),
-                (Access: "F:Grasshopper2.Parameters.Access.Twig", Members: host.Members(
-                    "O:Grasshopper2.Components.IDataAccess.GetItemArray", "O:Grasshopper2.Components.IDataAccess.GetNullArray",
-                    "O:Grasshopper2.Components.IDataAccess.GetMetaArray", "O:Grasshopper2.Components.IDataAccess.GetTwig", "O:Grasshopper2.Components.IDataAccess.GetITwig")),
-                (Access: "F:Grasshopper2.Parameters.Access.Tree", Members: host.Members(
-                    "O:Grasshopper2.Components.IDataAccess.GetTree", "O:Grasshopper2.Components.IDataAccess.GetITree")),
-            }
-            from access in host.Members(row.Access)
-            from member in row.Members
-            select (Member: member, Access: access)).ToImmutableDictionary(static row => row.Member, static row => row.Access, SymbolEqualityComparer.Default);
 
     private static ImmutableArray<ISymbol> Edited(ImmutableArray<INamedTypeSymbol> owners)
         => [

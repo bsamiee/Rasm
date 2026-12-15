@@ -25,6 +25,28 @@ public sealed class NestingDepthTests : CSharpAnalyzerVerifier<NestingDepthRule>
         Diagnostic().WithLocation(0).WithArguments("cell % 2 == 0 ? 2 : 1"));
 
     [Fact]
+    public Task ReportsEachFourthLevelRegionOfOneMemberOnce() => VerifyAnalyzerAsync(
+        """
+        internal static class Counts {
+            internal static int Total(int[][] rows) {
+                int total = 0;
+                foreach (int[] row in rows)
+                    foreach (int cell in row)
+                        if (cell > 0) {
+                            {|#0:foreach|} (int other in row)
+                                if (other > cell) total += 1;
+
+                            total += {|#1:cell|} % 2 == 0 ? 2 : 1;
+                        }
+
+                return total;
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("foreach (int other in row)"),
+        Diagnostic().WithLocation(1).WithArguments("cell % 2 == 0 ? 2 : 1"));
+
+    [Fact]
     public Task KeepsElseIfChainsConditionalChainsAndLambdasOfOneExpressionAtTheThirdLevel() => VerifyAnalyzerAsync(
         """
         using System.Linq;

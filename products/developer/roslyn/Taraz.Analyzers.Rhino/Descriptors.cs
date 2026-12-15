@@ -158,7 +158,7 @@ internal static class Descriptors {
         "TRZ2036", Categories.RhinoCommon,
         "Argument the SDK drops, set what makes it count or delete it",
         "`{0}` drops `{1}` without `{2}`, so that argument changes nothing, write `{2}` or delete `{1}`",
-        "`SweepTwoRail.PerformSweep`, `PerformSweepRefit`, and `PerformSweepRebuild` read rail parameters under `UseLegacySweeper` alone, and `Mesh.Reduce` with `threaded: true` runs without its cancellation token and progress reporter. Each call accepts the argument and returns as if it were absent.");
+        "`SweepTwoRail.PerformSweep`, `PerformSweepRefit`, and `PerformSweepRebuild` read rail parameters under `UseLegacySweeper` alone. `Mesh.Reduce` runs threaded or observed, never both: over `ReduceMeshParameters`, `threaded: true` runs without the cancellation token and progress reporter, and the overload taking both inline runs unthreaded whatever `threaded` holds. Each call accepts the argument and returns as if it were absent.");
 
     internal static readonly DiagnosticDescriptor s_literalTolerance = Rule(
         "TRZ2037", Categories.RhinoCommon,

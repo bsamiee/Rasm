@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -36,7 +35,7 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
         ImmutableArray<ISymbol> buffers = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer");
         IMethodSymbol? sequence = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetReadOnlySequence").OfType<IMethodSymbol>().FirstOrDefault();
         IMethodSymbol? copied = host.Members("O:System.Buffers.BuffersExtensions.ToArray").OfType<IMethodSymbol>().FirstOrDefault();
-        ImmutableArray<ISymbol> spans = host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
+        Runtime runtime = host.Table(static held => new Runtime(held));
         ImmutableArray<ISymbol> hashes = host.Members(
             "O:System.IO.Hashing.XxHash32.HashToUInt32", "O:System.IO.Hashing.XxHash64.HashToUInt64", "O:System.IO.Hashing.XxHash3.HashToUInt64",
             "O:System.IO.Hashing.XxHash128.HashToUInt128", "O:System.IO.Hashing.Crc32.HashToUInt32", "O:System.IO.Hashing.Crc64.HashToUInt64");
@@ -46,7 +45,7 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
                     when LengthOf(end, stream, pooled, index) => "copy into the final array once",
                 IArrayElementReferenceOperation { Indices: [IRangeOperation { LeftOperand: null, RightOperand: { } end }] }
                     when LengthOf(end, stream, pooled, index) => "copy into the final array once",
-                _ => Ancestor<IInvocationOperation>(buffer, call => Among(call.TargetMethod, spans)) is { Arguments.Length: 3 } span
+                _ => Ancestor<IInvocationOperation>(buffer, call => Among(call.TargetMethod, runtime.Spans)) is { Arguments.Length: 3 } span
                     && Receiver(span) is { } array && Stripped(array) == buffer
                     && Argument(span, ordinal: 1)?.ConstantValue.Value is 0
                     && Argument(span, ordinal: 2) is { } length && LengthOf(length, stream, pooled, index)
@@ -94,9 +93,9 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
 
 public sealed class DroppedOutcomeRule() : RuleSource(Descriptors.s_droppedOutcome) {
     internal override IEnumerable<Rule> Rules(Host host) {
-        INamedTypeSymbol? validation = host.Type("T:Thinktecture.IValidationError`1");
+        Generated generated = host.Table(static held => new Generated(held));
         bool Outcome(IMethodSymbol method)
-            => method.ReturnType.SpecialType is SpecialType.System_Boolean || method.ReturnType.AllInterfaces.Any(face => Same(face, validation));
+            => method.ReturnType.SpecialType is SpecialType.System_Boolean || method.ReturnType.AllInterfaces.Any(face => Same(face, generated.ValidationError));
         return [
             new Rule.Operation([OperationKind.ExpressionStatement, OperationKind.SimpleAssignment], (found, analysis) => {
                 if (Drops.Dropped(found) is { TargetMethod: var method } call && Outcome(method) && Outward(call) is { IsEmpty: false } outs && !host.Defined(method)
@@ -132,7 +131,7 @@ public sealed class DroppedOutcomeRule() : RuleSource(Descriptors.s_droppedOutco
 
     private static bool Defaulted(IOperation operand)
         => Stripped(operand) is IDefaultValueOperation
-        || operand.ConstantValue is { HasValue: true, Value: null }
+        || Null(operand)
         || (operand.ConstantValue is { HasValue: true, Value: ValueType held } && held.Equals(Activator.CreateInstance(held.GetType())));
 }
 
@@ -149,21 +148,18 @@ public sealed class MissingAccessorTargetRule() : RuleSource(Descriptors.s_missi
         ImmutableArray<(IFieldSymbol? Kind, string Shown)> kinds = [
             (made, "constructor"), (method, "instance method"), (shared, "static method"), (field, "instance field"), (global, "static field"),
         ];
-        Lazy<Compilation> whole = new(() => CSharpCompilation.Create(
-            host.Compilation.AssemblyName, references: host.Compilation.References,
-            options: new(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All)));
-        bool Whole(INamedTypeSymbol type) => Marked(type.ContainingAssembly, whole.Value.GetTypeByMetadataName($"{Runtime}.{nameof(ReferenceAssemblyAttribute)}")) is null;
+        bool Whole(INamedTypeSymbol type) => Marked(type.ContainingAssembly, host.Whole.GetTypeByMetadataName($"{Runtime}.{nameof(ReferenceAssemblyAttribute)}")) is null;
         INamedTypeSymbol? Spelled(string name)
             => name.Split([','], count: 2) is [var type, var assembly] && !type.Contains('[')
                 && AssemblyIdentity.TryParseDisplayName(assembly.Trim(), out AssemblyIdentity? identity)
-                && whole.Value.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(held => string.Equals(held.Identity.Name, identity.Name, StringComparison.OrdinalIgnoreCase)) is { } owner
+                && host.Whole.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(held => string.Equals(held.Identity.Name, identity.Name, StringComparison.OrdinalIgnoreCase)) is { } owner
                     ? owner.GetTypeByMetadataName(type.Trim())
                     : null;
         INamedTypeSymbol? Target(ITypeSymbol type, ImmutableArray<AttributeData> marks)
             => marks.FirstOrDefault(mark => Same(mark.AttributeClass, stated)) is { } mark
                 ? mark.ConstructorArguments is [{ Value: string name }] ? Spelled(name) : null
                 : type is INamedTypeSymbol { TypeKind: not TypeKind.Error } held && !Sourced(held) && held.OriginalDefinition.GetDocumentationCommentId() is { } id
-                    ? DocumentationCommentId.GetFirstSymbolForDeclarationId(id, whole.Value) as INamedTypeSymbol
+                    ? DocumentationCommentId.GetFirstSymbolForDeclarationId(id, host.Whole) as INamedTypeSymbol
                     : null;
         bool Alike(ITypeSymbol declared, ITypeSymbol written, ImmutableArray<AttributeData> marks)
             => marks.Any(mark => Same(mark.AttributeClass, stated)) || Open(declared) || Open(written)
@@ -208,8 +204,7 @@ public sealed class MissingAccessorTargetRule() : RuleSource(Descriptors.s_missi
 
 public sealed class DroppedStructEditRule() : RuleSource(Descriptors.s_droppedStructEdit) {
     internal override IEnumerable<Rule> Rules(Host host) {
-        ImmutableArray<ISymbol> releases = host.Members(
-            $"M:{typeof(IDisposable).FullName}.{nameof(IDisposable.Dispose)}", "M:System.IAsyncDisposable.DisposeAsync");
+        Runtime runtime = host.Table(static held => new Runtime(held));
         ConcurrentDictionary<ITypeSymbol, bool> owned = new(SymbolEqualityComparer.Default);
         return [
             new Rule.Operation([OperationKind.ExpressionStatement, OperationKind.SimpleAssignment], (found, analysis) => {
@@ -218,7 +213,7 @@ public sealed class DroppedStructEditRule() : RuleSource(Descriptors.s_droppedSt
                         Instance: { } instance,
                     } call
                     && !call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out)
-                    && !Contracts(method).Any(contract => Among(contract, releases))
+                    && !Contracts(method).Any(contract => Among(contract, runtime.Releases))
                     && Copied(Stripped(instance), analysis.ContainingSymbol)
                     && owned.GetOrAdd(owner, static type => Owns(type)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_droppedStructEdit, call.Syntax.GetLocation(), method.Name, instance.Syntax));
@@ -253,7 +248,7 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
         INamedTypeSymbol? enumeration = host.Type(typeof(Enum));
         INamedTypeSymbol? parsable = host.Type("T:System.IParsable`1");
         INamedTypeSymbol? half = host.Type("T:System.Half");
-        ImmutableArray<ISymbol> wide = host.Members("T:System.Int128", "T:System.UInt128");
+        Runtime runtime = host.Table(static held => new Runtime(held));
         ImmutableArray<ISymbol> selecting = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}");
         ImmutableArray<INamedTypeSymbol> indexed = [
             .. new[] {
@@ -261,9 +256,8 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
                 typeof(ReadOnlyDictionary<,>), typeof(ConcurrentDictionary<,>), typeof(ImmutableDictionary<,>), typeof(IImmutableDictionary<,>),
                 typeof(ImmutableSortedDictionary<,>),
             }.Select(host.Type).OfType<INamedTypeSymbol>(),
-            .. host.Members(
-                "T:System.Collections.Frozen.FrozenDictionary`2", "T:LanguageExt.HashMap`2", "T:LanguageExt.HashMap`3", "T:LanguageExt.Map`2", "T:LanguageExt.Map`3")
-                .OfType<INamedTypeSymbol>(),
+            .. host.Members("T:System.Collections.Frozen.FrozenDictionary`2").OfType<INamedTypeSymbol>(),
+            .. host.Table(static held => new LanguageExtTypes(held)).Maps,
         ];
         ConcurrentDictionary<IMethodSymbol, IMethodSymbol?> siblings = new(SymbolEqualityComparer.Default);
         ConcurrentDictionary<IMethodSymbol, bool> refusals = new(SymbolEqualityComparer.Default);
@@ -283,7 +277,7 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
                 SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => sizeof(int),
                 SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double => sizeof(long),
                 _ when Same(result, half) => sizeof(short),
-                _ when Among(result, wide) => 2 * sizeof(long),
+                _ when Among(result, runtime.Wide) => 2 * sizeof(long),
                 _ => 0,
             };
         bool Short(IInvocationOperation read, IMethodSymbol method, Flow flow)

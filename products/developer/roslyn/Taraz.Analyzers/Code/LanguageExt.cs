@@ -10,19 +10,7 @@ namespace Taraz.Analyzers.Code;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed record OptionHandlers(Host Host, LanguageExtTypes Package) {
-    private readonly ImmutableArray<ISymbol> _identities = Host.Members("O:LanguageExt.Prelude.identity");
-    private readonly ISymbol? _matched = Host.Members("P:LanguageExt.Option`1.Case").FirstOrDefault();
-    private readonly ISymbol? _some = Host.Members("P:LanguageExt.Option`1.IsSome").FirstOrDefault();
-    private readonly ISymbol? _none = Host.Members("P:LanguageExt.Option`1.IsNone").FirstOrDefault();
-
-    internal OptionHandlers(Host host) : this(host, host.Table(static held => new LanguageExtTypes(held))) { }
-
-    internal ImmutableArray<ISymbol> Matches { get; } = Host.Members(
-        "O:LanguageExt.Fin`1.Match", "O:LanguageExt.Option`1.Match", "O:LanguageExt.Either`2.Match", "O:LanguageExt.Validation`2.Match", "O:LanguageExt.Try`1.Match");
-
-    internal ImmutableArray<ISymbol> Fallbacks { get; } = Host.Members("O:LanguageExt.Option`1.IfNone");
-
+internal sealed record OptionHandlers(LanguageExtTypes Package) {
     internal ImmutableArray<INamedTypeSymbol> Results { get; }
         = [.. new[] { Package.Fin, Package.Option, Package.Either, Package.Validation, Package.Try }.OfType<INamedTypeSymbol>()];
 
@@ -33,12 +21,12 @@ internal sealed record OptionHandlers(Host Host, LanguageExtTypes Package) {
         && call.Arguments.Where(argument => argument.Value != receiver).ToImmutableArray() is var handled
         && handled.FirstOrDefault(argument => Identity(argument.Value) is not null) is var kept
             ? (Same(owner, Package.Option), owner.TypeArguments[0], handled, kept, handled.FirstOrDefault(argument => argument != kept)) switch {
-                (true, var element, [var only], _, _) when Among(call.TargetMethod, Fallbacks) && Empty(only.Value) && Nulled(element, call.Type)
+                (true, var element, [var only], _, _) when Among(call.TargetMethod, Package.Fallbacks) && Empty(only.Value) && Nulled(element, call.Type)
                     && Read(call, receiver, element) is { } read => read,
-                (true, var element, { Length: 2 }, not null, { } other) when Among(call.TargetMethod, Matches) && Empty(other.Value) && Nulled(element, call.Type)
+                (true, var element, { Length: 2 }, not null, { } other) when Among(call.TargetMethod, Package.Matches) && Empty(other.Value) && Nulled(element, call.Type)
                     && Read(call, receiver, element) is { } read => read,
                 (_, _, { Length: 2 }, { Value: var value, Parameter.Name: var named }, { Parameter.Type: var accepted } other)
-                    when Among(call.TargetMethod, Matches) && SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
+                    when Among(call.TargetMethod, Package.Matches) && SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
                     && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters: [var taken] } && !Same(member, call.TargetMethod)
                         && Compatible(taken.Type, accepted) && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is [var fit] =>
                     (Descriptors.s_optionHandlerPassed, Edits.Replace(call.Syntax, $"{receiver}.{fit}({other.Value})"),
@@ -50,7 +38,7 @@ internal sealed record OptionHandlers(Host Host, LanguageExtTypes Package) {
     internal (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? Cast(IConversionOperation cast)
         => cast is { IsImplicit: false, Type: { } target }
         && Stripped(cast.Operand) is IPropertyReferenceOperation { Instance: { } holder, Property.ContainingType.TypeArguments: [var element] } reference
-        && Same(reference.Property, _matched) && Nulled(element, target)
+        && Same(reference.Property, Package.Case) && Nulled(element, target)
             ? Read(cast, holder, element)
             : null;
 
@@ -60,7 +48,9 @@ internal sealed record OptionHandlers(Host Host, LanguageExtTypes Package) {
             WhenTrue: var present,
             WhenFalse: { } absent,
         }
-        && ((Same(test.Property, _some) && Unwraps(present, tested, token) && Empty(absent)) || (Same(test.Property, _none) && Unwraps(absent, tested, token) && Empty(present)))
+        && Same(test.Property.ContainingType, Package.Option)
+        && ((Among(test.Property, Package.Succeeded) && Unwraps(present, tested, token) && Empty(absent))
+            || (Among(test.Property, Package.Failed) && Unwraps(absent, tested, token) && Empty(present)))
         && Nulled(element, conditional.Type)
             ? Read(conditional, tested, element)
             : null;
@@ -82,7 +72,7 @@ internal sealed record OptionHandlers(Host Host, LanguageExtTypes Package) {
                     IParameterReferenceOperation reference => reference.Parameter,
                     _ => null,
                 }) is { } returned && Same(returned, parameter) => parameter.Type,
-            IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: { Parameters: [var parameter] } method } } when Among(method, _identities) => parameter.Type,
+            IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: { Parameters: [var parameter] } method } } when Among(method, Package.Identities) => parameter.Type,
             _ => null,
         };
 
@@ -261,11 +251,7 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
 public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest) {
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        ImmutableArray<ISymbol> leaves = host.Members(
-            "P:LanguageExt.Common.Error.Head", "O:LanguageExt.Common.Error.AsIterable", "O:LanguageExt.Common.Error.FoldM", "O:LanguageExt.Common.Error.ForAllM",
-            "P:LanguageExt.Common.ManyErrors.Errors");
-        ImmutableArray<ISymbol> filters = host.Members(
-            $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}", "O:LanguageExt.Iterable`1.Filter", "O:LanguageExt.Iterable`1.Where");
+        ImmutableArray<ISymbol> filters = [.. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}"), .. package.Filters];
         ISymbol? runtime = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(GetType)).FirstOrDefault();
         bool Typed(IOperation value) => Same(value.Type, package.Error);
         bool Many(ITypeSymbol? type) => Bases(type).Any(held => Same(held, package.ManyErrors));
@@ -281,7 +267,7 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
         ITypeSymbol? Narrowed(IOperation pattern)
             => pattern.DescendantsAndSelf().OfType<IPatternOperation>().Where(nested => Same(nested.InputType, package.Error))
                 .Select(static nested => nested.NarrowedType).FirstOrDefault(Case);
-        bool Visits(ISymbol member) => Overridden(member).Any(held => Among(held, leaves));
+        bool Visits(ISymbol member) => Overridden(member).Any(held => Among(held, package.Leaves));
         bool Iterated(IOperation? source)
             => source is not null && Stripped(source) switch {
                 IInvocationOperation call => Visits(call.TargetMethod) || (Among(call.TargetMethod, filters) && Iterated(Receiver(call))),
@@ -311,7 +297,7 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
                         .Select(pattern => (Site: (IOperation)pattern, Tested: subject, Type: Narrowed(pattern))).Where(static test => test.Type is not null),
                 _ => [],
             };
-        return leaves.IsEmpty ? [] : [new Rule.Operation(
+        return package.Leaves.IsEmpty ? [] : [new Rule.Operation(
             [OperationKind.IsType, OperationKind.IsPattern, OperationKind.Conversion, OperationKind.Invocation, OperationKind.SwitchExpression, OperationKind.Switch],
             (operation, analysis) => {
                 foreach ((IOperation site, IOperation tested, ITypeSymbol? type) in Tests(operation).Where(test => !Leaf(test.Tested)))
@@ -363,8 +349,6 @@ public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validat
 public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        IMethodSymbol? add = host.Members("M:LanguageExt.Seq`1.Add(`0)").OfType<IMethodSymbol>().FirstOrDefault();
-        IMethodSymbol? cons = host.Members("M:LanguageExt.Prelude.Cons``1(``0,LanguageExt.Seq{``0})").OfType<IMethodSymbol>().FirstOrDefault();
         static bool Stepped(IOperation operation, ISymbol held)
             => Ancestor<IOperation>(operation, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation) switch {
                 IAnonymousFunctionOperation { Symbol: { Parameters: var parameters } folder } =>
@@ -381,7 +365,7 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
                 && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held))))
                 analysis.ReportDiagnostic(Descriptors.s_seqSpread.With(
                     collection.Syntax.GetLocation(), model,
-                    (collection.Elements[0] == copied, add, cons, added) switch {
+                    (collection.Elements[0] == copied, package.Add, package.Cons, added) switch {
                         (true, { } grown, _, [var item]) => [Edits.Replace(collection.Syntax, $"{spread}.{grown}({item})")],
                         (false, _, { } prepended, [var item]) => [Edits.Replace(collection.Syntax, $"{item}.{prepended}({spread})")],
                         _ => [],
@@ -406,14 +390,14 @@ public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundan
 
 public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandlerPassed, Descriptors.s_optionHandlerNullable) {
     internal override IEnumerable<Rule> Rules(Host host) {
-        OptionHandlers handlers = host.Table(static held => new OptionHandlers(held));
+        OptionHandlers handlers = host.Table(static held => new OptionHandlers(held.Table(static package => new LanguageExtTypes(package))));
         static void Report(IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? found, OperationAnalysisContext analysis) {
             if (found is { } held && operation.SemanticModel is { } model)
                 analysis.ReportDiagnostic(held.Rule.With(operation.Syntax.GetLocation(), model, [held.Edit], analysis.CancellationToken, held.Arguments));
         }
 
         return handlers.Results.IsEmpty ? [] : [
-            new Rule.Call([.. handlers.Matches, .. handlers.Fallbacks], (operation, analysis)
+            new Rule.Call([.. handlers.Package.Matches, .. handlers.Package.Fallbacks], (operation, analysis)
                 => Report(operation, operation is IInvocationOperation call ? handlers.Handled(call) : null, analysis)),
             new Rule.Operation([OperationKind.Conversion, OperationKind.Conditional], (operation, analysis)
                 => Report(operation, operation switch {
@@ -443,9 +427,8 @@ public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
 public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMessageMatch) {
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        ImmutableArray<INamedTypeSymbol> failures = [.. new[] { host.Type(typeof(Exception)), package.Error }.OfType<INamedTypeSymbol>()];
         INamedTypeSymbol text = host.Compilation.GetSpecialType(SpecialType.System_String);
-        ImmutableArray<ISymbol> messages = [.. failures.SelectMany(static root => root.GetMembers(nameof(Exception.Message))).OfType<IPropertySymbol>()];
+        ImmutableArray<ISymbol> messages = [.. package.Failures.SelectMany(static root => root.GetMembers(nameof(Exception.Message))).OfType<IPropertySymbol>()];
         ISymbol? rendered = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(ToString)).FirstOrDefault();
         ImmutableArray<IMethodSymbol> transforms = Members(text,
             nameof(string.Trim), nameof(string.TrimStart), nameof(string.TrimEnd), nameof(string.ToLower), nameof(string.ToLowerInvariant), nameof(string.ToUpper),
@@ -457,13 +440,12 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
             .. Members(host.Type(typeof(Regex)), nameof(Regex.IsMatch), nameof(Regex.Match), nameof(Regex.Matches)),
             .. Members(host.Type("T:System.MemoryExtensions"), "Contains", "StartsWith", "EndsWith", "Equals", "SequenceEqual", "IndexOf"),
         ];
-        bool Failure(ITypeSymbol? type) => failures.Any(root => Derives(type, root));
         IOperation? Message(IOperation value, Flow flow)
             => flow.Origins(value, held => held is IInvocationOperation { Instance: { } inner } call && Among(call.TargetMethod, transforms) ? inner : null)
                 .Select(origin => origin switch {
                     IPropertyReferenceOperation { Instance: { } failure } reference when Overridden(reference.Property).Any(held => Among(held, messages)) => failure,
                     IInvocationOperation { Arguments.IsEmpty: true, Instance: { } failure } call
-                        when Failure(failure.Type) && Overridden(call.TargetMethod).Any(held => Same(held, rendered)) => failure,
+                        when package.Failure(failure.Type) && Overridden(call.TargetMethod).Any(held => Same(held, rendered)) => failure,
                     IInterpolatedStringOperation interpolated
                         => interpolated.Parts.OfType<IInterpolationOperation>().Select(part => Message(part.Expression, flow)).FirstOrDefault(static found => found is not null),
                     _ => null,
@@ -479,8 +461,7 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
                     IBinaryOperation {
                         OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
                         LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String,
-                    } binary when Stripped(binary.LeftOperand).ConstantValue is not { HasValue: true, Value: null }
-                        && Stripped(binary.RightOperand).ConstantValue is not { HasValue: true, Value: null } =>
+                    } binary when !Null(Stripped(binary.LeftOperand)) && !Null(Stripped(binary.RightOperand)) =>
                         Message(binary.LeftOperand, Flowing()) ?? Message(binary.RightOperand, Flowing()),
                     IInvocationOperation call when Among(call.TargetMethod, searches) =>
                         (call.Instance is { } instance ? [instance] : Enumerable.Empty<IOperation>()).Concat(call.Arguments.Select(static argument => argument.Value))
@@ -528,20 +509,13 @@ public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorM
 public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_optionalFailureField) {
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        ImmutableArray<INamedTypeSymbol> failures = [.. new[] { host.Type(typeof(Exception)), package.Error }.OfType<INamedTypeSymbol>()];
-        ImmutableArray<ISymbol> discriminators = host.Members(
-            "P:LanguageExt.Option`1.IsSome", "P:LanguageExt.Option`1.IsNone", "P:LanguageExt.Fin`1.IsSucc", "P:LanguageExt.Fin`1.IsFail",
-            "P:LanguageExt.Either`2.IsRight", "P:LanguageExt.Either`2.IsLeft", "P:LanguageExt.Validation`2.IsSuccess", "P:LanguageExt.Validation`2.IsFail");
-        ImmutableArray<ISymbol> none = host.Members("F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
-        ImmutableArray<ISymbol> some = host.Members("O:LanguageExt.Prelude.Some");
-        bool Failure(ITypeSymbol? type) => failures.Any(root => Derives(type, root));
         bool Optional(ITypeSymbol? type)
             => type switch {
-                { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } annotated => Failure(annotated),
-                INamedTypeSymbol { TypeArguments: [var element] } named when Same(named, package.Option) => Failure(element),
+                { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } annotated => package.Failure(annotated),
+                INamedTypeSymbol { TypeArguments: [var element] } named when Same(named, package.Option) => package.Failure(element),
                 INamedTypeSymbol { TypeArguments: [var element] } named when Same(named, package.Fin) => Same(element, package.Unit),
                 INamedTypeSymbol { TypeArguments: [var left, var right] } named when Same(named, package.Either) || Same(named, package.Validation) =>
-                    Failure(left) && Same(right, package.Unit),
+                    package.Failure(left) && Same(right, package.Unit),
                 _ => false,
             };
         static IMemberReferenceOperation? Stored(IOperation value, CancellationToken token)
@@ -560,10 +534,9 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var inner } => Stripped(inner),
                 var held => held,
             };
-        static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
         IOperation? Tested(IOperation value)
             => Unnegated(value) switch {
-                IPropertyReferenceOperation test when Among(test.Property, discriminators) => test.Instance,
+                IPropertyReferenceOperation test when Among(test.Property, package.Succeeded) || Among(test.Property, package.Failed) => test.Instance,
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null } test when Null(test.RightOperand) =>
                     Stripped(test.LeftOperand),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null } test when Null(test.LeftOperand) =>
@@ -576,11 +549,11 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
             => Stripped(value) switch {
                 var held when Null(held) => false,
                 IDefaultValueOperation held when Same(held.Type, package.Option) => false,
-                IFieldReferenceOperation field when Among(field.Field, none) => false,
+                IFieldReferenceOperation field when Among(field.Field, package.Nones) => false,
                 IConversionOperation { Operand: IFieldReferenceOperation field, OperatorMethod.ContainingType: var owner }
-                    when Same(owner, package.Option) && Among(field.Field, none) => false,
-                IInvocationOperation call when Among(call.TargetMethod, some) => true,
-                IObjectCreationOperation made when Failure(made.Type) => true,
+                    when Same(owner, package.Option) && Among(field.Field, package.Nones) => false,
+                IInvocationOperation call when Among(call.TargetMethod, package.Somes) => true,
+                IObjectCreationOperation made when package.Failure(made.Type) => true,
                 _ => null,
             };
         (IMemberReferenceOperation Member, IMemberReferenceOperation Flag)? Copied(ISimpleAssignmentOperation assignment, CancellationToken token)

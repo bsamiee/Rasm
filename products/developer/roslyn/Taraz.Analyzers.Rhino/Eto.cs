@@ -12,7 +12,6 @@ public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstan
     internal override IEnumerable<Rule> Rules(Host host) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         EffectSdk effects = host.Table(static host => new EffectSdk(host));
-        ImmutableArray<ISymbol> shared = [.. sdk.SharedInstances, .. host.Members("O:Grasshopper2.Eto.Drawing.StandardFonts.Serif")];
         ImmutableArray<ISymbol> uses = [.. effects.Uses.Where(static use => use is IMethodSymbol { Parameters.Length: 1 })];
 
         IOperation? Lifted(IOperation held)
@@ -37,13 +36,13 @@ public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstan
             if (found.SemanticModel is { } model)
                 foreach (Diagnostic finding in
                     from disposed in Disposed(found)
-                    from cached in host.Flow(disposed, analysis.GetControlFlowGraph()).Origins(disposed, Lifted).Select(Target).Where(member => Among(member, shared)).OfType<ISymbol>().Take(count: 1)
+                    from cached in host.Flow(disposed, analysis.GetControlFlowGraph()).Origins(disposed, Lifted).Select(Target).Where(member => Among(member, sdk.SharedInstances)).OfType<ISymbol>().Take(count: 1)
                     select Descriptors.s_cachedInstance.With(
                         disposed.Syntax.GetLocation(), model, Unreleased(found, analysis.CancellationToken), analysis.CancellationToken, disposed.Syntax, Label(cached)))
                     analysis.ReportDiagnostic(finding);
         }
 
-        return shared.IsEmpty ? [] : [
+        return sdk.SharedInstances.IsEmpty ? [] : [
             new Rule.Call([.. host.Type(typeof(IDisposable))?.GetMembers(nameof(IDisposable.Dispose)) ?? [], .. uses], Find),
             new Rule.Operation([OperationKind.Using, OperationKind.UsingDeclaration], Find),
         ];

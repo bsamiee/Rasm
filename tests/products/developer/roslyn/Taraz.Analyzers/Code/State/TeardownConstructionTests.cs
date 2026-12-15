@@ -41,6 +41,16 @@ public sealed class TeardownConstructionTests : CSharpAnalyzerVerifier<TeardownC
 
                 internal IO<MemoryStream> Opened => use(static () => new MemoryStream(), stream => {|TRZ3043:_shared.Value|}.Dispose());
             }
+
+            internal abstract class Paged {
+                private MemoryStream? _page;
+
+                protected MemoryStream Page => _page ??= new MemoryStream();
+            }
+
+            internal sealed class Inherited : Paged, IDisposable {
+                public void Dispose() => {|TRZ3043:Page|}.Dispose();
+            }
             """);
 
     [Fact]

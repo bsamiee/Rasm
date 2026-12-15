@@ -17,7 +17,8 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
 
     internal override IEnumerable<Rule> Rules(Host host) {
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
-        bool canLift = Members(LanguageExtTypes.Module(host.Table(static held => new LanguageExtTypes(held)).Try), "lift").Any(static method => method.IsStatic && !Sourced(method));
+        Runtime runtime = host.Table(static held => new Runtime(held));
+        bool canLift = host.Table(static held => new LanguageExtTypes(held)).TryLifts.Any(static method => method.IsStatic && !Sourced(method));
         ImmutableArray<INamedTypeSymbol> writable = [
             .. host.Members(
                     "T:System.Span`1", "T:System.Numerics.Tensors.TensorSpan`1", "T:CommunityToolkit.HighPerformance.Span2D`1",
@@ -58,12 +59,10 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
         ImmutableArray<IMethodSymbol> columns = [.. writable.SelectMany(static view => Members(view, "GetColumn"))];
         ImmutableArray<IMethodSymbol> viewConversions = [.. views.SelectMany(static view => Members(view, WellKnownMemberNames.ImplicitConversionName))];
         ImmutableArray<ISymbol> saveLayers = [.. host.Members("O:SkiaSharp.SKCanvas.SaveLayer").Where(static method => !Sourced(method))];
-        ImmutableArray<ISymbol> asSpan = host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
         ImmutableArray<IMethodSymbol> asMemory = [
             .. host.Members("T:System.Memory`1", "T:System.ReadOnlyMemory`1").OfType<INamedTypeSymbol>().Where(static type => !Sourced(type))
                 .SelectMany(static type => Members(type, WellKnownMemberNames.ImplicitConversionName)),
         ];
-        INamedTypeSymbol? imported = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
         ConcurrentDictionary<ILoopOperation, (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)?> kernels = [];
         ConcurrentDictionary<IMethodSymbol, ImmutableArray<IOperation>> source = new(SymbolEqualityComparer.Default);
         ConcurrentDictionary<IMethodSymbol, bool> effects = new(SymbolEqualityComparer.Default);
@@ -119,8 +118,7 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
             IInvocationOperation call => (call.TargetMethod is { MethodKind: MethodKind.Ordinary, ReturnsVoid: true } method && !Sourced(method))
                 || Among(call.TargetMethod, saveLayers) || Transferred(call).Any(),
             IConditionalAccessOperation conditional => NativeAction(Stripped(conditional.WhenNotNull)),
-            ISimpleAssignmentOperation { Target: IDiscardOperation, Value: IInvocationOperation call } =>
-                call.TargetMethod.GetDllImportData() is not null || Marked(call.TargetMethod, imported) is not null,
+            ISimpleAssignmentOperation { Target: IDiscardOperation, Value: IInvocationOperation call } => runtime.Imported(call.TargetMethod),
             ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.SetMethod: { } setter } } => !Sourced(setter),
             _ => false,
         };
@@ -160,7 +158,7 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
                 IArrayElementReferenceOperation element => Chain<IOperation>(element, ValueMember).Last() is { } slot
                     && slot.Syntax.Parent is not RefExpressionSyntax && Consumer(slot) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None }),
                 IPropertyReferenceOperation { Property: { Name: nameof(Array.Length), ContainingType.SpecialType: SpecialType.System_Array } } => true,
-                IArgumentOperation { Parent: IInvocationOperation view } when Among(view.TargetMethod, asSpan) =>
+                IArgumentOperation { Parent: IInvocationOperation view } when Among(view.TargetMethod, runtime.Spans) =>
                     Consumer(view) is IInvocationOperation writer && writer.Instance == view && Transferred(writer).Any(),
                 _ => Chain<IOperation>(read, Carrier).Last().Parent is IReturnOperation,
             };

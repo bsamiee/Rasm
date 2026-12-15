@@ -123,7 +123,6 @@ public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappe
     internal override IEnumerable<Rule> Rules(Host host) {
         Mappers mappers = host.Table(static held => new Mappers(held));
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        ImmutableArray<ISymbol> raisers = host.Members("M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
         INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");
         bool Optional(ITypeSymbol type) => Same(type, package.Option);
         bool Carried(ITypeSymbol type)
@@ -141,7 +140,7 @@ public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappe
         SyntaxNode? Unwrapped(IOperation operation)
             => operation switch {
                 IInvocationOperation { TargetMethod: var called } call
-                    when (package.Unwrap(Definition(called)) || Ran(call) || Overridden(called).Any(held => Among(held, raisers))) && !Lowered(call)
+                    when (package.Unwrap(Definition(called)) || Ran(call) || Overridden(called).Any(held => Among(held, package.Throws))) && !Lowered(call)
                     => call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var name } } ? name : call.Syntax,
                 IThrowOperation thrown when !Exhausted(thrown) => thrown.Syntax,
                 IConversionOperation { IsImplicit: false, OperatorMethod.Parameters: [{ Type: var source }] } conversion when Carried(source) => conversion.Syntax,

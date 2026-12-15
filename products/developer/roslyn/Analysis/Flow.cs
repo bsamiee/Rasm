@@ -43,8 +43,14 @@ internal sealed class Flow(ControlFlowGraph graph) {
                 row => row.Open ? Holding(row.Site).Sites.Select(site => (Site: site, Open: Holding(site).Open(site, proves))) : [])
             .Any(row => row.Open && Holding(row.Site).Sites.IsEmpty);
 
-    internal bool Escapes(IOperation open, Func<IOperation, bool> closes)
-        => Ahead(open, closes, edge => edge.Condition is not { } condition || !Contradicted(open, condition, edge.Outcome)).Any(static held => held.Step.Leaves);
+    internal bool Escapes(IOperation open, Func<IOperation, bool> closes) {
+        bool Closing(Edge edge) => Reached([edge.To], static step => step.Leading.Select(static next => next.To)).Any(step => step.Events.Any(closes));
+        return Ahead(open, closes, (step, edge) => edge.Condition is not { } condition
+                || !(Contradicted(open, condition, edge.Outcome)
+                    || (condition.DescendantsAndSelf().Any(held => Origins(held).Any(origin => origin.Syntax == open.Syntax)) && !Closing(edge)
+                        && step.Leading.Any(other => other.Condition == condition && other.Outcome != edge.Outcome && Closing(other)))))
+            .Any(static held => held.Step.Leaves);
+    }
 
     internal Flow Holding(IOperation operation)
         => Laid.Places.Contains(operation) ? this
@@ -61,15 +67,15 @@ internal sealed class Flow(ControlFlowGraph graph) {
         bool Captured(Flow flow) => flow._outer is not null && !SymbolEqualityComparer.Default.Equals(flow.Function, variable.ContainingSymbol);
         (ImmutableArray<IOperation> Writes, bool FromEntry) Near(IOperation site) => Holding(site).Defined.Arriving(site, variable);
         bool Supplied(IOperation site) => Captured(Holding(site)) && Near(site).FromEntry;
-        ImmutableArray<IOperation> sites = [.. Reached([read], site => Supplied(site) ? Holding(site).Sites : [])];
+        ImmutableArray<IOperation> sites = [.. Reached([read], site => Supplied(site) ? Holding(site).Runs : [])];
         ImmutableArray<Flow> settled = Supplied(read) ? [.. sites.Select(Holding).Where(flow => !Captured(flow))] : [.. Chain(Holding(read), static flow => flow._outer)];
         return ([
             .. sites.SelectMany(site => Near(site).Writes)
-                .Concat(sites.Skip(1).SelectMany(site => Ahead(site, static _ => false, static _ => true)).SelectMany(static held => held.Events)
+                .Concat(sites.Skip(1).SelectMany(site => Ahead(site, static _ => false, static (_, _) => true)).SelectMany(static held => held.Events)
                     .Where(held => Assigned(held).Contains(variable, SymbolEqualityComparer.Default)))
                 .Concat(Source.Writes[variable].Where(write => !settled.Contains(Holding(write))))
                 .Distinct(),
-        ], variable is IParameterSymbol && sites.Any(site => Near(site).FromEntry && (!Captured(Holding(site)) || Holding(site).Sites.IsEmpty)));
+        ], variable is IParameterSymbol && sites.Any(site => Near(site).FromEntry && (!Captured(Holding(site)) || Holding(site).Runs.IsEmpty)));
     }
 
     private IEnumerable<(IOperation Value, bool Ends)> Behind(IOperation held, Func<IOperation, IOperation?>? step) {
@@ -85,6 +91,12 @@ internal sealed class Flow(ControlFlowGraph graph) {
             ICoalesceAssignmentOperation { Target: var target, Value: var value } => Through(target, value),
             ICoalesceOperation { Value: var value, WhenNull: var otherwise } => Through(value, otherwise),
             IConditionalAccessOperation { WhenNotNull: var member } => Through(member),
+            IPropertyReferenceOperation { Instance: { Type.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped, Property.Name: nameof(Nullable<>.Value) }
+                => Through(wrapped),
+            IInvocationOperation {
+                Instance: { Type.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped,
+                TargetMethod.Name: nameof(Nullable<>.GetValueOrDefault), Arguments: var given,
+            } => Through([wrapped, .. given.Select(static argument => argument.Value)]),
             IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool said }, WhenTrue: var chosen, WhenFalse: { } otherwise }
                 => Through(said ? chosen : otherwise),
             IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => Through(chosen, otherwise),
@@ -129,13 +141,14 @@ internal sealed class Flow(ControlFlowGraph graph) {
     private IEnumerable<Place> Located(IOperation operation)
         => Laid.Places.Contains(operation) ? Laid.Places[operation]
             : Laid.Results.Contains(operation.Syntax) ? Laid.Results[operation.Syntax]
+            : operation.Parent is null ? [new(this, Laid.Events.Length - 1, Index: 0, Next: 0)]
             : operation.ChildOperations.Reverse().Select(Located).FirstOrDefault(static found => found.Any())?.Select(static place => place with { Index = place.Next }) ?? [];
 
-    private IEnumerable<Stretch> Ahead(IOperation site, Func<IOperation, bool> stops, Func<Edge, bool> passes) {
+    private IEnumerable<Stretch> Ahead(IOperation site, Func<IOperation, bool> stops, Func<Step, Edge, bool> passes) {
         Stretch Stretched(Step step, int index) => new(step, index, step.Events.Skip(index).TakeWhile(held => !stops(held)).Count());
         return Reached(
             Holding(site).Located(site).SelectMany(place => place.Steps.Select(step => Stretched(step, place.Next))),
-            held => held.Step.Leading.Where(edge => edge.Raised ? held.Events.Any(Raises) : held.Finished && passes(edge)).Select(edge => Stretched(edge.To, 0)));
+            held => held.Step.Leading.Where(edge => edge.Raised ? held.Events.Any(Raises) : held.Finished && passes(held.Step, edge)).Select(edge => Stretched(edge.To, 0)));
     }
 
     private bool Open(IOperation use, Func<IOperation, bool, bool> proves) {
@@ -155,6 +168,11 @@ internal sealed class Flow(ControlFlowGraph graph) {
             } => outcome == (joined is BinaryOperatorKind.ConditionalAnd)
                 ? Proved(left, outcome, proves) || Proved(right, outcome, proves)
                 : Proved(left, outcome, proves) && Proved(right, outcome, proves),
+            IBinaryOperation {
+                OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var compared, OperatorMethod: null,
+                LeftOperand: { Type.SpecialType: SpecialType.System_Boolean } left, RightOperand: { Type.SpecialType: SpecialType.System_Boolean } right,
+            } when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ({ ConstantValue: { HasValue: true, Value: bool said } }, var tested)
+                => Proved(tested, outcome == said == (compared is BinaryOperatorKind.Equals), proves),
             IIsPatternOperation {
                 Value: { Type.SpecialType: SpecialType.System_Boolean } tested,
                 Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool said } },
@@ -249,6 +267,16 @@ internal sealed class Flow(ControlFlowGraph graph) {
             { } lambda => [lambda],
             _ => [],
         };
+
+    private ImmutableArray<IOperation> Runs
+        => _function is IAnonymousFunctionOperation lambda && Consumer(lambda) is IDelegateCreationOperation made
+            && Consumer(made) switch {
+                IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var kept } } => kept,
+                ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var kept } } => kept,
+                _ => null,
+            } is { } local && Source.Writes[local].Take(2).ToImmutableArray() is [_]
+            ? [.. Source.Reads[local]]
+            : Sites;
 
     private Flow Nested(IOperation function)
         => function switch {

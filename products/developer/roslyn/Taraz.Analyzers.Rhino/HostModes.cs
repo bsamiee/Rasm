@@ -8,26 +8,9 @@ namespace Taraz.Analyzers.Rhino;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class HostConditions {
-    internal static bool Implies(Flow flow, IOperation condition, bool outcome, Func<ISymbol, bool, bool> accepts)
-        => Stripped(condition) switch {
-            IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Implies(flow, operand, !outcome, accepts),
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null, LeftOperand: var left, RightOperand: var right } pair
-                => (left.ConstantValue, right.ConstantValue) switch {
-                    (_, { HasValue: true, Value: bool said }) => Implies(flow, left, outcome == (pair.OperatorKind is BinaryOperatorKind.Equals) == said, accepts),
-                    ( { HasValue: true, Value: bool said }, _) => Implies(flow, right, outcome == (pair.OperatorKind is BinaryOperatorKind.Equals) == said, accepts),
-                    _ => false,
-                },
-            var held when Target(held) is { } member => accepts(member, outcome),
-            var held when Variable(held) is not null
-                => flow.Origins(held) is { IsEmpty: false } origins
-                    && origins.All(origin => origin.Syntax.Span.End <= held.Syntax.SpanStart && Implies(flow, origin, outcome, accepts)),
-            _ => false,
-        };
-
     internal static bool Covered(Flow flow, IOperation use, ImmutableArray<ISymbol> probes, bool expected, SyntaxNode? scope)
         => !probes.IsEmpty && flow.Guarded(use, (condition, outcome)
-            => scope?.Span.Contains(condition.Syntax.Span) is not false
-            && Implies(flow, condition, outcome, (member, held) => held == expected && Among(member, probes)));
+            => outcome == expected && scope?.Span.Contains(condition.Syntax.Span) is not false && Among(Target(Stripped(condition)), probes));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -60,7 +43,7 @@ public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
                 if (Target(found) is { } member && broken.TryGetValue(Declaration(member), out (string Fact, string Remedy) row)
                     && (!Among(member, sdk.DocumentOpens) || Failed(found)) && !Containers(analysis.ContainingSymbol).Any(Excluding)
                     && host.Flow(site, analysis.GetControlFlowGraph()) is var flow && Breaks(found, flow)
-                    && !flow.Guarded(site, (condition, outcome) => HostConditions.Implies(flow, condition, outcome, Platform)))
+                    && !flow.Guarded(site, (condition, outcome) => Target(Stripped(condition)) is { } test && Platform(test, outcome)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_macGuard, site.Syntax.GetLocation(), site.Syntax, row.Fact, row.Remedy));
             }),
         ];
@@ -88,7 +71,7 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
                 if (found is IInvocationOperation call && host.Flow(call, analysis.GetControlFlowGraph()) is var flow
                     && Ancestor<IAnonymousFunctionOperation>(call, static _ => true)?.Syntax is var scope
                     && (HostConditions.Covered(flow, call, sdk.InvokeRequired, expected: true, scope)
-                        || (Same(call.TargetMethod.ContainingType, sdk.App) && HostConditions.Covered(flow, call, sdk.IsOnMainThread, expected: false, scope)))
+                        || (Among(call.TargetMethod, sdk.AppDispatchers) && HostConditions.Covered(flow, call, sdk.IsOnMainThread, expected: false, scope)))
                     && !HostConditions.Covered(flow, call, sdk.RunningInside, expected: false, scope))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_mainThreadDispatch, call.Syntax.GetLocation(), Label(call.TargetMethod)));
             }),

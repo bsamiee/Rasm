@@ -18,7 +18,7 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 if (found is IInvocationOperation call && !call.Arguments.Where(static argument => !argument.IsImplicit).Skip(2).Any()) callbacks.Report(call, analysis);
             }),
             new Rule.Operation([OperationKind.Invocation], (found, analysis) => {
-                if (found is IInvocationOperation { TargetMethod: var method } call && Calling(method) && callbacks.Thinktecture.Emitted(method)) callbacks.Report(call, analysis);
+                if (found is IInvocationOperation { TargetMethod: var method } call && Among(method, callbacks.Thinktecture.Switches(method.ContainingType))) callbacks.Report(call, analysis);
             }),
         ];
     }
@@ -314,12 +314,6 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
         return [new Rule.Assembly(() => new Retries(effects))];
     }
 
-    private static ISymbol Node(ISymbol symbol)
-        => Declaration(symbol) switch {
-            IMethodSymbol { PartialImplementationPart: { } body } => body,
-            var held => held,
-        };
-
     private static bool Owned(ISymbol variable, ISymbol body, ISymbol root)
         => variable is ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol && Containers(variable).Skip(1).Any(scope => Same(scope, body) || Same(scope, root));
 
@@ -340,7 +334,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
         private readonly INamedTypeSymbol _disposable = Host.Compilation.GetSpecialType(SpecialType.System_IDisposable);
         private readonly INamedTypeSymbol? _asynchronous = Host.Type("T:System.IAsyncDisposable");
         private readonly INamedTypeSymbol? _task = Host.Type(typeof(Task));
-        private readonly INamedTypeSymbol? _imported = Host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
+        private readonly Runtime _runtime = Host.Table(static held => new Runtime(held));
         private readonly INamedTypeSymbol? _unit = Host.Table(static held => new LanguageExtTypes(held)).Unit;
         private readonly Mutations _mutations = Host.Table(static held => new Mutations(held));
 
@@ -413,7 +407,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
             => found switch {
                 IObjectCreationOperation { Type: var type } => Releasing(type),
                 IInvocationOperation { TargetMethod: var method } => Releasing(method.ReturnType)
-                    || ((method.GetDllImportData() is not null || Marked(method, _imported) is not null) && method.ReturnType.SpecialType is SpecialType.System_IntPtr),
+                    || (_runtime.Imported(method) && method.ReturnType.SpecialType is SpecialType.System_IntPtr),
                 _ => false,
             };
 
@@ -448,7 +442,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
             ImmutableArray<(IArgumentOperation Argument, ISymbol Called)> retried = [.. Effects.Retried(found)];
             if (CallGraph.s_kinds.Contains(found.Kind)) _graph.See(found, analysis);
 
-            if (Effects.Classified(found, analysis) is { } effect) _effects.GetOrAdd(Node(Body(found, analysis)), static _ => new()).Enqueue(effect);
+            if (Effects.Classified(found, analysis) is { } effect) _effects.GetOrAdd(CallGraph.Caller(found, analysis), static _ => new()).Enqueue(effect);
 
             foreach ((IArgumentOperation argument, ISymbol called) in retried.Where(static row => row.Argument.Parameter?.Type.TypeKind is TypeKind.Delegate))
                 _retried.Enqueue((argument.Syntax.GetLocation(), Label(called), [.. _graph.Targets(argument.Value, analysis)]));
@@ -469,25 +463,15 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
             => _eager.Select(row => Diagnostic.Create(Descriptors.s_retriedEffect, row.Site, row.Called, row.Effect.GetSyntax(token)))
                 .Concat(
                     from row in _retried
-                    from site in row.Roots.SelectMany(Repeated).Take(1)
+                    from site in row.Roots.Select(CallGraph.Node).SelectMany(Repeated).Take(1)
                     select Diagnostic.Create(Descriptors.s_retriedEffect, row.Site, row.Called, site.GetSyntax(token)));
 
-        private IEnumerable<SyntaxReference> Repeated(IMethodSymbol root)
-            => Held(Node(root)).Where(effect => effect.Leaves(Node(root), Node(root))).Select(static effect => effect.Site).OrderBy(static site => site.Span.Start)
-                .Concat(_graph.Reached([root], member => Leaving(member, root), static _ => false).Select(static row => row.Site));
-
-        private bool Leaving(ISymbol member, ISymbol root)
-            => (member is IPropertySymbol property ? new ISymbol?[] { property.GetMethod, property.SetMethod } : [member]).OfType<ISymbol>()
-                .Any(body => (body is not IMethodSymbol method || FixedDispatch(method)) && Held(Node(body)).Any(effect => effect.Leaves(Node(body), Node(root))));
+        private IEnumerable<SyntaxReference> Repeated(ISymbol root)
+            => Held(root).Where(effect => effect.Leaves(root, root)).Select(static effect => effect.Site).OrderBy(static site => site.Span.Start)
+                .Concat(_graph.Reached([root], Sourced, static _ => false)
+                    .Where(row => row.Bodies.Any(body => Held(body).Any(effect => effect.Leaves(body, root)))).Select(static row => row.Site));
 
         private IEnumerable<Effect> Held(ISymbol body) => _effects.TryGetValue(body, out ConcurrentQueue<Effect>? held) ? held : [];
-
-        private static ISymbol Body(IOperation found, OperationAnalysisContext analysis)
-            => Ancestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
-                IAnonymousFunctionOperation function => function.Symbol,
-                ILocalFunctionOperation function => function.Symbol,
-                _ => analysis.ContainingSymbol,
-            };
     }
 }
 
@@ -501,7 +485,6 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
         return [
             new Rule.Type(scope => {
                 Teardown teardown = new(host, releases);
-                scope.RegisterOperationBlockAction(teardown.Getter);
                 scope.RegisterOperationAction(teardown.Read, OperationKind.PropertyReference);
                 scope.RegisterSymbolEndAction(teardown.Close);
             }),
@@ -533,16 +516,13 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
             _ => true,
         };
 
-    private static bool Absent(IOperation value) => Stripped(value).ConstantValue is { HasValue: true, Value: null };
+    private static bool Absent(IOperation value) => Null(Stripped(value));
 
     // --- [TABLES]
 
     private sealed record Releases(Host Host) {
-        private readonly ImmutableArray<IMethodSymbol> _releases = [
-            .. Members(Host.Compilation.GetSpecialType(SpecialType.System_IDisposable), nameof(IDisposable.Dispose)),
-            .. Members(Host.Type("T:System.IAsyncDisposable"), "DisposeAsync"),
-        ];
-        private readonly ImmutableArray<ISymbol> _uses = Host.Members("O:LanguageExt.Prelude.use");
+        private readonly Runtime _runtime = Host.Table(static held => new Runtime(held));
+        private readonly LanguageExtTypes _package = Host.Table(static held => new LanguageExtTypes(held));
 
         internal ImmutableArray<ISymbol> Created { get; } = Host.Members(
             $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.Value)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.Value)}");
@@ -552,10 +532,10 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
 
         internal string? Release(IOperation read, ISymbol container)
             => container is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
-                || (container is IMethodSymbol method && Fulfills(method, held => Among(held, _releases)))
+                || (container is IMethodSymbol method && Fulfills(method, held => Among(held, _runtime.Releases)))
                 ? Label(container)
                 : Chain(read.Parent, static held => held.Parent).OfType<IArgumentOperation>()
-                    .FirstOrDefault(argument => argument is { Parameter: { Ordinal: 1, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation call } && Among(call.TargetMethod, _uses))
+                    .FirstOrDefault(argument => argument is { Parameter: { Ordinal: 1, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation call } && Among(call.TargetMethod, _package.Uses))
                     ?.Parent is IInvocationOperation use
                     ? Label(use.TargetMethod)
                     : null;
@@ -564,16 +544,7 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
     // --- [SERVICES]
 
     private sealed class Teardown(Host host, Releases releases) {
-        private readonly ConcurrentDictionary<IPropertySymbol, IFieldSymbol> _getters = new(SymbolEqualityComparer.Default);
         private readonly ConcurrentQueue<(IPropertySymbol Property, Location Site, string Read, string Release, ImmutableArray<ISymbol> Tested)> _reads = new();
-
-        internal void Getter(OperationBlockAnalysisContext block) {
-            if (block.OwningSymbol is IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property }
-                && block.OperationBlocks.Select(static root => root is IMethodBodyBaseOperation body ? body.BlockBody ?? body.ExpressionBody : root).OfType<IBlockOperation>()
-                    .Select(Sole).FirstOrDefault(static held => held is not null)
-                    is ICoalesceAssignmentOperation { Target: IFieldReferenceOperation { Field: var field, Instance: null or IInstanceReferenceOperation } })
-                _getters.TryAdd(property, field);
-        }
 
         internal void Read(OperationAnalysisContext analysis) {
             if (analysis.Operation is IPropertyReferenceOperation read && !Written(read) && releases.Release(read, analysis.ContainingSymbol) is { } release)
@@ -583,8 +554,8 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
         internal void Close(SymbolAnalysisContext end) {
             foreach (Diagnostic finding in
                 from read in _reads
-                from field in Stored(read.Property)
-                where !read.Tested.Contains(field, SymbolEqualityComparer.Default)
+                from field in Stored(read.Property, end)
+                where !read.Tested.Any(tested => Same(tested, field))
                 select Diagnostic.Create(
                     Descriptors.s_teardownConstruction, read.Site, read.Read, read.Release, field.IsImplicitlyDeclared ? Keep : $"release `{field.Name}` where it is set"))
                 end.ReportDiagnostic(finding);
@@ -609,7 +580,15 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
         private bool Guarded(IOperation read, OperationAnalysisContext analysis, Func<IOperation, bool, bool> proves)
             => host.Flow(read, analysis.GetControlFlowGraph()).Guarded(read, proves);
 
-        private IEnumerable<IFieldSymbol> Stored(IPropertySymbol property) => _getters.TryGetValue(property, out IFieldSymbol? field) ? [field] : [];
+        private static IEnumerable<IFieldSymbol> Stored(IPropertySymbol property, SymbolAnalysisContext end)
+            => (property.GetMethod?.DeclaringSyntaxReferences ?? [])
+                .Select(declared => declared.GetSyntax(end.CancellationToken))
+                .Select(getter => end.Compilation.GetSemanticModel(getter.SyntaxTree).GetOperation(getter, end.CancellationToken))
+                .Select(static root => root is IMethodBodyBaseOperation body ? body.BlockBody ?? body.ExpressionBody : root).OfType<IBlockOperation>()
+                .Select(Sole).OfType<ICoalesceAssignmentOperation>()
+                .Select(static assigned => assigned.Target).OfType<IFieldReferenceOperation>()
+                .Where(static target => target.Instance is null or IInstanceReferenceOperation)
+                .Select(static target => target.Field);
     }
 }
 

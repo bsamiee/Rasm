@@ -12,11 +12,11 @@ namespace Taraz.Analyzers.Code;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_nestedUnionCase, Descriptors.s_generatedStatic) {
-    private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, SuppressionAnalysisContext context)
+    private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, Host host, SuppressionAnalysisContext context)
         => Site(diagnostic, context.CancellationToken) is { } site && context.GetSemanticModel(site.SyntaxTree) is var model
         && site.AncestorsAndSelf().Select(node => model.GetDeclaredSymbol(node, context.CancellationToken)).FirstOrDefault(static symbol => symbol is not null)
             is { ContainingType: { } owner } declared
-        && new Generated(new Host(context.Compilation, context.Options)) is var generated
+        && host.Table(static held => new Generated(held)) is var generated
         && declared switch {
             INamedTypeSymbol nested when rule.Equals(Descriptors.s_nestedUnionCase)
                 => (Derives(nested, owner) && (owner.IsClosed || generated.RegularUnion(owner)
@@ -24,7 +24,7 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
                 || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc) && Among(nested, generated.Cases(owner))),
             { IsStatic: true } member when rule.Equals(Descriptors.s_generatedStatic)
                 => (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null
-                || (member is IMethodSymbol method && generated.Host.Type("T:Thinktecture.IValidationError`1") is { } contract
+                || (member is IMethodSymbol method && generated.ValidationError is { } contract
                     && owner.AllInterfaces.Where(face => Same(face, contract) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], owner))
                         .SelectMany(static face => face.GetMembers()).Any(required => required is { IsAbstract: true, IsStatic: true } && Implements(method, required))),
             _ => false,

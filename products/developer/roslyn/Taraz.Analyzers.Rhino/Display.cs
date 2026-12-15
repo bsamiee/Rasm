@@ -15,19 +15,6 @@ internal static class HostFlow {
             _ => false,
         };
 
-    internal static bool Conditioned(IOperation held)
-        => Ancestor<IConditionalOperation>(held, condition => condition.Condition.Syntax.Span.Contains(held.Syntax.Span)) is not null;
-
-    internal static bool Tested(Flow flow, IOperation held, IOperation open)
-        => Variable(held) is not null && Conditioned(held) && flow.Origins(held, Unwrapped).Any(origin => origin.Syntax == open.Syntax);
-
-    internal static IOperation? Unwrapped(IOperation held)
-        => held switch {
-            IPropertyReferenceOperation { Instance: { } inner, Property.ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => inner,
-            IInvocationOperation { Instance: { } inner, TargetMethod.ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => inner,
-            _ => null,
-        };
-
     private static bool Aligned(Flow flow, IOperation held, IOperation other, Func<IPropertySymbol, bool> stable)
         => (held, other) switch {
             (IParameterReferenceOperation left, IParameterReferenceOperation right) => Same(left.Parameter, right.Parameter),
@@ -63,7 +50,7 @@ public sealed class LocationBeforeTwoPointRule() : RuleSource(Descriptors.s_loca
             new Rule.Call(sdk.TwoPointProjections, (found, analysis) => {
                 if (found is IInvocationOperation { Instance: { } camera } projection && host.Flow(projection, analysis.GetControlFlowGraph()) is var flow
                     && flow.Before(projection, held => Locates(flow, camera, held)) is ({ IsEmpty: false }, false)
-                    && flow.Escapes(projection, held => Locates(flow, camera, held) || HostFlow.Tested(flow, held, projection)))
+                    && flow.Escapes(projection, held => Locates(flow, camera, held)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_locationBeforeTwoPoint, projection.Syntax.GetLocation(), camera.Syntax));
             }),
         ];
@@ -74,7 +61,6 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
     internal override IEnumerable<Rule> Rules(Host host) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         EffectSdk effects = host.Table(static held => new EffectSdk(held));
-        ImmutableArray<ISymbol> pipelines = host.Members("P:Rhino.Display.DisplayPipeline.DisplayPipelineAttributes");
 
         ImmutableArray<ISymbol> Closing(ISymbol open) => sdk.Closes.TryGetValue(Declaration(open), out ImmutableArray<ISymbol> closes) ? closes : [];
 
@@ -104,7 +90,7 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
         IOperation? Opening(Flow flow, IOperation found)
             => found switch {
                 IInvocationOperation { Instance: { } receiver } call when sdk.Snapshots.ContainsKey(Declaration(call.TargetMethod))
-                    => flow.Origins(receiver) is [var source] && Among(Target(source), pipelines) && Amount(call) is { } amount
+                    => flow.Origins(receiver) is [var source] && Among(Target(source), sdk.PipelineAttributes) && Amount(call) is { } amount
                         && flow.Origins(amount).Any(static origin => origin.ConstantValue is { HasValue: true, Value: float and > 0f })
                         ? call
                         : null,
@@ -136,7 +122,7 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
                     => sdk.Snapshots.TryGetValue(Declaration(opened.TargetMethod), out ImmutableArray<ISymbol> getters)
                         ? HostFlow.Alike(flow, opened.Instance, closed.Instance, static _ => true) && (Cleared(flow, closed) || Restored(flow, opened, closed, getters))
                         : Paired(opened.TargetMethod, closed.TargetMethod)
-                            ? closed.Arguments.Any(argument => flow.Origins(argument.Value, HostFlow.Unwrapped).Any(origin => origin.Syntax == opened.Syntax))
+                            ? closed.Arguments.Any(argument => flow.Origins(argument.Value).Any(origin => origin.Syntax == opened.Syntax))
                             : HostFlow.Alike(flow, opened.Instance, closed.Instance, static _ => true),
                 _ => false,
             };
@@ -146,7 +132,7 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
             && flow.Origins(amount).Any(static origin => origin.ConstantValue is not { HasValue: true, Value: float and > 0f });
 
         bool Leaks(Flow flow, IOperation open, ImmutableArray<ISymbol> closes)
-            => !HostFlow.Conditioned(open) && flow.Escapes(open, held => Closed(flow, open, closes, held) || HostFlow.Tested(flow, held, open))
+            => flow.Escapes(open, held => Closed(flow, open, closes, held))
             && !(Mixed(flow, open) && Root(open).Descendants().Any(held => held.Syntax.SpanStart > open.Syntax.SpanStart && Closed(flow, open, closes, held)));
 
         return [

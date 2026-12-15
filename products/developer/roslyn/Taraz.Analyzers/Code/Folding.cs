@@ -575,7 +575,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
         private ImmutableArray<IOperation> Elements(IOperation value)
             => Stripped(Chain(value, held => Stripped(held) is IInvocationOperation { Instance: null, Arguments: { IsEmpty: false } arguments, TargetMethod: var method } && Among(method, Factories)
                 && arguments[0].Value is { Syntax.Parent: MemberAccessExpressionSyntax } origin
-                && arguments.Skip(1).All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: null }) ? origin : null).Last()) switch {
+                && arguments.Skip(1).All(static argument => Null(argument.Value)) ? origin : null).Last()) switch {
                     ICollectionExpressionOperation { Syntax: CollectionExpressionSyntax written } collection when written.Elements.All(static element => element is ExpressionElementSyntax)
                         => collection.Elements,
                     IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues,

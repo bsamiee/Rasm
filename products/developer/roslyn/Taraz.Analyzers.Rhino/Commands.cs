@@ -10,11 +10,13 @@ namespace Taraz.Analyzers.Rhino;
 public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, Descriptors.s_scriptInEventWatcher) {
     internal override IEnumerable<Rule> Rules(Host host)
         => host.Table(static host => new RhinoSdk(host)) is { Scripts.IsEmpty: false } sdk
-            ? [new Rule.Assembly(() => new Scripted(host.Table(static host => new CallGraph(host)), sdk, host.Members("O:Rhino.RhinoApp.RunScript")))]
+            ? [new Rule.Assembly(() => new Scripted(host.Table(static host => new CallGraph(host)), sdk))]
             : [];
 
-    private sealed record Scripted(CallGraph Graph, RhinoSdk Sdk, ImmutableArray<ISymbol> Runs) : Ledger {
+    private sealed record Scripted(CallGraph Graph, RhinoSdk Sdk) : Ledger {
         private readonly ImmutableArray<ISymbol> _deferring = [.. Sdk.Dispatchers, .. Sdk.Backgrounds];
+
+        private readonly ImmutableArray<ISymbol> _scripts = [.. Sdk.Scripts, .. Sdk.MenuScripts];
 
         internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
 
@@ -23,13 +25,13 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
         internal override void Close(CompilationAnalysisContext end) {
             ImmutableArray<(Location Site, ISymbol Watcher)> watched = [
                 .. (from watcher in Sdk.Deletions
-                    from row in Graph.Reached(Graph.Given(taker => Same(taker, watcher)), member => Among(member, Sdk.Scripts), Deferred)
+                    from row in Graph.Reached(Graph.Given(taker => Same(taker, watcher)), member => Among(member, _scripts), Deferred)
                     select (Site: Location.Create(row.Site.SyntaxTree, row.Site.Span), Watcher: watcher)).Distinct(),
             ];
             IEnumerable<Diagnostic> commands
                 = from command in Graph.Implementations(Sdk.RunCommand)
                   where !Runner(command.Type)
-                  from row in Graph.Reached([command.Method], member => Among(member, Runs), Deferred)
+                  from row in Graph.Reached([command.Method], member => Among(member, Sdk.Scripts), Deferred)
                   let site = Location.Create(row.Site.SyntaxTree, row.Site.Span)
                   where !watched.Any(held => held.Site.Equals(site))
                   select Diagnostic.Create(Descriptors.s_scriptRunner, site, command.Type.Name);
@@ -54,7 +56,7 @@ public sealed class ScriptedMemberRule() : RuleSource(Descriptors.s_scriptedMemb
     internal override IEnumerable<Rule> Rules(Host host) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         return [
-            new Rule.Call(sdk.Scripts, (found, analysis) => {
+            new Rule.Call([.. sdk.Scripts, .. sdk.MenuScripts], (found, analysis) => {
                 if (found is IInvocationOperation call
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String) is { Value: var script }
                     && Prefix(script) is { } text && Command(sdk.ScriptedCommands, text) is { } command)

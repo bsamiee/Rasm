@@ -107,10 +107,10 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         static bool Testing(ITypeSymbol? type) => type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean };
-        IMethodSymbol? recovery = Members(package.Prelude, "catch").FirstOrDefault(method
+        IMethodSymbol? recovery = package.Handlers.OfType<IMethodSymbol>().FirstOrDefault(method
             => method is { Arity: 2, Parameters: [{ Type: var tested }, { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var handled } }] }
             && Testing(tested) && Same(handled, package.Kind));
-        ImmutableArray<IMethodSymbol> caught = [.. Members(package.IO, "Catch").Where(static method => method.Parameters.Any(static parameter => Testing(parameter.Type)))];
+        ImmutableArray<IMethodSymbol> caught = [.. package.Catches.OfType<IMethodSymbol>().Where(static method => method.Parameters.Any(static parameter => Testing(parameter.Type)))];
         ImmutableArray<IMethodSymbol> suspended = [
             .. Members(package.IOModule, "pure"),
             .. Members(package.IOModule, "lift", "liftAsync", "liftVAsync")
@@ -240,7 +240,6 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         Mutations mutations = host.Table(static held => new Mutations(held));
-        INamedTypeSymbol? transactional = host.Type("T:LanguageExt.Ref`1");
         static bool Stable(ISymbol member)
             => member is IFieldSymbol { IsReadOnly: true }
             || (member is IPropertySymbol { IsReadOnly: true, GetMethod: { } getter } property && FixedDispatch(getter)
@@ -253,7 +252,7 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
                 _ => [],
             };
         bool Transacted(IInvocationOperation call, IOperation receiver)
-            => Same(receiver.Type, transactional)
+            => Same(receiver.Type, package.Ref)
             && Ancestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
                 is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation transaction } } }
             && Among(transaction.TargetMethod, package.Transactions);
@@ -288,7 +287,7 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
                 .Where(static row => row.Earlier)
                 .Select(static row => row.Value)
                 .FirstOrDefault(value => mutations.Observed(value) is { } cell && Shared(cell, receiver, flow));
-        return package.Atoms.IsEmpty ? [] : [new Rule.Operation([OperationKind.Invocation], (operation, analysis) => {
+        return package.Atoms.IsEmpty ? [] : [new Rule.Call([.. mutations.Writes], (operation, analysis) => {
             if (operation is IInvocationOperation call && mutations.Mutated(call) is { } receiver && !Transacted(call, receiver)
                 && Read(call, receiver, host.Flow(call, analysis.GetControlFlowGraph())) is { } read)
                 analysis.ReportDiagnostic(Diagnostic.Create(
@@ -300,14 +299,9 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
 public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownFailureInLift) {
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        ImmutableArray<ISymbol> succeeded = host.Members(
-            "P:LanguageExt.Fin`1.IsSucc", "P:LanguageExt.Option`1.IsSome", "P:LanguageExt.Either`2.IsRight", "P:LanguageExt.Validation`2.IsSuccess");
-        ImmutableArray<ISymbol> failed = host.Members(
-            "P:LanguageExt.Fin`1.IsFail", "P:LanguageExt.Option`1.IsNone", "P:LanguageExt.Either`2.IsLeft", "P:LanguageExt.Validation`2.IsFail");
-        INamedTypeSymbol? fallible = host.Type("T:LanguageExt.Traits.Fallible`2");
         bool Fallible(INamedTypeSymbol carrier)
             => carrier.AllInterfaces.Prepend(carrier)
-                .Any(face => Same(face, package.Kind) && face.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(held => Same(held, fallible)));
+                .Any(face => Same(face, package.Kind) && face.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(held => Same(held, package.Fallible)));
         bool Throws(IInvocationOperation call, ITypeSymbol element)
             => (call.TargetMethod.AssociatedExtensionImplementation ?? call.TargetMethod) is var method && package.Unwrap(method)
                 ? (method.ReducedFrom ?? method).OriginalDefinition.ReturnType.NullableAnnotation is not NullableAnnotation.Annotated
@@ -333,8 +327,8 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
             => Variable(Stripped(held)) is { } read && !References(call, read).Any(Written)
             && host.Flow(call, analysis.GetControlFlowGraph()).Guarded(call, (condition, holds) =>
                 Stripped(condition) is IPropertyReferenceOperation { Instance: { } tested, Property: var outcome }
-                && Same(Variable(Stripped(tested)), read) && Among(outcome, holds ? succeeded : failed));
-        return fallible is null ? [] : [new Rule.Operation([OperationKind.Invocation], (operation, analysis) => {
+                && Same(Variable(Stripped(tested)), read) && Among(outcome, holds ? package.Succeeded : package.Failed));
+        return package.Fallible is null ? [] : [new Rule.Operation([OperationKind.Invocation], (operation, analysis) => {
             if (operation is IInvocationOperation call && Receiver(call) is { Type: INamedTypeSymbol { TypeArguments: [.., var element] } carrier } held
                 && Throws(call, element) && Fallible(carrier) && Carried(call, carrier, analysis.CancellationToken) is { } carried && !Proven(call, held, analysis))
                 analysis.ReportDiagnostic(Diagnostic.Create(
@@ -345,25 +339,21 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
 
 public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) {
     internal override IEnumerable<Rule> Rules(Host host) {
-        ImmutableArray<IMethodSymbol> lifts = Members(host.Type("T:LanguageExt.Try"), "lift");
-        ImmutableArray<IMethodSymbol> runs = Members(host.Type("T:LanguageExt.TryExtensions"), "Run");
-        ImmutableArray<IMethodSymbol> releases = [
-            .. Members(host.Type(typeof(IDisposable)), nameof(IDisposable.Dispose)),
-            .. Members(host.Type("T:System.IAsyncDisposable"), "DisposeAsync"),
-        ];
+        LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
+        Runtime runtime = host.Table(static held => new Runtime(held));
         IOperation? Released(IOperation value)
             => Stripped(value) switch {
                 IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method, Instance: { } instance } }
-                    when releases.Any(release => Implements(method, release)) => instance,
+                    when runtime.Releases.Any(release => Implements(method, release)) => instance,
                 IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }
                     when function.Body.Descendants().Where(static step => step is IInvocationOperation or IObjectCreationOperation).ToImmutableArray()
                         is [IInvocationOperation { Instance: { } released } called]
-                    && releases.Any(release => Implements(called.TargetMethod, release)) => released,
+                    && runtime.Releases.Any(release => Implements(called.TargetMethod, release)) => released,
                 _ => null,
             };
-        return lifts.IsEmpty || runs.IsEmpty ? [] : [new Rule.Call([.. runs], (found, analysis) => {
+        return package.TryLifts.IsEmpty || package.TryRuns.IsEmpty ? [] : [new Rule.Call(package.TryRuns, (found, analysis) => {
             if (found is IInvocationOperation run && Receiver(run) is { } tried && Stripped(tried) is IInvocationOperation { Arguments: [var argument] } lift
-                && Among(lift.TargetMethod, lifts) && Released(argument.Value) is { } released)
+                && Among(lift.TargetMethod, package.TryLifts) && Released(argument.Value) is { } released)
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_triedDispose, run.Syntax.GetLocation(), run.Syntax, released.Syntax));
         })];
     }
@@ -377,16 +367,11 @@ public sealed class SkippedFinalizerRule() : RuleSource(Descriptors.s_skippedFin
         ImmutableArray<IMethodSymbol> evaluated = [
             .. Members(package.IOModule, "lift").Where(method => method.Parameters is [{ Type: var type }] && (Same(type, package.Fin) || Same(type, package.Either))),
         ];
-        ImmutableArray<IMethodSymbol> rejected = [
-            .. Members(LanguageExtTypes.Module(package.Fin), "Fail"),
-            .. Members(LanguageExtTypes.Module(package.Either), "Left"),
-            .. Members(package.Prelude, "Left").Where(method => Same(method.ReturnType, package.Either)),
-        ];
         ImmutableArray<INamedTypeSymbol> cases = [.. package.Fin?.GetTypeMembers("Fail") ?? [], .. package.Either?.GetTypeMembers("Left") ?? []];
         IOperation? Moved(IOperation held) => held is IInvocationOperation call && Among(call.TargetMethod, forwarded) ? Receiver(call) : package.Narrowed(held);
         bool Rejected(IOperation origin)
             => origin switch {
-                IInvocationOperation call => Among(call.TargetMethod, rejected),
+                IInvocationOperation call => Among(call.TargetMethod, package.Rejections),
                 IObjectCreationOperation creation => Among(creation.Type, cases),
                 IConversionOperation { OperatorMethod: { ContainingType: var target, Parameters: [{ Type: var input }] } }
                     => Same(target, package.Fin) && Same(input, package.Error),

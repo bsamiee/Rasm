@@ -98,6 +98,14 @@ internal static class Semantics {
 
     internal static bool Fulfills(IMethodSymbol method, Func<ISymbol, bool> contract) => Fulfilled(method).Any(contract);
 
+    internal static ITypeSymbol? Typed(ISymbol? member)
+        => member switch {
+            IMethodSymbol method => method.ReturnType,
+            IPropertySymbol property => property.Type,
+            IFieldSymbol field => field.Type,
+            _ => null,
+        };
+
     internal static ISymbol Member(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
     internal static IEnumerable<ISymbol> Overridden(ISymbol? member)
@@ -153,6 +161,8 @@ internal static class Semantics {
     internal static IOperation Stripped(IOperation operation)
         => operation is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? Stripped(conversion.Operand) : operation;
 
+    internal static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
+
     internal static IAnonymousFunctionOperation? Lambda(IOperation value)
         => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
 
@@ -192,12 +202,7 @@ internal static class Semantics {
         => Ancestor<IOperation>(site, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
             IAnonymousFunctionOperation function => function.Symbol.ReturnType,
             ILocalFunctionOperation function => function.Symbol.ReturnType,
-            _ => site.SemanticModel?.GetEnclosingSymbol(site.Syntax.SpanStart, token) switch {
-                IMethodSymbol method => method.ReturnType,
-                IPropertySymbol property => property.Type,
-                IFieldSymbol field => field.Type,
-                _ => null,
-            },
+            _ => Typed(site.SemanticModel?.GetEnclosingSymbol(site.Syntax.SpanStart, token)),
         };
 
     internal static IEnumerable<ISymbol> Assigned(IOperation operation)
@@ -268,6 +273,50 @@ internal static class Semantics {
                 }),
             ]),
             _ => null,
+        };
+
+    internal static bool CatchesAll(IOperation? test, IOperation? guard)
+        => guard is null && test switch {
+            null => true,
+            IPatternOperation pattern => Open(pattern),
+            _ => false,
+        };
+
+    private static bool Open(IPatternOperation pattern)
+        => pattern switch {
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern) || Open(either.RightPattern),
+            IBinaryPatternOperation both => Open(both.LeftPattern) && Open(both.RightPattern),
+            IRecursivePatternOperation recursive => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(Open),
+            IDiscardPatternOperation => true,
+            IDeclarationPatternOperation declaration => Whole(declaration.MatchedType, declaration),
+            ITypePatternOperation type => Whole(type.MatchedType, type),
+            INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } } => true,
+            _ => false,
+        };
+
+    private static bool Whole(ITypeSymbol? matched, IPatternOperation tested)
+        => matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, tested.InputType);
+
+    internal static bool Projects(IOperation result, IOperation subject, ISymbol? bound = null)
+        => Stripped(result) switch {
+            IBlockOperation { Operations: [.., IReturnOperation last] } => Projects(last, subject, bound),
+            IReturnOperation { ReturnedValue: { } value } => Projects(value, subject, bound),
+            IInvocationOperation call when !call.TargetMethod.ReturnsVoid
+                => (call.Instance is { } instance && Projects(instance, subject, bound)) || call.Arguments.Any(argument => Projects(argument.Value, subject, bound)),
+            IObjectCreationOperation made => made.Arguments.Any(argument => Projects(argument.Value, subject, bound)),
+            IConversionOperation conversion => Projects(conversion.Operand, subject, bound),
+            var value => SameValue(value, subject) || Same(Variable(value), bound),
+        };
+
+    internal static bool SameValue(IOperation? left, IOperation? right)
+        => (left, right) switch {
+            (ILocalReferenceOperation { Local: { RefKind: RefKind.None } first }, ILocalReferenceOperation second) => Same(first, second.Local),
+            (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => Same(first, second.Parameter),
+            (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second)
+                => Same(first, second.Field) && SameValue(receiver, second.Instance),
+            (IInstanceReferenceOperation first, IInstanceReferenceOperation second) => first.ReferenceKind == second.ReferenceKind && Same(first.Type, second.Type),
+            (null, null) => true,
+            _ => false,
         };
 }
 

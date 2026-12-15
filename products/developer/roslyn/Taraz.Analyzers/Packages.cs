@@ -81,6 +81,64 @@ internal sealed record LanguageExtTypes(Host Host) {
     internal ImmutableArray<ISymbol> Finalizers { get; } = Host.Members(
         "O:LanguageExt.IO`1.Finally", "O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally");
 
+    internal INamedTypeSymbol? Ref { get; } = Host.Type("T:LanguageExt.Ref`1");
+
+    internal INamedTypeSymbol? Fallible { get; } = Host.Type("T:LanguageExt.Traits.Fallible`2");
+
+    internal ImmutableArray<INamedTypeSymbol> Maps { get; }
+        = [.. Host.Members("T:LanguageExt.HashMap`2", "T:LanguageExt.HashMap`3", "T:LanguageExt.Map`2", "T:LanguageExt.Map`3").OfType<INamedTypeSymbol>()];
+
+    internal ImmutableArray<ISymbol> Identities { get; } = Host.Members("O:LanguageExt.Prelude.identity");
+
+    internal ISymbol? Case { get; } = Host.Members("P:LanguageExt.Option`1.Case").FirstOrDefault();
+
+    internal ImmutableArray<ISymbol> Succeeded { get; } = Host.Members(
+        "P:LanguageExt.Option`1.IsSome", "P:LanguageExt.Fin`1.IsSucc", "P:LanguageExt.Either`2.IsRight", "P:LanguageExt.Validation`2.IsSuccess");
+
+    internal ImmutableArray<ISymbol> Failed { get; } = Host.Members(
+        "P:LanguageExt.Option`1.IsNone", "P:LanguageExt.Fin`1.IsFail", "P:LanguageExt.Either`2.IsLeft", "P:LanguageExt.Validation`2.IsFail");
+
+    internal ImmutableArray<ISymbol> Matches { get; } = Host.Members(
+        "O:LanguageExt.Fin`1.Match", "O:LanguageExt.Option`1.Match", "O:LanguageExt.Either`2.Match", "O:LanguageExt.Validation`2.Match", "O:LanguageExt.Try`1.Match");
+
+    internal ImmutableArray<ISymbol> Fallbacks { get; } = Host.Members("O:LanguageExt.Option`1.IfNone");
+
+    internal ImmutableArray<ISymbol> Nones { get; } = Host.Members("F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+
+    internal ImmutableArray<ISymbol> Somes { get; } = Host.Members("O:LanguageExt.Prelude.Some");
+
+    internal IMethodSymbol? Add { get; } = Host.Members("M:LanguageExt.Seq`1.Add(`0)").OfType<IMethodSymbol>().FirstOrDefault();
+
+    internal IMethodSymbol? Cons { get; } = Host.Members("M:LanguageExt.Prelude.Cons``1(``0,LanguageExt.Seq{``0})").OfType<IMethodSymbol>().FirstOrDefault();
+
+    internal ImmutableArray<ISymbol> Leaves { get; } = Host.Members(
+        "P:LanguageExt.Common.Error.Head", "O:LanguageExt.Common.Error.AsIterable", "O:LanguageExt.Common.Error.FoldM", "O:LanguageExt.Common.Error.ForAllM",
+        "P:LanguageExt.Common.ManyErrors.Errors");
+
+    internal ImmutableArray<ISymbol> Filters { get; } = Host.Members("O:LanguageExt.Iterable`1.Filter", "O:LanguageExt.Iterable`1.Where");
+
+    internal ImmutableArray<ISymbol> Throws { get; } = Host.Members("M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
+
+    internal ImmutableArray<ISymbol> Uses { get; } = Host.Members("O:LanguageExt.Prelude.use");
+
+    internal ImmutableArray<ISymbol> TryLifts { get; } = Host.Members("O:LanguageExt.Try.lift");
+
+    internal ImmutableArray<ISymbol> TryRuns { get; } = Host.Members("O:LanguageExt.TryExtensions.Run");
+
+    internal ImmutableArray<ISymbol> Handlers { get; } = Host.Members("O:LanguageExt.Prelude.catch");
+
+    internal ImmutableArray<ISymbol> Catches { get; } = Host.Members("O:LanguageExt.IO`1.Catch");
+
+    internal ImmutableArray<INamedTypeSymbol> Failures => field.IsDefault ? field = [.. new[] { Host.Type(typeof(Exception)), Error }.OfType<INamedTypeSymbol>()] : field;
+
+    internal ImmutableArray<ISymbol> Rejections
+        => field.IsDefault
+            ? field = [
+                .. Host.Members("O:LanguageExt.Fin.Fail", "O:LanguageExt.Either.Left"),
+                .. Host.Members("O:LanguageExt.Prelude.Left").Where(method => method is IMethodSymbol { ReturnType: var made } && Same(made, Either)),
+            ]
+            : field;
+
     private ImmutableHashSet<ISymbol> Narrowings => field ??= [
         with(SymbolEqualityComparer.Default),
         .. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
@@ -102,6 +160,8 @@ internal sealed record LanguageExtTypes(Host Host) {
     internal bool Result(ITypeSymbol? type) => Carried(type, _results);
 
     internal bool Effect(ITypeSymbol? type) => Carried(type, _effects);
+
+    internal bool Failure(ITypeSymbol? type) => Failures.Any(root => Derives(type, root));
 
     internal bool Unwrap(IMethodSymbol method)
         => Declaration(method) is IMethodSymbol definition
@@ -148,6 +208,26 @@ internal sealed record Generated(Host Host) {
 
     internal INamedTypeSymbol? AdHoc { get; } = Host.Type("T:Thinktecture.UnionAttributeBase");
 
+    internal INamedTypeSymbol? ValidationError { get; } = Host.Type("T:Thinktecture.IValidationError`1");
+
+    internal INamedTypeSymbol? KeyComparer { get; } = Host.Type("T:Thinktecture.KeyMemberEqualityComparerAttribute`2");
+
+    internal INamedTypeSymbol? Accessors { get; } = Host.Type("T:Thinktecture.ComparerAccessors");
+
+    internal INamedTypeSymbol? OrdinalAccessor { get; } = Host.Type("T:Thinktecture.ComparerAccessors.StringOrdinal");
+
+    internal INamedTypeSymbol? OrdinalIgnoreCaseAccessor { get; } = Host.Type("T:Thinktecture.ComparerAccessors.StringOrdinalIgnoreCase");
+
+    internal ImmutableArray<ISymbol> Listings { get; } = Host.Members("P:Thinktecture.ISmartEnum`3.Items");
+
+    internal ImmutableArray<ISymbol> Gets { get; } = Host.Members("M:Thinktecture.ISmartEnum`3.Get(`0)");
+
+    internal ImmutableArray<ISymbol> TryGets { get; } = Host.Members("M:Thinktecture.ISmartEnum`3.TryGet(`0,`1@)");
+
+    internal ImmutableArray<ISymbol> Keys { get; } = Host.Members("M:Thinktecture.IConvertible`1.ToValue");
+
+    internal ImmutableArray<ISymbol> Validates { get; } = Host.Members("M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)");
+
     internal AttributeData? ValueObject(ITypeSymbol type) => Mark(type) is { } mark && Kind(mark, _valued) ? mark : null;
 
     internal AttributeData? Closed(ITypeSymbol type) => Mark(type) is { } mark && !Kind(mark, _valued) ? mark : null;
@@ -190,6 +270,9 @@ internal sealed record Generated(Host Host) {
             _ when SmartEnum(owner) => [.. owner.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && Same(item.Type, owner))],
             _ => [.. owner.UnionCaseTypes, .. owner.GetTypeMembers().Where(nested => !Same(nested, owner) && Derives(nested, owner))],
         };
+
+    internal ImmutableArray<IMethodSymbol> Switches(INamedTypeSymbol owner)
+        => Closed(owner) is null ? [] : [.. Members(owner, "Switch", "SwitchPartially").Where(method => !method.IsStatic && Emitted(method))];
 
     private static bool Kind(AttributeData mark, INamedTypeSymbol? kind) => kind is not null && Derives(mark.AttributeClass, kind);
 
@@ -268,11 +351,7 @@ internal sealed record Mappers(Host Host) {
         && mapping is { Parameters: [{ Type: var source }], ReturnType: INamedTypeSymbol target }
         && SymbolEqualityComparer.IncludeNullability.Equals(accepts, source)
         && use.ConstructorArguments is [{ Value: string name }]
-        && target.GetMembers(name).Any(member => (member switch {
-            IFieldSymbol field => field.Type,
-            IPropertySymbol property => property.Type,
-            _ => null,
-        }) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, implementation.ReturnType));
+        && target.GetMembers(name).Any(member => Typed(member) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, implementation.ReturnType));
 
     private (bool Discovered, bool ReplacesMember) Discover(IMethodSymbol method, INamedTypeSymbol owner, AttributeData mapper)
         => (method, Marked(method, _user), Marked(method, _factory)) switch {
@@ -335,12 +414,6 @@ internal sealed record Mutations(Host Host, LanguageExtTypes Package) {
     ];
     private static readonly ImmutableArray<string> s_answered = ["Swap", "Commute", "Dequeue", "FindOr"];
     private readonly ConcurrentDictionary<ISymbol, bool> _mutates = new(SymbolEqualityComparer.Default);
-    private readonly ImmutableHashSet<ISymbol> _writes = [
-        with(SymbolEqualityComparer.Default),
-        .. Writing(Package),
-        .. Host.Members(
-            "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
-    ];
     private readonly ImmutableHashSet<ISymbol> _observations = [
         with(SymbolEqualityComparer.Default),
         .. Reading(Package),
@@ -375,12 +448,19 @@ internal sealed record Mutations(Host Host, LanguageExtTypes Package) {
 
     internal Mutations(Host host) : this(host, host.Table(static held => new LanguageExtTypes(held))) { }
 
+    internal ImmutableHashSet<ISymbol> Writes { get; } = [
+        with(SymbolEqualityComparer.Default),
+        .. Writing(Package),
+        .. Host.Members(
+            "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
+    ];
+
     internal bool Mutates(ISymbol member)
         => _mutates.GetOrAdd(Declaration(member), held => Changes(held)
             || (held.ContainingType is { } owner && owner.AllInterfaces.SelectMany(static face => face.GetMembers())
                 .Any(contract => Changes(contract.OriginalDefinition) && Same(owner.FindImplementationForInterfaceMember(contract), held))));
 
-    internal IOperation? Mutated(IInvocationOperation call) => _writes.Contains(Declaration(call.TargetMethod)) ? Receiver(call) : null;
+    internal IOperation? Mutated(IInvocationOperation call) => Writes.Contains(Declaration(call.TargetMethod)) ? Receiver(call) : null;
 
     internal IOperation? Transition(IInvocationOperation call) => Computed(call.TargetMethod) ? Mutated(call) : null;
 
@@ -437,7 +517,22 @@ internal sealed record Mutations(Host Host, LanguageExtTypes Package) {
             _ => false,
         };
 
-    private bool Changes(ISymbol member) => _writes.Contains(member) || _mutators.Contains(member);
+    private bool Changes(ISymbol member) => Writes.Contains(member) || _mutators.Contains(member);
+}
+
+internal sealed record Runtime(Host Host) {
+    private readonly INamedTypeSymbol? _import = Host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
+
+    internal ImmutableArray<ISymbol> Wide { get; } = Host.Members("T:System.Int128", "T:System.UInt128");
+
+    internal ImmutableArray<ISymbol> Spans { get; } = Host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
+
+    internal ImmutableArray<IMethodSymbol> Releases { get; } = [
+        .. Members(Host.Compilation.GetSpecialType(SpecialType.System_IDisposable), nameof(IDisposable.Dispose)),
+        .. Members(Host.Type("T:System.IAsyncDisposable"), "DisposeAsync"),
+    ];
+
+    internal bool Imported(IMethodSymbol method) => method.GetDllImportData() is not null || Marked(method, _import) is not null;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

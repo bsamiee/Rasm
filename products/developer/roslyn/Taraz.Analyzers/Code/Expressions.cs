@@ -250,7 +250,7 @@ public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
 
 public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProduct) {
     internal override IEnumerable<Rule> Rules(Host host) {
-        ImmutableArray<ISymbol> wide = host.Members("T:System.Int128", "T:System.UInt128");
+        Runtime runtime = host.Table(static held => new Runtime(held));
         ImmutableArray<ISymbol> sizes = host.Members("O:System.Runtime.CompilerServices.Unsafe.SizeOf");
         int Bits(ITypeSymbol? type)
             => type?.SpecialType switch {
@@ -262,7 +262,7 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
                 SpecialType.System_UInt32 => 32,
                 SpecialType.System_Int64 or SpecialType.System_IntPtr => 63,
                 SpecialType.System_UInt64 or SpecialType.System_UIntPtr => 64,
-                _ when Among(type, wide) => 127,
+                _ when Among(type, runtime.Wide) => 127,
                 _ => 0,
             };
         bool Small(IOperation operand) => operand.ConstantValue.HasValue || operand is ISizeOfOperation || (operand is IInvocationOperation call && Among(call.TargetMethod, sizes));

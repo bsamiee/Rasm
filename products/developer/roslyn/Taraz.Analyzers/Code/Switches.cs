@@ -35,28 +35,6 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
                   : Diagnostic.Create(Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))
             : [];
 
-    internal static bool CatchesAll(IOperation? test, IOperation? guard)
-        => guard is null && test switch {
-            null => true,
-            IPatternOperation pattern => Open(pattern),
-            _ => false,
-        };
-
-    private static bool Open(IPatternOperation pattern)
-        => pattern switch {
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern) || Open(either.RightPattern),
-            IBinaryPatternOperation both => Open(both.LeftPattern) && Open(both.RightPattern),
-            IRecursivePatternOperation recursive => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(Open),
-            IDiscardPatternOperation => true,
-            IDeclarationPatternOperation declaration => Whole(declaration.MatchedType, declaration),
-            ITypePatternOperation type => Whole(type.MatchedType, type),
-            INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } } => true,
-            _ => false,
-        };
-
-    private static bool Whole(ITypeSymbol? matched, IPatternOperation tested)
-        => matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, tested.InputType);
-
     private static bool Decoded(IOperation value, Host host, OperationAnalysisContext analysis)
         => host.Flow(value, analysis.GetControlFlowGraph()).Origins(value).Any(static origin => origin.Type is { TypeKind: not TypeKind.Enum });
 
@@ -130,30 +108,6 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
         => branch switch {
             IReturnOperation or IThrowOperation or IBranchOperation or IExpressionStatementOperation { Operation: IThrowOperation } => true,
             IBlockOperation { Operations: [.., var last] } => Exits(last),
-            _ => false,
-        };
-
-    // --- [VALUES]
-
-    internal static bool Projects(IOperation result, IOperation subject, ISymbol? bound = null)
-        => Stripped(result) switch {
-            IBlockOperation { Operations: [.., IReturnOperation last] } => Projects(last, subject, bound),
-            IReturnOperation { ReturnedValue: { } value } => Projects(value, subject, bound),
-            IInvocationOperation call when !call.TargetMethod.ReturnsVoid
-                => (call.Instance is { } instance && Projects(instance, subject, bound)) || call.Arguments.Any(argument => Projects(argument.Value, subject, bound)),
-            IObjectCreationOperation made => made.Arguments.Any(argument => Projects(argument.Value, subject, bound)),
-            IConversionOperation conversion => Projects(conversion.Operand, subject, bound),
-            var value => SameValue(value, subject) || Same(Variable(value), bound),
-        };
-
-    private static bool SameValue(IOperation? left, IOperation? right)
-        => (left, right) switch {
-            (ILocalReferenceOperation { Local: { RefKind: RefKind.None } first }, ILocalReferenceOperation second) => Same(first, second.Local),
-            (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => Same(first, second.Parameter),
-            (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second)
-                => Same(first, second.Field) && SameValue(receiver, second.Instance),
-            (IInstanceReferenceOperation first, IInstanceReferenceOperation second) => first.ReferenceKind == second.ReferenceKind && Same(first.Type, second.Type),
-            (null, null) => true,
             _ => false,
         };
 }

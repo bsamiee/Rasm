@@ -33,12 +33,14 @@ internal sealed class CallGraph(Host host) {
 
     // --- [QUERIES]
 
-    internal IEnumerable<(ISymbol Root, SyntaxReference Site)> Reached(IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops)
-        => (from root in roots
-            from body in Semantics.Reached([Node(root)], held => Leaving(held, stops).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
-            from edge in Leaving(body, stops)
-            where target(edge.Member)
-            select (root, edge.Site)).Distinct();
+    internal IEnumerable<(ISymbol Root, ImmutableArray<ISymbol> Bodies, SyntaxReference Site)> Reached(IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops)
+        => from root in roots.Distinct(SymbolEqualityComparer.Default)
+           from site in (
+               from body in Semantics.Reached([Node(root)], held => Leaving(held, stops).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
+               from edge in Leaving(body, stops)
+               where target(edge.Member)
+               select edge).ToLookup(static edge => edge.Site)
+           select (root, site.SelectMany(static edge => edge.Bodies).Distinct(SymbolEqualityComparer.Default).ToImmutableArray(), site.Key);
 
     internal bool Touches(ISymbol caller, Func<ISymbol, bool> target) => Edges[Node(caller)].Any(edge => target(edge.Member));
 
@@ -76,13 +78,13 @@ internal sealed class CallGraph(Host host) {
 
     // --- [NODES]
 
-    private static ISymbol Node(ISymbol symbol)
+    internal static ISymbol Node(ISymbol symbol)
         => Declaration(symbol) switch {
             IMethodSymbol { PartialImplementationPart: { } body } => body,
             var held => held,
         };
 
-    private static ISymbol Caller(IOperation found, OperationAnalysisContext analysis)
+    internal static ISymbol Caller(IOperation found, OperationAnalysisContext analysis)
         => Node(Ancestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
             IAnonymousFunctionOperation function => function.Symbol,
             ILocalFunctionOperation function => function.Symbol,

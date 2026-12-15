@@ -31,8 +31,7 @@ public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) 
         private ImmutableArray<IMethodSymbol> Failures { get; }
             = Host.Table(static held => new LanguageExtTypes(held)).Methods("ToFin", "ToValidation", "ToEither", "Fail", "fail", "guard", "guardnot");
 
-        private ImmutableArray<INamedTypeSymbol> Shown { get; }
-            = [.. new[] { Host.Type(typeof(Exception)), Host.Table(static held => new LanguageExtTypes(held)).Error }.OfType<INamedTypeSymbol>()];
+        private LanguageExtTypes Package { get; } = Host.Table(static held => new LanguageExtTypes(held));
 
         internal bool Source(IOperation found, CancellationToken token)
             => found switch {
@@ -76,12 +75,15 @@ public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) 
         internal bool Entered(IParameterReferenceOperation read, OperationAnalysisContext analysis) => Host.Flow(read, analysis.GetControlFlowGraph()).Definitions(read).IsEmpty;
 
         private static IEnumerable<(IOperation? Value, ISymbol? End)> Carried(Flow flow, IOperation write)
-            => flow.Reads(write).Where(read => flow.Definitions(read) is [var only] && only == write).Select(static read => ((IOperation?)read, (ISymbol?)null));
+            => flow.Reads(write)
+                .Where(read => Ancestor<ITryOperation>(read, attempt => attempt.Finally?.Syntax.Span.Contains(read.Syntax.Span) is true) is null
+                    || (flow.Definitions(read) is [var only] && only == write))
+                .Select(static read => ((IOperation?)read, (ISymbol?)null));
 
         private bool Typed(IOperation? receiver) => receiver is not null && Reflected is not null && Derives(Stripped(receiver).Type, Reflected);
 
         private bool Rendered(ITypeSymbol made)
-            => !Sourced(made) || Shown.Any(root => Derives(made, root))
+            => !Sourced(made) || Package.Failure(made)
             || made.GetMembers(WellKnownMemberNames.ImplicitConversionName).OfType<IMethodSymbol>().Any(static conversion => conversion.Parameters is [{ Type.SpecialType: SpecialType.System_String }]);
 
         private bool Failure(IOperation value)
@@ -155,9 +157,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
 
         private INamedTypeSymbol? Option { get; } = Host.Table(static held => new LanguageExtTypes(held)).Option;
 
-        private ImmutableArray<IMethodSymbol> Some { get; } = Members(Host.Table(static held => new LanguageExtTypes(held)).Prelude, "Some");
-
-        private ImmutableArray<ISymbol> Nones { get; } = Host.Members("F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+        private LanguageExtTypes Package { get; } = Host.Table(static held => new LanguageExtTypes(held));
 
         private ImmutableArray<IParameterSymbol> Fallbacks { get; } = Fallen(Host.Table(static held => new LanguageExtTypes(held)).Option);
 
@@ -224,7 +224,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
 
         internal bool Decoded(IParameterInitializerOperation initializer, ImmutableArray<IOperation> blocks)
             => initializer.Parameter is { ContainingSymbol: IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true } } parameter
-            && initializer.Value.ConstantValue is not { HasValue: true, Value: null }
+            && !Null(initializer.Value)
             && !Same(parameter.Type, Option)
             && !parameter.GetAttributes().Any(attribute => Among(attribute.AttributeClass, Callers))
             && Decodes(parameter, initializer.Value, [
@@ -253,11 +253,11 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
             };
 
         private bool Missing(IOperation value)
-            => value.ConstantValue is { HasValue: true, Value: null }
+            => Null(value)
             || (Same(value.Type, Option) && Stripped(value) switch {
                 IDefaultValueOperation => true,
-                IConversionOperation { Operand: IMemberReferenceOperation { Member: var member } } => Among(member, Nones),
-                IMemberReferenceOperation { Member: var member } => Among(member, Nones),
+                IConversionOperation { Operand: IMemberReferenceOperation { Member: var member } } => Among(member, Package.Nones),
+                IMemberReferenceOperation { Member: var member } => Among(member, Package.Nones),
                 _ => false,
             });
 
@@ -265,7 +265,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
             => Reads(value, parameter)
             || (Same(value.Type, Option) && Stripped(value) switch {
                 IConversionOperation { Operand: var source, OperatorMethod.ContainingType: var owner } when Same(owner, Option) => Reads(source, parameter),
-                IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, Some) => Reads(argument.Value, parameter),
+                IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, Package.Somes) => Reads(argument.Value, parameter),
                 _ => false,
             });
 

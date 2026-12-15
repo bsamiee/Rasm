@@ -53,11 +53,9 @@ file sealed record SolverReads(Host Host, GrasshopperSdk Grasshopper, RhinoSdk R
 
     private ImmutableArray<bool?> Modes(IOperation found, OperationAnalysisContext analysis) {
         Flow flow = Host.Flow(found, analysis.GetControlFlowGraph());
-        ImmutableArray<IOperation> own = [.. Root(found).Descendants().Where(Own)];
-        IOperation first = own.Where(static held => held.ChildOperations.Count is 0).OrderBy(static held => held.Syntax.SpanStart).First();
         return [
-            .. own.Where(Sets).OfType<ISimpleAssignmentOperation>().Where(set => flow.Escapes(set, Sets)).Select(set => (bool?)Chosen(flow, set))
-                .Concat(flow.Escapes(first, Sets) ? [null] : []).Distinct(),
+            .. Root(found).Descendants().Where(Sets).OfType<ISimpleAssignmentOperation>().Where(set => flow.Escapes(set, Sets)).Select(set => (bool?)Chosen(flow, set))
+                .Concat(flow.Before(Root(found), Sets).FromEntry ? [null] : []).Distinct(),
         ];
     }
 
@@ -108,14 +106,6 @@ file sealed record SolverReads(Host Host, GrasshopperSdk Grasshopper, RhinoSdk R
     private bool Shown(ITypeSymbol? type) => Rhino.InterfaceType(type) || (Rhino.Widget is { } widget && Derives(type, widget));
 
     private bool Dispatched(ISymbol held) => Among(held, Rhino.Dispatchers);
-
-    private static ITypeSymbol? Typed(ISymbol member)
-        => member switch {
-            IMethodSymbol method => method.ReturnType,
-            IPropertySymbol property => property.Type,
-            IFieldSymbol field => field.Type,
-            _ => null,
-        };
 
     private static bool Own(IOperation held)
         => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)
@@ -243,8 +233,8 @@ public sealed class UnstoredObjectRule() : RuleSource(Descriptors.s_unstoredObje
 public sealed class MismatchedAccessRule() : RuleSource(Descriptors.s_mismatchedAccess) {
     internal override IEnumerable<Rule> Rules(Host host) {
         ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<IFieldSymbol?>> declared = new(SymbolEqualityComparer.Default);
-        return (host.Table(static held => new GrasshopperSdk(held)), host.Table(static held => new Fitting(held)).Reads) is
-            ( { Component: { } component, InputAdder: { } adder, InputDeclarations.IsEmpty: false } grasshopper, { IsEmpty: false } fitting)
+        return host.Table(static held => new GrasshopperSdk(held)) is
+            { Component: { } component, InputAdder: { } adder, InputDeclarations.IsEmpty: false, Fits: { IsEmpty: false } fitting } grasshopper
             ? [
                 new Rule.Call([.. grasshopper.Reads.Keys], (found, analysis) => {
                     if (found is IInvocationOperation call && Argument(call, ordinal: 0) is { ConstantValue: { HasValue: true, Value: int index } }
@@ -275,18 +265,6 @@ public sealed class MismatchedAccessRule() : RuleSource(Descriptors.s_mismatched
                 is { HasValue: true, Value: var value }
                 ? accesses.FirstOrDefault(access => Equals(access.ConstantValue, value))
                 : null);
-
-    private sealed record Fitting(Host Host) {
-        internal ImmutableDictionary<ISymbol, ISymbol> Reads { get; } = (
-            from row in new[] {
-                (Access: "F:Grasshopper2.Parameters.Access.Item", Read: "M:Grasshopper2.Components.IDataAccess.GetItem``1(System.Int32,``0@)"),
-                (Access: "F:Grasshopper2.Parameters.Access.Twig", Read: "M:Grasshopper2.Components.IDataAccess.GetTwig``1(System.Int32,Grasshopper2.Data.Twig{``0}@)"),
-                (Access: "F:Grasshopper2.Parameters.Access.Tree", Read: "M:Grasshopper2.Components.IDataAccess.GetTree``1(System.Int32,Grasshopper2.Data.Tree{``0}@)"),
-            }
-            from access in Host.Members(row.Access)
-            from read in Host.Members(row.Read)
-            select (Access: access, Read: read)).ToImmutableDictionary(static row => row.Access, static row => row.Read, SymbolEqualityComparer.Default);
-    }
 }
 
 public sealed class UnitScalingResultRule() : RuleSource(Descriptors.s_unitScalingResult) {

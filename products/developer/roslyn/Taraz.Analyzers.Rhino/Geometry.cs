@@ -84,13 +84,13 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
                 _ => false,
             };
 
-        return sentinels.Values.IsEmpty ? [] : [
+        return sdk.Unsets.IsEmpty ? [] : [
             new Rule.Operation([OperationKind.FieldReference, OperationKind.PropertyReference, OperationKind.LocalReference], (reference, analysis) => {
                 if (Consumer(reference) is var consumer && Use(consumer, reference) is var (use, validated)
                     && reference switch {
-                        IMemberReferenceOperation { Member: var member } when Among(member, sentinels.Values) => member,
+                        IMemberReferenceOperation { Member: var member } when Among(member, sdk.Unsets) => member,
                         ILocalReferenceOperation { IsDeclaration: false } local
-                            when host.Flow(local, analysis.GetControlFlowGraph()).Origins(local) is [IMemberReferenceOperation { Member: var member }] && Among(member, sentinels.Values)
+                            when host.Flow(local, analysis.GetControlFlowGraph()).Origins(local) is [IMemberReferenceOperation { Member: var member }] && Among(member, sdk.Unsets)
                             => member,
                         _ => null,
                     } is { } sentinel
@@ -113,16 +113,10 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
     private sealed record Sentinels(Host Host) {
         private readonly RhinoSdk _sdk = Host.Table(static held => new RhinoSdk(held));
 
-        internal ImmutableArray<ISymbol> Values
-            => field.IsDefault
-                ? field = [.. _sdk.Unsets.Where(static member => member.IsStatic && (Held(member) is { SpecialType: not SpecialType.None }
-                    || (member.ContainingType.TypeKind is TypeKind.Struct && Same(Held(member), member.ContainingType))))]
-                : field;
-
         internal ImmutableArray<ISymbol> Validated
             => field.IsDefault
                 ? field = [
-                    .. Values.Where(static member => Held(member)?.SpecialType is SpecialType.System_Double or SpecialType.System_Single
+                    .. _sdk.Unsets.Where(static member => member is IFieldSymbol { Type.SpecialType: SpecialType.System_Double or SpecialType.System_Single }
                         || member.ContainingType.GetMembers("IsValid").Concat(member.ContainingType.GetMembers("IsUnset")).Any(static check => check switch {
                             IPropertySymbol { IsStatic: false, Type.SpecialType: SpecialType.System_Boolean } => true,
                             IMethodSymbol { IsStatic: false, Parameters.IsEmpty: true, ReturnType.SpecialType: SpecialType.System_Boolean } => true,
@@ -147,13 +141,6 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
             .. Members(Host.Compilation.GetSpecialType(SpecialType.System_Double), nameof(double.IsNaN), nameof(double.IsInfinity), "IsFinite")
                 .Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_Double }]),
         ];
-
-        private static ITypeSymbol? Held(ISymbol member)
-            => member switch {
-                IFieldSymbol field => field.Type,
-                IPropertySymbol property => property.Type,
-                _ => null,
-            };
     }
 }
 
@@ -198,8 +185,6 @@ public sealed class UntestedResultRule() : RuleSource(Descriptors.s_untestedResu
             IIsPatternOperation { Value: var tested, Pattern: var pattern } => Same(Variable(Stripped(tested)), variable) && outcome != Matches(pattern),
             _ => false,
         };
-
-    private static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
 
     private static bool Matches(IPatternOperation pattern)
         => pattern switch {
@@ -310,7 +295,7 @@ public sealed class LiteralToleranceRule() : RuleSource(Descriptors.s_literalTol
     private sealed record Tolerances(Host Host) {
         internal RhinoSdk Sdk { get; } = Host.Table(static held => new RhinoSdk(held));
 
-        internal INamedTypeSymbol? Access { get; } = Host.Type("T:Grasshopper2.Components.IDataAccess");
+        internal INamedTypeSymbol? Access { get; } = Host.Table(static held => new GrasshopperSdk(held)).DataAccess;
 
         internal ImmutableArray<ISymbol> Members
             => field.IsDefault

@@ -8,14 +8,14 @@ namespace Taraz.Analyzers.Rhino;
 
 public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedKeyRead) {
     internal override IEnumerable<Rule> Rules(Host host) {
-        KeyReads reads = host.Table(static held => new KeyReads(held));
-        return [new Rule.Call([.. reads.Attempts.Keys], (found, analysis) => {
+        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
+        return [new Rule.Call([.. sdk.Attempts.Keys], (found, analysis) => {
             if (Read(found) is ({ } receiver, { } key, var member)
-                && reads.Attempts.TryGetValue(Declaration(member), out ImmutableArray<ISymbol> attempts)
+                && sdk.Attempts.TryGetValue(Declaration(member), out ImmutableArray<ISymbol> attempts)
                 && !Written(found) && !Quoted(found, host)
                 && host.Flow(found, analysis.GetControlFlowGraph()) is var flow
-                && !Enumerated(reads, flow, receiver, key)
-                && !flow.Guarded(found, (condition, outcome) => outcome && Tested(reads, flow, condition, receiver, key)))
+                && !Enumerated(sdk, flow, receiver, key)
+                && !flow.Guarded(found, (condition, outcome) => outcome && Tested(sdk, flow, condition, receiver, key)))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_uncheckedKeyRead, found.Syntax.GetLocation(), found.Syntax, Label(attempts[0])));
         })];
     }
@@ -27,20 +27,20 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
             _ => null,
         };
 
-    private static bool Tested(KeyReads reads, Flow flow, IOperation condition, IOperation receiver, IOperation key)
-        => Stripped(condition) is IInvocationOperation { Instance: { } tested } test && reads.Tests.Contains(Declaration(test.TargetMethod))
+    private static bool Tested(RhinoSdk sdk, Flow flow, IOperation condition, IOperation receiver, IOperation key)
+        => Stripped(condition) is IInvocationOperation { Instance: { } tested } test && sdk.KeyTests.Contains(Declaration(test.TargetMethod))
         && Alike(flow, tested, receiver) && Argument(test, 0) is { } given && Alike(flow, given, key);
 
-    private static bool Enumerated(KeyReads reads, Flow flow, IOperation receiver, IOperation key)
+    private static bool Enumerated(RhinoSdk sdk, Flow flow, IOperation receiver, IOperation key)
         => Variable(Stripped(key)) is { } variable && Ancestor<IOperation>(key, held => held switch {
-            IForEachLoopOperation { Collection: var source } loop => loop.Locals.Any(local => Same(local, variable)) && Listed(reads, flow, source, receiver),
+            IForEachLoopOperation { Collection: var source } loop => loop.Locals.Any(local => Same(local, variable)) && Listed(sdk, flow, source, receiver),
             IAnonymousFunctionOperation lambda => lambda.Symbol.Parameters.Any(parameter => Same(parameter, variable))
-                && Ancestor<IInvocationOperation>(lambda, static _ => true) is { } query && Receiver(query) is { } source && Listed(reads, flow, source, receiver),
+                && Ancestor<IInvocationOperation>(lambda, static _ => true) is { } query && Receiver(query) is { } source && Listed(sdk, flow, source, receiver),
             _ => false,
         }) is not null;
 
-    private static bool Listed(KeyReads reads, Flow flow, IOperation source, IOperation receiver)
-        => Stripped(source) is IPropertyReferenceOperation { Instance: { } owner } keys && Among(keys.Property, reads.Keys) && Alike(flow, owner, receiver);
+    private static bool Listed(RhinoSdk sdk, Flow flow, IOperation source, IOperation receiver)
+        => Stripped(source) is IPropertyReferenceOperation { Instance: { } owner } keys && Among(keys.Property, sdk.Keys) && Alike(flow, owner, receiver);
 
     private static bool Alike(Flow flow, IOperation first, IOperation second)
         => (Stripped(first), Stripped(second)) switch {
@@ -52,18 +52,4 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
             (var left, var right) => Variable(left) is { } variable && Same(variable, Variable(right))
                 && flow.Holding(left).Definitions(left).ToImmutableHashSet().SetEquals(flow.Holding(right).Definitions(right)),
         };
-
-    private sealed record KeyReads(Host Host) {
-        internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Attempts { get; } = Host.Table(static held => new RhinoSdk(held)).Attempts.SetItems(
-            from indexer in Host.Members("P:Rhino.Collections.ArchivableDictionary.Item(System.String)")
-            select new KeyValuePair<ISymbol, ImmutableArray<ISymbol>>(indexer, Host.Members("M:Rhino.Collections.ArchivableDictionary.TryGetValue(System.String,System.Object@)")));
-
-        internal ImmutableArray<ISymbol> Keys { get; } = Host.Members("P:Rhino.PersistentSettings.Keys", "P:Rhino.Collections.ArchivableDictionary.Keys");
-
-        internal ImmutableHashSet<ISymbol> Tests => field ??= [
-            with(SymbolEqualityComparer.Default),
-            .. Host.Members("M:Rhino.PersistentSettings.ContainsKey(System.String)", "M:Rhino.Collections.ArchivableDictionary.ContainsKey(System.String)"),
-            .. Attempts.Values.SelectMany(static attempts => attempts),
-        ];
-    }
 }

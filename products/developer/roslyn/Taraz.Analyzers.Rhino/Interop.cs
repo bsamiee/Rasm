@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -75,10 +74,6 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                 .Where(static member => member is IMethodSymbol { IsStatic: true, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
         ];
 
-        private Compilation Whole => field ??= CSharpCompilation.Create(
-            assemblyName: null, references: Host.Compilation.References,
-            options: new(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
-
         internal Binding? Bound(IMethodSymbol accessor, RhinoSdk sdk)
             => Marked(accessor, _accessor) is { ConstructorArguments: [{ Value: var kind }] } mark
                 && !Kind(kind, _constructor) && accessor.Parameters is [var carrier]
@@ -110,7 +105,7 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                     ? found : null;
 
         private bool Private(ITypeSymbol target, string name)
-            => DocumentationCommentId.CreateDeclarationId(target.OriginalDefinition) is { } id && DocumentationCommentId.GetFirstSymbolForDeclarationId(id, Whole) is ITypeSymbol held
+            => DocumentationCommentId.CreateDeclarationId(target.OriginalDefinition) is { } id && DocumentationCommentId.GetFirstSymbolForDeclarationId(id, Host.Whole) is ITypeSymbol held
             && Bases(held).SelectMany(owner => owner.GetMembers(name)).Any(static member => member.DeclaredAccessibility is not Accessibility.Public);
 
         private static ISymbol? Pointer(ITypeSymbol target, string name, RhinoSdk sdk)

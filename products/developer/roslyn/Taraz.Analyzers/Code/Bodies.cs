@@ -97,7 +97,7 @@ public sealed class NestingDepthRule() : RuleSource(Descriptors.s_nestingDepth) 
     internal override IEnumerable<Rule> Rules(Host host)
         => [
             new Rule.Syntax(s_members, static (member, analysis) => {
-                if (Depth.Past(member, Depth.Limit) is { } scope)
+                foreach (SyntaxNode scope in Depth.Past(member))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_nestingDepth, scope.GetFirstToken().GetLocation(), scope.ToString().Split('\n')[0].TrimEnd(' ', '\t', '\r', '{')));
             }),
         ];

@@ -9,8 +9,12 @@ internal static int Count(int[][] rows) {
     int total = 0;
     foreach (int[] row in rows)
         foreach (int cell in row)
-            if (cell > 0)
+            if (cell > 0) {
+                foreach (int other in row)
+                    if (other > cell) total += 1;
+
                 total += cell % 2 == 0 ? 2 : 1;
+            }
 
     return total;
 }
