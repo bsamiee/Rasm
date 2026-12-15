@@ -2,10 +2,13 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_run_info.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/interfaces/catch_interfaces_reporter.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include <algorithm>
 #include <array>
@@ -628,12 +631,17 @@ TEST_CASE("each morph localizer restricts deformation to the region its own shap
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto main(int argc, char* argv[]) -> int {
-    ON::Begin();
-    constexpr std::array defaults{"", "--warn=NoAssertions", "--warn=UnmatchedTestSpec"};
-    Catch::Session session;
-    const int configured = session.applyCommandLine(static_cast<int>(defaults.size()), defaults.data());
-    const int exit_code = configured != 0 ? configured : session.run(argc, argv);
-    ON::End();
-    return exit_code;
+namespace {
+
+class OpenNurbsRun final : public Catch::EventListenerBase {
+public:
+    using Catch::EventListenerBase::EventListenerBase;
+
+    void testRunStarting(const Catch::TestRunInfo&) override { ON::Begin(); }
+
+    void testRunEnded(const Catch::TestRunStats&) override { ON::End(); }
+};
+
 }
+
+CATCH_REGISTER_LISTENER(OpenNurbsRun)

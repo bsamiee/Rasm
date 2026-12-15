@@ -52,3 +52,26 @@ endif()
         set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${validation}")
     endif()
 endfunction()
+
+function(rasm_fuzz_test target)
+    cmake_parse_arguments(PARSE_ARGV 1 fuzz "" "SEEDS" "LIBRARIES;OPTIONS")
+    if(fuzz_UNPARSED_ARGUMENTS OR fuzz_KEYWORDS_MISSING_VALUES OR NOT fuzz_SEEDS OR NOT fuzz_LIBRARIES)
+        message(FATAL_ERROR "Use rasm_fuzz_test(target SEEDS directory LIBRARIES targets... [OPTIONS flags...])")
+    endif()
+    if(NOT "fuzzer-no-link" IN_LIST TOOLCHAIN_SANITIZERS)
+        return()
+    endif()
+    add_executable(${target})
+    target_link_libraries(${target} PRIVATE ${fuzz_LIBRARIES})
+    target_link_options(${target} PRIVATE -fsanitize=fuzzer)
+    # CMake ranks the C++ linker above Objective-C++, and Objective-C++ harnesses need the Objective-C runtime it alone links
+    if(CMAKE_OBJCXX_COMPILER_LOADED)
+        set_target_properties(${target} PROPERTIES LINKER_LANGUAGE OBJCXX)
+    endif()
+    add_test(
+        NAME ${target}
+        COMMAND
+            ${target} -runs=100000 -seed=1 ${fuzz_OPTIONS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-" "${CMAKE_CURRENT_BINARY_DIR}/${target}_corpus"
+            "${fuzz_SEEDS}"
+    )
+endfunction()

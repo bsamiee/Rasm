@@ -49,7 +49,9 @@ function(set_member_options)
         -Wno-nullability-extension
         -Wno-objc-missing-property-synthesis
         -Wno-padded
+        -Wno-pre-c11-compat
         -Wno-pre-c23-compat
+        -Wno-selector-type-mismatch
         -Wno-switch-default
         "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
         -ferror-limit=0

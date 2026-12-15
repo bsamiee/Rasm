@@ -1,13 +1,12 @@
 #pragma once
 
-#include <algorithm>
+#include <bit>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
-#include <memory>
+#include <fstream>
+#include <iterator>
 #include <ranges>
 #include <set>
-#include <system_error>
 #include <vector>
 
 namespace rasm::test {
@@ -22,12 +21,9 @@ inline auto seeds_of(const std::filesystem::path& corpus) -> std::set<std::files
 }
 
 inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint8_t> {
-    const std::unique_ptr<std::FILE, decltype([](std::FILE* held) static { std::fclose(held); })> file{std::fopen(seed.c_str(), "rb")};
-    std::error_code unsized;
-    const auto size = std::filesystem::file_size(seed, unsized);
-    std::vector<std::uint8_t> bytes(file && !unsized ? size : 0U);
-    std::ranges::generate(bytes, [stream = file.get()] { return std::feof(stream) != 0 || std::ferror(stream) != 0 ? std::uint8_t{} : static_cast<std::uint8_t>(std::fgetc(stream)); });
-    return bytes;
+    return std::ranges::subrange{std::istreambuf_iterator<char>{std::ifstream{seed, std::ios::binary}.rdbuf()}, std::istreambuf_iterator<char>{}}
+           | std::views::transform([](const char byte) static { return std::bit_cast<std::uint8_t>(byte); })
+           | std::ranges::to<std::vector>();
 }
 
 }

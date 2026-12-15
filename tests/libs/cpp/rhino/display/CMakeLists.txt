@@ -4,6 +4,10 @@ endif()
 
 project(rasm-rhino-display-tests LANGUAGES CXX OBJCXX)
 
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 set_source_files_properties(list_validation_fuzzer.cpp PROPERTIES LANGUAGE OBJCXX)
@@ -23,15 +27,4 @@ set_target_properties(rasm-rhino-display-tests PROPERTIES LINKER_LANGUAGE OBJCXX
 reuse_rhino_headers(rasm-rhino-display-tests)
 rasm_test(rasm-rhino-display-tests TIMEOUT 30)
 
-if("fuzzer-no-link" IN_LIST TOOLCHAIN_SANITIZERS)
-    add_executable(rasm-rhino-display-fuzzer)
-    target_link_libraries(rasm-rhino-display-fuzzer PRIVATE rasm-rhino-display-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
-    set_target_properties(rasm-rhino-display-fuzzer PROPERTIES LINKER_LANGUAGE OBJCXX)
-    target_link_options(rasm-rhino-display-fuzzer PRIVATE -fsanitize=fuzzer)
-    add_test(
-        NAME rasm-rhino-display-fuzzer
-        COMMAND
-            rasm-rhino-display-fuzzer -runs=100000 -seed=1 -create_missing_dirs=1 "${CMAKE_CURRENT_BINARY_DIR}/list_validation_fuzzer_corpus"
-            "${CMAKE_CURRENT_SOURCE_DIR}/list_validation_fuzzer_seed_corpus"
-    )
-endif()
+rasm_fuzz_test(rasm-rhino-display-fuzzer SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/list_validation_fuzzer_seed_corpus" LIBRARIES rasm-rhino-display-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
