@@ -16,28 +16,23 @@ struct MenuBarTests {
         let primaryStrip = DisplayMenuBarStrip(displayID: 1, quartzRect: CGRect(x: 0, y: 0, width: 1512, height: 38))
         let strips = [leftDisplayStrip, primaryStrip]
 
-        let hidden = StatusItemVisibilityProbe.classify(isItemVisible: false, ownerPID: pid, statusWindows: [], menuBarStrips: strips)
+        let hidden = StatusItemVisibilityProbe.classify(isItemVisible: false, isAllowedInMenuBar: true, itemBounds: .zero, ownerPID: pid, statusWindows: [], menuBarStrips: strips)
         expectNoDifference(hidden, .hiddenNoProxy)
 
-        let blocked = StatusItemVisibilityProbe.classify(isItemVisible: true, ownerPID: pid, statusWindows: [], menuBarStrips: strips)
+        let blocked = StatusItemVisibilityProbe.classify(isItemVisible: false, isAllowedInMenuBar: false, itemBounds: .zero, ownerPID: pid, statusWindows: [], menuBarStrips: strips)
         expectNoDifference(blocked, .blockedBySystem)
 
         let negativeXVisible = StatusItemVisibilityProbe.classify(
-            isItemVisible: true, ownerPID: pid, statusWindows: [StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: -420, y: 2, width: 28, height: 20), alpha: 1, zOrder: 1)],
-            menuBarStrips: strips)
+            isItemVisible: true, isAllowedInMenuBar: true, itemBounds: CGRect(x: -420, y: 2, width: 28, height: 20), ownerPID: pid, statusWindows: [], menuBarStrips: strips)
         expectNoDifference(negativeXVisible, .visible)
 
         let occluded = StatusItemVisibilityProbe.classify(
-            isItemVisible: true, ownerPID: pid,
-            statusWindows: [
-                StatusLayerWindowSnapshot(ownerPID: 5555, bounds: CGRect(x: 900, y: 0, width: 200, height: 38), alpha: 1, zOrder: 0),
-                StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: 950, y: 4, width: 28, height: 22), alpha: 1, zOrder: 2)
-            ], menuBarStrips: strips)
+            isItemVisible: true, isAllowedInMenuBar: true, itemBounds: CGRect(x: 950, y: 4, width: 28, height: 22), ownerPID: pid,
+            statusWindows: [StatusLayerWindowSnapshot(ownerPID: 5555, bounds: CGRect(x: 900, y: 0, width: 200, height: 38), alpha: 1)], menuBarStrips: strips)
         expectNoDifference(occluded, .displacedByManager)
 
         let displacedOffBar = StatusItemVisibilityProbe.classify(
-            isItemVisible: true, ownerPID: pid, statusWindows: [StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: 500, y: -200, width: 28, height: 22), alpha: 1, zOrder: 1)],
-            menuBarStrips: strips)
+            isItemVisible: true, isAllowedInMenuBar: true, itemBounds: CGRect(x: 500, y: -200, width: 28, height: 22), ownerPID: pid, statusWindows: [], menuBarStrips: strips)
         expectNoDifference(displacedOffBar, .displacedByManager)
     }
 

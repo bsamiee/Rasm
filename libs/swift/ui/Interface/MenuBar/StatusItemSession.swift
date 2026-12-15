@@ -2,6 +2,7 @@ public import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
+internal import Desktop
 internal import Observation
 public import SwiftUI
 
@@ -52,17 +53,13 @@ public struct StatusItemPresentation: Equatable, Sendable {
 
 package struct StatusLayerWindowSnapshot: Equatable, Sendable {
     public let ownerPID: pid_t
-    let number: Int?
     public let bounds: CGRect
     public let alpha: Double
-    public let zOrder: Int
 
-    public init(ownerPID: pid_t, bounds: CGRect, alpha: Double, zOrder: Int, number: Int? = nil) {
+    public init(ownerPID: pid_t, bounds: CGRect, alpha: Double) {
         self.ownerPID = ownerPID
-        self.number = number
         self.bounds = bounds
         self.alpha = alpha
-        self.zOrder = zOrder
     }
 }
 
@@ -261,8 +258,9 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     public func visibilityState() -> StatusItemVisibility {
         statusItem.map { item in
-            let number = unsafe item.button?.window?.windowNumber
-            return StatusItemVisibilityProbe.probe(isItemVisible: item.isVisible, windowNumber: number.flatMap { $0 > 0 ? $0 : nil })
+            StatusItemVisibilityProbe.probe(
+                isItemVisible: item.isVisible, isAllowedInMenuBar: defaults.object(forKey: StatusItemPreferenceKeys.visibleCCKey(autosaveName: autosaveName)) as? Bool ?? true,
+                itemFrame: itemFrame ?? .zero)
         } ?? .hiddenNoProxy
     }
 
@@ -418,12 +416,10 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     private static func isPrimaryClick(_ event: NSEvent) -> Bool { event.type == .leftMouseDown && (!event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command)) }
 
+    private var itemFrame: CGRect? { statusItem?.button.flatMap { button in (unsafe button.window).map { window in window.convertToScreen(button.convert(button.bounds, to: nil)) } } }
+
     private func itemContains(_ event: NSEvent) -> Bool {
-        (statusItem?.button).flatMap { button in
-            (unsafe button.window).map { window in
-                (event.window == nil || event.window === window) && window.convertToScreen(button.convert(button.bounds, to: nil)).contains(PanelPlacementResolver.pointerLocation(of: event))
-            }
-        } ?? false
+        (event.window == nil || event.window === (unsafe statusItem?.button?.window)) && itemFrame?.contains(PanelPlacementResolver.pointerLocation(of: event)) == true
     }
 
     private func installMonitors() {
@@ -491,40 +487,30 @@ package enum StatusItemVisibilityProbe: Sendable {
         let pidKey = kCGWindowOwnerPID as String
         let boundsKey = kCGWindowBounds as String
         let alphaKey = kCGWindowAlpha as String
-        let numberKey = kCGWindowNumber as String
-        return windowList.enumerated().compactMap { index, entry in
+        return windowList.compactMap { entry in
             switch (entry[layerKey] as? Int, entry[pidKey] as? pid_t, entry[boundsKey] as? [String: Any]) {
             case (let layer?, let ownerPID?, let boundsMap?) where layer == targetLayer:
-                CGRect(dictionaryRepresentation: boundsMap as CFDictionary).map { bounds in
-                    StatusLayerWindowSnapshot(ownerPID: ownerPID, bounds: bounds, alpha: entry[alphaKey] as? Double ?? 1, zOrder: index, number: entry[numberKey] as? Int)
-                }
+                CGRect(dictionaryRepresentation: boundsMap as CFDictionary).map { bounds in StatusLayerWindowSnapshot(ownerPID: ownerPID, bounds: bounds, alpha: entry[alphaKey] as? Double ?? 1) }
             default: nil
             }
         }
     }
 
-    @MainActor public static func probe(isItemVisible: Bool, windowNumber: Int? = nil, barHeight: CGFloat = NSStatusBar.system.thickness) -> StatusItemVisibility {
-        isItemVisible
-            ? classify(
-                isItemVisible: true, ownerPID: ProcessInfo.processInfo.processIdentifier, statusWindows: liveStatusWindows(), menuBarStrips: activeMenuBarStrips(barHeight: barHeight),
-                windowNumber: windowNumber) : .hiddenNoProxy
+    @MainActor public static func probe(isItemVisible: Bool, isAllowedInMenuBar: Bool, itemFrame: CGRect, barHeight: CGFloat = NSStatusBar.system.thickness) -> StatusItemVisibility {
+        classify(
+            isItemVisible: isItemVisible, isAllowedInMenuBar: isAllowedInMenuBar, itemBounds: itemFrame.flippedTopLeft(in: CGDisplayBounds(CGMainDisplayID())),
+            ownerPID: ProcessInfo.processInfo.processIdentifier, statusWindows: liveStatusWindows(), menuBarStrips: activeMenuBarStrips(barHeight: barHeight))
     }
 
     public static func classify(
-        isItemVisible: Bool, ownerPID: pid_t, statusWindows: [StatusLayerWindowSnapshot], menuBarStrips: [DisplayMenuBarStrip], windowNumber: Int? = nil
+        isItemVisible: Bool, isAllowedInMenuBar: Bool, itemBounds: CGRect, ownerPID: pid_t, statusWindows: [StatusLayerWindowSnapshot], menuBarStrips: [DisplayMenuBarStrip]
     ) -> StatusItemVisibility {
-        let ownWindows = statusWindows.filter { window in window.ownerPID == ownerPID && (windowNumber == nil || window.number == windowNumber) && window.alpha > 0 && !window.bounds.isEmpty }
-        return switch ownWindows {
-        case _ where !isItemVisible: .hiddenNoProxy
-        case []: .blockedBySystem
-        default:
-            ownWindows.contains { own in
-                let center = CGPoint(x: own.bounds.midX, y: own.bounds.midY)
-                return menuBarStrips.contains { strip in strip.quartzRect.intersects(own.bounds) }
-                    && !statusWindows.contains { foreign in
-                        foreign.ownerPID != ownerPID && !systemStatusOwnerBlacklist.contains(foreign.ownerPID) && foreign.alpha > 0 && foreign.zOrder < own.zOrder && foreign.bounds.contains(center)
-                    }
-            } ? .visible : .displacedByManager
+        let center = CGPoint(x: itemBounds.midX, y: itemBounds.midY)
+        let isCovered = statusWindows.contains { window in window.ownerPID != ownerPID && !systemStatusOwnerBlacklist.contains(window.ownerPID) && window.alpha > 0 && window.bounds.contains(center) }
+        return switch (isAllowedInMenuBar, isItemVisible) {
+        case (false, _): .blockedBySystem
+        case (true, false): .hiddenNoProxy
+        case (true, true): !itemBounds.isEmpty && !isCovered && menuBarStrips.contains { strip in strip.quartzRect.intersects(itemBounds) } ? .visible : .displacedByManager
         }
     }
 
