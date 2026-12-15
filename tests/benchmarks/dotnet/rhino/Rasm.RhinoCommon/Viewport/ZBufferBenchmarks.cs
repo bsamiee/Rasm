@@ -4,7 +4,10 @@ using System.Globalization;
 using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Depth;
 using Rhino;
 using Rhino.Display;
 
@@ -21,6 +24,11 @@ public sealed record ZBufferCase(string Name, ViewportDisplayMode Mode, int Samp
 [BenchmarkCategory("Viewport", "Interface")]
 public class ZBufferBenchmarks {
     private static readonly Size s_extent = new(1_920, 1_080);
+    private static readonly Seq<Step<ZBufferCapture>> s_steps = [
+        Step.Write<ZBufferCapture>(static capture => IO.lift(() => capture.ShowCurves(on: true))),
+        Step.Write<ZBufferCapture>(static capture => IO.lift(() => capture.ShowIsocurves(on: false))),
+        Step.Write<ZBufferCapture>(static capture => IO.lift(() => capture.ShowMeshWires(on: false))),
+    ];
     private static readonly SceneSpec s_scene = new(LayerCount: 16, CurveCount: 250, SurfaceCount: 16, BrepCount: 40, MeshResolution: 120, BlockDefinitionCount: 8, InstancesPerBlock: 2, Seed: 351u);
     private RhinoDoc? _document;
     private RhinoView? _view;
@@ -39,7 +47,7 @@ public class ZBufferBenchmarks {
     public void Prepare() {
         RhinoDoc document = RhinoBenchHost.OpenDocument();
         _document = document;
-        SceneSummary summary = RhinoBenchHost.OnUiThread(() => DeterministicFixtures.PopulateScene(document, s_scene));
+        SceneSummary summary = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, s_scene));
         RhinoView view = DisplayBenchHarness.OpenViewport(document, new ViewportSpec("RasmBenchZBuffer", s_extent, Case.Mode), summary.Bounds);
         _view = view;
         _ = DisplayBenchHarness.WarmUp(view, warmupFrames: 24);
@@ -52,12 +60,11 @@ public class ZBufferBenchmarks {
     }
 
     [Benchmark]
-    public Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> Capture()
-        => RhinoBenchHost.Run(ZBuffer.Capture(ProceduralFixtures.Required(_view).MainViewport, static capture => {
-            capture.ShowCurves(on: true);
-            capture.ShowIsocurves(on: false);
-            capture.ShowMeshWires(on: false);
-        }, buffer => buffer.Samples(_pixels)).OnUiThread());
+    public Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)> Capture()
+        => RhinoBenchHost.Run(DepthReading.Read(
+            ProceduralFixtures.Required(_document),
+            new DepthSource.Captured(new ViewportTarget.Serial(ProceduralFixtures.Required(_view).RuntimeSerialNumber), s_steps),
+            reading => reading.Samples(_pixels)).OnMainThread);
 
     [GlobalCleanup]
     public void Verify() {
@@ -69,7 +76,7 @@ public class ZBufferBenchmarks {
         }
     }
 
-    private ulong Digest(Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> samples) {
+    private ulong Digest(Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)> samples) {
         DigestValidator.Require(Case.Name, samples.Select(static sample => sample.Pixel).SequenceEqual(_pixels));
         return DigestValidator.HashSpan([.. samples.Map(static sample => sample.Depth)])
             ^ DigestValidator.HashSpan([.. samples.Map(static sample => sample.World)]);

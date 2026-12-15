@@ -1,13 +1,14 @@
-using Rasm.RhinoCommon.Document;
-using Rasm.RhinoCommon.Document.Files;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using UnitsNet;
-using Rasm.RhinoCommon.Document.Units;
 
-namespace Rasm.RhinoCommon.Viewport;
+namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,21 +25,22 @@ public sealed partial class AnimationQuality {
     internal bool RenderPreview { get; }
 }
 
-[RegularUnion]
-public abstract partial record AnimationPath {
+public closed record AnimationPath {
     public sealed record FromCurve(Guid CurveId) : AnimationPath;
 
     public sealed record FromPoints(Seq<Point3d> Points) : AnimationPath;
 
     internal (Guid Curve, Point3d[] Points) Stored
-        => Switch<(Guid Curve, Point3d[] Points)>(fromCurve: static path => (path.CurveId, []), fromPoints: static path => (Guid.Empty, [.. path.Points]));
+        => this switch {
+            FromCurve { CurveId: var curve } => (curve, []),
+            FromPoints { Points: var points } => (Guid.Empty, [.. points]),
+        };
 
     internal static AnimationPath Of(Guid curve, Point3d[] points)
         => Conversions.Present(curve).Match<AnimationPath>(Some: static id => new FromCurve(id), None: () => new FromPoints(toSeq(points)));
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record AnimationKind {
+public closed record AnimationKind {
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind {
         public static Fin<Turntable> Orbit(RhinoViewport viewport, int frames)
             => from valid in Fault.Unless(frames > 0, RhinoReason.OutOfRange, frames)
@@ -58,31 +60,19 @@ public abstract partial record AnimationKind {
 
 public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension, NamePart Name);
 
-public sealed record AnimationSequence(AnimationKind Kind, int Frames, string ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Animations {
+public sealed record AnimationSequence(AnimationKind Kind, int Frames, string ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality) {
 
     // --- [DOCUMENTS]
 
     public static IO<Option<AnimationSequence>> Read(RhinoDoc doc)
-        => use(Products.Of(() => doc.AnimationProperties)).Bind(static held => IO.lift(Kind(held).Bind(found => found.Traverse(kind => Sequence(held, kind)).As()))).Bracket();
+        => use(Products.Of(() => doc.AnimationProperties)).Bind(static held => IO.lift(Decoded(held).Bind(found => found.Traverse(kind => Sequence(held, kind)).As()))).Bracket();
 
-    public static IO<Unit> Write(RhinoDoc doc, AnimationSequence sequence)
+    public IO<Unit> Write(RhinoDoc doc)
         => use(Products.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => {
-            (held.FrameCount, held.ViewportName, held.DisplayMode) = (sequence.Frames, sequence.ViewportName, Conversions.Unset(sequence.DisplayMode));
-            (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (sequence.Quality.CaptureMethod, sequence.Quality.RenderFull, sequence.Quality.RenderPreview);
-            sequence.Output.Iter(output => (held.FolderName, held.FileExtension, held.AnimationName) = (output.Folder, ((string)output.Extension).TrimStart(FileExtension.Mark), output.Name));
-            sequence.Kind.Switch(
-                held,
-                turntable: static (target, orbit) => Placed(target, AnimationProperties.CaptureTypes.Turntable, new AnimationPath.FromPoints(orbit.Camera), new AnimationPath.FromPoints(orbit.Target)),
-                cameraAndTarget: static (target, paths) => Placed(target, AnimationProperties.CaptureTypes.Path, paths.Camera, paths.Target),
-                flythrough: static (target, flight) => Placed(target, AnimationProperties.CaptureTypes.Flythrough, flight.Path, None),
-                sun: static (target, sun) => {
-                    (target.Latitude, target.Longitude, target.NorthAngle) = (sun.Place.Latitude.Degrees.ToDouble(), sun.Place.Longitude.Degrees.ToDouble(), sun.North.Degrees.ToDouble());
-                    sun.Window.Write(target);
-                });
+            (held.FrameCount, held.ViewportName, held.DisplayMode) = (Frames, ViewportName, Conversions.Unset(DisplayMode));
+            (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (Quality.CaptureMethod, Quality.RenderFull, Quality.RenderPreview);
+            Output.Iter(output => (held.FolderName, held.FileExtension, held.AnimationName) = (output.Folder.To(), output.Extension.To()[1..], output.Name.To()));
+            Placed(held, Kind);
             doc.AnimationProperties = held;
         })).Bracket();
 
@@ -94,12 +84,20 @@ public static class Animations {
 
     // --- [PROPERTIES]
 
-    private static void Placed(AnimationProperties held, AnimationProperties.CaptureTypes type, AnimationPath camera, Option<AnimationPath> target) {
-        (held.CaptureType, (held.CameraPathId, held.CameraPoints)) = (type, camera.Stored);
-        target.Iter(path => (held.TargetPathId, held.TargetPoints) = path.Stored);
-    }
+    private static Unit Placed(AnimationProperties held, AnimationKind kind)
+        => kind switch {
+            AnimationKind.Turntable { Camera: var camera, Target: var target } =>
+                ignore((held.CaptureType, (held.CameraPathId, held.CameraPoints), (held.TargetPathId, held.TargetPoints))
+                    = (AnimationProperties.CaptureTypes.Turntable, new AnimationPath.FromPoints(camera).Stored, new AnimationPath.FromPoints(target).Stored)),
+            AnimationKind.CameraAndTarget { Camera: var camera, Target: var target } =>
+                ignore((held.CaptureType, (held.CameraPathId, held.CameraPoints), (held.TargetPathId, held.TargetPoints)) = (AnimationProperties.CaptureTypes.Path, camera.Stored, target.Stored)),
+            AnimationKind.Flythrough { Path: var path } => ignore((held.CaptureType, (held.CameraPathId, held.CameraPoints)) = (AnimationProperties.CaptureTypes.Flythrough, path.Stored)),
+            AnimationKind.Sun { Place: var place, North: var north, Window: var window } => ignore((
+                (held.Latitude, held.Longitude, held.NorthAngle) = (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble()),
+                fun(window.Write)(held))),
+        };
 
-    private static Fin<Option<AnimationKind>> Kind(AnimationProperties held)
+    private static Fin<Option<AnimationKind>> Decoded(AnimationProperties held)
         => held.CaptureType switch {
             AnimationProperties.CaptureTypes.Turntable => Some<AnimationKind>(new AnimationKind.Turntable(toSeq(held.CameraPoints), toSeq(held.TargetPoints))),
             AnimationProperties.CaptureTypes.Path => Some<AnimationKind>(new AnimationKind.CameraAndTarget(
@@ -111,7 +109,7 @@ public static class Animations {
 
     private static Fin<AnimationSequence> Sequence(AnimationProperties held, AnimationKind kind)
         => (Conversions.Present(held.FolderName).Traverse(folder =>
-                (FolderPath.Of(folder), FileExtension.Validated($"{FileExtension.Mark}{held.FileExtension}"), NamePart.Validated(held.AnimationName))
+                (FolderPath.From(folder), FileExtension.From(Path.GetExtension(Path.ChangeExtension(held.AnimationName, held.FileExtension))), NamePart.From(held.AnimationName))
                     .Apply(static (existing, dotted, stem) => new AnimationOutput(existing, dotted, stem))
                     .As()).As(),
          toSeq(AnimationQuality.Items).Find(quality => (quality.RenderFull, quality.RenderPreview) == (held.RenderFull, held.RenderPreview))

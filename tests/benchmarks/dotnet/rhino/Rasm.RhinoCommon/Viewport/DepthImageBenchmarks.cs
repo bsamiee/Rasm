@@ -2,8 +2,10 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
+using CommunityToolkit.HighPerformance;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Depth;
+using Rhino;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Benchmarks.Viewport;
@@ -20,7 +22,8 @@ public sealed record DepthImageCase(string Name, Size Extent, int? Workers, bool
 [SupportedOSPlatform("macos")]
 public class DepthImageBenchmarks {
     private const int Solids = 64;
-    private DepthScene? _scene;
+    private RhinoDoc? _document;
+    private DepthSource.Computed? _source;
     private ImmutableArray<Mesh> _meshes = [];
     private ulong _expected;
 
@@ -35,6 +38,7 @@ public class DepthImageBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
+        _document = RhinoBenchHost.OpenDocument();
         _meshes = DeterministicFixtures.CreateClosedMeshBoxes(Solids, subdivisions: 8, cellSize: 10d, perturbation: 0.25d, seed: 331u);
         BoundingBox bounds = _meshes.Aggregate(BoundingBox.Empty, static (box, mesh) => BoundingBox.Union(box, mesh.GetBoundingBox(accurate: true)));
         ViewportInfo projection = new();
@@ -44,30 +48,36 @@ public class DepthImageBenchmarks {
         DigestValidator.Require(Case.Name, projection.SetCameraUp(Vector3d.ZAxis));
         projection.ScreenPort = new Rectangle(System.Drawing.Point.Empty, Case.Extent);
         DigestValidator.Require(Case.Name, projection.Extents(double.Pi / 8d, bounds));
-        _scene = new DepthScene(projection, toSeq(_meshes.Select(static (mesh, index) => new DepthObject((uint)index + 1u, mesh))).Strict()) {
+        _source = new DepthSource.Computed(projection, toSeq(_meshes.Select(static (mesh, index) => new DepthObject((uint)index + 1u, mesh))).Strict(), Case.Extent) {
             InwardClippingPlanes = Case.Clipped ? [new Plane(bounds.Center, -Vector3d.XAxis)] : [],
+            Workers = Optional(Case.Workers),
         };
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(Render()));
     }
 
     [Benchmark]
-    public DepthImage Render() => RhinoBenchHost.Run(DepthImage.Render(ProceduralFixtures.Required(_scene), Case.Extent, Case.Workers));
+    public (ReadOnlyMemory2D<double> Depths, Option<ReadOnlyMemory2D<uint>> Ids) Render()
+        => RhinoBenchHost.Run(DepthReading.Read(ProceduralFixtures.Required(_document), ProceduralFixtures.Required(_source), static reading =>
+            from depths in reading.Depths
+            from ids in reading.Ids
+            select (depths, ids)));
 
     [GlobalCleanup]
     public void Verify() {
         try {
             DigestValidator.RequireEqual(Case.Name, _expected, Digest(Render()));
         } finally {
-            _scene?.Projection.Dispose();
+            _source?.Projection.Dispose();
             toSeq(_meshes).Iter(static mesh => mesh.Dispose());
+            _ = Optional(_document).Map(RhinoBenchHost.CloseDocument);
         }
     }
 
-    private ulong Digest(DepthImage image) {
-        DigestValidator.Require(Case.Name, (image.Depth.Width, image.Depth.Height) == (Case.Extent.Width, Case.Extent.Height)
-            && (image.Ids.Width, image.Ids.Height) == (image.Depth.Width, image.Depth.Height));
-        return image.Depth.TryGetMemory(out ReadOnlyMemory<double> depth) && image.Ids.TryGetMemory(out ReadOnlyMemory<uint> ids) && ids.Span.ContainsAnyExcept(0u)
-            ? DigestValidator.HashSpan(depth.Span) ^ DigestValidator.HashSpan(ids.Span)
-            : throw new InvalidDataException("Depth image has noncontiguous planes or no visible geometry.");
+    private ulong Digest((ReadOnlyMemory2D<double> Depths, Option<ReadOnlyMemory2D<uint>> Ids) image) {
+        ReadOnlyMemory2D<uint> ids = image.Ids.IfNone(() => throw new InvalidDataException("Depth reading holds no object ids."));
+        DigestValidator.Require(Case.Name, (image.Depths.Width, image.Depths.Height) == (Case.Extent.Width, Case.Extent.Height) && (ids.Width, ids.Height) == (image.Depths.Width, image.Depths.Height));
+        return image.Depths.TryGetMemory(out ReadOnlyMemory<double> depth) && ids.TryGetMemory(out ReadOnlyMemory<uint> marks) && marks.Span.ContainsAnyExcept(0u)
+            ? DigestValidator.HashSpan(depth.Span) ^ DigestValidator.HashSpan(marks.Span)
+            : throw new InvalidDataException("Depth reading has noncontiguous planes or no visible geometry.");
     }
 }

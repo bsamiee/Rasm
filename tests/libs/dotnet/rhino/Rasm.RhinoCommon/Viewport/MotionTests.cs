@@ -1,8 +1,10 @@
 using System.Drawing;
 using CsCheck;
-using Rasm.RhinoCommon.Document;
-using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -38,9 +40,9 @@ public sealed class MotionTests(Fixtures fixtures) {
             using RhinoViewport viewport = new();
             using ViewportInfo camera = new(viewport);
             Assert.True(camera.ChangeToParallelProjection(symmetricFrustum: true));
-            Cameras.Pose(camera, pose).ThrowIfFail();
+            pose.Write(camera).ThrowIfFail();
             return (camera.IsTwoPointPerspectiveProjection, camera.CameraLocation, camera.TargetPoint);
-        }).OnUiThread());
+        }).OnMainThread);
 
         Assert.True(twoPoint);
         Assert.InRange(location.DistanceTo(eye), 0d, s_close.Absolute);
@@ -60,15 +62,18 @@ public sealed class MotionTests(Fixtures fixtures) {
         Vector3d offset = new(10, -4, 3);
         (CameraPose opening, CameraPose ended) = await RhinoHost.RunAsync((
             from view in IO.lift(() => doc.Views.Add(nameof(MotionTests), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 300, 200), floating: true))
-            from start in Cameras.Read(view.MainViewport)
-            let move = new CameraMove(new ViewportSet.One(new ViewportTarget.Serial(view.RuntimeSerialNumber)), Moved(start, offset), NodaTime.Duration.FromSeconds(span), share => {
+            let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
+            from start in new CameraSource.Port(target).Read(doc).Map(static read => read.Pose)
+            let move = new CameraMove(new ViewportSet.One(target), Moved(start, offset), NodaTime.Duration.FromSeconds(span), share => {
                 shares.Swap(held => held.Add(share));
                 return share * share / 2d;
-            }, new RedrawPolicy.Silent())
-            from handle in move.Drive(doc, tick => IO.lift(() => toSeq(ticks).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at))))))
+            }, new Redraw.Silent()) {
+                Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => IO.lift(() => toSeq(ticks).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at)))))),
+            }
+            from handle in move.Drive(doc)
             from completed in Ended(handle)
-            from shown in Cameras.Read(view.MainViewport)
-            select (start, shown)).OnUiThread());
+            from shown in new CameraSource.Port(target).Read(doc).Map(static read => read.Pose)
+            select (start, shown)).OnMainThread);
         Assert.Equal(asked, shares.Value);
         Assert.True(ended.Matches(Moved(opening, offset / 2d), s_close), $"{ended} against {Moved(opening, offset / 2d)}");
     }
