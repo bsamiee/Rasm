@@ -145,9 +145,10 @@ Handles keep each agent's state apart:
 - Handles hold the target, the attached applications, interface reads, and waiting notices
 - Server restarts keep the target, the attached applications, and waiting notices, and drop interface reads
 - Attached instances that exit while the server restarts report their exit once it is back
-- Handles live while a tool call holds them and expire one idle hour after the last (`retention` setting), so a crashed session's handle goes
+- Handles live while a tool call holds them and empty one idle hour after the last (`retention` setting), so a crashed session's state goes
+- Calls passing an emptied handle restart it under the same id, and the next result names `applications open`
 - Calls past `answer-within`, or whose app prompts, hangs, or exits, answer with `early` naming the call, its result following as a `finished` notice
-- Results lead with the notices that arrived since the last call
+- Results lead with the notices that arrived since the last call, and a failed call answers one JSON block with `failure`, `handle`, and `notices`
 
 ## [07]-[TARGET_AND_ATTACHMENT]
 
