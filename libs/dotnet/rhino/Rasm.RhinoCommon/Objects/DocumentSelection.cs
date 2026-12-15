@@ -28,7 +28,9 @@ public sealed record DocumentSelection {
 
     // --- [WRITES]
 
-    public IO<Unit> Restore(RhinoDoc doc) => Clear(doc) >> Select(doc, static state => state);
+    public IO<Unit> Restore(RhinoDoc doc) => Clear(doc) >> Select(doc);
+
+    public IO<Unit> Select(RhinoDoc doc) => Select(doc, static state => state);
 
     public IO<Unit> Unselect(RhinoDoc doc) => Select(doc, static _ => ObjectSelection.Unselected);
 

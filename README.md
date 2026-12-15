@@ -174,7 +174,7 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
-- Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `nx upgrade` moves
+- Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
 - .NET Metal projects build as `net11.0-macos` apps after `dev-setup workloads` installs the pinned macOS workload
 - C++ Metal CTest suites enter the graph after `nx run-many -t configure -c xcode` configures the Xcode presets

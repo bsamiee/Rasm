@@ -192,7 +192,7 @@ Rhino SDK packages build on every OS with no Rhino installed, and the installed 
 
 ```xml
 <PropertyGroup Label="Rhino SDK">
-    <RhinoSdkLine>[9.2.26342.13001, 9.3)</RhinoSdkLine>
+    <RhinoSdkLine>[9.3.26342.14001-rc, 9.4)</RhinoSdkLine>
     <RhinoSdkVersion>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0])</RhinoSdkVersion>
     <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
     <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>

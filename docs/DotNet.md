@@ -285,7 +285,7 @@ Rhino host harness:
 - `Headless` suites skip tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
-- Installed Rhino matches the major and build of the `RhinoSdkLine` lower bound, and projects compile against SDK packages alone
+- The host requires the same major as `RhinoSdkLine` and a build at least as recent as its lower bound. Projects compile against SDK packages alone
 - Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 - Headless and Interface test runs collect a hang dump when a native call stops responding
@@ -354,7 +354,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then run the forced restore of `Workspace.slnx` for SDK-implicit packages
-3. Move `RhinoSdkLine` past its upper bound by hand once a new Rhino line publishes both SDKs, then run `nx upgrade rasm`
+3. Advance `RhinoSdkLine` once RhinoCommon, Grasshopper and Grasshopper2 share a published build. Match the host script references and run `nx upgrade rasm`. A newer desktop build can run against those references
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`

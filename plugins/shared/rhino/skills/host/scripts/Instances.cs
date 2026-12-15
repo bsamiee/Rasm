@@ -1,9 +1,9 @@
 #!/usr/bin/env -S dotnet --
-#:package Grasshopper@9.2.26342.13001
-#:package Grasshopper2@9.2.26342.13001
+#:package Grasshopper@9.3.26342.14001-rc
+#:package Grasshopper2@9.3.26342.14001-rc
 #:package LanguageExt.Core@5.0.0-beta-78
 #:package ModelContextProtocol.Core@2.4.1
-#:package RhinoCommon@9.2.26342.13001
+#:package RhinoCommon@9.3.26342.14001-rc
 #:property ImportDirectoryBuildTargets=false
 #:property ManagePackageVersionsCentrally=false
 #:property PublishAot=false
@@ -45,7 +45,7 @@ internal sealed partial class Wire : JsonSerializerContext;
 
 internal static class Listing {
     public static void Print(IReadOnlyDictionary<int, string> slots) => Console.Write(string.Join('\n', [
-        Line($"Rhino {RhinoApp.ExeVersion}", RhinoApp.IsPreRelease ? "pre-release" : null, $"Process ID {Environment.ProcessId}"),
+        Line($"Rhino {RhinoApp.Version}", RhinoApp.IsPreRelease ? "pre-release" : null, $"Process ID {Environment.ProcessId}"),
         .. Section("Documents", RhinoDoc.OpenDocuments().Select(document => Line(
             Entry(document.Name, document.Modified),
             TryGetPortFor(host: null, document, out int port) && slots.TryGetValue(port, out string? slot) ? $"slot={slot}" : null,

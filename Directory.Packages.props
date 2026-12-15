@@ -54,7 +54,7 @@
         <PackageVersion Include="Grasshopper"                                             Version="$(RhinoSdkLine)" />                   <!-- Grasshopper 1 reference assemblies Grasshopper and GH_IO -->
         <PackageVersion Include="Grasshopper2"                                            Version="$(RhinoSdkLine)" />                   <!-- Grasshopper 2 reference assemblies Grasshopper2 and GrasshopperIO -->
         <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                             <!-- Compiles calls to internal and private members of a referenced assembly -->
-        <PackageVersion Include="Rhino3dm"                                                Version="9.2.0-beta.2" />                      <!-- Reads and writes 3dm files through openNURBS with no Rhino installed -->
+        <PackageVersion Include="Rhino3dm"                                                Version="9.3.0-beta.0" />                      <!-- Reads and writes 3dm files through openNURBS with no Rhino installed -->
         <PackageVersion Include="RhinoCommon"                                             Version="$(RhinoSdkLine)" />                   <!-- Rhino SDK reference assemblies RhinoCommon, Rhino.UI, and Eto for building plug-ins without Rhino -->
     </ItemGroup>
 
