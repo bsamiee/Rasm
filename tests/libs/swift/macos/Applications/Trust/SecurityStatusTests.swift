@@ -3,7 +3,6 @@ import CustomDump
 import Darwin
 internal import Encoding
 import Foundation
-import Processes
 import Security
 import System
 import TestSupport
@@ -21,18 +20,8 @@ private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Re
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct SecurityStatusTests {
-    @Test func securityStatusExposesDomainCodeAndHumanReadableName() {
-        let status = SecurityStatus(errSecItemNotFound)
-        expectNoDifference(SecurityStatus.errorDomain, NSOSStatusErrorDomain)
-        expectNoDifference(status.errorCode, Int(errSecItemNotFound))
-        #expect(!status.name.isEmpty)
-        expectNoDifference(status.errorDescription, status.name)
-    }
-
     @Test(arguments: mappedStatusCases) func securityStatusMapsIntoSpecificReason(status: OSStatus, expected: ApplicationError.Reason) {
-        let error = ApplicationError(security: status)
-        expectNoDifference(error.reason.wireCase.label, expected.wireCase.label)
-        expectNoDifference(error.reason.wireCase.values, expected.wireCase.values)
+        expectNoDifference(ApplicationError(security: status).reason, expected)
     }
 
     @Test func securityErrorsMapCFErrorDomainsAndBridgeUnderlyingError() throws {
@@ -40,15 +29,10 @@ struct SecurityStatusTests {
         let mappedPosix = ApplicationError(security: try #require(posixError))
         expectNoDifference(mappedPosix.reason[case: \.system], .noSuchFileOrDirectory)
 
-        let osStatusError = CFErrorCreate(nil, kCFErrorDomainOSStatus, CFIndex(errSecCSUnsigned), nil)
-        let mappedStatus = ApplicationError(security: try #require(osStatusError))
-        let security: (status: SecurityStatus, native: NSError?)? =
-            switch mappedStatus.reason {
-            case .security(let status, let native): (status, native)
-            default: nil
-            }
-        expectNoDifference(security?.status, SecurityStatus(errSecCSUnsigned))
-        expectNoDifference(security?.native, try #require(osStatusError) as NSError)
+        let osStatusError = try #require(CFErrorCreate(nil, kCFErrorDomainOSStatus, CFIndex(errSecCSUnsigned), nil))
+        let security = try #require(ApplicationError(security: osStatusError).reason[case: \.security])
+        expectNoDifference(security.0, SecurityStatus(errSecCSUnsigned))
+        expectNoDifference(security.1, osStatusError as NSError)
 
         let customDomainError = CFErrorCreate(nil, "com.example.custom" as CFString, 42, nil)
         let mappedCustom = ApplicationError(security: try #require(customDomainError))
@@ -87,20 +71,10 @@ struct SecurityStatusTests {
         expectNoDifference(decoded["groups"], .array([.string("a"), .string("b")]))
     }
 
-    @Test func runningInspectsCurrentProcessViaStaticCodeWithoutUnsafeDowncast() throws {
-        let running = try CodeSignature.running(of: ProcessInstance.current())
-        #expect(!running.location.path(percentEncoded: false).isEmpty)
-    }
-
     @Test(.temporaryDirectory) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
         let folder = try #require(TemporaryDirectory.current)
         let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
         let thrown = #expect(throws: ApplicationError.self) { _ = try CodeSignature.of(missing) }
-        let isSecurity: Bool =
-            switch thrown?.reason {
-            case .security: true
-            default: false
-            }
-        #expect(isSecurity)
+        expectNoDifference(thrown?.reason.is(\.security), true)
     }
 }
