@@ -126,7 +126,7 @@ auto set_surface_indicators(std::optional<const bool&> shown) -> bool {
 }
 
 auto world_axes_icon() -> rasm_rhino_world_axes_icon {
-    const CRhinoAppAppearanceSettings& settings = RhinoApp().AppSettings().AppearanceSettings();
+    const CRhinoAppSettings& settings = RhinoApp().AppSettings();
     return rasm_rhino_world_axes_icon{.axis_length = settings.WorldCoordIconAxisSize(), .label_radius = settings.WorldCoordIconLabelSize()};
 }
 

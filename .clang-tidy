@@ -83,6 +83,8 @@ Checks:
     - -readability-redundant-qualified-alias
     # `custom-const-cast` exempts a cast passed straight to a function or member a system header declares
     - -cppcoreguidelines-pro-type-const-cast
+    # `custom-untested-downcast` reports a downcast no type test guards, as `custom-rtti` refuses the `dynamic_cast` this check asks for
+    - -cppcoreguidelines-pro-type-static-cast-downcast
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
     # `performance-unnecessary-value-param` reports a parameter moved into a designated initializer of a type-dependent braced list as only read, and no option exempts that form
@@ -213,6 +215,19 @@ CustomChecks:
       Diagnostic:
           - BindName: query
             Message: 'Run-time type query, fold a variant through its `visit` member or dispatch through a virtual member'
+    # A system header hierarchy answers its own type query, so a downcast in the arm that query guards holds
+    - Name: untested-downcast
+      Query: |-
+          let object ignoringParenImpCasts(expr(anyOf(declRefExpr(to(varDecl().bind("object"))), memberExpr(member(fieldDecl().bind("object"))))))
+          let same ignoringParenImpCasts(expr(anyOf(declRefExpr(to(varDecl(equalsBoundNode("object")))), memberExpr(member(fieldDecl(equalsBoundNode("object")))))))
+          let query callExpr(callee(functionDecl(isExpansionInSystemHeader())), anyOf(cxxMemberCallExpr(onImplicitObjectArgument(same)), hasAnyArgument(same)))
+          let tested expr(anyOf(query, hasDescendant(query)))
+          let cast stmt(anyOf(equalsBoundNode("downcast"), hasDescendant(stmt(equalsBoundNode("downcast")))))
+          let guarded anyOf(hasAncestor(conditionalOperator(hasCondition(tested), hasTrueExpression(cast))), hasAncestor(ifStmt(hasCondition(tested), hasThen(cast))), hasAncestor(binaryOperator(hasOperatorName("&&"), hasLHS(tested), hasRHS(cast))))
+          match cxxStaticCastExpr(hasCastKind("CK_BaseToDerived"), unless(isInTemplateInstantiation()), expr().bind("downcast"), unless(allOf(hasSourceExpression(object), guarded))).bind("cast")
+      Diagnostic:
+          - BindName: cast
+            Message: 'Downcast through `static_cast` with no type test of the same object guarding it, test it through the type query its system header declares or fold a variant through its `visit` member'
     # SDK lookups return `const` objects the SDK takes back as mutable pointers, so the cast sits in that argument
     - Name: const-cast
       Query: |-
@@ -283,9 +298,16 @@ CustomChecks:
       Diagnostic:
           - BindName: access
             Message: 'Union member access outside a C declaration, hold the cases in a `std::variant` and fold it through its `visit` member'
+    # A sequence built from a count with no tuple size behind it, read by a function indexing nothing, instantiates one entity per index where no pack exists to index or bind
     - Name: index-sequence
       Query: |-
-          match typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::integer_sequence", "::std::index_sequence", "::std::make_index_sequence", "::std::make_integer_sequence", "::std::index_sequence_for")))))).bind("sequence")
+          let sequence namedDecl(hasAnyName("::std::integer_sequence", "::std::index_sequence", "::std::make_index_sequence", "::std::make_integer_sequence", "::std::index_sequence_for"))
+          let sized namedDecl(hasAnyName("::std::tuple_size", "::std::tuple_size_v", "::std::variant_size", "::std::variant_size_v", "::std::extent", "::std::extent_v"))
+          let counted typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::make_index_sequence", "::std::make_integer_sequence"))))), unless(hasDescendant(expr(anyOf(declRefExpr(to(sized)), unresolvedLookupExpr(hasAnyDeclaration(sized)))))), unless(hasDescendant(typeLoc(loc(qualType(hasDeclaration(sized)))))))
+          let access stmt(anyOf(arraySubscriptExpr(), cxxOperatorCallExpr(hasOverloadedOperatorName("[]")), callExpr(callee(functionDecl(hasAnyName("::std::get", "::std::get_if")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasAnyName("::std::get", "::std::get_if"))))))
+          let element typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::tuple_element", "::std::tuple_element_t", "::std::variant_alternative", "::std::variant_alternative_t"))))))
+          let generated typeLoc(hasAncestor(parmVarDecl(hasDeclContext(functionDecl(hasBody(stmt(unless(hasDescendant(access)), unless(hasDescendant(element)))))))))
+          match typeLoc(loc(qualType(hasDeclaration(sequence))), unless(counted), unless(generated)).bind("sequence")
       Diagnostic:
           - BindName: sequence
             Message: 'Pack expanded through an index sequence, index the pack or bind a structured binding pack'
@@ -328,7 +350,7 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
-    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, a caller of a lambda states its parameters, a function type inside a parameter takes the parameters of the function it binds, and a Core Foundation object (a pointer to a record ARC bridges) is a reference its nullability qualifies
+    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, a caller of a lambda states its parameters, a function type inside a parameter takes the parameters of the function it binds, a Core Foundation object (a pointer to a record ARC bridges) is a reference its nullability qualifies, a lambda returning a reference's address or a released owner as a system header class, or a bridged Objective-C object, hands its caller the pointer a host reads, and a function whose address is taken returning a system header class fills a host's function pointer
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType(unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
@@ -340,7 +362,15 @@ CustomChecks:
           let lent anyOf(refersToType(referenceType()), refersToType(hasDeclaration(namedDecl(hasAnyName("::std::reference_wrapper", "::std::span")))))
           let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(borrow, hasTemplateArgument(0, lent))))), returns(templateSpecializationType(hasDeclaration(borrow), hasTemplateArgument(0, lent)))))))
           match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(lifted)).bind("parameter")
-          match functionDecl(signature, returns(pointer)).bind("return")
+          let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
+          let parameter ignoringParenImpCasts(declRefExpr(to(parmVarDecl(hasType(referenceType())))))
+          let owned ignoringParenImpCasts(expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(parameter)), callExpr(callee(functionDecl(hasName("::std::addressof"))), hasArgument(0, parameter)), cxxMemberCallExpr(callee(cxxMethodDecl(hasName("release"), ofClass(hasName("::std::unique_ptr"))))))))
+          let bridged ignoringParenImpCasts(explicitCastExpr(hasSourceExpression(hasType(qualType(hasCanonicalType(objcObjectPointerType()))))))
+          let projection cxxMethodDecl(ofClass(isLambda()), anyOf(allOf(returns(pointsTo(foreign)), hasBody(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(owned)))))), hasBody(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(bridged)))))))
+          let addressed expr(anyOf(declRefExpr(to(functionDecl(equalsBoundNode("function")))), unresolvedLookupExpr(hasAnyDeclaration(functionTemplateDecl(has(functionDecl(equalsBoundNode("function"))))))))
+          let taken expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(ignoringParens(addressed))), implicitCastExpr(hasCastKind("CK_FunctionToPointerDecay"), hasSourceExpression(ignoringParens(addressed)), unless(hasParent(callExpr())))))
+          let factory functionDecl(returns(pointsTo(foreign)), hasAncestor(translationUnitDecl(hasDescendant(expr(taken)))))
+          match functionDecl(functionDecl().bind("function"), signature, returns(pointer), unless(projection), unless(factory)).bind("return")
       Diagnostic:
           - BindName: parameter
             Message: 'Pointer parameter, take a reference, `std::optional<T&>`, or a view'
@@ -438,13 +468,14 @@ CustomChecks:
       Diagnostic:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
-    # Host callbacks override a system header method or, in a template over a parameter base, one unknown until instantiation
+    # Host callbacks override a system header method or, in a template over a parameter base, one unknown until instantiation, a member reading its own system header base through a non-`void` member receives the input a modal call returns, and lambdas inside either read at that entry
     - Name: ambient-input
       Query: |-
           let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), forEachOverridden(forEachOverridden(isExpansionInSystemHeader())), allOf(isOverride(), unless(forEachOverridden(anything())))))))
           let monitor blockDecl(hasAncestor(objcMessageExpr(callee(objcMethodDecl(isExpansionInSystemHeader())))))
           let release cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), hasParameter(0, hasType(pointerType())), returns(voidType()), isNoThrow())
-          let site stmt(unless(forCallable(anyOf(entry, monitor, release))), unless(isInTemplateInstantiation()))
+          let driver cxxMethodDecl(hasBody(hasDescendant(cxxMemberCallExpr(onImplicitObjectArgument(ignoringParenImpCasts(cxxThisExpr())), callee(cxxMethodDecl(isExpansionInSystemHeader(), unless(returns(voidType()))))))))
+          let site stmt(unless(forCallable(anyOf(monitor, release))), unless(hasAncestor(functionDecl(anyOf(entry, driver)))), unless(isInTemplateInstantiation()))
           match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::secure_getenv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
           match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), site).bind("read")
           match objcMessageExpr(isClassMessage(), anyOf(allOf(hasReceiverType(asString("NSDate")), hasAnySelector("date", "now")), allOf(hasReceiverType(asString("NSProcessInfo")), hasSelector("processInfo")), allOf(hasReceiverType(asString("NSLocale")), hasAnySelector("currentLocale", "autoupdatingCurrentLocale", "preferredLanguages")), allOf(hasReceiverType(asString("NSTimeZone")), hasAnySelector("localTimeZone", "systemTimeZone", "defaultTimeZone")), allOf(hasReceiverType(asString("NSUserDefaults")), hasSelector("standardUserDefaults"))), site).bind("read")
@@ -745,6 +776,7 @@ CustomChecks:
       Diagnostic:
           - BindName: call
             Message: 'Fallback is built while the value is present, build it in the arm of a conditional that reads it'
+    # An address read from a tested optional or expected stays `held ? &*held : nullptr`, as `transform` takes `std::addressof` only through a lambda, so the `transform` and `value_or(nullptr)` spelling of it reports here
     - Name: tested-optional
       Query: |-
           let user unless(isExpansionInSystemHeader())
@@ -765,13 +797,16 @@ CustomChecks:
           let owning qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(hasAnyName("::std::basic_string", "::std::vector", "::std::map", "::std::shared_ptr", "::std::unique_ptr", "::std::function"))))))
           let dynamic expr(anyOf(callExpr(), objcMessageExpr(), cxxNewExpr(), lambdaExpr(), cxxConstructExpr(hasType(owning)), declRefExpr(to(varDecl())), memberExpr()))
           let constant expr(unless(dynamic), unless(hasDescendant(dynamic)))
-          let applied ignoringImplicit(ignoringParens(expr(anyOf(callExpr(unless(cxxOperatorCallExpr()), unless(cxxMemberCallExpr()), argumentCountIs(1), hasArgument(0, bare)), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), argumentCountIs(2), hasArgument(1, bare))))))
+          let applied ignoringImplicit(ignoringParens(expr(anyOf(callExpr(unless(cxxOperatorCallExpr()), unless(cxxMemberCallExpr()), unless(callee(functionDecl(hasName("::std::addressof")))), argumentCountIs(1), hasArgument(0, bare)), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), argumentCountIs(2), hasArgument(1, bare))))))
           let taken expr(anyOf(bare, applied))
           match conditionalOperator(user, unless(isInTemplateInstantiation()), unless(hasType(qualType(anyOf(optional, expected)))), anyOf(allOf(hasCondition(present), hasTrueExpression(taken), hasFalseExpression(constant)), allOf(hasCondition(absent), hasFalseExpression(taken), hasTrueExpression(constant)))).bind("fold")
           let reached expr(anyOf(read, hasDescendant(read)))
           let errored expr(anyOf(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("error"))), onImplicitObjectArgument(same)), hasDescendant(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("error"))), onImplicitObjectArgument(same)))))
           let stepped lambdaExpr(hasDescendant(returnStmt(hasReturnValue(ignoringImplicit(conditionalOperator(user, unless(isInTemplateInstantiation()), unless(hasType(qualType(anyOf(optional, expected)))), anyOf(allOf(hasCondition(present), hasTrueExpression(reached), hasFalseExpression(errored)), allOf(hasCondition(absent), hasFalseExpression(reached), hasTrueExpression(errored)))).bind("step"))))))
           match cxxMemberCallExpr(user, callee(cxxMethodDecl(hasAnyName("transform", "and_then"), ofClass(classTemplateSpecializationDecl(hasAnyName("::std::optional", "::std::expected"))))), hasArgument(0, ignoringImplicit(anyOf(stepped, declRefExpr(to(varDecl(hasInitializer(ignoringImplicit(stepped)))))))))
+          let lent ignoringParenImpCasts(declRefExpr(to(parmVarDecl())))
+          let addressing lambdaExpr(hasDescendant(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(ignoringParenImpCasts(expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(lent)), callExpr(callee(functionDecl(hasName("::std::addressof"))), hasArgument(0, lent)))))))))))
+          match cxxMemberCallExpr(user, unless(isInTemplateInstantiation()), callee(cxxMethodDecl(hasName("value_or"))), hasArgument(0, ignoringImplicit(cxxNullPtrLiteralExpr())), onImplicitObjectArgument(ignoringImplicit(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("transform"), ofClass(classTemplateSpecializationDecl(hasAnyName("::std::optional", "::std::expected"))))), hasArgument(0, ignoringImplicit(addressing)))))).bind("address")
       Diagnostic:
           - BindName: map
             Message: 'Optional or expected tested and then read into an outcome of its own kind, map it through `transform` or `and_then` and supply the other arm through `or_else` or `transform_error`'
@@ -779,3 +814,5 @@ CustomChecks:
             Message: 'Optional or expected tested and then read beside a constant fallback, read it through `value_or`, after `transform` when a function takes the value'
           - BindName: step
             Message: 'Expected tested and settled inside a monadic step, return it mapped through `transform` and `or_else` and chain the step through `and_then`'
+          - BindName: address
+            Message: 'Optional or expected turned into a pointer through `transform` and `value_or(nullptr)`, write `held ? &*held : nullptr`'
