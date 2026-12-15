@@ -63,8 +63,9 @@ internal sealed class ViewportArea : IDisposable {
         => from held in _held.ValueIO
            from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
+           from axes in IO.lift(static () => AxesSide)
            let regions = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Map(region => region with {
-               Occupied = region.Occupied + Occupied(held, region),
+               Occupied = region.Occupied + Occupied(held, region, axes),
                Beneath = Some(held.Beneath.Find(region.Key).IfNone(s_unread)),
            }).Strict()
            from kept in _held.SwapIO(prior => prior with { Regions = regions })
@@ -142,15 +143,27 @@ internal sealed class ViewportArea : IDisposable {
     private static unsafe Option<nint> Content(RhinoView view)
         => Native.Value<nint>(view, content => HostNative.rasm_rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
 
+    private static unsafe Option<float> AxesSide
+        => Native.Value<rasm_rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rasm_rhino_world_axes_icon_read(icon)).ToOption()
+            .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
+
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, nint Content)> views)
         => host.Cover(toHashMap(views.AsIterable().Choose(static seat => Optional(Runtime.GetNSObject<NSView>(seat.Value.Content, owns: false)).Map(content => (seat.Key, content)))));
 
-    private static Seq<SKRect> Occupied(Held held, StageRegion region)
+    private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
         => OperatingSystem.IsMacOS() switch {
-            true => held.Views.Find(region.Key).ToSeq().Bind(seat => Subviews(seat.Content, region.Frame)),
+            true => held.Views.Find(region.Key).ToSeq().Bind(seat => Subviews(seat.Content, region.Frame)
+                + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq()),
             false => [],
         };
+
+    private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
+        int bottom = view.ClientRectangle.Height;
+        SKPoint near = At(view, region, new Point2d(0d, bottom - side));
+        SKPoint far = At(view, region, new Point2d(side, bottom));
+        return new SKRect(near.X, near.Y, far.X, far.Y);
+    }
 
     [SupportedOSPlatform("macos")]
     private static Seq<SKRect> Subviews(nint content, SKRect frame)

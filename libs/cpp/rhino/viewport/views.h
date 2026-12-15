@@ -12,6 +12,13 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct rasm_rhino_world_axes_icon {
+    int32_t axis_length;
+    int32_t label_radius;
+} rasm_rhino_world_axes_icon;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [VISIBILITY]
@@ -31,6 +38,8 @@ extern "C" {
 // --- [INDICATORS]
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_world_axes_icon_read(rasm_rhino_world_axes_icon* icon);
 
 // --- [CONTENT]
 

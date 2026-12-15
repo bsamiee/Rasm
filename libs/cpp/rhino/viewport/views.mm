@@ -125,6 +125,11 @@ auto set_surface_indicators(std::optional<const bool&> shown) -> bool {
     return prior;
 }
 
+auto world_axes_icon() -> rasm_rhino_world_axes_icon {
+    const CRhinoAppAppearanceSettings& settings = RhinoApp().AppSettings().AppearanceSettings();
+    return rasm_rhino_world_axes_icon{.axis_length = settings.WorldCoordIconAxisSize(), .label_radius = settings.WorldCoordIconLabelSize()};
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -159,6 +164,10 @@ extern "C" rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, 
 
 extern "C" rasm_rhino_status rasm_rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior) noexcept {
     return values::boundary(values::borrowed(prior), [shown] { return std::expected<bool, values::Rhino_error>{set_surface_indicators(values::borrowed(shown))}; });
+}
+
+extern "C" rasm_rhino_status rasm_rhino_world_axes_icon_read(rasm_rhino_world_axes_icon* icon) noexcept {
+    return values::boundary(values::borrowed(icon), [] { return std::expected<rasm_rhino_world_axes_icon, values::Rhino_error>{world_axes_icon()}; });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content) noexcept {
