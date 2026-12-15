@@ -675,7 +675,10 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                         ),
                     );
                     const configured = yield* this.reply(record);
-                    yield* Effect.forEach(Option.toArray(configured.cleanDead), (argv) => run(argv, { cwd, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+                    yield* configured.cleanDead.pipe(
+                        Option.map((argv) => run(argv, { cwd, stdout: 'inherit', stderr: 'inherit' })),
+                        Effect.transposeOption,
+                    );
                     return configured;
                 }),
             });

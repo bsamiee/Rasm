@@ -18,7 +18,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [08]   | `.config/cmake/package.cmake`                  | Warnings, ARC, dSYMs, lint header units, install, exports, SBOM, CPack       |
 |  [09]   | `.config/cmake/digest.cmake`                   | Interface digest of a header set                                             |
 |  [10]   | `.config/cmake/Findrhino_sdk_cpp.cmake`        | Rhino C++ SDK imported targets and component `Runtime`                       |
-|  [11]   | `assets/sdks/rhino/rhino/cpp/`                 | Native reference copy with Windows libraries, Mac link stubs and Xcode settings |
+|  [11]   | `assets/sdks/rhino/rhino/cpp/`                 | Reference Windows libraries, Mac link stubs, and Xcode settings              |
 |  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt` | Gate, targets, file sets, and links of one member                            |
 |  [13]   | `tests/libs/cpp/<category>/<package>/`         | Suites of one member, `package/` installing and consuming it                 |
 |  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                        |
@@ -94,8 +94,7 @@ Environment variables the flake sets:
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
-- On macOS, enter `nix develop .#rhino` and run `echo "$RHINO_SDK_CPP_ROOT"` to find Forge’s headers, Xcode settings and framework stubs. Link [imported targets](../.config/cmake/Findrhino_sdk_cpp.cmake) such as `rhino_sdk_cpp::RhCore` as [core](../libs/cpp/rhino/core/CMakeLists.txt) does
-- After Forge publishes new SDK pins, run `nix flake update platform`, refresh the shell with `flakenv reload` and configure with `cmake --preset xcode`. The reference copy in `Rasm-Assets` records its downloads in `assets/sdks/rhino/sources.tsv`
+- `RHINO_SDK_CPP_ROOT` names Forge's Rhino C++ headers, Xcode settings, and framework stubs on macOS, which `Findrhino_sdk_cpp.cmake` imports
 
 Each configure preset belongs to one family, a vcpkg triplet chainloading `.config/cmake/toolchains/<family>.cmake`, which includes `clang.cmake` last:
 
@@ -115,7 +114,8 @@ Family toolchains:
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `macos/__config_site` turns on libc++ availability annotations, so `xcode` headers call no symbol the macOS libc++ lacks
 - `macos/project.cmake` runs after each `project()` and sets `-fatal_warnings`, as CMake passes LLD the GNU spelling on macOS
-- `clang.cmake` compiles and links `Release` with ThinLTO where `TOOLCHAIN_LTO_CACHE_DIR` is set, and `package.cmake` passes each member link that cache and its pruning after `TOOLCHAIN_LTO_CACHE_EXPIRATION` seconds unread, so a configure applies a changed value
+- `clang.cmake` compiles and links `Release` with ThinLTO where `TOOLCHAIN_LTO_CACHE_DIR` is set
+- `package.cmake` passes member links that cache and its `TOOLCHAIN_LTO_CACHE_EXPIRATION` pruning, so a configure applies new values
 - `unreal.cmake` compiles as the engine at `UNREAL_ENGINE_ROOT` does (`-fvisibility-ms-compat`, `-fno-rtti`), and preset `unreal` sets its standard
 - `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
@@ -129,6 +129,7 @@ Family toolchains:
 - Features no preset selects install nowhere, and a member reading one adds it to the presets of its family
 - `configuration` names the overlay roots, and root `CMakeLists.txt` reads both keys and makes every overlay file a configure input
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`, through its patches
+- Overlay port `benchmark` pins a Google Benchmark commit until a registry release holds every fix the harness reads
 
 Members take one form, which `libs/cpp/data/handles/CMakeLists.txt` holds:
 
@@ -239,7 +240,7 @@ Clang tooling:
 
 `@rasm/nx-cpp` matches `**/CMakePresets.json`, with `CMakeUserPresets.json` beside it, and builds the graph from CMake's File API:
 - `configure` runs `cmake --preset` with a File API query (codemodel, cmakeFiles, toolchains, cache) and records each reply under Nx workspace data
-- A configure that runs then removes, through `ninja -t cleandead`, every output of an earlier build that no rule of the new build file writes
+- Each configure that runs ends with `ninja -t cleandead`, removing every output no rule of the new build file writes
 - Graph creation reads recorded replies and runs no configure, and a clone or `nx reset` lists no C++ project until `nx run rasm:configure`
 - Projects are `project()` folders with a target and installed overlay ports named by port, and root `rasm` owns tree-wide targets
 - Each visible configure preset holding a project is one Nx configuration, and each visible workflow preset adds one running its own steps
@@ -248,7 +249,7 @@ Clang tooling:
 - Link, compile, object, and order dependencies draw edges, and imported port targets draw an edge to their port
 - Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
 - One Nx run configures each preset once, and a run passing extra arguments configures again
-- Configures warn with the paths of a stale tree (an input vanished, changed, or newly globbed)
+- Configures warn with the paths of a stale tree (an input vanished, changed, or newly globbed), installed ports excluded
 
 Executables are classified once from the link graph:
 - Hosted executables reach a `.metal` source, a Metal, MetalFX, AppKit, or UIKit link, app frameworks, a GPU API, or a `hostPackages` entry
@@ -270,9 +271,9 @@ Executables are classified once from the link graph:
 |  [12]   | `clean`      | `rasm`                        | Build trees and installed ports, `-c cache` adding port staging and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
-- `bench` takes configurations `update` and `smoke`, and tags its project `bench:host` or `bench:headless` by the hosted classification
+- `bench` takes configurations `update`, `paired`, and `smoke`, and tags its project `bench:host` or `bench:headless` by the hosted classification
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out
-- `clean` removes the tree of a recorded preset the presets no longer declare, and with `-c cache` its port staging, and drops the record once the tree is gone
+- `clean` removes the tree of a recorded preset no longer declared, `-c cache` its port staging, and the next graph drops its record
 
 ```sh
 nx run rasm:configure
@@ -362,7 +363,7 @@ Upgrade:
 2. Move a new LLVM major through the `sysroot` row of `flake.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Move overlay port `oidn` to a new release through its `version` and `SHA512`, rebuilding both patches against the new source
-5. Move overlay port `benchmark` to the newest Google Benchmark commit through its `REF`, `SHA512`, and `version-date`, until a registry release holds every fix the harness reads
+5. Move overlay port `benchmark` to the newest Google Benchmark commit through its `REF`, `SHA512`, and `version-date`
 6. Run `nx run rasm:configure`, which configures every tree from scratch once the toolchain identity changed
 
 Add a suite or benchmark:
