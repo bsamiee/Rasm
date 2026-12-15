@@ -21,7 +21,7 @@ from typing import Literal
 lazy import argparse
 lazy from bisect import bisect_left, bisect_right
 lazy from collections import Counter
-lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 lazy from itertools import accumulate, chain, count, dropwhile, groupby, islice, pairwise, starmap, takewhile, zip_longest
 lazy from pkgutil import resolve_name
 lazy import subprocess
@@ -32,6 +32,7 @@ from msgspec.structs import replace
 lazy import anyio
 lazy import anyio.to_process
 lazy import pyromark
+lazy from pyromark.event import Range
 lazy import regex
 lazy import tree_sitter
 lazy from wcwidth import width
@@ -60,8 +61,8 @@ class _Rule(StrEnum):
 type _Span = tuple[int, int]
 type _Edit = tuple[int, int, tuple[str, ...]]
 type _BlockKind = Literal["paragraph", "heading", "fence", "code_block", "table", "html_block", "hr", "front_matter", "definition"]
-type _Table = tuple[_Span, tuple[str, ...], tuple[tuple[_Inline, ...], ...], tuple[int, ...], str]
-type _Parsed = tuple[tuple[_Block, ...], tuple[_Table, ...], tuple[_Inline, ...], tuple[tuple[_Inline, ...], ...], frozenset[int], int | None, tuple[int, ...]]
+type _Event = tuple[object, int, int]
+type _Pending = tuple[str, Literal["paragraph", "heading", "cell"], _Span, int, bool]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -137,6 +138,30 @@ class _Block(msgspec.Struct, frozen=True, gc=False):
     top_level: bool = False
 
 
+class _Table(msgspec.Struct, frozen=True, gc=False):
+    span: _Span
+    alignments: tuple[str, ...]
+    lead: str
+    rows: tuple[tuple[_Inline, ...], ...] = ()
+    lines: tuple[int, ...] = ()
+
+
+class _Parsed(msgspec.Struct, frozen=True, gc=False):
+    starts: tuple[int, ...]
+    stack: tuple[tuple[str, int | None, bool], ...] = (("Root", None, True),)
+    blocks: tuple[_Block, ...] = ()
+    tables: tuple[_Table, ...] = ()
+    inlines: tuple[_Inline, ...] = ()
+    lists: tuple[tuple[_Inline, ...], ...] = ()
+    items: tuple[tuple[_Inline, ...], ...] = ()
+    buffer: tuple[_Event, ...] = ()
+    table: _Table | None = None
+    pending: _Pending | None = None
+    skip: str | None = None
+    timeline: int | None = None
+    verbatim: frozenset[int] = frozenset()
+
+
 class _Markdown(msgspec.Struct, frozen=True, dict=True):
     path: Path
     lines: tuple[_Line, ...]
@@ -175,15 +200,9 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
     foreign: str = ""
 
     def lexed(self, ts: tuple[str, ...], /) -> tuple[tuple[_Code, ...], tuple[_Span, ...]]:
-        match any(line.lstrip().startswith((self.marker, "#!")) or (self.strict and "/" in line) for line in ts):
-            case False:
-                return tuple(_Code(t, n) for n, t in enumerate(ts)), ()
-            case _:
-                pass
         j = "".join(f"{t}\n" for t in ts)
         raw = (masked := self.mask(j) if self.mask else j).encode()
-        parser, query = _ts_engine(self.language, self.query)
-        cap = tree_sitter.QueryCursor(query).captures(parser.parse(raw).root_node)
+        cap = _captures(self.language, self.query)(raw) if any(line.lstrip().startswith((self.marker, "#!")) or (self.strict and "/" in line) for line in ts) else {}
 
         def ok(node: tree_sitter.Node, /) -> bool:
             r, c = node.start_point
@@ -349,182 +368,175 @@ def _applied[D: (_Markdown, _Source)](doc: D, fix: Callable[[D], Iterable[_Edit]
 # --- [MARKDOWN]
 
 
-def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
-    starts = _line_starts(raw)
-    opts = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
-    blocks, tables, inlines, list_firsts = list[_Block](), list[_Table](), list[_Inline](), list[tuple[_Inline, ...]]()
-    stack: list[tuple[str, int | None, bool]] = [("Root", None, True)]
-    list_items, buf, t_rows, t_lines = list[list[_Inline]](), list[tuple[object, int, int]](), list[list[_Inline]](), list[int]()
-    skip: str | None = None
-    inline_meta: tuple[str, Literal["paragraph", "heading", "cell"], _Span, int, bool] | None = None
-    table_head: tuple[_Span, tuple[str, ...], str] | None = None
-    timeline: int | None = None
+def _linked(event: object, /) -> tuple[bool, str, str] | None:
+    match event:
+        case {"Start": {"Link": {"link_type": str(link_type), "dest_url": str(dest)}}}:
+            return False, link_type, dest
+        case {"Start": {"Image": {"link_type": str(link_type), "dest_url": str(dest)}}}:
+            return True, link_type, dest
+        case _:
+            return None
 
-    def linked(ev: object) -> tuple[bool, str, str] | None:
-        match ev:
-            case {"Start": {"Link": {"link_type": str(link_type), "dest_url": str(dest)}}}:
-                return False, link_type, dest
-            case {"Start": {"Image": {"link_type": str(link_type), "dest_url": str(dest)}}}:
-                return True, link_type, dest
-            case _:
-                return None
 
-    def depth(stack: int, row: tuple[object, int, int, tuple[bool, str, str] | None]) -> int:
-        match row:
-            case _, _, _, (image, link_type, _):
-                return (stack << 1) | (image or link_type != "Inline")
-            case {"End": "Link" | "Image"}, _, _, _:
-                return stack >> 1
-            case _:
-                return stack
+def _depth(stack: int, row: tuple[object, int, int, tuple[bool, str, str] | None], /) -> int:
+    match row:
+        case _, _, _, (image, link_type, _):
+            return (stack << 1) | (image or link_type != "Inline")
+        case {"End": "Link" | "Image"}, _, _, _:
+            return stack >> 1
+        case _:
+            return stack
 
-    def operations(ev: object, begin: int, end: int) -> tuple[tuple[int, int, bool], ...]:
-        match ev:
-            case {"Text": _}:
-                return ((begin, end, True),)
-            case {"Start": "Emphasis" | "Strong" as tag}:
-                length = 1 if tag == "Emphasis" else 2
-                return (begin, begin + length, False), (end - length, end, False)
-            case _:
-                return ()
 
-    def separated(previous: tuple[int, int, bool], current: tuple[int, int, bool]) -> bool:
-        return not (previous[2] and current[2] and (previous[1] == current[0] or raw[previous[1] : current[0]] == b"\\"))
+def _operations(event: object, begin: int, end: int, /) -> tuple[tuple[int, int, bool], ...]:
+    match event:
+        case {"Text": _}:
+            return ((begin, end, True),)
+        case {"Start": "Emphasis" | "Strong" as tag}:
+            length = 1 if tag == "Emphasis" else 2
+            return (begin, begin + length, False), (end - length, end, False)
+        case _:
+            return ()
 
-    def flush(tag: str, lb: int | None, *, first: bool) -> tuple[int | None, bool]:
-        kind, span, level, item = inline_meta[1:] if inline_meta is not None else ("paragraph", (0, 0), 0, first)
-        events = tuple(
-            (ev, s - 1 if index == 0 and s > 0 and raw[s - 1] == 92 and isinstance(ev, dict) and "Text" in ev else s, e, linked(ev))
-            for index, (ev, s, e) in enumerate(row for row in buf if not isinstance(row[0], dict) or "TaskListMarker" not in row[0])
-        )
-        buf.clear()
-        match events:
-            case ():
-                inl = _Inline((0, 0), (span[0], span[0]), kind, starts_item=item)
-            case _:
-                start, stop = events[0][1], max(end for _, _, end, _ in events)
-                visible = tuple(islice(accumulate(events, depth, initial=0), len(events)))
-                segments = tuple(operation for (ev, begin, end, _), masked in zip(events, visible) if not masked for operation in operations(ev, begin, end))
-                grouped = accumulate(starmap(separated, pairwise(((0, 0, False), *segments))))
-                targets = tuple((begin, *link) for _, begin, _, link in events if link is not None)
-                inl = _Inline(
-                    (start, stop),
-                    _line_span(raw, starts, start, stop),
-                    kind,
-                    item,
-                    tuple(
-                        sorted(
-                            (first[0], max((part[1] for _, part in group), default=first[1]), first[2])
-                            for _, group in groupby(zip(grouped, segments), key=lambda pair: pair[0])
-                            for first in (next(group)[1],)
-                        )
-                    ),
-                    tuple((begin, end, code) for ev, begin, end, _ in events if isinstance(ev, dict) and isinstance(code := ev.get("Code"), str)),
-                    min((stop, *(begin for begin, _, link_type, _ in targets if link_type in {"Reference", "Collapsed", "Shortcut"}))),
-                    tuple((bisect_right(starts, begin) - 1, f"mailto:{dest}" if not image and link_type == "Email" else dest) for begin, image, link_type, dest in targets),
-                    visible[-1] == 0 and isinstance(last := events[-1][0], dict) and "Text" in last,
+
+def _separated(raw: bytes, previous: tuple[int, int, bool], current: tuple[int, int, bool], /) -> bool:
+    (_, end, text), (start, _, following) = previous, current
+    return not (text and following and (end == start or raw[end:start] == b"\\"))
+
+
+def _inline(raw: bytes, starts: tuple[int, ...], buffer: tuple[_Event, ...], pending: _Pending, /) -> _Inline:
+    _, kind, span, _, item = pending
+    events = tuple(
+        (event, begin - 1 if index == 0 and begin > 0 and raw[begin - 1] == 92 and isinstance(event, dict) and "Text" in event else begin, end, _linked(event))
+        for index, (event, begin, end) in enumerate((event, begin, end) for event, begin, end in buffer if not (isinstance(event, dict) and "TaskListMarker" in event))
+    )
+    match events:
+        case ((_, start, _, _), *_):
+            stop = max(end for _, _, end, _ in events)
+            visible = tuple(islice(accumulate(events, _depth, initial=0), len(events)))
+            segments = tuple(operation for (event, begin, end, _), masked in zip(events, visible) if not masked for operation in _operations(event, begin, end))
+            grouped = accumulate(starmap(partial(_separated, raw), pairwise(((0, 0, False), *segments))))
+            targets = tuple((begin, *link) for _, begin, _, link in events if link is not None)
+            return _Inline(
+                (start, stop),
+                _line_span(raw, starts, start, stop),
+                kind,
+                item,
+                tuple(
+                    sorted(
+                        (begin, max((close for _, (_, close, _) in rest), default=end), text)
+                        for _, group in groupby(zip(grouped, segments), key=lambda pair: pair[0])
+                        for (_, (begin, end, text)), *rest in (tuple(group),)
+                    )
+                ),
+                tuple((begin, end, code) for event, begin, end, _ in events if isinstance(event, dict) and isinstance(code := event.get("Code"), str)),
+                min((stop, *(begin for begin, _, link_type, _ in targets if link_type in {"Reference", "Collapsed", "Shortcut"}))),
+                tuple((bisect_right(starts, begin) - 1, f"mailto:{dest}" if not image and link_type == "Email" else dest) for begin, image, link_type, dest in targets),
+                visible[-1] == 0 and isinstance(last := events[-1][0], dict) and "Text" in last,
+            )
+        case _:
+            return _Inline((0, 0), (span[0], span[0]), kind, starts_item=item)
+
+
+def _introduced(raw: bytes, blocks: tuple[_Block, ...], index: int | None, /) -> tuple[tuple[_Block, ...], str]:
+    match index:
+        case int() if (lead := blocks[index]).kind == "paragraph":
+            return (*blocks[:index], replace(lead, introduces=True), *blocks[index + 1 :]), raw[slice(*lead.inline.span)].decode() if lead.inline else ""
+        case _:
+            return blocks, ""
+
+
+def _flushed(raw: bytes, parsed: _Parsed, /) -> _Parsed:
+    tag, _, first = parsed.stack[-1]
+    pending: _Pending = parsed.pending or ("", "paragraph", (0, 0), 0, first)
+    closing, kind, span, level, item = pending
+    inline, flushed = _inline(raw, parsed.starts, parsed.buffer, pending), replace(parsed, buffer=(), pending=None)
+    match closing, kind, parsed.table:
+        case "", _, _ if inline.span[0] == inline.span[1]:
+            return flushed
+        case _, "cell", _Table(rows=(*rows, row)) as table:
+            return replace(flushed, inlines=(*parsed.inlines, inline), table=replace(table, rows=(*rows, (*row, inline))))
+        case _, "heading" | "paragraph", _:
+            return replace(
+                flushed,
+                inlines=(*parsed.inlines, inline),
+                blocks=(*parsed.blocks, _Block(kind, span if closing else inline.lines, level, item, inline=inline, top_level=len(parsed.stack) == 1)),
+                stack=(*parsed.stack[:-1], (tag, len(parsed.blocks), bool(closing) and first)),
+                items=(*parsed.items[:-1], (*parsed.items[-1], inline)) if kind == "paragraph" and item and parsed.items else parsed.items,
+            )
+        case _:
+            return flushed
+
+
+def _stepped(raw: bytes, parsed: _Parsed, row: tuple[object, Range], /) -> _Parsed:
+    event, at = row
+    start, end = at["start"], at["end"]
+    key, value = next(iter(event.items())) if isinstance(event, dict) else (event, None)
+    name = value if isinstance(value, str) else next((k for k in value if isinstance(k, str)), None) if isinstance(value, dict) else None
+
+    def framed(held: _Parsed, /) -> _Parsed:
+        (tag, last, first), line = held.stack[-1], bisect_right(held.starts, start) - 1
+        match key, name, value:
+            case "End", "Item" | "BlockQuote", _:
+                return replace(held, stack=held.stack[:-1])
+            case "End", "List", _:
+                return replace(held, stack=held.stack[:-1], lists=(*held.lists, held.items[-1]), items=held.items[:-1])
+            case "End", "Table", _ if (table := held.table) is not None:
+                return replace(held, tables=(*held.tables, table), table=None)
+            case "Start", "TableHead" | "TableRow", _ if (table := held.table) is not None:
+                return replace(held, table=replace(table, rows=(*table.rows, ()), lines=(*table.lines, line)))
+            case "Start", "TableCell", _:
+                return replace(held, pending=("TableCell", "cell", (line, 0), 0, False))
+            case "Start", "Item", _:
+                return replace(held, stack=(*held.stack, ("Item", None, True)))
+            case "Start", "List" | "BlockQuote" as container, _:
+                blocks, _ = _introduced(raw, held.blocks, last if container == "List" else None)
+                return replace(held, blocks=blocks, stack=(*held.stack[:-1], (tag, None, False), (container, None, True)), items=(*held.items, ()) if container == "List" else held.items)
+            case "Start", "Heading", {"Heading": {"level": str(rank)}}:
+                return replace(
+                    held, stack=(*held.stack[:-1], (tag, None, False)), pending=("Heading", "heading", _line_span(raw, held.starts, start, end), int(rank.removeprefix("H")), tag == "Item" and first)
                 )
-        match inline_meta is not None, kind:
-            case False, _ if inl.span[0] == inl.span[1]:
-                return lb, first
-            case _, "cell":
-                inlines.append(inl)
-                t_rows[-1].append(inl)
-                return lb, first
-            case closing, "heading" | "paragraph":
-                inlines.append(inl)
-                bspan = span if closing else inl.lines
-                lb, first = len(blocks), closing and first
-                stack[-1] = (tag, lb, first)
-                blocks.append(_Block(kind, bspan, level, item, inline=inl, top_level=len(stack) == 1))
-                match kind, item, list_items:
-                    case "paragraph", True, [*_, held]:
-                        held.append(inl)
-                    case _:
-                        pass
-                return lb, first
-
-    def consume(ev: object, rng: Mapping[str, int]) -> bool:
-        nonlocal skip, inline_meta, t_rows, t_lines, table_head, timeline
-        s, e = rng["start"], rng["end"]
-        key, val = next(iter(ev.items())) if isinstance(ev, dict) else (ev, None)
-        name = val if isinstance(val, str) else next((k for k in val if isinstance(k, str)), None) if isinstance(val, dict) else None
-        tag, lb, first = stack[-1]
-        match skip, inline_meta:
-            case str(held), _:
-                skip = None if key == "End" and name == held else held
-                return True
-            case None, (closing, *_):
-                match key == "End" and name == closing:
-                    case True:
-                        flush(tag, lb, first=first)
-                        inline_meta = None
-                    case False:
-                        buf.append((ev, s, e))
-                    case _:
-                        pass
-                return True
-            case None, None if buf and ((key, name) in {("Rule", None), ("End", "Item")} or (key == "Start" and name in _BLOCK_STARTS)):
-                lb, first = flush(tag, lb, first=first)
-
-        match key, name:
-            case "End", "Item" | "BlockQuote" | "List":
-                stack.pop()
-                list_firsts.extend((tuple(list_items.pop()),) if name == "List" else ())
-            case "End", "Table" if table_head is not None:
-                tables.append((*table_head[:2], tuple(map(tuple, t_rows)), tuple(t_lines), table_head[2]))
-                table_head = None
-            case "Start", "TableHead" | "TableRow":
-                t_rows.append([])
-                t_lines.append(bisect_right(starts, s) - 1)
-            case "Start", "TableCell":
-                inline_meta = ("TableCell", "cell", (bisect_right(starts, s) - 1, 0), 0, False)
-            case "Start", "Item":
-                stack.append(("Item", None, True))
-            case "Start", "List" | "BlockQuote":
-                match name, lb:
-                    case "List", int(index) if blocks[index].kind == "paragraph":
-                        blocks[index] = replace(blocks[index], introduces=True)
-                stack[-1] = (tag, None, False)
-                stack.append((name, None, True))
-                list_items.extend(([],) if name == "List" else ())
-            case "Start", "Heading" | "Paragraph":
-                stack[-1] = (tag, None, False)
-                match val:
-                    case {"Heading": {"level": str(rank)}}:
-                        lvl = int(rank[1])
-                    case _:
-                        lvl = 0
-                inline_meta = (name, "heading" if lvl else "paragraph", _line_span(raw, starts, s, e), lvl, tag == "Item" and first)
-            case ("Start", "Table" | "MetadataBlock" | "CodeBlock" | "HtmlBlock") | ("Rule", _):
-                bkind: _BlockKind = _LEAF_KINDS[name] if name in _LEAF_KINDS else "fence" if isinstance(val, dict) and isinstance(val.get("CodeBlock"), dict) else "code_block"
-                lead = ""
-                match bkind, lb:
-                    case "table", int(index) if (prev := blocks[index]).kind == "paragraph":
-                        blocks[index] = replace(prev, introduces=True)
-                        lead = raw[slice(*prev.inline.span)].decode() if prev.inline else ""
-                span = _line_span(raw, starts, s, e)
-                stack[-1] = (tag, len(blocks), False)
-                blocks.append(_Block(bkind, span, starts_item=tag == "Item" and first, top_level=len(stack) == 1))
-                match bkind, val:
+            case "Start", "Heading" | "Paragraph" as opened, _:
+                return replace(held, stack=(*held.stack[:-1], (tag, None, False)), pending=(opened, "paragraph", _line_span(raw, held.starts, start, end), 0, tag == "Item" and first))
+            case ("Start", "Table" | "MetadataBlock" | "CodeBlock" | "HtmlBlock", _) | ("Rule", _, _):
+                kind: _BlockKind = _LEAF_KINDS[name] if name in _LEAF_KINDS else "fence" if isinstance(value, dict) and isinstance(value.get("CodeBlock"), dict) else "code_block"
+                span = _line_span(raw, held.starts, start, end)
+                blocks, lead = _introduced(raw, held.blocks, last if kind == "table" else None)
+                entered = replace(held, blocks=(*blocks, _Block(kind, span, starts_item=tag == "Item" and first, top_level=len(held.stack) == 1)), stack=(*held.stack[:-1], (tag, len(blocks), False)))
+                match kind, value:
                     case "table", {"Table": tuple(alignments)}:
-                        t_rows, t_lines, table_head = [], [], (span, tuple(map(str, alignments)), lead)
-                    case "html_block", _ if len(stack) == 1 and raw[s:e].strip() == b"<!-- timeline -->":
-                        timeline = span[1]
-                        return False
+                        return replace(entered, table=_Table(span, tuple(map(str, alignments)), lead))
+                    case "html_block", _ if len(held.stack) == 1 and raw[start:end].strip() == b"<!-- timeline -->":
+                        return replace(entered, timeline=span[1])
                     case _:
-                        skip = name
+                        return replace(entered, skip=name)
             case _ if tag == "Item":
-                buf.append((ev, s, e))
-        return True
+                return replace(held, buffer=(*held.buffer, (event, start, end)))
+            case _:
+                return held
 
-    all(starmap(consume, pyromark.events_with_range(source, options=opts)))
-    limit = len(starts) if timeline is None else timeline
-    refs = pyromark.reference_definitions(source, options=opts).values() if "]:" in source else ()
-    defs = tuple(_Block("definition", sp, top_level=True) for e in refs if (sp := _line_span(raw, starts, e["span"]["start"], e["span"]["end"]))[1] <= limit)
-    ordered = tuple(sorted((*blocks, *defs), key=lambda b: b.span))
-    verbatim = frozenset(n for b in ordered if b.kind in {"fence", "code_block", "definition"} for n in range(b.span[0] + (b.kind == "fence"), b.span[1] - (b.kind == "fence")))
-    return ordered, tuple(tables), tuple(inlines), tuple(list_firsts), verbatim, timeline, starts
+    match parsed:
+        case _Parsed(timeline=int()):
+            return parsed
+        case _Parsed(skip=str(skipped)):
+            return replace(parsed, skip=None if key == "End" and name == skipped else skipped)
+        case _Parsed(pending=(closing, *_)):
+            return _flushed(raw, parsed) if key == "End" and name == closing else replace(parsed, buffer=(*parsed.buffer, (event, start, end)))
+        case _Parsed(buffer=(_, *_)) if (key, name) in {("Rule", None), ("End", "Item")} or (key == "Start" and name in _BLOCK_STARTS):
+            return framed(_flushed(raw, parsed))
+        case _:
+            return framed(parsed)
+
+
+def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
+    options = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
+    parsed = reduce(partial(_stepped, raw), pyromark.events_with_range(source, options=options), _Parsed(_line_starts(raw)))
+    limit = len(parsed.starts) if parsed.timeline is None else parsed.timeline
+    references = pyromark.reference_definitions(source, options=options).values() if "]:" in source else ()
+    definitions = (_Block("definition", span, top_level=True) for found in references if (span := _line_span(raw, parsed.starts, found["span"]["start"], found["span"]["end"]))[1] <= limit)
+    blocks = tuple(sorted((*parsed.blocks, *definitions), key=lambda block: block.span))
+    verbatim = frozenset(n for block in blocks if block.kind in {"fence", "code_block", "definition"} for n in range(block.span[0] + (block.kind == "fence"), block.span[1] - (block.kind == "fence")))
+    return replace(parsed, blocks=blocks, verbatim=verbatim)
 
 
 def _plain(raw: bytes, inline: _Inline, *, entry: bool, rewrite: Callable[[str], str] = _strip_emoji) -> str:
@@ -540,7 +552,7 @@ def _leader(text: str, inline: _Inline) -> re.Match[str] | None:
 
 
 def _inline_edit(doc: _Markdown, inline: _Inline, text: str) -> _Edit:
-    (s, e), starts = inline.lines, doc.parsed[6]
+    (s, e), starts = inline.lines, doc.parsed.starts
     end_b = starts[e] - 1 if e < len(starts) else len(doc.raw)
     return s, e, tuple(f"{doc.raw[starts[s] : inline.span[0]].decode()}{text}{doc.raw[inline.span[1] : end_b].decode()}".split("\n"))
 
@@ -555,10 +567,11 @@ def _table_codes(path: Path, col: str, keep: Callable[[str, dict[str, str]], boo
     raw = source.encode()
     return tuple(
         code
-        for _, _, (header, *rows), _, lead in _parse_markdown(source, raw)[1]
-        for columns in (tuple(raw[c.span[0] : c.span[1]].decode() for c in header),)
+        for table in _parse_markdown(source, raw).tables
+        for header, *rows in (table.rows,)
+        for columns in (tuple(raw[slice(*c.span)].decode() for c in header),)
         for row in rows
-        if col in (cells := dict(zip(columns, row))) and keep(lead, {k: raw[v.span[0] : v.span[1]].decode() for k, v in cells.items()})
+        if col in (cells := dict(zip(columns, row))) and keep(table.lead, {k: raw[slice(*v.span)].decode() for k, v in cells.items()})
         for _, _, code in cells[col].codes
     )
 
@@ -581,7 +594,7 @@ def _section_order(root: Path, /) -> frozendict[str, int]:
 def _leaders(doc: _Markdown) -> Iterator[_Edit]:
     return (
         _inline_edit(doc, inline, f"{label}: {lead.string[lead.end() :]}")
-        for firsts in doc.parsed[3]
+        for firsts in doc.parsed.lists
         for cards in (count(1),)
         for inline in firsts
         if (lead := _leader(doc.raw[slice(*inline.span)].decode(), inline)) is not None
@@ -593,7 +606,7 @@ def _leaders(doc: _Markdown) -> Iterator[_Edit]:
 def _headings(doc: _Markdown) -> Iterator[_Edit]:
     heads = tuple(
         (block, inline)
-        for block in doc.parsed[0]
+        for block in doc.parsed.blocks
         if block.top_level and block.level in {2, 3} and (inline := block.inline) and inline.span[0] < inline.span[1] and tuple(code[:2] for code in inline.codes) != (inline.span,)
     )
 
@@ -611,21 +624,20 @@ def _headings(doc: _Markdown) -> Iterator[_Edit]:
 
 def _tables(doc: _Markdown) -> Iterator[_Edit]:
     def formatted(table: _Table) -> _Edit:
-        span, alignments, rows, _, _ = table
-        head, *body = rows
+        head, *body = table.rows
         headers = [_plain(doc.raw, c, entry=False, rewrite=lambda t: _label(t) if t.strip() else t) for c in head]
-        cells, aligns = [[_plain(doc.raw, c, entry=True) for c in row] for row in body], [_ALIGNS.get(a, (":-", "<")) for a in alignments]
+        cells, aligns = [[_plain(doc.raw, c, entry=True) for c in row] for row in body], [_ALIGNS.get(a, (":-", "<")) for a in table.alignments]
         idx = headers[:1] == ["[INDEX]"]
         headers, aligns, cells = (headers[1:], aligns[1:], [r[1:] for r in cells]) if idx else (headers, aligns, cells)
         num = idx or len(cells) > 1
         grid = [[_UNESCAPED_PIPE.sub(lambda m: f"{m[0][:-1]}\\|", c) for c in r] for r in ([["[INDEX]", *headers], *([f"[{n:02}]", *r] for n, r in enumerate(cells, 1))] if num else [headers, *cells])]
         delims = [(":-:", "^"), *aligns] if num else aligns
         widths = [max(len(d), *map(_display_width, col)) for (d, _), col in zip(delims, zip(*grid))]
-        ind = (first := doc.texts[span[0]])[: len(first) - len(first.lstrip(" >"))]
+        ind = (first := doc.texts[table.span[0]])[: len(first) - len(first.lstrip(" >"))]
         hdr, *brows = (f"{ind}| {' | '.join(format(c, f'{sp}{w + len(c) - _display_width(c)}') for (_, sp), c, w in zip(delims, row, widths))} |" for row in grid)
-        return (*span, (hdr, f"{ind}| {' | '.join(d.replace('-', '-' * (w - len(d) + 1)) for (d, _), w in zip(delims, widths))} |", *brows))
+        return (*table.span, (hdr, f"{ind}| {' | '.join(d.replace('-', '-' * (w - len(d) + 1)) for (d, _), w in zip(delims, widths))} |", *brows))
 
-    return (formatted(table) for table in doc.parsed[1] if not _excess(doc.texts, table[3]))
+    return (formatted(table) for table in doc.parsed.tables if not _excess(doc.texts, table.lines))
 
 
 def _spacing(doc: _Markdown) -> Iterator[_Edit]:
@@ -635,17 +647,18 @@ def _spacing(doc: _Markdown) -> Iterator[_Edit]:
         part = doc.texts[s:e]
         return s, e, part if any(map(str.strip, part)) else ("",) * blanks
 
-    return starmap(edit, pairwise((None, *doc.parsed[0], None)))
+    return starmap(edit, pairwise((None, *doc.parsed.blocks, None)))
 
 
 # --- [SOURCE]
 
 
 @cache
-def _ts_engine(language: str, query: str) -> tuple[tree_sitter.Parser, tree_sitter.Query]:
+def _captures(language: str, query: str) -> Callable[[bytes], dict[str, list[tree_sitter.Node]]]:
     mod, _, attr = language.partition(":")
     ptr: object = resolve_name(f"tree_sitter_{mod}:{attr or 'language'}")()
-    return tree_sitter.Parser(lang := tree_sitter.Language(ptr)), tree_sitter.Query(lang, query)
+    parser, compiled = tree_sitter.Parser(lang := tree_sitter.Language(ptr)), tree_sitter.Query(lang, query)
+    return lambda raw: tree_sitter.QueryCursor(compiled).captures(parser.parse(raw).root_node)
 
 
 def _beside(pattern: re.Pattern[str], doc: _Source, a: int, b: int, *, below: bool, pred: Callable[[_Code], bool] | None = None) -> bool:
@@ -762,14 +775,16 @@ def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
-    lambda d: ((n, n + 1, (t.rstrip(),)) for n, t in enumerate(d.texts[: d.parsed[5]]) if n not in d.parsed[4]),
+    lambda d: ((n, n + 1, (t.rstrip(),)) for n, t in enumerate(d.texts[: d.parsed.timeline]) if n not in d.parsed.verbatim),
     lambda d: (
-        _inline_edit(d, i, re.sub(r"[ \t]*\\?\n(?:[ \t]*>[ \t]?)*[ \t]*", " ", d.raw[i.span[0] : i.span[1]].decode())) for i in d.parsed[2] if i.kind == "paragraph" and i.lines[1] - i.lines[0] > 1
+        _inline_edit(d, i, re.sub(r"[ \t]*\\?\n(?:[ \t]*>[ \t]?)*[ \t]*", " ", d.raw[i.span[0] : i.span[1]].decode()))
+        for i in d.parsed.inlines
+        if i.kind == "paragraph" and i.lines[1] - i.lines[0] > 1
     ),
-    lambda d: (_inline_edit(d, i, _plain(d.raw, i, entry=i.starts_item)) for i in d.parsed[2] if i.kind != "cell" and i.span[0] < i.span[1]),
+    lambda d: (_inline_edit(d, i, _plain(d.raw, i, entry=i.starts_item)) for i in d.parsed.inlines if i.kind != "cell" and i.span[0] < i.span[1]),
     _leaders,
     _headings,
-    lambda d: (_inline_edit(d, i, f"{t}:") for b in d.parsed[0] if b.introduces and (i := b.inline) and not i.links and re.fullmatch(r"\[[A-Z_]+\]", t := d.raw[i.span[0] : i.span[1]].decode())),
+    lambda d: (_inline_edit(d, i, f"{t}:") for b in d.parsed.blocks if b.introduces and (i := b.inline) and not i.links and re.fullmatch(r"\[[A-Z_]+\]", t := d.raw[i.span[0] : i.span[1]].decode())),
     _tables,
     _spacing,
 )
@@ -785,94 +800,98 @@ _SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
 )
 
 
+def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_Finding, ...]]:
+    doc = reduce(_applied, _MD_FIXES, _Markdown(path, tuple(map(_Line, texts, count()))))
+    blocks, tables, inlines = doc.parsed.blocks, doc.parsed.tables, doc.parsed.inlines
+    titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
+    return doc, (
+        *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
+        *(_Finding(n, _Rule.H1_LABEL, doc.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
+        *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(doc.texts[n].lstrip()))),
+        *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (path.parent / t).exists()),
+        *(_Finding(n, _Rule.CELLS) for table in tables for n in _excess(doc.texts, table.lines)),
+        *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(doc.texts[i.lines[0]]) > _COLUMNS),
+        *(_Finding(table.span[0], _Rule.TABLE_WIDTH) for table in tables if any(_display_width(t) > _COLUMNS for t in doc.texts[slice(*table.span)])),
+        *(
+            finding
+            for inline in inlines
+            for begin, end in (inline.span,)
+            if begin < end
+            for text in (doc.raw[begin:end].decode(),)
+            for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
+            for finding in _worded(
+                inline.lines[0], text[lead.end() if lead else 0 :], _omit_spans(doc.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)), entry=inline.kind == "cell" or inline.starts_item
+            )
+        ),
+        *_hidden(doc.texts, ""),
+    )
+
+
+def _source(path: Path, order: frozendict[str, int], texts: tuple[str, ...], /) -> tuple[_Source, tuple[_Finding, ...]]:
+    grammar = _grammars()[path.suffix]
+    doc = reduce(_applied, _SRC_FIXES, _Source(path, grammar, order, *grammar.lexed(texts)))
+    sections = [(n, d) for n, d in doc.dividers if d.full]
+    firsts = {d.value: n for n, d in reversed(sections)}
+    ranks = [
+        (n, d.value, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) is not None else order[d.value])
+        for idx, (n, d) in enumerate(sections)
+        if d.value in order
+    ]
+    return doc, (
+        *(_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not grammar.sequential),
+        *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers)),
+        *(_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi),
+        *(_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(doc.lines) for body in ln.refused),
+        *(
+            (
+                finding
+                for prose, run in groupby(enumerate(doc.lines), lambda pair: bool(pair[1].comment and pair[1].comment.kind == "prose"))
+                if prose and (bodies := tuple((n, ln.comment.value) for n, ln in run if ln.comment))
+                for joined in (" ".join(body for _, body in bodies),)
+                for source in (f"x {joined}",)
+                for spans in (tuple((r["start"], r["end"]) for ev, r in pyromark.events_with_range(source) if isinstance(ev, dict) and "Code" in ev) if "`" in joined else (),)
+                for raw in (source.encode() if spans else b"",)
+                for finding in _worded(bodies[0][0], joined, _omit_spans(raw, 2, len(raw), spans) if spans else joined, entry=True)
+            )
+            if grammar.prose
+            else (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(doc.lines) if (c := ln.comment) and c.kind == "prose")
+        ),
+        *_hidden(doc.texts, grammar.foreign),
+    )
+
+
+def _written(path: Path, doc: _Markdown | _Source, /) -> int:
+    path.write_text("".join(f"{t}\n" for t in doc.texts), encoding="utf-8")
+    return doc.edits
+
+
 def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tuple[_Finding, ...], int]:
     with path.open(encoding="utf-8") as file:
         texts = tuple(line.removesuffix("\n") for line in file)
-    doc: _Markdown | _Source
-    match path.suffix:
-        case ".md":
-            doc = reduce(_applied, _MD_FIXES, _Markdown(path, tuple(map(_Line, texts, count()))))
-            blocks, tables, inlines, *_ = doc.parsed
-            titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
-            found = (
-                *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
-                *(_Finding(n, _Rule.H1_LABEL, doc.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
-                *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(doc.texts[n].lstrip()))),
-                *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (path.parent / t).exists()),
-                *(_Finding(n, _Rule.CELLS) for _, _, _, row_lines, _ in tables for n in _excess(doc.texts, row_lines)),
-                *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(doc.texts[i.lines[0]]) > _COLUMNS),
-                *(_Finding(sp[0], _Rule.TABLE_WIDTH) for sp, *_ in tables if any(_display_width(t) > _COLUMNS for t in doc.texts[slice(*sp)])),
-                *(
-                    finding
-                    for inline in inlines
-                    for begin, end in (inline.span,)
-                    if begin < end
-                    for text in (doc.raw[begin:end].decode(),)
-                    for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
-                    for finding in _worded(
-                        inline.lines[0],
-                        text[lead.end() if lead else 0 :],
-                        _omit_spans(doc.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)),
-                        entry=inline.kind == "cell" or inline.starts_item,
-                    )
-                ),
-                *_hidden(doc.texts, ""),
-            )
-        case suffix:
-            grammar = _grammars()[suffix]
-            doc = reduce(_applied, _SRC_FIXES, _Source(path, grammar, order, *grammar.lexed(texts)))
-            sections = [(n, d) for n, d in doc.dividers if d.full]
-            firsts = {d.value: n for n, d in reversed(sections)}
-            ranks = [
-                (n, d.value, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) is not None else order[d.value])
-                for idx, (n, d) in enumerate(sections)
-                if d.value in order
-            ]
-            found = (
-                *(_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not grammar.sequential),
-                *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers)),
-                *(_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi),
-                *(_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(doc.lines) for body in ln.refused),
-                *(
-                    (
-                        finding
-                        for prose, run in groupby(enumerate(doc.lines), lambda pair: bool(pair[1].comment and pair[1].comment.kind == "prose"))
-                        if prose and (bodies := tuple((n, ln.comment.value) for n, ln in run if ln.comment))
-                        for joined in (" ".join(body for _, body in bodies),)
-                        for source in (f"x {joined}",)
-                        for spans in (tuple((r["start"], r["end"]) for ev, r in pyromark.events_with_range(source) if isinstance(ev, dict) and "Code" in ev) if "`" in joined else (),)
-                        for raw in (source.encode() if spans else b"",)
-                        for finding in _worded(bodies[0][0], joined, _omit_spans(raw, 2, len(raw), spans) if spans else joined, entry=True)
-                    )
-                    if grammar.prose
-                    else (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(doc.lines) if (c := ln.comment) and c.kind == "prose")
-                ),
-                *_hidden(doc.texts, grammar.foreign),
-            )
-    match fix, doc.edits:
-        case True, edits if edits:
-            path.write_text("".join(f"{t}\n" for t in doc.texts), encoding="utf-8")
+    doc, found = _markdown(path, texts) if path.suffix == ".md" else _source(path, order, texts)
     origins = (*(ln.origin for ln in doc.lines), len(texts))
-    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in found), key=lambda f: f.line)), doc.edits
+    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in found), key=lambda f: f.line)), _written(path, doc) if fix and doc.edits else doc.edits
 
 
 def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> bytes:
     return msgspec.msgpack.encode(tuple(_lint_one(p, o, fix=fix) for p, o in items))
 
 
+def _existing(text: str, /) -> Path:
+    match Path(text):
+        case path if path.exists():
+            return path
+        case missing:
+            raise argparse.ArgumentTypeError(f'"{missing}" does not exist.')
+
+
 def main(argv: Sequence[str] | None = None, /) -> int:
     """Report findings of Markdown and source comments, or write their fixes."""
     parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("paths", nargs="*", type=Path, help="Files and folders, else the working folder.")
+    parser.add_argument("paths", nargs="*", type=_existing, help="Files and folders, else the working folder.")
     parser.add_argument("--fix", action=argparse.BooleanOptionalAction, default=False, help="Write each fixable finding's fix.")
     ns = parser.parse_intermixed_args(argv)
     paths, fix = tuple(map(Path, ns.paths)), bool(ns.fix)
-    match next((p for p in paths if not p.exists()), None):
-        case Path() as missing:
-            parser.error(f'"{missing}" does not exist.')
-        case _:
-            pass
-
     cwd, gs = Path.cwd().resolve(), _grammars()
 
     def git(directory: Path, /, *args: str | Path) -> str:
