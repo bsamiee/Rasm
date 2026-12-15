@@ -60,6 +60,14 @@ const appendDecisions = Effect.fnUntraced(function* (ledger: string, rows: reado
     yield* fs.writeFileString(ledger, `${empty || existing.endsWith('\n') ? '' : '\n'}${encoded}`, { flag: empty ? 'w' : 'a' });
 });
 
+const layout = (project: string) =>
+    pipe(project.split(posix.sep), (segments) =>
+        Array.findLastIndex(segments, (segment) => segment === 'benchmarks').pipe(
+            Option.map((index) => posix.join(...Array.take(segments, index + 1))),
+            Option.map((folder) => ({ baselines: posix.join(folder, 'baselines'), ledger: posix.join(folder, 'ledger', 'decision.tsv') })),
+        ),
+    );
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BenchGate = {
@@ -103,24 +111,18 @@ const BenchGate = {
         const [mergedBase, mergedHead] = yield* Effect.all([Suite.merge(Array.make(firstBase, ...baseRest)), Suite.merge(Array.make(firstHead, ...headRest))]);
         return { base: baseCommit === undefined ? mergedBase : new Suite({ ...mergedBase, host: { platform, arch, ...mergedBase.host, commit: baseCommit } }), head: mergedHead };
     }),
-    layout: (project: string) =>
-        pipe(project.split(posix.sep), (segments) =>
-            Array.findLastIndex(segments, (segment) => segment === 'benchmarks').pipe(
-                Option.map((index) => posix.join(...Array.take(segments, index + 1))),
-                Option.map((folder) => ({ baselines: posix.join(folder, 'baselines'), ledger: posix.join(folder, 'ledger', 'decision.tsv') })),
-            ),
-        ),
+    layout,
     open: Effect.fnUntraced(function* (
         spec: { readonly root: string; readonly project: string; readonly ecosystem: string; readonly suite: string } & Partial<Record<'gpu' | 'toolchain' | 'artifact', string | undefined> & Record<'diagnostic' | 'updateBaseline' | 'forceBaselineReset', boolean> & { readonly words: readonly string[] }> &
             ConstructorParameters<typeof Policy>[0],
     ) {
         const { root, project, ecosystem, suite, gpu, toolchain, diagnostic = false, words = [], artifact, updateBaseline = false, forceBaselineReset = false, ...thresholds } = spec;
-        const layout = BenchGate.layout(project);
-        const directory = diagnostic ? undefined : Option.getOrUndefined(Option.map(layout, Struct.get('baselines')));
+        const folders = layout(project);
+        const directory = diagnostic ? undefined : folders.pipe(Option.map(Struct.get('baselines')), Option.getOrUndefined);
         const refusals = [
             diagnostic && updateBaseline && BenchmarkError.of({ _tag: 'Refused', detail: 'a diagnostic benchmark run cannot update a baseline' }, suite),
             Array.isReadonlyArrayNonEmpty(words) && (directory !== undefined || updateBaseline) && BenchmarkError.of({ _tag: 'Refused', detail: 'a benchmark baseline covers one complete run, not a partial one with forwarded arguments', findings: words }, suite),
-            updateBaseline && Option.isNone(layout) && BenchmarkError.of({ _tag: 'Missing', expected: 'a benchmarks folder holding the project, for baseline updates', searched: [project] }, suite),
+            updateBaseline && Option.isNone(folders) && BenchmarkError.of({ _tag: 'Missing', expected: 'a benchmarks folder holding the project, for baseline updates', searched: [project] }, suite),
         ].filter((r) => r !== false);
         yield* Effect.forEach(refusals, Effect.fail);
         const policy = new Policy(thresholds);
@@ -144,7 +146,7 @@ const BenchGate = {
             const pct = (v: number | undefined) => cell(v === undefined ? undefined : v * 100);
             const rows = evaluation.comparisons.map((r) => [...prefix, r.benchmark, r.metric, r.statistic, r.unit ?? '', `${r.n}`, `${r.baselineMedian}`, `${r.candidateMedian}`, `${r.deltaRatio * 100}`, pct(r.lower), pct(r.upper), cell(r.pValue), cell(r.qValue), DECISION_BY_STATUS[r.status], r.reason ?? '']);
             yield* Effect.forEach(evaluation.comparisons, (row) => Console.log(Policy.formatComparison(row)), { discard: true });
-            yield* Option.isSome(layout) && Array.isReadonlyArrayNonEmpty(rows) ? appendDecisions(resolve(root, layout.value.ledger), rows) : Effect.void;
+            yield* Option.isSome(folders) && Array.isReadonlyArrayNonEmpty(rows) ? appendDecisions(resolve(root, folders.value.ledger), rows) : Effect.void;
             yield* Policy.accept(evaluation, suite, mode);
         });
         const pathOf = (measured: Suite) => (directory === undefined ? undefined : Suite.resolvePath({ directory: resolve(root, directory), ecosystem, suite, cpuCores: availableParallelism(), ...hostOverrides, ...measured.host }));

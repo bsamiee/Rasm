@@ -24,33 +24,6 @@ const Measurement = Schema.Struct({ exit_code: Schema.NullOr(Schema.Int), ...Rec
 const ResultRow = Schema.Struct({ command: Schema.NonEmptyString, name: Schema.optionalKey(Schema.NonEmptyString), measurements: Schema.NonEmptyArray(Measurement) });
 const Export = Schema.fromJsonString(Schema.Struct({ schema_version: Schema.Literal(2), results: Schema.NonEmptyArray(ResultRow) }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decode = (text: string, subject: string) =>
-    BenchmarkError.decode(
-        Export,
-        subject,
-    )(text).pipe(
-        Effect.flatMap(({ results }) =>
-            BenchmarkError.decode(
-                Suite.fields.benchmarks,
-                subject,
-            )(
-                results.map(({ command, name = command, measurements }) => {
-                    const series = Record.map(METRICS, ({ scale }, key) => measurements.flatMap((row) => Array.fromNullishOr(row[key]?.value).map((value) => value * scale)));
-                    const findings = [
-                        ...measurements.flatMap(({ exit_code }, index) => (exit_code === 0 ? [] : [`run ${index + 1} exited with ${exit_code ?? 'a signal'}`])),
-                        ...Record.keys(Record.filter(series, ({ length }) => length > 0 && length < measurements.length)).map((key) => `${key} is missing from some runs`),
-                    ];
-                    const metrics = Record.fromEntries(
-                        Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples, rounds: Array.map(samples, (value) => [value] as const) }] as const] : [])),
-                    );
-                    return { name, metrics, ...(findings.length > 0 && { error: findings.join('; ') }) };
-                }),
-            ),
-        ),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Hyperfine = {
@@ -75,9 +48,33 @@ const Hyperfine = {
     ) =>
         Effect.fromResult(CommandLine.join(command)).pipe(
             Effect.flatMap((line) =>
-                run(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Record.toEntries(flags).flatMap(([flag, value]) => Array.fromNullishOr(value).map((given) => `--${flag}=${given}`)), line], { cwd, env, extendEnv: false }),
+                run(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Record.toEntries<string, number | string | undefined>(flags).flatMap(([flag, value]) => Array.fromNullishOr(value).map((given) => `--${flag}=${given}`)), line], { cwd, env, extendEnv: false }),
             ),
-            Effect.flatMap(({ stdout }) => decode(stdout, name)),
+            Effect.flatMap(({ stdout }) =>
+                BenchmarkError.decode(
+                    Export,
+                    name,
+                )(stdout).pipe(
+                    Effect.flatMap(({ results }) =>
+                        BenchmarkError.decode(
+                            Suite.fields.benchmarks,
+                            name,
+                        )(
+                            results.map(({ command: invoked, name: label = invoked, measurements }) => {
+                                const series = Record.map(METRICS, ({ scale }, key) => measurements.flatMap((row) => Array.fromNullishOr(row[key]?.value).map((value) => value * scale)));
+                                const findings = [
+                                    ...measurements.flatMap(({ exit_code }, index) => (exit_code === 0 ? [] : [`run ${index + 1} exited with ${exit_code ?? 'a signal'}`])),
+                                    ...Record.keys(Record.filter(series, ({ length }) => length > 0 && length < measurements.length)).map((key) => `${key} is missing from some runs`),
+                                ];
+                                const metrics = Record.fromEntries(
+                                    Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples, rounds: Array.map(samples, (value) => [value] as const) }] as const] : [])),
+                                );
+                                return { name: label, metrics, ...(findings.length > 0 && { error: findings.join('; ') }) };
+                            }),
+                        ),
+                    ),
+                ),
+            ),
         ),
 };
 
