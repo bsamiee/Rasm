@@ -97,11 +97,11 @@ Nesting depth counts levels of logic (branch, loop, closure, conditional express
 `ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns syntax shapes no rule API reaches:
 - Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), nesting depth in Python, and type aliases in Swift and C++
 - SDK traps of Swift frameworks, grouped by framework
-- Metal shaders and headers they include, as `clang-tidy` parses no MSL
+- Metal shaders and the headers they include, type names among them, as `clang-tidy` parses no MSL
 - Bash that ShellCheck never reads, in JSON command strings `languageInjections` hand to Bash rules
 - Duplicate JSON keys, and rule files of `ast-grep` itself
 
-`ast-grep` never checks prose, comments, string content, Markdown, or names, as the `prose` step, compilers, native linters, and checker products read them with more context. Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
+`ast-grep` never checks prose, comments, string content, Markdown, or names outside MSL, as the `prose` step, compilers, native linters, and checker products read them with more context. Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
 - Rules state one construct with a `message` naming the replacement and no `note`, which SARIF and short reports drop (`no-note`)
 - Shared matchers sit in `utilDirs` per language, and `nx run rasm:test--ast-grep` runs each rule's cases under `testConfigs`
@@ -128,7 +128,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [10]   | PowerShell | None                       | `PSScriptAnalyzerSettings.psd1` | None                              | `Invoke-Formatter`   |
 
 Settings with an owner outside their linter:
-- `.editorconfig` states charset, line ending, and indentation for formatters and editors, and `editorconfig-checker` reports every file breaking it
+- `.editorconfig` states charset, line ending, and indentation for formatters and editors, and `editorconfig-checker` reports breaks in files no formatter owns
 - Lint levels sit in the manifest table their tool reads, and settings a tool reads from its own file alone sit in `.config/` (`clippy.toml`)
 - Members banned by name go to restriction rows: `no-restricted-imports`, Ruff `banned-api`, Clippy `disallowed-*`, `BannedSymbols` files
 
@@ -213,6 +213,7 @@ Remaining file kinds hold one checker each:
 |  [06]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
 |  [07]   | Nix             | `nixfmt`                                | None                                         |
 |  [08]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl`                             |
+|  [09]   | Other text      | `editorconfig-checker`                  | `.editorconfig`                              |
 
 ## [05]-[RUNNERS]
 

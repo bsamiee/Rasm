@@ -32,7 +32,8 @@ On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcont
 Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel.
 
 - Use [Parametric Forge](https://github.com/bsamiee/Parametric_Forge) host modules for services each host runs
-- `redeploy deploy <host>` starts `nh-clean` once health checks pass, which retires older generations in the background, and the boot loader's generation limit caps boot entries
+- `redeploy deploy <host>` starts `nh-clean` after health checks pass, which retires older generations in the background
+- Boot loader generation limits cap boot entries
 - `redeploy install <host>` installs a new host or replaced disk through nixos-anywhere
 - Unreal jobs mount `UNREAL_RUNNER_TEMP`, Derby runner's temporary directory, at the same path so the host Nix daemon follows job profiles
 
@@ -41,7 +42,6 @@ Forge owns installation, activation, services, ports, Traefik routes, Tailscale 
 - R2 bucket `nix-cache` holds signed Nix paths as an `s3://` store, and Pulumi writes its keys to each repository's environments
 - Forge's `nix-env` action reads the cache from its public URL in every job and uploads with those keys, held by environments `cache` and `registry`
 - Nx Cache on Derby stores task results in R2 bucket `nx-cache`
-- Rasm CI restores pnpm store, NuGet downloads, and vcpkg binary archives from GitHub Actions caches in parallel with Nix setup
 - Forge rows with `ciCache` share R2 bucket `ci-cache` through RunsOn. Actions holds bucket variables and Doppler config `ci` holds keys
 - R2 lifecycles in the cloud program expire cache objects and incomplete uploads
 

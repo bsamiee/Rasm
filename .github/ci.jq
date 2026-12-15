@@ -95,16 +95,16 @@ def affected_outputs($selection; $affected):
         | select(($configuration == null or .configurations[$configuration]) and $changed["\($name):\($target)"])
         | {$name, $target, alone: (.parallelism == false)}]
     | "runs<<RUNS",
-      (group_by(.name) | map({project: .[0].name, targets: map(.target) | unique, alone: all(.alone)}) | group_by(.targets) | to_entries[]
+        (group_by(.name) | map({project: .[0].name, targets: map(.target) | unique, alone: all(.alone)}) | group_by(.targets) | to_entries[]
         | .key as $n | .value
         | [
             "\(.[0].targets | join(", "))\(($configuration | strings | " (\(.))") // "") · \(length | count("project"))", ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"),
             "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", "--targets=\(.[0].targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)"),
             (select(all(.alone)) | "--output-style=stream-without-prefixes")
-          ]
+            ]
         | @sh),
-      "RUNS",
-      "title=\({"0": "No affected tasks"}[length | tostring] // "Run \(length | count("affected task"))")";
+        "RUNS",
+        "title=\({"0": "No affected tasks"}[length | tostring] // "Run \(length | count("affected task"))")";
 
 def engines: [.nodes[].data.metadata.engines[]?] | unique | select(. != []) | "engines=\(tojson)";
 
@@ -146,7 +146,7 @@ def record($run; $title; $graph; $links):
         endTime,
         tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output | select(.status != 0) |= . + {failure: {message: ($output | message), location: ($output | location($links))}}],
         skipped: ([$graph.tasks.tasks // {} | keys[]] - [$run.tasks[].taskId])
-      };
+        };
 
 def elapsed: (.endTime | seconds) - (.startTime | seconds);
 
@@ -177,9 +177,9 @@ def table($right; rows):
     [rows] | select(. != [])
     | (.[0] | keys_unsorted) as $columns
     | ("| \($columns | join(" | ")) |"),
-      ("|\($columns | map(if IN($right[]) then "--:" else ":--" end) | join("|"))|"),
-      (.[] | "| \([.[$columns[]] | tostring | gsub("\\|"; "\\|") | gsub("\n"; " ")] | join(" | ")) |"),
-      "";
+        ("|\($columns | map(if IN($right[]) then "--:" else ":--" end) | join("|"))|"),
+        (.[] | "| \([.[$columns[]] | tostring | gsub("\\|"; "\\|") | gsub("\n"; " ")] | join(" | ")) |"),
+        "";
 
 def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tostring] // "")>", "<summary><b>\($label)</b> &nbsp; \($answer)</summary>", "", body, "</details>", "";
 
@@ -273,8 +273,8 @@ def cache_section($steps; $sizes):
 def plan:
     $ENV.NX_PLAN | values | fromjson
     | "Targets \(.targets | map("`\(.)`") | join(", "))\((.configuration | strings | " in configuration `\(.)`") // "")"
-      + (.require // {} | to_entries | map(" of projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(","))
-      + (.reject // {} | to_entries | map(", except projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(""));
+        + (.require // {} | to_entries | map(" of projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(","))
+        + (.reject // {} | to_entries | map(", except projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(""));
 
 def reason:
     {
@@ -323,7 +323,7 @@ def stack_outcome($run):
         "\((select($failed > 0) | "\(length - $failed) of ") // "")\(length | count("stack")) \($done)",
         ([.[].summary.resourceChanges // {} | del(.same)[]] | add // 0 | "\(count("resource change")) \($changes)"),
         ($run | duration)
-      ] | join(" · ");
+        ] | join(" · ");
 
 def task_outcome($run):
     (map(select(.state == "failed")) | length) as $failed
@@ -334,7 +334,7 @@ def task_outcome($run):
         (select($failed + $skipped == 0) | "Passed"),
         (length | count("task")),
         ($run | duration)
-      ] | join(" · ");
+        ] | join(" · ");
 
 def job_summary($records; $stacks; $sizes; $tools; $commits; $explanation; $idle; $subjects):
     ($records | task_rows({})) as $rows
@@ -342,17 +342,17 @@ def job_summary($records; $stacks; $sizes; $tools; $commits; $explanation; $idle
     | ($ENV.STEPS | fromjson) as $steps
     | ([$steps[].outputs."artifact-url" | values][0]) as $reports
     | (if ($ENV.JOB_STATUS | IN("failure", "cancelled")) and ($rows | broken) == [] then "\("Job \({"failure": "failed"}[$ENV.JOB_STATUS] // $ENV.JOB_STATUS)" | math("failed")) before any task failed · [Job log](\(job_url))"
-       elif $rows == [] then $idle
-       elif $stacks != [] then $stacks | stack_outcome($run)
-       else $rows | task_outcome($run) end | outcome),
-      ($rows | meter),
-      ($rows | failed_section($reports)),
-      ($stacks | stack_section($subjects)),
-      ($rows | project_section),
-      ($rows | time_section($run; $reports)),
-      ($rows | cache_section($steps; $sizes)),
-      change_section($commits; $explanation),
-      tool_section($tools);
+        elif $rows == [] then $idle
+        elif $stacks != [] then $stacks | stack_outcome($run)
+        else $rows | task_outcome($run) end | outcome),
+        ($rows | meter),
+        ($rows | failed_section($reports)),
+        ($stacks | stack_section($subjects)),
+        ($rows | project_section),
+        ($rows | time_section($run; $reports)),
+        ($rows | cache_section($steps; $sizes)),
+        change_section($commits; $explanation),
+        tool_section($tools);
 
 # --- [RELEASES]
 
@@ -376,13 +376,13 @@ def version_summary($commit):
 def release_summary($attestation):
     [.[].assets[]] as $assets
     | ([(length | count("release")) + " published", ($assets | length | count("asset")), ($assets | select(. != []) | map(.size) | add | size)] | join(" · ") | outcome),
-      fold("Assets"; [($assets | map(.name | html_code) | names(3) | select(. != "") // "No assets"), ($attestation | select(. != "") | "<a href=\"\(.)\">digests attested</a>")] | join(" · "); length <= 3;
-          table(["Size"]; .[] | .tagName as $tag | (.assets[] // {}) | {
-              Release: ($tag | release_link),
-              Asset: ((.name | values | "`\(.)`") // "None"),
-              Size: ((.size | values | size) // ""),
-              "SHA-256": ((.digest | values | ltrimstr("sha256:") | "`\(.[:12])`") // "")
-          }));
+        fold("Assets"; [($assets | map(.name | html_code) | names(3) | select(. != "") // "No assets"), ($attestation | select(. != "") | "<a href=\"\(.)\">digests attested</a>")] | join(" · "); length <= 3;
+            table(["Size"]; .[] | .tagName as $tag | (.assets[] // {}) | {
+                Release: ($tag | release_link),
+                Asset: ((.name | values | "`\(.)`") // "None"),
+                Size: ((.size | values | size) // ""),
+                "SHA-256": ((.digest | values | ltrimstr("sha256:") | "`\(.[:12])`") // "")
+            }));
 
 def checksums: .[].assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)";
 
@@ -390,8 +390,8 @@ def retained_packages($name):
     .artifacts
     | (arrays // error("Missing artifact list"))
     | (select(length == 0) | "status=missing")
-      // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=found")
-      // error("Expected one unexpired archive of retained packages");
+        // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=found")
+        // error("Expected one unexpired archive of retained packages");
 
 def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select($ENV[.] | length == 0)] | select(. != []) | error("Publishing requires \(join(", "))");
 

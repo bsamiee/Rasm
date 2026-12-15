@@ -15,7 +15,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
 - `targetDefaults["@nx/js:release-publish"]` restamps executor `@rasm/nx:release-publish` with `dependsOn: ["..."]` as a merge guard
-- Projects carry only `release` (versioned projects) and `docker` (container consumers) as unqualified tags
+- Projects carry only tags conformance option `allowedTags` lists, `release` marking versioned projects
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Plugin globs match only project marker files, and plugins read side files inside `createNodes` and hash them into their cache key
 - Graph plugins parse manifests and project files in TypeScript, and start a toolchain only for facts its evaluation alone decides
@@ -27,7 +27,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
 - Stale CMake trees (an input vanished, changed, or newly globbed) warn with those paths and `nx run rasm:configure`, as an error stops it too
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
-- `targetDefaults` rows accept `filter.projects` (`tag:release`, `tag:docker`) and merge into inferred targets without creating missing ones
+- `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips a self or `^<target>` `dependsOn` entry whose project omits the target, and conformance refuses one no project declares

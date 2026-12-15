@@ -33,7 +33,12 @@ const PLUGIN_CONFORMANCE_INPUTS: Record.ReadonlyRecord<string, readonly string[]
 };
 const HOOKS = '.config/hk.pkl';
 const AST_GREP = 'sgconfig.yml';
-const AstGrepProject = Schema.Struct({ ruleDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey), utilDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey), testConfigs: Schema.Struct({ testDir: Schema.String, snapshotDir: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) });
+const AstGrepProject = Schema.Struct({
+    ruleDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    utilDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    testConfigs: Schema.Struct({ testDir: Schema.String, snapshotDir: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+    customLanguages: Schema.Record(Schema.String, Schema.Struct({ libraryPath: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]) })).pipe(Schema.optionalKey),
+});
 const UPDATE_ACTIONS = String.raw`set -euo pipefail
 mode=$1
 shift
@@ -144,14 +149,21 @@ const plugin = Plugin({
                                           : []),
                                       ...Option.match(astGrep, {
                                           onNone: () => [],
-                                          onSome: ({ ruleDirs = [], utilDirs = [], testConfigs = [] }) => [
+                                          onSome: ({ ruleDirs = [], utilDirs = [], testConfigs = [], customLanguages = {} }) => [
                                               {
                                                   verb: 'test',
                                                   tool: 'ast-grep',
                                                   target: {
                                                       cache: true,
                                                       command: 'ast-grep test',
-                                                      inputs: [NxWorkspace.fileset(AST_GREP), ...[...ruleDirs, ...utilDirs, ...testConfigs.map(Struct.get('testDir'))].map((folder) => NxWorkspace.fileset(folder, '**', '*')), { runtime: 'ast-grep --version' }],
+                                                      inputs: [
+                                                          NxWorkspace.fileset(AST_GREP),
+                                                          ...[...ruleDirs, ...utilDirs, ...testConfigs.map(Struct.get('testDir'))].map((folder) => NxWorkspace.fileset(folder, '**', '*')),
+                                                          ...Record.values(customLanguages)
+                                                              .flatMap(({ libraryPath }) => (Predicate.isString(libraryPath) ? [libraryPath] : Record.values(libraryPath)))
+                                                              .map((library) => ({ fileset: NxWorkspace.fileset(library), includeIgnored: true })),
+                                                          { runtime: 'ast-grep --version' },
+                                                      ],
                                                       metadata: { description: `Runs the rule tests ${AST_GREP} lists against each rule's valid and invalid cases and its snapshots`, help: Plugin.help('ast-grep test --help') },
                                                   },
                                               },

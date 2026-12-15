@@ -13,6 +13,9 @@ trim_trailing_whitespace = true
 [*.{plist,entitlements}]
 indent_style = tab
 
+[*.{xcstrings,xctestplan}]
+indent_size = 2
+
 [*.pkl]
 indent_size = 2
 

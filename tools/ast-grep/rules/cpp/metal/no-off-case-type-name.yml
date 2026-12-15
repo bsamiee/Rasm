@@ -1,0 +1,19 @@
+language: cpp
+severity: error
+files: ['**/*.metal']
+utils:
+    c-view: { kind: type_definition, has: { field: type, kind: &tag 'struct_specifier, union_specifier, enum_specifier', has: &body { field: body, kind: 'field_declaration_list, enumerator_list' } } }
+rule:
+    kind: type_identifier
+    pattern: $NAME
+    any:
+        - inside: { kind: *tag, field: name, has: *body }
+        - inside: { kind: class_specifier, field: name, has: *body }
+        - inside: { kind: alias_declaration, field: name }
+        - inside: { kind: type_definition, field: declarator }
+    not:
+        any:
+            - regex: '^[A-Z](?:_?[a-z0-9]+)*$'
+            - regex: '^[a-z](?:_?[a-z0-9]+)*$'
+              any: [{ inside: { matches: c-view, field: declarator } }, { inside: { field: name, inside: { matches: c-view, field: type } } }]
+message: 'Type `$NAME` in a Metal unit is off `Leading_upper_snake_case`, rename it in `Leading_upper_snake_case`, or in `snake_case` where a typedef declares it as a C view'

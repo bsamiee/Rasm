@@ -144,7 +144,7 @@ jobs:
                   dev-shell: ${{ matrix.env }}
                   install: ${{ case(runner.environment == 'self-hosted', 'skip', 'auto') }}
                   publish: ${{ case(github.event_name == 'push', 'true', 'false') }}
-            # uv restores once the shell exports UV_CACHE_DIR, the cache folder of its interpreters and native toolchain
+            # Restore follows Nix setup, as the shell exports `UV_CACHE_DIR` holding uv interpreters and native toolchains
             - id: uv
               name: Restore uv cache
               if: ${{ contains(matrix.caches, 'uv') && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}

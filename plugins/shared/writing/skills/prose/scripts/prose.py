@@ -601,10 +601,11 @@ def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_
     cap = tree_sitter.QueryCursor(query).captures(parser.parse(raw).root_node)
     ok = lambda r, c: r < len(ts) and c == len(ts[r][: (i := _indent(ts[r]))].encode()) and (s := ts[r][i:]).startswith((g.marker, "#!")) and (not g.lua_long or not _LUA_LONG_COMMENT.match(s))
     c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n.start_point.row, n.start_point.column)}
-    owned = lambda n: ok(n.start_point.row, n.start_point.column) and not n.text.startswith(f"{g.marker}{g.marker[-1]}".encode())
+    span = lambda n: raw[n.start_byte : n.end_byte]
+    owned = lambda n: ok(n.start_point.row, n.start_point.column) and not span(n).startswith(f"{g.marker}{g.marker[-1]}".encode())
     loose = (
-        *((n.start_point.row, n.text.decode()) for n in cap.get("comment", ()) if g.strict and not owned(n)),
-        *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in n.text and (found := _DIRECTIVE_ARGUMENT.search(n.text.decode()))),
+        *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if g.strict and not owned(n)),
+        *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
     )
     refused = {
         row: bodies
@@ -616,7 +617,7 @@ def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_
     starts = _line_starts(raw) if b_nodes or col_nodes else ()
     offsets = tuple(n.start_byte for n in b_nodes)
     stacks = tuple(accumulate((chr(raw[n.start_byte]) for n in b_nodes), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
-    doc_rows = {n.end_point.row for n in cap.get("doc", ()) if n.children and (tok := n.children[0].text) is not None and tok.endswith((b'"""', b"'''"))}
+    doc_rows = {n.end_point.row for n in cap.get("doc", ()) if n.children and span(n.children[0]).endswith((b'"""', b"'''"))}
     col_rows = {n.end_point.row for n in col_nodes if n.end_point.row < len(m_lines) and n.end_byte == starts[n.end_point.row] + len(m_lines[n.end_point.row].rstrip().encode())}
     chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and ts[a].rstrip().endswith("+"))
 

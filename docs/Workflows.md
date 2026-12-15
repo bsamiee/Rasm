@@ -25,12 +25,13 @@ Runner setup follows the toolchain each job uses.
 
 - Linux and macOS use Forge’s `nix-env` action with the matrix shell and a job-scoped Nix profile, and jobs call `dev-setup <steps>` to reuse it
 - Apple toolchain setup selects Xcode, checks the SDK, and verifies Metal for jobs that request it
+- HarfBuzz builds pin Binaryen in the `wasm` slice, until nixpkgs pairs Emscripten with a matching Binaryen release
 - Native release jobs require the complete project graph, and a missing analyzer or unreadable report stops the job
-- HarfBuzz uses Binaryen 132 with Emscripten 6.0.9. Drop the `wasm` slice override when nixpkgs pairs matching releases
 - Windows toolchain setup installs Node, pnpm, and .NET, the frozen pnpm workspace, and `node_modules/.bin` on PATH before task selection
 - Windows build tools (LLVM, ClangSharp, icon tools) and Rhino install after selection when tasks run, as Nx hashes tool versions on cache hits
 - One cache keyed by the pinned releases holds the Windows build tools
-- Windows installs `RhinoWindowsBuild` from `Directory.Build.props`. McNeel ships daily installers ahead of the SDK packages. Crash dump analysis installs `dotnet-dump` only when a dump exists
+- Windows installs Rhino build `RhinoWindowsBuild` of `Directory.Build.props` from McNeel's daily installers, which precede the SDK packages
+- Crash dump analysis installs `dotnet-dump` only when a dump exists
 - Top-level `permissions: {}` leaves grants to jobs. Cache authentication and cloud identity use job-scoped OIDC where configured
 
 ## [03]-[CACHES]

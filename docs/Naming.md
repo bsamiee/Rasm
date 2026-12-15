@@ -24,7 +24,7 @@ Names follow these rules in every language:
 | :-----: | :---------- | :----------------------------- | :---------------------- | :-------------------------------------------------------- |
 |  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`          | `IDE1006` from `.editorconfig`                            |
 |  [02]   | C, C++      | C++ Core Guidelines NL.10      | `clang-tidy`            | `custom-type-name`, `readability-identifier-naming`       |
-|  [03]   | MSL         | C++ Core Guidelines NL.10      | None                    | None, as `clang-tidy` parses no MSL                       |
+|  [03]   | MSL         | C++ Core Guidelines NL.10      | `ast-grep`              | `no-off-case-type-name`                                   |
 |  [04]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`            | `custom-type-name`, `readability-identifier-naming`       |
 |  [05]   | Swift       | Swift API Design Guidelines    | `swift format lint`     | `AlwaysUseLowerCamelCase`, `TypeNamesShouldBeCapitalized` |
 |  [06]   | Python      | PEP 8                          | `ruff check`            | `N`                                                       |

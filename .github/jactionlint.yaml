@@ -35,6 +35,3 @@ ignores:
     - rule: unpinned-images
       job: unreal
       reason: Image tags are Unreal Engine versions from .uproject EngineAssociation and nx-unreal metadata.engines, which hold no digest
-    - rule: shellcheck
-      file: plugins/*/*/skills/*/templates/action.yml
-      reason: Skill templates hold <placeholder> commands

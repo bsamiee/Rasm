@@ -3,6 +3,7 @@ amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.
 import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
 import "pkl:json"
 import "pkl:platform"
+import "pkl:yaml"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
@@ -156,6 +157,8 @@ local typescript =
 local typescriptInputs =
   List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
+local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
+local astGrep = new yaml.Parser {}.parse(read("../sgconfig.yml").text) as Dynamic
 
 fail_fast = false
 recheck_after_fix = true
@@ -170,11 +173,10 @@ local configured: Mapping<String, Step> = new {
     exclude = List("**/pnpm-lock.yaml", "**/packages*.lock.json")
     cache = true
     recheck_on =
-      List(
-        "sgconfig.yml",
-        "tools/ast-grep/{rules,utils}/**/*.{yml,yaml}",
-        "tools/ast-grep/grammars/**/*.js",
-      )
+      List("sgconfig.yml", "tools/ast-grep/grammars/**/*.js")
+        + (astGrep.ruleDirs.toList() + astGrep.utilDirs.toList()).map((dir) ->
+          "\(dir)/**/*.{yml,yaml}"
+        )
     check = new CommandSpec {
       command = new Command {
         argv =
@@ -240,7 +242,11 @@ local configured: Mapping<String, Step> = new {
   }
   ["editorconfig-checker"] = (rechecked(Builtins.editorconfig_checker, List(".editorconfig"))) {
     glob =
-      "**/*.{config,csproj,fsproj,vbproj,props,targets,slnx,xml,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
+      List(
+        "**/*.{cfg,config,csproj,entitlements,fsproj,globalconfig,jq,jsonl,lic,modulemap,mq,pkl,plist,props,runConfig,slnx,targets,template,txt,typed,vbproj,xcconfig,xcscheme,xcstrings,xctestplan,xcworkspacedata,xml}",
+        "**/{.editorconfig,.gitattributes,.gitignore,__config_site,LICENSE}",
+      )
+    exclude = List("**/fixtures/**", "**/\(cmakeFiles)")
     cache = true
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
@@ -319,8 +325,6 @@ local configured: Mapping<String, Step> = new {
         "--script",
         "plugins/shared/writing/skills/prose/scripts/prose.py",
       )
-    glob =
-      "**/*.{md,py,sh,nix,toml,yml,yaml,cs,ts,mts,cts,tsx,js,jsx,json,jsonc,java,swift,sql,lua,rs,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,tpp,m,mm,metal,css}"
     exclude = "docs/research/**"
     batch = true
     cache = true
@@ -557,16 +561,17 @@ local configured: Mapping<String, Step> = new {
   // --- [DOTNET]
 
   local fileApps = #"printf '%s\0' {{files}} | xargs -0 -r -n 1"#
-  local fileAppInputs =
-    List(
-      "**/Directory.Build.{props,targets}",
-      "Directory.Packages.props",
-      ".editorconfig",
-      ".config/dotnet/.globalconfig",
-    )
   ["dotnet-file-apps"] = new Dependent {
     glob = "plugins/**/scripts/**/*.cs"
-    recheck_on = fileAppInputs
+    recheck_on =
+      List(
+        "Directory.Build.props",
+        "plugins/**/Directory.Build.props",
+        "Directory.Packages.props",
+        "NuGet.config",
+        ".editorconfig",
+        ".config/dotnet/.globalconfig",
+      )
     batch = true
     env { ["DOTNET_EnableDiagnostics"] = "0" }
     shell = "bash -o errexit -o pipefail -c"
@@ -576,7 +581,8 @@ local configured: Mapping<String, Step> = new {
       effect = "write"
     }
     fix = new CommandSpec {
-      command = "\(fileApps) dotnet format style"
+      command =
+        "\(fileApps) dotnet format style && \(fileApps) dotnet format analyzers --no-restore"
       effect = "write"
     }
   }
@@ -631,7 +637,7 @@ local configured: Mapping<String, Step> = new {
     glob = "**/*.cs"
     cache = true
     recheck_on = List(".editorconfig")
-    depends = "ast-grep"
+    depends = List("ast-grep", "dotnet-file-apps")
     env { ["DOTNET_EnableDiagnostics"] = "0" }
     check = new CommandSpec {
       command = new Command {
@@ -685,7 +691,6 @@ local configured: Mapping<String, Step> = new {
     }
   }
   ["gersemi"] = new Dependent {
-    local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
     local definitions = List(".config/cmake", "libs/cpp/rhino/core", "tests/support/cpp")
     glob = "**/\(cmakeFiles)"
     recheck_on = definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
