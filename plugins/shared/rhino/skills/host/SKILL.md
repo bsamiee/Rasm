@@ -5,13 +5,14 @@ description: "Use when driving a Rhino document, .3dm file, Grasshopper 2 canvas
 
 # [RHINO_HOST]
 
-Covers Rhino and Grasshopper 2 work through the `rhino-mcp-platform` server, with every application left in the background.
+Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Compute for Grasshopper 1 HTTP jobs. Leave applications in the background.
 
 [REFERENCES]:
 - [01]-[CPP_SDK](references/cpp-sdk.md): Build settings, types, ownership, threads, and interop of the C++ SDK
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper definitions of each Rhino the router reaches
+- [02]-[START_HOPS](scripts/StartHops.cs): Run inside Rhino on Mac to start the packaged GH1 worker at the configured loopback address
 
 ## [01]-[TOOLS]
 
@@ -43,4 +44,6 @@ Rhino and its router follow host rules:
 
 Use a RhinoAI slot for an open Rhino document or GH2 canvas. Use Hops or Compute for a GH1 definition with named inputs and outputs. Read its `/io` schema before posting trees to `/grasshopper`. Hops with Rhino 9 on both ends carries Model Objects and their attributes through Grasshopper serialization. Open the working file for an explicit Content Cache push after reviewing the returned objects. [Hops wire format and room plan](https://discourse.mcneel.com/t/hops-version-9-0-0-is-now-available-for-rhino-9/224067)
 
-Rhino 9.2 and Hops 9.0.2 add a native Mac worker. Confirm the proxy has an active child and answers `/version` before asking Hops to solve. When proxy health succeeds and worker admission stalls, the packaged `compute.geometry` executable accepts a loopback listener with `-port:<port>` and `-rhinosysdir:<Rhino.app>/Contents/Frameworks`. Point Hops at that URL with local proxy mode off. Keep the process tied to the attended job and save results to a working copy. [Mac Hops release](https://discourse.mcneel.com/t/hops-9-0-2-rhino-compute-now-runs-on-your-mac/225751) · [Worker arguments](https://github.com/mcneel/compute.rhino3d/blob/f7c4be13857d3543b6d4130f4646fe311d7c22f2/src/compute.geometry/Program.cs)
+Rhino 9.2 and Hops 9.0.2 include a native Mac worker. If the proxy responds but `/activechildren` stays at zero, choose a single HTTP loopback address and port in GH1 Hops preferences with automatic local mode off. Open GH1 and use `_-ScriptEditor _R "<absolute path to scripts/StartHops.cs>"`. The script reads the loaded package and Hops settings. It starts one worker tied to the current Rhino process and leaves an occupied port alone. Confirm the worker answers `/version` before sending a job. [Mac Hops release](https://discourse.mcneel.com/t/hops-9-0-2-rhino-compute-now-runs-on-your-mac/225751) · [Worker arguments](https://github.com/mcneel/compute.rhino3d/blob/f7c4be13857d3543b6d4130f4646fe311d7c22f2/src/compute.geometry/Program.cs)
+
+An exported request can contain a worker-local cache key. To move a self-contained graph to another worker, supply the reviewed GH bytes in `algo` as base64, clear `pointer` and disable `cachesolve` for a fresh solve. Keep referenced files with their original layout for linked definitions. Compare decoded geometry and units against the source. Equivalent Grasshopper archives may have different compressed bytes. Preserve the requested model units separately from the response envelope.
