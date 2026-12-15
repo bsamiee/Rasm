@@ -19,9 +19,11 @@ class Order(msgspec.Struct, frozen=True):
 - Fields a status gates become one tagged case per status, and `Draft | Placed(at)` holding `1 + |datetime|` values becomes `datetime | None`
 - Constructors skip `Meta` and store `int` in a `float` field `case float():` misses, and `msgspec.convert(mapping, Order)` validates and converts
 - `__match_args__` lists a msgspec record's positional fields, so `case Order(lines, None)` matches by position, and `kw_only=True` empties it
+- `frozendict` hashes when its values hash, so a record holding one keys a `dict` or a `@cache`, and `held | {key: value}` returns a new one
 - `NewType("ItemId", int)` brands an identity at no runtime cost, msgspec decodes it as its base, and `Annotated[ItemId, Meta(ge=1)]` bounds it
 - `copy.replace(order, placed=at)` checks each keyword of a concrete record, and `msgspec.structs.replace` keeps a union's or type parameter's type
-- `msgspec.UNSET` tells an omitted key from `null`, and `sentinel("KEEP")` tells "unchanged" from `None`, matched by `case sentinel():`
+- `msgspec.UNSET` tells an omitted key from `null`, and `KEEP = sentinel("KEEP")` tells "unchanged" from `None`, tested by `is KEEP`
+- `@case` classes with `tag: Literal["placed"] = tag()` form `TaggedUnion[Draft | Placed]` for a pydantic wire, msgspec `tag_field` records the rest
 
 ## [02]-[FUNCTIONS]
 
@@ -36,9 +38,10 @@ def decoder[T](form: TypeForm[T], /) -> Callable[[bytes], Result[T, msgspec.Deco
 - `TypeForm[T]` accepts `Annotated` and unions, and constrained `[N: (int, Decimal, Fraction)]` returns the argument's type, each replacing overloads
 - `TypeIs[T]` predicates narrow both branches and `filter`, so `tuple(filter(is_order, values))` types `tuple[Order, ...]` with no `cast`
 - Decorators keep signatures through `**P`, tie argument tuples through `*Ts` (`Callable[[*Ts], R]`), and prepend parameters through `Concatenate`
-- Keyword sets shared across signatures are one `closed=True` `TypedDict` each spreads as `**options: Unpack[Options]`
+- Keyword sets shared across signatures are one `closed=True` `TypedDict` spread as `**options: Unpack[Options]`, `extra_items=V` types open objects
 - `@curry_flip(1)` defines data-last steps (`mapped(f)(source)`), `pipeable(f, *rest)` builds one at a call site, and `Placeholder` fails ty and mypy
-- `attrgetter`, `itemgetter`, and `methodcaller` type results `Any`, so point-free accessors are unbound methods (`str.casefold`) or lambdas
+- `pipe(x, f, g)` and `.pipe(f, g)` on an `Option`, `Result`, or `Block` apply steps, `compose(f, g)` returns them, `flip(f)` swaps a pair's order
+- `attrgetter`, `itemgetter`, and `methodcaller` type results `Any`, so accessors are unbound methods (`str.casefold`), `fst`, `snd`, or lambdas
 - Functions called by name are a `def`, as mypy types a bound lambda untyped, and so are `Result` predicates joining reads by `and` or `or`
 
 ## [03]-[BRANCHING]
@@ -60,14 +63,15 @@ def stepped(order: Order, command: Add | Place, /) -> Order:
 - Tuple subjects narrow one position at a time under mypy, so an early arm closes one position with `_` and later arms enumerate the rest
 - Guards hold pure tests no pattern states and bind a walrus (`if (left := stock - count) >= 0`), mypy matches `[first, *_]` over `object`, not `T`
 - Keyword class patterns match any object holding the attributes, and alternatives binding one name share an arm: `Not(expr=part) | Await(value=part)`
+- Mapping patterns (`{"kind": str(kind)}`) match a `dict` or a `frozendict`, and `case dict():` misses a `frozendict`, which subclasses no `dict`
 - `match` has no expression form, so a decision per element is a function returning parts or `()`, unpacked by `*parts(item) for item in items`
 - Closed case sets take one `match` per operation, open sets one method per case or one handler per class under `functools.singledispatch`
 - Tokens decode once into a member holding its behavior through `msgspec.convert`, which calls `_missing_`, as mypy checks `Unit(x)` against `__new__`
-- `Some(x).filter(test).map(f)` and `Ok(x).filter_with(test, fault)` take functions of `x`, other tests are conditionals (`(x,) if test else ()`)
+- `Some(x).filter(test).map(f)`, `Ok(x).filter_with(test, fault)`, and `Ok(x).filter(test, error)` take functions of `x`, other tests are conditionals
 - `min(max(x, low), high)` clamps, and an absent bound or partner holds a comparable value (`-math.inf`, `zip_longest(a, b, fillvalue=0.0)`)
 - Independent tests are `(refused, message)` rows one comprehension filters, ordered ones `a if p else b if q else c`
 - Truth tests (`pipe or BytesIO()`, `filter(find, names)`) read one type with no falsy value, and an optional number or text tests `is None`
-- `dict.get`, `next`, `max`, and `or_else` evaluate a default on every call, `default_with` takes a function, and cheap tests precede costly reads
+- `dict.get`, `next`, `max`, and `or_else` build a default per call, `default_with` and `or_else_with` call a function, on a `Result` with its error
 - `IntEnum` floors ascending from zero compare as `int`, so `TIERS[bisect(TIERS, total) - 1]` over `TIERS = tuple(Tier)` replaces a threshold chain
 
 ## [04]-[ITERATION]
@@ -84,16 +88,26 @@ class Tree[T](msgspec.Struct, frozen=True):
 ```
 
 Algebras receive a node's value and its children's results: `tree.fold(lambda _, depths: 1 + max(depths, default=0))` reads depth:
-- Recursion follows data depth alone, as CPython eliminates no tail call and `@tailrec` fails mypy, and `@cache` computes acyclic nodes once
-- Recursion takes what its guard reads, a held value's key (`masked(key, held)`) or a cyclic graph's path (`walk(child, *within, node)`)
+- Recursion follows data depth, as CPython eliminates no tail call and no checker ties the arguments `@tailrec` replays to its signature
+- Recursion takes what its guard reads, a held key (`masked(key, held)`) or a cyclic path (`walk(child, *within, node)`), `@cache` sharing DAG nodes
 - `reduce(stepped, commands, order)` folds, `accumulate(commands, stepped, initial=order)` scans states `pairwise` compares, `next` ends at a match
-- Walrus filters bind what they test (`*hit.groups() for line in lines if (hit := rx.match(line))`), `for a, b in (f(x),)` what inner clauses share
-- `islice(hits, 1)` or `nlargest(1, hits, key=f)` yields one hit or none, and a tuple key (`(at > now, abs(at - now))`) merges ordered searches
+- Comprehensions flatten each element's parts by `*` (`[*hit.groups() for line in lines if (hit := rx.match(line))]`) and merge mappings by `**`
+- `for a, b in (f(x),)` binds what inner clauses share, and a tuple key (`(at > now, abs(at - now))`) merges ordered searches into one `min`
 - `dict.fromkeys(map(shaped, languages))` keeps distinct results in first-seen order, `dict(sorted(rows, reverse=True))` each key's least row
 - Arrays fill from one flat comprehension and `reshape`, row pairs compare by broadcasting (`starts[:, None] - ends`), and `math.inf` marks absence
 - Graph walks call a package's reachability function (`networkx.descendants(graph, seed)`)
 - Fixed points compare whole states, `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`, and `iter(read, b"")` calls `read` to its sentinel
-- `groupby` groups rows in key order, `more_itertools.map_reduce` any rows by first-seen key, its `partition` puts failing items first, `Block`'s last
+
+Combinators name each traversal shape, the standard form for `tuple` results and the expression form where steps return `Option`:
+
+| [INDEX] | [SHAPE]   | [STANDARD]                                     | [EXPRESSION]                                                |
+| :-----: | :-------- | :--------------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | Choose    | `tuple(*f(x).to_list() for x in xs)`           | `Block.choose(f)`, `Seq.choose(f)`, `Block.collect(f)`      |
+|  [02]   | First hit | `next(hits, None)`, `nlargest(1, hits, key=f)` | `Seq.try_pick(f)`, `Block.try_head()`                       |
+|  [03]   | Split     | `more_itertools.partition`, failures first     | `Block.partition(test)`, passes first                       |
+|  [04]   | Group     | `groupby`, `more_itertools.map_reduce`         | `Map.change(key, f)` over the held `Option`, `Map.try_find` |
+|  [05]   | Thread    | `accumulate(xs, f, initial=state)`             | `Seq.scan(f, state)`, `seq.fold_back(f, xs)(state)`         |
+|  [06]   | Unfold    | `iterate(step, seed)`, `iter(read, b"")`       | `Block.unfold(step, seed)` until `Nothing`                  |
 
 ## [05]-[FAILURE]
 
@@ -108,14 +122,18 @@ def validated[T, E](results: Collection[Result[T, E]], /) -> Result[tuple[T, ...
             return Ok(tuple(*result.to_option().to_list() for result in results))
 ```
 
-- `bind` and `traverse(f, block)` stop at the first error, `map2` keeps a pair's first, and `validated` every one of a raw `list[Result[T, E]]`
+- `bind` stops at the first error, `traverse(f, block)` runs `f` on every item and keeps the first error in input order, `validated` keeps every one
+- `Result.map2(other, f)` takes its partner first and `Option.map2(f, other)` its function first, each keeping the first absence or error
 - Steps failing with different records chain directly: `bind` infers `Error[Missing] | Error[Conflict]`, and returns declare `Missing | Conflict`
-- `@effect.result[T, E]()` binds steps of differing types through `yield from` in a generator, `await outcome.abind(step)` an async step
+- `pipeline(parsed, checked)` composes `Result` steps into one function, `extra.option.pipeline` `Option` steps, and `.apply(Ok(f))` runs a held one
+- `@effect.result[T, E]()` binds steps of differing types by `x = yield from step` and `return`s the value, `effect.option` and `effect.try_` alike
 - `T | None` with `match` holds absence that never nests, and `Option` holds absence that nests (`Option[Option[T]]`) or chains
+- Conversions take their member (`to_option()`, `option.of_result`, `option.of_optional`, `to_result_with(f)`), and `merge()` reads a shared payload
 - Decoders in msgspec stop at the first refused field, and `pydantic.TypeAdapter(T).validate_json` over a model or `TypedDict` reports every one
-- `ExceptionGroup.split` sorts defects a task group raises, as tasks return expected failures and a raised defect alone cancels siblings
-- `catch(f, exception=E)` wraps a sync return in `Ok`, passes a `Result` through, and unites error types
+- `catch(f, exception=E)` and `@catch(exception=E)` wrap a sync return in `Ok`, pass a returned `Result` through, and unite stacked error types
 - `catch(tuple[T, ...], exception=E)(rows)` converts a raise from any row a generator yields, and the generator's first iterable evaluates outside it
+- `except* OSError` and `ExceptionGroup.split` sort a task group's defects, as tasks return expected failures and a raised defect cancels siblings
+- Programs with the standard library alone convert at one `try` whose `except A, B:` names each class, binding no name it never reads
 
 ## [06]-[EFFECTS]
 
@@ -134,7 +152,10 @@ def applied(path: Path, data: bytes | None, /) -> int | None:
 `await anyio.gather(*(to_thread.run_sync(applied, *entry) for entry in plan.items()))` commits the plan a dry run prints, in plan order:
 - Capabilities (store, clock, random source) enter as one `Protocol` value the shell builds, and `partial` binds it into each step
 - `CapacityLimiter` bounds concurrency, `fail_after` sets a deadline, `ExitStack.callback` adds a release, and `CancelScope(shield=True)` shields it
-- `anyio.to_interpreter.run_sync(f, *args)` runs pure CPU-bound work in a subinterpreter with its own GIL, `to_thread.run_sync` a blocking call
+- Releases in `finally` hold no `return`, `break`, or `continue`, which discard the raised exception and draw a `SyntaxWarning`
+- `anyio.to_interpreter.run_sync(f, *args)` runs pure CPU-bound work in a subinterpreter, `InterpreterPoolExecutor().map(f, xs)` from sync code
+- `to_thread.run_sync` runs a blocking call, and interpreters re-import the module defining `f`, so its top level stays import-safe
+- `await outcome.amap(fetch)` and `abind` run an async step inside an `Option` or `Result`, `@effect.async_result[T, E]()` binding `x = await step`
 - `anyio.functools.reduce` folds an async iterable through an async step, and `anyio.itertools` holds `batched`, `groupby`, and `pairwise` for one
 - `lazy import <module>` defers a module's load, with every import-time effect, to the first read of its name
 
@@ -162,6 +183,7 @@ class Unit(StrEnum):
 `msgspec.convert("kg", Unit)` and `msgspec.json.decode(raw, type=Unit)` read a symbol, and `partial(Unit.POUND, Unit.GRAM)` converts pounds to grams:
 - `_value_` set in `__new__` keys lookup by symbol, and one set in `__init__` keys it by the whole row
 - Tables derive from `msgspec.inspect.type_info(Config)` (wire names, defaults, constraints) and `get_args(State.__value__)` (a union's cases)
+- Runtime readers of annotations call `annotationlib.get_annotations(cls, format=Format.FORWARDREF)`, which resolves names declared later
 - Text a record renders comes from a changed record (`copy.replace(name, suffixes=()).text`) in place of string surgery on its output
 - `t"..."` literals iterate as `str` and `Interpolation` parts, so one renderer escapes each value by its target's rule in place of a helper per query
 - `__init_subclass__` and `__set_name__` derive class facts at class creation, in place of a registration call per class or a member's name string
@@ -170,24 +192,28 @@ class Unit(StrEnum):
 
 Each smell rebuilds into the form its section teaches:
 
-| [INDEX] | [SMELL]                                          | [REBUILD]                                                                      |
-| :-----: | :----------------------------------------------- | :----------------------------------------------------------------------------- |
-|  [01]   | Alias of a type, instantiation, or function type | Type spelled at its use, or a record declared for the concept                  |
-|  [02]   | Record one signature or decode reads             | Inline annotation, local, or `convert(raw, type=...)`                          |
-|  [03]   | Record carrying one call's arguments             | Keyword-only parameters of that call                                           |
-|  [04]   | Patch, DTO, or wire record mirroring an owner    | Owner with `rename=`, patched by `convert(to_builtins(order) \| patch, Order)` |
-|  [05]   | Property rebuilding a collection on each read    | Field holding that collection                                                  |
-|  [06]   | Class per kind with the same fields              | `Enum` of tuple rows set in `__new__`                                          |
-|  [07]   | Record of `bool` fields                          | `Flag` members                                                                 |
-|  [08]   | Classes differing in one field type              | One generic class                                                              |
-|  [09]   | Record of same-typed fields named by a known set | `frozendict[Kind, V]`                                                          |
-|  [10]   | Class wrapping one validated value               | `Annotated[T, Meta(...)]` decoded at the boundary                              |
-|  [11]   | Class holding configuration and one method       | `partial` over a function, or a function a prefix returns                      |
-|  [12]   | `bool`, enum, or one-use union selecting a path  | Function or package value it selects, passed by its caller                     |
-|  [13]   | `isinstance` chain, or a pass per type           | `match` class patterns in one pass, or `singledispatch`                        |
-|  [14]   | String tested for its kind (`":" in key`)        | Union with a type per kind (`str \| int \| None`)                              |
-|  [15]   | `id(node)` keys and `enumerate` index sets       | Objects as keys, `held[1:]`, or `zip(*columns)`                                |
-|  [16]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row                           |
-|  [17]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`                              |
-|  [18]   | Accumulators, stack, or trampoline in a walk     | Recursive function, or `fold` with an algebra                                  |
-|  [19]   | One `match` arm spanning a whole algorithm       | Flat chain of owner calls, a step no owner performs a member of its read type  |
+| [INDEX] | [SMELL]                                                | [REBUILD]                                                                      |
+| :-----: | :----------------------------------------------------- | :----------------------------------------------------------------------------- |
+|  [01]   | Alias of a type, instantiation, or function type       | Type spelled at its use, or a record declared for the concept                  |
+|  [02]   | Record one signature or decode reads                   | Inline annotation, local, or `convert(raw, type=...)`                          |
+|  [03]   | Record carrying one call's arguments                   | Keyword-only parameters of that call                                           |
+|  [04]   | Patch, DTO, or wire record mirroring an owner          | Owner with `rename=`, patched by `convert(to_builtins(order) \| patch, Order)` |
+|  [05]   | Property rebuilding a collection on each read          | Field holding that collection                                                  |
+|  [06]   | Class per kind with the same fields                    | `Enum` of tuple rows set in `__new__`                                          |
+|  [07]   | Record of `bool` fields                                | `Flag` members                                                                 |
+|  [08]   | Classes differing in one field type                    | One generic class                                                              |
+|  [09]   | Record of same-typed fields named by a known set       | `frozendict[Kind, V]`                                                          |
+|  [10]   | Class wrapping one validated value                     | `Annotated[T, Meta(...)]` decoded at the boundary                              |
+|  [11]   | Class holding configuration and one method             | `partial` over a function, or a function a prefix returns                      |
+|  [12]   | `bool`, enum, or one-use union selecting a path        | Function or package value it selects, passed by its caller                     |
+|  [13]   | `isinstance` chain, or a pass per type                 | `match` class patterns in one pass, or `singledispatch`                        |
+|  [14]   | String tested for its kind (`":" in key`)              | Union with a type per kind (`str \| int \| None`)                              |
+|  [15]   | `id(node)` keys and `enumerate` index sets             | Objects as keys, `held[1:]`, or `zip(*columns)`                                |
+|  [16]   | `x = f(item)` then `if x:` in a loop                   | Walrus in a comprehension filter or a guard                                    |
+|  [17]   | `held.setdefault(key, value)` in a loop                | `dict(reversed(rows))`, keeping each key's first row                           |
+|  [18]   | `pop` and `update` on a `dict` inside a loop           | `reduce` returning `held \| {key: value}` over a `frozendict`                  |
+|  [19]   | `for` holding an early `return`                        | `next(hits, None)`, `Seq.try_pick`, or `bind` folded by `reduce`               |
+|  [20]   | Accumulators, stack, or trampoline in a walk           | Recursive function, or `fold` with an algebra                                  |
+|  [21]   | `match` re-wrapping `Ok` and `Error`, or `.value` read | `map`, `bind`, `map_error`, `default_with`, or one boundary `match`            |
+|  [22]   | `try` copied across functions                          | `catch(f, exception=E)`, or `@catch` on each raising `def`                     |
+|  [23]   | One `match` arm spanning a whole algorithm             | Flat chain of owner calls, a step no owner performs a member of its read type  |
