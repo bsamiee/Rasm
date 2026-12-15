@@ -1,0 +1,202 @@
+using System.ComponentModel.DataAnnotations;
+using System.Drawing;
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Darkroom.Looks;
+using Rasm.Data.Files;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
+using Rasm.Metal;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Traversals;
+using Rasm.UI.Editing.Properties;
+using Rhino;
+using Rhino.PlugIns;
+using Rhino.Render;
+
+namespace Darkroom.Output;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum<string>]
+internal sealed partial class LayerReader {
+    private static readonly ChannelNaming s_nuke =
+        new("rgba", "z", "Pworld", Matrix4x4.Create(Vector4.UnitX, -Vector4.UnitZ, Vector4.UnitY, Vector4.UnitW), Matrix4x4.CreateScale(1f, 1f, -1f));
+
+    public static readonly LayerReader Blender = new("blender", new ChannelNaming("Combined", "Depth", "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
+    public static readonly LayerReader NukeWorld = new("nuke-world", s_nuke, view: false);
+    public static readonly LayerReader NukeView = new("nuke-view", s_nuke, view: true);
+
+    public ChannelNaming Naming { get; }
+    public bool View { get; }
+}
+
+internal closed record OutputTarget {
+    internal sealed record Png(bool Alpha = false) : OutputTarget;
+
+    internal sealed record Tiff(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Tiff> {
+        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.Float16, OutputDepth.Float32];
+        public static Seq<DomainRule<Tiff>> Domains { get; } = [DomainRule.Of(static (Tiff target) => target.Depth, static _ => Depths)];
+    }
+
+    internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
+        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.Float16, OutputDepth.Float32];
+        public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static _ => Depths)];
+
+        public ExrCompression Codec { get; init; } = ExrCompression.Zip;
+        public Option<LayerReader> Reader { get; init; }
+        public bool Position { get; init; }
+        public bool Mattes { get; init; } = true;
+    }
+
+    internal sealed record Dng : OutputTarget;
+
+    internal sealed record Layered(OutputDepth Depth, bool Position = false) : OutputTarget, IDomains<Layered> {
+        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.Float32];
+        public static Seq<DomainRule<Layered>> Domains { get; } = [DomainRule.Of(static (Layered target) => target.Depth, static _ => Depths)];
+    }
+
+    internal sealed record Jpeg([property: Range(1, 100)] int Quality = 95) : OutputTarget;
+    internal sealed record Bmp(bool Alpha = false) : OutputTarget;
+    internal sealed record Targa(bool Alpha = false) : OutputTarget;
+
+    public static Seq<OutputTarget> Offered { get; } =
+        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Bmp(), new Targa()];
+
+    public FileExtension Extension
+        => FileExtension.Create(this switch {
+            Png => ".png",
+            Tiff or Layered => ".tif",
+            Exr => ".exr",
+            Dng => ".dng",
+            Jpeg => ".jpg",
+            Bmp => ".bmp",
+            Targa => ".tga",
+        });
+
+    private (Option<OutputDepth> Depth, Option<bool> Alpha) Settings
+        => this switch {
+            Png { Alpha: var alpha } => (None, alpha),
+            Tiff { Depth: var depth, Alpha: var alpha } => (depth, alpha),
+            Exr { Depth: var depth, Alpha: var alpha } => (depth, alpha),
+            Layered { Depth: var depth } => (depth, None),
+            Bmp { Alpha: var alpha } => (None, alpha),
+            Targa { Alpha: var alpha } => (None, alpha),
+            Dng or Jpeg => (None, None),
+        };
+
+    // --- [EDITS]
+
+    public OutputTarget Retyped(OutputTarget kind)
+        => (kind, Settings) switch {
+            (Png png, var (_, alpha)) => png with { Alpha = alpha.IfNone(png.Alpha) },
+            (Tiff tiff, var (depth, alpha)) => tiff with { Depth = Kept(Tiff.Depths, depth), Alpha = alpha.IfNone(tiff.Alpha) },
+            (Exr exr, var (depth, alpha)) => exr with { Depth = Kept(Exr.Depths, depth), Alpha = alpha.IfNone(exr.Alpha) },
+            (Layered layered, var (depth, _)) => layered with { Depth = Kept(Layered.Depths, depth) },
+            (Bmp bmp, var (_, alpha)) => bmp with { Alpha = alpha.IfNone(bmp.Alpha) },
+            (Targa targa, var (_, alpha)) => targa with { Alpha = alpha.IfNone(targa.Alpha) },
+            (Dng or Jpeg, _) => kind,
+        };
+
+    private static OutputDepth Kept(Seq<OutputDepth> offered, Option<OutputDepth> depth) => depth.Filter(held => offered.Exists(item => item == held)).IfNone(() => offered[0]);
+
+    // --- [FILES]
+
+    public IO<StagedFile> Staged(TakeFrame frame, EffectChain stack, Seq<NamePart> parts = default)
+        => IO.pure(frame.Session.Frame.Staged((this switch {
+        Png { Alpha: var alpha } => Encoded(frame, Rendered(frame, stack, OutputDepth.UInt8).Map(ImageFile (rendered) =>
+            new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: false)))),
+        Tiff { Depth: var depth, Alpha: var alpha } => Encoded(frame, Fitted(Tiff.Depths, depth).Bind(_ => Rendered(frame, stack, depth)).Map(ImageFile (rendered) =>
+            new ImageFile.Tiff(rendered.Frame, depth, alpha))),
+        Exr exr => Encoded(frame,
+            from fitted in Fitted(Exr.Depths, exr.Depth)
+            from rendered in Rendered(frame, stack, exr.Depth)
+            from layers in exr.Reader.Match(
+                Some: reader => new FrameLayers(frame.Document, frame.Camera) {
+                    Naming = reader.Naming, ViewSpace = reader.View, Position = exr.Position, Mattes = exr.Mattes, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
+                }
+                    .Read(frame.Session.Frame)
+                    .Map(planes => reader.Naming.Beauty(rendered.Frame, exr.Alpha).Cons(planes)),
+                None: () => IO.pure(Seq(new ExrLayer<PixelFrame>(None, rendered.Frame, exr.Alpha switch { true => ExrChannels.Rgba, false => ExrChannels.Rgb }))))
+            select (ImageFile)new ImageFile.Exr(layers, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome)),
+        Dng => Encoded(frame,
+            from rendered in Rendered(frame, stack, OutputDepth.Float32)
+            from camera in IO.lift(frame.Camera.Imaging)
+            from plugIn in IO.lift(static () => Session.PlugIn)
+            select (ImageFile)new ImageFile.Dng(
+                rendered.Frame, plugIn.Name, None, camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))),
+        Layered { Depth: var depth, Position: var position } => Encoded(frame,
+            from fitted in Fitted(Layered.Depths, depth)
+            from rendered in Rendered(frame, stack, depth)
+            from layers in new FrameLayers(frame.Document, frame.Camera) {
+                Naming = LayerReader.Blender.Naming, Position = position, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
+            }.Read(frame.Session.Frame)
+            from folders in toSeq(layers
+                    .Choose(static layer => layer.Name.Bind(name => name.Split('.', 2) switch {
+                        [var channel, var owner] => Some((Channel: channel, Owner: owner, layer.Pixels)),
+                        _ => None,
+                    }))
+                    .GroupBy(static matte => matte.Channel, StringComparer.Ordinal))
+                .MapM(group => toSeq(group)
+                    .MapM(matte => Shown(matte.Pixels, rendered.Frame.Content.Encoding, rendered.Run.Working)
+                        .Map(DocumentLayer (shown) => new DocumentLayer.Raster(matte.Owner, shown, BlendingMode.Normal, 1f, Visible: true)))
+                    .Map(DocumentLayer (owners) => new DocumentLayer.Folder(group.Key, None, 1f, Visible: true, Open: false, owners)))
+                let planes = depth.Levels.Map(static _ => Seq<DocumentLayer>()).IfNone(() => layers
+                    .Filter(static layer => layer.Name.ForAll(static name => !name.Contains('.', StringComparison.Ordinal)))
+                    .Map(static DocumentLayer (layer) => new DocumentLayer.Raster(layer.Name.IfNone(string.Empty), layer.Pixels, BlendingMode.Normal, 1f, Visible: false)))
+                from document in ImageFile.Document.From(
+                    depth,
+                    [new DocumentLayer.Raster(nameof(RenderWindow.StandardChannels.RGBA), rendered.Frame, BlendingMode.Normal, 1f, Visible: true), .. planes, .. folders],
+                    static (pass, extent) => PassEncoder.Rendered(pass, extent))
+                select (ImageFile)document),
+            Jpeg { Quality: var quality } => Encoded(frame,
+                from rendered in Rendered(frame, stack, OutputDepth.UInt8)
+                from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
+                select(ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
+            Bmp { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
+            Targa { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
+        }) with { Parts = parts }).Head);
+
+private FrameSave Encoded(TakeFrame frame, IO<ImageFile> image)
+    => new FrameSave.Encoded(Extension, (_, stream) =>
+        from file in image
+        from metadata in Metadata(frame.Document)
+        from written in file.Write(metadata, stream)
+        select written);
+
+internal static IO<FileMetadata> Metadata(RhinoDoc doc)
+    => from plugIn in IO.lift(static () => Session.PlugIn)
+       from density in RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi))
+       from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
+       select new FileMetadata(plugIn.Name, created, density,
+           toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), plugIn.Id.ToString("D", CultureInfo.InvariantCulture)))));
+
+// --- [PIXELS]
+
+private static IO<Unit> Fitted(Seq<OutputDepth> offered, OutputDepth depth) => IO.lift(() => Fault.Unless(offered.Exists(item => item == depth), DarkroomReason.ColorDepth, depth));
+
+private static IO<(StackRun Run, PixelFrame Frame)> Rendered(TakeFrame frame, EffectChain stack, OutputDepth depth)
+    => from run in DarkroomEffect.Definition.Run(Some(frame.Document), depth.Levels.Map(_ => stack).IfNone(EffectChain.Empty))
+       let framed = run with { Time = frame.Moment.Time, Camera = frame.Camera, Depth = depth, Rendering = true }
+       from pixels in framed.Rendered(frame.Session.Frame)
+       from cropped in IO.lift(Cropped(pixels, frame.Session.DataWindow))
+       select (framed, cropped);
+
+private static Fin<PixelFrame> Cropped(PixelFrame pixels, Rectangle window)
+    => PixelExtent.Validated(window.Width, window.Height).Map(size => new PixelFrame(window.Location, size, pixels.Extent, pixels.Content,
+        block => pixels.View.Slice(window.Y, window.X, size.Height, size.Width).Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
+
+private static IO<PixelFrame> Shown(PixelFrame light, Option<ColorEncoding> encoding, Gamut working)
+    => encoding.Match(
+        Some: stated => PassEncoder.Rendered(new PixelPass.Point(PixelPass.Of(light), new ColorEncoding(working, new Transfer.Linear()).To(stated)), light.Size)
+            .Map(shown => new PixelFrame(light.Origin, light.Size, light.Extent, shown.Content.Encoded(stated), block => shown.Block.CopyTo(block))),
+        None: () => IO.pure(light));
+}

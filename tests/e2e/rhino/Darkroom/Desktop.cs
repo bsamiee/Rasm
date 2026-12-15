@@ -4,7 +4,13 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
+using NodaTime;
+using Rasm.Data;
+using Rasm.Data.Files;
+using Rasm.Data.Records;
+using Rasm.Data.Sqlite;
 using Rasm.RhinoCommon.Host;
 using Xunit;
 
@@ -16,7 +22,8 @@ internal sealed class Desktop : IDisposable {
 
     // --- [PROFILE]
 
-    private const string ReportName = "QueueProgress.json";
+    private const string Queue = "renders";
+    private static readonly StoreCodec<JsonElement> s_record = (JsonTypeInfo<JsonElement>)JsonSerializerOptions.Default.GetTypeInfo(typeof(JsonElement));
     private const string Profile = """
         (version 1)
         (allow default)
@@ -139,13 +146,13 @@ internal sealed class Desktop : IDisposable {
             _ = await ObserveAsync(() => CommandReceipt(report), host, cancellation).ConfigureAwait(false);
             string[] receipt = await File.ReadAllLinesAsync(hostReceipt, cancellation).ConfigureAwait(false);
             Assert.Equal(host.Id, int.Parse(receipt[0], CultureInfo.InvariantCulture));
-            string progress = receipt[1];
-            Assert.True(Scene.DirectoryUnder(support, progress), $"Queue progress escaped the scratch profile at {progress}");
-            Assert.Equal(ReportName, Path.GetFileName(progress));
+            string store = receipt[1];
+            Assert.True(Scene.DirectoryUnder(support, store), $"Queue store escaped the scratch profile at {store}");
+            Assert.Equal(Scene.QueueStore, Path.GetFileName(store));
 
             string timing = await ObserveAsync(() => {
                 _ = CommandReceipt(report);
-                return InspectProgress(progress, job);
+                return InspectProgress(store);
             }, host, cancellation).ConfigureAwait(false);
             Guid[] sessions = [.. Directory.GetFiles(Root, mode + ".*.session").Order(StringComparer.Ordinal).Select(static path => Guid.Parse(File.ReadAllText(path)))];
             Assert.Equal(Scene.FrameCount, sessions.Length);
@@ -173,7 +180,7 @@ internal sealed class Desktop : IDisposable {
             await StopAsync(host).ConfigureAwait(false);
             string? outText = stdout.IsCompletedSuccessfully ? await stdout.ConfigureAwait(false) : null;
             string? errText = stderr.IsCompletedSuccessfully ? await stderr.ConfigureAwait(false) : null;
-            string? queue = Diagnostic(hostReceipt)?.Split('\n') is [_, var path, ..] && Scene.DirectoryUnder(support, path) ? Diagnostic(path) : null;
+            string? queue = Diagnostic(hostReceipt)?.Split('\n') is [_, var path, ..] && Scene.DirectoryUnder(support, path) ? $"Queue store {path} exists: {File.Exists(path)}" : null;
             throw new InvalidOperationException($"{mode} Rhino run failed.\n{error.Message}\n{Diagnostic(report)}\n{queue}\n{outText}\n{errText}", error);
         }
     }
@@ -274,18 +281,22 @@ internal sealed class Desktop : IDisposable {
         }
     }
 
-    private static string? InspectProgress(string path, string? job) {
-        using JsonDocument? progress = ReadText(path) is { } contents ? JsonDocument.Parse(contents) : null;
-        if (progress?.RootElement is not { } record || !record.TryGetProperty("Ended", out JsonElement ended) || ended.ValueKind is JsonValueKind.Null)
-            return null;
-        Assert.Equal("succeeded", ended.GetString());
-        Assert.Equal(job, record.TryGetProperty("Job", out JsonElement savedJob) ? savedJob.GetString() : null);
-        JsonElement entry = Assert.Single(record.GetProperty("Entries").EnumerateObject()).Value;
-        Assert.Equal(Scene.FrameCount - 1, entry.GetProperty("Last").GetInt32());
-        JsonElement times = entry.GetProperty("Times");
-        Assert.Equal(Scene.FrameCount, times.GetArrayLength());
-        return times.GetRawText();
-    }
+    private static string? InspectProgress(string store)
+        => new SqliteAddress(FilePath.From(store).ToOption())
+            .Use(IO.lift(static () => SystemClock.Instance.GetCurrentInstant()), static queue => queue.Run(WorkQueue.Inspect(Queue, s_record, s_record, status: Some(WorkStatus.Completed))))
+            .RunSafe()
+            .ToOption()
+            .Bind(static items => items.Head)
+            .Bind(static item => item.Checkpoint)
+            .Match(
+                Some: static progress => {
+                    JsonElement take = Assert.Single(progress.GetProperty("Batch").GetProperty("Takes").EnumerateArray());
+                    Assert.Equal(Scene.FrameCount - 1, take.GetProperty("Last").GetInt32());
+                    JsonElement frames = take.GetProperty("Frames");
+                    Assert.Equal(Scene.FrameCount, frames.GetArrayLength());
+                    return frames.GetRawText();
+                },
+                None: static () => (string?)null);
 
     // --- [PROCESSES]
 

@@ -22,13 +22,16 @@
         <SupportedPlatform Include="macOS" />
     </ItemGroup>
 
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 
-    <ItemGroup Label="Platform References">
+    <ItemGroup Label="Rhino Host">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <PackageReference Include="Mono.Unix" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
@@ -45,15 +48,6 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
-        <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
     </ItemGroup>
@@ -62,21 +56,24 @@
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Imaging">
-        <PackageReference Include="TinyEXR.NET" />
+    <ItemGroup Label="Application Hosting">
+        <PackageReference Include="NtfyCator" />
     </ItemGroup>
 
-    <ItemGroup Label="Application Hosting">
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="NtfyCator" />
+    <ItemGroup Label="User Interface">
+        <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 </Project>

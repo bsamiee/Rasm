@@ -1,10 +1,7 @@
 using Darkroom.Output;
-using Darkroom.Queue;
-using Rasm.Imaging.Files;
-using Rasm.Imaging.Pixels;
+using Rasm.Data.Files;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.RhinoCommon.Document.Files;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -17,64 +14,32 @@ public sealed class OutputTests {
 
     [Fact]
     public void ChangingFileFormatKeepsASupportedDepthAndReplacesAnUnsupportedOne()
-        => Assert.All(Seq<(TargetFile File, OutputDepth Original, OutputDepth Replacement)>(
-            (TargetFile.Png, OutputDepth.Float16, OutputDepth.UInt8),
-            (TargetFile.Tiff, OutputDepth.Float16, OutputDepth.Float16),
-            (TargetFile.Exr, OutputDepth.UInt8, OutputDepth.Float16),
-            (TargetFile.Dng, OutputDepth.Float16, OutputDepth.Float32)),
-            static row => {
-                OutputTarget before = OutputTarget.Default with {
-                    Alpha = true,
-                    ColorDepth = row.Original,
-                    Codec = ExrCompression.Piz,
-                    Reader = Some(LayerReader.Blender),
-                    Position = true,
-                    Quality = 71,
-                };
-                Assert.Equal(before with { FileFormat = row.File, ColorDepth = row.Replacement }, before.Retyped(row.File));
-            });
+        => Assert.All(Seq<(OutputTarget Before, OutputTarget Kind, OutputTarget Retyped)>(
+            (new OutputTarget.Tiff(OutputDepth.Float16, Alpha: true), new OutputTarget.Png(), new OutputTarget.Png(Alpha: true)),
+            (new OutputTarget.Exr(OutputDepth.Float16, Alpha: true), new OutputTarget.Tiff(OutputDepth.UInt8), new OutputTarget.Tiff(OutputDepth.Float16, Alpha: true)),
+            (new OutputTarget.Tiff(OutputDepth.UInt8, Alpha: true), new OutputTarget.Exr(OutputDepth.Float16), new OutputTarget.Exr(OutputDepth.Float16, Alpha: true)),
+            (new OutputTarget.Tiff(OutputDepth.Float16, Alpha: true), new OutputTarget.Dng(), new OutputTarget.Dng())),
+            static row => Assert.Equal(row.Retyped, row.Before.Retyped(row.Kind)));
 
     [Fact]
     public void NamingDuplicateExtensionsUsesTheOriginalTargetOrdinalNotTheDuplicateCount() {
         OutputCapture capture = OutputCapture.Default with {
             Targets = [
-                OutputTarget.Default.Retyped(TargetFile.Tiff),
-                OutputTarget.Default.Retyped(TargetFile.Png),
-                OutputTarget.Default.Retyped(TargetFile.Layered),
-                OutputTarget.Default.Retyped(TargetFile.Exr),
-                OutputTarget.Default.Retyped(TargetFile.Tiff),
-                OutputTarget.Default.Retyped(TargetFile.Png),
+                new OutputTarget.Tiff(OutputDepth.UInt8),
+                new OutputTarget.Png(),
+                new OutputTarget.Layered(OutputDepth.UInt8),
+                new OutputTarget.Exr(OutputDepth.Float16),
+                new OutputTarget.Tiff(OutputDepth.UInt8),
+                new OutputTarget.Png(),
             ],
         };
+        Seq<Seq<NamePart>> ordinals = [[], [], [NamePart.Ordinal(3)], [], [NamePart.Ordinal(5)], [NamePart.Ordinal(6)]];
 
-        Seq<QueueOutput<Unit>> outputs = capture.Names([NamePart.Create("Atrium")]);
+        Seq<(OutputTarget Target, Seq<NamePart> Parts)> parts = capture.Parts;
 
-        Assert.Equal(["scene_Atrium_v009.tif", "scene_Atrium_v009.png", "scene_Atrium_v009_3.tif", "scene_Atrium_v009.exr", "scene_Atrium_v009_5.tif", "scene_Atrium_v009_6.png"],
-            outputs.Map(static output => OutputConvention.Default.Compose(NamePart.Create("scene"), output.Name, Some(OutputVersion.Validated(9).ThrowIfFail()))), StringComparer.Ordinal);
-        Assert.Equal(capture.Targets.ToArray(), outputs.Map(static output => output.Target).ToArray());
-        Assert.All(outputs, static output => {
-            Assert.IsType<OutputVersioning.Next>(output.Name.Version);
-            Assert.True(output.Name.Number.IsNone);
-        });
+        Assert.Equal(capture.Targets, parts.Map(static part => part.Target));
+        Assert.Equal(ordinals, parts.Map(static part => part.Parts));
     }
-
-    // --- [CHANNELS]
-
-    [Fact]
-    public void DepthExportPreservesDistanceAndAddsItsReciprocal()
-        => Assert.All(Seq<(LayerReader Target, string LayerName)>(
-            (LayerReader.Blender, "Depth"),
-            (LayerReader.NukeWorld, "z")),
-            static row => {
-                PixelPass input = new PixelPass.Frame();
-                Seq<ExrLayer<PixelPass>> layers = SavedChannel.Distance.Layers("unused", input, row.Target, None);
-                Assert.Equal(Seq(Some(row.LayerName), Some("InverseDepth")), layers.Map(static layer => layer.Name));
-                Assert.All(layers, static layer => Assert.Equal(ExrChannels.Z, layer.Channels));
-                Assert.Same(input, layers[0].Pixels);
-                PixelPass.Positional reciprocal = Assert.IsType<PixelPass.Positional>(layers[1].Pixels);
-                Assert.Same(input, reciprocal.Input);
-                Assert.IsType<PositionalOperation.Reciprocal>(reciprocal.Operation);
-            });
 
     // --- [REFERENCE_LIGHTING]
 

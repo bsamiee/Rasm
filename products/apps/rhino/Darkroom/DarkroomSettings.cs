@@ -1,0 +1,35 @@
+using System.ComponentModel.DataAnnotations;
+using System.Runtime.InteropServices;
+using Darkroom.Queue;
+using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Views;
+using Rasm.UI.Editing;
+using Rasm.UI.Interfaces;
+
+namespace Darkroom;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[Guid("6ee5c6bf-6d11-4e52-83e0-5f1b0d840ed5")]
+internal sealed record DarkroomSettings {
+    public QueueSettings Queue { get; init; } = new();
+    [Range(1, int.MaxValue)] public int Samples { get; init; } = 32;
+
+    // --- [STORAGE]
+
+    private static IO<Preference<DarkroomSettings>> Opened
+        => IO.lift(static () => SettingsNode.Current.Map(static node => Preference.Of(node, new Key.Named(nameof(DarkroomSettings)), new DarkroomSettings())));
+
+    public static Preference<DarkroomSettings> Stored { get; } =
+        Preference.Of(Opened.Bind(static preference => preference.Read), static settings => Opened.Bind(preference => preference.Write(settings)));
+
+    // --- [VIEWS]
+
+    public static HostView.Page Page { get; } = new() {
+        Identity = typeof(DarkroomSettings),
+        Presentation = new(nameof(Darkroom)),
+        Kind = PageDialog.Options,
+        Children = [Group.Derived<DarkroomSettings>().In(static _ => Stored.State)],
+    };
+}

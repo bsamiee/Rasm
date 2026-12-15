@@ -28,6 +28,7 @@ public static partial class Scene {
     internal const string CyclesReceiptPrefix = "Darkroom completed Cycles render ";
     internal const string CyclesSeed = "seed";
     internal const string CyclesProfiling = "CYCLES_METAL_PROFILING";
+    internal const string QueueStore = "queue.db";
     private const string CyclesDevicePrefix = "\nDarkroom Cycles render device ";
     private const string NativeRhino = "librasm-rhino.dylib";
     private static readonly Guid s_imageFormationId = new(0x72433230u, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2);
@@ -122,7 +123,7 @@ public static partial class Scene {
                 Require(DirectoryUnder(support, settingsDirectory), "Darkroom settings directory escaped the scratch profile at " + settingsDirectory);
                 string renderer = PlugIn.GetPlugInInfo(rhinoRender)?.Name ?? rhinoRender.ToString("D", CultureInfo.InvariantCulture);
                 string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, application data {applicationData}\nYak load order {first}, then {second}\nShared SHA-256 {Convert.ToHexString(digest)}";
-                Publish(Path.Combine(root, mode + ".host"), string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, "QueueProgress.json")}\n{outcome}"));
+                Publish(Path.Combine(root, mode + ".host"), string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, QueueStore)}\n{outcome}"));
                 if (profiled is null) {
                     Render();
                     return;
@@ -155,10 +156,10 @@ public static partial class Scene {
                 view.SetCameraLocations(Point3d.Origin, new Point3d(12d, -16d, 10d));
                 view.ZoomExtents();
                 using (RenderSettings settings = doc.RenderSettings) {
-                    Require(settings.UserDictionary.Set(nameof(Cycles.UseDocumentSamples), val: true)
-                        && settings.UserDictionary.Set(nameof(Cycles.Samples), 16)
-                        && settings.UserDictionary.Set(nameof(Cycles.Seed), 128)
-                        && settings.UserDictionary.Set(nameof(Cycles.UseAdaptiveSampling), val: false), "Rhino refused the document Cycles settings.");
+                    Require(settings.UserDictionary.Set(nameof(CyclesSettings.UseDocumentSamples), val: true)
+                        && settings.UserDictionary.Set(nameof(CyclesSettings.Samples), 16)
+                        && settings.UserDictionary.Set(nameof(CyclesSettings.Seed), 128)
+                        && settings.UserDictionary.Set(nameof(CyclesSettings.UseAdaptiveSampling), val: false), "Rhino refused the document Cycles settings.");
                     settings.UseViewportSize = false;
                     settings.ImageSize = new Size(80, 64);
                     settings.RenderSource = RenderSettings.RenderingSources.ActiveViewport;
@@ -239,17 +240,15 @@ public static partial class Scene {
                 using (PostEffectCollection effects = settings.PostEffects)
                 using (PostEffectData data = effects.SingleOrDefault(static item => item.LocalName is "Darkroom")
                            ?? throw new InvalidOperationException("Darkroom was absent from the document post effects after Rhino Render initialized them.")) {
-                    Require(settings.UserDictionary.TryGetBool(nameof(Cycles.UseDocumentSamples), out bool documentSamples) && documentSamples
-                        && settings.UserDictionary.TryGetInteger(nameof(Cycles.Samples), out int samples) && samples is 16
-                        && settings.UserDictionary.TryGetInteger(nameof(Cycles.Seed), out int seed) && seed is 128
-                        && settings.UserDictionary.TryGetBool(nameof(Cycles.UseAdaptiveSampling), out bool adaptive) && !adaptive, "Rhino did not retain the requested Cycles settings.");
+                    Require(settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseDocumentSamples), out bool documentSamples) && documentSamples
+                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Samples), out int samples) && samples is 16
+                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Seed), out int seed) && seed is 128
+                        && settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseAdaptiveSampling), out bool adaptive) && !adaptive, "Rhino did not retain the requested Cycles settings.");
                     data.On = true;
                     data.Shown = true;
-                    string state = JsonSerializer.Serialize(new {
-                        Entries = new[] { new { Kind = s_imageFormationId, On = true, Mix = 1 }, new { Kind = s_stripesId, On = true, Mix = 1 } },
-                        Values = new Dictionary<Guid, object> {
-                            [s_stripesId] = new { Speed = frozen ? 0 : 6, Phase = 0.125, Wavelength = 0.25 },
-                        },
+                    string state = JsonSerializer.Serialize(new object[] {
+                        new { Id = s_imageFormationId, Kind = s_imageFormationId, On = true, Mix = 1, State = new { } },
+                        new { Id = s_stripesId, Kind = s_stripesId, On = true, Mix = 1, State = new { Speed = frozen ? 0 : 6, Phase = 0.125, Wavelength = 0.25 } },
                     });
                     Require(data.SetParameter("state", state), "Rhino refused the stripe effect state");
                 }
@@ -293,8 +292,8 @@ public static partial class Scene {
                 Require(File.Exists(scene) && !string.IsNullOrEmpty(doc.Path)
                     && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
                 ImageFile.Saved += ReadUnformed;
-                string send = frozen ? "_Local" : "_JobFile _DarkroomQueue _Send=_Local";
-                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_DarkroomOutput _Add=_exr _Enter _DarkroomQueue _SunStudy _Send=" + send, echo: true), "Rhino refused the queue macro");
+                string start = frozen ? "_Here" : "_JobFile _DarkroomQueue _Start=_Here";
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _SunStudy _Start=" + start, echo: true), "Rhino refused the queue macro");
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
             }
@@ -391,7 +390,7 @@ public static partial class Scene {
     // --- [CYCLES]
 
     private const string CyclesCore = "RhinoCyclesCore.Core.RcCore, RhinoCyclesCore";
-    private const string CyclesSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
+    private const string CyclesAllSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
     private const string CyclesDevice = "ccl.Device, csycles";
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_It")]
@@ -399,7 +398,7 @@ public static partial class Scene {
     private static extern object Core([UnsafeAccessorType(CyclesCore)] object? owner);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_AllSettings")]
-    [return: UnsafeAccessorType(CyclesSettings)]
+    [return: UnsafeAccessorType(CyclesAllSettings)]
     private static extern object AllSettings([UnsafeAccessorType(CyclesCore)] object core);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Initialised")]
@@ -427,10 +426,10 @@ public static partial class Scene {
     private static extern void RemoveDeviceKernelReady([UnsafeAccessorType(CyclesCore)] object core, EventHandler handler);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_SkipPreview")]
-    private static extern void SetSkipPreview([UnsafeAccessorType(CyclesSettings)] object settings, bool value);
+    private static extern void SetSkipPreview([UnsafeAccessorType(CyclesAllSettings)] object settings, bool value);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_SelectedDeviceStr")]
-    private static extern void SetSelectedDevice([UnsafeAccessorType(CyclesSettings)] object settings, string value);
+    private static extern void SetSelectedDevice([UnsafeAccessorType(CyclesAllSettings)] object settings, string value);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_Devices")]
     [return: UnsafeAccessorType("System.Collections.Generic.IEnumerable`1[[" + CyclesDevice + "]], System.Private.CoreLib")]
