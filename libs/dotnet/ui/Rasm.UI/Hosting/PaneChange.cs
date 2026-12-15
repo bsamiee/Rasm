@@ -1,0 +1,82 @@
+using Rasm.Traversals;
+using Rasm.UI.Accessibility;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Input;
+using Rasm.UI.Media;
+using Rasm.UI.Parts;
+using Rasm.UI.Rendering;
+using Rasm.UI.Styling;
+using SkiaSharp;
+using Wacton.Unicolour;
+
+namespace Rasm.UI.Hosting;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Flags]
+public enum Touches { None = 0, Press = 1, Menu = 2, Scroll = 4, Magnify = 8 }
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class PanePlane {
+    public static readonly PanePlane Docked = new(), Above = new(), Window = new(), Framed = new();
+}
+
+public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes);
+
+public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corners, CornerCurve Curve, Unicolour Tint) {
+    public float Radius { get; init; }
+    public float Spacing { get; init; }
+}
+
+public closed record PaneChange {
+    public sealed record Opened(Key Pane, PanePlane Plane, Option<Key> Region) : PaneChange;
+
+    public sealed record Moved(Key Pane, SKRect Frame, SKRect Clip, float Opacity) : PaneChange;
+
+    public sealed record Painted(Key Pane, Painting Painting, Seq<SKRect> Damage) : PaneChange;
+
+    public sealed record Backed(Key Pane, Seq<BackdropShape> Shapes) : PaneChange;
+
+    public sealed record Touchable(Key Pane, Seq<TouchShape> Shapes) : PaneChange;
+
+    public sealed record Spoken(Key Pane, AccessibilityTree Tree, Seq<AccessibilityNotice> Notices) : PaneChange;
+
+    public sealed record Placed(Key Pane, HashMap<Key, (SKRect Frame, SKRect Clip)> Controls) : PaneChange;
+
+    public sealed record Pointing(CursorShape Cursor) : PaneChange;
+
+    public sealed record Entering(Option<TextSession> Session) : PaneChange;
+
+    public sealed record Lifted(Key Pane, Transfer Transfer, SKPoint At) : PaneChange {
+        public Option<Painting> Preview { get; init; }
+    }
+
+    public sealed record Focused(Option<Key> Pane) : PaneChange;
+
+    public sealed record Copied(Transfer Transfer) : PaneChange;
+
+    public sealed record Pasting(Key Pane) : PaneChange;
+
+    public sealed record Browsing(Key Pane, Key Field, FileRules Rules, Option<string> Current, SKRect Beside) : PaneChange;
+
+    public sealed record Closed(Key Pane) : PaneChange;
+}
+
+public sealed record PlacedControls<TControl>(
+    Func<Key, (SKRect Frame, SKRect Clip), Option<AccessibilityNode>, IO<TControl>> Added,
+    Func<TControl, (SKRect Frame, SKRect Clip), IO<TControl>> Moved,
+    Func<TControl, IO<Unit>> Removed) where TControl : notnull {
+    public HashMap<Key, ((SKRect Frame, SKRect Clip) At, TControl Control)> Controls { get; private init; }
+
+    public IO<Unit> Released => toSeq(Controls.Values).MapM(held => Removed(held.Control)).Map(static _ => unit);
+
+    public IO<PlacedControls<TControl>> Reconciled(PaneChange.Placed placed, Option<AccessibilityTree> spoken)
+        => from _ in toSeq(Controls.AsIterable()).Filter(held => !placed.Controls.ContainsKey(held.Key)).MapM(held => Removed(held.Value.Control))
+           from kept in toSeq(placed.Controls.AsIterable()).MapM(wanted => Controls.Find(wanted.Key).Match(
+               Some: held => held.At == wanted.Value ? IO.pure((wanted.Key, held)) : Moved(held.Control, wanted.Value).Map(control => (wanted.Key, (At: wanted.Value, Control: control))),
+               None: () => Added(wanted.Key, wanted.Value, spoken.Bind(tree => tree.Find(wanted.Key))).Map(control => (wanted.Key, (At: wanted.Value, Control: control)))))
+           select this with { Controls = toHashMap(kept) };
+}

@@ -1,0 +1,201 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using Rasm.UI.Editing;
+using Rasm.UI.Hosting;
+using Rasm.UI.Layout;
+using Rasm.UI.Rendering;
+using Rasm.UI.Styling;
+using SkiaSharp;
+using SuperLinq;
+using Wacton.Unicolour;
+
+namespace Rasm.UI.Mounting;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record PaneTree {
+
+    // --- [STATE]
+
+    private static readonly Key s_overlaid = new Key.Named("fragment");
+    private readonly LayoutPass _pass;
+    private readonly Lazy<Unit> _swept;
+    private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
+
+    internal PaneTree(Key pane, Tier tier, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode layout, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments) {
+        (Pane, Tier, _pass, Outlines, Layout, Places, Fragments) = (pane, tier, pass, outlines, layout, places, fragments);
+        _swept = new Lazy<Unit>(fun(outlines.Evict));
+        SolvedTheme theme = layout.Cascade.Theme;
+        (RgbConfiguration gamut, RgbConfiguration standard) = (theme.Theme.Palette.Gamut.Rgb, RgbConfiguration.StandardRgb);
+        Extended = theme.Host.Headroom > 1f
+            || (gamut.ChromaticityR, gamut.ChromaticityG, gamut.ChromaticityB) != (standard.ChromaticityR, standard.ChromaticityG, standard.ChromaticityB)
+            || !Bearing(NodeTrait.Extended).IsEmpty;
+        Offsets = toHashMap(Bearing(NodeTrait.Scrolling).Choose(held => Scroller.Of(held, None, offsets)).Filter(scroller => offsets.ContainsKey(scroller.Stored)).DistinctBy(static scroller => scroller.Stored)
+            .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
+    }
+
+    internal Key Pane { get; }
+    internal Tier Tier { get; }
+    internal Slot<OutlineKey, Outline> Outlines { get; }
+    internal LayoutNode Layout { get; }
+    internal Placements Places { get; private init; }
+    internal HashMap<Seq<Key>, LayoutNode> Fragments { get; private init; }
+    internal bool Extended { get; }
+
+    internal HashMap<Seq<Key>, float> Offsets {
+        get;
+        [MemberNotNull(nameof(_hosting))]
+        private init {
+            field = value;
+            Places = new Placements(Index, value, Window);
+            _hosting = new(Hosting);
+        }
+    }
+
+    // --- [DERIVED]
+
+    internal PaneColors Colors => Layout.Cascade.Colors;
+    internal SKRect Window => SKRect.Create(Layout.Frame.Size);
+    internal HashMap<Seq<Key>, LayoutNode> Index => Places.Index;
+    internal Seq<LayoutNode> Drawn => (Layout.Cons(Fragments.Values.ToSeq())).Strict();
+    internal Seq<LayoutNode> Timed => Bearing(NodeTrait.Timed);
+    internal Seq<LayoutNode> Expiring => Bearing(NodeTrait.Expiring);
+    internal Seq<LayoutNode> Pointing => Bearing(NodeTrait.Pointing).Rev();
+    internal Seq<LayoutNode> Watching => Bearing(NodeTrait.Watching);
+    internal Seq<LayoutNode> Transiting => Bearing(NodeTrait.Transiting);
+    internal Seq<LayoutNode> Shortcuts => Bearing(NodeTrait.Shortcut);
+    internal Seq<Seq<Key>> Highlighted => Bearing(NodeTrait.Highlighted).Map(static layout => layout.Path);
+    internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
+    internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
+    internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
+
+    internal HashMap<Seq<Key>, Scroller> Scrollers => toHashMap(Bearing(NodeTrait.Scrolling).Choose(layout => ScrollerAt(layout.Path).Map(scroller => (layout.Path, scroller))));
+
+    internal HashMap<Seq<Key>, SKPoint> Shifts
+        => toHashMap(Index.Values.ToSeq().Filter(static layout => layout.Shifting).Bind(parent => parent.Children.Map(child => (child.Path, Shift: Shift(parent, child)))).Filter(static held => !held.Shift.IsEmpty));
+
+    private Seq<LayoutNode> Bearing(NodeTrait trait) => Layout.Bearing(trait).Choose(Index.Find).Strict();
+
+    public bool Equals([NotNullWhen(true)] PaneTree? other) => ReferenceEquals(this, other);
+
+    public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
+
+    // --- [TRANSITIONS]
+
+    internal Unit Swept() => _swept.Value;
+
+    internal Reconciliation Adjust(Seq<Key> path, Func<float, float> move)
+        => (from scroller in ScrollerAt(path)
+            let value = scroller.Overflow.Clamped(move(scroller.Value))
+            where value.CompareTo(scroller.Value) is not 0
+            select Offset(Offsets.AddOrUpdate(scroller.Stored, scroller.Held(value)), Seq(scroller.Stored)))
+        .IfNone(() => Reconciliation.Unchanged(this));
+
+    internal Reconciliation Reveal(Seq<Key> path)
+        => (Frame(path) | (from key in path.Last
+                           from list in At(path.Init)
+                           from reserved in list.Layout.View switch {
+                               View.List node => Layouts.Reserved(list.Layout, node, key),
+                               View => None,
+                           }
+                           select NodePlace.Absolute(reserved, list.Frame.Location))).Map(target => path.Inits.Rev().Tail.Choose(ScrollerAt).Fold(
+                (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
+                (held, scroller) => At(scroller.Owner).Map(owner => scroller.Revealing(NodePlace.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
+                    .Filter(static moved => moved.CompareTo(0f) is not 0).Match(
+                        Some: moved => (held.Offsets.AddOrUpdate(scroller.Stored, scroller.Held(scroller.Value + moved)), NodePlace.Absolute(held.Target, (SKPoint)scroller.Axis.With(Vector2.Zero, -moved)), held.Moved.Add(scroller.Stored)),
+                        None: () => held)))
+            .Filter(static revealed => !revealed.Moved.IsEmpty)
+            .Match(Some: revealed => Offset(revealed.Offsets, revealed.Moved), None: () => Reconciliation.Unchanged(this));
+
+    internal Reconciliation Revealed(Option<PaneTree> prior)
+        => Watching.Choose(layout => prior.Bind(held => held.Index.Find(layout.Path)) switch {
+            var was when was.Exists(held => ReferenceEquals(held, layout)) => None,
+            var was => layout.Lead.Filter(lead => was.Bind(static held => held.Lead) != Some(lead)),
+        })
+            .Fold(Reconciliation.Unchanged(this), static (held, lead) => {
+                Reconciliation shown = held.Tree.Reveal(lead);
+                return shown with { Damage = held.Damage.Combine(shown.Damage) };
+            });
+
+    internal Reconciliation Fragment(Seq<Key> plot, Option<View> overlay) {
+        Option<LayoutNode> was = Fragments.Find(plot);
+        Option<LayoutNode> now = from node in overlay from layout in Index.Find(plot) select Fragmented(_pass, layout, node, was);
+        return new Reconciliation(this with { Fragments = now.Match(Some: laid => Fragments.AddOrUpdate(plot, laid), None: () => Fragments.Remove(plot)) },
+            new Damage((was.ToSeq() + now.ToSeq()).Choose(laid => Damage.Reached(this, plot, laid))));
+    }
+
+    internal static LayoutNode Fragmented(LayoutPass pass, LayoutNode plot, View overlay, Option<LayoutNode> held)
+        => Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(s_overlaid), overlay, held), SKRect.Create(plot.Frame.Size)).Cornered();
+
+    private Reconciliation Offset(HashMap<Seq<Key>, float> offsets, Seq<Seq<Key>> stored) {
+        Seq<Seq<Key>> moved = Bearing(NodeTrait.Scrolling).Filter(layout => layout.View.Scrolling.Exists(scroll => stored.Exists(key => key == Scroller.KeyOf(layout, scroll)))).Map(static layout => layout.Path).Strict();
+        PaneTree next = this with { Offsets = offsets };
+        return new Reconciliation(next, new Damage(moved.Choose(next.Bounds)));
+    }
+
+    // --- [QUERIES]
+
+    internal Option<SKRect> Frame(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(held.Frame));
+
+    internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));
+
+    internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
+
+    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(_pass with { Prior = [] }, Layout, offered);
+
+    internal Option<PlacedNode> FocusRing(Seq<Key> path) => At(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
+
+    internal Option<Scroller> ScrollerAt(Seq<Key> path)
+        => Index.Find(path).Bind(layout => layout.IsHandle switch {
+            true => Index.Find(path.Init).Bind(owner => Scroller.Of(owner, Some(layout), Offsets)),
+            false => Scroller.Of(layout, None, Offsets),
+        });
+
+    internal SKPoint Shift(LayoutNode parent, LayoutNode child)
+        => child.View.Sizing.Sticks.Bind(_ => Places.Find(parent.Path)).Map(place => place.Within(parent, child, Offsets).Origin - NodePlace.Absolute(parent.Frame, place.Origin).Location)
+            .IfNone(() => NodePlace.Scrolled(parent, child, Offsets));
+
+    internal bool Owned(Seq<Key> path) => path.Inits.Exists(prefix => Index.Find(prefix).Exists(static layout => layout.View.Behavior.Part.IsSome));
+
+    internal Option<PlacedNode> At(Seq<Key> path)
+        => (from layout in Index.Find(path) from place in Places.Find(path) select new PlacedNode(layout, place)) switch {
+            { IsSome: true } placed => placed,
+            _ => from span in path.Last.Bind(static key => key switch {
+                Key.Ordinal ordinal => Some(ordinal),
+                Key.Named or Key.Handle or Key.Path => None,
+            })
+                 from held in At(path.Init)
+                 from text in held.Layout.TextNode
+                 from runs in text.Typeset.Parts.Find((int)span.Index)
+                 let lines = runs.Map(static run => run.Bounds)
+                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
+                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) },
+        };
+
+    // --- [HOSTING]
+
+    private (Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
+        Seq<PlacedNode> hosting = Bearing(NodeTrait.Hosting).Choose(layout => At(layout.Path)).Strict();
+        SolvedTheme theme = Layout.Cascade.Theme;
+        return (
+            hosting.Choose(held => held.Layout.Style.Backdrop.Map(backdrop => backdrop switch {
+                Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme[new Length.Gaps(blur.Radius)] },
+                Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Spacing = theme[new Length.Gaps(glass.Spacing)] },
+                Backdrop.Solid => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground),
+            })).Strict(),
+            toHashMap(hosting.Choose(static held => held.Layout.View switch {
+                View.Native native => Some((native.Control, (held.Frame, held.Place.Clip))),
+                View => None,
+            })),
+            hosting.Choose(held =>
+                from backdrop in held.Layout.Style.Backdrop
+                from reach in backdrop switch {
+                    Backdrop.Glass glass => Some(glass.Refraction.IfNone(0f) + theme[new Length.Gaps(glass.Spacing)]),
+                    Backdrop.Blur blur => Some(theme[new Length.Gaps(blur.Radius)]),
+                    Backdrop.Solid => None,
+                }
+                from bounds in Bounds(held.Layout.Path)
+                select (SKRect.Inflate(bounds, reach, reach), bounds)).Strict());
+    }
+}

@@ -1,0 +1,93 @@
+using System.Numerics;
+using Rasm.UI.Editing;
+using Rasm.UI.Interfaces;
+using Rasm.UI.Layout;
+using Rasm.UI.Mounting;
+using Rasm.UI.Parts;
+using Rasm.UI.Plotting;
+using SkiaSharp;
+
+namespace Rasm.UI.Input;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal closed record Gesture {
+    internal KeyModifiers Modifiers { get; init; }
+
+    internal Option<Scroll> Scrolling
+        => this switch {
+            Scroll scroll => scroll,
+            Press or Magnify or Rotate or Perform or Typed or Composing => None,
+        };
+
+    internal Option<Gesture> Accumulated(Gesture increment)
+        => (this, increment) switch {
+            (Scroll held, Scroll next) => next with { Delta = held.Delta + next.Delta },
+            (Magnify held, Magnify next) => next with { Magnification = (1f + held.Magnification) * (1f + next.Magnification) - 1f },
+            (Rotate held, Rotate next) => next with { Rotation = held.Rotation + next.Rotation },
+            (Gesture, Gesture) => None,
+        };
+
+    internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, PointerButton Button, int Clicks) : Gesture {
+        internal SKPoint At => Dragged.IfNone(From);
+        internal Seq<StrokePoint> Trail { get; init; }
+        internal Vector2 Scrolled { get; init; }
+        internal bool Ended { get; init; }
+        internal bool Clicked => Ended && Dragged.IsNone;
+
+        internal Press Updated(PointerSample sample, float slop, NodaTime.Duration now)
+            => (Dragged.IsSome || SKPoint.Distance(sample.At, From) >= slop) switch {
+                true => this with { Dragged = Some(sample.At), Trail = Trail.Add(new StrokePoint(new Vector2(sample.At.X, sample.At.Y), now) { Stylus = sample.Stylus }) },
+                false => this,
+            };
+
+        internal Option<Figure.Region> Enclosed(PlotFrame frame)
+            => from start in frame.At(From)
+               from end in frame.At(At)
+               where Dragged.IsSome
+               select new Figure.Region { First = Spanned(frame.Plane, PhysicalAxis.Horizontal, start, end), Second = Spanned(frame.Plane, PhysicalAxis.Vertical, start, end) };
+
+        private static Option<AxisRange> Spanned(PlotPlane plane, PhysicalAxis along, Vector2 start, Vector2 end)
+            => plane.Dimension(along).Bind(_ => AxisRange.Validated(along.Of(start), along.Of(end)).ToOption());
+    }
+
+    internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
+        internal PhysicalAxis Along => float.Abs(Delta.X) > float.Abs(Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
+    }
+
+    internal sealed record Magnify(SKPoint About, float Magnification) : Gesture;
+
+    internal sealed record Rotate(SKPoint About, float Rotation) : Gesture;
+
+    internal sealed record Perform(Act Act) : Gesture;
+
+    internal sealed record Typed(string Text, Option<(int Start, int End)> Replaced) : Gesture;
+
+    internal sealed record Composing(string Marked, int Caret) : Gesture;
+}
+
+internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track);
+
+internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Unit>>> Released, Func<Seq<IO<Unit>>> Cancelled) {
+    internal CursorShape Cursor { get; init; } = CursorShape.Default;
+    internal Option<Vector2> Detent { get; init; }
+    internal Option<Figure> Preview { get; init; }
+    internal Option<Transfer> Lifted { get; init; }
+    internal Option<TextSession> Entering { get; init; }
+}
+
+internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
+    internal Option<PlotFrame> Frame => Owner.Layout.Plotted(Owner.Bounds.Location);
+}
+
+internal sealed record HoverState(PaneTree Tree, LayoutNode Layout, Seq<Seq<Key>> Hover, Option<SKPoint> Pointer, Option<Nearest> Nearest) {
+    internal Option<Nearest> Near => Nearest.Filter(held => held.Plot == Layout.Path);
+
+    internal Option<Vector2> Plotted
+        => from pointer in Pointer
+           where Hover.Exists(path => path.StartsWith(Layout.Path))
+           from bounds in Tree.Frame(Layout.Path)
+           from frame in Layout.Plotted(bounds.Location)
+           from at in frame.At(pointer)
+           select at;
+}
