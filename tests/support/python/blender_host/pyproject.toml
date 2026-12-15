@@ -5,7 +5,6 @@ name              = "rasm-blender-host"
 version           = "0.1.0"
 description       = "In-Blender pytest runner, archive verifier, host lifecycle fixtures, and EXR pixel matcher"
 classifiers       = ["Private :: Do Not Upload"]
-requires-python   = "==3.13.*"
 import-names      = ["rasm.blender_host"]
 import-namespaces = ["rasm"]
 
@@ -38,8 +37,3 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-blender-host"]
 exclude                    = ["*", "!*.py", "!py.typed", "test_*.py", "probe_extension/**"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/blender_host" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml"

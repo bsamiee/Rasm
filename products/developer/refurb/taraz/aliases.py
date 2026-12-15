@@ -51,8 +51,9 @@ _DOMAINS = frozenset(f"{module}.{name}" for module in _TYPING for name in ("Anno
 def _evaluates(index: IndexExpr, modules: frozenset[str], /) -> bool:
     """Whether subscripting an index's base runs on interpreters that evaluate annotations eagerly.
 
-    Generic aliases, typing special forms, `type`, classes whose MRO declares `__class_getitem__`, and generic classes of `typing` or of the run subscript at runtime.
-    A class stubs alone make generic, as `numpy.generic` or `bpy.types.bpy_prop_collection`, raises `TypeError` there.
+    Returns:
+        True for generic aliases, typing special forms, `type`, classes whose MRO declares `__class_getitem__`, and generic classes of `typing` or of the run,
+        and False for a class stubs alone make generic (`numpy.generic`, `bpy.types.bpy_prop_collection`), which raises `TypeError` there.
     """
     node = index.base.node if isinstance(index.base, RefExpr) else None
     info = node if isinstance(node, TypeInfo) else proper.type if isinstance(node, TypeAlias) and isinstance(proper := get_proper_type(node.target), Instance) else None

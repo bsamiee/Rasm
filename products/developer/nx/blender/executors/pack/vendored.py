@@ -64,10 +64,7 @@ class _Imports(libcst.CSTTransformer):
                 imports = tuple(alias.evaluated_name for alias in names)
             case _:
                 return updated_node
-        missing = next((name for leaf in imports if not self._available(name := f"{module}.{leaf}")), None) if not self._owned(module) else None
-        match missing:
-            case str():
-                raise ValueError(f"import {missing} is outside the vendored portions")
+        _require((not self._owned(module) and not self._available(name), f"import {name} is outside the vendored portions") for name in (f"{module}.{leaf}" for leaf in imports))
         return updated_node.with_changes(relative=self._relative)
 
     @override
@@ -99,10 +96,10 @@ class _Imports(libcst.CSTTransformer):
 
 def _require(checks: Iterable[tuple[bool, str]], /) -> None:
     match tuple(message for refused, message in checks if refused):
-        case ():
-            return
         case (first, *_):
             raise ValueError(first)
+        case _:
+            return
 
 
 def _sole[T](items: Iterable[T], subject: str, /) -> T:

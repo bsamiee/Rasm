@@ -4,4 +4,9 @@
 name    = "pyopencolorio-stubs-tests"
 version = "0.1.0"
 
-dependencies = ["hatchling", "opencolorio", "pybind11-stubgen", "pytest"]
+dependencies = [
+    "hatchling",        # Build hook interface `hatch_build.py` implements
+    "opencolorio",      # Module whose stubs the hook generates
+    "pybind11-stubgen", # Parser, printer, and structures the hook extends
+    "pytest",           # Fixtures and parameters over the hook's rewrites
+]

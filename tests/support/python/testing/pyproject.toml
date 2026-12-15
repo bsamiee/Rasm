@@ -8,15 +8,26 @@ classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.testing"]
 import-namespaces = ["rasm"]
-dependencies      = ["expression", "hypothesis", "msgspec", "packaging", "pytest", "pytest-randomly", "pytest-socket", "pytest-timeout", "rasm-records"]
+
+dependencies = [
+    "expression",      # Results and options the outcome assertions settle
+    "hypothesis",      # Profiles and storage the plugin registers
+    "msgspec",         # Hosted request records and Darwin counter records
+    "packaging",       # Extra markers deciding which fixture plugins load
+    "pytest",          # Fixtures, hooks, and assertions of every plugin
+    "pytest-randomly", # Random test order and seeds, loaded by `-p randomly`
+    "pytest-socket",   # Network refusal inside tests, loaded by `-p pytest_socket`
+    "pytest-timeout",  # Per-test deadline, loaded by `-p timeout`
+    "rasm-records",    # Faults and outcomes the assertions settle
+]
 
 [project.optional-dependencies]
-arrays    = ["numpy"]
-bench     = ["memray; sys_platform != 'win32'", "pytest-benchmark", "pytest-memray; sys_platform != 'win32'"]
-fonts     = ["fonttools"]
-hosting   = ["anyio", "hypercorn"]
-ocio      = ["opencolorio; python_version == '3.13'"]
-telemetry = ["opentelemetry-test-utils", "structlog"]
+arrays    = ["numpy"]                                                                                         # Seeded plates and array digests
+bench     = ["memray; sys_platform != 'win32'", "pytest-benchmark", "pytest-memray; sys_platform != 'win32'"] # Benchmark fixture, memory budgets, and allocation captures
+fonts     = ["fonttools"]                                                                                     # Probe fonts built in memory
+hosting   = ["anyio", "hypercorn"]                                                                            # HTTP server a test hosts
+ocio      = ["opencolorio; python_version == '3.13'"]                                                         # Session OCIO config on Blender's interpreter
+telemetry = ["opentelemetry-test-utils", "structlog"]                                                         # Telemetry globals reset and logging isolation
 
 [project.entry-points.pytest11]
 rasm_testing   = "rasm.testing.plugin"

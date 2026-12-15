@@ -237,26 +237,21 @@ def assert_no_datablock_leaks(before: Mapping[str, int], after: Mapping[str, int
             pytest.fail(f"{label}: leaked bpy.data datablocks: {summary}", pytrace=False)
 
 
-class _NoDatablockLeaks:
-    """Context manager asserting no net non-excluded Blender IDs remain on normal exit."""
+@contextmanager
+def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> Generator[None]:
+    """Opens a scope asserting that no net non-excluded Blender IDs remain on normal exit."""
+    before = datablock_counts()
 
-    __slots__ = ("_before", "_ignore", "_label")
+    def exited(kind: type[BaseException] | None, _error: BaseException | None, _trace: TracebackType | None, /) -> None:
+        match kind:
+            case None:
+                assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
+            case _:
+                pass
 
-    def __init__(self, label: str, ignore: Collection[str], /) -> None:
-        self._label = label
-        self._ignore = frozenset(ignore)
-        self._before: Mapping[str, int] = MappingProxyType({})
-
-    def __enter__(self) -> None:
-        self._before = datablock_counts()
-
-    def __exit__(self, exc_type: type[BaseException] | None, _exc: BaseException | None, _tb: TracebackType | None) -> None:
-        Some(self._before).filter(lambda _: exc_type is None).map(lambda before: assert_no_datablock_leaks(before, datablock_counts(), label=self._label, ignore=self._ignore))
-
-
-def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> _NoDatablockLeaks:
-    """Returns a scope asserting that no net non-excluded Blender IDs remain on normal exit."""
-    return _NoDatablockLeaks(label, ignore)
+    with ExitStack() as scope:
+        scope.push(exited)
+        yield
 
 
 @contextmanager

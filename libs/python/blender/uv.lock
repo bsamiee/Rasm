@@ -1482,14 +1482,20 @@ name = "rasm-imaging-tests"
 version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/imaging" }
 dependencies = [
+    { name = "colour-science" },
+    { name = "expression" },
     { name = "flip-evaluator" },
     { name = "hypothesis" },
     { name = "numpy" },
     { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "psdtags" },
     { name = "pytest" },
     { name = "rasm-imaging" },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["ocio"] },
+    { name = "scipy" },
+    { name = "tifffile" },
 ]
 
 [[package]]

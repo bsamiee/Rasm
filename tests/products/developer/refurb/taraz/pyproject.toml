@@ -4,4 +4,15 @@
 name    = "refurb-taraz-tests"
 version = "0.1.0"
 
-dependencies = ["anyio", "expression", "fake-bpy-module-latest", "hypothesis", "msgspec", "mypy", "pytest", "refurb", "refurb-taraz", "structlog"]
+dependencies = [
+    "anyio",                  # Fixture sources whose blocking-call checks resolve `anyio` members
+    "expression",             # Fixture sources whose results and options the checks resolve
+    "fake-bpy-module-latest", # Blender stubs the `bpy` checks resolve in fixture sources
+    "hypothesis",             # Python versions each version-gated rule builds its fixture against
+    "msgspec",                # Fixture sources whose records the checks resolve
+    "mypy",                   # Builds the fixture sources each check reads
+    "pytest",                 # Fixtures, parameters, and temporary folders
+    "refurb",                 # Host running the checks over each fixture build
+    "refurb-taraz",           # Product under test
+    "structlog",              # Fixture sources whose loggers the event checks resolve
+]

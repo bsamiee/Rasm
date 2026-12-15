@@ -7,7 +7,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from contextvars import ContextVar
 import ctypes
-from functools import cache, wraps
+from functools import cache, partial, wraps
 import gc
 import hashlib
 import inspect
@@ -23,6 +23,7 @@ import tracemalloc
 from typing import Final, Protocol
 
 from expression import Some
+from expression.collections import seq
 import msgspec
 import pytest
 import pytest_benchmark.fixture
@@ -76,6 +77,7 @@ class _Stack(Protocol):
 _PCORE_SHARE: Final = 0.98
 _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
 _SAMPLING = ContextVar("sampling", default=True)
+_BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -464,7 +466,14 @@ def _measured(item: pytest.Item, /) -> bool:
         case pytest.Function(fixturenames=names) if "benchmark" in names:
             return _measuring(item.config) and not item.config.getoption("benchmark_skip", default=False)
         case _:
-            return _tracked(item.config) and any(map(item.get_closest_marker, ("limit_memory", "limit_leaks", "limit_leaked_objects")))
+            return _tracked(item.config) and any(map(item.get_closest_marker, _BUDGETS))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Declares the pytest-memray budget markers a session without its plugin leaves undeclared, which strict collection refuses."""
+    declared = frozenset(line.split(":")[0].split("(")[0].strip() for line in config.getini("markers"))
+    seq.iter(partial(config.addinivalue_line, "markers"))(f"{name}: pytest-memray budget, enforced where pytest-memray runs" for name in _BUDGETS if name not in declared)
 
 
 @pytest.hookimpl(tryfirst=True)

@@ -6,26 +6,26 @@ Workspace files of the Python projects and Blender extensions Nx manages.
 
 Files of the Python workspace and the change each owns:
 
-| [INDEX] | [PATH]                                         | [OWNS]                                                                                  |
-| :-----: | :--------------------------------------------- | :-------------------------------------------------------------------------------------- |
-|  [01]   | `pyproject.toml`                               | Root uv workspace: members, sources, catalog and tool groups, `[tool.uv]`, tool tables  |
-|  [02]   | `uv.lock`                                      | Root resolution, written by `uv lock` alone                                             |
-|  [03]   | `libs/python/blender/pyproject.toml`           | Blender uv root: members, sources, tool groups, `[tool.uv]`, `[tool.ty]`, Ruff `extend` |
-|  [04]   | `libs/python/blender/uv.lock`                  | Blender resolution, written by `uv lock` alone                                          |
-|  [05]   | `<member>/pyproject.toml`                      | Distribution metadata, dependencies, entry points, `[tool.hatch.build]` mapping         |
-|  [06]   | `.config/python/<distribution>/<import-path>`  | Tracked relative link from a projection root to one distribution's folder               |
-|  [07]   | `.gitattributes`                               | `symlink=dir` on every projection link                                                  |
-|  [08]   | `<extension>/blender_manifest.toml`            | Extension id, version, type, minimum Blender version, permissions, license              |
-|  [09]   | `tests/support/python/testing/`                | `rasm-testing`: `pytest11` plugin per extra, Hypothesis profiles                        |
-|  [10]   | `tests/support/python/blender_host/`           | `rasm-blender-host`: in-Blender runner, host fixtures, probe extension                  |
-|  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                              |
-|  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` executor, version actions                             |
-|  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`      |
-|  [14]   | `nx.json` `@rasm/nx-python` row                | Output, environment, and benchmark paths, `hostedManifests`, `typeCheckFiles`           |
-|  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`           |
-|  [16]   | `flake.nix`                                    | Python slices and shells, native libraries, Blender route                               |
-|  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                    |
-|  [18]   | `.vscode/settings.json` `ruff.path`, `ty.path` | Editor binaries at `.cache/editor-tools/bin`                                            |
+| [INDEX] | [PATH]                                         | [OWNS]                                                                                 |
+| :-----: | :--------------------------------------------- | :------------------------------------------------------------------------------------- |
+|  [01]   | `pyproject.toml`                               | Root uv workspace: members, sources, catalog and tool groups, `[tool.uv]`, tool tables |
+|  [02]   | `uv.lock`                                      | Root resolution, written by `uv lock` alone                                            |
+|  [03]   | `libs/python/blender/pyproject.toml`           | Blender uv root: members, sources, tool groups, `[tool.uv]`, `[tool.ty]`               |
+|  [04]   | `libs/python/blender/uv.lock`                  | Blender resolution, written by `uv lock` alone                                         |
+|  [05]   | `<member>/pyproject.toml`                      | Distribution metadata, dependencies, entry points, `[tool.hatch.build]` mapping        |
+|  [06]   | `.config/python/<distribution>/<import-path>`  | Tracked relative link from a projection root to one distribution's folder              |
+|  [07]   | `.gitattributes`                               | `symlink=dir` on every projection link                                                 |
+|  [08]   | `<extension>/blender_manifest.toml`            | Extension id, version, type, minimum Blender version, permissions, license             |
+|  [09]   | `tests/support/python/testing/`                | `rasm-testing`: `pytest11` plugin per extra, Hypothesis profiles                       |
+|  [10]   | `tests/support/python/blender_host/`           | `rasm-blender-host`: in-Blender runner, host fixtures, probe extension                 |
+|  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                             |
+|  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` executor, version actions                            |
+|  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`     |
+|  [14]   | `nx.json` `@rasm/nx-python` row                | Output, environment, and benchmark paths, `hostedManifests`, `typeCheckFiles`          |
+|  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`          |
+|  [16]   | `flake.nix`                                    | Python slices and shells, native libraries, Blender route                              |
+|  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                   |
+|  [18]   | `.vscode/settings.json` `ruff.path`, `ty.path` | Editor binaries at `.cache/editor-tools/bin`                                           |
 
 Generated paths, which Git ignores:
 
@@ -43,8 +43,7 @@ Generated paths, which Git ignores:
 Placement rules:
 - Root `pyproject.toml` holds every checker and formatter table (`mypy`, `pydantic-mypy`, `refurb`, `ruff`, `ty`, `vulture`, `pytest`, `tombi`)
 - Blender root holds its own `[tool.uv]`, `[tool.ty]`, and `dev`, `test`, `bench` groups, as uv and ty read no table above a root
-- Members hold `[tool.hatch.*]`, `[tool.uv] cache-keys` beside a build hook, and `[tool.ruff]` alone where they declare `requires-python`
-- Member `[tool.ruff]` tables hold `extend` to the root manifest and their own `[tool.ruff.lint.extend-per-file-ignores]`
+- Members hold `[tool.hatch.*]`, `[tool.uv] cache-keys` beside a build hook, and `[tool.ruff] extend` where they declare `requires-python`
 - Root `[dependency-groups]` field groups (`core`, `arrays`, `typography`) list every third-party package of root members, stubs beside runtimes
 - Blender members name third-party packages directly, and Blender `dev` lists their stubs
 - Locks hold every version, and a member states a lower bound only for a release whose API it uses, the reason in the row comment
@@ -288,7 +287,7 @@ Suites, support distributions, and Blender host runs:
 Release rules:
 - Built members with a static `version` are release projects, and `@rasm/nx-python` version actions write `version` in `pyproject.toml`
 - `Private :: Do Not Upload` removes `nx-release-publish`, and every library holds it
-- Members published to PyPI remove the `Private` classifier and add `license = "MIT"`
+- Members published to PyPI remove the `Private` classifier and add `license = "MIT"` and a `LICENSE` file, which Hatchling selects by default
 - First PyPI release of a project needs a pending trusted publisher registered under its name
 - `@rasm/nx-blender` version actions write `version` in `blender_manifest.toml`, and `BLENDER_EXTENSIONS_TOKEN` authenticates the upload
 - Wheels hold the import package's `*.py` and `py.typed` alone, and sdists add `pyproject.toml`
@@ -348,7 +347,7 @@ Upgrade:
 1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
 2. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
 3. Run `uv lock` in `libs/python/blender`
-4. For a new Blender Python minor, move Blender root and `rasm-blender-host` `requires-python` and Ruff `per-file-target-version`
+4. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 5. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
 6. For a new root Python minor, move root `requires-python`, script headers, and every lock
 7. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision

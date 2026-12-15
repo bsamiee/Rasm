@@ -5,7 +5,6 @@ name            = "refurb-taraz"
 version         = "0.1.0"
 description     = "Typed Python checks for functional and expression-oriented code"
 license         = "MIT"
-license-files   = ["LICENSE"]
 requires-python = ">=3.13"
 import-names    = ["refurb_taraz"]
 
