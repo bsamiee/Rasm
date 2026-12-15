@@ -156,9 +156,9 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
         .uniforms = uniforms,
         .primitives = primitives,
         .ranges = ranges,
-        .clip_spans = std::views::indices(count)
-                      | std::views::transform([](std::uint32_t at) { return rasm_vector_clip_span{.offset = 0U, .count = at % clip_every == 0U ? 1U : 0U}; })
-                      | std::ranges::to<std::vector>(),
+        .clip_spans = std::views::indices(count) | std::views::transform([](std::uint32_t at) {
+            return rasm_vector_clip_span{.offset = 0U, .count = at % clip_every == 0U ? 1U : 0U};
+        }) | std::ranges::to<std::vector>(),
         .tiles = rasm_vector_tile_grid(uniforms),
         .tile_hits = std::ranges::fold_left(ranges | std::views::transform([](const rasm_vector_tile_range& range) { return range.extent.x * range.extent.y; }), 0U, std::plus{}),
     };
@@ -226,7 +226,9 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
                     return {
                         Render_pass{
                             .label = "vector_render",
-                            .colors = {Render_attachment{.texture = output, .clear = MTLClearColorMake(static_cast<double>(background.x), static_cast<double>(background.y), static_cast<double>(background.z), static_cast<double>(background.w))}},
+                            .colors = {Render_attachment{.texture = output,
+                                .clear =
+                                    MTLClearColorMake(static_cast<double>(background.x), static_cast<double>(background.y), static_cast<double>(background.z), static_cast<double>(background.w))}},
                             .draws =
                                 {
                                     Render_draw{
@@ -258,7 +260,8 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
 
 auto register_vector_benchmarks() -> void {
     const auto context = open_context(RASM_VECTOR_METALLIB, std::ref(std::chrono::steady_clock::now));
-    std::ranges::for_each(vector_rows, [&](const Vector_row& row) { sized_with_param(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row), "paths", row.paths, row.sizes); });
+    std::ranges::for_each(
+        vector_rows, [&](const Vector_row& row) { sized_with_param(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row), "paths", row.paths, row.sizes); });
 }
 
 }

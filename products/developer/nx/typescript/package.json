@@ -44,8 +44,7 @@
         "oxlint": "catalog:peers",
         "publint": "catalog:peers",
         "stylelint": "catalog:peers",
-        "tsrs": "catalog:peers",
-        "typescript": "catalog:peers"
+        "tsrs": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@nx/js": {
@@ -67,9 +66,6 @@
             "optional": true
         },
         "tsrs": {
-            "optional": true
-        },
-        "typescript": {
             "optional": true
         }
     },

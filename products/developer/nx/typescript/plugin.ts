@@ -656,7 +656,7 @@ const plugin = Plugin({
                         Option.map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })),
                         Option.toArray,
                     ),
-                    ...Option.toArray(Option.filter(harness, (entry) => existsSync(join(workspaceRoot, root, entry)))).map((entry) =>
+                    ...harness.pipe(Option.filter((entry) => existsSync(join(workspaceRoot, root, entry))), Option.toArray).map((entry) =>
                         Plugin.bench(context, {
                             executor: 'nx:run-commands',
                             description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,

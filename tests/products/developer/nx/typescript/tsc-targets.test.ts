@@ -119,9 +119,8 @@ describe('projects nx check type-checks', () => {
             .install(Workspace.typescript)
             .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export {};', ...files })
             .graph(plugin);
-        const inferred = graph.nodes['lib']?.data.targets?.[target];
 
-        expect({ executor: inferred?.executor, options: inferred?.options, description: inferred?.metadata?.description }).toStrictEqual({ executor, options, description });
+        expect(graph.nodes['lib']?.data.targets?.[target]).toMatchObject({ executor, options, metadata: { description } });
     });
 
     it('builds an emitting project with vite.config.* through build--tsc under an nx:noop build aggregator, and schedules downstream checks after that build', async ({ workspace }) => {

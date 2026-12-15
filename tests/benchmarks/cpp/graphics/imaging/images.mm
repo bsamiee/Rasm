@@ -32,8 +32,8 @@ auto generated(Extent extent, std::invocable<const Texel_at&> auto texel) -> std
     return std::views::indices(extent.pixels()) | std::views::transform([&](std::size_t at) {
         const std::size_t column = at % extent.width;
         const std::size_t row = at / extent.width;
-        return std::invoke(
-            texel, Texel_at{.column = column, .row = row, .across = static_cast<float>(column) / static_cast<float>(extent.width), .down = static_cast<float>(row) / static_cast<float>(extent.height)});
+        return std::invoke(texel,
+            Texel_at{.column = column, .row = row, .across = static_cast<float>(column) / static_cast<float>(extent.width), .down = static_cast<float>(row) / static_cast<float>(extent.height)});
     }) | std::ranges::to<std::vector>();
 }
 
@@ -68,7 +68,9 @@ auto pixels_of(Extent extent, std::uint32_t frame, Content content) -> std::vect
         return generated(extent, [twist = 0.25F * (shift + 1.0F), fold = (extent.width / 2UZ) + (frame * 19UZ)](const Texel_at& at) {
             const float sign = at.column >= fold ? -1.0F : 1.0F;
             const std::array normal{
-                sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>) + twist), std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>) - twist), 1.25F,
+                sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>)+twist),
+                std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>)-twist),
+                1.25F,
             };
             const float inverse = 1.0F / std::hypot(normal[0], normal[1], normal[2]);
             return std::array{normal[0] * inverse, normal[1] * inverse, normal[2] * inverse, 1.0F};
@@ -239,6 +241,5 @@ auto field_program_of(std::uint32_t shapes) -> Field_program {
         .steps = concat_records(instructions),
     };
 }
-
 
 }

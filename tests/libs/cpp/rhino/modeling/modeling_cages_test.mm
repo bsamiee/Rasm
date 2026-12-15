@@ -16,9 +16,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <optional>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -427,9 +427,8 @@ TEST_CASE("topology combine welds marked coincident seam vertices and edges into
     }) | std::ranges::to<std::vector>();
     REQUIRE(seam_edges.size() == 2U);
     edge_marks[static_cast<std::size_t>(seam_edges[1])] = edge_marks[static_cast<std::size_t>(seam_edges[0])];
-    const auto combine = made([&](void** out) {
-        return rasm_rhino_modeling_topology_combine(split.get(), vertex_marks.data(), vertex_marks.size(), edge_marks.data(), edge_marks.size(), tolerance, out, nullptr);
-    });
+    const auto combine =
+        made([&](void** out) { return rasm_rhino_modeling_topology_combine(split.get(), vertex_marks.data(), vertex_marks.size(), edge_marks.data(), edge_marks.size(), tolerance, out, nullptr); });
     REQUIRE(combine.status == rasm_rhino_status_done);
     const auto* const combined = ON_Brep::Cast(combine.geometry.get());
     REQUIRE(combined != nullptr);
@@ -478,7 +477,9 @@ TEST_CASE("a SubD edge slider outlives its source and measures picks on either s
         return std::views::indices(edges.EdgeCount()) | std::views::filter([&edges](unsigned int index) {
             const ON_SubDEdge* const edge = edges[index];
             return edge != nullptr && std::abs(edge->Vertex(0)->ControlNetPoint().z - 2.0) <= tolerance && std::abs(edge->Vertex(1)->ControlNetPoint().z - 2.0) <= tolerance;
-        }) | std::views::transform([&edges](unsigned int index) { return static_cast<std::int32_t>(edges[index]->m_id); }) | std::ranges::to<std::vector>();
+        }) | std::views::transform([&edges](unsigned int index) {
+            return static_cast<std::int32_t>(edges[index]->m_id);
+        }) | std::ranges::to<std::vector>();
     }(subd->EdgeArray());
     REQUIRE(selected.size() == prism_ring.size());
 
@@ -500,7 +501,7 @@ TEST_CASE("a SubD edge slider outlives its source and measures picks on either s
     };
     const auto below = pick({.x = 0.0, .y = 0.0, .z = 1.0});
     const auto above = pick({.x = 0.0, .y = 0.0, .z = 3.0});
-    CHECK_THAT((std::array{std::abs(below[0]), std::abs(below[1]), std::abs(above[0]), std::abs(above[1])}), approx_vec(std::array{1.0, 0.5, 1.0, 0.25}, tolerance, 0.0));
+    CHECK_THAT(std::array{std::abs(below[0]), std::abs(below[1]), std::abs(above[0]), std::abs(above[1])}, approx_vec(std::array{1.0, 0.5, 1.0, 0.25}, tolerance, 0.0));
     CHECK(std::signbit(below[0]) == std::signbit(below[1]));
     CHECK(std::signbit(above[0]) == std::signbit(above[1]));
     CHECK(std::signbit(below[0]) != std::signbit(above[0]));
@@ -566,7 +567,8 @@ TEST_CASE("cage read returns a nonsymmetric rational lattice in u-major order wi
     CHECK(knots.Count() == 10);
     REQUIRE(values.Count() == 24 * 4);
     const auto controls = homogeneous_points(values);
-    CHECK_THAT(controls | std::views::transform([](const ON_4dPoint& point) { return point.w; }), approx_vec(lattice | std::views::transform([&](const auto& at) { return std::apply(weight_at, at); }), tolerance, 0.0));
+    CHECK_THAT(controls | std::views::transform([](const ON_4dPoint& point) { return point.w; }),
+        approx_vec(lattice | std::views::transform([&](const auto& at) { return std::apply(weight_at, at); }), tolerance, 0.0));
     std::ranges::for_each(std::views::zip(controls, lattice), [&](const auto& paired) {
         const auto& [actual, at] = paired;
         CHECK_THAT(coordinates(ON_3dPoint{actual}), approx_vec(coordinates(std::apply(point_at, at)), tolerance, 0.0));
@@ -617,14 +619,12 @@ TEST_CASE("each morph localizer restricts deformation to the region its own shap
     const auto [kind, shape, displacement] = GENERATE_COPY(table<rasm_rhino_localizer_kind, rasm_rhino_localizer_shape, std::array<std::array<double, 2>, 3>>({
         {rasm_rhino_localizer_kind_control, rasm_rhino_localizer_shape{}, {full, none, full}},
         {rasm_rhino_localizer_kind_sphere, rasm_rhino_localizer_shape{.center = center}, {none, none, attenuated}},
-        {rasm_rhino_localizer_kind_cylinder,
-            rasm_rhino_localizer_shape{.axis = {.from = {.x = 2.0, .y = 4.0, .z = 3.0}, .to = {.x = 2.0, .y = 4.0, .z = 9.0}}},
-            {full, none, attenuated}},
-        {rasm_rhino_localizer_kind_box,
-            rasm_rhino_localizer_shape{.box = {.min = {.x = 1.5, .y = 3.5, .z = 5.5}, .max = {.x = 2.5, .y = 4.5, .z = 6.5}}},
-            {none, none, full}},
+        {rasm_rhino_localizer_kind_cylinder, rasm_rhino_localizer_shape{.axis = {.from = {.x = 2.0, .y = 4.0, .z = 3.0}, .to = {.x = 2.0, .y = 4.0, .z = 9.0}}}, {full, none, attenuated}},
+        {rasm_rhino_localizer_kind_box, rasm_rhino_localizer_shape{.box = {.min = {.x = 1.5, .y = 3.5, .z = 5.5}, .max = {.x = 2.5, .y = 4.5, .z = 6.5}}}, {none, none, full}},
         {rasm_rhino_localizer_kind_plane,
-            rasm_rhino_localizer_shape{.plane = {.origin = center, .xaxis = {.x = 0.0, .y = 1.0, .z = 0.0}, .yaxis = {.x = 0.0, .y = 0.0, .z = 1.0}, .zaxis = {.x = 1.0, .y = 0.0, .z = 0.0}, .equation = {1.0, 0.0, 0.0, -2.0}}},
+            rasm_rhino_localizer_shape{
+                .plane =
+                    {.origin = center, .xaxis = {.x = 0.0, .y = 1.0, .z = 0.0}, .yaxis = {.x = 0.0, .y = 0.0, .z = 1.0}, .zaxis = {.x = 1.0, .y = 0.0, .z = 0.0}, .equation = {1.0, 0.0, 0.0, -2.0}}},
             {full, full, attenuated}},
     }));
     CAPTURE(kind);
@@ -644,7 +644,7 @@ TEST_CASE("each morph localizer restricts deformation to the region its own shap
         const auto& [probe, bounds] = paired;
         CAPTURE(probe.x, probe.y, probe.z);
         const auto moved = morph.MorphPoint(probe);
-        CHECK_THAT((std::array{moved.x, moved.y}), approx_vec(std::array{probe.x, probe.y}, tolerance, 0.0));
+        CHECK_THAT(std::array{moved.x, moved.y}, approx_vec(std::array{probe.x, probe.y}, tolerance, 0.0));
         CHECK(moved.z - probe.z >= bounds[0]);
         CHECK(moved.z - probe.z <= bounds[1]);
     });

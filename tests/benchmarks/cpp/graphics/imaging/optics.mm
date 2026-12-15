@@ -1,5 +1,6 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -20,8 +21,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#include <magic_enum/magic_enum.hpp>
 
 #include "cases.hpp"
 
@@ -130,9 +129,7 @@ constexpr std::array<float, 18> scharr_gradients{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto fits_tile(Convolution window) noexcept -> bool {
-    return (tile_group.width + window.width - 1U) * (tile_group.height + window.height - 1U) <= convolution_tile_capacity;
-}
+constexpr auto fits_tile(Convolution window) noexcept -> bool { return (tile_group.width + window.width - 1U) * (tile_group.height + window.height - 1U) <= convolution_tile_capacity; }
 
 auto convolution_entry(Convolution window) -> std::string_view { return fits_tile(window) ? "convolution_tiled" : "convolution"; }
 
@@ -148,12 +145,12 @@ auto kernel(const Dispatch& shape, Extent grid, id<MTLTexture> into, std::initia
     return Dispatch{
         .entry = shape.entry,
         .grid = grid.size(),
-        .buffers = std::views::zip(std::views::iota(NSUInteger{}), buffers)
-                   | std::views::transform([](const auto& bound) { return Buffer_binding{.index = std::get<0>(bound), .buffer = std::get<1>(bound)}; })
-                   | std::ranges::to<std::vector>(),
-        .textures = std::views::zip(std::views::iota(NSUInteger{}), std::views::concat(std::views::single(into), reading))
-                    | std::views::transform([](const auto& bound) { return Texture_binding{.index = std::get<0>(bound), .texture = std::get<1>(bound)}; })
-                    | std::ranges::to<std::vector>(),
+        .buffers = std::views::zip(std::views::iota(NSUInteger{}), buffers) | std::views::transform([](const auto& bound) {
+            return Buffer_binding{.index = std::get<0>(bound), .buffer = std::get<1>(bound)};
+        }) | std::ranges::to<std::vector>(),
+        .textures = std::views::zip(std::views::iota(NSUInteger{}), std::views::concat(std::views::single(into), reading)) | std::views::transform([](const auto& bound) {
+            return Texture_binding{.index = std::get<0>(bound), .texture = std::get<1>(bound)};
+        }) | std::ranges::to<std::vector>(),
         .threadgroup = shape.threadgroup,
         .indirect_resources = shape.indirect_resources,
         .stitched = shape.stitched,
@@ -180,9 +177,9 @@ auto flood_buffers_of(const Compute_harness& harness, Extent extent) -> std::exp
 
 auto flooded(std::span<const id<MTLBuffer>> steps, std::array<id<MTLTexture>, 2> labels, Extent extent) -> Flood {
     return Flood{
-        .passes = std::views::indices(steps.size())
-                  | std::views::transform([&](std::size_t at) -> Step { return kernel({.entry = "jump_flood"}, extent, labels[(at + 1U) % 2U], {labels[at % 2U]}, {steps[at]}); })
-                  | std::ranges::to<std::vector>(),
+        .passes = std::views::indices(steps.size()) | std::views::transform([&](std::size_t at) -> Step {
+            return kernel({.entry = "jump_flood"}, extent, labels[(at + 1U) % 2U], {labels[at % 2U]}, {steps[at]});
+        }) | std::ranges::to<std::vector>(),
         .labels = labels[steps.size() % 2U],
     };
 }
@@ -296,8 +293,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     const Convolution window = centered(side, side);
     const std::uint32_t reach = side / 2U;
     const auto row = gaussian_of(reach, static_cast<float>(reach) / 3.0F);
-    const auto weights = std::views::indices(row.size() * row.size()) | std::views::transform([&row](std::size_t at) { return row[at / row.size()] * row[at % row.size()]; })
-                         | std::ranges::to<std::vector>();
+    const auto weights =
+        std::views::indices(row.size() * row.size()) | std::views::transform([&row](std::size_t at) { return row[at / row.size()] * row[at % row.size()]; }) | std::ranges::to<std::vector>();
     run_workload(state, context, [&](const Compute_harness& harness) {
         return joined(uploaded_value(harness, window),
             uploaded_value(harness, rasm_metal_grid_origin{}),
@@ -398,8 +395,9 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     const auto copies = static_cast<std::int32_t>(state.range(2));
     const auto last = static_cast<std::size_t>(copies) - 1U;
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(test::metal::collected(std::views::iota(1, copies)
-                                             | std::views::transform([&](std::int32_t pass) { return uploaded_value(harness, Ghost_copies{.pass = pass, .iterations = copies, .modulation = 0.35F}); })),
+        return joined(test::metal::collected(std::views::iota(1, copies) | std::views::transform([&](std::int32_t pass) {
+            return uploaded_value(harness, Ghost_copies{.pass = pass, .iterations = copies, .modulation = 0.35F});
+        })),
             plane_of(harness, extent, MTLPixelFormatRGBA16Float),
             plane_of(harness, extent, MTLPixelFormatRGBA16Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -735,8 +733,24 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             image_of(harness, extent, 0U, Content::identities),
             image_of(harness, extent, 1U, Content::identities))
             .transform([&](const auto& held) {
-                const auto& [settings, steps, claimed, paint, origin, light, even_marks, odd_marks, claim, even_labels, odd_labels, output, first_depth, second_depth, first_normals,
-                    second_normals, first_ids, second_ids] = held;
+                const auto& [settings,
+                    steps,
+                    claimed,
+                    paint,
+                    origin,
+                    light,
+                    even_marks,
+                    odd_marks,
+                    claim,
+                    even_labels,
+                    odd_labels,
+                    output,
+                    first_depth,
+                    second_depth,
+                    first_normals,
+                    second_normals,
+                    first_ids,
+                    second_ids] = held;
                 const std::array planes{even_marks, odd_marks};
                 const id<MTLTexture> mask = planes[(marks.size() - 1U) % 2U];
                 const Flood flood = flooded(steps, {even_labels, odd_labels}, extent);
@@ -829,8 +843,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     constexpr std::array<std::array<float, 4>, 2> stop_range{std::array{-8.0F, 0.0F, 0.0F, 0.0F}, std::array{4.0F, 0.0F, 0.0F, 0.0F}};
     run_workload(state, context, [&](const Compute_harness& harness) {
         return joined(uploaded_value(harness, Tone_stops{.density = 1.0F, .slices = tone_slices}),
-            uploaded_value(harness,
-                Local_tone_parameters{.highlights = 0.85F, .shadows = 1.15F, .detail = 1.1F, .scale = std::ldexp(1.0F, -static_cast<int>(tone_cell_level)), .pivot = std::log2(0.18F)}),
+            uploaded_value(
+                harness, Local_tone_parameters{.highlights = 0.85F, .shadows = 1.15F, .detail = 1.1F, .scale = std::ldexp(1.0F, -static_cast<int>(tone_cell_level)), .pivot = std::log2(0.18F)}),
             harness.texture_array(coarse.size(), layers, MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{slabs})),
             image_of(harness, coarse, 0U),
             texels_of(harness, MTLSizeMake(stop_range.size(), 1U, 1U), stop_range),
@@ -898,7 +912,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .and_then([&](const auto& held) {
                 const auto& [window, origin, output] = held;
                 const auto mapped = [&](float phase) {
-                    const auto record = record_bytes(St_map_parameters{.width = extent.width, .height = extent.height}, empty_record_bytes(warp_maps_of(Warp_kind::displacement_twirl, extent, phase, window)));
+                    const auto record =
+                        record_bytes(St_map_parameters{.width = extent.width, .height = extent.height}, empty_record_bytes(warp_maps_of(Warp_kind::displacement_twirl, extent, phase, window)));
                     return uploaded(harness, std::span{record}.subspan(sizeof(rasm_metal_step_header)));
                 };
                 return joined(mapped(1.0F), mapped(1.5F)).transform([&](const auto& maps) {
@@ -919,7 +934,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     const Extent extent = extent_of(state);
     const Extent edges{.width = std::max(extent.width, extent.height) + 1U, .height = 4U};
     const auto distorted = [extent](float k1) {
-        return Fitted_edges{.lens = default_projection(extent, rasm_metal_projection_code_rectilinear, rasm_metal_lens_distortion_parameters{.k1 = k1, .k2 = 0.02F, .p1 = 0.0F, .p2 = 0.0F, .k3 = 0.0F, .fold = 2.0F})};
+        return Fitted_edges{
+            .lens = default_projection(extent, rasm_metal_projection_code_rectilinear, rasm_metal_lens_distortion_parameters{.k1 = k1, .k2 = 0.02F, .p1 = 0.0F, .p2 = 0.0F, .k3 = 0.0F, .fold = 2.0F})};
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
         return generator_of(harness, edges, {.entry = "fitted_edges"}, uploaded_value(harness, distorted(-0.08F)), uploaded_value(harness, distorted(-0.14F)));

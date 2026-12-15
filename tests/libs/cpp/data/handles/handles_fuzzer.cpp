@@ -111,15 +111,17 @@ auto listed(const Model& model, std::size_t step) -> std::optional<std::string> 
 }
 
 auto disagreement(const Model& model, std::size_t step) -> std::optional<std::string> {
-    auto failures = model.issued | std::views::keys | std::views::transform([&model](Handle handle) { return candidates(model, handle); }) | std::views::join
-                    | std::views::transform([&model, step](Handle handle) { return probe(model, handle, step); }) | std::views::join;
+    auto failures = model.issued
+                    | std::views::keys
+                    | std::views::transform([&model](Handle handle) { return candidates(model, handle); })
+                    | std::views::join
+                    | std::views::transform([&model, step](Handle handle) { return probe(model, handle, step); })
+                    | std::views::join;
     const auto first = failures.begin();
     return first == failures.end() ? listed(model, step) : std::optional{std::ranges::iter_move(first)};
 }
 
-[[noreturn]] auto thrown(Factory_fault) -> std::expected<std::expected<int, Test_error>, Factory_fault> {
-    std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"factory threw"}));
-}
+[[noreturn]] auto thrown(Factory_fault) -> std::expected<std::expected<int, Test_error>, Factory_fault> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"factory threw"})); }
 
 template <typename Work>
 auto contain(Work work) -> std::expected<std::invoke_result_t<Work&>, Factory_fault> try {
@@ -138,11 +140,12 @@ auto issue(Model& model, const std::expected<std::expected<int, Test_error>, Fac
     });
     const Handle given = calls.empty() ? Handle{} : calls.front().handle;
     const auto want = response.transform([given](const auto& result) { return result.transform([given](int) { return given; }); });
-    const auto mismatch = calls.size() != 1UZ || given.pool != serial ? std::optional{std::format("step {}: add called its factory {} times, or with a handle of another pool", step, calls.size())}
-                          : calls.front().seen != std::unexpected{Test_error::missing}
-                              ? std::optional{std::format("step {}: find resolved reserved handle {}:{} to {} before its factory returned", step, given.index, given.generation, described(calls.front().seen))}
-                          : added != want ? std::optional{std::format("step {}: add answered other than its factory", step)}
-                                          : std::nullopt;
+    const auto mismatch =
+        calls.size() != 1UZ || given.pool != serial ? std::optional{std::format("step {}: add called its factory {} times, or with a handle of another pool", step, calls.size())}
+        : calls.front().seen != std::unexpected{Test_error::missing}
+            ? std::optional{std::format("step {}: find resolved reserved handle {}:{} to {} before its factory returned", step, given.index, given.generation, described(calls.front().seen))}
+        : added != want ? std::optional{std::format("step {}: add answered other than its factory", step)}
+                        : std::nullopt;
     return mismatch.or_else([&] -> std::optional<std::string> {
         const auto [_, inserted] = model.issued.emplace(given, response && *response ? std::optional{**response} : std::nullopt);
         return inserted ? std::nullopt : std::optional{std::format("step {}: add issued handle {}:{} twice", step, given.index, given.generation)};
@@ -157,9 +160,10 @@ auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t st
         const auto answered = taking ? model.pool.take(handle) : model.pool.remove(handle).transform([held = want.value_or(0)] { return held; });
         const auto [first, last] = model.issued.equal_range(handle);
         std::ranges::for_each(first, last, [](auto& record) static { record.second = std::nullopt; });
-        return answered == want ? std::nullopt
-                                : std::make_optional(std::format(
-                                      "step {}: {} of {}:{}:{} gave {}, model holds {}", step, taking ? "take" : "remove", handle.index, handle.generation, handle.pool, described(answered), described(want)));
+        return answered == want
+                   ? std::nullopt
+                   : std::make_optional(std::format(
+                         "step {}: {} of {}:{}:{} gave {}, model holds {}", step, taking ? "take" : "remove", handle.index, handle.generation, handle.pool, described(answered), described(want)));
     });
 }
 

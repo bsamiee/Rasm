@@ -102,8 +102,9 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                 const auto& [settings, stages, keys, even, odd, first, second] = held;
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLTexture> source) {
-                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
-                        return pass == 0U ? Dispatch{
+                    return std::views::indices(network.size() + 1U)
+                           | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
+                                 return pass == 0U ? Dispatch{
                                                 .entry = "spans",
                                                 .grid = extent.size(),
                                                 .buffers = {{.index = 0, .buffer = settings}},
@@ -116,7 +117,8 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                                                 .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}},
                                                 .threadgroup = sort_group_of(extent.width),
                                             };
-                    }) | std::ranges::to<std::vector>();
+                             })
+                           | std::ranges::to<std::vector>();
                 };
                 return Gpu_workload{
                     .frames = {frame(first), frame(second)},

@@ -372,9 +372,8 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
 [[gnu::aligned(128)]] auto focus_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     const Field_program program = field_program_of(static_cast<std::uint32_t>(state.range(2)));
-    const auto record = [&program](float feather, float cap) {
-        return record_bytes(rasm_metal_focus_parameters{.program = program.layout, .feather = feather, .power = 2, .cap = cap}, program.steps);
-    };
+    const auto record = [&program](
+                            float feather, float cap) { return record_bytes(rasm_metal_focus_parameters{.program = program.layout, .feather = feather, .power = 2, .cap = cap}, program.steps); };
     const std::array records{record(64.0F, 32.0F), record(96.0F, 40.0F)};
     run_workload(state, context, [&](const Compute_harness& harness) {
         const auto upload = [&harness](std::span<const std::byte> bytes) { return uploaded(harness, bytes.subspan(sizeof(rasm_metal_step_header))); };

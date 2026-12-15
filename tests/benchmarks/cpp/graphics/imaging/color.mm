@@ -149,9 +149,7 @@ auto curve_table_of(const Compute_harness& harness, std::uint32_t rows) -> std::
     const auto entries = std::views::indices(rows * columns) | std::views::transform([](std::uint32_t at) -> std::array<float, 4> {
         const std::uint32_t column = at % columns;
         const float knot = (static_cast<float>(column) - 1.0F) / 3.0F;
-        return column == 0U   ? std::array{4.0F, 1.0F, 0.0F, 0.0F}
-               : column <= 4U ? std::array{knot, std::pow(knot, 0.9F), 1.0F, 0.0F}
-                              : std::array{1.0F, 1.0F, 1.0F, 0.0F};
+        return column == 0U ? std::array{4.0F, 1.0F, 0.0F, 0.0F} : column <= 4U ? std::array{knot, std::pow(knot, 0.9F), 1.0F, 0.0F} : std::array{1.0F, 1.0F, 1.0F, 0.0F};
     }) | std::ranges::to<std::vector>();
     return texels_of(harness, MTLSizeMake(columns, rows, 1), entries);
 }
@@ -346,14 +344,12 @@ auto tone_curves(const Compute_harness& harness, Extent extent) -> std::expected
                 extent,
                 std::array{
                     step("negative_desaturation"),
-                    step("tone_curve_sigmoid",
-                        Tone_curve_sigmoid_parameters{.tone_curve = {.preserve_hue = 0.2F}, .white = 4.0F, .offset = 0.0F, .exponent = 1.2F, .skew = 1.0F, .middle_gray = 0.18F}),
+                    step(
+                        "tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.tone_curve = {.preserve_hue = 0.2F}, .white = 4.0F, .offset = 0.0F, .exponent = 1.2F, .skew = 1.0F, .middle_gray = 0.18F}),
                     step("tone_curve_segmented", segmented),
-                    step("tone_curve_drago",
-                        Tone_curve_drago_parameters{.statistic = table_handle(statistic), .tone_curve = {.preserve_hue = 0.1F}, .white = 4.0F, .bias = 0.85F, .scale = 1.0F}),
+                    step("tone_curve_drago", Tone_curve_drago_parameters{.statistic = table_handle(statistic), .tone_curve = {.preserve_hue = 0.1F}, .white = 4.0F, .bias = 0.85F, .scale = 1.0F}),
                     step("tone_curve_reinhard", Tone_curve_parameters{.preserve_hue = 0.1F}),
-                    step("tone_curve_reinhard_extended",
-                        Tone_curve_reinhard_extended_parameters{.statistic = table_handle(statistic), .tone_curve = {.preserve_hue = 0.1F}, .white = 4.0F}),
+                    step("tone_curve_reinhard_extended", Tone_curve_reinhard_extended_parameters{.statistic = table_handle(statistic), .tone_curve = {.preserve_hue = 0.1F}, .white = 4.0F}),
                     step("tone_curve_hable", hable),
                     step("eetf", Eetf_parameters{.source = 4000.0F, .peak = 1000.0F, .black = 0.001F, .knee_offset = 0.5F, .signal = {.white = 100.0F, .peak = 10000.0F}}),
                     step("pbr_neutral"),
@@ -375,11 +371,8 @@ auto channels_matte(const Compute_harness& harness, Extent extent) -> std::expec
             .blue = channel_source_code_input_blue,
             .alpha = channel_source_code_input_alpha,
         };
-        return program_of(harness,
-            extent,
-            std::array{step("channels", channels), step("matte", Matte_parameters{.table = table_handle(matte)}), step("opaque")},
-            {secondary, matte},
-            Content::identities);
+        return program_of(
+            harness, extent, std::array{step("channels", channels), step("matte", Matte_parameters{.table = table_handle(matte)}), step("opaque")}, {secondary, matte}, Content::identities);
     });
 }
 

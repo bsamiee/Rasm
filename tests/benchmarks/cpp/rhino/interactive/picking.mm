@@ -30,7 +30,8 @@ namespace {
 
 auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64_t> {
     CRhinoDib frame;
-    return pipeline.CopyFrameBufferTo(frame) && frame.FindDIBBits() != nullptr ? std::optional{digest(std::views::counted(frame.FindDIBBits(), static_cast<std::ptrdiff_t>(frame.SizeBits())))} : std::nullopt;
+    return pipeline.CopyFrameBufferTo(frame) && frame.FindDIBBits() != nullptr ? std::optional{digest(std::views::counted(frame.FindDIBBits(), static_cast<std::ptrdiff_t>(frame.SizeBits())))}
+                                                                               : std::nullopt;
 }
 
 }

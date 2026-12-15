@@ -132,6 +132,7 @@ struct Error_slot {
     Error_slot() = default;
     Error_slot(Error_slot&&) = delete;
     auto operator=(Error_slot&&) -> Error_slot& = delete;
+
     ~Error_slot() { rasm_metal_error_destroy(held); }
 
     auto message() const -> std::string_view { return rasm_metal_error_message_read(held); }
@@ -293,8 +294,8 @@ auto reference_denoise(const Fixture& fixture, const Request_shape& shape, id<MT
         std::tuple{rasm_metal_denoise_kind_beauty, "cleanAux", flagged(rasm_metal_denoise_flags_clean_aux)},
         std::tuple{rasm_metal_denoise_kind_lightmap, "directional", flagged(rasm_metal_denoise_flags_directional)},
     };
-    std::ranges::for_each(options | std::views::filter([&shape](const auto& option) { return std::get<0>(option) == shape.kind; }),
-        [&](const auto& option) { filter.set(std::get<1>(option), std::get<2>(option)); });
+    std::ranges::for_each(
+        options | std::views::filter([&shape](const auto& option) { return std::get<0>(option) == shape.kind; }), [&](const auto& option) { filter.set(std::get<1>(option), std::get<2>(option)); });
     filter.set("inputScale", shape.input_scale > 0.0F ? shape.input_scale : std::numeric_limits<float>::quiet_NaN());
     filter.set("quality", quality_of(shape.quality));
     filter.commit();
@@ -362,18 +363,10 @@ TEST_CASE("Denoiser execution and synchronization refuse an absent receiver, req
         const auto request = fixture.request({}, image);
         const auto imageless = fixture.request({}, nil);
         Error_slot error;
-        SECTION("execute receiver") {
-            CHECK(rasm_metal_denoiser_execute(nullptr, &request, &error.held) == rasm_metal_status_invalid);
-        }
-        SECTION("execute request") {
-            CHECK(rasm_metal_denoiser_execute(fixture.denoiser.get(), nullptr, &error.held) == rasm_metal_status_invalid);
-        }
-        SECTION("image") {
-            CHECK(rasm_metal_denoiser_execute(fixture.denoiser.get(), &imageless, &error.held) == rasm_metal_status_invalid);
-        }
-        SECTION("sync receiver") {
-            CHECK(rasm_metal_denoiser_sync(nullptr, &error.held) == rasm_metal_status_invalid);
-        }
+        SECTION("execute receiver") { CHECK(rasm_metal_denoiser_execute(nullptr, &request, &error.held) == rasm_metal_status_invalid); }
+        SECTION("execute request") { CHECK(rasm_metal_denoiser_execute(fixture.denoiser.get(), nullptr, &error.held) == rasm_metal_status_invalid); }
+        SECTION("image") { CHECK(rasm_metal_denoiser_execute(fixture.denoiser.get(), &imageless, &error.held) == rasm_metal_status_invalid); }
+        SECTION("sync receiver") { CHECK(rasm_metal_denoiser_sync(nullptr, &error.held) == rasm_metal_status_invalid); }
         fixture.sync();
         CHECK(error.held == nullptr);
         CHECK(read_pixels(image, pixels) == input);
@@ -485,10 +478,13 @@ TEST_CASE("Concurrent submissions and synchronizations each match a denoiser of 
     @autoreleasepool {
         constexpr Execution_statuses completed{.executed = rasm_metal_status_done, .synced = rasm_metal_status_done};
         const Fixture fixture;
-        const std::array contents{image_of(pixels, noisy), image_of(pixels, [](std::size_t index) static -> std::array<float, 4> {
-                                      const auto [red, green, blue, alpha] = noisy(index);
-                                      return {blue, red, green, alpha};
-                                  }),
+        const std::array contents{
+            image_of(pixels, noisy),
+            image_of(pixels,
+                [](std::size_t index) static -> std::array<float, 4> {
+                    const auto [red, green, blue, alpha] = noisy(index);
+                    return {blue, red, green, alpha};
+                }),
         };
         const std::array images{fixture.buffer(contents[0]), fixture.buffer(contents[1])};
         std::array<Execution_statuses, 2> statuses{};

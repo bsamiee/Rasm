@@ -34,9 +34,8 @@ namespace rasm::bench::interactive {
 [[gnu::aligned(128)]] auto gumball_frame_read(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     with_curves(state, count, [&](auto&, auto serial, const auto& curves, const auto& ids) {
-        const auto selection = std::ranges::fold_left(curves, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox box, const CRhinoObject* curve) {
-            return box.Union(curve->BoundingBox()) ? box : ON_BoundingBox::EmptyBoundingBox;
-        });
+        const auto selection = std::ranges::fold_left(
+            curves, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox box, const CRhinoObject* curve) { return box.Union(curve->BoundingBox()) ? box : ON_BoundingBox::EmptyBoundingBox; });
         rasm_rhino_gumball_frame frame{};
         const auto status = measure(state, [&] { return rasm_rhino_gumball_frame_read(serial, ids.data(), ids.size(), nullptr, &frame); });
         verify_oracle(state,
@@ -91,9 +90,8 @@ namespace rasm::bench::interactive {
         const auto pressed = [&] { return rhino::borrowed(held ? held->get() : nullptr); };
         std::ranges::for_each(pressed(), [&](rhino::input::Holding& hold) {
             const std::array steps{ON_Xform::TranslationTransformation(1.0, 0.0, 0.0), ON_Xform::TranslationTransformation(0.0, 1.0, 1.0)};
-            const bool moved = measure_batch(state, std::ssize(steps), [&] {
-                return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::input::apply_move(hold, step, now).has_value(); });
-            });
+            const bool moved =
+                measure_batch(state, std::ssize(steps), [&] { return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::input::apply_move(hold, step, now).has_value(); }); });
             const double travelled = hold.list->values[1].current - fixture.values[1];
             verify_oracle(state, moved && std::fabs(travelled - 1.0) < ON_ZERO_TOLERANCE, "a step moved its component by another distance");
             processed(state, count, sizeof(ON_Xform));

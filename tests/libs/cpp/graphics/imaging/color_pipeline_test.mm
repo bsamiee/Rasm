@@ -131,8 +131,6 @@ constexpr auto acescc_code = [](double light) static {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// Probe kernels apply the forward transform at even and the inverse transform at odd grid positions.
-
 TEST_CASE("ST 2084 PQ anchors and negative light clamp survive GPU encoding and decoding", "[gpu][color]") {
     const auto [nits, signal] = GENERATE(table<float, double>({
         {0.0F, 0.0000007309559026},

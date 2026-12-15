@@ -9,8 +9,7 @@ inline auto pq_transfer(const float3 color, const float white, const uint invert
 }
 
 inline auto hlg_transfer(const float3 color, const float peak, const uint inverted) -> float3 {
-    return transfer_hlg_applied(
-        color, Transfer_hlg_parameters{.transfer = {.inverted = inverted}, .range = {.white = peak, .peak = peak}, .luminance = packed_float3(0.2627F, 0.6780F, 0.0593F)});
+    return transfer_hlg_applied(color, Transfer_hlg_parameters{.transfer = {.inverted = inverted}, .range = {.white = peak, .peak = peak}, .luminance = packed_float3(0.2627F, 0.6780F, 0.0593F)});
 }
 
 inline auto aces_cc_transfer(const float3 color, const float, const uint inverted) -> float3 { return transfer_aces_cc_applied(color, Transfer_parameters{.inverted = inverted}); }
@@ -30,9 +29,8 @@ inline auto camera_log_transfer(const float3 color, const float, const uint inve
 
 inline auto exponent_transfer(const float3 color, const float form, const uint inverted) -> float3 {
     const uint3 flags = (uint3(uint(form)) >> uint3(0U, 1U, 2U)) & 1U;
-    return exponent_applied(color,
-        Exponent_parameters{
-            .mon_curve = flags.x, .mirror = flags.y, .pass_thru = flags.z, .forward = inverted ^ 1U, .power = packed_float3(2.0F), .offset = packed_float3(0.25F)});
+    return exponent_applied(
+        color, Exponent_parameters{.mon_curve = flags.x, .mirror = flags.y, .pass_thru = flags.z, .forward = inverted ^ 1U, .power = packed_float3(2.0F), .offset = packed_float3(0.25F)});
 }
 
 inline auto gamut_transfer(const float3 color, const float, const uint inverted) -> float3 {

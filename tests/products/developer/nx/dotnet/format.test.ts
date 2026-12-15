@@ -17,7 +17,7 @@ const FRAMEWORKS = ['net10.0', 'net11.0'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Commands = Schema.Struct({ commands: Schema.Array(Schema.NonEmptyArray(Schema.String)) });
+const Commands = Schema.Struct({ commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

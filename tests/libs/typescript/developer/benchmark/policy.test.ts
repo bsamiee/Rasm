@@ -1,6 +1,6 @@
 import { Policy } from '@rasm/benchmark/policy';
 import type { Suite } from '@rasm/benchmark/suite';
-import { Array, Struct } from 'effect';
+import { Array, Record, Struct, UndefinedOr } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
@@ -16,7 +16,7 @@ describe(Policy, () => {
         const next = [[110], [4400], [132], [4950], [154], [5500]] as const;
         const comparison = micro.evaluateSuite(timing(old), timing(next), 'paired');
 
-        expect(comparison.regressed.map(({ deltaRatio, lower, upper, pValue, qValue, n }) => ({ deltaRatio: rounded(deltaRatio), lower: rounded(lower ?? 0), upper: rounded(upper ?? 0), pValue, qValue, n }))).toStrictEqual([{ deltaRatio: 0.1, lower: 0.1, upper: 0.1, pValue: 2 / 64, qValue: 2 / 64, n: 6 }]);
+        expect(comparison.regressed.map(({ deltaRatio, lower, upper, pValue, qValue, n }) => ({ ...Record.map({ deltaRatio, lower, upper }, UndefinedOr.map(rounded)), pValue, qValue, n }))).toStrictEqual([{ deltaRatio: 0.1, lower: 0.1, upper: 0.1, pValue: 2 / 64, qValue: 2 / 64, n: 6 }]);
     });
 
     it('refuses five paired rounds or three count rounds regardless of the number of samples within them', () => {
@@ -81,7 +81,7 @@ describe(Policy, () => {
         const first = storedCounts(1000, 1000);
         const ceiling = host.evaluateSuite(first, storedCounts(1000, 1200));
         const exact = host.evaluateSuite(first, storedCounts(1100, 1010, 1));
-        const uncovered = host.evaluateSuite(first, suiteOf([{ name: 'cold', metrics: first.benchmarks[0]?.metrics ?? {} }]));
+        const uncovered = host.evaluateSuite(first, suiteOf(first.benchmarks.slice(0, 1).map(({ metrics }) => ({ name: 'cold', metrics }))));
 
         expect({
             ceiling: ceiling.regressed.map(Struct.get('metric')),

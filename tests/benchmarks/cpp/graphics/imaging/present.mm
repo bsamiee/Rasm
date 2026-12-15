@@ -83,14 +83,16 @@ constexpr std::array present_modes{
                     return Render_pass{
                         .label = "present",
                         .colors = {{.texture = target}},
-                        .draws = {Render_draw{
-                            .vertex_entry = "present_vertex",
-                            .fragment_entry = "present_fragment",
-                            .vertex_buffers = {{.index = 0, .buffer = uniforms}},
-                            .fragment_buffers = {{.index = 0, .buffer = uniforms}},
-                            .fragment_textures = {{.index = 0, .texture = source}},
-                        },
-                        },
+                        .draws =
+                            {
+                                Render_draw{
+                                    .vertex_entry = "present_vertex",
+                                    .fragment_entry = "present_fragment",
+                                    .vertex_buffers = {{.index = 0, .buffer = uniforms}},
+                                    .fragment_buffers = {{.index = 0, .buffer = uniforms}},
+                                    .fragment_textures = {{.index = 0, .texture = source}},
+                                },
+                            },
                     };
                 };
                 return Gpu_workload{

@@ -32,8 +32,8 @@
 #include "bench/oracle.hpp"
 #include "metal/compute.hpp"
 #include "metal/gpu_case.hpp"
-#include "metal/workload.hpp"
 #include "metal/pipeline_metrics.hpp"
+#include "metal/workload.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
@@ -137,7 +137,8 @@ constexpr auto default_seed(std::uint32_t frame) noexcept -> rasm_metal_seed_par
     return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .period = 1024U, .stream = frame + 1U};
 }
 
-constexpr auto default_projection(Extent extent, rasm_metal_projection_code kind = rasm_metal_projection_code_rectilinear, std::optional<rasm_metal_lens_distortion_parameters> distortion = {}) noexcept
+constexpr auto default_projection(
+    Extent extent, rasm_metal_projection_code kind = rasm_metal_projection_code_rectilinear, std::optional<rasm_metal_lens_distortion_parameters> distortion = {}) noexcept
     -> rasm_metal_projection_parameters {
     return rasm_metal_projection_parameters{
         .kind = kind,

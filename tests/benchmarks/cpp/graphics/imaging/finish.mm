@@ -119,11 +119,12 @@ auto uniform_step(const Compute_harness& harness, std::string function, float ma
             .amount = 1.0F,
             .dither = {.thresholds = thresholded ? table_handle(thresholds) : rasm_metal_table_texture{}, .weights = {}, .offset = 0},
         };
-        return std::vector{Program_step{
-            .function = std::move(function),
-            .record = record_bytes(settings),
-            .reads = thresholded ? std::vector<id<MTLAllocation>>{thresholds} : std::vector<id<MTLAllocation>>{},
-        },
+        return std::vector{
+            Program_step{
+                .function = std::move(function),
+                .record = record_bytes(settings),
+                .reads = thresholded ? std::vector<id<MTLAllocation>>{thresholds} : std::vector<id<MTLAllocation>>{},
+            },
         };
     });
 }
@@ -146,11 +147,12 @@ constexpr std::array program_rows{
         .steps =
             [](const Compute_harness& harness, Extent) static {
                 return threshold_tile_of(harness).transform([](id<MTLTexture> thresholds) {
-                    return std::vector{Program_step{
-                        .function = "posterized",
-                        .record = record_bytes(Posterized_parameters{.max_code = 15.0F, .amount = 0.85F, .preserve_hue = 0.35F, .cell = 2.0F, .thresholds = table_handle(thresholds)}),
-                        .reads = {thresholds},
-                    },
+                    return std::vector{
+                        Program_step{
+                            .function = "posterized",
+                            .record = record_bytes(Posterized_parameters{.max_code = 15.0F, .amount = 0.85F, .preserve_hue = 0.35F, .cell = 2.0F, .thresholds = table_handle(thresholds)}),
+                            .reads = {thresholds},
+                        },
                     };
                 });
             },
@@ -389,12 +391,14 @@ constexpr std::array program_rows{
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
         return row.steps(harness, extent).and_then([&](std::vector<Program_step> inner) {
-            const auto program = std::array{
-                std::vector{Program_step{.function = "unpremultiply", .record = empty_record_bytes()}},
-                std::move(inner),
-                std::vector{Program_step{.function = "premultiply", .record = empty_record_bytes()}},
-            } | std::views::join
-                                 | std::ranges::to<std::vector>();
+            const auto program =
+                std::array{
+                    std::vector{Program_step{.function = "unpremultiply", .record = empty_record_bytes()}},
+                    std::move(inner),
+                    std::vector{Program_step{.function = "premultiply", .record = empty_record_bytes()}},
+                }
+                | std::views::join
+                | std::ranges::to<std::vector>();
             return stitched_of(harness,
                 extent,
                 program | std::views::transform(&Program_step::function) | std::ranges::to<std::vector>(),
@@ -420,9 +424,8 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     sized(*benchmark::RegisterBenchmark("imaging/finish/glitch_corruption", glitch_corruption_case, context));
     sized_with_param(*benchmark::RegisterBenchmark("imaging/finish/jpeg", jpeg_case, context), "generations", jpeg_generations);
     sized(*benchmark::RegisterBenchmark("imaging/finish/video_sync", video_sync_case, context));
-    std::ranges::for_each(program_rows, [&](const Program_row& row) {
-        sized(*benchmark::RegisterBenchmark(std::format("imaging/finish/color_program/{}", row.name), color_program_case, context, row));
-    });
+    std::ranges::for_each(
+        program_rows, [&](const Program_row& row) { sized(*benchmark::RegisterBenchmark(std::format("imaging/finish/color_program/{}", row.name), color_program_case, context, row)); });
 }
 
 }

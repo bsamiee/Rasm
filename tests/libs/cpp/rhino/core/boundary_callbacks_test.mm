@@ -5,8 +5,8 @@
 #include <CoreFoundation/CFRunLoop.h>
 #include <Foundation/NSArray.h>
 #include <Foundation/NSException.h>
-#include <Foundation/NSValue.h>
 #include <Foundation/NSString.h>
+#include <Foundation/NSValue.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -154,10 +154,13 @@ TEST_CASE("boundary refuses an absent output or lent argument as invalid without
         entered = true;
         return 137;
     }) == rasm_rhino_status_invalid);
-    CHECK(boundary([&entered](int&) -> std::expected<void, Refusal> {
-        entered = true;
-        return {};
-    }, std::optional<int&>{}) == rasm_rhino_status_invalid);
+    CHECK(boundary(
+              [&entered](int&) -> std::expected<void, Refusal> {
+                  entered = true;
+                  return {};
+              },
+              std::optional<int&>{})
+          == rasm_rhino_status_invalid);
     CHECK_FALSE(entered);
 }
 
@@ -166,10 +169,13 @@ TEST_CASE("contain substitutes a value or callable fallback only when work throw
     CAPTURE(row.status);
     int fallbacks = 0;
     CHECK_THAT(contain(29, row.work), expected_value(row.contained));
-    CHECK_THAT(contain([&fallbacks] {
-        ++fallbacks;
-        return 29;
-    }, row.work), expected_value(row.contained));
+    CHECK_THAT(contain(
+                   [&fallbacks] {
+                       ++fallbacks;
+                       return 29;
+                   },
+                   row.work),
+        expected_value(row.contained));
     CHECK(fallbacks == row.fallbacks);
 }
 

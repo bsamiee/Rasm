@@ -15,7 +15,7 @@ warnings    = "deny"    # Fails the command on any warn-level lint once every un
 
 # Every matching target table adds its rustflags, and `build.rustflags` applies only where no target table sets any
 
-[target.'cfg(all())']
+[target."cfg(all())"]
 rustflags = ["-Zunstable-options", "--jobs-frontend=0"] # Parallel frontend drawing Cargo jobserver tokens
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))']

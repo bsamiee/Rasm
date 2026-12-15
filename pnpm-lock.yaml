@@ -1003,9 +1003,6 @@ catalogs:
     tsrs:
       specifier: ^7.1.0-0
       version: 7.1.0-rc.3
-    typescript:
-      specifier: ^6.0.0 || ^7.0.0-0
-      version: 6.0.3
   workers:
     vitest:
       specifier: ~5.1.2
@@ -3610,7 +3607,7 @@ importers:
         version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)
       '@nx/oxlint':
         specifier: catalog:peers
-        version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(oxlint@1.97.0)(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
+        version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(oxlint@1.97.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3641,9 +3638,6 @@ importers:
       tsrs:
         specifier: catalog:peers
         version: 7.1.0-rc.3
-      typescript:
-        specifier: catalog:peers
-        version: 6.0.3
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2
@@ -6865,6 +6859,9 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/process
       '@rasm/testing':
         specifier: workspace:*
         version: link:../testing
@@ -20026,11 +20023,11 @@ snapshots:
       - supports-color
       - verdaccio
 
-  '@nx/eslint-plugin@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
+  '@nx/eslint-plugin@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)':
     dependencies:
       '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
-      '@nx/js': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.73.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
+      '@nx/js': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)
+      '@typescript-eslint/utils': 8.73.0(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)
       confusing-browser-globals: 1.0.11
       eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
       globals: 17.15.0
@@ -20039,7 +20036,7 @@ snapshots:
       semver: 7.8.6
       tslib: 2.9.1
     optionalDependencies:
-      typescript: 6.0.3
+      typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - '@babel/traverse'
       - '@swc-node/register'
@@ -20096,6 +20093,54 @@ snapshots:
       tslib: 2.9.1
     optionalDependencies:
       nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2)
+      typescript: '@typescript/typescript6@6.0.2'
+    transitivePeerDependencies:
+      - '@babel/traverse'
+      - '@swc-node/register'
+      - '@swc/core'
+      - '@types/babel__core'
+      - '@types/babel__traverse'
+      - '@types/browserslist'
+      - '@types/emnapi__core'
+      - '@types/emnapi__runtime'
+      - '@types/picomatch'
+      - '@types/swc-node__register'
+      - '@types/swc__core'
+      - supports-color
+
+  '@nx/js@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)':
+    dependencies:
+      '@babel/core': 7.29.13(supports-color@10.2.2)
+      '@babel/plugin-proposal-decorators': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-class-properties': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-class-static-block': 7.29.14(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-private-methods': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-private-property-in-object': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-runtime': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/preset-env': 7.29.14(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/preset-typescript': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/runtime': 7.29.14
+      '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
+      '@nx/workspace': 24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2)
+      '@zkochan/js-yaml': 0.0.7
+      babel-plugin-const-enum: 1.2.0(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      babel-plugin-macros: 3.1.0
+      babel-plugin-transform-typescript-metadata: 0.3.2(@babel/core@7.29.13(supports-color@10.2.2))(@babel/traverse@7.29.14(supports-color@10.2.2))
+      chalk: 4.1.2
+      columnify: 1.6.0
+      detect-port: 2.1.0
+      ignore: 7.0.16
+      js-tokens: 4.0.0
+      jsonc-parser: 3.3.1
+      npm-run-path: 4.0.1
+      picocolors: 1.1.1
+      picomatch: 4.0.7
+      semver: 7.8.6
+      source-map-support: 0.5.21
+      tinyglobby: 0.2.17
+      tslib: 2.9.1
+    optionalDependencies:
+      nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - '@babel/traverse'
@@ -20233,11 +20278,11 @@ snapshots:
       - typescript-eslint
       - verdaccio
 
-  '@nx/oxlint@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(oxlint@1.97.0)(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
+  '@nx/oxlint@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(oxlint@1.97.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)':
     dependencies:
       '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
-      '@nx/eslint-plugin': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
-      '@nx/js': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)
+      '@nx/eslint-plugin': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)
+      '@nx/js': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)
       picocolors: 1.1.1
       tslib: 2.9.1
     optionalDependencies:
@@ -22763,15 +22808,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/project-service@8.73.0(supports-color@10.2.2)(typescript@6.0.3)':
-    dependencies:
-      '@typescript-eslint/tsconfig-utils': 8.73.0(typescript@6.0.3)
-      '@typescript-eslint/types': 8.73.0
-      debug: 4.4.3(supports-color@10.2.2)
-      typescript: 6.0.3
-    transitivePeerDependencies:
-      - supports-color
-
   '@typescript-eslint/scope-manager@8.73.0':
     dependencies:
       '@typescript-eslint/types': 8.73.0
@@ -22780,10 +22816,6 @@ snapshots:
   '@typescript-eslint/tsconfig-utils@8.73.0(@typescript/typescript6@6.0.2)':
     dependencies:
       typescript: '@typescript/typescript6@6.0.2'
-
-  '@typescript-eslint/tsconfig-utils@8.73.0(typescript@6.0.3)':
-    dependencies:
-      typescript: 6.0.3
 
   '@typescript-eslint/types@8.73.0': {}
 
@@ -22805,24 +22837,6 @@ snapshots:
       - '@types/picomatch'
       - supports-color
 
-  '@typescript-eslint/typescript-estree@8.73.0(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
-    dependencies:
-      '@typescript-eslint/project-service': 8.73.0(supports-color@10.2.2)(typescript@6.0.3)
-      '@typescript-eslint/tsconfig-utils': 8.73.0(typescript@6.0.3)
-      '@typescript-eslint/types': 8.73.0
-      '@typescript-eslint/visitor-keys': 8.73.0
-      debug: 4.4.3(supports-color@10.2.2)
-      minimatch: 11.0.9
-      semver: 7.8.6
-      tinyglobby: 0.2.17
-      ts-api-utils: 2.5.0(typescript@6.0.3)
-      typescript: 6.0.3
-    optionalDependencies:
-      '@typescript/native': typescript@7.2.0-dev.20261210.1
-    transitivePeerDependencies:
-      - '@types/picomatch'
-      - supports-color
-
   '@typescript-eslint/utils@8.73.0(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)':
     dependencies:
       '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -22831,20 +22845,6 @@ snapshots:
       '@typescript-eslint/typescript-estree': 8.73.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)
       eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
       typescript: '@typescript/typescript6@6.0.2'
-    transitivePeerDependencies:
-      - '@types/picomatch'
-      - '@types/typescript__native'
-      - '@typescript/native'
-      - supports-color
-
-  '@typescript-eslint/utils@8.73.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
-    dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
-      '@typescript-eslint/scope-manager': 8.73.0
-      '@typescript-eslint/types': 8.73.0
-      '@typescript-eslint/typescript-estree': 8.73.0(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
-      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
-      typescript: 6.0.3
     transitivePeerDependencies:
       - '@types/picomatch'
       - '@types/typescript__native'
@@ -26772,10 +26772,6 @@ snapshots:
   ts-api-utils@2.5.0(@typescript/typescript6@6.0.2):
     dependencies:
       typescript: '@typescript/typescript6@6.0.2'
-
-  ts-api-utils@2.5.0(typescript@6.0.3):
-    dependencies:
-      typescript: 6.0.3
 
   tsconfig-paths@4.2.0:
     dependencies:

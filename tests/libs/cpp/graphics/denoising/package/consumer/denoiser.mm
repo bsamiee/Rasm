@@ -32,12 +32,12 @@ auto validate(id<MTLCommandQueue> queue) -> int {
     const auto digest = rasm_metal_denoiser_interface_digest();
     return digest != RASM_DENOISING_INTERFACE_DIGEST ? fail("Installed library digest {:#x} differs from the imported definition {:#x}", digest, RASM_DENOISING_INTERFACE_DIGEST)
            : opened == expected && bool(owner) == supported && bool(reason) != supported ? EXIT_SUCCESS
-                                                                                          : fail("Installed OIDN on {}: expected {}, got {}{}{}",
-                                                                                                queue.device.name.UTF8String,
-                                                                                                std::to_underlying(expected),
-                                                                                                std::to_underlying(opened),
-                                                                                                reason ? ": " : "",
-                                                                                                rasm_metal_error_message_read(reason.get()));
+                                                                                         : fail("Installed OIDN on {}: expected {}, got {}{}{}",
+                                                                                               queue.device.name.UTF8String,
+                                                                                               std::to_underlying(expected),
+                                                                                               std::to_underlying(opened),
+                                                                                               reason ? ": " : "",
+                                                                                               rasm_metal_error_message_read(reason.get()));
 }
 
 }

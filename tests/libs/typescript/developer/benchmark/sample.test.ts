@@ -32,14 +32,14 @@ describe(Sample, () => {
             disjoint: { ...Struct.pick(disjoint, ['exact', 'u', 'shift']), pValue: rounded(disjoint.pValue) },
             oneInversion: { ...Struct.pick(oneInversion, ['exact', 'u']), pValue: rounded(oneInversion.pValue) },
             reversed: { ...Struct.pick(reversed, ['exact', 'shift']), pValue: rounded(reversed.pValue) },
-            tied: { exact: tied.exact, significant: tied.pValue > 0 && tied.pValue < 0.05 },
+            tied: { ...Struct.pick(tied, ['exact']), pValue: rounded(tied.pValue) },
             large: { ...Struct.pick(large, ['exact', 'shift']), significant: large.pValue < 1e-6 },
             identical: Struct.pick(identical, ['exact', 'pValue']),
         }).toStrictEqual({
             disjoint: { exact: true, u: 0, shift: 1, pValue: rounded(2 / 70) },
             oneInversion: { exact: true, u: 1, pValue: rounded(4 / 20) },
             reversed: { exact: true, shift: -1, pValue: rounded(2 / 70) },
-            tied: { exact: true, significant: true },
+            tied: { exact: true, pValue: rounded(2 / 462) },
             large: { exact: false, shift: 1, significant: true },
             identical: { exact: false, pValue: 1 },
         });

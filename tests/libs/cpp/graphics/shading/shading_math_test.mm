@@ -81,8 +81,9 @@ auto run_probe(const Compute_harness& harness, std::string_view entry, std::size
     -> std::vector<Output> {
     const auto output = upload_buffer(harness, std::vector<std::byte>(count * elements * sizeof(Output), std::byte{0xFF}));
     const std::array buffers{output, upload_buffer(harness, inputs)...};
-    const auto bindings = std::views::zip_transform([](NSUInteger index, id<MTLBuffer> buffer) { return Buffer_binding{.index = index, .buffer = buffer}; }, std::views::indices(buffers.size()), buffers)
-                          | std::ranges::to<std::vector>();
+    const auto bindings =
+        std::views::zip_transform([](NSUInteger index, id<MTLBuffer> buffer) { return Buffer_binding{.index = index, .buffer = buffer}; }, std::views::indices(buffers.size()), buffers)
+        | std::ranges::to<std::vector>();
     const auto dispatched = harness.dispatch(entry, MTLSizeMake(count, 1, 1), bindings, std::nullopt, textures);
     INFO(dispatched.error_or(Compute_error{}).detail);
     REQUIRE_THAT(dispatched, expected_value());
@@ -285,9 +286,8 @@ auto fractal_reference(const rasm_metal_noise_source_parameters& source, std::sp
     const auto offset = double(source.perlin.offset);
     const auto gain = double(source.perlin.gain);
     REQUIRE(measured.size() == whole + 1U);
-    const auto levels = std::views::zip_transform([roughness](std::size_t octave, double level) { return std::pair{std::pow(double(roughness), double(octave)), level}; },
-                            std::views::indices(measured.size()),
-                            measured)
+    const auto levels = std::views::zip_transform(
+                            [roughness](std::size_t octave, double level) { return std::pair{std::pow(double(roughness), double(octave)), level}; }, std::views::indices(measured.size()), measured)
                         | std::ranges::to<std::vector>();
     const std::span octaves{levels};
     const auto [last_amplitude, last_level] = levels.back();
@@ -332,12 +332,10 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
     const std::array point{double(item.point.x), double(item.point.y), double(item.point.z), double(item.point.w)};
     const auto axes = std::views::indices(rank);
     const auto power_mean = [&](std::size_t neighbor) {
-        const auto gaps = axes | std::views::transform([&](std::size_t axis) {
-            return std::abs(std::floor(point[axis]) + double(int((neighbor / places[axis]) % 3U) - 1) - point[axis]);
-        });
-        return std::isinf(exponent) ? std::ranges::max(gaps)
-                                    : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank),
-                                          1.0 / exponent);
+        const auto gaps = axes | std::views::transform([&](std::size_t axis) { return std::abs(std::floor(point[axis]) + double(int((neighbor / places[axis]) % 3U) - 1) - point[axis]); });
+        return std::isinf(exponent)
+                   ? std::ranges::max(gaps)
+                   : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank), 1.0 / exponent);
     };
     const auto nearest = std::views::indices(places[rank]) | std::views::transform(power_mean) | std::ranges::to<std::flat_multiset<double>>();
     const double bisector = std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); }));

@@ -26,9 +26,9 @@ namespace rasm::bench::document {
             return status == rasm_rhino_status_done && doc.ModifyObjectAttributes(CRhinoObjRef{curve}, attributes, true);
         });
         verify_oracle(state, populated, "could not apply per-viewport material overrides");
-        const auto expected = ids | std::views::transform([&ids](const rasm_rhino_uuid& id) {
-            return rasm_rhino_override{.object_id = id, .viewport = ids.front(), .material = ids.back()};
-        }) | std::ranges::to<std::vector>();
+        const auto expected = ids
+                              | std::views::transform([&ids](const rasm_rhino_uuid& id) { return rasm_rhino_override{.object_id = id, .viewport = ids.front(), .material = ids.back()}; })
+                              | std::ranges::to<std::vector>();
         const auto delivered = measure(state, [&] {
             std::uint64_t rows{};
             const auto status = rasm_rhino_document_overrides_read(serial, ids.data(), ids.size(), &rows, [](void* context, const rasm_rhino_override* found, std::size_t length) {
