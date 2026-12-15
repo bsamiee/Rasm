@@ -1,12 +1,16 @@
+using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
-using Rhino.PlugIns;
 using Rhino.Runtime;
 
-namespace Rasm.RhinoCommon.Persistence;
+namespace Rasm.RhinoCommon.Settings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,14 +20,18 @@ public enum CommandPromptStyle { Links = 0, Graphical = 1, Buttons = 2 }
 
 [SmartEnum<int>]
 public sealed partial class CommandPromptLocation {
-    public static readonly CommandPromptLocation SeparatePanel = new(0, "SeparatePanel", CommandPromptStyle.Graphical);
-    public static readonly CommandPromptLocation SideBar = new(1, "SideBar", CommandPromptStyle.Graphical);
-    public static readonly CommandPromptLocation CommandHistory = new(2, "CommandHistory", CommandPromptStyle.Links);
+    public static readonly CommandPromptLocation SeparatePanel = new(0, nameof(SeparatePanel), CommandPromptStyle.Graphical);
+    public static readonly CommandPromptLocation SideBar = new(1, nameof(SideBar), CommandPromptStyle.Graphical);
+    public static readonly CommandPromptLocation CommandHistory = new(2, nameof(CommandHistory), CommandPromptStyle.Links);
 
     public string Name { get; }
 
     public CommandPromptStyle Style { get; }
 }
+
+public sealed record InterfaceChoices(
+    bool Dark, CommandPromptLocation Prompt, CommandPromptStyle Style, bool Autocomplete, bool Fuzzy,
+    [property: Range(16, 64)] int ToolbarIcons, [property: Range(16, 64)] int TabIcons, [property: Range(16, 64)] int PanelButtons);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,30 +141,33 @@ public static class Appearance {
     private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
     private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
     private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
+    private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
 
-    private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, key);
+    private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));
 
     // --- [SIGNALS]
 
     private static readonly HostEvent<Unit> s_tabIconSizeChanged =
-        Subscriptions.On<EventHandler, EventArgs>(static h => add_TabIconSizeChanged(owner: null, h), static h => remove_TabIconSizeChanged(owner: null, h), static handler => handler.Invoke)
+        HostEvent.Of<EventHandler, EventArgs>(static handler => add_TabIconSizeChanged(owner: null, handler), static handler => remove_TabIconSizeChanged(owner: null, handler), static react => (_, args) => react(args))
             .Signal;
 
     private static readonly HostEvent<Unit> s_toolBarImageSizeChanged =
-        Subscriptions.On<EventHandler, EventArgs>(static h => add_ToolBarImageSizeChanged(owner: null, h), static h => remove_ToolBarImageSizeChanged(owner: null, h), static handler => handler.Invoke)
+        HostEvent.Of<EventHandler, EventArgs>(static handler => add_ToolBarImageSizeChanged(owner: null, handler), static handler => remove_ToolBarImageSizeChanged(owner: null, handler), static react => (_, args) => react(args))
             .Signal;
 
     private static readonly HostEvent<Unit> s_buttonsChanged =
-        Subscriptions.On<string>(static h => add_SettingChanged(ToolbarButtons, h), static h => remove_SettingChanged(ToolbarButtons, h))
-            .Signal;
+        HostEvent.Of<string>(static handler => add_SettingChanged(ToolbarButtons, handler), static handler => remove_SettingChanged(ToolbarButtons, handler)).Signal;
 
     // --- [MODES]
 
     public static Preference<bool> DarkMode { get; } =
         Preference.Of(
             IO.lift(static () => HostUtils.RunningInDarkMode),
-            static dark => Products.Accepted(() => dark ? AppearanceSettings.SetToDarkMode() : AppearanceSettings.SetToLightMode()),
-            Some(Preference.AppSettingsChanged));
+            static dark => Products.Accepted(() => dark switch {
+                true => AppearanceSettings.SetToDarkMode(),
+                false => AppearanceSettings.SetToLightMode(),
+            }),
+            Some(AppSettings.Changed));
 
     // --- [PROMPT]
 
@@ -166,24 +177,25 @@ public static class Appearance {
 
     public static Preference<CommandPromptLocation> PromptLocation { get; } =
         Preference.Of(
-            NamedCallbacks.Execute(GetPresentationStyle, static args => args.TryGetInt(ModeEntry, out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
+            new NamedCallback(GetPresentationStyle).Call(
+                Thinktecture.Empty.Action<NamedParametersEventArgs>,
+                static args => args.TryGetInt(ModeEntry, out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
             static location => CommandMode($"_Location=_{location.Name}"),
             Some(SettingsNode.Application.Saved));
 
     public static Preference<CommandPromptStyle> PromptStyle { get; } =
         Preference.Of(
             from location in PromptLocation.Read
-            from found in SettingsNode.Options.Existing
-            select found.Bind(static node => Conversions.Present(node.TryGetEnumValue(StyleKey, out CommandPromptStyle held), held)).IfNone(location.Style),
+            from stored in Preference.Stored<CommandPromptStyle>(SettingsNode.Options, new Key.Named(StyleKey)).Read
+            select stored.IfNone(location.Style),
             static style => CommandMode($"_Style=_{style}"),
             Some(SettingsNode.Application.Saved));
 
-    public static Preference<bool> AutocompleteCommands { get; } = Preference.Setting(s_appearance, "AutocompleteCommands", fallback: true);
+    public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(s_appearance, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
 
-    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Setting(s_appearance, "FuzzyAutocomplete", fallback: true);
+    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
 
-    private static IO<Unit> CommandMode(string option)
-        => Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
+    private static IO<Unit> CommandMode(string option) => Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
 
     // --- [GENERAL]
 
@@ -219,14 +231,12 @@ public static class Appearance {
 
     public static Preference<Option<bool>> TransparentOccluders { get; } = Stored<bool>(s_mouse);
     public static Preference<Option<bool>> PickOccluded { get; } = Stored<bool>(s_mouse);
-    public static Preference<Option<bool>> DragStartsWindowSelection { get; } = Stored<bool>(s_mouse);
     public static Preference<Option<bool>> PickingIgnoresGrouping { get; } = Stored<bool>(s_mouse);
 
     // --- [MODELING_AIDS]
 
     public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
     public static Preference<Option<bool>> DominantOrtho { get; } = Stored<bool>(s_modelAid);
-    public static Preference<Option<bool>> OrthoUseZ { get; } = Stored<bool>(s_modelAid);
 
     // --- [SMART_TRACK]
 
@@ -241,7 +251,9 @@ public static class Appearance {
     public static Preference<Option<System.Drawing.Color>> DirectionArrowColorW { get; } = Stored<System.Drawing.Color>(s_appearance);
 
     public static Preference<Option<bool>> ShowViewportBorder { get; } = Stored<bool>(s_appearance);
-    public static Preference<Option<bool>> ShowLayoutDropShadow { get; } = Stored<bool>(s_appearance);
+
+    public static Preference<bool> SurfaceIndicators { get; } =
+        Preference.Of(IO.lift(static () => Indicators(None)).OnMainThread, static shown => IO.lift(() => Indicators(Some(shown))).OnMainThread.Map(static _ => unit));
 
     // --- [GRAPHICS]
 
@@ -266,8 +278,6 @@ public static class Appearance {
 
     // --- [EDIT_DELAYS]
 
-    private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
-
     public static Preference<NodaTime.Duration> TextChangingDelay { get; } =
         Delay(Products.Scoped(static () => get_TextChangingEventsDelay(owner: null)), "TextChangingEventsDelay");
 
@@ -277,7 +287,7 @@ public static class Appearance {
     private static Preference<NodaTime.Duration> Delay(IO<double> seconds, string key)
         => Preference.Of(
             seconds.Map(NodaTime.Duration.FromSeconds),
-            delay => s_runtime.Created.Bind(node => IO.lift(() => node.SetDouble(key, delay.TotalSeconds))),
+            delay => Preference.Stored<double>(s_runtime, new Key.Named(key)).Write(Some(delay.TotalSeconds)),
             Some(s_runtime.Saved));
 
     // --- [ICONS]
@@ -300,9 +310,9 @@ public static class Appearance {
 
     public static Preference<int> PanelButtonSize { get; } = Toolbar(static () => PrivatePanelButtonSize(ToolbarButtons));
 
-    public static Preference<int> OSnapIconSize { get; } = Strip("OSnapIconSize", Products.Scoped(static () => OSnapPanelIconSize(owner: null)));
+    public static Preference<int> OSnapIconSize { get; } = Strip(nameof(OSnapIconSize), Products.Scoped(static () => OSnapPanelIconSize(owner: null)));
 
-    public static Preference<int> SelectionFilterIconSize { get; } = Strip("SelectionFilterIconSize", Products.Scoped(static () => SelectionFilterUiIconSize(owner: null)));
+    public static Preference<int> SelectionFilterIconSize { get; } = Strip(nameof(SelectionFilterIconSize), Products.Scoped(static () => SelectionFilterUiIconSize(owner: null)));
 
     private static Preference<int> Toolbar(Func<object> setting)
         => Preference.Of(
@@ -311,14 +321,7 @@ public static class Appearance {
             Some(s_buttonsChanged));
 
     private static Preference<int> Strip(string key, IO<int> current)
-        => Preference.Of(
-            current,
-            size =>
-                from node in SettingsNode.Application.Created
-                from written in IO.lift(() => node.SetInteger(key, size))
-                from flushed in IO.lift(static () => PlugIn.FlushSettingsSavedQueue())
-                select unit,
-            Some(SettingsNode.Application.Saved));
+        => Preference.Of(current, size => Preference.Stored<int>(SettingsNode.Application, new Key.Named(key)).Write(Some(size)), Some(SettingsNode.Application.Saved));
 
     // --- [DENSITY]
 
@@ -337,4 +340,30 @@ public static class Appearance {
            from chrome in Products.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
            let addend = promptRow.Match(Some: static at => at + 1, None: static () => 0)
            select (stack - chrome - addend) / pitch * pitch + addend;
+
+    // --- [INDICATORS]
+
+    private static unsafe Fin<bool> Indicators(Option<bool> shown)
+        => shown.Match(
+            Some: value => Native.Value<bool>(nameof(SurfaceIndicators), prior => Shown(value, prior)),
+            None: static () => Native.Value<bool>(nameof(SurfaceIndicators), static prior => HostNative.rasm_rhino_surface_indicators_set(null, prior)));
+
+    private static unsafe rasm_rhino_status Shown(bool shown, bool* prior) => HostNative.rasm_rhino_surface_indicators_set(&shown, prior);
+
+    // --- [CHOICES]
+
+    public static StateSource<InterfaceChoices> Choices { get; } =
+        StateSource.Join(
+            StateSource.Join(
+                DarkMode.State, PromptLocation.State, PromptStyle.State, AutocompleteCommands.State,
+                static (dark, prompt, style, autocomplete) => (Dark: dark, Prompt: prompt, Style: style, Autocomplete: autocomplete),
+                static parts => (parts.Dark, parts.Prompt, parts.Style, parts.Autocomplete)),
+            StateSource.Join(
+                FuzzyAutocomplete.State, ToolBarImageSize.State, TabIconSize.State, PanelButtonSize.State,
+                static (fuzzy, toolbar, tab, panel) => (Fuzzy: fuzzy, Toolbar: toolbar, Tab: tab, Panel: panel),
+                static parts => (parts.Fuzzy, parts.Toolbar, parts.Tab, parts.Panel)),
+            static (first, second) => new InterfaceChoices(first.Dark, first.Prompt, first.Style, first.Autocomplete, second.Fuzzy, second.Toolbar, second.Tab, second.Panel),
+            static choices => (
+                (Dark: choices.Dark, Prompt: choices.Prompt, Style: choices.Style, Autocomplete: choices.Autocomplete),
+                (Fuzzy: choices.Fuzzy, Toolbar: choices.ToolbarIcons, Tab: choices.TabIcons, Panel: choices.PanelButtons)));
 }

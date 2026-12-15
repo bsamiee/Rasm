@@ -1,11 +1,15 @@
 using System.Globalization;
-using Rasm.RhinoCommon.Persistence;
+using NodaTime;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
 using Xunit;
 
 [assembly: AssemblyFixture(typeof(Fixtures))]
 
-namespace Rasm.RhinoCommon.Pure.Tests;
+namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,7 +49,8 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
         Assert.Equal(ValueDiff.Unchanged, PresetShelf.Preview(presetValues, captured, HashSet(iso)));
 
         Preset stock = new(PresetName.Validated("Daylight").ThrowIfFail(), presetValues);
-        PresetShelf shelf = new([stock], []);
+        PresetTier.Stock tier = new([stock]);
+        PresetShelf shelf = new([(tier, tier.Presets)]);
         Assert.Equal(Some(stock), shelf.Current(captured, HashSet(iso)));
         Assert.Equal(None, shelf.Current(captured, []));
     }
@@ -56,21 +61,24 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
     public async Task PresetBindingSavesReplacesRenamesExportsImportsStepsAndDeletesOnDisk() {
         CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        string presets = Path.Join(folder.FullName, "presets");
         EntryKey key = EntryKey.Named("cam", "ev");
         ValueSet original = new(HashMap((key, "1")));
         ValueSet edited = new(HashMap((key, "3")));
         Ref<ValueSet> live = Ref(original);
         Preset stock = new(PresetName.Validated("Stock").ThrowIfFail(), new ValueSet(HashMap((key, "0"))));
-        PresetBinding binding = new(folder, [stock], live.ValueIO, IO.pure(HashSet<EntryKey>()),
+        PresetTier.Stored stored = new(new FolderAddress(FolderPath.From(folder.FullName).ThrowIfFail()), "presets");
+        PresetBinding binding = new([new PresetTier.Stock([stock]), stored], IO.pure(Instant.FromUnixTimeSeconds(0)), live.ValueIO, IO.pure(HashSet<EntryKey>()),
             incoming => live.Exchange(_ => incoming).Map(prior => prior.Diff(incoming)));
 
         PresetName custom = PresetName.Validated("Custom").ThrowIfFail();
-        Preset saved = await binding.Save(custom).RunAsync(token);
-        string path = saved.Saved.ThrowIfFail().FullName;
+        Preset saved = await binding.Save(custom, stored).RunAsync(token);
+        string path = Path.Join(presets, "Custom.json");
         Assert.True(File.Exists(path));
+        Assert.Equal(Some(stored), saved.Tier);
         Assert.Equal(original, saved.Values.ThrowIfFail());
-        _ = await Expect.FailReasonAsync(binding.Save(PresetName.Validated("CUSTOM").ThrowIfFail()), RhinoReason.Taken);
-        _ = await Expect.FailReasonAsync(binding.Save(stock.Name), RhinoReason.Taken);
+        _ = await Expect.FailReasonAsync(binding.Save(PresetName.Validated("CUSTOM").ThrowIfFail(), stored), RhinoReason.Taken);
+        _ = await Expect.FailReasonAsync(binding.Save(stock.Name, stored), RhinoReason.Taken);
 
         Assert.Equal(original, await live.Exchange(_ => edited).RunAsync(token));
         Preset replaced = await binding.Replace(saved).RunAsync(token);
@@ -80,24 +88,24 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
         Preset renamed = await binding.Rename(replaced, name).RunAsync(token);
         Assert.Equal(name, renamed.Name);
         Assert.False(File.Exists(path));
-        Assert.True(File.Exists(renamed.Saved.ThrowIfFail().FullName));
+        Assert.True(File.Exists(Path.Join(presets, "Renamed.json")));
 
         ValueSet baseline = stock.Values.ThrowIfFail();
         Assert.Equal(edited.Diff(baseline), await binding.Stepped(1).RunAsync(token));
         Assert.Equal(baseline, live.Value);
 
-        FileInfo exported = new(Path.Join(folder.FullName, "out", "Imported.json"));
+        FilePath exported = FilePath.From(Path.Join(folder.FullName, "out", "Imported.json")).ThrowIfFail();
         await PresetBinding.Export(renamed, exported).RunAsync(token);
-        Assert.True(exported.Exists);
-        Preset imported = await binding.Import(exported).RunAsync(token);
+        Assert.True(File.Exists(exported.To()));
+        Preset imported = await binding.Import(exported, stored).RunAsync(token);
         Assert.Equal("Imported", (string)imported.Name);
         Assert.Equal(edited, imported.Values.ThrowIfFail());
 
-        await PresetBinding.Delete(renamed).RunAsync(token);
-        Assert.Equal(imported.Saved.ThrowIfFail().FullName, Assert.Single(Directory.EnumerateFiles(folder.FullName)));
-        await PresetBinding.Delete(imported).RunAsync(token);
-        Assert.Empty(Directory.EnumerateFiles(folder.FullName));
-        _ = await Expect.FailReasonAsync(PresetBinding.Delete(stock), RhinoReason.Missing);
+        await binding.Delete(renamed).RunAsync(token);
+        Assert.Equal(Path.Join(presets, "Imported.json"), Assert.Single(Directory.EnumerateFiles(presets, "*.json")));
+        await binding.Delete(imported).RunAsync(token);
+        Assert.Empty(Directory.EnumerateFiles(presets, "*.json"));
+        _ = await Expect.FailReasonAsync(binding.Delete(stock), RhinoReason.Missing);
     }
 
     // --- [PREFERENCE]
@@ -106,7 +114,7 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
     public async Task PreferenceSkipsUnchangedWritesMapsProjectionsAndRollsBackFailedSwaps() {
         CancellationToken token = TestContext.Current.CancellationToken;
         Atom<Seq<int>> values = Atom(Seq(10));
-        Preference<int> first = Preference.Property(() => values.Value[^1], value => ignore(values.Swap(prior => prior.Add(value))));
+        Preference<int> first = Preference.Of(IO.lift(() => values.Value[^1]), value => IO.lift(() => ignore(values.Swap(prior => prior.Add(value)))));
         Preference<string> mapped = first.Map(
             static value => value.ToString(CultureInfo.InvariantCulture),
             static text => int.Parse(text, CultureInfo.InvariantCulture));

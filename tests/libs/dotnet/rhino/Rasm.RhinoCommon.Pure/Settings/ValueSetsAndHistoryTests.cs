@@ -4,10 +4,10 @@ using System.Text.Json.Serialization;
 using CsCheck;
 using Microsoft.Extensions.Time.Testing;
 using NodaTime;
-using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.Settings;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Pure.Tests;
+namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -127,10 +127,10 @@ public sealed class ValueSetsAndHistoryTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         Atom<int> current = Atom(1);
         Preference<int> pref = Preference.Of(current.ValueIO, value => writeIO(current, value).Map(unit));
-        BindingGroup group = new([ValueBinding.Of("box", 1, pref)]);
+        BindingGroup group = new([ValueBinding.Of("box", 1, pref.State)]);
         HistoryScope.ApplicationScope scope = new(Atom(HashMap<Guid, ValueHistory>()));
         FakeTimeProvider clock = new();
-        HistoryBinding history = new(Guid.NewGuid(), "Box", group, scope, HistoryLimits.Default, clock);
+        HistoryBinding history = new(Guid.NewGuid(), "Box", group, scope, HistoryLimits.Default, IO.lift(() => Instant.FromDateTimeOffset(clock.GetUtcNow())));
         ValueSet middle = ValueSet.Fields("box", 5);
         ValueSet last = ValueSet.Fields("box", 9);
         ValueDiff change = middle.Diff(last);

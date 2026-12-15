@@ -4,8 +4,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using CommunityToolkit.HighPerformance;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.UI.Editing;
 
-namespace Rasm.RhinoCommon.Persistence;
+namespace Rasm.RhinoCommon.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,13 +38,13 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     public static ValueSet Of(Seq<ValueSet> parts) => new(parts.Fold(HashMap<EntryKey, string>(), static (held, part) => held + part.Entries));
 
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default)
-        => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, ArchivableDictionaries.Options));
+        => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, DictionaryCodec.Options));
 
     public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default)
         => Under(owner, prefix) switch {
             { IsEmpty: true } => current,
-            var rows => ArchivableDictionaries.Decoded(owner, () =>
-                Merged(JsonSerializer.SerializeToNode(current, ArchivableDictionaries.Options), Grown(rows)).Deserialize<T>(ArchivableDictionaries.Options)),
+            var rows => DictionaryCodec.Decoded(owner, () =>
+                Merged(JsonSerializer.SerializeToNode(current, DictionaryCodec.Options), Grown(rows)).Deserialize<T>(DictionaryCodec.Options)),
         };
 
     // --- [TEXT]
@@ -48,7 +52,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     public string Text() => JsonSerializer.Serialize(this, ValueSetContext.Default.ValueSet);
 
     public static Fin<ValueSet> Read([StringSyntax(StringSyntaxAttribute.Json)] string text)
-        => ArchivableDictionaries.Decoded(nameof(ValueSet), () => JsonSerializer.Deserialize(text, ValueSetContext.Default.ValueSet));
+        => DictionaryCodec.Decoded(nameof(ValueSet), () => JsonSerializer.Deserialize(text, ValueSetContext.Default.ValueSet));
 
     // --- [SETS]
 
@@ -141,13 +145,17 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
 public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<ValueSet, IO<IO<ValueDiff>>> Prepare) {
     internal Seq<string> Owners => toSeq(Defaults.Entries.Keys).Map(static key => key.Owner).Distinct().Strict();
 
-    public static ValueBinding Of<TValue>(string owner, TValue @default, Preference<TValue> preference) where TValue : notnull
-        => new(ValueSet.Fields(owner, @default),
-            preference.Read.Map(held => ValueSet.Fields(owner, held)),
+    public static ValueBinding Of<TValue>(string owner, TValue @default, StateSource<TValue> state) where TValue : notnull
+        => new(
+            ValueSet.Fields(owner, @default),
+            First(owner, state).Map(held => ValueSet.Fields(owner, held)),
             incoming =>
-                from held in preference.Read
+                from held in First(owner, state)
                 from next in IO.lift(incoming.Recalled(owner, held))
-                select preference.Write(next).Map(_ => Conversions.Same(held, next) ? ValueDiff.Unchanged : ValueSet.Fields(owner, held).Diff(ValueSet.Fields(owner, next))));
+                select state.Write(new Commit<TValue>(owner, target => incoming.Recalled(owner, target))).Map(_ => ValueSet.Fields(owner, held).Diff(ValueSet.Fields(owner, next))));
+
+    private static IO<TValue> First<TValue>(string owner, StateSource<TValue> state) where TValue : notnull
+        => state.Read.Bind(targets => IO.lift(targets.Head.ToFin(Fault.Of(RhinoReason.Missing, owner))));
 }
 
 public sealed record BindingGroup(Seq<ValueBinding> Bindings) {

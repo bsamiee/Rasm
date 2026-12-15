@@ -1,12 +1,15 @@
-using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Units;
+using LanguageExt.Traits.Domain;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
 using Rhino.UI;
-using UnitsNet;
 
-namespace Rasm.RhinoCommon.Persistence;
+namespace Rasm.RhinoCommon.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,12 +34,20 @@ public sealed partial class PackageSource {
     public static Fin<PackageSource> Validated(string value) => TryCreate(value, out PackageSource? source, out Fault<RhinoReason>? fault) ? source : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
-        => (validationError, value) = value.TrimOrNullify() is { } source && !source.Contains(Separator, StringComparison.Ordinal) ? (default(Fault<RhinoReason>?), source) : (Fault.Of(RhinoReason.Unqualified, value), value);
+        => (validationError, value) = value.TrimOrNullify() is { } source && !source.Contains(Separator, StringComparison.Ordinal)
+            ? (default(Fault<RhinoReason>?), source)
+            : (Fault.Of(RhinoReason.Unqualified, value), value);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppSettings {
+
+    // --- [SIGNALS]
+
+    public static HostEvent<Unit> Changed { get; } =
+        HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
+            .Signal;
 
     // --- [COMMANDS]
 
@@ -50,13 +61,14 @@ public static class AppSettings {
     public static Preference<NodaTime.Duration> InstantAliasDelay { get; } =
         Of(
             IO.lift(static () => NodaTime.Duration.FromMilliseconds(CommandAliasList.InstantAliasDelayMilliseconds)),
-            static delay => IO.lift(Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))).Bind(static milliseconds => IO.lift(() => { CommandAliasList.InstantAliasDelayMilliseconds = milliseconds; })));
+            static delay => IO.lift(Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1)))
+                .Bind(static milliseconds => IO.lift(() => CommandAliasList.InstantAliasDelayMilliseconds = milliseconds).Map(static _ => unit)));
 
     public static Preference<Option<string>> Shortcut(KeyboardKey key, ModifierKey modifier)
         => Of(
             IO.lift(() => toSeq(ShortcutKeySettings.GetShortcuts()).Find(row => row.Key == key && row.Modifier == modifier).Bind(static row => Conversions.Present(row.Macro))),
-            macro =>
-                IO.lift(() => Fault.Unless(macro.IsNone || ShortcutKeySettings.IsAcceptableKeyCombo(key, modifier), RhinoReason.Unsupported, (key, modifier))).Bind(_ => IO.lift(() => ShortcutKeySettings.SetMacro(key, modifier, Conversions.Unset(macro)))));
+            macro => IO.lift(() => Fault.Unless(macro.IsNone || ShortcutKeySettings.IsAcceptableKeyCombo(key, modifier), RhinoReason.Unsupported, (key, modifier)))
+                .Bind(_ => IO.lift(() => ShortcutKeySettings.SetMacro(key, modifier, Conversions.Unset(macro)))));
 
     public static Preference<Seq<CommandName>> NeverRepeat { get; } = Commands(NeverRepeatList.CommandNames, static names => NeverRepeatList.SetList(names));
 
@@ -69,41 +81,52 @@ public static class AppSettings {
 
     // --- [FILES]
 
-    public static Preference<Option<InputPath>> TemplateFile { get; } = Location(static () => FileSettings.TemplateFile, static path => FileSettings.TemplateFile = path, InputPath.Of);
+    public static Preference<Option<FilePath>> TemplateFile { get; } = Location<FilePath>(static () => FileSettings.TemplateFile, static path => FileSettings.TemplateFile = path);
 
-    public static Preference<Option<FolderPath>> TemplateFolder { get; } = Location(static () => FileSettings.TemplateFolder, static path => FileSettings.TemplateFolder = path, FolderPath.Of);
+    public static Preference<Option<FolderPath>> TemplateFolder { get; } = Location<FolderPath>(static () => FileSettings.TemplateFolder, static path => FileSettings.TemplateFolder = path);
 
-    public static Preference<Option<FolderPath>> BackupFileFolder { get; } = Location(static () => FileSettings.BackupFileFolder, static path => FileSettings.BackupFileFolder = path, FolderPath.Of);
+    public static Preference<Option<FolderPath>> BackupFileFolder { get; } = Location<FolderPath>(static () => FileSettings.BackupFileFolder, static path => FileSettings.BackupFileFolder = path);
 
     public static Preference<Seq<PackageSource>> PackageSources { get; } =
         Of(
             IO.lift(static () => Conversions.Rows(PackageManagerSettings.Sources?.Split(PackageSource.Separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Traverse(PackageSource.Validated).As()),
-            static sources => IO.lift(() => { PackageManagerSettings.Sources = string.Join(PackageSource.Separator, sources.Map(static source => (string)source)); }));
+            static sources => IO.lift(() => PackageManagerSettings.Sources = string.Join(PackageSource.Separator, sources.Map(static source => (string)source))).Map(static _ => unit));
 
-    public static Preference<bool> SearchPath(string folder)
+    public static Preference<bool> SearchPath(FolderPath folder)
         => Of(
-            IO.lift(() => toSeq(FileSettings.GetSearchPaths()).Exists(path => string.Equals(path, folder, StringComparison.OrdinalIgnoreCase))),
-            listed => listed
-                ? IO.lift(() => FolderPath.Of(folder).Bind(static existing => Conversions.Required(Conversions.Present(FileSettings.AddSearchPath(existing, Conversions.Unset(Option<int>.None)))))).Map(static _ => unit)
-                : Products.Accepted(() => FileSettings.DeleteSearchPath(folder)));
+            IO.lift(() => toSeq(FileSettings.GetSearchPaths()).Exists(path => FolderPath.From(path).ToOption().Exists(listed => string.Equals(listed.To(), folder.To(), StringComparison.OrdinalIgnoreCase)))),
+            listed => listed switch {
+                true => IO.lift(() => Conversions.Required(Conversions.Present(FileSettings.AddSearchPath(folder.To(), Conversions.Unset(Option<int>.None))), subject: folder)).Map(static _ => unit),
+                false => Products.Accepted(() => FileSettings.DeleteSearchPath(folder.To())),
+            });
 
-    private static Preference<Option<TPath>> Location<TPath>(Func<string?> read, Action<string> write, Func<string, Fin<TPath>> located) where TPath : IConvertible<string>
+    private static Preference<Option<TPath>> Location<TPath>(Func<string?> read, Action<string> write) where TPath : DomainType<TPath, string>
         => Of(
-            IO.lift(() => Conversions.Present(read()).Traverse(located).As()),
-            path => IO.lift(() => write(Conversions.Unset(path.Map(static held => held.ToValue())))).OnUiThread());
+            IO.lift(() => Conversions.Present(read()).Traverse(static text => TPath.From(text)).As()),
+            path => IO.lift(() => write(Conversions.Unset(path.Map(static held => held.To())))).OnMainThread);
+
+    // --- [MODEL_AIDS]
+
+    public static Preference<bool> DragStartsWindowSelection { get; } =
+        Of(IO.lift(static () => ModelAidSettings.DragStartsWindowSelection), static drag => IO.lift(() => ModelAidSettings.DragStartsWindowSelection = drag).Map(static _ => unit));
+
+    public static Preference<bool> OrthoUseZ { get; } = Of(IO.lift(static () => ModelAidSettings.OrthoUseZ), static ortho => IO.lift(() => ModelAidSettings.OrthoUseZ = ortho).Map(static _ => unit));
+
+    public static Preference<bool> ShowLayoutDropShadow { get; } =
+        Of(IO.lift(static () => AppearanceSettings.ShowLayoutDropShadow), static shadow => IO.lift(() => AppearanceSettings.ShowLayoutDropShadow = shadow).Map(static _ => unit));
 
     // --- [NUDGES]
 
     public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc)
         => Of(
                 IO.lift(static () => (Nudge: ModelAidSettings.NudgeKeyStep, Ctrl: ModelAidSettings.CtrlNudgeKeyStep, Shift: ModelAidSettings.ShiftNudgeKeyStep)),
-                static steps => IO.lift(() => { (ModelAidSettings.NudgeKeyStep, ModelAidSettings.CtrlNudgeKeyStep, ModelAidSettings.ShiftNudgeKeyStep) = steps; }))
+                static steps => IO.lift(() => (ModelAidSettings.NudgeKeyStep, ModelAidSettings.CtrlNudgeKeyStep, ModelAidSettings.ShiftNudgeKeyStep) = steps).Map(static _ => unit))
             .Map(
                 steps => (Nudge: Quantities.From(steps.Nudge, doc.ModelUnits), Ctrl: Quantities.From(steps.Ctrl, doc.ModelUnits), Shift: Quantities.From(steps.Shift, doc.ModelUnits)),
                 steps => (Nudge: Quantities.As(steps.Nudge, doc.ModelUnits), Ctrl: Quantities.As(steps.Ctrl, doc.ModelUnits), Shift: Quantities.As(steps.Shift, doc.ModelUnits)));
 
     // --- [HOSTS]
 
-    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) => Preference.Of(read, write, Some(Preference.AppSettingsChanged));
+    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read, write, Some(Changed));
 }

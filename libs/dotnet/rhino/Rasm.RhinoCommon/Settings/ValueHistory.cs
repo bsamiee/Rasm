@@ -1,10 +1,12 @@
 using NodaTime;
-using Rasm.RhinoCommon.Document;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rhino;
 using Rhino.FileIO;
 
-namespace Rasm.RhinoCommon.Persistence;
+namespace Rasm.RhinoCommon.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,20 +52,24 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
             .Map(_ => Done.TakeWhile(entry => entry.Serial >= serial).Fold(ValueDiff.Unchanged, static (later, entry) => entry.Diff.Then(later)).Before());
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record HistoryScope {
+public closed record HistoryScope {
+    public sealed record ApplicationScope(Atom<HashMap<Guid, ValueHistory>> Registry) : HistoryScope;
+
+    public sealed record DocumentScope(RhinoDoc Doc, Option<Redraw> Redraw = default) : HistoryScope;
+
     public IO<Atom<HashMap<Guid, ValueHistory>>> Histories
-        => Switch(applicationScope: static scope => IO.pure(scope.Registry), documentScope: static scope => Of(scope.Doc));
+        => this switch {
+            ApplicationScope { Registry: var registry } => IO.pure(registry),
+            DocumentScope { Doc: var doc } => Of(doc),
+        };
 
     internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc)
         => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
-
-    public sealed record ApplicationScope(Atom<HashMap<Guid, ValueHistory>> Registry) : HistoryScope;
-    public sealed record DocumentScope(RhinoDoc Doc, RedrawPolicy Redraw) : HistoryScope;
 }
 
-public sealed record HistoryFrame(HistoryLimits Limits, TimeProvider Clock)
-    : ArchiveFrame<HashMap<Guid, ValueHistory>>(0x4849_5354u, ArchivableDictionaries.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
+public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
+    : ArchiveFrame<HashMap<Guid, ValueHistory>>(
+        0x4849_5354u, DictionaryCodec<HashMap<Guid, ValueHistory>>.Json(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
 
     // --- [STATE]
 
@@ -72,7 +78,10 @@ public sealed record HistoryFrame(HistoryLimits Limits, TimeProvider Clock)
     // --- [ARCHIVES]
 
     private static IO<HashMap<Guid, ValueHistory>> Histories(RhinoDoc doc, FileWriteOptions options)
-        => options.WriteAsTemplate ? IO.pure(HashMap<Guid, ValueHistory>()) : HistoryScope.Of(doc).Bind(static registry => registry.ValueIO);
+        => options.WriteAsTemplate switch {
+            true => IO.pure(HashMap<Guid, ValueHistory>()),
+            false => HistoryScope.Of(doc).Bind(static registry => registry.ValueIO),
+        };
 
     private static IO<Unit> Restored(RhinoDoc doc, HashMap<Guid, ValueHistory> histories)
         => HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit);
@@ -80,7 +89,7 @@ public sealed record HistoryFrame(HistoryLimits Limits, TimeProvider Clock)
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group, HistoryScope Scope, HistoryLimits Limits, TimeProvider Clock) {
+public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group, HistoryScope Scope, HistoryLimits Limits, IO<Instant> Now) {
 
     // --- [READS]
 
@@ -94,7 +103,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
     public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks) => Written(incoming, locks).Bind(Commit);
 
     public IO<ValueDiff> Commit(ValueDiff diff)
-        => from at in IO.lift(Clock.GetCurrentInstant)
+        => from at in Now
            from recorded in Updated(history => history.Committed(diff, at, Limits))
            select diff;
 
@@ -104,18 +113,19 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
            select unit;
 
     private IO<ValueDiff> Written(ValueSet target, HashSet<EntryKey> locks)
-        => Scope.Switch(
-            (Binding: this, Applied: Group.Apply(target, locks)),
-            applicationScope: static (state, _) => state.Applied,
-            documentScope: static (state, scope) =>
-                Commits.Commit(scope.Doc, state.Binding.Caption, scope.Redraw,
-                        from diff in state.Applied
-                        let recording = scope.Doc.UndoRecordingIsActive
-                        from registered in when(recording && !diff.Changes.IsEmpty,
-                            Commits.Register(scope.Doc, state.Binding.Caption,
-                                state.Binding.Updated(history => history.Followed(diff.Inverse())), state.Binding.Updated(history => history.Followed(diff)))).As()
-                        select diff)
-                    .Map(static committed => committed.Value));
+        => Scope switch {
+            HistoryScope.ApplicationScope => Group.Apply(target, locks),
+            HistoryScope.DocumentScope { Doc: var doc, Redraw: var redraw } => Commits.Commit(
+                    doc,
+                    Caption,
+                    from diff in Group.Apply(target, locks)
+                    let recording = doc.UndoRecordingIsActive
+                    from registered in when(recording && !diff.Changes.IsEmpty,
+                        UndoRecords.Register(doc, Caption, Updated(history => history.Followed(diff.Inverse())), Updated(history => history.Followed(diff)))).As()
+                    select diff,
+                    redraw)
+                .Map(static committed => committed.Value),
+        };
 
     private IO<Unit> Updated(Func<ValueHistory, ValueHistory> step)
         => from histories in Scope.Histories
