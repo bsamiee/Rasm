@@ -93,7 +93,7 @@ public closed record Part {
                 delete: static held => held.Press.Delete);
     }
 
-    public sealed record Choose(Seq<Key> Keys, Bound<Selection> Selection) : Part {
+    public sealed record Choose(Seq<Key> Keys, Option<Bound<Selection>> Selection) : Part {
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }
@@ -113,7 +113,7 @@ public closed record Part {
                 Spoken = Accessible.Derived with { Role = Composite },
             };
 
-        private Selection Chosen => Selection.Value.IfNone(Parts.Selection.Unselected);
+        private Selection Chosen => Selection.Bind(static bound => bound.Value).IfNone(Parts.Selection.Unselected);
 
         private AccessRole Composite
             => Chosen switch {
@@ -141,7 +141,7 @@ public closed record Part {
         // --- [GESTURES]
 
         internal Option<Reply> Grasped(Gesture.Press press, HitTarget aim)
-            => (Under(aim.Owner.Layout, aim.Hit).Map(hit => Picking(hit.Key, aim, Framed(aim))) || (Chosen is Selection.Many ? Some(Enclosing(aim, Framed(aim))) : None))
+            => (Under(aim.Owner.Layout, aim.Hit).Map(hit => Picking(hit.Key, aim, Framed(aim))) || (Chosen is Parts.Selection.Many ? Some(Enclosing(aim, Framed(aim))) : None))
                 .Bind(tracking => tracking.Began(press));
 
         internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
@@ -152,7 +152,7 @@ public closed record Part {
                 confirm: Activated,
                 showMenu: static held => held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit)
                     .Bind(hit => held.Choose.Stepping(start => start.Holds(hit.Key) ? start : start.Pressed(held.Choose.Keys, hit.Key, KeyModifiers.None, clicked: true))),
-                reset: static held => held.Choose.Selection.Default.Bind(rest => held.Choose.Stepping(_ => rest)),
+                reset: static held => held.Choose.Selection.Bind(static bound => bound.Default).Bind(rest => held.Choose.Stepping(_ => rest)),
                 delete: static held =>
                     from removing in held.Choose.Removing
                     from key in held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static hit => hit.Key) || held.Choose.Chosen.Lead
@@ -181,7 +181,7 @@ public closed record Part {
 
         private Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Tracking(CursorShape cursor)
             => new(Origin,
-                Seq(Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Value, Selection.Edited, Origin))
+                Selection.Map(bound => Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Value, bound.Edited, Origin)).ToSeq()
                 + Reordering.Map(order => Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Order, order.Edited, Origin)).ToSeq(),
                 cursor) {
                 Preview = static held => held.Outline,
@@ -736,10 +736,21 @@ public closed record Part {
     public sealed record Chord(Bound<Shortcut> Value) : Part {
         internal Option<Reply> Recorded(Gesture gesture)
             => gesture switch {
-                Gesture.Typed { Text: [var key, ..] } typed => Some(new Reply([Value.Write(EditPhase.Commit, new Shortcut.Pressed(key) { Modifiers = typed.Modifiers })], None)),
-                Gesture.Perform perform when perform.Act == Act.Cancel => Some(new Reply([], None)),
+                Gesture.Typed { Text: [var key, ..] } typed => Some(Struck(new Shortcut.Pressed(key) { Modifiers = typed.Modifiers }, None)),
+                Gesture.Perform perform when perform.Act == Act.Cancel => Some(new Reply(Dropped, None)),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing => None,
             };
+
+        internal Reply Struck(Shortcut.Pressed stroke, Option<Shortcut.Pressed> recorded)
+            => Recording(recorded.Map(held => Appended(held, stroke)).IfNone(stroke));
+
+        private Seq<IO<Unit>> Dropped => [Value.Edited(new Edit<Shortcut>(EditPhase.Cancel, static held => held))];
+
+        private Reply Recording(Shortcut.Pressed chord)
+            => new([Value.Write(EditPhase.Step, chord)], Some(new Track(_ => Recording(chord), _ => [Value.Write(EditPhase.Commit, chord)], () => Dropped)));
+
+        private static Shortcut.Pressed Appended(Shortcut.Pressed held, Shortcut.Pressed stroke)
+            => held with { Then = held.Then.Map(next => Appended(next, stroke)).IfNone(stroke) };
     }
 
     public sealed record Browse(FileRules Rules, Option<string> Current, Func<string, IO<Unit>> Chosen) : Part;

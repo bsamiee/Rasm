@@ -25,10 +25,10 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
 
     public override View Drawn(Context context)
         => (from content in Content from key in Chosen.Value select content(key)).Match(
-            Some: page => (View)new View.Stack(Axis.Cross, Strip(context), page.Grown) { Gap = Gap.Row }.Grown,
-            None: () => Strip(context));
+            Some: page => (View)new View.Stack(Axis.Cross, Tablist, page.Grown) { Gap = Gap.Row }.Grown,
+            None: () => Tablist);
 
-    private View Strip(Context context)
+    private View Tablist
         => (Keys.Exists(key => Face(key).Icon.IsSome)
             ? new View.Fitted(Tabbed(key => Faced(Face(key)), Stacked), Tabbed(key => Iconic(Face(key)), Overflowed))
             : Tabbed(key => Faced(Face(key)), Overflowed)).Stretched(Axis);
@@ -149,17 +149,14 @@ public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<
 
     public override View Drawn(Context context)
         => new View.Overflowing(PhysicalAxis.Horizontal, Path.Map(Segment), hidden => new View.Stack(PhysicalAxis.Horizontal,
-            Tabs.Overflow(hidden, new Part.Choose(hidden, Pressing), key => Tabs.Faced(Face(key)) with { Sizing = BoxSizing.Content with { Width = Sizing.Fill } }),
+            Tabs.Overflow(hidden, new Part.Choose(hidden, None), key => Tabs.Faced(Face(key)) with {
+                Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Behavior = Behavior.None with { Part = new Part.Press(_ => Pressed(key)) },
+            }),
             s_separator)) {
             From = CollapseEnd.Start,
             Kept = toHashSet(Seq(Path.Head, Path.Last).Somes()),
             Style = Style.None with { States = [StyleState.Borderless] },
-        };
-
-    private Bound<Selection> Pressing
-        => new(new Key.Named(nameof(Breadcrumbs)), nameof(Breadcrumbs), Some<Selection>(new Selection.One(None)),
-            edit => edit.Phase == EditPhase.Commit ? edit.Change(new Selection.One(None)).ToOption().Bind(static chosen => chosen.Lead).Map(Pressed).IfNone(unitIO) : unitIO) {
-            Settable = true,
         };
 
     private View Segment(Key key)

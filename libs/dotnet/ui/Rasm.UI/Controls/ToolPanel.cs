@@ -13,6 +13,7 @@ namespace Rasm.UI.Controls;
 
 public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
     public Option<Bound<string>> Query { get; init; }
+    public Option<Bound<SessionLayout>> Layout { get; init; }
 
     private Seq<Tool<TState>> Shown => Declared.Tools.Filter(tool => State.Targets.Head.Map(tool.Shown).IfNone(true));
 
@@ -37,9 +38,10 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     private View Body(Tool<TState> tool)
         => new View.Stack(PhysicalAxis.Vertical,
             Seq(Title(tool))
-            + Query.Map(static query => (View)new TextField(query) { Form = ControlForm.Search }).ToSeq()
+            + Query.Map(query => (View)new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } }).ToSeq()
             + Seq<View>(new View.Scroll(PhysicalAxis.Vertical, new Form<TState>(State, tool.Groups.IsEmpty ? Group<TState>.Derived : tool.Groups) {
-                Layout = new SessionLayout(Keyed(tool)),
+                Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(Keyed(tool))),
+                Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
                 Filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything),
             }).Grown)).Grown;
 

@@ -61,6 +61,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private Selection Selected => Chosen.Bind(static chosen => chosen.Value).IfNone(Selection.Unselected);
 
+    private Seq<View> Needles => Playhead.Bind(static playhead => playhead.Value).Map(Needle).ToSeq();
+
     // --- [DRAWING]
 
     public override View Drawn(Context context)
@@ -74,7 +76,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private View Ruled
         => new View.Stack(PhysicalAxis.Vertical,
-            Scrubbing.Map(navigate => navigate.Overview(Playhead.Bind(static playhead => playhead.Value).Map(Needle).ToSeq()) with { Style = new(StyleRole.Lane) }).ToSeq()
+            Scrubbing.Map(navigate => navigate.Overview(Needles) with { Style = new(StyleRole.Lane) }).ToSeq()
             + Seq(Ruler) + Previewing.ToSeq()) {
             Sizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
         };
@@ -101,12 +103,12 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private View Track(Lane<T> lane)
         => new View.Plotted(Plane, (lane.Locked
-                ? Clips(lane) + Placed(lane.Items).Filter(static held => held.Handle is 0).Map(held => Gripped(lane, held.Item, held.Handle))
-                : Seq(new Part.Drag<Seq<T>>(Items(lane), Gripped(lane)) {
+                ? Clips(lane) + Needles + Placed(lane.Items).Filter(static held => held.Handle is 0).Map(held => Gripped(lane, held.Item, held.Handle))
+                : Seq(new Part.Drag<Seq<T>>(Items(lane), Cued) {
                     Chosen = Chosen.Map(chosen => Translated(chosen, lane)),
                     Marquee = Marquee.Box,
                     Face = (key, _) => Placed(lane.Items).At(key).Map(held => Gripped(lane, held.Item, held.Handle)).IfNone(() => new View.Layers()),
-                }.Drawn(Plane, Clips(lane) + Playhead.Bind(static playhead => playhead.Value).Map(Needle).ToSeq())))
+                }.Drawn(Plane, Clips(lane) + Needles)))
             .Map(view => new Pinned(Plane.Center, view))) {
             Key = lane.Key,
             Style = new(StyleRole.Lane),
@@ -124,10 +126,14 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private View Gripped(Lane<T> lane, T item, int handle)
         => (handle, Timed.Get(item)) switch {
-            (0, Cue.Point point) => Face.Map(face => face(item)).IfNone(() => new View.Layers()) with { Style = new(point.Role) { States = States(lane, item) } },
-            (0, Cue.Clip) => Face.Map(face => face(item)).IfNone(() => new View.Layers()) with { Style = Style.None with { States = States(lane, item) } },
+            (0, Cue.Point point) => Faced(item, point.At, point.At) with { Style = new(point.Role) { States = States(lane, item) } },
+            (0, Cue.Clip clip) => Faced(item, clip.Span.Low, clip.Span.High) with { Style = Style.None with { States = States(lane, item) } },
             (_, Cue.Clip or Cue.Point) => new View.Layers { Style = new(StyleRole.Grip) },
         };
+
+    private View Faced(T item, float low, float high)
+        => Face.Filter(_ => high >= Plane.Axis.Domain.Low - MathF.Abs(Plane.Axis.Domain.Span) && low <= Plane.Axis.Domain.High + MathF.Abs(Plane.Axis.Domain.Span)).Map(face => face(item))
+            .IfNone(() => new View.Layers());
 
     private HashSet<StyleState> States(Lane<T> lane, T item)
         => toHashSet(Seq((Holds: lane.Muted, State: StyleState.Disabled), (Holds: Selected.Holds(Identity(item)), State: StyleState.Chosen)).Filter(static held => held.Holds).Map(static held => held.State));
@@ -175,17 +181,13 @@ private static Seq<Lane<T>> Rewritten(Seq<Lane<T>> lanes, Key key, Func<Lane<T>,
 
 private Bound<Selection> Translated(Bound<Selection> chosen, Lane<T> lane)
     => new(chosen.Key, chosen.Name, Some<Selection>(new Selection.Many(toHashSet(Placed(lane.Items).Filter(held => held.Handle is 0 && Selected.Holds(Identity(held.Item))).Map(static held => held.Grip.Key)))),
-        edit => chosen.Edited(new Edit<Selection>(edit.Phase, _ => edit.Change(Selection.Unselected).Map(gripped => gripped.Renamed(toHashMap(Placed(lane.Items).Map(held => (held.Grip.Key, Some(Identity(held.Item))))))))) {
-
+        edit => chosen.Edited(new Edit<Selection>(edit.Phase, _ => edit.Change(Selection.Unselected).Map(gripped => gripped.Renamed(toHashMap(Placed(lane.Items).Map(held => (held.Grip.Key, Some(Identity(held.Item)))))))))) {
         Settable = chosen.Settable,
-        };
+    };
 
 // --- [HANDLES]
 
-private Grips<Seq<T>> Gripped(Lane<T> lane)
-    => new(items => Placed(items).Map(static held => held.Grip), (items, targets, _) => (Moved(items, targets), []));
-
-private Seq<T> Moved(Seq<T> items, Seq<Grip> targets) => Shifted(items, targets, Placed(items));
+private Grips<Seq<T>> Cued => new(items => Placed(items).Map(static held => held.Grip), (items, targets, _) => (Shifted(items, targets, Placed(items)), []));
 
 private Seq<T> Shifted(Seq<T> items, Seq<Grip> targets, Seq<(Grip Grip, T Item, int Index, int Handle)> placed)
     => items.Map((item, index) => targets.Choose(target => placed.At(target.Key).Filter(held => held.Index == index).Map(held => (held.Handle, To: target.At.X))) switch {
