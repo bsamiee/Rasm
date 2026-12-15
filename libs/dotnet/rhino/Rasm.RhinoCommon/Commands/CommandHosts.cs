@@ -44,9 +44,9 @@ internal sealed class CommandBody(CommandDefinition definition, PlugIn host) {
         => Session.Run(
                 (Definition.Input, command) switch {
                     (CommandInput.Document { Body: var body }, DocumentHost) => body(new CommandRun(doc, mode, command)),
-                    (CommandInput.Selection or CommandInput.Subobjects, SelCommand) => unitIO,
+                    (CommandInput.Selection, SelectionHost) => unitIO,
                     (CommandInput.Transformation transformation, TransformationHost moving) => moving.Transformed(transformation, doc, mode),
-                    (CommandInput.Document or CommandInput.Selection or CommandInput.Subobjects or CommandInput.Transformation, _)
+                    (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _)
                         => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (Definition.EnglishName, command.GetType()))),
                 },
                 Definition.EnglishName)
@@ -79,9 +79,7 @@ public static class ActiveCommands {
         => IO.lift(Command.InCommand).Bind(running => iff(
             running,
             body,
-            Products.Captured<RhinoDoc, Unit>(
-                deliver => Command.RunProxyCommand((proxied, _, _) => fun(deliver)(proxied).Return(Result.Success), doc, data: null),
-                _ => body)).As());
+            Products.Captured<RhinoDoc, Unit>(deliver => Command.RunProxyCommand((proxied, _, _) => fun(deliver)(proxied).Return(Result.Success), doc, data: null), _ => body)).As());
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -106,32 +104,6 @@ public abstract class DocumentHost(CommandDefinition definition) : Command {
 
 public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
     private readonly CommandBody _body = new(definition);
-
-    public sealed override Guid Id => _body.Id;
-
-    public sealed override string EnglishName => _body.Definition.EnglishName;
-
-    public sealed override string LocalName => _body.LocalName;
-
-    protected sealed override string CommandContextHelpUrl => _body.HelpUrl;
-
-    protected sealed override void OnHelp() => _body.Help();
-
-    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => _body.Replay(replayData, base.ReplayHistory);
-
-    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => _body.Run(this, doc, mode);
-
-    protected sealed override bool SelFilter(RhinoObject rhObj)
-        => _body.Definition.Input switch {
-            CommandInput.Selection { Filter: var filter } => filter(rhObj),
-            CommandInput.Document or CommandInput.Subobjects or CommandInput.Transformation => false,
-        };
-
-    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) => false;
-}
-
-public abstract class SubobjectsHost(CommandDefinition definition) : SelCommand {
-    private readonly CommandBody _body = new(definition);
     private readonly Atom<(uint Of, SelectionAnswer Answer)> _last = Atom<(uint Of, SelectionAnswer Answer)>((0u, new SelectionAnswer.Skipped()));
 
     public sealed override Guid Id => _body.Id;
@@ -148,18 +120,19 @@ public abstract class SubobjectsHost(CommandDefinition definition) : SelCommand 
 
     protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => _body.Run(this, doc, mode);
 
-    protected sealed override bool SelFilter(RhinoObject rhObj) => _last.Swap(_ => (rhObj.RuntimeSerialNumber, Answered(rhObj))).Answer is SelectionAnswer.Whole;
+    protected sealed override bool SelFilter(RhinoObject rhObj)
+        => Answered(rhObj) is var answer && _last.Swap(_ => (rhObj.RuntimeSerialNumber, answer)).Answer is SelectionAnswer.Whole;
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect)
-        => ((_last.Value is var last && last.Of == rhObj.RuntimeSerialNumber) ? last.Answer : Answered(rhObj)) switch {
+        => (_last.Value is (var of, var answer) && of == rhObj.RuntimeSerialNumber ? answer : Answered(rhObj)) switch {
             SelectionAnswer.Subobjects { Indices: var indices } => fun(() => indicesToSelect.AddRange(indices))().Return(true),
             SelectionAnswer.Whole or SelectionAnswer.Skipped => false,
         };
 
     private SelectionAnswer Answered(RhinoObject rhObj)
         => _body.Definition.Input switch {
-            CommandInput.Subobjects { Filter: var filter } => filter(rhObj),
-            CommandInput.Document or CommandInput.Selection or CommandInput.Transformation => new SelectionAnswer.Skipped(),
+            CommandInput.Selection { Filter: var filter } => filter(rhObj),
+            CommandInput.Document or CommandInput.Transformation => new SelectionAnswer.Skipped(),
         };
 }
 
@@ -191,7 +164,5 @@ public abstract class TransformationHost(CommandDefinition definition) : Transfo
 internal sealed class DocumentCommand(CommandDefinition definition) : DocumentHost(definition);
 
 internal sealed class SelectionCommand(CommandDefinition definition) : SelectionHost(definition);
-
-internal sealed class SubobjectsCommand(CommandDefinition definition) : SubobjectsHost(definition);
 
 internal sealed class TransformationCommand(CommandDefinition definition) : TransformationHost(definition);

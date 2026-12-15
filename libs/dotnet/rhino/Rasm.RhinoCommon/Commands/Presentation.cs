@@ -7,9 +7,7 @@ namespace Rasm.RhinoCommon.Commands;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+[SmartEnum<string>]
 public sealed partial class HostPlatforms {
     public static readonly HostPlatforms All = new(nameof(All), "", "");
     public static readonly HostPlatforms Mac = new(nameof(Mac), "macos", "_mac");
@@ -28,9 +26,7 @@ public sealed partial class HostPlatforms {
         };
 }
 
-[SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+[SmartEnum<string>]
 public sealed partial class ButtonDisplay {
     public static readonly ButtonDisplay Icon = new("control_only");
     public static readonly ButtonDisplay Text = new("text_only");
@@ -44,9 +40,9 @@ public sealed record Presentation(string Name) {
     public Option<ButtonDisplay> Display { get; init; }
     public HostPlatforms Platforms { get; init; } = HostPlatforms.All;
 
-    public Option<ButtonDisplay> Shown => Icon.Map(_ => Display).IfNone(Some(ButtonDisplay.Text));
+    public Option<ButtonDisplay> Shown => Icon.IsSome ? Display : ButtonDisplay.Text;
 
-    public Option<IconResource> Drawn => Icon.Filter(_ => !Shown.Exists(static display => display == ButtonDisplay.Text));
+    public Option<IconResource> Drawn => Icon.Filter(_ => Shown != ButtonDisplay.Text);
 
     public bool Labeled => Shown.Exists(static display => display != ButtonDisplay.Icon);
 

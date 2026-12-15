@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Input;
@@ -18,11 +17,11 @@ namespace Rasm.RhinoCommon.Commands;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[SmartEnum]
 public sealed partial class MacroEntry {
-    public static readonly MacroEntry Cancelling = new(nameof(Cancelling), "! ");
-    public static readonly MacroEntry Nested = new(nameof(Nested), "'");
-    public static readonly MacroEntry Input = new(nameof(Input), "");
+    public static readonly MacroEntry Cancelling = new("! ");
+    public static readonly MacroEntry Nested = new("'");
+    public static readonly MacroEntry Input = new("");
 
     public string Prefix { get; }
 }
@@ -56,10 +55,10 @@ public closed record ScriptValue {
     public static ScriptValue Of<T>(T value) where T : notnull
         => ((value, StateShape.Of<T>()) switch {
             (bool flag, StateShape.Value) => Some(flag ? On : Off),
-            (_, StateShape.Choice or StateShape.Cases) => Word(Item<T>.Named(unit, value).Name).ToOption().Map(static ScriptValue (pair) => new Named(pair.English)),
-            (_, StateShape.Value { Quantity: var quantity }) when quantity.Exists(static held => held is Quantity.Number)
-                => Domain<T>.Number(value).Map(static ScriptValue (number) => new Number(number)),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional) => Option<ScriptValue>.None,
+            (_, StateShape.Choice or StateShape.Cases) => Word(Item.Named(unit, value).Name).ToOption().Map(static ScriptValue (pair) => new Named(pair.English)),
+            (_, StateShape.Value { Dimension: var dimension }) when dimension.Exists(static held => held is Rasm.UI.Editing.Quantities.Dimension.Number)
+                => Domain.Number(value).Map(static ScriptValue (number) => new Number(number)),
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => Option<ScriptValue>.None,
         }).IfNone(() => new Quoted(string.Create(CultureInfo.InvariantCulture, $"{value}")));
 
     public sealed record Named(string Value) : ScriptValue;
@@ -108,7 +107,7 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
             IO.lift(() => Products.Scripted(doc).Bind(open => Fault.Unless(
                     Conversions.Serial(RhinoDoc.ActiveDoc) == Some(open.RuntimeSerialNumber), RhinoReason.Mismatched, open.RuntimeSerialNumber)))
                 .Bind(_ => Products.Accepted(() => RhinoApp.RunMenuScript(text))),
-            Products.Script(doc, text, echo: false, display)).As());
+            Products.Script(doc, text, display: display)).As());
 }
 
 public sealed record Assignment<TState>(Property<TState> Property, MacroStep.Assign Step, Func<TState, Fin<TState>> Apply) where TState : notnull {
@@ -139,7 +138,7 @@ public static class Scripts {
         }.Run(doc);
 
     public static IO<(HashMap<string, Option<object>> Outputs, Seq<string> Warnings)> Evaluate(ComponentFunctionInfo node, Seq<Option<object>> inputs, bool keepTree)
-        => IO.lift(() => Conversions.Required(node.Evaluate(inputs.Map(static input => input.ValueUnsafe()), keepTree, out string[] warnings)).Map(values => (
+        => IO.lift(() => Conversions.Required(node.Evaluate(inputs.Map(static input => input.Case), keepTree, out string[] warnings)).Map(values => (
             toHashMap(toSeq(node.OutputNames).Zip(toSeq(values), static (name, value) => (name, Optional(value)))),
             Conversions.Rows(warnings))));
 }
