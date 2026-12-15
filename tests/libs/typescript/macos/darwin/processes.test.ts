@@ -100,11 +100,11 @@ describe('Darwin processes', () => {
         }),
     );
 
-    it.live('extracts arguments and environment from aligned kernel bytes without treating an empty argument as an environment terminator', () =>
+    it.live('extracts executable, arguments, and environment from aligned kernel bytes without treating an empty argument as an environment terminator', () =>
         Effect.gen(function* () {
             const invocation = Buffer.concat([Buffer.from('020000002f62696e2f780000', 'hex'), Buffer.from('demo\0\0FIXTURE=hello=world\0MODE=two\0\0')]);
             const { service } = yield* fixture({ invocation });
-            assert.deepStrictEqual(yield* service.invocation(IDENTITY), { arguments: ['demo', ''], environment: Option.some({ FIXTURE: 'hello=world', MODE: 'two' }) });
+            assert.deepStrictEqual(yield* service.invocation(IDENTITY), { executable: '/bin/x', arguments: ['demo', ''], environment: Option.some({ FIXTURE: 'hello=world', MODE: 'two' }) });
         }),
     );
 
