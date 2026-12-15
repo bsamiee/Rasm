@@ -157,7 +157,7 @@ Catalog rules (`Directory.Packages.props`):
 - `GlobalPackageReference` adds the Roslyn compiler and every analyzer package to every project
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
 - `Rhino SDK` rows hold compile references, and `Rhino Host` rows hold Rhino.Inside and the macOS reference pack Rhino for Mac loads
-- In `assets/sdks/rhino/`, `rhino/managed/` and `gh2/` hold the daily’s API XML. Host DLLs stay local. MSBuild restores the published RhinoCommon and Grasshopper 2 references under `.cache/nuget/packages/`. See [C++](Cpp.md) for native headers
+- In `assets/sdks/rhino/`, `rhino/managed/` and `gh2/` hold the daily’s API XML. Host DLLs stay local. Use `PackageReference` for [RhinoCommon](https://www.nuget.org/packages/RhinoCommon) and [Grasshopper2](https://www.nuget.org/packages/Grasshopper2). Restore places them in `.cache/nuget/packages/`. See [C++](Cpp.md) for native headers
 - `Runtime Line` rows cap packages released with each .NET major below the next major for target frameworks before it
 - `Transitive Pinning` rows hold packages no project names, pinned where `CentralPackageTransitivePinningEnabled` reaches them
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
@@ -357,7 +357,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
-3. Set `RhinoWindowsBuild` to the published Windows installer. Move `RhinoSdkLine` and the host script together when McNeel publishes matching RhinoCommon and Grasshopper 2 packages. Refresh the solution and script locks
+3. Set `RhinoWindowsBuild` to the published Windows installer. Move `RhinoSdkLine` and [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) together when RhinoCommon and Grasshopper 2 publish a matching pair. Refresh the solution and script locks
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`

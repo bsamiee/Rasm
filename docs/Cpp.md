@@ -94,7 +94,8 @@ Environment variables the flake sets:
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
-- On macOS, `nix develop .#rhino` sets `RHINO_SDK_CPP_ROOT` to Forge’s `rhino-sdk-cpp`. Run `echo "$RHINO_SDK_CPP_ROOT"` to locate the headers, Xcode settings and four framework stubs. After a platform update, run `flakenv reload` and `cmake --preset xcode`
+- On macOS, enter `nix develop .#rhino` and run `echo "$RHINO_SDK_CPP_ROOT"` to find Forge’s headers, Xcode settings and framework stubs. Link [imported targets](../.config/cmake/Findrhino_sdk_cpp.cmake) such as `rhino_sdk_cpp::RhCore` as [core](../libs/cpp/rhino/core/CMakeLists.txt) does
+- After Forge publishes new SDK pins, run `nix flake update platform`, refresh the shell with `flakenv reload` and configure with `cmake --preset xcode`. The reference copy in `Rasm-Assets` records its downloads in `assets/sdks/rhino/sources.tsv`
 
 Each configure preset belongs to one family, a vcpkg triplet chainloading `.config/cmake/toolchains/<family>.cmake`, which includes `clang.cmake` last:
 

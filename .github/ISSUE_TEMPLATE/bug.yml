@@ -18,7 +18,7 @@ body:
       attributes:
           label: Environment
           description: Host application or runtime and operating system, with exact versions
-          placeholder: Rhino 9.4.26348.14002 on macOS 27.2.1
+          placeholder: Rhino build from SystemInfo and macOS version
       validations:
           required: true
     - type: textarea
