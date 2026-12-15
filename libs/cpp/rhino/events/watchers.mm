@@ -1,11 +1,13 @@
+#include "rhino/events/watchers.hpp"
+
 #include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
-#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -16,32 +18,17 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/callbacks.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/core/main_thread.hpp"
-#include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
-#include "rhino/events/state.hpp"
-#include "rhino/events/watcher.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
+#include "rhino/values/registrations.hpp"
+#include "rhino/values/retirement.hpp"
 
-namespace rasm::rhino::events {
-
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr auto kinds = magic_enum::enum_values<rasm_rhino_event_kind>();
-constexpr auto all_kinds = std::ranges::fold_left(kinds, std::uint64_t{}, [](std::uint64_t bits, rasm_rhino_event_kind kind) static { return bits | bit_for(kind); });
-static_assert(std::ssize(kinds) == std::popcount(all_kinds));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto factory_for(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory> {
-    return classic_factory(kind).or_else([kind] { return notification_factory(kind); }).or_else([kind] { return rdk_factory(kind); });
-}
-
-}
+namespace rhino::events {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -62,7 +49,7 @@ auto Watcher::listeners_with(const std::shared_ptr<Subscription>& subscription) 
 auto Watcher::publish(std::shared_ptr<const Listeners> listeners) noexcept -> void {
     gate_.run([&] noexcept {
         listeners_.swap(listeners);
-        kinds_.store(listeners_->kinds, std::memory_order_relaxed);
+        wanted_.store(listeners_->kinds, std::memory_order_relaxed);
     });
 }
 
@@ -71,19 +58,19 @@ auto Watcher::subscribe(const std::shared_ptr<Subscription>& subscription) -> vo
 auto Watcher::drop_released() noexcept -> void {
     const auto current = listeners();
     const auto rows = current ? std::span{current->rows} : std::span<const std::shared_ptr<Subscription>>{};
-    kinds_.store(std::ranges::fold_left(rows, std::uint64_t{}, [](std::uint64_t bits, const auto& row) static { return bits | (row->active() ? row->kinds_ : 0U); }), std::memory_order_relaxed);
+    wanted_.store(std::ranges::fold_left(rows, std::uint64_t{}, [](std::uint64_t bits, const auto& row) static { return bits | (row->active() ? row->kinds_ : 0U); }), std::memory_order_relaxed);
 }
 
 auto Watcher::receiving(rasm_rhino_event_kind kind) const -> std::shared_ptr<const Listeners> {
-    auto current = covers(kind) ? listeners() : nullptr;
+    auto current = (wanted() & bit_for(kind)) != 0U ? listeners() : nullptr;
     return current && std::ranges::any_of(current->rows, [kind](const auto& row) { return row->receives(kind); }) ? std::move(current) : nullptr;
 }
 
 auto Watcher::interested(rasm_rhino_event_kind kind) const -> bool { return receiving(kind) != nullptr; }
 
-auto Watcher::recipients(const Listeners& listeners [[clang::lifetimebound]], rasm_rhino_event_kind kind, Audience audience) {
-    return listeners.rows | std::views::filter([kind, audience](const std::shared_ptr<Subscription>& row) {
-        return row->receives(kind) && (audience == Audience::all || row->inline_ == (audience == Audience::observers));
+auto Watcher::recipients(const Listeners& listeners [[clang::lifetimebound]], rasm_rhino_event_kind kind, rasm_rhino_headless_flags origin, Audience audience) {
+    return listeners.rows | std::views::filter([kind, origin, audience](const std::shared_ptr<Subscription>& row) {
+        return row->receives(kind, origin) && (audience == Audience::all || row->answers_ == (audience == Audience::answering));
     });
 }
 
@@ -91,6 +78,7 @@ struct Watcher::Notice {
     std::shared_ptr<const Listeners> listeners;
     Event event;
     rasm_rhino_event_kind kind;
+    rasm_rhino_headless_flags origin;
     Audience audience;
 };
 
@@ -100,7 +88,7 @@ public:
 
     template <std::invocable Work>
     static auto synchronous(Work work) {
-        const Protected_region region;
+        const values::Protected_region region;
         const auto restore = boost::scope::make_scope_exit([prior = std::exchange(active_callback, true)] noexcept {
             active_callback = prior;
             queue.gate_.run([] { queue.schedule_when(Phase::blocked); });
@@ -108,14 +96,14 @@ public:
         return std::invoke(work);
     }
 
-    static auto send(const Listeners& listeners, const rasm_rhino_event& event, Audience audience) noexcept -> void {
-        std::ranges::for_each(recipients(listeners, event.kind, audience),
-            [&event](const std::shared_ptr<Subscription>& row) { unpooled_catch([](rasm_rhino_status) static noexcept {}, [&] { row->registration_->notify(event); }); });
+    static auto send(const Listeners& listeners, const rasm_rhino_event& event, rasm_rhino_headless_flags origin, Audience audience) noexcept -> void {
+        std::ranges::for_each(recipients(listeners, event.kind, origin, audience),
+            [&event](const std::shared_ptr<Subscription>& row) { values::unpooled_catch([](rasm_rhino_status) static noexcept {}, [&] { row->registration_->notify(event); }); });
     }
 
     static auto enqueue(std::optional<Notice> posted) noexcept -> void {
         std::ranges::for_each(posted, [](Notice& notice) static {
-            contain([&notice] {
+            values::contain([&notice] {
                 queue.gate_.run([&notice] {
                     queue.pending_.push_back(std::move(notice));
                     queue.schedule_when(Phase::idle);
@@ -137,14 +125,14 @@ private:
     }
 
     auto drain() noexcept -> void {
-        const Protected_region region;
+        const values::Protected_region region;
         const auto batch = gate_.run([this] {
             phase_ = active_callback ? Phase::blocked : Phase::draining;
             return phase_ == Phase::draining ? std::exchange(pending_, {}) : std::vector<Notice>{};
         });
         std::ranges::for_each(batch, [](const Notice& notice) static {
             @autoreleasepool {
-                send(*notice.listeners, notice.event.encode(notice.kind), notice.audience);
+                send(*notice.listeners, notice.event.encode(notice.kind), notice.origin, notice.audience);
             }
         });
         gate_.run([this] {
@@ -154,7 +142,7 @@ private:
     }
 
     std::vector<Notice> pending_{};
-    Unfair_lock gate_;
+    values::Unfair_lock gate_;
     Phase phase_{Phase::idle};
 
     [[clang::no_destroy]] static constinit Posted_events queue;
@@ -163,24 +151,26 @@ private:
 
 constinit Watcher::Posted_events Watcher::Posted_events::queue{};
 
-auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void {
-    const bool observed = mode == Delivery::inline_observers && on_rhino_main_thread();
-    const auto audience = observed ? Audience::subscribers : Audience::all;
-    const auto raised = observed ? std::optional{event.encode(kind)} : std::nullopt;
-    Posted_events::enqueue(
-        recipients(*listeners, kind, audience).empty() ? std::nullopt : std::optional{Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = audience}});
-    std::ranges::for_each(raised, [&](const rasm_rhino_event& encoded) { Posted_events::synchronous([&] { Posted_events::send(*listeners, encoded, Audience::observers); }); });
+auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event) -> void {
+    const auto origin = origin_of(event.document);
+    const bool inside = (callback_kinds & bit_for(kind)) != 0U && values::on_main_thread();
+    const auto audience = inside ? Audience::posted : Audience::all;
+    const auto raised = inside ? std::optional{event.encode(kind)} : std::nullopt;
+    Posted_events::enqueue(recipients(*listeners, kind, origin, audience).empty()
+                               ? std::nullopt
+                               : std::optional{Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .origin = origin, .audience = audience}});
+    std::ranges::for_each(raised, [&](const rasm_rhino_event& encoded) { Posted_events::synchronous([&] { Posted_events::send(*listeners, encoded, origin, Audience::answering); }); });
 }
 
 auto Watcher::ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> layers, const Event& event) const -> std::optional<std::vector<std::int32_t>> {
-    const auto held = on_rhino_main_thread() ? receiving(kind) : nullptr;
+    const auto held = values::on_main_thread() ? receiving(kind) : nullptr;
     const auto unchanged = [](std::int32_t original, std::int32_t offered) static { return offered == original ? original : -1; };
-    return borrowed(held.get()).and_then([&](const Listeners& listeners) {
+    return values::borrowed(held.get()).and_then([&](const Listeners& listeners) {
         return Posted_events::synchronous([&] {
             std::vector<std::int32_t> answer{std::from_range, layers};
             std::vector<std::int32_t> staged(layers.size());
-            const bool answered = std::ranges::fold_left(recipients(listeners, kind, Audience::all), false, [&](bool prior, const std::shared_ptr<Subscription>& row) {
-                const bool accepted = contain(false, [&] {
+            const bool answered = std::ranges::fold_left(recipients(listeners, kind, origin_of(event.document), Audience::all), false, [&](bool prior, const std::shared_ptr<Subscription>& row) {
+                const bool accepted = values::contain(false, [&] {
                     std::ranges::copy(answer, staged.begin());
                     return row->ask(event.encode(kind, staged)).transform([&] { std::ranges::transform(answer, staged, answer.begin(), unchanged); }).has_value();
                 });
@@ -191,8 +181,30 @@ auto Watcher::ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> laye
     });
 }
 
-State::State(const ON_UUID& product, std::uint32_t serial)
-    : product_{product}, open_{std::make_shared<std::atomic<bool>>(true)}, subscriptions_{serial} {}
+auto Continuous_loop::begin() -> std::expected<std::unique_ptr<Continuous_loop>, values::Rhino_error> {
+    return values::require(values::on_main_thread(), values::Rhino_error::declined)
+        .and_then([] { return values::require(live != 0U || ::RhinoEnableContinuousMainLoop(), values::Rhino_error::failed); })
+        .transform([] { return std::unique_ptr<Continuous_loop>{new Continuous_loop}; })
+        .transform([](std::unique_ptr<Continuous_loop> loop) {
+            ++live;
+            return loop;
+        });
+}
+
+Continuous_loop::~Continuous_loop() {
+    --live;
+    std::ranges::for_each(live == 0U ? std::optional{::RhinoDisableContinuousMainLoop} : std::nullopt, [](auto disable) static { disable(); });
+}
+
+State::State(const ON_UUID& product, std::uint32_t first_pool)
+    : open_{std::make_shared<std::atomic<bool>>(true)}, subscriptions_{first_pool}, loops_{first_pool + 1U} {
+    const auto attach = [this](std::unique_ptr<Watcher>& watcher) {
+        const auto source = std::make_shared<Source>(std::move(watcher), ON_nil_uuid);
+        sources_.append_range(source->watcher->attach() ? std::optional{source} : std::nullopt);
+    };
+    std::ranges::for_each(std::array{application_watcher(), rendering_watcher()}, attach);
+    std::ranges::for_each(notification_watchers(product), attach);
+}
 
 State::~State() {
     close();
@@ -204,84 +216,84 @@ State::~State() {
 
 auto State::close() noexcept -> void { open_->store(false, std::memory_order_release); }
 
-struct State::Attachment {
-    std::shared_ptr<Source> source;
-    std::shared_ptr<const Watcher::Listeners> listeners;
-    bool created;
-};
-
-auto State::watch(std::uint64_t selected, rasm_rhino_headless_flags headless, const ON_UUID& subject, rasm_rhino_event_watcher_callbacks callbacks) -> std::expected<rasm_rhino_handle, Refusal> {
-    const bool valid_subject = ON_UuidIsNil(subject) ? (selected & render_window_kinds) == 0U : (selected & ~render_window_kinds) == 0U;
-    return all(require(selected != 0U && (selected & ~all_kinds) == 0U && valid_subject, Refusal::invalid),
-        flag_set_of(headless),
-        require(on_rhino_main_thread(), Refusal::declined),
-        require_callbacks(callbacks))
-        .and_then([this] { return all(require(!staging_, Refusal::declined), require(open_->load(std::memory_order_acquire), Refusal::missing)); })
-        .and_then([&] { return install({.product = product_, .subject = subject, .headless = headless}, std::make_shared<Subscription>(selected, callbacks, open_)); });
-}
-
-auto State::install(const Watch& watch, std::shared_ptr<Subscription> subscription) -> std::expected<rasm_rhino_handle, Refusal> {
-    const Protected_region region;
-    staging_ = true;
-    const auto reset = boost::scope::make_scope_exit([this] noexcept {
-        staging_ = false;
-        retire_idle_windows();
-    });
-    return stage(watch, subscription).and_then([&](std::vector<Attachment> attachments) {
-        return require(open_->load(std::memory_order_acquire), Refusal::missing)
-            .and_then([&] { return subscriptions_.add([&](rasm_rhino_handle) { return subscription; }); })
-            .transform([&](rasm_rhino_handle handle) {
-                subscription->adopt();
-                sources_.append_range(attachments | std::views::filter(&Attachment::created) | std::views::transform(&Attachment::source));
-                std::ranges::for_each(attachments, [](Attachment& target) static { target.source->watcher->publish(std::move(target.listeners)); });
-                return handle;
-            });
-    });
-}
-
-State::Source::Source(std::unique_ptr<Watcher> started, std::uint64_t covered) noexcept
-    : watcher{std::move(started)}, kinds{covered} {}
+State::Source::Source(std::unique_ptr<Watcher> attached, const ON_UUID& watched) noexcept
+    : watcher{std::move(attached)}, subject{watched} {}
 
 State::Source::~Source() {
-    contain([this] { watcher->disable(); });
+    values::contain([this] {
+        watcher->enable(false);
+        watcher->detach();
+    });
 }
 
-auto State::attach(const Watch& watch, Watcher_factory factory, const std::shared_ptr<Subscription>& subscription) -> std::expected<Attachment, Refusal> {
-    const auto existing = std::ranges::find_if(sources_, [&](const std::shared_ptr<Source>& source) { return source->kinds == factory.kinds && source->watcher->configuration() == watch; });
-    return existing != sources_.end()
-               ? std::expected<Attachment, Refusal>{Attachment{.source = *existing, .listeners = (*existing)->watcher->listeners_with(subscription), .created = false}}
-               : require(!Watcher::Posted_events::in_host_callback(), Refusal::declined).and_then([&] {
-                     const auto source = std::make_shared<Source>(factory.make(watch), factory.kinds);
-                     return source->watcher->enable().transform([&] { return Attachment{.source = source, .listeners = source->watcher->listeners_with(subscription), .created = true}; });
-                 });
+auto State::targets(const rasm_rhino_watch& watch) -> std::expected<std::vector<std::shared_ptr<Source>>, values::Rhino_error> {
+    const auto subject = std::bit_cast<ON_UUID>(watch.subject);
+    auto held = sources_
+                | std::views::filter([&](const std::shared_ptr<Source>& source) { return source->subject == subject && (source->watcher->covers() & watch.kinds) != 0U; })
+                | std::ranges::to<std::vector>();
+    const auto covered = std::ranges::fold_left(held | std::views::transform([](const std::shared_ptr<Source>& source) static { return source->watcher->covers(); }), std::uint64_t{}, std::bit_or{});
+    return ON_UuidIsNil(subject) || !held.empty() ? values::require((watch.kinds & ~covered) == 0U, values::Rhino_error::declined).transform([&held] { return std::move(held); })
+                                                  : values::require(!Watcher::Posted_events::in_host_callback(), values::Rhino_error::declined).and_then([&subject] {
+                                                        const auto source = std::make_shared<Source>(render_window_watcher(subject), subject);
+                                                        return source->watcher->attach().transform([&source] { return std::vector{source}; });
+                                                    });
 }
 
-auto State::stage(const Watch& watch, const std::shared_ptr<Subscription>& subscription) -> std::expected<std::vector<Attachment>, Refusal> {
-    const auto factories = kinds | std::views::transform([selected = subscription->kinds_](rasm_rhino_event_kind kind) -> std::optional<Watcher_factory> {
-        const auto bit = bit_for(kind);
-        const auto found = (selected & bit) != 0U ? factory_for(kind) : std::nullopt;
-        return found && std::countr_zero(found->kinds & selected) == std::countr_zero(bit) ? found : std::nullopt;
-    }) | std::views::join | std::ranges::to<std::vector>();
-    sources_.reserve(sources_.size() + factories.size());
-    return decode_each(factories, [&](Watcher_factory factory) { return attach(watch, factory, subscription); });
+auto State::watch(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+    const bool valid_subject = ON_UuidIsNil(std::bit_cast<ON_UUID>(watch.subject)) ? (watch.kinds & render_window_kinds) == 0U : (watch.kinds & ~render_window_kinds) == 0U;
+    const bool valid_answers = watch.answers || (watch.kinds & question_kinds) == 0U;
+    return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~all_kinds) == 0U && valid_subject && valid_answers, values::Rhino_error::invalid),
+        values::flag_set_of(watch.headless),
+        values::require(values::on_main_thread(), values::Rhino_error::declined),
+        values::require_callbacks(callbacks),
+        values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
+        .and_then([&] { return targets(watch); })
+        .and_then([&](const std::vector<std::shared_ptr<Source>>& held) {
+            const auto subscription = std::make_shared<Subscription>(watch, callbacks, open_);
+            return subscriptions_.add([&](rasm_rhino_handle) { return subscription; }).transform([&](rasm_rhino_handle handle) {
+                subscription->adopt();
+                sources_.append_range(held | std::views::filter([this](const std::shared_ptr<Source>& source) { return !std::ranges::contains(sources_, source); }) | std::ranges::to<std::vector>());
+                std::ranges::for_each(held, [&](const std::shared_ptr<Source>& source) {
+                    source->watcher->subscribe(subscription);
+                    source->watcher->enable(true);
+                });
+                return handle;
+            });
+        });
+}
+
+auto State::continue_main_loop() -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+    return Continuous_loop::begin().and_then([this](std::unique_ptr<Continuous_loop> loop) { return loops_.add([&loop](rasm_rhino_handle) { return std::move(loop); }); });
 }
 
 auto State::retire_idle_windows() noexcept -> void {
-    const Protected_region region;
-    const auto idle = std::ranges::partition(sources_,
-        [this](const std::shared_ptr<Source>& source) { return staging_ || ON_UuidIsNil(source->watcher->configuration().subject) || source->watcher->kinds_.load(std::memory_order_relaxed) != 0U; });
-    std::ranges::for_each(idle, [](const std::shared_ptr<Source>& source) static { Protected_region::end(source); });
+    const values::Protected_region region;
+    const auto idle = std::ranges::partition(sources_, [](const std::shared_ptr<Source>& source) static { return ON_UuidIsNil(source->subject) || source->watcher->wanted() != 0U; });
+    std::ranges::for_each(idle, [](const std::shared_ptr<Source>& source) static { values::Protected_region::end(source); });
     sources_.erase(idle.begin(), idle.end());
 }
 
-auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal> {
-    return all(require(handle.pool == subscriptions_.serial(), Refusal::mismatched), require(on_rhino_main_thread(), Refusal::declined))
-        .and_then([&] { return subscriptions_.take(handle); })
-        .transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
-            subscription->release();
-            std::ranges::for_each(sources_, [](const std::shared_ptr<Source>& source) static { source->watcher->drop_released(); });
-            retire_idle_windows();
+auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    const bool looping = handle.pool == loops_.serial();
+    return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require(values::on_main_thread(), values::Rhino_error::declined))
+        .and_then([&] {
+            return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
+                subscription->release();
+                std::ranges::for_each(sources_, [](const std::shared_ptr<Source>& source) static {
+                    source->watcher->drop_released();
+                    source->watcher->enable(source->watcher->wanted() != 0U);
+                });
+                retire_idle_windows();
+            });
         });
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto origin_of(std::uint32_t document) -> rasm_rhino_headless_flags {
+    const bool headless = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)).transform(&CRhinoDoc::IsHeadless).value_or(false);
+    return static_cast<rasm_rhino_headless_flags>(
+        (RhinoApp().IsHeadless() ? rasm_rhino_headless_flags_application : rasm_rhino_headless_flags_none) | (headless ? rasm_rhino_headless_flags_documents : rasm_rhino_headless_flags_none));
 }
 
 }

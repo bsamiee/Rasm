@@ -14,6 +14,7 @@
 #include "cases.hpp"
 #include "rhino/events/events.h"
 #include "rhino/runtime.hpp"
+#include "rhino/session/watches.h"
 
 namespace rasm::bench::events {
 
@@ -27,20 +28,19 @@ namespace rasm::bench::events {
     with_curves(state, 1U, [&](CRhinoDoc& document, auto, const auto& curves, const auto&) {
         std::vector<std::uint64_t> received(count);
         const auto session = open_session();
+        const rasm_rhino_watch watch{.kinds = mask, .subject = {}, .headless = headless, .answers = false, .reserved = {}};
         const auto subscribe = [&](std::uint64_t& total) {
-            const rasm_rhino_event_watcher_callbacks callbacks{
+            const rasm_rhino_watch_callbacks callbacks{
                 .on =
                     [](void* context, const rasm_rhino_event* event) {
                         *static_cast<std::uint64_t*>(context) += event->kind == rasm_rhino_event_kind_change_object_select_state ? event->number_count : 0U;
                         return rasm_rhino_status_done;
                     },
                 .released = [](void*) {},
-                .context = &total,
-                .observe_inline = false,
-                .reserved = {}
+                .context = &total
             };
             rasm_rhino_handle subscription{};
-            return rasm_rhino_events_watcher_register(session.get(), mask, headless, {}, callbacks, &subscription) == rasm_rhino_status_done;
+            return rasm_rhino_watch_register(session.get(), &watch, callbacks, &subscription) == rasm_rhino_status_done;
         };
         const bool watching = session && std::ranges::all_of(received, subscribe);
         ON_SimpleArray<const CRhinoObject*> selected;

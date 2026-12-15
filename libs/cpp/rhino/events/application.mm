@@ -2,37 +2,34 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <optional>
-#include <ranges>
-#include <vector>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
-#include "rhino/events/watcher.hpp"
+#include "rhino/events/watchers.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/outcomes.hpp"
 
-namespace rasm::rhino::events {
+namespace rhino::events {
 
 namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto alias_events = Correspondence{
-    Row{.encoded = rasm_rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
-    Row{.encoded = rasm_rhino_alias_event_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
-    Row{.encoded = rasm_rhino_alias_event_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
-    Row{.encoded = rasm_rhino_alias_event_modified, .decoded = CRhinoEventWatcher::alias_modified},
-    Row{.encoded = rasm_rhino_alias_event_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
-    Row{.encoded = rasm_rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
+constexpr auto alias_events = values::Correspondence{
+    values::Row{.encoded = rasm_rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
+    values::Row{.encoded = rasm_rhino_alias_event_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
+    values::Row{.encoded = rasm_rhino_alias_event_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
+    values::Row{.encoded = rasm_rhino_alias_event_modified, .decoded = CRhinoEventWatcher::alias_modified},
+    values::Row{.encoded = rasm_rhino_alias_event_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
+    values::Row{.encoded = rasm_rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Classic_watcher final : public Sdk_watcher<CRhinoEventWatcher> {
+class Application_watcher final : public Sdk_watcher<CRhinoEventWatcher> {
 public:
-    using Sdk_watcher::Sdk_watcher;
+    Application_watcher()
+        : Sdk_watcher{application_kinds, true, true} {}
 
     // --- [EVENTS]
 
@@ -43,7 +40,7 @@ public:
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
         const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
-        return contain(unchanged, [&] {
+        return values::contain(unchanged, [&] {
             const auto answer = ask(rasm_rhino_event_kind_delete_layer_check, layer_index_list, {.document = doc.RuntimeSerialNumber(), .flag = quiet});
             const auto replaced = [&] {
                 std::ranges::copy(*answer, layer_index_list.begin());
@@ -56,13 +53,14 @@ public:
     auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) -> void override {
         deliver(rasm_rhino_event_kind_alias_table, [&] {
             return alias_events.encode(event).transform([&](rasm_rhino_alias_event encoded) {
-                const auto previous = borrowed(old_settings);
+                const auto previous = values::borrowed(old_settings);
+                const auto text = [&previous](ON_wString CRhinoCommandAlias::* field) {
+                    return previous.transform([field](const CRhinoCommandAlias& settings) { return settings.*field; }).value_or(ON_wString{});
+                };
                 return events::Event{
                     .value = static_cast<std::uint32_t>(encoded), .previous = previous ? 1U : 0U, .index = alias_index, .flag = previous.transform(&CRhinoCommandAlias::IsInstant).value_or(false)
                 }
-                    .with_groups(&events::Event::text,
-                        previous.transform([](const CRhinoCommandAlias& settings) static { return utf16_of(settings.m_alias); }).value_or(std::vector<std::uint16_t>{}),
-                        previous.transform([](const CRhinoCommandAlias& settings) static { return utf16_of(settings.m_macro); }).value_or(std::vector<std::uint16_t>{}));
+                    .with_texts(text(&CRhinoCommandAlias::m_alias), text(&CRhinoCommandAlias::m_macro));
             });
         });
     }
@@ -73,27 +71,18 @@ public:
 
     // --- [LIFETIME]
 
-    auto enable() -> std::expected<void, Refusal> override {
+    auto attach() -> std::expected<void, values::Rhino_error> override {
         this->Register();
-        this->Enable(TRUE);
-        return require(this->IsEnabled(), Refusal::declined);
+        return Sdk_watcher::attach();
     }
 
-    auto disable() -> void override {
-        this->Enable(FALSE);
-        this->UnRegister();
-    }
+    auto detach() -> void override { this->UnRegister(); }
 };
-
-auto start_classic_watcher(const Watch& watch) -> std::unique_ptr<Watcher> { return std::make_unique<Classic_watcher>(watch, watch.headless_documents(), watch.headless_application()); }
 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto classic_factory(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory> {
-    constexpr auto kinds = bits_between(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_event_kind_object_replaced);
-    return (kinds & bit_for(kind)) == 0U ? std::nullopt : std::optional{Watcher_factory{.kinds = kinds, .make = start_classic_watcher}};
-}
+auto application_watcher() -> std::unique_ptr<Watcher> { return std::make_unique<Application_watcher>(); }
 
 }

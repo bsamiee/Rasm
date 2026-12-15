@@ -3,9 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/core/runtime.h"
+#include "rhino/values/errors.h"
+#include "rhino/values/records.h"
 
-RASM_RHINO_BEGIN
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,11 +84,6 @@ typedef enum rasm_rhino_rendering_info : uint32_t {
     rasm_rhino_rendering_info_dithering,
     rasm_rhino_rendering_info_custom_reflective_environment,
     rasm_rhino_rendering_info_rhino_settings,
-    rasm_rhino_rendering_info_render_channels,
-    rasm_rhino_rendering_info_safe_frame,
-    rasm_rhino_rendering_info_ground_plane,
-    rasm_rhino_rendering_info_skylight,
-    rasm_rhino_rendering_info_sun,
     rasm_rhino_rendering_info_background_environment,
     rasm_rhino_rendering_info_custom_skylight_environment,
     rasm_rhino_rendering_info_gamma_linear_workflow,
@@ -108,13 +108,12 @@ typedef enum rasm_rhino_content_kind : uint32_t {
 typedef struct rasm_rhino_event {
     const rasm_rhino_uuid* _Nullable ids;
     const uint32_t* _Nullable numbers;
-    const uint16_t* _Nullable text;
     int32_t* _Nullable layers;
     size_t id_count;
     size_t number_count;
-    size_t text_count;
     size_t layer_count;
     size_t split;
+    rasm_rhino_text text;
     rasm_rhino_uuid id;
     rasm_rhino_event_kind kind;
     uint32_t document;
@@ -126,17 +125,22 @@ typedef struct rasm_rhino_event {
     uint8_t reserved[7];
 } rasm_rhino_event;
 
-typedef struct rasm_rhino_event_watcher_callbacks {
+typedef struct rasm_rhino_watch {
+    uint64_t kinds;
+    rasm_rhino_uuid subject;
+    rasm_rhino_headless_flags headless;
+    bool answers;
+    uint8_t reserved[3];
+} rasm_rhino_watch;
+
+typedef struct rasm_rhino_watch_callbacks {
     rasm_rhino_status (*on)(void* context, const rasm_rhino_event* event);
     void (*released)(void* context);
     void* context;
-    bool observe_inline;
-    uint8_t reserved[7];
-} rasm_rhino_event_watcher_callbacks;
+} rasm_rhino_watch_callbacks;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#pragma clang assume_nonnull end
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_events_watcher_register(
-    rasm_rhino_session* session, uint64_t kinds, rasm_rhino_headless_flags headless, rasm_rhino_uuid subject, rasm_rhino_event_watcher_callbacks callbacks, rasm_rhino_handle* handle);
-
-RASM_RHINO_END
+#ifdef __cplusplus
+}
+#endif

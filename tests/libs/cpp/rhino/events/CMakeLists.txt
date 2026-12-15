@@ -9,7 +9,7 @@ project(rasm-rhino-events-tests LANGUAGES CXX OBJCXX)
 add_executable(rasm-rhino-events-tests watcher_lifecycle_test.mm)
 target_link_libraries(
     rasm-rhino-events-tests
-    PRIVATE rasm-rhino-events rasm-rhino-core magic_enum::magic_enum rhino_sdk_cpp::RhMaterialEditor rhino_sdk_cpp::OpenImageIO
+    PRIVATE rasm-rhino-events rasm-rhino-values magic_enum::magic_enum rhino_sdk_cpp::RhMaterialEditor rhino_sdk_cpp::OpenImageIO
 )
 target_link_options(rasm-rhino-events-tests PRIVATE "SHELL:-framework Foundation" "SHELL:-framework CoreFoundation")
 set_target_properties(rasm-rhino-events-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
