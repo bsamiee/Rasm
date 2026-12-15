@@ -1,4 +1,5 @@
-using Rasm.RhinoCommon.Document.Tables;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Testing;
 using Xunit;
 
@@ -16,10 +17,10 @@ public sealed class RowPlanTests {
             new RowPlan<string, string>.Create("add"),
         ];
 
-        Assert.Equal(retained, Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, None).ThrowIfFail());
+        Assert.Equal(retained, RowPlan.Of(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, None).ThrowIfFail());
         Assert.All(Prune.Items, prune => Assert.Equal(retained.Add(new RowPlan<string, string>.Remove("drop", prune)),
-            Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, prune).ThrowIfFail()));
+            RowPlan.Of(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, prune).ThrowIfFail()));
 
-        _ = Expect.FailedReason(Rows.Plan(existing, ["dup", "DUP"], identity, identity, StringComparer.OrdinalIgnoreCase, None), RhinoReason.Repeated);
+        _ = Expect.FailedReason(RowPlan.Of(existing, ["dup", "DUP"], identity, identity, StringComparer.OrdinalIgnoreCase, None), RhinoReason.Repeated);
     }
 }

@@ -1,16 +1,15 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Files;
 using Rhino.Collections;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Persistence;
+namespace Rasm.RhinoCommon.Documents.Benchmarks.Attachments;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Persistence")]
 public class DictionaryCodecBenchmarks {
-    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_codec = ArchivableDictionaries.Json<HashMap<Guid, Guid>>("rasm.bench.assignments", version: 1);
+    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_codec = DictionaryCodec<HashMap<Guid, Guid>>.Json("rasm.bench.assignments", version: 1);
     private HashMap<Guid, Guid> _assignments = [];
     private ArchivableDictionary? _stored;
 
