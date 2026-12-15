@@ -4,11 +4,12 @@ using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 
-namespace Rasm.Imaging.Effects.Formation;
+namespace Rasm.Imaging.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -138,4 +139,11 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     }
 
     public EffectContext After(float mix, EffectContext context) => context.Shown(Device.IfNone(context.Display));
+}
+
+public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float Amount = 1f) : IEffect<OutputDither> {
+    public static OutputDither Default { get; } = new(Dither.WhiteNoise);
+
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+        => context.Depth.Bind(static depth => depth.Levels).Map(PixelPass (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(levels, Method, Amount)));
 }

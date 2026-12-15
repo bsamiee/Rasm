@@ -6,16 +6,6 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
-using Rasm.Imaging.Effects.Atmosphere;
-using Rasm.Imaging.Effects.Detail;
-using Rasm.Imaging.Effects.Film;
-using Rasm.Imaging.Effects.Formation;
-using Rasm.Imaging.Effects.Grading;
-using Rasm.Imaging.Effects.Optics;
-using Rasm.Imaging.Effects.Patterns;
-using Rasm.Imaging.Effects.Print;
-using Rasm.Imaging.Effects.Video;
-using Rasm.Imaging.Effects.Warping;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -147,7 +137,8 @@ file sealed class StackConverter(EffectCatalog catalog) : JsonConverter<EffectSt
         Seq<Either<StoredEffect, Effect>> entries = JsonElement.ParseValue(ref reader) is { ValueKind: JsonValueKind.Array } rows
             ? toSeq(rows.EnumerateArray()).Map((entry, at) => Entry(entry, at, options)).Strict()
             : throw new JsonException($"{nameof(EffectStack)} holds no array of entries");
-        return EffectStack.Validated(entries.Rights(), entries.Lefts()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
+        return EffectStack.Validated(entries.Choose(static entry => entry.ToOption()), entries.Choose(static entry => entry.Swap().ToOption()))
+            .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
     }
 
     public override void Write(Utf8JsonWriter writer, EffectStack value, JsonSerializerOptions options)
