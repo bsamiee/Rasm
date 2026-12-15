@@ -28,10 +28,10 @@ public sealed class Subtraction : IDefined<ObjectDefinition> {
 
     // --- [INPUTS]
 
-    public static IO<(Document Document, Component Component)> Placed(Seq<double> minuends, Seq<double> subtrahends)
+    public static IO<(Document Document, ModularHost<Subtraction> Component)> Placed(Seq<double> minuends, Seq<double> subtrahends)
         => from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
            from applied in DocumentEdit.Apply(document, ("Place", nameof(Subtraction)), new DocumentEdit.Place(new ObjectSource.Instance(new ModularHost<Subtraction>()), PointF.Empty))
-           from component in IO.lift(applied.Placed.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Subtraction))).Bind(static placed => Conversions.Cast<Component>(placed, nameof(Subtraction))))
+           from component in IO.lift(applied.Placed.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Subtraction))).Bind(static placed => Conversions.Cast<ModularHost<Subtraction>>(placed, nameof(Subtraction))))
            from fed in IO.lift(() => {
                component.Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(minuends, [], []);
                component.Parameters.Input(1).PersistentDataWeak = Garden.ITreeFromList(subtrahends, [], []);

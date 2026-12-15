@@ -30,14 +30,6 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="UUIDNext" />
-    </ItemGroup>
-
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
     </ItemGroup>

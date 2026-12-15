@@ -7,6 +7,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Linguistic;
 using Grasshopper2.Types.Numeric;
+using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Ports;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
@@ -23,9 +24,9 @@ public sealed record Iteration<TInput>(TInput Input, Solving At) where TInput : 
 public sealed record Once<T>(T Value) where T : notnull;
 
 public sealed record Pinned<TPin, T>(Option<T> Value) where TPin : Pin<T>, new() where T : notnull {
-    internal static Guid Pin { get; } = new TPin().PinTypeId;
+    private static Guid Pin { get; } = new TPin().PinTypeId;
 
-    internal static Pinned<TPin, T> Read(IDataAccess access) => new(Conversions.Present(access.GetItem(Pin, out T value), value));
+    internal static Inlet Inlet { get; } = new([], static at => new Pinned<TPin, T>(at.Pinned<T>(Pin))) { Pins = [Pin] };
 }
 
 public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
@@ -67,18 +68,23 @@ public sealed class Solving {
 
     internal Fin<int> Located(Port port, Side side)
         => Conversions.Cast<Component>(Owner, Owner.InstanceId)
-            .Bind(component => toSeq(side is Side.Input ? component.Parameters.Inputs : component.Parameters.Outputs)
-                .Map(static (parameter, index) => (Parameter: parameter, Index: index))
-                .Find(row => string.Equals(row.Parameter.CustomValues.Get(Wire.KeyName, string.Empty), port.Key.ToString(), StringComparison.Ordinal))
-                .Map(static row => row.Index)
-                .ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side))));
+            .Bind(component => Wire.Found(component, side, port.Key).Map(static row => row.Index).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side))));
 
     internal Seq<int> Repeated(GrasshopperIO.Name key)
-        => Optional(Owner as Component).ToSeq()
+        => Conversions.Cast<Component>(Owner, Owner.InstanceId).ToSeq()
             .Bind(component => toSeq(component.Parameters.Inputs).Map(static (parameter, index) => (Parameter: parameter, Index: index)))
-            .Filter(row => row.Parameter.CustomValues.Get(Wire.KeyName, string.Empty).StartsWith(key.ToString() + "#", StringComparison.Ordinal))
+            .Filter(row => Wire.Repeats(row.Parameter, key))
             .Map(static row => row.Index)
             .Strict();
+
+    internal Option<T> Pinned<T>(Guid id) where T : notnull
+        => Conversions.Present(Access.GetItem(id, out T value), value)
+            || (Owner is IPinCushion cushion ? Valued<T>(cushion.Pins, id) : None);
+
+    private static Option<T> Valued<T>(Pins pins, Guid id) where T : notnull {
+        pins.GetPin(id, out IParameter pin);
+        return pin is IValuePin<T> valued ? Some(valued.Value) : None;
+    }
 
     internal object? Kept<T>(string key, Once<T> value) where T : notnull {
         Access.CustomData.Set(key, value);
@@ -89,7 +95,7 @@ public sealed class Solving {
 
     public bool Changed<TOwner, TMember>(Expression<Func<TOwner, TMember>> member)
         => Ports.Inputs
-            .Filter(port => port.Key.ToString() is var held && (string.Equals(held, PortSet.Keyed(member), StringComparison.Ordinal) || held.EndsWith(PortSet.Keyed(member), StringComparison.Ordinal)))
+            .Filter(port => PortSet.Matches(port.Key, PortSet.Keyed(member)))
             .Exists(port => Located(port, Side.Input).Exists(Access.HasInputChanged));
 
     internal Fin<Conditions> Conditions

@@ -65,9 +65,7 @@ public sealed record Port<T> : Port where T : notnull {
             Placement.Panel => Some(Default.ToFin(Fault.Of(RhinoReason.Missing, Key))
                 .Bind(fallback => ObjectValue.Of(at.Owner, Key, fallback, Nomen).Read.RunSafe())
                 .Map(static object (value) => Garden.Pear(value))),
-            Placement.Pinned { Pin: var pin } => Some(at.Access.GetItem(pin, out T value)
-                ? Fin.Succ<object>(Garden.Pear(value))
-                : Default.ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object (value) => Garden.Pear(value))),
+            Placement.Pinned { Pin: var pin } => Some((at.Pinned<T>(pin) || Default).ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object (value) => Garden.Pear(value))),
             Placement.Repeated => Some(at.Repeated(Key)
                 .Traverse(index => Wire.Read(at, index, this with { Access = Access.Item }).Bind(held => Conversions.Cast<Pear<T>>(held, Key)))
                 .As()

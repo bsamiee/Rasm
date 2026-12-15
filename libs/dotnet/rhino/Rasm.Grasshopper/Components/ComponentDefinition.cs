@@ -26,6 +26,13 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
 
     public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull => new(id, static (Pear<T> value) => value.Item);
 
+    internal override (int Inputs, int Outputs) Sides {
+        get {
+            PortSet ports = Ports(PortSet.Of(Solve));
+            return (ports.Inputs.Count, ports.Outputs.Count);
+        }
+    }
+
     internal override Fin<Type> Host(Type marker)
         => Ports(PortSet.Of(Solve)) switch {
             { Unresolved.IsEmpty: false } ports => Fault.Of(RhinoReason.Missing, marker, inner: Error.Many(ports.Unresolved)),

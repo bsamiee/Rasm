@@ -9,10 +9,10 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Toolbar;
 using GrasshopperIO;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.UI.Editing.Properties;
 
 namespace Rasm.Grasshopper.Objects;
 
@@ -28,9 +28,11 @@ public abstract record ObjectDefinition(Guid Id) {
 
     internal abstract Fin<Type> Host(Type marker);
 
+    internal virtual (int Inputs, int Outputs) Sides => (1, 1);
+
     internal Nomen Named(Type marker)
         => Nomen.IfNone(() => new Grasshopper2.UI.Nomen(
-                PortSet.Worded(marker.Name),
+                StateShape.Worded(marker.Name),
                 Optional(marker.GetCustomAttribute<DescriptionAttribute>()).Map(static held => held.Description).IfNone(string.Empty),
                 string.Empty,
                 Optional(marker.Namespace).Bind(static space => toSeq(space.Split('.')).Last).IfNone(string.Empty)))

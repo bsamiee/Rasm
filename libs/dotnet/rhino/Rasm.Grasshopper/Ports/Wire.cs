@@ -1,10 +1,14 @@
+using System.Globalization;
+using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
+using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Types;
 using Rasm.RhinoCommon.Documents;
+using GrasshopperIO;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Ports;
@@ -13,6 +17,7 @@ namespace Rasm.Grasshopper.Ports;
 
 public abstract record Wire {
     internal const string KeyName = "Port.Key";
+    private const char Repeat = '#';
 
     internal abstract Type Item { get; }
 
@@ -21,6 +26,19 @@ public abstract record Wire {
     internal abstract Fin<object> Read(Solving at, int index, Port port);
 
     internal abstract Unit Write(Solving at, int index, Port port, object? value);
+
+    // --- [KEYS]
+
+    internal static string Keyed(IDocumentObject parameter) => parameter.CustomValues.Get(KeyName, string.Empty);
+
+    internal static Option<(IParameter Parameter, int Index)> Found(Component owner, Side side, Name key)
+        => toSeq(side is Side.Input ? owner.Parameters.Inputs : owner.Parameters.Outputs)
+            .Map(static (parameter, index) => (Parameter: parameter, Index: index))
+            .Find(row => string.Equals(Keyed(row.Parameter), key.ToString(), StringComparison.Ordinal));
+
+    internal static Name Repeated(Name key, int index) => new(string.Create(CultureInfo.InvariantCulture, $"{key}{Repeat}{index}"));
+
+    internal static bool Repeats(IDocumentObject parameter, Name key) => Keyed(parameter).StartsWith(key.ToString() + Repeat, StringComparison.Ordinal);
 }
 
 public record Wire<T> : Wire where T : notnull {

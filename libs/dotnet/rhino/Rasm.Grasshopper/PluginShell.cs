@@ -4,10 +4,8 @@ using Grasshopper2.Doc.Migration;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
 using Rasm.Grasshopper.Canvases;
-using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
 using Rasm.Grasshopper.Types;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
@@ -64,15 +62,15 @@ public static class PluginShell {
     private static IO<Unit> Harvested(Plugin host, Assembly body, Fin<GrasshopperDefinition> declared)
         => from id in IO.lift(Conversions.Identified(body))
            from loaded in InstalledPlugIns.Load(new PlugInReference.Keyed(id), new LoadOptions())
-           from definition in IO.lift(declared)
-           from registered in IO.lift(() => Registered(body, Some(host)).Iter(static row => row.IfFail(static error => Session.Failed(error))))
+           from reported in IO.lift(() => declared.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error)))
+           from registered in IO.lift(() => Registered(body, Some(host)).Iter(static row => row.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error))))
            select unit;
 
     private static IO<Unit> Opened(GrasshopperDefinition definition)
         => from loaded in definition.Loaded
            from themes in definition.Themes.MapM(static theme => theme.Install)
            from ready in Readiness.Reached(LoadState.Editor)
-           from attached in EditorExtension.Opened(editor => EditorExtension.Attach(editor, definition.Editor) >> CanvasExtension.Attach(editor.Canvas, definition.Canvas))
+           from attached in EditorExtension.Opened(editor => EditorExtension.Attach(editor, definition.Editor).Bind(_ => CanvasExtension.Attach(editor.Canvas, definition.Canvas)))
            select unit;
 
     // --- [REGISTRATION]
@@ -102,10 +100,7 @@ public static class PluginShell {
 
     private static Fin<Type> Formed(ObjectDefinition definition, Type host)
         => (from former in definition.Formerly
-            let sides = Optional(definition as ComponentDefinition)
-                .Map(static component => component.Ports(PortSet.Of(component.Solve)))
-                .Map(static ports => (Inputs: ports.Inputs.Count, Outputs: ports.Outputs.Count))
-                .IfNone((Inputs: 1, Outputs: 1))
+            let sides = definition.Sides
             select former switch {
                 Former.Identity { Id: var id } => Fault.Unless(GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) == host, RhinoReason.Taken, (host, id)),
                 Former.Grasshopper1 { ComponentId: var gh1, Rule: var rule } => Fault.Unless(

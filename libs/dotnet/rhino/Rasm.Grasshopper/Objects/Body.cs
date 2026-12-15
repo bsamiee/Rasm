@@ -84,21 +84,24 @@ public sealed record Body(params Seq<BodyPart> Parts) {
     // --- [RESPONSES]
 
     internal Unit Respond(IAttributes attributes, Responses responder, Seq<BodyFace> faces, Func<RectangleF> box) {
+        Seq<Responses> responders = faces.Choose(static face => face.Responder).Map(static held => held.Responder).Strict();
         Func<PointF, Option<Responses>> inside = point => Boxes(faces, box()).Find(row => row.Box.Contains(point)).Bind(static row => row.Face.Responder).Map(static held => held.Responder);
-        responder.MouseDownHook += args => inside(args.ContentLocation).Map(target => target.MouseDown(args)).IfNone(Response.Ignored);
-        responder.MouseSingleClickHook += args => inside(args.ContentLocation).Map(target => target.MouseSingleClick(args)).IfNone(Response.Ignored);
-        responder.MouseDoubleClickHook += args => inside(args.ContentLocation).Map(target => target.MouseDoubleClick(args)).IfNone(Response.Ignored);
-        responder.MouseWheelHook += args => inside(args.ContentLocation).Map(target => target.MouseWheel(args)).IfNone(Response.Ignored);
-        responder.MouseDragHook += args => inside(args.ContentLocation).Map(target => target.MouseDrag(args)).IfNone(Response.Ignored);
-        responder.MouseUpHook += args => inside(args.ContentLocation).Map(target => target.MouseUp(args)).IfNone(Response.Ignored);
+        Func<Func<Responses, ResponseMouseArgs, Response>, Func<ResponseMouseArgs, Response>> pointed = send => args => inside(args.ContentLocation).Map(target => send(target, args)).IfNone(Response.Ignored);
+        Func<Func<Responses, Response>, Response> focused = send => responders.Find(static held => held.HasFocus).Map(send).IfNone(Response.Ignored);
+        responder.MouseDownHook += pointed(static (target, args) => target.MouseDown(args));
+        responder.MouseSingleClickHook += pointed(static (target, args) => target.MouseSingleClick(args));
+        responder.MouseDoubleClickHook += pointed(static (target, args) => target.MouseDoubleClick(args));
+        responder.MouseWheelHook += pointed(static (target, args) => target.MouseWheel(args));
+        responder.MouseDragHook += pointed(static (target, args) => target.MouseDrag(args));
+        responder.MouseUpHook += pointed(static (target, args) => target.MouseUp(args));
         responder.MouseOverHook += args => inside(args.ContentLocation).Iter(target => target.MouseOver(args));
-        responder.MouseLeaveHook += () => faces.Choose(static face => face.Responder).Iter(static held => held.Responder.MouseLeave());
-        responder.KeyDownHook += args => faces.Choose(static face => face.Responder).Find(static held => held.Responder.HasFocus).Map(held => held.Responder.KeyDown(args)).IfNone(Response.Ignored);
-        responder.KeyUpHook += args => faces.Choose(static face => face.Responder).Find(static held => held.Responder.HasFocus).Map(held => held.Responder.KeyUp(args)).IfNone(Response.Ignored);
-        responder.TextInputHook += args => faces.Choose(static face => face.Responder).Find(static held => held.Responder.HasFocus).Map(held => held.Responder.TextInput(args)).IfNone(Response.Ignored);
-        responder.RotationHook += args => faces.Choose(static face => face.Responder).Find(static held => held.Responder.HasFocus).Map(held => held.Responder.Rotation(args)).IfNone(Response.Ignored);
-        responder.GotFocus += (_, _) => faces.Choose(static face => face.Responder).Iter(static held => held.Responder.HasFocus = true);
-        responder.LostFocus += (_, _) => faces.Choose(static face => face.Responder).Iter(static held => held.Responder.HasFocus = false);
+        responder.MouseLeaveHook += () => responders.Iter(static held => held.MouseLeave());
+        responder.KeyDownHook += args => focused(held => held.KeyDown(args));
+        responder.KeyUpHook += args => focused(held => held.KeyUp(args));
+        responder.TextInputHook += args => focused(held => held.TextInput(args));
+        responder.RotationHook += args => focused(held => held.Rotation(args));
+        responder.GotFocus += (_, _) => responders.Iter(static held => held.HasFocus = true);
+        responder.LostFocus += (_, _) => responders.Iter(static held => held.HasFocus = false);
         return Resizable
             ? CanvasDrag.Attach(responder, static () => Optional(Editor.Instance?.Canvas), point => Resizing(attributes, faces, box(), point))
             : unit;
