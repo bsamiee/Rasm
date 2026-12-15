@@ -18,13 +18,11 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     public Option<Bound<SessionLayout>> Layout { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
-    private Seq<Tool<TState>> Shown => Declared.Tools.Filter(tool => State.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
-
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => (Open.Value.Bind(key => Shown.Find(tool => Keyed(tool) == key)) || Shown.Head).Match(
-            Some: tool => Shown.Count > 1 ? new Fitted(Paneled(tool, Some(Switcher)), Switcher) { Along = PhysicalAxis.Horizontal } : Paneled(tool, None),
+        => Declared.Page(State, Open.Value).Match(
+            Some: tool => Declared.Shown(State).Count > 1 ? new Fitted(Paneled(tool, Some(Switcher)), Switcher) { Along = PhysicalAxis.Horizontal } : Paneled(tool, None),
             None: () => new Layers { Style = new(StyleRole.Panel) });
 
     private View Paneled(Tool<TState> tool, Option<View> switcher)
@@ -34,7 +32,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                     ? switcher.ToSeq().Add(Body(tool))
                     : Seq(Body(tool)) + switcher.ToSeq()).Grown,
             new Flex(PhysicalAxis.Vertical, new Layers().Grown, new Layers { Style = new(StyleRole.Wash) }.Stretched(PhysicalAxis.Horizontal)).Grown) {
-            Style = new(StyleRole.Panel) { Tint = tool.Hue },
+            Style = new(StyleRole.Panel) { Tint = State.Targets.Head.Bind(tool.Hue) },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
         }.Grown;
 
@@ -43,7 +41,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             Title(tool),
             .. Query.Map(query => new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } }).ToSeq(),
             new Scroll(PhysicalAxis.Vertical, new Form<TState>(State, tool.Groups.IsEmpty ? Group.Derived<TState>() : tool.Groups) {
-                Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(Keyed(tool))),
+                Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(tool.Key)),
                 Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
                 Filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything),
                 Pictures = Pictures,
@@ -64,15 +62,13 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
 
     private View Switcher
         => Declared.Switcher.Arrangement switch {
-            Arrangement.List => new Menu<TState>(Shown.Map(tool => (Row<TState>)new Operation<TState>(_ => Open.Write(EditPhase.Commit, Keyed(tool))) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help }), State),
+            Arrangement.List => new Menu<TState>(Declared.Shown(State).Map(tool => (Row<TState>)new Operation<TState>(_ => Open.Write(EditPhase.Commit, tool.Key)) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help }), State),
             Arrangement.Icons or Arrangement.Tabs or Arrangement.Form or Arrangement.Line or Arrangement.Outline or Arrangement.Table or Arrangement.Frames or Arrangement.Gallery
-                => new Tabs(Shown.Map(Keyed), key => Shown.Find(tool => Keyed(tool) == key).Map(static tool => new Item<Key>(tool.Name) { Icon = tool.Icon, Note = tool.Help }).IfNone(() => new Item<Key>(key.Identifier)), Open) {
+                => new Tabs(Declared.Shown(State).Map(static tool => tool.Key), key => Declared.Shown(State).Find(tool => tool.Key == key).Map(static tool => new Item<Key>(tool.Name) { Icon = tool.Icon, Note = tool.Help }).IfNone(() => new Item<Key>(key.Identifier)), Open) {
                     Axis = Declared.Switcher.Side.Map(near: PhysicalAxis.Vertical, far: PhysicalAxis.Vertical, top: PhysicalAxis.Horizontal, bottom: PhysicalAxis.Horizontal),
                     Style = new(StyleRole.Switcher),
                 },
         };
-
-    private static Key Keyed(Tool<TState> tool) => new Key.Named(tool.Name);
 }
 
 public sealed record EdgeHandle(Bound<PanelState> Panel, Side Side) : View.Component {

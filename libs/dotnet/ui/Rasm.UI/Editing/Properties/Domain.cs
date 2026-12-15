@@ -1,5 +1,4 @@
 using System.Linq.Expressions;
-using System.Reflection;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 
@@ -25,29 +24,26 @@ public closed record Domain<T> where T : notnull {
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => Scale.Free.Dimension,
     };
 
-    internal static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossed { get; } = Crossing();
+    internal static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossed { get; } = typeof(T) switch {
+        { IsEnum: false } number when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
+            => (Reading(Expression.Convert(s_held, typeof(double))), Guarded(Making<T>(Cast(number)))),
+        { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
+            => (static held => ((UnitsNet.IQuantity)held).Based, Guarded(Unitized)),
+        { } span when span == typeof(NodaTime.Duration)
+            => (Reading(Expression.Invoke((Expression<Func<NodaTime.Duration, double>>)(static held => held.TotalSeconds), s_held)),
+                Guarded(Making<T>(Expression.Call(((Func<double, NodaTime.Duration>)NodaTime.Duration.FromSeconds).Method, s_given)))),
+        { } wrapped => StateShape.Keyed(wrapped)
+            .Filter(static keyed => Type.GetTypeCode(keyed.Key) is >= TypeCode.SByte and <= TypeCode.Decimal)
+            .Bind(keyed => StateShape.Validating(wrapped)
+                .Find(factory => factory.GetParameters() is [{ ParameterType: var key }] && key == keyed.Key)
+                .Map(factory => (
+                    Reading(Expression.Convert(Expression.Call(s_held, keyed.Read), typeof(double))),
+                    Guarded(Making<Fin<T>>(Expression.Call(factory, Cast(keyed.Key))))))),
+    };
 
     internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));
 
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
-
-    private static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossing()
-        => typeof(T) switch {
-            { IsEnum: false } number when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
-                => (Reading(Expression.Convert(s_held, typeof(double))), Guarded(Making<T>(Cast(number)))),
-            { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
-                => (static held => ((UnitsNet.IQuantity)held).Based, Guarded(Unitized)),
-            { } span when span == typeof(NodaTime.Duration)
-                => (Reading(Expression.Invoke((Expression<Func<NodaTime.Duration, double>>)(static held => held.TotalSeconds), s_held)),
-                    Guarded(Making<T>(Expression.Call(((Func<double, NodaTime.Duration>)NodaTime.Duration.FromSeconds).Method, s_given)))),
-            { } wrapped => StateShape.Keyed(wrapped)
-                .Filter(static keyed => Type.GetTypeCode(keyed.Key) is >= TypeCode.SByte and <= TypeCode.Decimal)
-                .Bind(keyed => Optional(wrapped.GetMethod(nameof(Fraction.Validated), BindingFlags.Public | BindingFlags.Static, [keyed.Key]))
-                    .Filter(static factory => factory.ReturnType == typeof(Fin<T>))
-                    .Map(factory => (
-                        Reading(Expression.Convert(Expression.Call(s_held, keyed.Read), typeof(double))),
-                        Guarded(Making<Fin<T>>(Expression.Call(factory, Cast(keyed.Key))))))),
-        };
 
     private static Func<T, double> Reading(Expression body) => Expression.Lambda<Func<T, double>>(body, s_held).Compile();
 

@@ -29,6 +29,8 @@ public closed partial record StateShape {
     private static readonly AtomHashMap<Type, StateShape> s_shapes = AtomHashMap<Type, StateShape>();
     private static readonly AtomHashMap<Type, HashMap<Key, Func<object, object>>> s_rules = AtomHashMap<Type, HashMap<Key, Func<object, object>>>();
     private static readonly AtomHashMap<Type, Opener> s_openers = AtomHashMap<Type, Opener>();
+    private static readonly AtomHashMap<Type, Option<(MethodBase Make, Seq<StateMember> Parameters)>> s_makers = AtomHashMap<Type, Option<(MethodBase Make, Seq<StateMember> Parameters)>>();
+    private static readonly Boxing s_boxing = new();
     private static readonly ReflectionTypeShapeProvider s_provider = ReflectionTypeShapeProvider.Default;
     private static readonly ParameterExpression s_owner = Expression.Parameter(typeof(object));
     private static readonly ParameterExpression s_value = Expression.Parameter(typeof(object));
@@ -79,10 +81,8 @@ public closed partial record StateShape {
             IUnionTypeShape { UnionCases: var cases } => Cased(type, toSeq(cases).Map(static held => held.UnionCaseType.Type)),
             IObjectTypeShape when Closed(type) is { IsEmpty: false } cases => Cased(type, cases),
             IObjectTypeShape { Constructor.Parameters: { Count: > 0 } parameters, Properties: var properties } owner
-                when parameters.All(parameter => properties.Any(property => string.Equals(property.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)))
-                => new Record(toSeq(properties)
-                    .Filter(static property => property is { HasGetter: true, IsGetterPublic: true })
-                    .Map(property => Membered(owner, property))) { Type = type },
+                when parameters.All(parameter => properties.Any(property => Same(property.Name, parameter.Name)))
+                => new Record(Exposed(owner).Map(property => Membered(owner, property))) { Type = type },
             _ => new Value(Type.GetTypeCode(type) switch {
                 >= TypeCode.SByte and <= TypeCode.UInt64 => Scale.Count.Dimension,
                 >= TypeCode.Single and <= TypeCode.Decimal => Scale.Free.Dimension,
@@ -145,7 +145,7 @@ public closed partial record StateShape {
 
     private static StateMember Membered(IObjectTypeShape owner, IPropertyShape property) {
         Option<IParameterShape> parameter = Optional(owner.Constructor)
-            .Bind(held => toSeq(held.Parameters).Find(candidate => string.Equals(candidate.Name, property.Name, StringComparison.OrdinalIgnoreCase)));
+            .Bind(held => toSeq(held.Parameters).Find(candidate => Same(property.Name, candidate.Name)));
         Option<MemberInfo> info = Optional(property.MemberInfo);
         return new(new Key.Named(property.Name), Titled(Stated<DisplayAttribute>(property, parameter), property.Name), Of(property.PropertyType.Type)) {
             Help = Stated<DescriptionAttribute>(property, parameter).Map(static held => held.Description),
@@ -160,7 +160,7 @@ public closed partial record StateShape {
                 .Map(member => Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.MakeMemberAccess(Expression.Convert(s_owner, owner.Type), member), typeof(object)), s_owner).Compile())
                 .Map<Func<object, Option<object>>>(static read => held => Optional(read(held)))
                 .IfNone(static _ => None),
-            Written = info.Bind(member => Cloned(owner.Type, member) || Rebuilt(owner.Type, member)),
+            Written = info.Bind(member => Cloned(owner.Type, member) || Rebuilt(owner, member)),
             Range = Stated<RangeAttribute>(property, parameter)
                 .Map(static held => (Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))),
         };
@@ -195,21 +195,63 @@ public closed partial record StateShape {
                s_owner, s_value).Compile()
            select new Func<object, object, Fin<object>>((subject, value) => made(subject, value));
 
-    private static Option<Func<object, object, Fin<object>>> Rebuilt(Type owner, MemberInfo member)
-        => toSeq(owner.GetMethods(BindingFlags.Public | BindingFlags.Static))
-            .Find(method => string.Equals(method.Name, nameof(Fraction.Validated), StringComparison.Ordinal) && method.ReturnType == typeof(Fin<>).MakeGenericType(owner))
-            .Bind(factory => toSeq(factory.GetParameters())
-                .Traverse(parameter => Optional(parameter.Name).Bind(name => string.Equals(name, member.Name, StringComparison.OrdinalIgnoreCase)
-                    ? Some<Expression>(Expression.Convert(s_value, parameter.ParameterType))
-                    : toSeq(owner.GetMember(name, MemberTypes.Property | MemberTypes.Field, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)).Head
-                        .Map<Expression>(held => Expression.Convert(Expression.MakeMemberAccess(Expression.Convert(s_owner, owner), held), parameter.ParameterType))))
-                .As()
-                .Map(arguments => Expression.Lambda<Func<object, object, Fin<object>>>(
-                    Expression.Call(((Func<Fin<object>, Fin<object>>)Boxed).Method.GetGenericMethodDefinition().MakeGenericMethod(owner), Expression.Call(factory, arguments)),
-                    s_owner,
-                    s_value).Compile()));
+    private static Option<Func<object, object, Fin<object>>> Rebuilt(IObjectTypeShape owner, MemberInfo member)
+        => Made(Constructing(owner.Type), parameter => Exposed(owner).Find(property => Same(property.Name, parameter.Name)))
+            .Filter(made => made.Parameters.Exists(property => string.Equals(property.Name, member.Name, StringComparison.Ordinal)))
+            .Map(_ => new Func<object, object, Fin<object>>((subject, value) => Of(owner.Type).Built(held => (held.Key == new Key.Named(member.Name)) switch {
+                true => Some(value),
+                false => held.Read(subject),
+            })));
 
-    private static Fin<object> Boxed<T>(Fin<T> made) where T : notnull => made.Map(static object (held) => held);
+    // --- [CONSTRUCTION]
+
+    public Fin<object> Built(Func<StateMember, Option<object>> member)
+        => from maker in Maker.ToFin(Fault.Of(UIReason.Missing, Type))
+           from arguments in maker.Parameters.Traverse(held => Argued(held, member(held))).As()
+           from made in maker.Make switch {
+               ConstructorInfo constructor => Try.lift(() => constructor.Invoke(BindingFlags.DoNotWrapExceptions, binder: null, [.. arguments], CultureInfo.InvariantCulture)).Run(),
+               MethodBase factory => Try.lift(() => factory.Invoke(obj: null, BindingFlags.DoNotWrapExceptions, binder: null, [.. arguments], CultureInfo.InvariantCulture)).Run()
+                   .Bind(Read(s_boxing).Opened),
+           }
+           select made;
+
+    internal static Seq<MethodInfo> Validating(Type type)
+        => toSeq(type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Where(method => string.Equals(method.Name, nameof(Fraction.Validated), StringComparison.Ordinal) && method.ReturnType == typeof(Fin<>).MakeGenericType(type))
+            .OrderByDescending(static method => method.GetParameters().Length));
+
+    private Option<(MethodBase Make, Seq<StateMember> Parameters)> Maker
+        => s_makers.Find(Type).IfNone(() => s_makers.FindOrAdd(Type, this switch {
+            Record { Members: var members } => Made(Constructing(Type), parameter => members.Find(held => held.Key is Key.Named { Name: var name } && Same(name, parameter.Name))),
+            Value => Made(Validating(Type).Map(static MethodBase (factory) => factory), static parameter => Optional(parameter.Name).Map(name =>
+                new StateMember(new Key.Named(name), Titled(Optional(parameter.GetCustomAttribute<DisplayAttribute>()), name), Of(parameter.ParameterType)) {
+                    Default = Some(parameter).Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue)),
+                })),
+            Choice or Cases or Sequence or Maybe => None,
+        }));
+
+    private static Seq<MethodBase> Constructing(Type type)
+        => Validating(type).Map(static MethodBase (factory) => factory)
+            + toSeq(type.GetConstructors().OrderByDescending(static constructor => constructor.GetParameters().Length)).Map(static MethodBase (constructor) => constructor);
+
+    private static Option<(MethodBase Make, Seq<TMember> Parameters)> Made<TMember>(Seq<MethodBase> makers, Func<ParameterInfo, Option<TMember>> parameter)
+        => makers.Choose(make => toSeq(make.GetParameters()).Traverse(held => parameter(held)).As().Map(parameters => (Make: make, Parameters: parameters))).Head;
+
+    private static Fin<object> Argued(StateMember member, Option<object> given)
+        => given
+            .Map(value => ((member.Shape, member.Shape.Type.IsInstanceOfType(value)) switch {
+                (_, true) => Some(value),
+                (Maybe { Inner: var inner }, false) when inner.Type.IsInstanceOfType(value) => Some(inner.Read(s_boxing).Wrapped(value)),
+                (_, false) => Option<object>.None,
+            }).ToFin(Fault.Of(UIReason.Unfit, member.Name)))
+            .IfNone(() => (member.Shape switch {
+                Maybe { Inner: var inner } => Some(inner.Read(s_boxing).Empty),
+                Value or Choice or Record or Cases or Sequence => member.Default,
+            }).ToFin(Fault.Of(UIReason.Missing, member.Name)));
+
+    private static Seq<IPropertyShape> Exposed(IObjectTypeShape owner) => toSeq(owner.Properties).Filter(static property => property is { HasGetter: true, IsGetterPublic: true });
+
+    private static bool Same(string name, string? other) => string.Equals(name, other, StringComparison.OrdinalIgnoreCase);
 
     internal static Option<Func<object, Option<object>>> Factored(Type owner, Type key)
         => from factory in toSeq(owner.GetInterfaces())
@@ -243,6 +285,19 @@ public closed partial record StateShape {
 
     private sealed record Opener<T> : Opener where T : notnull {
         internal override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
+    }
+
+    private sealed record Boxed(Func<object, object> Wrapped, object Empty, Func<object?, Fin<object>> Opened);
+
+    private sealed record Boxing : IShapeReader<Boxed> {
+        public Boxed Read<T>() where T : notnull
+            => new(
+                static held => Some((T)held),
+                Option<T>.None,
+                static made => made switch {
+                    Fin<T> outcome => outcome.Map(static object (held) => held),
+                    _ => Fault.Of(UIReason.Unfit, typeof(T)),
+                });
     }
 
     // --- [CASES]

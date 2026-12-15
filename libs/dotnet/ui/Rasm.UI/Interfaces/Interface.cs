@@ -24,6 +24,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
+    public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
     public Place ToolsAt { get; init; } = new Place.Panel();
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Switcher Switcher { get; init; } = new();
@@ -61,9 +62,21 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
                 .Choose(static row => row switch {
                     Field<TState> held => held.Form.Map(form => Fault.Unless(form.Takes(held.Read(s_opened).Shape), UIReason.Unfit, held.Name.IfNone(held.Property.Name))),
                     Command<TState> or Display<TState> or Group<TState> => Option<Fin<Unit>>.None,
-                }))
+                })
+            + Panes.Bind(static pane => pane.Tools)
+                .Filter(name => !Tools.Exists(tool => string.Equals(tool.Name, name, StringComparison.Ordinal)))
+                .Map(static Fin<Unit> (name) => Fault.Of(UIReason.Missing, name)))
             .Traverse(static check => check).As()
             .Map(_ => this);
+
+    // --- [PAGES]
+
+    internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
+
+    internal Option<Tool<TState>> Page(Snapshot<TState> snapshot, Option<Key> chosen) => chosen.Bind(key => Shown(snapshot).Find(tool => tool.Key == key)) || Shown(snapshot).Head;
+
+    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
+        => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(name => string.Equals(name, tool.Name, StringComparison.Ordinal)));
 
     private Seq<Seq<Row<TState>>> Placed
         => Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
@@ -105,15 +118,18 @@ public sealed record Switcher {
 }
 
 public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
-    public Option<Hue> Hue { get; init; }
+    public Func<TState, Option<Hue>> Hue { get; init; } = static _ => None;
     public Option<Icon> Icon { get; init; }
     public Option<string> Help { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
+
+    public Key Key => new Key.Named(Name);
 }
 
 public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) where TState : notnull {
     public Option<Field<TState, bool>> Open { get; init; }
+    public Seq<string> Tools { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
     public Option<Tier> Tier { get; init; }

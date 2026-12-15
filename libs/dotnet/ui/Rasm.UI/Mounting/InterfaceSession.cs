@@ -9,6 +9,7 @@ using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Parts;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -118,7 +119,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            from context in IO.syncContext
            let session = new InterfaceSession<TState>(host, layout, checkd, clock, context, new Held(
                Mount.Over(stage, theme, appearance.Shaping),
-               new SessionState(kept.Head.IfNone(() => new SessionLayout(checkd.Tools.Head.Map(static tool => (Key)new Key.Named(tool.Name)).IfNone(s_tools)))),
+               new SessionState(kept.Head.IfNone(() => new SessionLayout(checkd.Tools.Head.Map(static tool => tool.Key).IfNone(s_tools)))),
                snapshot))
            from shown in session.Stepped(held => session.Reshown(held, held.State))
            from listened in host.Listen(session.Answered)
@@ -300,8 +301,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Seq<PaneContent> Panes(Held held, SessionState state)
         => state.Hidden switch {
             true => [],
-            false => Tools(held, state.Layout)
-                + _declared.Panes.Filter(pane => held.Snapshot.Targets.Head.Exists(pane.Shown) && Opened(held.Snapshot, pane)).Map(pane => Kept(new PaneContent(
+            false => Received(held.Snapshot, Tools(held, state.Layout)
+                + _declared.Panes.Filter(pane => held.Snapshot.Targets.Head.Exists(pane.Shown) && Opened(held.Snapshot, pane) && _declared.Shows(pane, held.Snapshot, state.Layout.Tool)).Map(pane => Kept(new PaneContent(
                     new Key.Named(pane.Name),
                     pane.Place,
                     pane.Tier.IfNone(Tier.Card),
@@ -309,7 +310,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                     Width = pane.Width,
                     Entrance = pane.Entrance,
                     Captured = pane.Captured,
-                }, state.Layout))
+                }, state.Layout)))
                 + held.Toasts.IsEmpty switch {
                     true => [],
                     false => Seq(new PaneContent(s_notices, _declared.NoticesAt, Tier.Card,
@@ -336,9 +337,15 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 undocked: static held => held.Session.Kept(new PaneContent(s_tools, new Place.Floating(UnitPoint.Center) { Movable = true }, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)), held.Layout),
                 collapsed: static held => new PaneContent(s_tools, new Place.Beside(), Tier.Strip, new View.Flex(PhysicalAxis.Vertical,
                     new EdgeHandle(held.Session.Bounded(new Key.Named(nameof(SessionLayout.Panel)), held.Layout.Panel, static (next, panel) => next with { Panel = panel }), Side.Near),
-                    new Strip<TState>(held.Session._declared.Tools.Filter(tool => held.Shown.Snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true)).Map(tool => (Row<TState>)(Row.Run<TState>(tool.Name, _ =>
-                        held.Session.Relaid(next => next with { Tool = new Key.Named(tool.Name), Panel = PanelState.Docked })) with { Icon = tool.Icon, Help = tool.Help })), held.Shown.Snapshot))))],
+                    new Strip<TState>(held.Session._declared.Shown(held.Shown.Snapshot).Map(tool => (Row<TState>)(Row.Run<TState>(tool.Name, _ =>
+                        held.Session.Relaid(next => next with { Tool = tool.Key, Panel = PanelState.Docked })) with { Icon = tool.Icon, Help = tool.Help })), held.Shown.Snapshot))))],
         };
+
+    private Seq<PaneContent> Received(Snapshot<TState> snapshot, Seq<PaneContent> contents)
+        => _declared.Dropped
+            .Map(dropped => Drop.Of<Transfer.Files>((files, _, _) => Strip<TState>.Ran(new Operation<TState>(state => dropped(state, files.Entries)), snapshot)
+                .Bind(static run => run.ToFin(Fault.Of(UIReason.Missing, typeof(TState))))))
+            .Fold(contents, static (held, drop) => held.Map(content => content with { Content = content.Content with { Behavior = content.Content.Behavior with { Drop = drop } } }));
 
     private ToolPanel<TState> Paneled(Held shown, SessionLayout layout)
         => new(_declared, shown.Snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), layout.Tool, static (next, tool) => next with { Tool = tool })) {
