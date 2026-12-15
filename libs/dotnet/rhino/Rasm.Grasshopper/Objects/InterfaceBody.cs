@@ -77,7 +77,7 @@ public static class InterfaceBody {
                       select unit);
 
     private static Fin<T> Shaped<T>(Seq<Port> ports, IDocumentObject owner, Func<AbstractParameter, Grasshopper2.Data.ITree> tree) where T : notnull
-        => ShapeArchive.Built(StateShape.Of<T>(), member => Located(ports, owner, member.Key).Bind(parameter => Optional(tree(parameter))).Bind(static held => toSeq(held.AllItems).Head))
+        => StateShape.Of<T>().Built(member => Located(ports, owner, member.Key).Bind(parameter => Optional(tree(parameter))).Bind(static held => toSeq(held.AllItems).Head))
             .Bind(made => Conversions.Cast<T>(made, typeof(T)));
 
     private static Seq<DocumentEdit> Assigned<TInput>(Seq<Port> ports, IDocumentObject owner, TInput prior, TInput next) where TInput : notnull

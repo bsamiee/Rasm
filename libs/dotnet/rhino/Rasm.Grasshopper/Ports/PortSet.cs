@@ -284,7 +284,7 @@ public sealed record PortSet {
         => Zipped<T>(
             slot,
             members.Map(member => member.Shape.Read(new Opening.Column(slot.Under(member)))).Strict(),
-            cells => ShapeArchive.Built(StateShape.Of<T>(), member => members.Zip(cells).Find(row => row.First == member).Bind(static row => Optional(row.Second)))
+            cells => StateShape.Of<T>().Built(member => members.Zip(cells).Find(row => row.First == member).Bind(static row => Optional(row.Second)))
                 .Bind(made => Conversions.Cast<T>(made, typeof(T))),
             static rows => rows);
 
@@ -313,7 +313,7 @@ public sealed record PortSet {
         return new(parts.Bind(static part => part.Inlet.Ports).Strict(), at => parts
                 .Traverse(part => part.Inlet.Read(at).Map(value => (part.Member, Value: value)))
                 .As()
-                .Bind(values => ShapeArchive.Built(StateShape.Of<T>(), member => values.Find(row => row.Member == member).Bind(static row => Optional(row.Value))))
+                .Bind(values => StateShape.Of<T>().Built(member => values.Find(row => row.Member == member).Bind(static row => Optional(row.Value))))
                 .Bind(made => Conversions.Cast<T>(made, typeof(T)))
                 .Map(object? (made) => Ranges<T>.Rules.Fold(made, (held, rule) => rule.Applied(at.Access, held, name)))) {
             Pins = parts.Bind(static part => part.Inlet.Pins).Strict(),

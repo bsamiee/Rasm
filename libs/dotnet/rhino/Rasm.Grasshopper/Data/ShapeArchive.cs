@@ -1,14 +1,11 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Reflection;
 using Grasshopper2.Types.Assistant;
 using GrasshopperIO;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Values;
 using Thinktecture.Internal;
 
 namespace Rasm.Grasshopper.Data;
@@ -34,33 +31,6 @@ public static class ShapeArchive {
             (writer, name, value) => Written(writer, name, StateShape.Of<T>(), value, own),
             (reader, name) => Restored(reader, name, StateShape.Of<T>(), own).Bind(static made => Conversions.Cast<T>(made, typeof(T))));
     }
-
-    // --- [CONSTRUCTION]
-
-    internal static Fin<object> Built(StateShape shape, Func<StateMember, Option<object>> member)
-        => shape switch {
-            StateShape.Record { Members: var members } =>
-                from constructor in Optional(shape.Type.GetConstructors()
-                        .Where(held => held.GetParameters().All(parameter => members.Exists(candidate => Same(candidate, parameter))))
-                        .MaxBy(static held => held.GetParameters().Length))
-                    .ToFin(Fault.Of(RhinoReason.Unsupported, shape.Type))
-                from arguments in Arguments(constructor.GetParameters(), members, member)
-                from made in Try.lift(() => constructor.Invoke([.. arguments])).Run()
-                select made,
-            StateShape.Value =>
-                from factory in Factory(shape.Type).ToFin(Fault.Of(RhinoReason.Unsupported, shape.Type))
-                from arguments in Arguments(factory.GetParameters(), Parameters(factory), member)
-                from result in Try.lift(() => factory.Invoke(null, [.. arguments])).Run()
-                from made in shape.Read(s_eraser).Opened(result)
-                select made,
-            StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => Fault.Of(RhinoReason.Unsupported, shape.Type),
-        };
-
-    internal static Option<object> Held(StateMember member, object owner)
-        => member.Read(owner).Bind(value => member.Shape switch {
-            StateShape.Maybe { Inner: var inner } => inner.Read(s_eraser).Present(value),
-            StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence => Some(value),
-        });
 
     // --- [KEYS]
 
@@ -90,8 +60,7 @@ public static class ShapeArchive {
             (IStorable storable, StateShape.Value) => fun(() => writer.Storable(name, storable))(),
             (_, StateShape.Value) => assistant.Match(
                 Some: held => Fault.Unless(held.Write(writer, name, value), RhinoReason.Unwritable, shape.Type),
-                None: () => (Keyed(shape.Type).Map(keyed => Written(writer, name, StateShape.Of(keyed.KeyType), keyed.GetKey(value), Live(keyed.KeyType)))
-                        || Factory(shape.Type).Map(factory => Members(writer.CreateWriter(name), Parameters(factory), value)))
+                None: () => Keyed(shape.Type).Map(keyed => Written(writer, name, StateShape.Of(keyed.KeyType), keyed.GetKey(value), Live(keyed.KeyType)))
                     .IfNone(() => Fault.Of(RhinoReason.Unsupported, shape.Type))),
             (_, StateShape.Choice) => shape.Named(value).ToFin(Fault.Of(RhinoReason.Mismatched, value)).Map(text => fun(() => writer.String(name, text))()),
             (_, StateShape.Record { Members: var members }) => Members(writer.CreateWriter(name), members, value),
@@ -123,6 +92,12 @@ public static class ShapeArchive {
 
     // --- [READS]
 
+    internal static Option<object> Held(StateMember member, object owner)
+        => member.Read(owner).Bind(value => member.Shape switch {
+            StateShape.Maybe { Inner: var inner } => inner.Read(s_eraser).Present(value),
+            StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence => Some(value),
+        });
+
     private static Fin<object> Restored(IReader reader, Name name, StateShape shape, Option<ITypeAssistant> assistant)
         => shape switch {
             StateShape.Value when shape.Type.IsAssignableTo(typeof(IStorable)) => Optional<object>(reader.Storable(name)).ToFin(Fault.Of(RhinoReason.Missing, name.Label)),
@@ -130,13 +105,13 @@ public static class ShapeArchive {
                 Some: held => Fault.Unless(reader.HasItemOrNode(name), RhinoReason.Missing, name.Label)
                     .Bind(_ => Optional(held.Read(reader, name, out object made) ? made : null).ToFin(Fault.Of(RhinoReason.Unreadable, name.Label))),
                 None: () => (Keyed(shape.Type).Map(keyed => Restored(reader, name, StateShape.Of(keyed.KeyType), Live(keyed.KeyType)).Bind(key => FromKey(keyed, key)))
-                        || Factory(shape.Type).Map(_ => Node(reader, name).Bind(node => Built(shape, member => Restored(node, member.Key.Identifier, member.Shape, Live(member.Shape.Type)).ToOption()))))
+                        || Optional(reader.FindReader(name)).Map(node => shape.Built(member => Restored(node, member.Key.Identifier, member.Shape, Live(member.Shape.Type)).ToOption())))
                     .IfNone(() => Fault.Of(RhinoReason.Unsupported, shape.Type))),
             StateShape.Choice { Items: var items } =>
                 from text in Text(reader, name)
                 from item in items.Find(held => string.Equals(held.Name, text, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, text))
                 select item.Item,
-            StateShape.Record => Node(reader, name).Bind(node => Built(shape, member => Restored(node, member.Key.Identifier, member.Shape, Live(member.Shape.Type)).ToOption())),
+            StateShape.Record => Node(reader, name).Bind(node => shape.Built(member => Restored(node, member.Key.Identifier, member.Shape, Live(member.Shape.Type)).ToOption())),
             StateShape.Cases { Variants: var variants } =>
                 from node in Node(reader, name)
                 from text in Text(node, Case)
@@ -159,33 +134,9 @@ public static class ShapeArchive {
                 select made,
         };
 
-    private static Fin<Seq<object?>> Arguments(ParameterInfo[] parameters, Seq<StateMember> members, Func<StateMember, Option<object>> member)
-        => toSeq(parameters)
-            .Traverse(parameter => members.Find(held => Same(held, parameter))
-                .ToFin(Fault.Of(RhinoReason.Missing, parameter.Name ?? parameter.ParameterType.Name))
-                .Bind(held => (member(held), held.Shape) switch {
-                    ( { IsSome: true } given, StateShape.Maybe { Inner: var inner }) => given.Map(value => held.Shape.Type.IsInstanceOfType(value) ? value : inner.Read(s_eraser).Wrapped(value)).ToFin(),
-                    ( { IsSome: true } given, _) => given.Filter(held.Shape.Type.IsInstanceOfType).ToFin(Fault.Of(RhinoReason.Mismatched, held.Name)),
-                    (_, StateShape.Maybe { Inner: var inner }) => Fin.Succ(inner.Read(s_eraser).Absent),
-                    (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence) => held.Default.ToFin(Fault.Of(RhinoReason.Missing, held.Name)),
-                })
-                .Map(static object? (value) => value))
-            .As();
-
     // --- [SHAPES]
 
     private static Option<ITypeAssistant> Live(Type type) => Optional(TypeAssistantServer.FindByType(type));
-
-    private static Option<MethodInfo> Factory(Type type)
-        => toSeq(type.GetMethods(BindingFlags.Public | BindingFlags.Static))
-            .Find(method => string.Equals(method.Name, nameof(Fraction.Validated), StringComparison.Ordinal) && method.ReturnType == typeof(Fin<>).MakeGenericType(type));
-
-    private static Seq<StateMember> Parameters(MethodInfo factory)
-        => toSeq(factory.GetParameters()).Choose(static parameter => Optional(parameter.Name)
-            .Map(name => new StateMember(new Key.Named(name), name, StateShape.Of(parameter.ParameterType))));
-
-    private static bool Same(StateMember member, ParameterInfo parameter)
-        => member.Key is Key.Named { Name: var name } && string.Equals(name, parameter.Name, StringComparison.OrdinalIgnoreCase);
 
     private static bool Dictionary(Type type)
         => toSeq(type.GetInterfaces()).Exists(static held => held.IsConstructedGenericType
@@ -201,8 +152,7 @@ public static class ShapeArchive {
         Func<object, Option<object>> Present,
         Func<object, object> Wrapped,
         object Absent,
-        Func<Type, Seq<object>, Fin<object>> Collected,
-        Func<object?, Fin<object>> Opened);
+        Func<Type, Seq<object>, Fin<object>> Collected);
 
     private sealed record Eraser : IShapeReader<Erased> {
         public Erased Read<T>() where T : notnull
@@ -214,7 +164,6 @@ public static class ShapeArchive {
                         ? items.Map(static item => (T)item).ToArray()
                         : Activator.CreateInstance(target, [items.Map(static item => (T)item).ToArray()]))
                     .Run()
-                    .Bind(made => Optional(made).ToFin(Fault.Of(RhinoReason.Unsupported, target))),
-                static made => made is Fin<T> outcome ? outcome.Map(static object (value) => value) : Fault.Of(RhinoReason.Mismatched, typeof(Fin<T>)));
+                    .Bind(made => Optional(made).ToFin(Fault.Of(RhinoReason.Unsupported, target))));
     }
 }

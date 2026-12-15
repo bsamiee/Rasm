@@ -37,7 +37,7 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
     private MetaData Kept { get; init; } = MetaData.Empty;
 
     public static Fin<Tagged<T, TMeta>> Of(Pear<T> pear)
-        => from built in ShapeArchive.Built(StateShape.Of<TMeta>(), member => s_fields.Find(field => field.Member.Key == member.Key).Bind(field => field.Field.Read(pear.Meta)))
+        => from built in StateShape.Of<TMeta>().Built(member => s_fields.Find(field => field.Member.Key == member.Key).Bind(field => field.Field.Read(pear.Meta)))
            from meta in Conversions.Cast<TMeta>(built, typeof(TMeta))
            select new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty };
 
