@@ -13,22 +13,20 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
     // --- [PAIRING]
 
     internal static Fin<Reconciliation> Of(Option<PaneTree> prior, PaneContent content, Cascade root, SKSize size, LayoutPass pass)
-        => Layouts.Unique(Layouts.Arrange(pass, root, content.Pane, content.Content, size), pass.Prior)
-            .Map(main => Laid(content, pass, prior.Map(static held => held.Outlines).IfNone(() => new Slot<OutlineKey, Outline>(static value => value.Dispose())), main,
-                prior.Map(static held => held.Offsets).IfNone([]), prior));
+        => Layouts.Unique(Layouts.Arrange(pass, root, content.Pane, content.Content, size), pass.Prior).Map(main => Laid(prior, content, pass, main));
 
     internal static Reconciliation Unchanged(PaneTree tree) => new(tree, Damage.Empty);
 
-    private static Reconciliation Laid(PaneContent content, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode main, HashMap<Seq<Key>, float> offsets, Option<PaneTree> prior) {
+    private static Reconciliation Laid(Option<PaneTree> prior, PaneContent content, LayoutPass pass, LayoutNode main) {
         SKRect window = SKRect.Create(main.Frame.Size);
         SKRect was = prior.Map(static held => held.Window).IfNone(window);
+        HashMap<Seq<Key>, float> offsets = prior.Map(static held => held.Offsets).IfNone([]);
         WalkState walked = Matched(prior.Map(static held => held.Layout).ToSeq(), [main], layout => NodePlace.Root(layout, was), layout => NodePlace.Root(layout, window),
-            new WalkState(prior.Map(static held => held.Offsets).IfNone(offsets), offsets, prior.Exists(held => !held.Layout.Cascade.Theme.Equals(main.Cascade.Theme)), Covered: false,
-                prior.Map(static held => held.Index).IfNone([]), []));
-        Placements places = new(walked.Index, offsets, window);
+            new WalkState(offsets, prior.Exists(held => !held.Layout.Cascade.Theme.Equals(main.Cascade.Theme)), Covered: false, prior.Map(static held => held.Index).IfNone([]), []));
         Seq<(Seq<Key> Plot, Option<SKRect> Was, LayoutNode Laid)> fragments = prior.Map(held => toSeq(held.Fragments.AsIterable()).Choose(entry =>
             walked.Index.Find(entry.Key).Map(plot => (entry.Key, Damage.Reached(held, entry.Key, entry.Value), PaneTree.Fragmented(pass, plot, entry.Value.View, Some(entry.Value)))))).IfNone([]).Strict();
-        PaneTree tree = new(content.Pane, content.Tier, pass, outlines, main, places, offsets, toHashMap(fragments.Map(static held => (held.Plot, held.Laid))));
+        PaneTree tree = new(content.Pane, content.Tier, pass, prior.Map(static held => held.Outlines).IfNone(() => new Slot<OutlineKey, Outline>(static value => value.Dispose())), main,
+            new Placements(walked.Index, offsets, window), offsets, toHashMap(fragments.Map(static held => (held.Plot, held.Laid))));
         return new(tree, new Damage(walked.Damage + fragments.Bind(held => Damage.Reached(tree, held.Plot, held.Laid) switch {
             var now when now == held.Was => Seq<SKRect>(),
             var now => held.Was.ToSeq() + now.ToSeq(),
@@ -37,7 +35,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
 
     // --- [WALK]
 
-    private sealed record WalkState(HashMap<Seq<Key>, float> Was, HashMap<Seq<Key>, float> Now, bool Restyled, bool Covered, HashMap<Seq<Key>, LayoutNode> Index, Seq<SKRect> Damage) {
+    private sealed record WalkState(HashMap<Seq<Key>, float> Offsets, bool Restyled, bool Covered, HashMap<Seq<Key>, LayoutNode> Index, Seq<SKRect> Damage) {
         internal WalkState Damaged(Seq<SKRect> reach)
             => Covered switch {
                 true => this,
@@ -64,7 +62,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
         Seq<SKRect> Reaching() => Seq(Damage.Extents(before, was), Damage.Extents(after, now)).Somes().Strict();
 
         WalkState Inside(WalkState held)
-            => Matched(before.Children, after.Children, child => was.Within(before, child, held.Was), child => now.Within(after, child, held.Now), held with { Index = held.Index.AddOrUpdate(after.Path, after) });
+            => Matched(before.Children, after.Children, child => was.Within(before, child, held.Offsets), child => now.Within(after, child, held.Offsets), held with { Index = held.Index.AddOrUpdate(after.Path, after) });
     }
 
     private static WalkState Matched(Seq<LayoutNode> before, Seq<LayoutNode> after, Func<LayoutNode, NodePlace> was, Func<LayoutNode, NodePlace> now, WalkState state) {

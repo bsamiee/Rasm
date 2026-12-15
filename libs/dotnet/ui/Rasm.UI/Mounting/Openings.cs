@@ -6,6 +6,7 @@ using Rasm.UI.Layout;
 using Rasm.UI.Motion;
 using Rasm.UI.Styling;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI.Mounting;
 
@@ -16,7 +17,7 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal Seq<Key> Anchor => Owner.Path;
     internal Seq<Act> Acts => Opening.Trigger.Acts;
     internal Option<NodaTime.Duration> Delay => Opening.Trigger.Hovered;
-    internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty;
+    internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty || Opening.Trigger is Trigger.Typed;
 
     internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
 }
@@ -69,6 +70,9 @@ internal sealed record Openings {
 
     internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing)
         => (this with { Open = Open.RemoveRange(closing.Map(static held => held.Anchor)) }, closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
+
+    internal Openings Typed(HitMap map, Seq<Key> focus)
+        => this with { Open = Triggered(map).Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor)).Fold(Open, static (open, held) => open.TryAdd(held.Anchor, None)) };
 
     internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
         => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>

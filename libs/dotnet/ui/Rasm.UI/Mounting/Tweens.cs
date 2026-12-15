@@ -106,6 +106,8 @@ internal sealed record Tweens {
 
     internal bool Running => !Fades.IsEmpty || !Transitions.IsEmpty || !Transforms.IsEmpty || !Planes.IsEmpty || !Figures.IsEmpty || !Panes.IsEmpty || !Leaving.IsEmpty;
 
+    internal static Timing Timed(LayoutNode layout) => layout.Cascade.Theme.Timing.At(layout.Style.Motion);
+
     internal Tween Pane(Key pane, Tween rest, NodaTime.Duration now) => Panes.Find(pane).Map(morph => morph.At(now)).IfNone(rest);
 
     internal HashMap<Seq<Key>, HashMap<StyleState, float>> Tones(Key pane, HashSet<LiveState> active, NodaTime.Duration now)
@@ -148,30 +150,29 @@ internal sealed record Tweens {
 
     // --- [TRANSITIONS]
 
-    internal Tweens Started(Option<PaneTree> prior, PaneTree next, Timing timing, NodaTime.Duration now)
+    internal Tweens Started(Option<PaneTree> prior, PaneTree next, NodaTime.Duration now)
         => prior.Filter(held => !ReferenceEquals(held, next)).Match(
             Some: held => this with {
-                Transitions = Transitions.Filter((path, _) => path.Head != Some(next.Pane)).AddOrUpdateRange(next.Transiting.Filter(static layout => layout.View.Key.IsSome)
-                    .Choose(layout => Transited(held, next, layout, timing, now).Map(transition => (layout.Path, transition)))),
-                Transforms = Morphs(held, next, Transforms, timing, now, s_turned),
-                Planes = Morphs(held, next, Planes, timing, now, s_plotted),
-                Figures = Morphs(held, next, Figures, timing, now, s_traced),
-                Leaving = Leaving.Filter((path, _) => !next.Index.ContainsKey(path)).AddOrUpdateRange(held.Transiting
-                    .Filter(layout => layout.View.Key.IsSome && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
-                    .Choose(layout => held.Places.Find(layout.Path).Map(place => (layout.Path, new Exit(layout, place,
-                        new Morph<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Style.Opacity), Fraction.MinValue, now,
-                            layout.Style.Transition.IfNone(timing.Fade))))))),
+                Transitions = Transitions.Filter((path, _) => path.Head != Some(next.Pane)).AddOrUpdateRange(next.Transiting.Filter(static layout => layout.View.Key.IsSome || Chosen(layout))
+                    .Choose(layout => Transited(held, next, layout, now).Map(transition => (layout.Path, transition)))),
+                Transforms = Morphs(held, next, Transforms, now, s_turned),
+                Planes = Morphs(held, next, Planes, now, s_plotted),
+                Figures = Morphs(held, next, Figures, now, s_traced),
+                Leaving = Leaving.Filter((path, _) => path.Head != Some(next.Pane) || held.Index.ContainsKey(path) == next.Index.ContainsKey(path))
+                    .AddOrUpdateRange(held.Transiting
+                        .Filter(layout => layout.View.Key.IsSome && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
+                        .Choose(layout => held.Places.Find(layout.Path).Map(place => (layout.Path, new Exit(layout, place,
+                            new Morph<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Style.Opacity), Fraction.MinValue, now,
+                                layout.Style.Transition.IfNone(Timed(layout).Fade)))))))
+                    .AddOrUpdateRange(Departed(held, next, now)),
             },
             None: () => this);
 
-    internal Tweens Restyled(PaneTree prior, PaneTree next, Timing timing, NodaTime.Duration now)
-        => ReferenceEquals(prior, next) switch {
+    internal Tweens Restyled(PaneTree prior, PaneTree next, NodaTime.Duration now)
+        => (ReferenceEquals(prior, next) || prior.Layout.Cascade.Theme.Equals(next.Layout.Cascade.Theme) || !Timed(next.Layout).Hue.Animates) switch {
             true => this,
-            false => (prior.Layout.Cascade.Theme.Equals(next.Layout.Cascade.Theme) || timing.Hue is TimingCurve.Instant) switch {
-                true => this,
-                false => this with {
-                    Leaving = Leaving.AddOrUpdate(Seq(prior.Pane), new Exit(prior.Layout, NodePlace.Root(prior.Layout, prior.Window), new Morph<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, timing.Hue))),
-                },
+            false => this with {
+                Leaving = Leaving.AddOrUpdate(Seq(prior.Pane), new Exit(prior.Layout, NodePlace.Root(prior.Layout, prior.Window), new Morph<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, Timed(next.Layout).Hue))),
             },
         };
 
@@ -187,10 +188,13 @@ internal sealed record Tweens {
     internal Tweens Moved(Key pane, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now)
         => Panes.Find(pane).Match(
             Some: open => this with { Panes = Panes.AddOrUpdate(pane, open.Retargeted(to, now, curve)) },
-            None: () => (from == to || curve is TimingCurve.Instant) switch {
+            None: () => (from == to || !curve.Animates) switch {
                 true => this,
                 false => this with { Panes = Panes.AddOrUpdate(pane, new Morph<Tween>(from, to, now, curve)) },
             });
+
+    internal Tweens Flying(Key flight, Seq<Key> left, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now)
+        => Moved(flight, from, to, curve, now) with { Leaving = Leaving.Remove(left) };
 
     internal Tweens Closing(PaneTree tree, Tween to, TimingCurve curve, NodaTime.Duration now)
         => Moved(tree.Pane, Pane(tree.Pane, new Tween(tree.Window, Fraction.MaxValue), now), to, curve, now) with {
@@ -199,21 +203,42 @@ internal sealed record Tweens {
 
     internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
 
-    private Option<Morph<Tween>> Transited(PaneTree prior, PaneTree next, LayoutNode layout, Timing timing, NodaTime.Duration now) {
-        TimingCurve curve = layout.Style.Transition.IfNone(timing.Move);
+    private Option<Morph<Tween>> Transited(PaneTree prior, PaneTree next, LayoutNode layout, NodaTime.Duration now) {
+        TimingCurve curve = layout.Style.Transition.IfNone(Timed(layout).Move);
         Option<Morph<Tween>> Moved(Morph<Tween> open) => Some(open.Retargeted(Tween.Of(layout), now, curve)).Filter(static moved => moved.From != moved.To);
         Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
         return Transitions.Find(layout.Path).Match(
             Some: Moved,
             None: () => prior.Index.Find(layout.Path).Match(
                 Some: was => ReferenceEquals(was, layout) ? None : Moved(Rested(Tween.Of(was))),
-                None: () => (layout.Path.Count > 1 && prior.Index.ContainsKey(layout.Path.Init)) switch {
-                    true => Moved(Rested(Tween.Of(layout) with { Alpha = Leaving.Find(layout.Path).Map(left => left.Opacity.At(now)).IfNone(Fraction.MinValue) })),
-                    false => None,
-                }));
+                None: () => Slid(prior, next, layout).Map(Rested).Bind(Moved)
+                    || (layout.Path.Count > 1 && prior.Index.ContainsKey(layout.Path.Init)) switch {
+                        true => Moved(Rested(Tween.Of(layout) with { Alpha = Leaving.Find(layout.Path).Map(left => left.Opacity.At(now)).IfNone(Fraction.MinValue) })),
+                        false => None,
+                    }));
     }
 
-    private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(PaneTree prior, PaneTree next, HashMap<Seq<Key>, Morph<T>> open, Timing timing, NodaTime.Duration now, Func<LayoutNode, Option<T>> value)
+    private static bool Chosen(LayoutNode layout) => layout.View.Style.Role == Some(StyleRole.ChosenFill);
+
+    private static Option<Tween> Slid(PaneTree prior, PaneTree next, LayoutNode layout)
+        => from owner in Some(layout).Filter(Chosen).Bind(held => next.Owner(held.Path))
+           from was in prior.Transiting.Find(held => Chosen(held) && !next.Index.ContainsKey(held.Path) && prior.Owner(held.Path) == Some(owner))
+           from left in prior.Places.Find(was.Path)
+           from place in next.Places.Find(layout.Path)
+           select new Tween(SKRect.Create(NodePlace.Absolute(was.Frame, left.Origin).Location - place.Origin, was.Frame.Size), was.View.Style.Opacity);
+
+    private HashMap<Seq<Key>, Exit> Departed(PaneTree prior, PaneTree next, NodaTime.Duration now) {
+        Option<LayoutNode> Restyled(LayoutNode layout)
+            => prior.Index.Find(layout.Path).Filter(was => layout.View.Key.IsSome && !ReferenceEquals(was, layout) && was.Style.States != layout.Style.States);
+        return toHashMap(next.Transiting.Choose(layout =>
+            from was in Restyled(layout)
+            where !layout.Path.Inits.Init.Exists(above => next.Index.Find(above).Bind(Restyled).IsSome)
+            from place in prior.Places.Find(layout.Path)
+            select (layout.Path, new Exit(was, place, new Morph<Fraction>(Leaving.Find(layout.Path).Map(held => held.Opacity.At(now)).IfNone(Fraction.MaxValue), Fraction.MinValue, now,
+                layout.Style.Transition.IfNone(Timed(layout).Fade))))));
+    }
+
+    private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(PaneTree prior, PaneTree next, HashMap<Seq<Key>, Morph<T>> open, NodaTime.Duration now, Func<LayoutNode, Option<T>> value)
         where T : IInterpolated<T>
         => open.Filter((path, _) => path.Head != Some(next.Pane)).AddOrUpdateRange(next.Transiting.Choose(layout =>
             from before in prior.Index.Find(layout.Path)
@@ -221,7 +246,7 @@ internal sealed record Tweens {
             where held.IsSome || !ReferenceEquals(before, layout)
             from to in value(layout)
             from was in value(before)
-            let morph = held.IfNone(() => new Morph<T>(was, was, now, new TimingCurve.Instant())).Retargeted(to, now, layout.Style.Transition.IfNone(timing.Move))
+            let morph = held.IfNone(() => new Morph<T>(was, was, now, new TimingCurve.Instant())).Retargeted(to, now, layout.Style.Transition.IfNone(Timed(layout).Move))
             where !morph.From.Equals(morph.To) && morph.From.Toward(morph.To, 0f).IsSome
             select (layout.Path, morph)));
 
@@ -230,31 +255,31 @@ internal sealed record Tweens {
 
     // --- [FADE]
 
-    internal (Tweens Tweens, Damage Damage) Fading(PaneTree prior, PaneTree tree, HashSet<LiveState> was, HashSet<LiveState> active, Timing timing, NodaTime.Duration now) {
+    internal (Tweens Tweens, Damage Damage) Fading(PaneTree prior, PaneTree tree, HashSet<LiveState> was, HashSet<LiveState> active, NodaTime.Duration now) {
         HashSet<LiveState> changed = was.SymmetricExcept(active).Filter(key => key.Path.Head == Some(tree.Pane));
         static Option<SKRect> Ringed(PaneTree held, LiveState key) => key.Tone == StyleState.Focused ? Bounds(held, key).Map(static ring => ring.Damage) : None;
         return ((changed.IsEmpty && Fades.IsEmpty) switch {
             true => this,
-            false => this with { Fades = changed.ToSeq().Fold(Fades.Filter((key, _) => key.Path.Head != Some(tree.Pane) || tree.Index.ContainsKey(key.Path)), (fades, key) => Faded(tree, fades, key, active, timing, now)) },
+            false => this with { Fades = changed.ToSeq().Fold(Fades.Filter((key, _) => key.Path.Head != Some(tree.Pane) || tree.Index.ContainsKey(key.Path)), (fades, key) => Faded(tree, fades, key, active, now)) },
         },
             new Damage((changed.ToSeq().Choose(key => Bounds(tree, key).Map(static held => held.Damage))
                 + (ReferenceEquals(prior, tree) ? [] : was.Union(active).Union(Fades.Filter(fade => !fade.Settled(now)).Keys).ToSeq().Filter(key => key.Path.Head == Some(tree.Pane))
                     .Map(key => Seq(Ringed(prior, key), Ringed(tree, key)).Distinct()).Filter(static rings => rings.Count > 1).Bind(static rings => rings.Somes()))).Strict()));
     }
 
-    private static HashMap<LiveState, Morph<Fraction>> Faded(PaneTree tree, HashMap<LiveState, Morph<Fraction>> fades, LiveState key, HashSet<LiveState> active, Timing timing, NodaTime.Duration now) {
-        TimingCurve curve = Bounds(tree, key).Bind(static held => held.Transition).IfNone(timing.Tone);
+    private static HashMap<LiveState, Morph<Fraction>> Faded(PaneTree tree, HashMap<LiveState, Morph<Fraction>> fades, LiveState key, HashSet<LiveState> active, NodaTime.Duration now) {
+        TimingCurve curve = Bounds(tree, key).Map(static held => held.Curve).IfNone(() => new TimingCurve.Instant());
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
-        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
+        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve)).IfNone(() => new Morph<Fraction>(target.Complement, target, now, curve));
         return fade.Settled(now) ? fades.Remove(key) : fades.AddOrUpdate(key, fade);
     }
 
-    private static Option<(SKRect Damage, Option<TimingCurve> Transition)> Bounds(PaneTree tree, LiveState key)
+    private static Option<(SKRect Damage, TimingCurve Curve)> Bounds(PaneTree tree, LiveState key)
         => key.Tone == StyleState.Focused
-            ? tree.FocusRing(key.Path).Map(static ring => (SKRect.Intersect(SKRect.Inflate(ring.Frame, ring.Style.Overhang, ring.Style.Overhang), ring.Place.Clip), ring.Style.Transition))
+            ? tree.FocusRing(key.Path).Map(static ring => (SKRect.Intersect(SKRect.Inflate(ring.Frame, ring.Style.Overhang, ring.Style.Overhang), ring.Place.Clip), ring.Style.Transition.IfNone(() => Timed(ring.Layout).Tone)))
             : from layout in tree.Index.Find(key.Path)
               from bounds in tree.Bounds(key.Path)
-              select (bounds, layout.Style.Transition);
+              select (bounds, layout.Style.Transition.IfNone(() => Timed(layout).Tone));
 
     // --- [TICK]
 
