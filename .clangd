@@ -6,6 +6,12 @@ CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
 If:
+    PathMatch: ['(tests/)?libs/cpp/.*\.h', 'tests/support/cpp/.*\.h', 'tests/benchmarks/cpp/.*\.h']
+CompileFlags:
+    Remove: [-include]
+    Add: [-xc-header, -std=c23]
+---
+If:
     PathMatch: [libs/cpp/data/.*, tests/libs/cpp/data/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/lint

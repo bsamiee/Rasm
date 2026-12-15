@@ -235,6 +235,7 @@ Clang tooling:
 - `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
 - `.clangd` sets the fixture C++ dialect and template ARC, leaves Metal sources to metal-analyzer, and skips `.hpp` background indexing
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
+- `.clangd` reads every `.h` of C++ trees as C23 with no forced include, so a header no database holds yet reads as its package builds it
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
 ## [05]-[TARGETS]
