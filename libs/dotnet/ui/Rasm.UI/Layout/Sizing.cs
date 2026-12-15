@@ -12,7 +12,7 @@ public closed record Sizing {
     public static Sizing Content { get; } = new Fit();
     public static Sizing Fill { get; } = new Grow(Factor.Unit);
 
-    public Limits Limits { get; init; } = Limits.Open;
+    public Limits Limits { get; init; }
 
     internal float GrowWeight
         => this switch {
@@ -65,7 +65,7 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
 }
 
 public readonly record struct Limits(Option<Length> Min, Option<Length> Max) {
-    public static Limits Open { get; } = new(None, None);
+    public static Limits Open { get; }
 
     internal (float Least, float Most) Solved(SolvedTheme theme) {
         float least = Min.Map(length => theme[length]).IfNone(0f);

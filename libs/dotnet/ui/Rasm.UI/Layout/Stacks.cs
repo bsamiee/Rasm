@@ -61,10 +61,10 @@ internal static partial class Layouts {
         SolvedTheme theme = available.Layout.Cascade.Theme;
         float gap = Gap(available.Layout);
         float space = available.Space - gap * int.Max(0, children.Count - 1);
-        Ruler ruler = Ruler.Of(Distribute(children.Map(child => (
-            Sizing: child.Sized(available.Along),
-            Basis: Basis(child, available.Along, space),
-            Floor: available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent.Reach(child, available.Along) : child.Sized(available.Along).Floor(0f, theme))), space, theme), gap);
+        Ruler ruler = Ruler.Of(Distribute(from child in children
+                                          let sizing = child.Sized(available.Along)
+                                          select (Sizing: sizing, Basis: Basis(child, available.Along, space),
+                                              Floor: available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent.Reach(child, available.Along) : sizing.Floor(0f, theme)), space, theme), gap);
         float shift = float.Max(0f, available.Space - ruler.Total) * available.Along.Of(align);
         return children.Map((child, index) => Placed(available.Pass, child, available.Along,
             available.Flowed(available.Start + shift + ruler.At(index).Start, ruler.At(index).Extent), ruler.At(index).Extent)).Strict();
@@ -87,6 +87,11 @@ internal static partial class Layouts {
         return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
     }
 
+    // --- [LAYERS]
+
+    private static LayoutNode Layered(AvailableSpace available, UnitPoint align)
+        => Shown(available.Layout, (available.Layout.Members.Take(1).Map(first => Filled(available, first)) + Across(available, available.Layout.Members.Tail, None, available.Along.Of(align))).Strict());
+
     // --- [PINS]
 
     internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<(LayoutNode Member, Pinned Pin)> pinned, Func<Vector2, SKPoint> at)
@@ -97,6 +102,9 @@ internal static partial class Layouts {
         Option<SKPoint> end = pin.Span.Map(span => at(pin.At + span));
         return toSeq(PhysicalAxis.Items).Fold(member, (held, axis) => end
             .Map(to => Placed(available.Pass, held, axis, float.Min(axis.Of(point), axis.Of(to)), MathF.Abs(axis.Of(to) - axis.Of(point))))
-            .IfNone(() => Placed(available.Pass, held, axis, held.Sized(axis).Stretches ? axis.Of(box.Location) : axis.Of(point), Cross(held, axis, axis.Of(box.Size)))));
+            .IfNone(() => {
+                float extent = Cross(held, axis, axis.Of(box.Size));
+                return Placed(available.Pass, held, axis, held.Sized(axis).Stretches ? axis.Of(box.Location) : axis.Of(point) - axis.Of(pin.Align) * extent, extent);
+            }));
     }
 }

@@ -1,4 +1,5 @@
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Plotting;
 using Rasm.UI.Typography;
 
@@ -20,8 +21,9 @@ internal sealed record Ruler(int Count, float Total, Func<int, (float Start, flo
     }
 }
 
-internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<(int Line, int Track, int Down, int Across, LayoutNode Layout)> Cells) {
+internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<Lattice.Cell> Cells) {
     internal Option<Key> Shared { get; init; }
+    internal UnitPoint Align { get; init; } = UnitPoint.Start;
 
     private float Gap => Layouts.Gap(Layout);
 
@@ -29,22 +31,27 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
 
     // --- [CELLS]
 
+    internal sealed record Cell(int Line, int Track, LayoutNode Layout) {
+        internal int Down { get; init; } = 1;
+        internal int Across { get; init; } = 1;
+    }
+
     internal static Lattice Of(LayoutNode layout, View.Grid grid) {
         int longest = grid.Rows.Map(static row => row.Count).Max(0);
         Seq<Sizing> columns = Sizes(grid.Columns, PerLine(layout, grid.Columns, PhysicalAxis.Horizontal, longest, longest));
         int count = int.Max(1, columns.Count);
         Seq<Seq<LayoutNode>> rows = toSeq(grid.Rows.Offsets(0, static (start, cells) => start + cells.Count, (cells, start) => layout.Members.Skip(start).Take(cells.Count))).Strict();
-        Seq<(int Line, int Track, int Down, int Across, LayoutNode Layout)> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.Sizing.Span.IsNone)
-            ? rows.Map((row, line) => row.Map((cell, track) => (Line: line, Track: track, Down: 1, Across: track == row.Count - 1 ? count - track : 1, Layout: cell))).Flatten().Strict()
+        Seq<Cell> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.Sizing.Span.IsNone)
+            ? rows.Map((row, line) => row.Map((cell, track) => new Cell(line, track, cell) { Across = track == row.Count - 1 ? count - track : 1 })).Flatten().Strict()
             : Spanned(rows, count);
-        return new(layout, PhysicalAxis.Vertical, cells.Map(static cell => cell.Line + cell.Down).Max(0), None, columns, cells) { Shared = grid.Columns.Shared };
+        return new(layout, PhysicalAxis.Vertical, cells.Map(static cell => cell.Line + cell.Down).Max(0), None, columns, cells) { Shared = grid.Columns.Shared, Align = grid.Align };
     }
 
-    private static Seq<(int Line, int Track, int Down, int Across, LayoutNode Layout)> Spanned(Seq<Seq<LayoutNode>> rows, int count)
-        => rows.Fold((Taken: HashSet<(int Line, int Track)>(), Cursor: (Line: 0, Track: 0), Cells: Seq<(int Line, int Track, int Down, int Across, LayoutNode Layout)>()),
+    private static Seq<Cell> Spanned(Seq<Seq<LayoutNode>> rows, int count)
+        => rows.Fold((Taken: HashSet<(int Line, int Track)>(), Cursor: (Line: 0, Track: 0), Cells: Seq<Cell>()),
             (held, row) => row.Map(static (cell, index) => (Cell: cell, Index: index)).Fold(held with { Cursor = held.Cursor.Track > 0 ? (held.Cursor.Line + 1, 0) : held.Cursor }, (state, member) => {
                 (int down, int across) = member.Cell.View.Sizing.Span.Map(span => (int.Max(1, span.Rows), int.Clamp(span.Columns, 1, count))).IfNone((1, 1));
-                (int line, int track) = (from candidate in Enumerable.Range(state.Cursor.Line, int.MaxValue - state.Cursor.Line)
+                (int line, int track) = (from candidate in Enumerable.InfiniteSequence(state.Cursor.Line, 1)
                                          let first = candidate == state.Cursor.Line ? state.Cursor.Track : 0
                                          from column in Enumerable.Range(first, int.Max(0, count - across + 1 - first))
                                          where !Covered(candidate, column, down, across).Exists(state.Taken.Contains)
@@ -52,7 +59,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
                 int wide = member.Index == row.Count - 1 && member.Cell.View.Sizing.Span.IsNone
                     ? Enumerable.Range(track, count - track).TakeWhile(column => !state.Taken.Contains((line, column))).Count()
                     : across;
-                return (state.Taken.Union(Covered(line, track, down, wide)), (line, track + wide), state.Cells.Add((line, track, down, wide, member.Cell)));
+                return (state.Taken.Union(Covered(line, track, down, wide)), (line, track + wide), state.Cells.Add(new Cell(line, track, member.Cell) { Down = down, Across = wide }));
             })).Cells;
 
     private static Seq<(int Line, int Track)> Covered(int line, int track, int down, int across)
@@ -68,17 +75,23 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
 
     private static int Repeats(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) {
         int period = int.Max(1, tracks.Sizes.Count);
-        (float space, float gap, float widest) = (across.Of(layout.ContentBox.Size), Layouts.Gap(layout), Layouts.IntrinsicSize.MaxContent.Widest(layout.Members, across));
+        float space = across.Of(layout.ContentBox.Size);
+        float gap = Layouts.Gap(layout);
+        float widest = Layouts.IntrinsicSize.MaxContent.Widest(layout.Members, across);
         float pattern = Sizes(tracks, period).Sum(size => size.Based(widest, space, layout.Cascade.Theme) + gap);
-        return period * (int)float.Clamp(MathF.Floor((space + gap) / float.Max(pattern, float.Epsilon)), 1f, float.Max(1f, MathF.Ceiling(most / (float)period)));
+        float fitting = pattern switch {
+            > 0f => MathF.Floor((space + gap) / pattern),
+            _ => float.PositiveInfinity,
+        };
+        return period * (int)float.Clamp(fitting, 1f, float.Max(1f, MathF.Ceiling(most / (float)period)));
     }
 
     private Seq<(int Index, int Span, LayoutNode Layout)> Spans(PhysicalAxis along)
         => Cells.Map(cell => along == Axis ? (Index: cell.Line, Span: cell.Down, cell.Layout) : (Index: cell.Track, Span: cell.Across, cell.Layout));
 
     private static HashMap<int, float> Widest(Seq<(int Index, int Span, LayoutNode Layout)> spans, PhysicalAxis along)
-        => spans.Filter(static span => span.Span is 1).Map(span => (span.Index, Reach: Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along)))
-            .Fold(HashMap<int, float>(), static (held, span) => held.AddOrUpdate(span.Index, most => float.Max(most, span.Reach), span.Reach));
+        => HashMap.createRange(spans.Filter(static span => span.Span is 1)
+            .AggregateBy(static span => span.Index, 0f, (most, span) => float.Max(most, Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along))));
 
     private Ruler Ruled(PhysicalAxis along, Seq<(int Index, int Span, LayoutNode Layout)> spans, float space, Func<int, float> floor)
         => Line.Filter(_ => along == Axis).Map(extent => Ruler.Uniform(Count, extent, Gap)).IfNone(() => {
@@ -105,23 +118,27 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
                 let head = ruler.At(span.Index)
                 let last = ruler.At(span.Index + span.Span - 1)
                 select Layouts.Aligned(available, span.Layout, available.Start + head.Start,
-                    available.Along != Axis && span.Span > 1 && span.Index + span.Span == ruler.Count ? available.Space - head.Start : last.Start + last.Extent - head.Start, 0f)).Strict();
+                    available.Along != Axis && span.Span > 1 && span.Index + span.Span == ruler.Count ? available.Space - head.Start : last.Start + last.Extent - head.Start, available.Along.Of(Align))).Strict();
     }
 
     internal Seq<LayoutNode> Guttered(AvailableSpace available)
         => Gutter.Shared(available, Gutter.Shared(available, Arranged(available), PhysicalAxis.Vertical, index => Cells[index].Line), PhysicalAxis.Horizontal, index => Cells[index].Track);
 
     internal static HashMap<(Key Grid, int Track), float> Columns(LayoutNode root)
-        => root.Preorder.Bind(static layout => layout.View switch {
+        => HashMap.createRange(root.Preorder.Bind(static layout => layout.View switch {
             View.Grid grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))).Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal))
                 .Filter(entry => held.Lattice.Tracks.At(entry.Key).Exists(static size => size is Sizing.Fit))
                 .Map(entry => (Grid: held.Key, Track: entry.Key, Extent: entry.Value))),
             View.Stack or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted
                 or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => [],
-        }).Fold(HashMap<(Key Grid, int Track), float>(), static (held, entry) => held.AddOrUpdate((entry.Grid, entry.Track), most => float.Max(most, entry.Extent), entry.Extent));
+        }).AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent)));
 
     // --- [WINDOWS]
 
     internal int LineAt(float step, float at)
-        => step > 0f && float.IsFinite(at) ? (int)float.Clamp(MathF.Floor(at / step), 0f, float.Max(0f, Count - 1)) : at > 0f ? int.Max(0, Count - 1) : 0;
+        => (step, at) switch {
+            ( > 0f, > float.NegativeInfinity and < float.PositiveInfinity) => (int)float.Clamp(MathF.Floor(at / step), 0f, float.Max(0f, Count - 1)),
+            (_, > 0f) => int.Max(0, Count - 1),
+            _ => 0,
+        };
 }

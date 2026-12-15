@@ -19,26 +19,37 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal bool KeepsEnd { get; init; }
     internal (float Start, float End) Fades { get; init; }
 
-    internal float Thumb => ThumbRatio > 0f ? Value / ThumbRatio : 0f;
+    internal float Thumb
+        => ThumbRatio switch {
+            > 0f => Value / ThumbRatio,
+            _ => 0f,
+        };
 
-    internal float Held(float value) => KeepsEnd && value >= Overflow.Max ? float.PositiveInfinity : value;
+    internal float Held(float value)
+        => (KeepsEnd, value - Overflow.Max) switch {
+            (true, >= 0f) => float.PositiveInfinity,
+            _ => value,
+        };
 
     internal Option<float> Navigated(Bearing toward)
         => toward.Along == Axis
-            ? Some(toward.Granularity.Distance(Step, Overflow.Viewport).Match(
-                Some: stride => (Value + toward.Sign * stride, Stops.Filter(stop => toward.Sign * (stop - Value) > 0f)) switch {
+            ? Some(toward.Granularity.Distance(Step, Overflow.Viewport)
+                .Map(stride => (Value + toward.Sign * stride, Stops.Filter(stop => toward.Sign * (stop - Value) > 0f)) switch {
                     (var target, { IsEmpty: true }) => target,
                     var (target, ahead) => ahead.MinBy(stop => MathF.Abs(stop - target)),
-                },
-                None: () => toward.Sign < 0 ? 0f : Overflow.Max))
+                })
+                .IfNone(() => toward.Sign switch {
+                    < 0 => 0f,
+                    _ => Overflow.Max,
+                }))
             : None;
 
-    internal float Revealing(SKRect viewport, SKRect target) {
-        (float Target, float View) low = (Axis.Of(target.Location), Axis.Of(viewport.Location));
-        (float Target, float View) high = (Axis.End(target), Axis.End(viewport));
-        float delta = low.Target < low.View ? low.Target - low.View : high.Target > high.View ? float.Min(high.Target - high.View, low.Target - low.View) : 0f;
-        return Overflow.Clamped(Value + delta) - Value;
-    }
+    internal float Revealing(SKRect viewport, SKRect target)
+        => Overflow.Clamped(Value + (Axis.Of(target.Location) - Axis.Of(viewport.Location), Axis.End(target) - Axis.End(viewport)) switch {
+            ( < 0f and var low, _) => low,
+            (var low, > 0f and var high) => float.Min(high, low),
+            _ => 0f,
+        }) - Value;
 
     internal bool Scrolls(Vector2 delta) => Overflow.Max > 0f && MathF.Abs(Axis.Of(delta)) >= MathF.Abs(Axis.Cross.Of(delta));
 
@@ -47,10 +58,15 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal static Option<Scroller> Of(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
         => from node in owner.View.Scrolling
            from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
-           let value = overflow.Clamped(offsets.Find(KeyOf(owner, node)).IfNone(node.Rules.KeepsEnd ? float.PositiveInfinity : 0f))
+           let stored = KeyOf(owner, node)
+           let value = overflow.Clamped(offsets.Find(stored).IfNone(node.Rules.KeepsEnd ? float.PositiveInfinity : 0f))
            let fade = owner.Style[StyleLength.EdgeFade]
-           select new Scroller(owner.Path, KeyOf(owner, node), node.Axis, value, overflow,
-               ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style[StyleLength.Spacing]) {
+           select new Scroller(owner.Path, stored, node.Axis, value, overflow,
+               ThumbRatio: thumb.Map(held => (overflow.Viewport - node.Axis.Of(held.Frame.Size)) switch {
+                   > 0f and var travel => overflow.Max / travel,
+                   _ => 0f,
+               }).IfNone(1f),
+               Step: owner.Style[StyleLength.Spacing]) {
                Stops = node.Rules.Snap.Map(snap => toSeq((from pane in Panes(owner)
                                                           from child in pane.Children
                                                           select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order())).IfNone([]),
@@ -61,8 +77,6 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !child.IsHandle);
 
     internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Rules.Follows.IfNone(scroll.Path);
-
-    private static float Rescaled(float value, float span, float onto) => span > 0f ? value * onto / span : 0f;
 
     // --- [ARRANGEMENT]
 
@@ -78,8 +92,11 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     private static LayoutNode Seated(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {
         float least = Layouts.Basis(thumb, available.Along, float.PositiveInfinity);
-        float length = overflow.Max > 0f ? float.Min(overflow.Viewport, float.Max(least, overflow.Viewport * overflow.Viewport / overflow.Content)) : 0f;
-        (float start, float extent) = scroll.Axis == available.Along ? (available.Start, length) : (available.Start + available.Space - least, least);
+        float length = overflow.Max switch {
+            > 0f => float.Min(overflow.Viewport, float.Max(least, overflow.Viewport * overflow.Viewport / overflow.Content)),
+            _ => 0f,
+        };
+        (float start, float extent) = scroll.Axis == available.Along ? (available.Start, length) : (available.Flowed(available.Start + available.Space - least, least), least);
         return Layouts.Placed(available.Pass, thumb, available.Along, start, extent);
     }
 }
