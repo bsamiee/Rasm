@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Xunit;

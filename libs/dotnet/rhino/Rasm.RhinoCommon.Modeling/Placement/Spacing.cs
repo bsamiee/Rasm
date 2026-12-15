@@ -11,8 +11,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 public closed record Spacing {
     public Option<Interval> Within { get; init; }
 
-    // --- [CASES]
-
     public sealed record Count([property: Range(1, int.MaxValue)] int Stations) : Spacing;
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {

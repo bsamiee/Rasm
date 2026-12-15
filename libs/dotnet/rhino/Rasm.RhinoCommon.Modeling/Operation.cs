@@ -21,11 +21,11 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
 public static class Operations {
     extension<TSubject, TShapes>(IOperation<TSubject, TShapes> operation) where TShapes : Shapes {
         public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects)
-            => subjects.Map(static (subject, at) => (Subject: subject, At: at)).MapM(row =>
+            => subjects.Map(static (subject, index) => (Subject: subject, Index: index)).MapM(row =>
                     from made in Products.Acquired(operation.Run(conditions with { Progress = None }, row.Subject)).Map(Fin.Succ)
-                        | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<TShapes>(error)))
-                    from told in IO.lift(() => conditions.Progress.Iter(receiver => receiver.Report((row.At + 1d) / subjects.Count)))
-                    select (Source: row.At, Made: made))
+                        | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TShapes>(error)))
+                    from reported in IO.lift(() => conditions.Progress.Iter(progress => progress.Report((row.Index + 1d) / subjects.Count)))
+                    select (Source: row.Index, Made: made))
                 .Map(Batch<TShapes>.Of)
                 .BracketFail();
     }

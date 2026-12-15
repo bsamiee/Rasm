@@ -65,7 +65,7 @@ public closed record Alignment {
 public sealed record Rail(Curve Path) {
     public Alignment Alignment { get; init; } = new Alignment.Freeform();
 
-    public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, edge.EdgeIndex).Map(trim => Along(edge.Brep.Trims[trim]));
+    public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, subject: edge.ComponentIndex()).Map(trim => Along(edge.Brep.Trims[trim]));
 
     public static Rail Along(BrepTrim trim) => new(trim.Edge) { Alignment = new Alignment.Surface(trim) };
 }

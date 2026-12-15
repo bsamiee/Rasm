@@ -19,9 +19,8 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => Values.Map(static GeometryBase (value) => value).Strict();
 
     public IO<T> Only
-        => IO.lift(() => (Kept: Values is [var only] ? Some(only) : Option<T>.None, Values.Count))
-            .Bind(held => IO.lift(() => Geometry.Filter(piece => held.Kept.ForAll(kept => !ReferenceEquals(piece, kept))).Iter(static piece => piece.Dispose()))
-                .Bind(_ => IO.lift(held.Kept.ToFin(Fault.Of(RhinoReason.Mismatched, held.Count)))));
+        => IO.lift(() => Geometry.Filter(piece => Values is not [var only] || !ReferenceEquals(piece, only)).Iter(static piece => piece.Dispose()))
+            .Bind(_ => Values is [var only] ? IO.pure(only) : IO.fail<T>(Fault.Of(RhinoReason.Mismatched, Values.Count)));
 }
 
 public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : Shapes where TShapes : Shapes {

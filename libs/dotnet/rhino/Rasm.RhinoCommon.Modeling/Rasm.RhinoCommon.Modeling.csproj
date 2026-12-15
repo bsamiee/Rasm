@@ -29,6 +29,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Mathematics">
+        <PackageReference Include="HyperJet" />
         <PackageReference Include="MathNet.Numerics" />
     </ItemGroup>
 
