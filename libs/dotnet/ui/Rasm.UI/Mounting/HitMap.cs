@@ -73,16 +73,19 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     private static System.Collections.Generic.IEnumerable<(LayoutNode Layout, NodePlace Place, SKPoint Local)> Touched(PaneTree tree, SKPoint at)
         => Touched(tree, tree.Layout, NodePlace.Root(tree.Layout, tree.Window), at);
 
-    private Option<Seq<Key>> HitAt(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local) {
+    private static Option<Seq<Key>> HitAt(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local) {
         View view = layout.View;
-        bool answers = view.Key.IsSome || view.Behavior.Part.IsSome || view.Behavior.Lift.IsSome || view.Behavior.Drop.IsSome || !view.Behavior.Menu.IsEmpty || view.Hovers || view is View.Opening;
+        bool answers = view.Key.IsSome || view.Behavior != Behavior.None || view.Hovers || view is View.Opening;
         bool pinned = tree.Index.Find(layout.Path.Init).Exists(static parent => parent.View is View.Plotted);
         float reach = layout.Style[StyleLength.Reach];
         return place.Clip.Contains(local) switch {
             true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin)).Map(head => layout.Path.Add(new Key.Ordinal((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
                     Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
-                    None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),
+                    None: () => Holds(tree, layout, place, local, (pinned || layout.IsHandle) switch {
+                        true => reach,
+                        false => 0f,
+                    }))),
             false => None,
         };
     }
@@ -131,7 +134,7 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
             from tree in Tree(target).ToSeq()
             from layout in tree.Index.Find(target).ToSeq()
             from drop in layout.View.Behavior.Drop.ToSeq()
-            let child = over.Count > target.Count ? tree.Index.Find(over.Take(target.Count + 1)) : None
+            let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
             from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
             from placement in layout.View.MainAxis.Match(
                 Some: axis => Fraction.Validated((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size)).ToOption().Map(along => Placement.At(along, drop.Nests)),
