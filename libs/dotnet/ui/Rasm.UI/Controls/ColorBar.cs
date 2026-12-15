@@ -54,9 +54,9 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             _ => shown.Map(color => (View)new View.Opening(face, new Lazy<View>(() => Picker(color, offered)))).IfNone(face),
         };
         return drawn with {
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
+            Style = drawn.Style with { States = drawn.Style.States.Union(Reading.Marks(Value)) },
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = Value.Name, Help = Value.Help, Value = Value.Value.Map(static color => (AccessValue)new AccessValue.Text(Hex(color))) },
+            Spoken = drawn.Spoken with { Label = Value.Name, Help = Value.Help, Value = Value.Value.Map(static color => (AccessValue)new AccessValue.Text(Hex(color))) },
         };
     }
 
@@ -87,10 +87,9 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
                     static (held, alpha) => Colored(Hue(held), held.Hsb.S, held.Hsb.B, alpha),
                     Spread(new ColorValue.Fixed(Colored(hue, color.Hsb.S, color.Hsb.B, 0d)), new ColorValue.Fixed(Colored(hue, color.Hsb.S, color.Hsb.B, 1d)), PhysicalAxis.Horizontal)))
                 : [])
-            + Seq<View>(new TextField(new Bound<string>(new Key.Named(nameof(Hex)).Under(Value.Key), nameof(Hex), Some(Hex(color)), edit => when(edit.Phase == EditPhase.Commit,
-                IO.lift(() => edit.Change(Hex(color)).Bind(Parsed)).Bind(parsed => Value.Write(EditPhase.Commit, parsed))).As()) {
-                Settable = Value.Settable,
-            }) { Form = ControlForm.Code })
+            + Seq<View>(new TextField(Controls.Form.Focused(Value, new Key.Named(nameof(Hex)).Under(Value.Key), nameof(Hex), static held => Some(Hex(held)), static (_, typed) => Parsed(typed))) {
+                Form = ControlForm.Code,
+            })
             + (offered.IsEmpty ? [] : Seq<View>(this with { Form = ControlForm.Swatches, Swatches = offered }))) {
             Gap = Gap.Row,
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },

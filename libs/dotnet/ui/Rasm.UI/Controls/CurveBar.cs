@@ -27,6 +27,7 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
         View editor = Value.Value.Map(curve => new Part.Drag<ToneCurve>(Value, Grips.Curve) { Chosen = Chosen }.Drawn(Plane, Ground(curve))).IfNone(Reading.Dash) with {
             Style = new(StyleRole.Well) { States = Reading.Marks(Value) },
             Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
         View drawn = Form == ControlForm.Pad
             ? editor
@@ -37,7 +38,7 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
             };
         return drawn with {
             Sizing = drawn.Sizing with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Value.Name, Help = Value.Help },
+            Spoken = drawn.Spoken with { Label = Value.Name, Help = Value.Help },
         };
     }
 
