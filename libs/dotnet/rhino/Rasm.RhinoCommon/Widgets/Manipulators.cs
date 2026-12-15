@@ -232,9 +232,7 @@ public closed record Manipulator {
             + Held(new Motion.Along(Clocked(window, static held => held.Start, static (held, start) => SunWindow.Validated(start, held.End, held.Step)), day))
             + Held(new Motion.Along(Clocked(window, static held => held.End, static (held, end) => SunWindow.Validated(held.Start, end, held.Step)), day));
 
-    private static Point3d Placed(SunSite site, Sphere dome, LocalDateTime local)
-        => dome.Center + dome.Radius * (Transform.Rotation(site.North.Radians.ToDouble() - double.Pi / 2d, Vector3d.ZAxis, Point3d.Origin)
-            * Rhino.Render.Sun.SunDirection(site.Place.Latitude.Degrees.ToDouble(), site.Place.Longitude.Degrees.ToDouble(), site.InstantOf(local).ToDateTimeUtc()));
+    private static Point3d Placed(SunSite site, Sphere dome, LocalDateTime local) => dome.Center + dome.Radius * site.Direction(site.InstantOf(local));
 
     // --- [LENSES]
 

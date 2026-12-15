@@ -1,12 +1,10 @@
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.History;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -14,7 +12,6 @@ using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
 using Rhino.DocObjects;
-using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Commands;
 
@@ -69,13 +66,7 @@ public closed record CommandInput {
     public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull
         => new Document(run => iff(
             run.Mode is RunMode.Scripted,
-            from mode in (Prompt.Of(
-                    view.Panel.Presentation.Text,
-                    new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))),
-                    static entered => IO.pure(Some(entered.Value))) with {
-                Accepts = new() { Nothing = new NothingEntry<Option<Panels.FloatPanelMode>>(None, IO.pure(Option<Panels.FloatPanelMode>.None)) },
-            }).Ask(run.Document)
-            from shown in mode.Traverse(chosen => HostPanel.Show(view.Panel, chosen)).As()
+            from shown in view.Panel.Floated(run.Document, None)
             let source = view.State(run.Document)
             from targets in source.Read
             from first in IO.lift(targets.Head.ToFin(Fault.Of(RhinoReason.Missing, view.Identity)))
@@ -118,22 +109,11 @@ public closed record SelectionAnswer {
 }
 
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
-    public Preference<TState> Stored<TState>(Seq<Property<TState>> properties, TState fallback) where TState : notnull {
-        Seq<Kept<TState>> kept = properties
-            .Choose(Facet<TState>.Opened)
-            .Choose(facet => facet.Stored(new PreferenceSource.Node(new SettingsNode(new SettingsRoot.CommandNode(Command))), fallback))
-            .Strict();
-        return Preference.Of(
-            kept.FoldM(fallback, static (state, row) => row.Recall(state)),
-            state => kept.MapM(row => row.Keep(state)).Map(static _ => unit),
-            Some(Monoid.combine(kept.Map(static row => row.Changed))));
-    }
+    public Preference<TState> Stored<TState>(Seq<Property<TState>> properties, TState fallback) where TState : notnull
+        => Preference.Of(new PreferenceSource.Node(new SettingsNode(new SettingsRoot.CommandNode(Command))), properties, fallback);
 }
 
-file sealed record Kept<TState>(Func<TState, IO<TState>> Recall, Func<TState, IO<Unit>> Keep, HostEvent<Unit> Changed) where TState : notnull;
-
-file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, Fin<Unit>> Admits, Func<PreferenceSource, TState, Option<Kept<TState>>> Stored)
-    where TState : notnull {
+file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, Fin<Unit>> Admits) where TState : notnull {
     public static Option<Facet<TState>> Opened(Property<TState> property)
         => property.GetType().GenericTypeArguments switch {
             [_, var value] => StateShape.Of(value).Read(new Opener(property)),
@@ -143,7 +123,7 @@ file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, 
     private sealed record Opener(Property<TState> Property) : IShapeReader<Option<Facet<TState>>> {
         public Option<Facet<TState>> Read<T>() where T : notnull
             => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
-               from write in typed.Write
+               where typed.Write.IsSome
                let word = ScriptValue.Word(typed)
                select new Facet<TState>(
                    word,
@@ -156,11 +136,7 @@ file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, 
                            => Fault.Unless(number >= scale.Low && number <= scale.High, RhinoReason.Invalid, (word, value)),
                        (Domain<T>.Measured, ScriptValue.Named or ScriptValue.Quoted) => Fault.Of(RhinoReason.Invalid, (word, value)),
                        (Domain<T>.Any or Domain<T>.Text or Domain<T>.File, _) => unit,
-                   },
-                   (source, fallback) => typed.Read(fallback).Map(rest => Preference.Of(source, typed.Key, rest)).Map(stored => new Kept<TState>(
-                       state => stored.Read.Bind(value => IO.lift(write(state, value))),
-                       state => typed.Read(state).Traverse(stored.Write).As().Map(static _ => unit),
-                       stored.Signal)));
+                   });
     }
 }
 

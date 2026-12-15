@@ -131,7 +131,7 @@ public static class EffectList {
     private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)> s_running =
         AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)>();
 
-    internal static IO<Unit> Following => DocumentEvents.PropertiesChanged.Within(static args => Synced(args.Document), Delivery.Started);
+    internal static IO<Unit> Following => DocumentEvents.PropertiesChanged.Within(static args => Synced(args.Document), Delivery.Started).Scoped();
 
     internal static Unit Held(PostEffect effect, Func<string, EffectStanding> standing) => s_running.AddOrUpdate(effect.SerialNumber, (effect, standing));
 

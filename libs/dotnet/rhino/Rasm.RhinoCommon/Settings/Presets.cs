@@ -33,8 +33,8 @@ public closed record PresetTier {
 
     public sealed record Stored(StoreAddress Address, string Collection) : PresetTier;
 
-    public static Fin<Stored> Folder(SettingsLocation location, string owner)
-        => Scheme.Current.Folder(location).Bind(root => FolderPath.From(Path.Join(root.To(), nameof(Stock.Presets)))).Map(folder => new Stored(new FolderAddress(folder), owner));
+    public static Stored Folder(SettingsLocation location, string owner)
+        => new(new FolderAddress(FolderPath.Create(Path.Join(Scheme.Current.Folder(location).To(), nameof(Stock.Presets)))), owner);
 }
 
 public sealed record Preset(PresetName Name, Fin<ValueSet> Values) {

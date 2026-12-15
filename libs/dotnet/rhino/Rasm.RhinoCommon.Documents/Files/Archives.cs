@@ -67,11 +67,7 @@ public sealed record ArchiveHeader(FilePath Path) {
     public IO<Option<EarthAnchor>> EarthAnchor
         => Path.Existing
             .Bind(static path => use(() => File3dm.ReadEarthAnchorPoint(path)))
-            .Bind(static anchor => IO.lift(anchor.Placed.Traverse(static placed => GeoCoordinate.From(placed.EarthBasepointLatitude, placed.EarthBasepointLongitude)
-                .Map(place => new EarthAnchor(
-                    new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(placed.EarthBasepointElevation))),
-                    placed.EarthBasepointElevationCoordinateSystem,
-                    placed.GetModelCompass()) { Name = placed.Name, Description = placed.Description })).As()))
+            .Bind(static anchor => IO.lift(anchor.Placed.Traverse(Units.EarthAnchor.Of).As()))
             .Bracket();
 
     public IO<Seq<ViewInfo>> PageViews => Read<Seq<ViewInfo>>(static path => Conversions.Rows(File3dm.ReadPageViews(path)));
@@ -102,17 +98,21 @@ public sealed record ArchiveAddress(FilePath Path) : StoreAddress {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model) : StoreInterpreter(now) {
+internal sealed class ArchiveInterpreter : UserTextInterpreter {
     private const string SchemaKey = "schema";
     private const string AtKey = "at";
     private const string ContentKey = "content";
 
+    private readonly FilePath _path;
+    private readonly File3dm _model;
     private readonly Atom<bool> _changed = Atom(false);
+
+    internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model) : base(now, model, None) => (_path, _model) = (path, model);
 
     // --- [DOCUMENTS]
 
     protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion)
-        => KeyName.Validated(collection).Map(section => UserText.Read(model, Some(section))
+        => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
             .Bind(held => IO.lift(held.Find(key).Traverse(text => Opened(key, text)).As()))
             .Map(found => found.Map(entry => entry.Schema.Filter(schema => maxVersion.Exists(max => schema > max)).Match(
                 Some: Stored<EncodedBytes> (version) => new Stored<EncodedBytes>.Newer(key, version, entry.Content, entry.Revision, entry.At, entry.Content.Bytes.Length),
@@ -122,69 +122,41 @@ internal sealed class ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => (when, content) switch {
             ( { IsSome: true }, _) or (_, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Fault.Of(DataReason.Unsupported, (path, Collection: collection, Key: key, When: when, Content: content.GetType())),
+                => Fault.Of(DataReason.Unsupported, (_path, Collection: collection, Key: key, When: when, Content: content.GetType())),
             (_, EncodedBytes.Json { Bytes: var bytes }) =>
                 from section in KeyName.Validated(collection)
-                from node in Try.lift(() => JsonNode.Parse(bytes.Span)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (path, Collection: collection, Key: key), inner: error))
+                from node in Try.lift(() => JsonNode.Parse(bytes.Span)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Collection: collection, Key: key), inner: error))
                 from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, Canonical(node)).Hex)
                 select (from at in Now
-                        from written in Written(section, key, Some(new JsonObject([
+                        from written in Written(Some(section), HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, Some(new JsonObject([
                             .. version.Map(static schema => KeyValuePair.Create<string, JsonNode?>(SchemaKey, schema)).ToSeq(),
                             KeyValuePair.Create<string, JsonNode?>(AtKey, at.ToUnixTimeTicks()),
                             KeyValuePair.Create(ContentKey, node),
-                        ]).ToJsonString()))
+                        ]).ToJsonString()))))
                         select IO.pure(revision)),
         };
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => RemoveValue(collection, key, when);
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
-        => KeyName.Validated(collection).Map(section => UserText.Read(model, Some(section))
+        => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
             .Bind(held => IO.lift(Listed(held, prefix, limit)
                 .Traverse(row => Opened(row.Key, row.Value)
                     .Map(Stored<Unit> (entry) => new Stored<Unit>.Current(row.Key, unit, entry.Revision, entry.At, entry.Content.Bytes.Length, entry.Schema)))
                 .As()))
             .Map(static rows => IO.pure(rows)));
 
-    // --- [VALUES]
-
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string scope, string key)
-        => KeyName.Validated(scope).Map(section => UserText.Read(model, Some(section))
-            .Map(held => held.Find(key).Map(static text => (EncodedBytes)new EncodedBytes.Json(Encoding.UTF8.GetBytes(text))))
-            .Map(static found => IO.pure(found)));
-
-    protected override Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => (when, expiry, value) switch {
-            ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Fault.Of(DataReason.Unsupported, (path, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
-            (_, _, EncodedBytes.Json { Bytes: var bytes }) => KeyName.Validated(scope)
-                .Map(section => Written(section, key, Some(Encoding.UTF8.GetString(bytes.Span))).Map(static written => IO.pure(written))),
-        };
-
-    protected override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (path, Scope: scope, Key: key, Precondition: when)).Bind(_ => KeyName.Validated(scope).Map(section =>
-            from held in UserText.Read(model, Some(section))
-            let present = held.ContainsKey(key)
-            from removed in Prelude.when(present, Written(section, key, None)).As()
-            select IO.pure(present)));
-
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string scope, Option<string> prefix, Option<int> limit)
-        => KeyName.Validated(scope).Map(section => UserText.Read(model, Some(section))
-            .Map(held => Listed(held, prefix, limit).Map(static row => row.Key))
-            .Map(static keys => IO.pure(keys)));
-
     // --- [LIFECYCLE]
 
     public override async ValueTask DisposeAsync() {
-        await when(_changed.Value, Archives.Write(model, path)).As().Finally(IO.lift(model.Dispose)).RunAsync().ConfigureAwait(false);
+        await when(_changed.Value, Archives.Write(_model, _path)).As().Finally(IO.lift(_model.Dispose)).RunAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     // --- [ENTRIES]
 
-    private IO<Unit> Written(KeyName section, string key, Option<string> text)
-        => UserText.Write(model, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, text)), Some(section))
-            .Bind(_ => IO.lift(() => ignore(_changed.Swap(static _ => true))));
+    protected override IO<Unit> Written(Option<KeyName> place, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => base.Written(place, edits).Bind(_ => IO.lift(() => ignore(_changed.Swap(static _ => true))));
 
     private static Seq<(string Key, string Value)> Listed(HashMap<EqStringOrdinalIgnoreCase, string, string> held, Option<string> prefix, Option<int> limit)
         => limit.Fold(
@@ -201,7 +173,7 @@ internal sealed class ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm
                        At: Instant.FromUnixTimeTicks(at.GetValue<long>())))))
                .Run()
                .Bind(found => found.ToFin(Error.New(text)))
-               .MapFail(error => Fault.Of(DataReason.Unreadable, (path, Key: key), inner: error))
+               .MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Key: key), inner: error))
            from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, envelope.Content).Hex)
            select (Content: (EncodedBytes)new EncodedBytes.Json(envelope.Content), envelope.Schema, envelope.At, Revision: revision);
 }

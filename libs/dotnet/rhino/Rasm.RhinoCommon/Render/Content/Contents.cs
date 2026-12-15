@@ -166,13 +166,17 @@ public static class Contents {
                 let slot = environment.TextureChildSlotName
                 from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
                 from sky in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
-                from gains in s_gains.MapM(parameter => new ParameterOwner.Content(sky).Read<double>(parameter).Map(held => held.Map(_ => parameter)))
-                from gain in IO.lift(() => Conversions.Required(gains.Somes().Head, subject: (sky.Id, s_gains)))
+                from gain in Gain(sky)
                 from lit in Edit(sky, RenderContent.ChangeContexts.Program,
                     Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),
-                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain, intensity)))
+                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity)))
                 select created),
         };
+
+    internal static IO<(string Parameter, double Value)> Gain(RenderContent texture, Option<Seq<string>> named = default)
+        => named.IfNone(s_gains)
+            .MapM(parameter => new ParameterOwner.Content(texture).Read<double>(parameter).Map(value => value.Map(held => (Parameter: parameter, Value: held))))
+            .Bind(found => IO.lift(() => Conversions.Required(found.Somes().Head, subject: (texture.Id, named.IfNone(s_gains)))));
 
     private static IO<RenderContent> Made(ContentSource source, Option<string> name, Func<RenderContent?> make, Func<RenderContent, IO<RenderContent>> then)
         => (from made in Products.Acquired(IO.lift(() => Conversions.Required(make(), subject: source)))

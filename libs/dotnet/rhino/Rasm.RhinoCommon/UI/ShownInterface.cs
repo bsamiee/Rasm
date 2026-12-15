@@ -2,6 +2,7 @@ using System.Drawing.Imaging;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.UI.Panes;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
@@ -9,6 +10,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Eto;
 using Rasm.UI.Hosting;
 using Rasm.UI.Mounting;
+using Rasm.UI.Styling;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
@@ -49,17 +51,21 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock))
            from hover in atomIO(Option<Key>.None)
-           from opened in atomIO(Option<(ViewportPaneHost Host, InterfaceSession<TState> Session)>.None)
+           from theme in atomIO(Option<SolvedTheme>.None)
+           from opened in atomIO(Option<ViewportPaneHost>.None)
            from model in new WidgetDefinition<TState>(declared.Model).Show(new WidgetSource<TState>.State(state, new Residence.Overlay { Document = Some(doc), Views = Some(declared.Viewports) }) {
                Hovered = hover,
-               Theme = opened.ValueIO.Bind(static held => held.Traverse(static seat => seat.Session.Mounted.Map(static mount => mount.Theme)).As()),
+               Theme = theme,
            })
-           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => opened.ValueIO.Bind(held => held.Map(seat => seat.Host.Sent(signal)).IfNone(() => IO.pure(false)))))
+           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area))
            from store in use(Store.Open(state))
            from layout in declared.Layout
            from session in use(InterfaceSession.Open(host, store, layout, declared.Interface, declared.Clock))
-           from seated in opened.SwapIO(_ => Some((host, session)))
+           from seated in opened.SwapIO(_ => Some(host))
+           let solved = session.Mounted.Bind(mount => theme.SwapIO(_ => Some(mount.Theme))).Map(static _ => unit)
+           from themed in solved
+           from rethemed in RhinoAppearance.Changed.Within(_ => solved)
            from docked in panel.Traverse(held => DockedPane.Joined(held, doc, session, layout)).As()
            from pointed in ViewportPointer.Follow(doc, host, area, declared.PointerDepth)
            from captured in CapturedPanes.Drawn(doc, declared.Viewports, session.Mounted, area)

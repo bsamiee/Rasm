@@ -63,7 +63,7 @@ public closed record WidgetSource<TState> where TState : notnull {
         public bool Follows { get; init; }
         public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
         public Option<Func<Option<TState>, IO<Unit>>> Drafted { get; init; }
-        public IO<Option<SolvedTheme>> Theme { get; init; } = IO.pure(Option<SolvedTheme>.None);
+        public Atom<Option<SolvedTheme>> Theme { get; init; } = Atom(Option<SolvedTheme>.None);
     }
 
     public sealed record Following(CustomObjectDefinition<TState> Objects) : WidgetSource<TState>;
@@ -142,7 +142,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + DocumentEvents.PropertiesChanged.In(document).Signal
                    + DocumentEvents.UnitsChanged.In(document).Signal
                    + RhinoAppearance.Changed
-                   + HostEvent.Of(source.Hovered).Signal)
+                   + HostEvent.Of(source.Hovered).Signal
+                   + HostEvent.Of(source.Theme).Signal)
                .PerTurn
                .Within(_ => hosted.Refreshed)
            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store)).As()
@@ -157,7 +158,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         IO<Unit> refreshed)
         => from snapshot in store.Now
            from units in DocumentUnits.Read(document)
-           from theme in source.Theme
+           from theme in source.Theme.ValueIO
            from locked in source.Locked
            from hovered in source.Hovered.ValueIO
            let state = new WidgetState<TState>(snapshot, source.Source.Write, locked, document, units, theme)

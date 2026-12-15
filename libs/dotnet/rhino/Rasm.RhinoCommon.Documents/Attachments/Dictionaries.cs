@@ -201,7 +201,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
            select (content, entry.TryGetInteger(SchemaKey, out int schema) ? Some(schema) : None, at, revision);
 }
 
-internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
+internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
     private const char ScopeSeparator = '.';
 
     // --- [VALUES]
@@ -215,11 +215,9 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
         => (when, expiry, value) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, EncodedBytes.MsgPack or EncodedBytes.Cbor)
                 => Fault.Of(DataReason.Unsupported, (owner, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
-            (_, _, EncodedBytes.Json { Bytes: var bytes }) => Placed(scope, key).Map(place => UserText.Write(
-                    owner,
-                    HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Some(Encoding.UTF8.GetString(bytes.Span)))),
-                    place.Section)
-                .Map(static written => IO.pure(written))),
+            (_, _, EncodedBytes.Json { Bytes: var bytes }) => Placed(scope, key).Map(place =>
+                Written(place.Section, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Some(Encoding.UTF8.GetString(bytes.Span)))))
+                    .Map(static written => IO.pure(written))),
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when)
@@ -227,7 +225,7 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
                     from held in UserText.Read(owner, place.Section)
                     from removed in iff(
                             held.ContainsKey(place.Entry),
-                            UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Option<string>.None)), place.Section),
+                            Written(place.Section, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Option<string>.None))),
                             IO.pure(unit))
                         .As()
                     select held.ContainsKey(place.Entry))
@@ -267,6 +265,10 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
                 .Filter(row => prefix.ForAll(start => row.Key.StartsWith(start, StringComparison.OrdinalIgnoreCase)))
                 .Map(row => new ChangeNotice(channel, row.Key, row.Kind, None, at)))))));
 
+    // --- [WRITES]
+
+    protected virtual IO<Unit> Written(Option<KeyName> place, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits) => UserText.Write(owner, edits, place);
+
     // --- [PLACES]
 
     private Fin<(Option<KeyName> Section, string Entry)> Placed(string scope, string key)
@@ -274,7 +276,6 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
             (true, { IsNone: true }) => KeyName.Validated(scope).Map(name => (Some(name), key)),
             (_, var named) => Fin.Succ((named, $"{scope}{ScopeSeparator}{key}")),
         };
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

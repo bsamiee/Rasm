@@ -202,7 +202,7 @@ public closed record ChannelRequest {
     private static Seq<RenderWindow.StandardChannels> OnRequest { get; } =
         Seq(RenderWindow.StandardChannels.NormalXYZ, RenderWindow.StandardChannels.AlbedoRGB).Bind(static channel => channel.Cons(new RenderChannel.Standard(channel).Components)).Strict();
 
-    private Seq<Guid> Held
+    public Seq<Guid> Requested
         => this switch {
             Automatic => Filled.Map(static channel => channel.Id),
             Listed { Channels: var ids } => ids,
@@ -238,7 +238,7 @@ public closed record ChannelRequest {
 
     public static IO<Unit> Include(RenderSettingsSource source, params Seq<RenderChannel> channels)
         => from request in Read(source)
-           from written in unless(channels.ForAll(request.Fills), Write(source, new Listed((request.Held + channels.Map(static channel => channel.Id)).Distinct()))).As()
+           from written in unless(channels.ForAll(request.Fills), Write(source, new Listed((request.Requested + channels.Map(static channel => channel.Id)).Distinct()))).As()
            select unit;
 }
 

@@ -103,12 +103,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 from request in ChannelRequest.Read(doc)
                 select (Extent: extent, Request: request))
             from available in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
-            let rgba = RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA)
-            let channels = read.Request switch {
-                ChannelRequest.Automatic => Seq(rgba),
-                ChannelRequest.Listed { Channels: var listed } => listed.Cons(rgba),
-            }
-            let depth = channels
+            let depth = read.Request.Requested
+                .Cons(RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
                 .Map(RenderWindow.StandardChannelForGuid)
                 .Filter(static channel => channel is not RenderWindow.StandardChannels.None)
                 .Distinct()

@@ -46,16 +46,16 @@ public static class DisplayModes {
     // --- [REGISTRATION]
 
     public static IO<Unit> Declared(DisplayModeSpec spec)
-        => from modes in spec.Modes
-           from registered in modes.Choose(static mode => mode.Pipeline).MapM(static pipeline => pipeline.Register())
-           from loaded in Reconcile(spec)
-           from opened in when(!spec.Successors.IsEmpty, DocumentEvents.Opened.Within(args =>
-               from doc in IO.lift(() => Conversions.Required(args.Document))
-               from owner in Owner
-               from moved in Reassigned(doc, toHashMap(spec.Successors.AsIterable().Map(pair => (Uuid.NewNameBased(owner, pair.Key), Id(owner, pair.Value)))))
-               select moved)).As()
-           from refreshed in spec.Refreshed.Fold(HostEvent<Unit>.Empty, static (all, next) => all + next).Within(_ => Reconcile(spec).Map(static _ => unit))
-           select unit;
+        => (from modes in spec.Modes
+            from registered in modes.Choose(static mode => mode.Pipeline).MapM(static pipeline => pipeline.Register())
+            from loaded in Reconcile(spec)
+            from opened in when(!spec.Successors.IsEmpty, DocumentEvents.Opened.Within(args =>
+                from doc in IO.lift(() => Conversions.Required(args.Document))
+                from owner in Owner
+                from moved in Reassigned(doc, toHashMap(spec.Successors.AsIterable().Map(pair => (Uuid.NewNameBased(owner, pair.Key), Id(owner, pair.Value)))))
+                select moved)).As()
+            from refreshed in spec.Refreshed.Fold(HostEvent<Unit>.Empty, static (all, next) => all + next).Within(_ => Reconcile(spec).Map(static _ => unit))
+            select unit).Scoped();
 
     // --- [RECONCILIATION]
 

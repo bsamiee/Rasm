@@ -163,7 +163,7 @@ public sealed class PlugInBody {
            from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
            from scheme in IO.lift(static () => Scheme.Current)
            from schemes in _definition.Schemes(scheme).Applied(scheme, _definition.Toolbars, _assembly)
-           from loaded in _definition.Load.MapM(identity)
+           from loaded in _definition.Load.MapM(identity).Scoped()
            select unit;
 
     public static void OnShutdown() => ignore(Session.Run(Session.Close));

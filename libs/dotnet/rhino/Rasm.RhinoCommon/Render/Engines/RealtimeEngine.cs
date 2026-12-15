@@ -127,7 +127,7 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Register() => Native.Available && TSelf.Definition.DynamicMeshes ? Hosted : Managed;
+    public static IO<Unit> Register() => (Native.Available && TSelf.Definition.DynamicMeshes ? Hosted : Managed).Scoped();
 
     public static IO<Option<TSelf>> In(RhinoDoc doc, ViewportTarget viewport)
         => Viewports.With(doc, viewport, static row => IO.lift(() => s_running.Value.Find(row.Viewport.Id)));

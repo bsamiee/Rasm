@@ -78,14 +78,14 @@ public sealed record SchemeDefinition {
            let version = Conversions.Unset(Optional(assembly.GetName().Version).Map(static held => held.ToString()))
            from held in record.Read
            from first in when(!string.Equals(held, version, StringComparison.Ordinal), First(toolbars, record.Write(version))).As()
-           from loaded in Load.MapM(identity)
+           from loaded in Load.MapM(identity).Scoped()
            select unit;
 
     private IO<Unit> First(Option<RuiFile> toolbars, IO<Unit> recorded)
         => from layout in Layout.Traverse(static layout => IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(doc => doc.Traverse(layout.Restore).As())).As()
            from modes in Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
-           from started in FirstStart.MapM(identity)
+           from started in FirstStart.MapM(identity).Scoped()
            from placed in toolbars.Match(Some: file => file.Place(Containers, recorded), None: () => recorded)
            select unit;
 }

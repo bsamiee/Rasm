@@ -52,7 +52,7 @@ public closed record PictureSource {
         => use(capture).Map(bitmap => (Bitmap: bitmap, Density: density));
 
     private static IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Views(RhinoDoc doc, ViewportSet set, Func<RhinoView, IO<Bitmap>> capture)
-        => Viewports.Resolve(doc, set).Map(rows => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Map(view => Captured(capture(view))).Strict());
+        => Viewports.Resolve(doc, set).Map(rows => Viewports.Views(rows).Map(view => Captured(capture(view))).Strict());
 }
 
 public closed record VideoSource {

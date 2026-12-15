@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 
@@ -32,8 +31,6 @@ public static class RenderEnvironments {
 
     // --- [INTENSITY]
 
-    private static readonly Seq<string> s_gains = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
-
     public static Preference<double> Intensity(RenderEnvironment environment, Option<Seq<string>> parameters = default)
         => Preference.Of(
             Gain(environment, parameters).Map(static gain => gain.Value),
@@ -46,9 +43,7 @@ public static class RenderEnvironments {
 
     private static IO<(RenderContent Texture, string Parameter, double Value)> Gain(RenderEnvironment environment, Option<Seq<string>> named)
         => from texture in IO.lift(() => Conversions.Required(environment.FirstChild, subject: (environment.Id, nameof(RenderContent.FirstChild))))
-           let parameters = named.IfNone(s_gains)
-           from found in parameters.MapM(parameter => new ParameterOwner.Content(texture).Read<double>(parameter).Map(value => value.Map(held => (Parameter: parameter, Value: held))))
-           from gain in IO.lift(Conversions.Required(found.Somes().Head, subject: (texture.Id, parameters)))
+           from gain in Contents.Gain(texture, named)
            select (texture, gain.Parameter, gain.Value);
 
     // --- [KEYS]

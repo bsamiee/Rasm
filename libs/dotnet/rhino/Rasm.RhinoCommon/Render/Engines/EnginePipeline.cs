@@ -95,8 +95,14 @@ internal sealed class EnginePipeline : RenderPipeline {
     // --- [RENDERS]
 
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
+        => start switch {
+            RenderStart.Full => Started(doc, engine, start, mode, preview, None),
+            RenderStart.Region region => region.Framed(doc, (port, area) =>
+                IO.lift(area).Bind(rectangle => Started(doc, engine, start, mode, preview, Some(new Region(port, rectangle, region.Output))))),
+        };
+
+    private static IO<Guid> Started(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region)
         => (from plugIn in IO.lift(Session.PlugIn)
-            from region in Resolved(doc, start)
             from context in Products.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose)).As())
             from pipeline in use(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context))
             from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds))).As()
@@ -110,16 +116,6 @@ internal sealed class EnginePipeline : RenderPipeline {
         => frame.Channels.Bind(channels => frame.Add(toSeq(RenderChannel.Standards.Map(static RenderChannel (standard) => standard).Concat(own)
             .Filter(channel => channels.Requested.Exists(id => id == channel.Id) || initial.Exists(output => output.Id == channel.Id))
             .DistinctBy(static channel => channel.Id))));
-
-    private static IO<Option<Region>> Resolved(RhinoDoc doc, RenderStart start)
-        => start switch {
-            RenderStart.Full => IO.pure(Option<Region>.None),
-            RenderStart.Region { Viewport: var target, Area: var area, Output: var output } =>
-                from port in Viewports.Resolve(doc, target)
-                from frame in use(() => new SafeFrame(doc))
-                from rectangle in IO.lift(area.Of(port.Viewport.Size, frame))
-                select Some(new Region(port, rectangle, output)),
-        };
 
     private static Size Sized(RhinoDoc doc, Option<Region> region)
         => region

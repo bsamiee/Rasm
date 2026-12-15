@@ -38,6 +38,7 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
                        .Within(static id => Loaded<HostView.Panel>().Bind(panels =>
                            panels.Find(panel => panel.Identity.GUID == id).Traverse(static panel => HostPanel.Show(panel, Panels.FloatPanelMode.Show)).As().Map(static _ => unit)))).As())))
                .As()
+               .Scoped()
            select unit;
 
     public static IO<Unit> ResetMessageBoxes

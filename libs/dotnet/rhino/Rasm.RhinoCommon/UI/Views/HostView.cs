@@ -73,15 +73,19 @@ public closed record HostView {
         public HostPanel Host => new(Identity.GUID);
 
         public CommandDefinition Command
-            => new(Presentation.Name, new CommandInput.Document(run => iff(
-                run.Mode is RunMode.Scripted,
-                Prompt.Of(
+            => new(Presentation.Name, new CommandInput.Document(run => iff(run.Mode is RunMode.Scripted, Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)), HostPanel.Show(this, Panels.FloatPanelMode.Toggle)).As())) {
+                Help = Help,
+            };
+
+        internal IO<Unit> Floated(RhinoDoc doc, Option<Panels.FloatPanelMode> unanswered)
+            => (Prompt.Of(
                     Presentation.Caption,
-                    new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))) {
-                        Default = Panels.FloatPanelMode.Toggle,
-                    },
-                    static entered => IO.pure(entered.Value)).Ask(run.Document),
-                IO.pure(Panels.FloatPanelMode.Toggle)).As().Bind(mode => HostPanel.Show(this, mode)))) { Help = Help };
+                    new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))),
+                    static entered => IO.pure(Some(entered.Value))) with {
+                Accepts = new() { Nothing = new NothingEntry<Option<Panels.FloatPanelMode>>(None, IO.pure(unanswered)) },
+            })
+                .Ask(doc)
+                .Bind(mode => mode.Traverse(chosen => HostPanel.Show(this, chosen)).As().Map(static _ => unit));
     }
 
     public sealed record Window : HostView {

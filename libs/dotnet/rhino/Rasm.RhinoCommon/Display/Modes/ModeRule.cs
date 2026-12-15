@@ -65,10 +65,10 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
     // --- [REGISTRATION]
 
     public static IO<Unit> Declared(Seq<ModeRule> rules)
-        => from assignable in Assigned(rules)
-           from touched in Touched.PerTurn.Within(pending => Drained(rules, pending))
-           from arrived in DocumentEvents.Each(doc => Drained(rules, [(doc.RuntimeSerialNumber, Option<Guid>.None)]))
-           select unit;
+        => (from assignable in Assigned(rules)
+            from touched in Touched.PerTurn.Within(pending => Drained(rules, pending))
+            from arrived in DocumentEvents.Each(doc => Drained(rules, [(doc.RuntimeSerialNumber, Option<Guid>.None)]))
+            select unit).Scoped();
 
     private static IO<Unit> Assigned(Seq<ModeRule> rules)
         => rules.Map(static rule => rule.Mode).Distinct()
