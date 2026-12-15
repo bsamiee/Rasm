@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.UI.Editing;
 using Rasm.UI.Input;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -16,6 +17,7 @@ internal sealed record Overflow(float Content, float Viewport) {
 internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Axis, float Value, Overflow Overflow, float ThumbRatio, float Step) {
     internal Seq<float> Stops { get; init; }
     internal bool KeepsEnd { get; init; }
+    internal (float Start, float End) Fades { get; init; }
 
     internal float Thumb => ThumbRatio > 0f ? Value / ThumbRatio : 0f;
 
@@ -45,20 +47,20 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal static Option<Scroller> Of(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
         => from node in owner.View.Scrolling
            from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
-           select new Scroller(owner.Path, KeyOf(owner, node), node.Axis, Offset(offsets, owner, node, overflow), overflow,
-               ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style.Metrics[Metric.Spacing]) {
-               Stops = node.Snap.Map(snap => toSeq((from pane in Panes(owner)
-                                                    from child in pane.Children
-                                                    select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + snap.Of(node.Axis) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order())).IfNone([]),
-               KeepsEnd = node.KeepsEnd,
+           let value = overflow.Clamped(offsets.Find(KeyOf(owner, node)).IfNone(node.Rules.KeepsEnd ? float.PositiveInfinity : 0f))
+           let fade = owner.Style[StyleLength.EdgeFade]
+           select new Scroller(owner.Path, KeyOf(owner, node), node.Axis, value, overflow,
+               ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style[StyleLength.Spacing]) {
+               Stops = node.Rules.Snap.Map(snap => toSeq((from pane in Panes(owner)
+                                                          from child in pane.Children
+                                                          select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order())).IfNone([]),
+               KeepsEnd = node.Rules.KeepsEnd,
+               Fades = (float.Min(fade, value), float.Min(fade, overflow.Max - value)),
            };
 
     internal static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !child.IsHandle);
 
-    internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
-
-    private static float Offset(HashMap<Seq<Key>, float> offsets, LayoutNode scroll, View.Scroll node, Overflow overflow)
-        => overflow.Clamped(offsets.Find(KeyOf(scroll, node)).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f));
+    internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Rules.Follows.IfNone(scroll.Path);
 
     private static float Rescaled(float value, float span, float onto) => span > 0f ? value * onto / span : 0f;
 
@@ -77,8 +79,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     private static LayoutNode Seated(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {
         float least = Layouts.Basis(thumb, available.Along, float.PositiveInfinity);
         float length = overflow.Max > 0f ? float.Min(overflow.Viewport, float.Max(least, overflow.Viewport * overflow.Viewport / overflow.Content)) : 0f;
-        (float start, float extent) = scroll.Axis == available.Along ? (available.Start, length)
-            : (available.Start + available.Space - least, least);
+        (float start, float extent) = scroll.Axis == available.Along ? (available.Start, length) : (available.Start + available.Space - least, least);
         return Layouts.Placed(available.Pass, thumb, available.Along, start, extent);
     }
 }

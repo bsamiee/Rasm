@@ -1,50 +1,117 @@
+using System.Collections.Generic;
+using System.Numerics.Tensors;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Styling;
+using SuperLinq;
+
 namespace Rasm.UI.Layout;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
-public abstract partial record Sizing {
+public closed record Sizing {
+    public static Sizing Content { get; } = new Fit();
+    public static Sizing Fill { get; } = new Grow(Factor.Unit);
+
     public Limits Limits { get; init; } = Limits.Open;
 
-    internal virtual float GrowWeight => 0f;
-    internal Option<int> ShrinkTier => Switch(@fixed: static _ => None, fit: static _ => Some(1), grow: static _ => Some(0), percent: static _ => Some(1));
+    internal float GrowWeight
+        => this switch {
+            Grow { Weight: var weight } => (float)weight,
+            Fixed or Fit or Share => 0f,
+        };
+
+    internal Option<int> ShrinkTier
+        => this switch {
+            Fixed => None,
+            Grow => Some(0),
+            Fit or Share => Some(1),
+        };
+
     internal bool Stretches => GrowWeight > 0f;
-    internal virtual Option<float> Definite => None;
 
-    public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space)
-        => Layouts.Distribute(sizes.Zip(content).Map(held => (held.First, Layouts.Based(held.First, held.Second, space), held.First.Floor(0f))), space);
+    internal Option<float> Definite(SolvedTheme theme)
+        => this switch {
+            Fixed { Extent: var extent } => Limits.Clamped(theme[extent], theme),
+            Fit or Grow or Share => None,
+        };
 
-    internal float Floor(float content) => float.Max(Limits.Min, content);
+    public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space, SolvedTheme theme)
+        => Layouts.Distribute(sizes.Zip(content, (sizing, fit) => (Sizing: sizing, Basis: sizing.Based(fit, space, theme), Floor: sizing.Floor(0f, theme))), space, theme);
 
-    public sealed record Fixed(float Extent) : Sizing {
-        internal override Option<float> Definite => Some(Limits.Clamped(Extent));
-    }
+    internal float Floor(float content, SolvedTheme theme) => float.Max(Limits.Solved(theme).Least, content);
 
-    public sealed record Fit() : Sizing {
-        public static Fit Content { get; } = new();
-    }
+    internal float Based(float fit, float space, SolvedTheme theme)
+        => Limits.Clamped(this switch {
+            Fixed { Extent: var extent } => theme[extent],
+            Share { Of: var of } when float.IsFinite(space) => (float)of * space,
+            Fit or Grow or Share => fit,
+        }, theme);
 
-    public sealed record Grow(Factor Weight) : Sizing {
-        public static Grow Unit { get; } = new(Factor.Unit);
+    public sealed record Fixed(Length Extent) : Sizing;
 
-        internal override float GrowWeight => (float)Weight;
-    }
+    public sealed record Fit : Sizing;
 
-    public sealed record Percent(Fraction Fraction) : Sizing;
+    public sealed record Grow(Factor Weight) : Sizing;
+
+    public sealed record Share(Fraction Of) : Sizing;
 }
 
-public sealed record Tracks(Seq<Sizing> Sizes) {
-    public bool AutoFill { get; init; }
+public sealed record BoxSizing(Sizing Width, Sizing Height) {
+    public static BoxSizing Content { get; } = new(Sizing.Content, Sizing.Content);
+
+    public Option<Factor> Aspect { get; init; }
+    public Option<CellSpan> Span { get; init; }
+    public Option<PhysicalAxis> Sticks { get; init; }
+}
+
+public readonly record struct Limits(Option<Length> Min, Option<Length> Max) {
+    public static Limits Open { get; } = new(None, None);
+
+    internal (float Least, float Most) Solved(SolvedTheme theme) {
+        float least = Min.Map(length => theme[length]).IfNone(0f);
+        return (least, float.Max(least, Max.Map(length => theme[length]).IfNone(float.PositiveInfinity)));
+    }
+
+    internal float Clamped(float value, SolvedTheme theme) {
+        (float least, float most) = Solved(theme);
+        return float.Clamp(value, least, most);
+    }
 }
 
 public sealed record CellSpan(int Columns, int Rows);
 
-[SmartEnum]
-public sealed partial class Baseline {
-    public static readonly Baseline First = new(0, Fraction.MinValue);
-    public static readonly Baseline Last = new(^1, Fraction.MinValue);
-    public static readonly Baseline Cap = new(0, Fraction.MaxValue);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    internal Index Line { get; }
-    internal Fraction Rise { get; }
+internal static partial class Layouts {
+    internal static float Summed(Seq<float> extents, float gap) => extents.Sum(static extent => extent) + gap * int.Max(0, extents.Count - 1);
+
+    internal static Seq<float> Distribute(Seq<(Sizing Sizing, float Basis, float Floor)> items, float space, SolvedTheme theme) {
+        double[] extents = [.. items.Map(static item => (double)item.Basis)];
+        double free = space - TensorPrimitives.Sum(extents);
+        return (float.IsFinite(space), free) switch {
+            (true, > 0d) when items.Exists(static item => item.Sizing.Stretches) => Grown(items, extents, free, theme),
+            (true, < 0d) => toSeq(toSeq(items.Map(static item => item.Sizing.ShrinkTier).Somes().Distinct().Order())
+                .Fold(extents, (held, tier) => Shrunk(items, held, TensorPrimitives.Sum(held) - space, tier))).Map(static extent => (float)extent).Strict(),
+            _ => items.Map(static item => item.Basis).Strict(),
+        };
+    }
+
+    private static double[] Shrunk(Seq<(Sizing Sizing, float Basis, float Floor)> items, double[] extents, double deficit, int tier) {
+        double[] room = [.. items.Map((item, index) => item.Sizing.ShrinkTier == Some(tier) ? double.Max(0d, extents[index] - item.Floor) : 0d)];
+        double total = TensorPrimitives.Sum(room);
+        TensorPrimitives.MultiplyAdd(room, total switch { > 0d => -double.Clamp(deficit, 0d, total) / total, _ => 0d }, extents, room);
+        return room;
+    }
+
+    private static Seq<float> Grown(Seq<(Sizing Sizing, float Basis, float Floor)> items, double[] extents, double free, SolvedTheme theme) {
+        Seq<float> most = items.Map(item => item.Sizing.Limits.Solved(theme).Most).Strict();
+        IEnumerable<(double Capacity, double Weight, double Limit)> active = items.Map((item, index) => (Capacity: most[index] - extents[index], Weight: (double)item.Sizing.GrowWeight))
+            .Filter(static item => item.Capacity > 0d && item.Weight > 0d).Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
+        double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
+            .Scan((Free: free, Scale: 0d, Done: false), static (held, item) => (held.Free / item.Weight) switch {
+                var share when share <= item.Limit => (held.Free, share, true),
+                _ => (held.Free - item.Capacity, item.Limit, false),
+            }).TakeUntil(static held => held.Done).Last().Scale;
+        return items.Map((item, index) => (float)double.Min(most[index], extents[index] + scale * item.Sizing.GrowWeight)).Strict();
+    }
 }
