@@ -40,7 +40,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         Option<Seq<double>> values = Value.Value.Map(numbers.Read);
         Scale scale = Widened(Numbers<T>.Scaled(Value.Domain), values.IfNone([]));
         Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(scale.Quantity, held)));
-        NodaTime.Duration repeat = context.Theme.Timing.Repeat;
+        NodaTime.Duration repeat = context.Theme.Host.Repeat;
         View text = Value.Mixed
             ? Reading.Dash
             : values.Map(shown => (View)new View.Text(Presets.Find(preset => Value.Value.Exists(held => held.Equals(preset.Value))).Map(static preset => preset.Name).IfNone(() => listed(shown))) {

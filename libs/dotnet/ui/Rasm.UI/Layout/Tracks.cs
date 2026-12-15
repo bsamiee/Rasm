@@ -128,13 +128,11 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         => Gutter.Shared(available, Gutter.Shared(available, Arranged(available), PhysicalAxis.Vertical, index => Cells[index].Line), PhysicalAxis.Horizontal, index => Cells[index].Track);
 
     internal static HashMap<(Key Grid, int Track), float> Columns(LayoutNode root)
-        => HashMap.createRange(root.Preorder.Bind(static layout => layout.View switch {
-            View.Grid grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))).Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal))
+        => HashMap.createRange(root.Preorder.Bind(static layout => layout.View.Case<View.Grid>().ToSeq().Bind(grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))))
+            .Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal))
                 .Filter(entry => held.Lattice.Tracks.At(entry.Key).Exists(static size => size is Sizing.Fit))
-                .Map(entry => (Grid: held.Key, Track: entry.Key, Extent: entry.Value))),
-            View.Stack or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted
-                or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => [],
-        }).AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent)));
+                .Map(entry => (Grid: held.Key, Track: entry.Key, Extent: entry.Value))))
+            .AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent)));
 
     // --- [WINDOWS]
 
@@ -176,11 +174,8 @@ internal static partial class Layouts {
     }
 
     internal static bool Listed(LayoutPass pass, LayoutNode layout)
-        => layout.Bearing(NodeTrait.Listing).ForAll(path => pass.Prior.Find(path).ForAll(held => held.View switch {
-            View.List list => Visible(pass, held, list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last),
-            View.Stack or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted
-                or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => true,
-        }));
+        => layout.Bearing(NodeTrait.Listing).ForAll(path => pass.Prior.Find(path).ForAll(held => held.View.Case<View.List>()
+            .ForAll(list => Visible(pass, held, list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last))));
 
     internal static Option<SKRect> Reserved(LayoutNode layout, View.List list, Key key)
         => from index in list.Keys.Position(key)

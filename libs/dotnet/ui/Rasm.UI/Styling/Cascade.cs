@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -36,7 +37,6 @@ internal sealed record RoleStyle {
         ViewStyle row = Monoid.combine(role.Lineage.Rev().Choose(sheet.Styles.Find));
         bool under = enclosing.Exists(static held => held.States.Contains(StyleState.Disabled) && !held.Phase.Has(StyleState.Disabled));
         bool dims = !under && States.Contains(StyleState.Disabled) && !row.States.ContainsKey(StyleState.Disabled);
-        Opacity = dims ? (float)theme.Theme.Palette.Faint : 1f;
         Phase = Phase.Of(under || dims ? States.Remove(StyleState.Disabled) : States);
         Seq<StyleState> ranked = toSeq(StyleState.Items).Filter(Phase.Has).Strict();
         Seq<ViewStyle> applied = ranked.Choose(row.States.Find).Strict();
@@ -44,6 +44,7 @@ internal sealed record RoleStyle {
         Cascaded = States.Contains(StyleState.LessTransparency)
             ? combined with { Backdrop = combined.Backdrop.Map(static Styling.Backdrop (_) => new Styling.Backdrop.Solid()) }
             : combined;
+        Opacity = (dims ? (float)theme.Theme.Palette.Faint : 1f) * (float)Cascaded.Opacity.IfNone(Fraction.MaxValue);
         Fills = Cascaded.Fills.IfNone([]);
         Strokes = Cascaded.Strokes.IfNone([]);
         Lengths = toHashMap(toSeq(StyleLength.Items).Map(length => (length, Measured(length))));

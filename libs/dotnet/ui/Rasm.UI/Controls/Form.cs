@@ -6,6 +6,7 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
@@ -24,6 +25,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     public Search Filter { get; init; } = Search.Everything;
     public Option<Key> Labels { get; init; }
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
+    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
 
     // --- [DRAWING]
 
@@ -114,7 +116,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         CultureInfo culture = context.Format.Culture;
         Key key = field.Property.Key;
         string name = field.Name.IfNone(field.Property.Name);
-        View read = field.Read(new FormReader<TState>(State) { Layout = Layout, Relaid = Relaid });
+        View read = field.Read(new FormReader<TState>(State) { Layout = Layout, Relaid = Relaid, Pictures = Pictures });
         View control = read is Form<TState> nested ? nested with { Filter = Filter, Labels = shared } : read;
         View held = Quieted(control with {
             Behavior = control.Behavior with {
@@ -172,6 +174,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
 internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<TState, View> where TState : notnull {
     public Option<SessionLayout> Layout { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
+    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
 
     // --- [FIELDS]
 
@@ -209,6 +212,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
             Layout = Layout,
             Relaid = Relaid,
+            Pictures = Pictures,
         };
 
     // --- [CHOICE]
@@ -217,7 +221,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
         => (bound, field.Control) switch {
             ( { Settable: false }, var form) => new Reading<T>(bound) { Form = form },
             (Bound<bool> flag, var form) => new Toggle(flag) { Form = form.IfNone(ControlForm.Switch) },
-            ( { Domain: Domain<T>.Offered }, var form) => new Choice<T>(new Chosen<T>.One(bound)) { Form = form, Arrangement = field.Arrangement, Face = face, Query = Query(bound.Key) },
+            ( { Domain: Domain<T>.Offered }, var form) => new Choice<T>(new Chosen<T>.One(bound)) { Form = form, Arrangement = field.Arrangement, Face = face, Query = Query(bound.Key), Pictures = Pictures },
             (Bound<Unicolour> color, var form) => new ColorBar(color) { Form = form.IfNone(ControlForm.Bar) },
             (Bound<ColorRamp> ramp, _) => new RampBar(ramp),
             (Bound<ToneCurve> curve, var form) => new CurveBar(curve) { Form = form.IfNone(ControlForm.Bar) },
@@ -237,9 +241,9 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
 
     private View Shaped<T>(Field<TState, T> field, Bound<T> bound, Func<T, Item<T>> face, Option<ControlForm> form) where T : notnull
         => StateShape.Of<T>() switch {
-            StateShape.Choice => new Choice<T>(new Chosen<T>.One(bound)) { Form = form, Arrangement = field.Arrangement, Face = face, Query = Query(bound.Key) },
+            StateShape.Choice => new Choice<T>(new Chosen<T>.One(bound)) { Form = form, Arrangement = field.Arrangement, Face = face, Query = Query(bound.Key), Pictures = Pictures },
             StateShape.Sequence { Element: StateShape.Choice item } when typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(HashSet<>)
-                => item.Read(new Many<T>(bound, form, field.Arrangement, Query(bound.Key))),
+                => item.Read(new Many<T>(bound, form, field.Arrangement, Query(bound.Key), Pictures)),
             StateShape.Record or StateShape.Cases or StateShape.Optional or StateShape.Sequence => Nested(field, form.Exists(static held => held == ControlForm.Summary)),
             StateShape.Value => new Reading<T>(bound),
         };
@@ -251,13 +255,15 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
         return new Form<TState>(State, summary ? [new Group<TState>(groups.Map(static group => (Row<TState>)group)) { Name = field.Member.Name, Help = field.Member.Help, Folded = true }] : groups) {
             Layout = Layout.IfNone(() => new SessionLayout(field.Member.Key)),
             Relaid = Relaid,
+            Pictures = Pictures,
         };
     }
 
-    private sealed record Many<T>(Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement, Option<Bound<string>> Query) : IShapeReader<View> where T : notnull {
+    private sealed record Many<T>(Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement, Option<Bound<string>> Query, Func<ItemPicture.Live, Option<ImageSource>> Pictures)
+        : IShapeReader<View> where T : notnull {
         public View Read<TItem>() where TItem : notnull
             => Values switch {
-                Bound<HashSet<TItem>> values => new Choice<TItem>(new Chosen<TItem>.Many(values)) { Form = Form, Arrangement = Arrangement, Query = Query },
+                Bound<HashSet<TItem>> values => new Choice<TItem>(new Chosen<TItem>.Many(values)) { Form = Form, Arrangement = Arrangement, Query = Query, Pictures = Pictures },
                 _ => new Reading<T>(Values),
             };
     }

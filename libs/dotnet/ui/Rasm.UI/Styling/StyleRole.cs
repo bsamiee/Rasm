@@ -21,6 +21,7 @@ public sealed class StyleRole {
     public static readonly StyleRole Panel = new();
     public static readonly StyleRole Toolbar = new();
     public static readonly StyleRole Strip = new(Toolbar);
+    public static readonly StyleRole Actions = new();
     public static readonly StyleRole Header = new();
     public static readonly StyleRole Section = new();
     public static readonly StyleRole Tab = new();

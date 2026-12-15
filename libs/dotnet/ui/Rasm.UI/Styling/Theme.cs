@@ -69,7 +69,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             .Apply(static (_, inks, accent, stem) => (Inks: toHashMap(inks), Accent: accent, Stem: stem))
             .As()
             .Map(held => new SolvedTheme(
-                this with { Timing = Timing with { Repeat = host.Repeat } },
+                this,
                 host,
                 floors,
                 ground,

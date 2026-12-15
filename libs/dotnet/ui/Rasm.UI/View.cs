@@ -44,6 +44,12 @@ public closed record View {
 
     // --- [PROJECTIONS]
 
+    internal Option<TCase> Case<TCase>() where TCase : View
+        => this switch {
+            TCase held => held,
+            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
+        };
+
     internal bool AcceptsBackground
         => this switch {
             Mark or Image => false,
@@ -87,12 +93,6 @@ public closed record View {
             Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Glyph or Image or Native or Component => None,
         };
 
-    internal Option<Scroll> Scrolling
-        => this switch {
-            Scroll scroll => scroll,
-            Stack or Grid or List or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
-        };
-
     internal Option<PhysicalAxis> MainAxis
         => this switch {
             Stack { Axis: var axis } => axis,
@@ -103,11 +103,7 @@ public closed record View {
             Grid or Layers or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
         };
 
-    internal Option<Figure> Traced
-        => this switch {
-            Mark { Figure: var figure } => figure,
-            Stack or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Text or Glyph or Image or Native or Component => None,
-        };
+    internal Option<Figure> Traced => Case<Mark>().Map(static mark => mark.Figure);
 
     internal bool Clips(View child)
         => this switch {

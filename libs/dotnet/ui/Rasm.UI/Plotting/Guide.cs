@@ -94,11 +94,8 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             (Room: available, Placed: placed, Axis: axis, Line: line),
             horizontal: static held => held.Placed,
             vertical: static held => {
-                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) => (child, child.View switch {
-                    View.Plotted plot => Some((plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis))),
-                    View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Mark or View.Text or View.Glyph or View.Image
-                        or View.Native or View.Component => None,
-                }));
+                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) => (child,
+                    child.View.Case<View.Plotted>().Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
                 HashMap<int, Gutter> widest = rows.Choose(static row => row.Plot).Fold(HashMap<int, Gutter>(), static (lines, plot) => lines.AddOrUpdate(plot.Line, plot.Own.Max, plot.Own));
                 return rows.Map(row => (from plot in row.Plot
                                         from shared in widest.Find(plot.Line)

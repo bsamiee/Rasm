@@ -238,7 +238,7 @@ internal sealed class PaintCache : IDisposable {
             let key = Keyed(layout, art)
             select (Shown: (layout, art), Media: Arts.GetOrAdd(key, () => media.Load(key)))).Strict();
         Seq<(Seq<Key> Path, Fin<Decoded> Frames)> images = drawn.Choose(layout =>
-            from image in Imaged(layout.View)
+            from image in layout.View.Case<View.Image>()
             from encoded in (image.Source switch {
                 ImageSource.Encoded held => Some(held),
                 ImageSource.Still => Option<ImageSource.Encoded>.None,
@@ -261,18 +261,7 @@ internal sealed class PaintCache : IDisposable {
     }
 
     private static Seq<Icon> Icons(LayoutNode layout)
-        => (layout.View switch {
-            View.Glyph { Icon: var icon } => Seq(icon),
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Mark or View.Text
-                or View.Image or View.Native or View.Component => [],
-        }) + layout.Style.Inputs.Arts + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon);
-
-    private static Option<View.Image> Imaged(View view)
-        => view switch {
-            View.Image image => image,
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Mark or View.Text
-                or View.Glyph or View.Native or View.Component => None,
-        };
+        => layout.View.Case<View.Glyph>().Map(static glyph => glyph.Icon).ToSeq() + layout.Style.Inputs.Arts + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon);
 
     private static ArtKey Keyed(LayoutNode layout, Icon.Art art)
         => art.Animated

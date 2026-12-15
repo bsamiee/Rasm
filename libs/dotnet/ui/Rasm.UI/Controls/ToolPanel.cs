@@ -3,6 +3,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
@@ -15,6 +16,7 @@ namespace Rasm.UI.Controls;
 public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
     public Option<Bound<string>> Query { get; init; }
     public Option<Bound<SessionLayout>> Layout { get; init; }
+    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
 
     private Seq<Tool<TState>> Shown => Declared.Tools.Filter(tool => State.Targets.Head.Map(tool.Shown).IfNone(true));
 
@@ -44,6 +46,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(Keyed(tool))),
                 Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
                 Filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything),
+                Pictures = Pictures,
             }).Grown)).Grown;
 
     private View Title(Tool<TState> tool)

@@ -15,6 +15,10 @@ namespace Rasm.UI.Eto.Styling;
 
 internal static class EtoAppearance {
 
+    // --- [STATE]
+
+    private static readonly NodaTime.Duration s_unstatedRepeat = NodaTime.Duration.FromSeconds(1d / 30d);
+
     // --- [READING]
 
     [SupportedOSPlatformGuard("windows")]
@@ -31,7 +35,7 @@ internal static class EtoAppearance {
                 font.Size,
                 height,
                 UI.Styling.Rounding.Standard.Share,
-                OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : new UI.Styling.Timing().Repeat,
+                OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : s_unstatedRepeat,
                 new QuantityFormat(CultureInfo.CurrentUICulture),
                 shaping) {
                 CodeFace = new TextFace { Family = FontFamilies.MonospaceFamilyName },

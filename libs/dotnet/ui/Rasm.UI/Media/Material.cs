@@ -21,12 +21,8 @@ public closed record Material {
 
     internal abstract Option<SKShader> Shader(PaintTarget target);
 
-    private static SKShader Pictured(SKRect frame, Action<SKCanvas> draw) {
-        using SKPictureRecorder recorder = new();
-        draw(recorder.BeginRecording(frame));
-        using SKPicture picture = recorder.EndRecording();
-        return picture.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, SKFilterMode.Linear, SKMatrix.Identity, frame);
-    }
+    private static SKShader Pictured(SKRect frame, Action<SKCanvas> draw)
+        => PaintCache.Recorded(frame, draw).Using(picture => picture.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, SKFilterMode.Linear, SKMatrix.Identity, frame));
 
     private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
         => transform.Match(

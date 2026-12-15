@@ -17,7 +17,6 @@ public sealed record Timing {
     public TimingCurve Move { get; init; } = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(360)) { Bounce = 0.1f };
     public TimingCurve Hue { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(600), Easing.EaseInOut);
     public TimingCurve Throw { get; init; } = new TimingCurve.Decay(NodaTime.Duration.FromMilliseconds(320));
-    public NodaTime.Duration Repeat { get; init; } = NodaTime.Duration.FromMilliseconds(33);
 
     public Timing At(MotionLevel level)
         => level.Switch(

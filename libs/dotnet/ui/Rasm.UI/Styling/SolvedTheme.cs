@@ -29,7 +29,7 @@ public sealed record SolvedTheme {
             true => MotionLevel.Less,
             false => MotionLevel.Full,
         });
-        Timing = (theme.Timing with { Repeat = host.Repeat }).At(Motion);
+        Timing = theme.Timing.At(Motion);
         Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Oklch switch {
             { IsAchromatic: true } => (accent.Oklch.L, 0d, 0d),
             var hued => (accent.Oklch.L, accent.Oklch.C, hued.H),

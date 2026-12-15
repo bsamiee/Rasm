@@ -25,7 +25,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Pointing = new(static layout => layout.View is View.Plotted { Pointed.IsSome: true } or View.Plotted { Crosshair.IsSome: true });
     public static readonly NodeTrait Watching = new(static layout => layout.View is { Behavior.Part.IsSome: true } or View.Plotted { Hovered.IsSome: true } or View.Plotted { Pointed.IsSome: true });
     public static readonly NodeTrait Highlighted = new(static layout => layout.View.Style.States.Contains(StyleState.Highlighted));
-    public static readonly NodeTrait Scrolling = new(static layout => layout.View.Scrolling.IsSome);
+    public static readonly NodeTrait Scrolling = new(static layout => layout.View.Case<View.Scroll>().IsSome);
     public static readonly NodeTrait Listing = new(static layout => layout.View is View.List);
     public static readonly NodeTrait Hosting = new(static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
     public static readonly NodeTrait Transiting = new(static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
@@ -122,12 +122,7 @@ internal closed record LayoutNode {
 
     private Option<float> Rounded => Settled.Bind(static held => held.Rounded);
 
-    internal Option<PlotFrame> Plotted(SKPoint origin)
-        => View switch {
-            View.Plotted { Plane: var plane } => plane.In(Data).Translated(origin),
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening
-                or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => None,
-        };
+    internal Option<PlotFrame> Plotted(SKPoint origin) => View.Case<View.Plotted>().Map(plotted => plotted.Plane.In(Data).Translated(origin));
 
     internal Seq<Seq<Key>> Bearing(NodeTrait trait) => Settled.Bind(held => held.Bearing.Find(trait)).IfNone([]);
 
@@ -174,7 +169,7 @@ internal closed record LayoutNode {
                     },
                     spilled.Reach,
                     spilled.Touch,
-                    View.Scrolling.IsSome || children.Exists(static child => child.Now.View.Sizing.Sticks.IsSome),
+                    View.Case<View.Scroll>().IsSome || children.Exists(static child => child.Now.View.Sizing.Sticks.IsSome),
                     toHashMap(toSeq(NodeTrait.Items).Map(trait => (trait, ((trait.Marks(this) ? Seq(Path) : []) + children.Bind(child => child.Now.Bearing(trait))).Strict())).Filter(static held => !held.Item2.IsEmpty))),
             };
         });
@@ -286,13 +281,11 @@ internal static partial class Layouts {
 
     private static Option<LayoutNode> Reused(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior) => prior.Find(layout.Path).Filter(held => ReferenceEquals(held, layout));
 
-    private static Option<Factor> Aspect(View node)
-        => node.Sizing.Aspect | node switch {
-            View.Plotted { Plane.Aspect: var aspect } => aspect,
-            View.Image { Source.Info: var info } => Factor.Validated(info.Width / (float)info.Height).ToOption(),
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening
-                or View.Mark or View.Text or View.Glyph or View.Native or View.Component => None,
-        };
+    private static Option<Factor> Aspect(LayoutNode layout)
+        => layout.View.Sizing.Aspect
+            | layout.View.Style.Role.Bind(_ => layout.Style.Cascaded.Aspect)
+            | layout.View.Case<View.Plotted>().Bind(static plotted => plotted.Plane.Aspect)
+            | layout.View.Case<View.Image>().Bind(static image => Factor.Validated(image.Source.Info.Width / (float)image.Source.Info.Height).ToOption());
 
     // --- [BUILD]
 
@@ -332,15 +325,10 @@ internal static partial class Layouts {
             Seq<LayoutNode> members = built.Map(static member => member.Layout).Strict();
             LayoutNode layout = shell with {
                 Members = members,
-                Children = members.Take(node switch {
-                    View.Overflowing { Views.Count: var count } => count,
-                    View.Fitted => 1,
-                    View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Opening or View.Plotted
-                        or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => members.Count,
-                }).Strict(),
+                Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count) | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
                 Ordinals = built.Map(static member => member.Ordinal).Strict(),
             };
-            float width = (from aspect in Aspect(node)
+            float width = (from aspect in Aspect(layout)
                            from height in layout.Sized(PhysicalAxis.Vertical).Definite(cascade.Theme)
                            select height * (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(layout, PhysicalAxis.Horizontal, float.PositiveInfinity));
             return layout with {
@@ -395,7 +383,7 @@ internal static partial class Layouts {
 
     internal static SKSize Points(View.Image image) => new(image.Source.Info.Width / (float)image.Rules.Density, image.Source.Info.Height / (float)image.Rules.Density);
 
-    private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout.View).Map(aspect => width / (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(layout, PhysicalAxis.Vertical, width));
+    private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout).Map(aspect => width / (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(layout, PhysicalAxis.Vertical, width));
 
     private static float Least(LayoutNode layout) => layout.Sized(PhysicalAxis.Horizontal).Definite(layout.Cascade.Theme).IfNone(() => layout.Least.Value);
 
@@ -407,11 +395,10 @@ internal static partial class Layouts {
     }
 
     internal static float Gap(LayoutNode layout)
-        => layout.View switch {
-            View.Stack { Gap: var gap } when !(layout.View.Style.Role.IsSome && layout.Style.Cascaded.Lengths.ContainsKey(StyleLength.Gap)) => layout.Cascade.Theme[gap],
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted
-                or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => layout.Style[StyleLength.Gap],
-        };
+        => layout.View.Case<View.Stack>()
+            .Filter(_ => !(layout.View.Style.Role.IsSome && layout.Style.Cascaded.Lengths.ContainsKey(StyleLength.Gap)))
+            .Map(stack => layout.Cascade.Theme[stack.Gap])
+            .IfNone(() => layout.Style[StyleLength.Gap]);
 
     // --- [PLACEMENT]
 

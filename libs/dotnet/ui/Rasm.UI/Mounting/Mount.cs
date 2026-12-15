@@ -39,82 +39,7 @@ public sealed record Output(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wake
     public Seq<IO<PaneChange>> Lifted { get; init; }
 
     public Output Combine(Output rhs)
-        => new(Changes + rhs.Changes, Effects + rhs.Effects, (Wake, rhs.Wake) switch {
-            (Wake.Frame, Wake) or (Wake, Wake.Frame) => new Wake.Frame(),
-            (Wake.At first, Wake.At second) => new Wake.At(NodaTime.Duration.Min(first.Due, second.Due)),
-            (Wake.At first, Wake.Event) => first,
-            (Wake.Event, Wake.At second) => second,
-            (Wake.Event, Wake.Event) => new Wake.Event(),
-        }) { Taken = Taken || rhs.Taken, Lifted = Lifted + rhs.Lifted };
-}
-
-public closed record Wake {
-    public sealed record Event : Wake;
-
-    public sealed record Frame : Wake;
-
-    public sealed record At(NodaTime.Duration Due) : Wake;
-}
-
-public sealed record Waits {
-    public NodaTime.Duration Rest { get; init; } = NodaTime.Duration.FromMilliseconds(700);
-    public NodaTime.Duration Chord { get; init; } = NodaTime.Duration.FromSeconds(2);
-    public NodaTime.Duration Held { get; init; } = NodaTime.Duration.FromMilliseconds(500);
-    public (NodaTime.Duration Least, NodaTime.Duration Each) Reading { get; init; } = (NodaTime.Duration.FromSeconds(3), NodaTime.Duration.FromMilliseconds(60));
-}
-
-internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duration> Since) {
-    internal static Countdown Expired { get; } = new(NodaTime.Duration.Zero, None);
-
-    internal Option<NodaTime.Duration> Deadline => Since.Map(since => since + Left);
-
-    internal bool Elapsed(NodaTime.Duration now) => Deadline.Exists(deadline => deadline <= now);
-
-    internal Countdown Held(bool held, NodaTime.Duration now)
-        => Deadline.Map(deadline => deadline - now).Match(
-            Some: left => (held, left > NodaTime.Duration.Zero) switch {
-                (true, true) => new Countdown(left, None),
-                _ => this,
-            },
-            None: () => (held, Left > NodaTime.Duration.Zero) switch {
-                (false, true) => Started(Left, now),
-                _ => this,
-            });
-
-    internal static Countdown Started(NodaTime.Duration left, NodaTime.Duration now) => new(left, Some(now));
-}
-
-internal sealed record Timers {
-    internal static Timers Idle { get; } = new();
-
-    internal HashMap<Seq<Key>, Countdown> Expiries { get; init; }
-    internal HashMap<Seq<Key>, Countdown> Hovers { get; init; }
-    internal Option<(Seq<Key> Node, Countdown Countdown)> Rest { get; init; }
-    internal Option<(Seq<Key> Node, Countdown Countdown)> Repeats { get; init; }
-    internal Option<(Seq<Key> Node, Countdown Countdown)> Held { get; init; }
-    internal Option<Countdown> Chord { get; init; }
-
-    internal Option<NodaTime.Duration> Due
-        => (toSeq(Expiries.Values) + toSeq(Hovers.Values) + Rest.Map(static held => held.Countdown).ToSeq() + Repeats.Map(static held => held.Countdown).ToSeq() + Held.Map(static held => held.Countdown).ToSeq() + Chord.ToSeq())
-            .Choose(static countdown => countdown.Deadline)
-            .Min<Seq, NodaTime.Duration>();
-
-    internal Timers Rearmed(HitMap map, Option<(Key Pane, SKPoint At)> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering,
-        Option<(Seq<Key> Node, NodaTime.Duration Wait)> resting, Option<(Seq<Key> Node, NodaTime.Duration Wait)> repeating, Option<(Seq<Key> Node, NodaTime.Duration Wait)> holding,
-        Option<NodaTime.Duration> chord, NodaTime.Duration now)
-        => this with {
-            Expiries = toHashMap(map.Panes.Bind(static pane => pane.Tree.Expiring.Map(layout => (Tree: pane.Tree, Layout: layout))).Choose(held => held.Layout.View.Behavior.Expires.Map(expiry => (held.Layout.Path,
-                Expiries.Find(held.Layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))
-                    .Held(held: pointer.Exists(at => at.Pane == held.Tree.Pane && held.Tree.Visible(held.Layout.Path).Exists(shown => shown.Contains(at.At))), now))))),
-            Hovers = hovering.Map((path, delay) => Hovers.Find(path).IfNone(() => Countdown.Started(delay, now))),
-            Rest = Armed(Rest, resting, now),
-            Repeats = Armed(Repeats, repeating, now),
-            Held = Armed(Held, holding, now),
-            Chord = chord.Map(static due => new Countdown(NodaTime.Duration.Zero, Some(due))),
-        };
-
-    private static Option<(Seq<Key> Node, Countdown Countdown)> Armed(Option<(Seq<Key> Node, Countdown Countdown)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted, NodaTime.Duration now)
-        => wanted.Map(next => held.Filter(kept => kept.Node == next.Node).IfNone(() => (next.Node, Countdown.Started(next.Wait, now))));
+        => new(Changes + rhs.Changes, Effects + rhs.Effects, Wake.Sooner(rhs.Wake)) { Taken = Taken || rhs.Taken, Lifted = Lifted + rhs.Lifted };
 }
 
 public sealed record Mount {
@@ -190,6 +115,12 @@ public sealed record Mount {
     private FocusOrder Order => FocusOrder.Of(Frames.Choose(frame => Spoken.Find(frame.Pane).Map(tree => (frame, tree))));
 
     private bool Cycles => Stage.Window || !Frames.Exists(static frame => frame.Plane == PanePlane.Docked);
+
+    internal Seq<(ItemPicture.Live Picture, SKSizeI Size)> Pictured
+        => toSeq(Frames.Choose(frame => Trees.Find(frame.Pane)).Bind(static tree => tree.Pictured)
+            .Map(held => (held.Picture, Size: Capture.Pixels(held.Size, Stage.Scale)))
+            .Filter(static held => held.Size is { Width: > 0, Height: > 0 })
+            .DistinctBy(static held => held.Picture.Identity));
 
     // --- [TRANSITIONS]
 
@@ -302,7 +233,7 @@ public sealed record Mount {
         => prior.Fold(
             new LayoutPass(
                 [],
-                Active().Filter(state => state.Path.Head == Some(content.Pane))
+                Active().Union(Within()).Filter(state => state.Path.Head == Some(content.Pane))
                     .Fold(HashMap<Seq<Key>, HashSet<StyleState>>(), static (held, state) => held.AddOrUpdate(state.Path, tones => tones.TryAdd(state.Tone), () => HashSet(state.Tone))),
                 Shaping,
                 Theme.Host.Format,
@@ -859,10 +790,7 @@ public sealed record Mount {
            from focus in FocusedPath
            from tree in map.Tree(focus)
            from layout in tree.Index.Find(focus)
-           from plot in layout.View switch {
-               View.Plotted { Crosshair.IsSome: true } plotted => Some(plotted),
-               View => None,
-           }
+           from plot in layout.View.Case<View.Plotted>().Filter(static plotted => plotted.Crosshair.IsSome)
            let was = Nearest.Filter(near => near.Plot == focus).Map(static near => near.Data).IfNone([])
            let read = layout.Preorder.Choose(held =>
                from series in held.View.Key
@@ -1222,16 +1150,14 @@ public sealed record Mount {
 
     private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
         => after.Layout.View.Behavior.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Behavior.Part.IsSome), after)).IfNone([])
-            + (after.Layout.View switch {
-                View.Plotted plot => (from hovered in plot.Hovered let at = after.Plotted where before.Bind(static was => was.Plotted) != at select hovered(at)).ToSeq()
-                    + (from pointed in plot.Pointed let near = after.Near where before.Bind(static was => was.Near) != near select pointed(near)).ToSeq(),
-                View => [],
-            });
+            + after.Layout.View.Case<View.Plotted>().ToSeq().Bind(plot =>
+                (from hovered in plot.Hovered let at = after.Plotted where before.Bind(static was => was.Plotted) != at select hovered(at)).ToSeq()
+                + (from pointed in plot.Pointed let near = after.Near where before.Bind(static was => was.Near) != near select pointed(near)).ToSeq());
 
     private Mount Tweening(Mount prior, NodaTime.Duration now) {
         HashSet<LiveState> was = prior.Active();
         HashSet<LiveState> active = Active();
-        Mount relaid = Relaid(toSeq(was.SymmetricExcept(active)).Choose(static state => state.Path.Head).Distinct());
+        Mount relaid = Relaid(toSeq(was.Union(prior.Within()).SymmetricExcept(active.Union(Within()))).Choose(static state => state.Path.Head).Distinct());
         HitMap map = relaid.Map;
         (Tweens Tweens, Seq<(Key Pane, Damage Damage)> Damage) faded = relaid.Frames.Choose(frame => relaid.Trees.Find(frame.Pane)).Fold(
             (Tweens: relaid.Tweens.Pruned(relaid.Trees), Damage: Seq<(Key Pane, Damage Damage)>()),
@@ -1278,14 +1204,7 @@ public sealed record Mount {
             Trees = Trees.RemoveRange(closed),
             Asked = Asked.RemoveRange(closed),
             Flights = Flights.RemoveRange(closed),
-            Timers = Timers with {
-                Expiries = Timers.Expiries.AddOrUpdateRange(expired.Map(static _ => Countdown.Expired).AsIterable()),
-                Hovers = Timers.Hovers.RemoveRange(opened.Keys),
-                Rest = Timers.Rest.Filter(_ => rested.IsNone),
-                Repeats = Timers.Repeats.Filter(_ => repeated.IsNone),
-                Held = Timers.Held.Filter(_ => pressing.IsNone),
-                Chord = Timers.Chord.Filter(_ => !chorded),
-            },
+            Timers = Timers.Elapsed(now),
             Routing = Routing with { Pending = Routing.Pending.Filter(_ => !chorded) },
             LastTick = now,
         };
@@ -1396,7 +1315,7 @@ public sealed record Mount {
             .Choose(layout => from frame in tree.Frame(layout.Path)
                               let inner = layout.Preorder
                               let menu = inner.Exists(static held => !held.View.Behavior.Menu.IsEmpty || held.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held })
-                              let scroll = inner.Exists(static held => held.View.Scrolling.IsSome || held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
+                              let scroll = inner.Exists(static held => held.View.Case<View.Scroll>().IsSome || held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
                               let zoom = inner.Exists(static held => held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
                               select new TouchShape(frame, layout.Corners, Touches.Press | (menu ? Touches.Menu : Touches.None) | (scroll ? Touches.Scroll : Touches.None) | (zoom ? Touches.Magnify : Touches.None)));
 
@@ -1440,6 +1359,15 @@ public sealed record Mount {
             }));
     }
 
+    private HashSet<LiveState> Within() {
+        HitMap map = Map;
+        return toHashSet((Hover.Head.Map(static path => new LiveState(path, StyleState.HoverWithin)).ToSeq()
+                + Routing.Focus.Filter(_ => Stage.Activity == Activity.Active).Map(static focus => new LiveState(focus.Node, StyleState.FocusWithin)).ToSeq())
+            .Bind(held => held.Path.Inits
+                .Filter(prefix => map.Tree(prefix).Bind(tree => tree.Index.Find(prefix)).Exists(static layout => layout.View.Style.Role.IsSome))
+                .Map(prefix => held with { Path = prefix })));
+    }
+
     private Seq<Seq<Key>> Clocks()
         => (Frames.Choose(frame => Trees.Find(frame.Pane)).Bind(static tree => tree.Timed.Map(static layout => layout.Path)) + toSeq(Animated)).Filter(path =>
             path.Head.Bind(Trees.Find).Bind(tree => tree.Index.Find(path)).Exists(layout => layout.Style.Motion.Map(
@@ -1450,10 +1378,7 @@ public sealed record Mount {
     private HashMap<Seq<Key>, View> Overlays(HitMap map)
         => toHashMap((from near in Nearest
                       from layout in map.Tree(near.Plot).Bind(tree => tree.Index.Find(near.Plot))
-                      from crosshair in layout.View switch {
-                          View.Plotted { Crosshair: var cross } => cross,
-                          View => None,
-                      }
+                      from crosshair in layout.View.Case<View.Plotted>().Bind(static plotted => plotted.Crosshair)
                       select (near.Plot, crosshair(near))).ToSeq())
             .AddOrUpdateRange((from part in Routing.Part
                                from overlay in Previewed(map, part) | part.Track.Preview.Map(figure => Selected(map, part.Owner, figure))
@@ -1510,170 +1435,4 @@ public sealed record Mount {
             Noticed = toSeq(after.Noticed.AsIterable()).Fold(Noticed, static (held, entry) => held.AddOrUpdate(entry.Key, prior => prior + entry.Value, () => entry.Value)),
         };
     }
-}
-
-internal sealed record Focus(Seq<Key> Node, bool Traversed);
-
-internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
-
-    // --- [CONSTANTS]
-
-    private const float AlignWeight = 5f;
-    private const float HorizontalOrthogonalWeight = 30f;
-    private const float VerticalOrthogonalWeight = 2f;
-
-    // --- [ORDER]
-
-    internal static FocusOrder Of(Seq<(PaneFrame Frame, AccessibilityTree Tree)> panes)
-        => new(panes.Bind(static pane => pane.Tree.Roots.Bind(Stopped).Map(stop => stop.Map(node => node with { Frame = SKRect.Create(node.Frame.Location + pane.Frame.Frame.Location, node.Frame.Size) }))).Strict());
-
-    internal Option<Seq<Key>> Traversed(Option<Seq<Key>> focused, int sign, bool cycles)
-        => from target in focused.Bind(Holding).Map(index => index + sign)
-                         | (Stops.IsEmpty, sign) switch {
-                             (true, _) => None,
-                             (false, > 0) => Some(0),
-                             (false, _) => Some(Stops.Count - 1),
-                         }
-           where cycles || (target >= 0 && target < Stops.Count)
-           from stop in Stops.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Count))
-           from entry in Entry(stop, sign)
-           select entry.Path;
-
-    internal Option<Seq<Key>> Toward(Seq<Key> focused, Bearing toward)
-        => from index in Holding(focused)
-           from origin in Stops[index].Find(node => node.Path == focused)
-           let candidates = Stops.Map((stop, at) => (at == index) switch {
-               true => stop.Filter(node => node.Path != focused),
-               false => Entry(stop, toward.Sign).ToSeq(),
-           }).Flatten()
-           from target in Toward(origin.Frame, candidates.Map(static node => (node.Path, node.Frame)), toward)
-           select target;
-
-    internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
-        => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance))).MinItemsBy(static held => held.Distance))
-            .Head.Map(static held => held.Item);
-
-    // --- [STOPS]
-
-    private Option<int> Holding(Seq<Key> path)
-        => Stops.FindIndex(stop => stop.Exists(node => node.Path == path)) switch {
-            >= 0 and var index => Some(index),
-            _ => None,
-        };
-
-    private static Option<AccessibilityNode> Entry(Seq<AccessibilityNode> stop, int sign)
-        => stop.Find(static node => node.Phase.Has(StyleState.Chosen)) || sign switch {
-            > 0 => stop.Head,
-            _ => stop.Last,
-        };
-
-    private static Seq<Seq<AccessibilityNode>> Stopped(AccessibilityNode node)
-        => node.Role.Composite switch {
-            true => (AccessibilityTree.Empty with { Roots = node.Children }).Flattened.Filter(Focusable) switch {
-                { IsEmpty: true } when Focusable(node) => [[node]],
-                { IsEmpty: true } => [],
-                var members => [members],
-            },
-            false => Focusable(node) switch {
-                true => [[node], .. node.Children.Bind(Stopped)],
-                false => node.Children.Bind(Stopped),
-            },
-        };
-
-    private static bool Focusable(AccessibilityNode node) => !node.Phase.Has(StyleState.Disabled) && !node.Actions.IsEmpty;
-
-    private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward) {
-        SKRect Facing(SKRect rect)
-            => new SKRect(toward.Sign * toward.Along.Of(rect.Location), toward.Along.Cross.Of(rect.Location), toward.Sign * toward.Along.End(rect), toward.Along.Cross.End(rect)).Standardized;
-        (SKRect exit, SKRect entry) = (Facing(origin), Facing(candidate));
-        float overlap = float.Min(exit.Right, entry.Right) - float.Max(exit.Left, entry.Left);
-        float aligned = float.Min(exit.Bottom, entry.Bottom) - float.Max(exit.Top, entry.Top);
-        float gap = float.Max(0f, float.Max(entry.Top - exit.Bottom, exit.Top - entry.Bottom));
-        float weight = toward.Along.Map(horizontal: HorizontalOrthogonalWeight, vertical: VerticalOrthogonalWeight);
-        float ahead = float.Hypot(float.Max(0f, entry.Left - exit.Right), gap);
-        return (Ahead: entry.Left >= exit.Right || (entry.Left >= exit.Left && entry.Right > exit.Right && aligned > 0f), Aligned: aligned, Overlap: overlap) switch {
-            (false, _, _) => None,
-            (true, > 0f, > 0f) => Some(ahead + gap * weight - AlignWeight * float.Min(aligned / exit.Height, 1f) - MathF.Sqrt(overlap * aligned)),
-            (true, > 0f, _) => Some(ahead + gap * weight - AlignWeight * float.Min(aligned / exit.Height, 1f)),
-            (true, _, _) => Some(ahead + (gap + exit.Height / 2f) * weight),
-        };
-    }
-}
-
-internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
-    internal Key Pane => new Key.Path(Owner.Path);
-    internal Seq<Key> Anchor => Owner.Path;
-    internal Seq<Act> Acts => Opening.Trigger.Acts;
-    internal Option<NodaTime.Duration> Delay => Opening.Trigger.Hovered;
-    internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty || Opening.Trigger is Trigger.Typed;
-
-    internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
-}
-
-internal sealed record Openings {
-
-    // --- [STATE]
-
-    internal static Openings Idle { get; } = new();
-
-    private static readonly Snapshot<Unit> s_commands = new([unit], static (_, _) => unitIO);
-
-    internal HashMap<Seq<Key>, Option<SKPoint>> Open { get; init; }
-    internal HashMap<Seq<Key>, Focus> Returns { get; init; }
-
-    // --- [VIEWS]
-
-    internal static Seq<OpenedView> Triggered(HitMap map)
-        => map.Panes.Filter(pane => !map.Inert(pane.Tree.Pane)).Bind(static pane => pane.Tree.Layout.Preorder).Choose(static layout => layout.View switch {
-            View.Opening opening => Some(new OpenedView(layout, opening)),
-            { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view, new Lazy<View>(() => new Controls.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
-                Trigger = new Trigger.Secondary(),
-                Tier = Tier.Menu,
-            })),
-            View => None,
-        }).Strict();
-
-    internal Seq<OpenedView> Layers(HitMap map) => Triggered(map).Filter(held => Open.ContainsKey(held.Anchor));
-
-    internal static Seq<OpenedView> Anchoring(HitMap map, Seq<Key> path) => Triggered(map).Filter(held => held.Anchor == path);
-
-    internal Seq<PaneContent> Panes(HitMap map, Stage stage)
-        => Layers(map).Filter(held => map.Staged(held.Anchor).Exists(owner => owner.IntersectsWith(stage.Bounds))).Map(held => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
-                Some: static _ => (Place)new Place.Pointer(),
-                None: () => new Place.Beside(Some(held.Pane))),
-            held.Opening.Tier, held.Opening.Opened.Value) {
-            Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
-        });
-
-    // --- [TRANSITIONS]
-
-    internal (Openings Next, Seq<IO<Unit>> Dismissed) Toggled(Seq<OpenedView> shown, OpenedView held, Option<SKPoint> at) {
-        Option<SKPoint> pointed = at.Filter(_ => held.Opening.Trigger.AtPointer);
-        (Openings Next, Seq<IO<Unit>> Dismissed) others = Closed(shown.Filter(open => open.Dismisses && open.Anchor != held.Anchor && !open.Holds(held.Anchor)));
-        return (Open.ContainsKey(held.Anchor), pointed.IsSome) switch {
-            (true, false) => Closed([held]),
-            _ => (others.Next with { Open = others.Next.Open.AddOrUpdate(held.Anchor, pointed) }, others.Dismissed),
-        };
-    }
-
-    internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing)
-        => (this with { Open = Open.RemoveRange(closing.Map(static held => held.Anchor)) }, closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
-
-    internal Openings Typed(HitMap map, Seq<Key> focus)
-        => this with { Open = Triggered(map).Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor)).Fold(Open, static (open, held) => open.TryAdd(held.Anchor, None)) };
-
-    internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
-        => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>
-            map.Tree(prefix).Bind(tree => tree.Index.Find(prefix)).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks))));
-
-    // --- [TIMING]
-
-    internal bool Over(HitMap map, OpenedView held, Option<(Key Pane, SKPoint At)> pointer)
-        => pointer.Exists(at => Contains(map, held.Anchor, at) || (Open.ContainsKey(held.Anchor) && map.Frame(held.Pane).Exists(frame => frame.Pane == at.Pane)));
-
-    internal HashMap<Seq<Key>, NodaTime.Duration> Pending(HitMap map, Option<(Key Pane, SKPoint At)> pointer)
-        => toHashMap(Triggered(map).Filter(held => !Open.ContainsKey(held.Anchor) && Over(map, held, pointer)).Choose(static held => held.Delay.Map(delay => (held.Anchor, delay))));
-
-    private static bool Contains(HitMap map, Seq<Key> path, (Key Pane, SKPoint At) at)
-        => map.Tree(path).Exists(tree => tree.Pane == at.Pane && tree.Visible(path).Exists(shown => shown.Contains(at.At)));
 }

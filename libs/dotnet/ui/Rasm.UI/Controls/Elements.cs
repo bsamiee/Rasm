@@ -44,6 +44,9 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     private Seq<T> Current => Items.Value.IfNone([]);
 
+    private StyleSheet Framing
+        => new([(StyleRole.Card, new ViewStyle { Aspect = Factor.Unit, States = [(StyleState.HoverWithin, new ViewStyle { Aspect = Factor.Clamped(((float)Aspect + 1f) / 2f) })] })]);
+
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
@@ -51,11 +54,11 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             Arrangement.List or Arrangement.Form => Listed(Rows(context, static _ => []), context),
             Arrangement.Outline => Listed(Rows(context, Children.IfNone(static () => static _ => [])), context),
             Arrangement.Frames frames => new View.Scroll(PhysicalAxis.Horizontal, Lister(Rows(context, static _ => []), PhysicalAxis.Horizontal, (rows, row) =>
-                Carded(rows, row, new BoxSizing(Sizing.Content, frames.Height) { Aspect = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? Aspect : Factor.Unit }))) {
+                Carded(rows, row, new BoxSizing(Sizing.Content, frames.Height) { Aspect = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? Some(Aspect) : None }, Framing))) {
                 Sizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
             Arrangement.Gallery gallery => new View.Scroll(PhysicalAxis.Vertical, Sectioned(Rows(context, static _ => []), list => list with { Across = new Tracks(gallery.Tile) { AutoFill = true } },
-                (rows, row) => Carded(rows, row, BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect }))).Grown,
+                (rows, row) => Carded(rows, row, BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect }, StyleSheet.Empty))).Grown,
             Arrangement.Icons => Segmented(Rows(context, static _ => []), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new View.Glyph(icon)).IfNone(() => new View.Text(row.Item.Face.Name))),
             Arrangement.Line => Segmented(Rows(context, static _ => []), (row, held) => Faced(context, row.Item.Face, held) with { Sizing = BoxSizing.Content with { Width = Sizing.Fill } }),
             Arrangement.Table => new Table<T>(new Content<Seq<T>>.Ready(Current), Identity, Group<T>.Derived.Bind(static group => group.Rows).Bind(Fields)
@@ -119,7 +122,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                         .Map(count => (View)new View.Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge) }).ToSeq()
                     + row.Item.Face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
                     + row.Item.Face.Value.Map(value => Form.Control<T>(value, held)).ToSeq()
-                    + (row.Item.Face.Actions.IsEmpty ? [] : Seq<View>(new Strip<T>(row.Item.Face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }))
+                    + Actioned(row.Item.Face, held)
                     + (Removable && Items.Settable ? Some(Items.Write(EditPhase.Commit, Current.Filter(item => Identity(item) != row.Key))) : None).Map(static remove => (View)new View.Layers {
                         Style = new(StyleRole.Dismiss),
                         Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
@@ -127,7 +130,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                     }).ToSeq())) {
                 Sizing = BoxSizing.Content with { Width = Sizing.Fill },
             })
-            + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key, Layout, Relaid) : [])) {
+            + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures) : [])) {
             Sizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
             Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
             Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = row.Item.Face.Name, Expanded = row.Open },
@@ -141,18 +144,26 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             + face.Note.Map(static note => (View)new View.Text(note) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
             + face.On.Map(on => Form.Control<T>(on, held)).ToSeq());
 
-    internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key, Option<SessionLayout> layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
-        => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = layout.IfNone(() => new SessionLayout(key)), Relaid = relaid }];
+    internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key, Option<SessionLayout> layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
+        Func<ItemPicture.Live, Option<ImageSource>> pictures)
+        => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = layout.IfNone(() => new SessionLayout(key)), Relaid = relaid, Pictures = pictures }];
+
+    private static Seq<View> Actioned(Item<T> face, Snapshot<T> held)
+        => face.Actions.IsEmpty
+            ? []
+            : [new View.Layers(new Strip<T>(face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }) { Style = new(StyleRole.Actions) }];
 
     // --- [TILES]
 
-    private View Carded(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, OutlineRow<(T Item, Item<T> Face)> row, BoxSizing sizing) {
+    private View Carded(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, OutlineRow<(T Item, Item<T> Face)> row, BoxSizing sizing, StyleSheet rules) {
         Snapshot<T> held = Held([row.Item.Item]);
         Option<Shortcut> shortcut = Numbered
             ? rows.Take(9).Map(static shown => shown.Key).Position(row.Key).Map(static at => (Shortcut)new Shortcut.Pressed(ConsoleKey.D1 + at) { Modifiers = KeyModifiers.None })
             : None;
-        return Card(row.Item.Face, held, Bodied(row.Item.Face, held, row.Key, Layout, Relaid), shortcut, Pictures) with {
+        View card = Card(row.Item.Face, held, Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures), shortcut, Pictures);
+        return card with {
             Sizing = sizing,
+            Style = card.Style with { Rules = rules },
             Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
         };
     }
@@ -168,7 +179,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
         }).IfNone(() => new Item<Key>(key.Identifier)), Form.Focused(chosen, chosen.Key, chosen.Name, held => held.Lead || Current.Head.Map(Identity),
                 static (_, key) => FinSucc<Selection>(new Selection.One(Some(key))))) {
             Order = Ordering,
-            Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(item => Bodied(Face(item), Held([item]), key, Layout, Relaid).Head).IfNone(() => new View.Layers())),
+            Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(item => Bodied(Face(item), Held([item]), key, Layout, Relaid, Pictures).Head).IfNone(() => new View.Layers())),
         })
             .IfNone(() => new View.Stack(PhysicalAxis.Horizontal, Current.Map(item => (View)new View.Text(Face(item).Name))));
 
@@ -194,7 +205,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                 + face.Note.Map(static note => (View)new View.Text(note) { Role = TypeRole.Note }).ToSeq()
                 + face.Value.Map(value => Form.Control<T>(value, held)).ToSeq()
                 + body
-                + (face.Actions.IsEmpty ? [] : Seq<View>(new Strip<T>(face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }))) {
+                + Actioned(face, held)) {
                 Style = new(StyleRole.OverlayCaption),
                 Align = UnitPoint.Bottom,
             }.Grown) {
@@ -206,7 +217,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
         => picture switch {
             ItemPicture.Still still => Covered(still.Source),
             ItemPicture.Drawn drawn => drawn.View,
-            ItemPicture.Live live => pictures(live).Map(Covered).IfNone(static () => new View.Layers { Style = new(StyleRole.Well) { States = [StyleState.Busy] } }),
+            ItemPicture.Live live => new LivePicture(live, pictures(live)),
         };
 
     private static View Covered(ImageSource source) => new View.Image(source) { Rules = new ImageRules { Fit = ImageFit.Cover } };
@@ -331,12 +342,18 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
         Snapshot<T> held = new([item], (_, _) => IO.fail<Unit>(Fault.Of(UIReason.Derived, key)));
         CellSpan wanted = Span(item);
         CellSpan span = new(int.Clamp(wanted.Columns, 1, columns), int.Max(1, wanted.Rows));
-        return Elements<T>.Card(face, held, Elements<T>.Bodied(face, held, key, Layout, Relaid), None, Pictures) with {
+        return Elements<T>.Card(face, held, Elements<T>.Bodied(face, held, key, Layout, Relaid, Pictures), None, Pictures) with {
             Key = key,
             Sizing = BoxSizing.Content with { Width = Sizing.Fill, Span = span, Aspect = Factor.Validated(span.Columns * (float)Cell / span.Rows).ToOption() },
         };
     }
 
+}
+
+internal sealed record LivePicture(ItemPicture.Live Picture, Option<ImageSource> Shown) : View.Component {
+    public override View Drawn(Context context)
+        => new View.Layers(Seq<View>(new View.Layers { Style = new(StyleRole.Well) { States = Shown.IsNone ? [StyleState.Busy] : [] } }.Grown)
+            + Shown.Map(static source => new View.Image(source) { Rules = new ImageRules { Fit = ImageFit.Cover } }.Grown).ToSeq());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

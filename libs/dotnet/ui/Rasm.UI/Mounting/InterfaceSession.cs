@@ -8,6 +8,7 @@ using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -61,6 +62,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal bool Typing { get; init; }
         internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
         internal Option<(Shortcut.Pressed Next, Binding Binding, NodaTime.Duration Due)> Pending { get; init; }
+        internal HashMap<object, (SKSizeI Size, Option<ImageSource> Shown)> Pictures { get; init; }
+        internal Func<ItemPicture.Live, Option<ImageSource>> Pictured { get; init; } = static _ => None;
     }
 
     private sealed record Binding(Shortcut Keys, Func<Held, Fin<(Held Next, Output Output)>> Struck) {
@@ -164,7 +167,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
         return (new PaneContent(s_question, new Place.Modal(), Tier.Modal, new View.Stack(PhysicalAxis.Vertical,
             new View.Text(question.Title) { Role = TypeRole.Title },
-            new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid },
+            new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid, Pictures = held.Pictured },
             new Strip<TAnswer>(Seq(
                 Row<TAnswer>.Run(_messages.Write(held.Mount.Theme.Host.Format.Culture, "Cancel"), _ => Fin<IO<Unit>>.Succ(dismissed)),
                 Row<TAnswer>.Run(question.Accept.IfNone(() => _messages.Write(held.Mount.Theme.Host.Format.Culture, "OK")), state => Fin<IO<Unit>>.Succ(snapshot.Refused.Keys.ToSeq().Head.Match(
@@ -288,12 +291,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Seq<PaneContent> Panes(Held held, SessionState state)
         => state.Hidden switch {
             true => [],
-            false => Tools(held.Snapshot, state.Layout)
+            false => Tools(held, state.Layout)
                 + _declared.Panes.Filter(pane => held.Snapshot.Targets.Head.Exists(pane.Shown) && Opened(held.Snapshot, pane)).Map(pane => Kept(new PaneContent(
                     new Key.Named(pane.Name),
                     pane.Place,
                     pane.Tier.IfNone(Tier.Card),
-                    new Form<TState>(held.Snapshot, pane.Groups.IsEmpty ? Group<TState>.Derived : pane.Groups) { Layout = state.Layout, Relaid = Relaid }) {
+                    new Form<TState>(held.Snapshot, pane.Groups.IsEmpty ? Group<TState>.Derived : pane.Groups) { Layout = state.Layout, Relaid = Relaid, Arrangement = pane.Arrangement, Pictures = held.Pictured }) {
                     Width = pane.Width,
                     Entrance = pane.Entrance,
                     Captured = pane.Captured,
@@ -315,22 +318,23 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 })).ToSeq(),
         };
 
-    private Seq<PaneContent> Tools(Snapshot<TState> snapshot, SessionLayout layout)
+    private Seq<PaneContent> Tools(Held shown, SessionLayout layout)
         => (_declared.Tools.IsEmpty, _declared.Collapses ? layout.Panel : PanelState.Docked) switch {
             (true, _) => [],
             (false, var panel) => [panel.Switch(
-                (Session: this, Snapshot: snapshot, Layout: layout),
-                docked: static held => new PaneContent(s_tools, held.Session._declared.ToolsAt, Tier.Panel, held.Session.Paneled(held.Snapshot, held.Layout)),
-                undocked: static held => held.Session.Kept(new PaneContent(s_tools, new Place.Floating(UnitPoint.Center) { Movable = true }, Tier.Panel, held.Session.Paneled(held.Snapshot, held.Layout)), held.Layout),
+                (Session: this, Shown: shown, Layout: layout),
+                docked: static held => new PaneContent(s_tools, held.Session._declared.ToolsAt, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)),
+                undocked: static held => held.Session.Kept(new PaneContent(s_tools, new Place.Floating(UnitPoint.Center) { Movable = true }, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)), held.Layout),
                 collapsed: static held => new PaneContent(s_tools, new Place.Beside(), Tier.Strip, new View.Stack(PhysicalAxis.Vertical,
                     new EdgeHandle(held.Session.Bounded(new Key.Named(nameof(SessionLayout.Panel)), held.Layout.Panel, static (next, panel) => next with { Panel = panel }), Side.Near),
-                    new Strip<TState>(held.Session._declared.Tools.Filter(tool => held.Snapshot.Targets.Head.Map(tool.Shown).IfNone(true)).Map(tool => (Row<TState>)(Row<TState>.Run(tool.Name, _ => Fin<IO<Unit>>.Succ(
-                        held.Session.Relaid(next => next with { Tool = new Key.Named(tool.Name), Panel = PanelState.Docked }))) with { Icon = tool.Icon, Help = tool.Help })), held.Snapshot))))],
+                    new Strip<TState>(held.Session._declared.Tools.Filter(tool => held.Shown.Snapshot.Targets.Head.Map(tool.Shown).IfNone(true)).Map(tool => (Row<TState>)(Row<TState>.Run(tool.Name, _ => Fin<IO<Unit>>.Succ(
+                        held.Session.Relaid(next => next with { Tool = new Key.Named(tool.Name), Panel = PanelState.Docked }))) with { Icon = tool.Icon, Help = tool.Help })), held.Shown.Snapshot))))],
         };
 
-    private ToolPanel<TState> Paneled(Snapshot<TState> snapshot, SessionLayout layout)
-        => new(_declared, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), layout.Tool, static (next, tool) => next with { Tool = tool })) {
+    private ToolPanel<TState> Paneled(Held shown, SessionLayout layout)
+        => new(_declared, shown.Snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), layout.Tool, static (next, tool) => next with { Tool = tool })) {
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), layout, static (_, next) => next)),
+            Pictures = shown.Pictured,
         };
 
     private PaneContent Kept(PaneContent content, SessionLayout layout)
@@ -396,7 +400,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         }, stepped.Output);
 
     private IO<bool> Stepped(Func<Held, Fin<(Held Next, Output Output)>> step)
-        => from stepped in IO.lift(() => Locked(step))
+        => from stepped in IO.lift(() => Locked(held => step(held).Map(Rendered)))
            from applied in _host.Apply(stepped.Output.Changes)
            from lifted in stepped.Output.Lifted.MapM(static lift => lift)
            from carried in _host.Apply(lifted)
@@ -411,6 +415,29 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                false => _changes.Post(stepped.Next.State),
            }
            select stepped.Output.Taken;
+
+    private (Held Next, Output Output) Rendered((Held Next, Output Output) stepped) {
+        Seq<(ItemPicture.Live Picture, SKSizeI Size)> laid = stepped.Next.Mount.Pictured;
+        HashMap<object, (SKSizeI Size, Option<ImageSource> Shown)> pictures = toHashMap(laid.Map(held =>
+            (held.Picture.Identity, (held.Size, stepped.Next.Pictures.Find(held.Picture.Identity).Bind(static kept => kept.Shown)))));
+        bool released = stepped.Next.Pictures.Exists((identity, kept) => kept.Shown.IsSome && !pictures.ContainsKey(identity));
+        return (stepped.Next with { Pictures = pictures, Pictured = released ? Answered(pictures) : stepped.Next.Pictured },
+            stepped.Output with {
+                Effects = stepped.Output.Effects + laid.Filter(held => stepped.Next.Pictures.Find(held.Picture.Identity).ForAll(kept => kept.Size != held.Size))
+                    .Map(held => Posted(from image in held.Picture.Render(held.Size)
+                                        from landed in Stepped(next => Landed(next, held.Picture.Identity, held.Size, image))
+                                        select landed)),
+            });
+    }
+
+    private Fin<(Held Next, Output Output)> Landed(Held held, object identity, SKSizeI size, SKImage image)
+        => held.Pictures.Find(identity).Filter(kept => kept.Size == size)
+            .Map(_ => held.Pictures.SetItem(identity, (size, Some<ImageSource>(new ImageSource.Still(image)))))
+            .Map(pictures => Reshown(held with { Pictures = pictures, Pictured = Answered(pictures) }, held.State))
+            .IfNone(() => Unchanged(held));
+
+    private static Func<ItemPicture.Live, Option<ImageSource>> Answered(HashMap<object, (SKSizeI Size, Option<ImageSource> Shown)> pictures)
+        => live => pictures.Find(live.Identity).Bind(static held => held.Shown);
 
     private Fin<(SessionState Prior, Held Next, Output Output)> Locked(Func<Held, Fin<(Held Next, Output Output)>> step) {
         lock (_gate) {

@@ -56,7 +56,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     // --- [OFFSETS]
 
     internal static Option<Scroller> Of(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
-        => from node in owner.View.Scrolling
+        => from node in owner.View.Case<View.Scroll>()
            from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
            let stored = KeyOf(owner, node)
            let value = overflow.Clamped(offsets.Find(stored).IfNone(node.Rules.KeepsEnd ? float.PositiveInfinity : 0f))

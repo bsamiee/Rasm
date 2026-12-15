@@ -26,6 +26,8 @@ public sealed partial class StyleState {
         Busy = new(tone: false, inherited: false),
         Refused = new(tone: false, inherited: false),
         Focused = new(tone: false, inherited: false),
+        FocusWithin = new(tone: false, inherited: false),
+        HoverWithin = new(tone: false, inherited: false),
         Inactive = new(tone: false, inherited: false);
 
     public static readonly StyleState Highlighted = new(tone: false, inherited: false),
@@ -80,6 +82,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public required Option<SKBlender> Blend { get; init; }
     public required Option<TimingCurve> Transition { get; init; }
     public required Option<float> Turn { get; init; }
+    public required Option<Fraction> Opacity { get; init; }
+    public required Option<Factor> Aspect { get; init; }
     public required HashMap<StyleLength, Length> Lengths { get; init; }
     public required HashMap<StyleState, ViewStyle> States { get; init; }
     public required HashMap<StyleRole, ViewStyle> Within { get; init; }
@@ -101,6 +105,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
             Blend = rhs.Blend | Blend,
             Transition = rhs.Transition | Transition,
             Turn = rhs.Turn | Turn,
+            Opacity = rhs.Opacity | Opacity,
+            Aspect = rhs.Aspect | Aspect,
             Lengths = Lengths.Union(rhs.Lengths, Merge: static (_, _, over) => over),
             States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
             Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
@@ -190,6 +196,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(static signal => new ViewStyle { Text = signal });
     private static readonly HashMap<StyleState, ViewStyle> s_picked = [(StyleState.Chosen, s_chosen), (StyleState.Inactive, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_pressed), Text = s_strong })] })];
     private static readonly ViewStyle s_chosenInked = new() { States = [(StyleState.Chosen, s_inked)] };
+    private static readonly ViewStyle s_acting = new() { Within = [(StyleRole.Actions, new ViewStyle { Opacity = Fraction.MaxValue })] };
+    private static readonly HashMap<StyleState, ViewStyle> s_reached = [(StyleState.HoverWithin, s_acting), (StyleState.FocusWithin, s_acting)];
 
     public static StyleSheet Empty { get; } = new(HashMap<StyleRole, ViewStyle>());
 
@@ -199,12 +207,13 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Panel, ViewStyle.Unpainted with { Text = s_strong, Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Toolbar, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)] }),
         (StyleRole.Strip, s_floating),
+        (StyleRole.Actions, ViewStyle.Unpainted with { Opacity = Fraction.MinValue }),
         (StyleRole.Header, new ViewStyle { Fills = Solid(s_fill), Type = TypeRole.Title, Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)] }),
         (StyleRole.Section, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)] }),
         (StyleRole.TabList, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, s_halfRow), (StyleLength.Gap, s_halfRow)] }),
         (StyleRole.Switcher, ViewStyle.Unpainted),
         (StyleRole.Tab, new ViewStyle { Fills = Seq<Material>(), Text = s_soft, Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)], States = s_tones + s_picked }),
-        (StyleRole.Card, s_floating with { States = s_floating.States + Emphasized(s_ringed), Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Card, s_floating with { States = s_floating.States + Emphasized(s_ringed) + s_reached, Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Body, new ViewStyle { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq<Stroke>() })] }),
         (StyleRole.Dialog, s_floating with { Lengths = [(StyleLength.Measure, new Length.Controls(18f))] }),
         (StyleRole.Sheet, s_surface with { Lengths = [(StyleLength.Inset, new Measure(Gap.Cell, 2f)), (StyleLength.Gap, new Measure(Gap.Row, 2f)), (StyleLength.Measure, new Length.Controls(14f))] }),
@@ -336,7 +345,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.ListRow, new ViewStyle {
             Fills = Seq<Material>(),
             Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Cell)],
-            States = s_tones + s_picked + s_edits + s_signaled,
+            States = s_tones + s_picked + s_edits + s_signaled + s_reached,
         }),
         (StyleRole.Cell, new ViewStyle {
             Fills = Seq<Material>(),

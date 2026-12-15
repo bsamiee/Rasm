@@ -1,8 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Hosting;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
@@ -22,10 +24,12 @@ internal sealed record PaneTree {
     private readonly LayoutPass _pass;
     private readonly Lazy<Unit> _swept;
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
+    private readonly Lazy<Seq<(ItemPicture.Live Picture, SKSize Size)>> _pictured;
 
     internal PaneTree(Key pane, Tier tier, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode layout, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments) {
         (Pane, Tier, _pass, Outlines, Layout, Places, Fragments) = (pane, tier, pass, outlines, layout, places, fragments);
         _swept = new Lazy<Unit>(fun(outlines.Evict));
+        _pictured = new(() => Index.Values.ToSeq().Choose(static layout => layout.View.Case<LivePicture>().Map(slot => (slot.Picture, layout.Frame.Size))).Strict());
         SolvedTheme theme = layout.Cascade.Theme;
         (RgbConfiguration gamut, RgbConfiguration standard) = (theme.Theme.Palette.Gamut.Rgb, RgbConfiguration.StandardRgb);
         Extended = theme.Host.Headroom > 1f
@@ -69,6 +73,7 @@ internal sealed record PaneTree {
     internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
     internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
     internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
+    internal Seq<(ItemPicture.Live Picture, SKSize Size)> Pictured => _pictured.Value;
 
     internal HashMap<Seq<Key>, Scroller> Scrollers => toHashMap(Bearing(NodeTrait.Scrolling).Choose(layout => ScrollerAt(layout.Path).Map(scroller => (layout.Path, scroller))));
 
@@ -99,10 +104,8 @@ internal sealed record PaneTree {
     internal Reconciliation Reveal(Seq<Key> path)
         => (Frame(path) | (from key in path.Last
                            from list in At(path.Init)
-                           from reserved in list.Layout.View switch {
-                               View.List node => Layouts.Reserved(list.Layout, node, key),
-                               View => None,
-                           }
+                           from node in list.Layout.View.Case<View.List>()
+                           from reserved in Layouts.Reserved(list.Layout, node, key)
                            select NodePlace.Absolute(reserved, list.Frame.Location))).Map(target => path.Inits.Rev().Tail.Choose(ScrollerAt).Fold(
                 (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
                 (held, scroller) => At(scroller.Owner).Map(owner => scroller.Revealing(NodePlace.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
@@ -139,7 +142,7 @@ internal sealed record PaneTree {
         => Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(s_overlaid), overlay, held), SKRect.Create(plot.Frame.Size)).Cornered();
 
     private Reconciliation Offset(HashMap<Seq<Key>, float> offsets, Seq<Seq<Key>> stored) {
-        Seq<Seq<Key>> moved = Bearing(NodeTrait.Scrolling).Filter(layout => layout.View.Scrolling.Exists(scroll => stored.Exists(key => key == Scroller.KeyOf(layout, scroll)))).Map(static layout => layout.Path).Strict();
+        Seq<Seq<Key>> moved = Bearing(NodeTrait.Scrolling).Filter(layout => layout.View.Case<View.Scroll>().Exists(scroll => stored.Exists(key => key == Scroller.KeyOf(layout, scroll)))).Map(static layout => layout.Path).Strict();
         PaneTree next = this with { Offsets = offsets };
         return new Reconciliation(next, new Damage(moved.Choose(next.Bounds)));
     }
@@ -196,10 +199,7 @@ internal sealed record PaneTree {
                 Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Spacing = theme[new Length.Gaps(glass.Spacing)] },
                 Backdrop.Solid => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground),
             })).Strict(),
-            toHashMap(hosting.Choose(static held => held.Layout.View switch {
-                View.Native native => Some((native.Control, (held.Frame, held.Place.Clip))),
-                View => None,
-            })),
+            toHashMap(hosting.Choose(static held => held.Layout.View.Case<View.Native>().Map(native => (native.Control, (held.Frame, held.Place.Clip))))),
             hosting.Choose(held =>
                 from backdrop in held.Layout.Style.Backdrop
                 from reach in backdrop switch {
