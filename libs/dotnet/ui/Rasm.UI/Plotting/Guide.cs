@@ -32,8 +32,6 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     private static readonly Key s_labels = new Key.Named("guides");
     private static readonly View s_container = new View.Layers();
 
-    private static Gutter Zero { get; } = new(Vector2.Zero, Vector2.Zero);
-
     private static Gutter Outside(SKRect data, SKRect reach)
         => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
 
@@ -59,7 +57,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         }
     }
 
-    internal static LayoutNode Plot(AvailableSpace available, View.Plotted plot) => Zero.Plotted(available, plot);
+    internal static LayoutNode Plot(AvailableSpace available, View.Plotted plot) => new Gutter(Vector2.Zero, Vector2.Zero).Plotted(available, plot);
 
     private LayoutNode Plotted(AvailableSpace available, View.Plotted plot) {
         (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = available.Layout.Members.Partition(static member => member.Path.Last.Exists(static last => last == s_grids || last == s_labels));
@@ -96,8 +94,11 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             (Room: available, Placed: placed, Axis: axis, Line: line),
             horizontal: static held => held.Placed,
             vertical: static held => {
-                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) =>
-                    (child, Charted(child.View).Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
+                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) => (child, child.View switch {
+                    View.Plotted plot => Some((plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis))),
+                    View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Mark or View.Text or View.Glyph or View.Image
+                        or View.Native or View.Component => None,
+                }));
                 HashMap<int, Gutter> widest = rows.Choose(static row => row.Plot).Fold(HashMap<int, Gutter>(), static (lines, plot) => lines.AddOrUpdate(plot.Line, plot.Own.Max, plot.Own));
                 return rows.Map(row => (from plot in row.Plot
                                         from shared in widest.Find(plot.Line)
@@ -136,13 +137,6 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     private static SKSize Turned(LayoutNode text) => text.View.Style.Transform.Map(turn => turn.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
 
-    private static Option<View.Plotted> Charted(View view)
-        => view switch {
-            View.Plotted plotted => plotted,
-            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Mark or View.Text or View.Glyph or View.Image
-                or View.Native or View.Component => None,
-        };
-
     private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - size.Width / 2f, center.Y - size.Height / 2f, size.Width, size.Height);
 
     private static HashMap<Seq<Key>, LayoutNode> Pathed(Seq<LayoutNode> layouts) => toHashMap(layouts.Map(static layout => (layout.Path, layout)));
@@ -152,10 +146,17 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         return Layouts.Built(available.Pass, available.Layout.Inner, path, node, earlier.Find(path) || available.Pass.Prior.Find(path));
     }
 
-    private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed) {
-        (LayoutNode plot, SKRect content) = (available.Layout, available.Layout.ContentBox);
-        return placed.Map(held => Layouts.Framed(available.Pass, held.Layout, SKRect.Create(held.Frame.Location - content.Location, held.Frame.Size))).Match(
+    private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed)
+        => placed.Map(held => Layouts.Framed(available.Pass, held.Layout, SKRect.Create(held.Frame.Location - available.Layout.ContentBox.Location, held.Frame.Size))).Match(
             Empty: static () => Seq<LayoutNode>(),
-            Seq: children => [new LayoutNode.Box { Path = plot.Path.Add(layer), View = s_container, Cascade = plot.Inner, Inner = plot.Inner, Style = plot.Inner.Enclosing, Frame = content, Members = children, Children = children }]);
-    }
+            Seq: children => [new LayoutNode.Box {
+                Path = available.Layout.Path.Add(layer),
+                View = s_container,
+                Cascade = available.Layout.Inner,
+                Inner = available.Layout.Inner,
+                Style = available.Layout.Inner.Enclosing,
+                Frame = available.Layout.ContentBox,
+                Members = children,
+                Children = children,
+            }]);
 }

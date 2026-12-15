@@ -93,8 +93,5 @@ public static class Hierarchies {
                 (held.Start + taken, along.Spanned(space, along.Of(space.Location) + (float)thickness, along.Of(space.Size) - (float)thickness))))).Flatten();
     }
 
-    private static SKRect Deflated(SKRect rect, float by) {
-        SKRect inset = SKRect.Inflate(rect, -by, -by);
-        return new SKRect(float.Min(inset.Left, rect.MidX), float.Min(inset.Top, rect.MidY), float.Max(inset.Right, rect.MidX), float.Max(inset.Bottom, rect.MidY));
-    }
+    private static SKRect Deflated(SKRect rect, float by) => SKRect.Inflate(rect, -float.Min(by, rect.Width / 2f), -float.Min(by, rect.Height / 2f));
 }
