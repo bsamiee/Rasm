@@ -10,9 +10,10 @@ Open every question with one round of `scripts/search.sh`, read pages it saved, 
 
 [SCRIPTS]:
 - [01]-[SEARCH](scripts/search.sh): Cited answer and ranked pages for a question, or every page of a site section
+- [02]-[ROWS](scripts/rows.sh): Table of every member of a set a question names, each cell cited
 
 Rules for every step:
-- Order: a long run the question needs starts before its first round, as both work at once
+- Order: a question about every member of a set, or fields across many rows, starts `scripts/rows.sh` in the background before its round
 - Evidence: answers and reports are generated text, so a claim rests on a passage read in the page it cites
 - Owner: a fact comes from the page of whoever decides it (vendor, standard, registry, court), and other pages lead there
 - Stdin: `xh` takes `-I` on every call, as it sends piped or redirected stdin as a body and turns a GET into a POST
@@ -42,8 +43,10 @@ scripts/search.sh '<question>' '<angle>' '<angle>' '<domain>'
 |  [05]   | Claim to check             | Claim restated as a question                               | Opposite claim                     |
 
 2. Read the digest, its parts in order:
-    - `# Answer`: cited text, `[n]` naming each URL and its page file
-    - `# Pages in <folder>`: pages by rank with passages, `exa+tavily` marking a page both engines found
+    - `# Answer`: cited text, `[n]` naming the page file whose name opens with that number
+    - `# Pages in <folder>`: one line per page holding file, engines, date, title, and address, cited pages first
+    - `exa+tavily`: page both engines found
+    - Passages: text under each of the first 12 pages, later pages being leads to open by file
     - `<engine>: <message>`: request that failed, pages of the other engine standing
 3. Open the evidence, every page saved whole as Markdown in the folder:
 
@@ -160,25 +163,23 @@ Pages whose figures, scans, or merged cells decide a claim are read as images, `
 ## [06]-[LONG_RUNS]
 
 Runs of a minute or more start first as background commands, rounds continue beside them, and their file is read once the command ends:
-- Rows over many entities, or fields to fill per known row -> Exa agent run, which finds rows a round misses
+- Every member of a set, or fields to fill per row -> rows, which finds members a round misses and cites each cell
 - Report weighing many sources on a broad question -> Tavily research
 - One question -> round, which answers sooner from the same sources
 
 ```bash
-# Rows with their fields, the stream's last event holding the finished run
-xh -I -b --timeout=900 POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" Accept:text/event-stream effort=medium \
-    query='<rows wanted, criteria, evidence each needs, and count>' outputSchema:=@'<dir>/<schema>.json' \
-    | rg -o '^data: (.*)' -r '$1' | tail -n1 > '<dir>/<name>.json'
-jq '{id, status, error, rows: .output.structured, sources: [.output.grounding[]? | {field, url: .citations[].url}]}' '<dir>/<name>.json'
+# Table with a row per member, `-` marking a field no page states
+scripts/rows.sh '<rows wanted, criteria each meets, and page that proves one>' '<field>: <meaning and format>' '<field>' > '<dir>/<name>.md'
+
+# Known rows to fill, rows to leave out, and an earlier run continued with its findings
+scripts/rows.sh '<rows wanted>' '<field>' '+<known row>' '-<row to leave out>' '<run id>' > '<dir>/<name>.md'
 
 # Cited report
 tvly research run '<question, known facts, source limits, and period>' --model pro --timeout 900 --json > '<dir>/<name>.json'
 jq -r '.content, (.sources[] | "\(.title) <\(.url)>")' '<dir>/<name>.json'
 ```
 
-Agent runs take these fields beside `query`:
-- `input:='{"data": [{"name": "<name>"}]}'` -> known rows to fill
-- `input:='{"exclusion": [{"name": "<name>"}]}'` -> rows to leave out
-- `previousRunId='<id>'` -> follow-up that keeps an earlier run's findings
-
-Schema fields a source can lack take `"type": ["string", "null"]` and stay out of `required`, as a required field without evidence gets an invented value.
+- Query: names what a row is, every criterion, and whose page proves one (owner, registry), as a run plans its searches from that text alone
+- Fields: each is a column a run fills from a page or leaves empty, so a claim to check per row goes in as a field of its own
+- Heading: `# Rows of <run id>, <stop reason>` holds `schema_satisfied` for a finished table, any other reason marking a partial one its id continues
+- Sources: `[n]` after a cell names the page stating it under `# Sources`, where that cell is checked

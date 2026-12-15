@@ -11,6 +11,8 @@ def transfer: {compressed: true, "remove-on-error": true, "max-time": 60, retry:
 
 def canonical: sub("^https?://(www\\.)?"; "") | sub("(/index)?(\\.(md|html?))?/*(#.*)?$"; "");
 
+def request: [to_entries[] | .key as $key | [.value] | flatten[] | [$key, (select(. != true) | tojson)] | join(" = ")] | join("\n");
+
 # --- [REQUESTS]
 
 def section:
@@ -39,43 +41,46 @@ def day: (strptime("%a, %d %b %Y %H:%M:%S %Z") | strftime("%F"))? // .[:10];
 
 def hits:
     .engine as $engine | (.base_url // "" | canonical) as $root
-    | .results // [] | to_entries[] as {key: $rank, $value} | $value | select(.url | canonical | startswith($root))
-    | {$engine, $rank, url, title, date: (.publishedDate // .published_date | day), body: (.text // .raw_content),
-        passage: (.highlights // [.content] | join(" … ") | gsub("\\s+"; " "))};
+    | .results // [] | to_entries[] as {key: $rank, $value} | $value | (.url | canonical) as $key | select($key | startswith($root))
+    | {$engine, $rank, $key, url, title, date: (.publishedDate // .published_date | day), body: (.text // .raw_content // .content // ""),
+        passage: (.highlights // [.content // ""] | join(" … ") | gsub("\\s+"; " "))};
 
-def page:
+def page($cited):
     sort_by(.rank) | unique_by(.engine)
     | .[0] + {
+        cited: (.[0].key as $key | $cited | index($key)),
         engines: (map(.engine) | join("+")), title: ((map(.title) - [null, ""])[0] // ""), date: (map(.date) | max // ""),
         score: add(.[] | 1 / (60 + .rank)), body: max_by((.body | length) * engines[.engine].weight).body
     };
 
-def pages:
-    [group_by(.url | canonical)[] | page] | sort_by(-.score) | (length | tostring | length) as $width | to_entries
-    | map((.key + 1 | tostring) as $place | .key as $above | .value
-        | .file = "\("0" * ($width - ($place | length)))\($place)-\(.url | canonical | gsub("[^A-Za-z0-9.]+"; "-") | .[-60:]).md"
-        | .passage |= .[:2000 / ($above + 2)]);
+def pages($cited):
+    [group_by(.key)[] | page($cited)] | sort_by(.cited // infinite, -.score) | (length | tostring | length) as $width | to_entries
+    | map((.key + 1) as $place | .value | .place = $place
+        | (.key | split("/") | [.[0], (.[1:] | last // empty)] | join("-") | gsub("[^A-Za-z0-9.]+"; "-") | .[:60]) as $name
+        | .file = "\("0" * ($width - ($place | tostring | length)))\($place)-\($name).md");
 
 # --- [DIGEST]
 
-def digest($pages):
-    INDEX($pages[]; .url | canonical) as $files
-    | (.[].output | values | "# Answer", .content, "",
-        ([.grounding[].citations[].url] | to_entries[] | "[\(.key + 1)] <\(.value)> \($files[.value | canonical].file)"), ""),
+def excerpt: (select(length > 600) | .[:600] | sub("\\s+\\S*$"; " …")) // .;
+
+def digest($pages; $cited):
+    INDEX($pages[]; .key) as $sources
+    | (.[].output | values | "# Answer",
+        (.content | gsub("(?<!\\w)\\[(?<n>[1-9]\\d*)\\]"; "[\($sources[$cited[(.n | tonumber) - 1] // ""].place // .n)]")), ""),
     "# Pages in \($ENV.PWD)",
-    ($pages[] | "\(.file) \(.engines) \(.date) \(.title) <\(.url)>", (.passage | select(. != "") | ., "")),
+    ($pages[] | ([.file, .engines, .date, .title[:120], "<\(.url)>"] - [""] | join(" ")), (select(.place <= 12 and .passage != "") | (.passage | excerpt), "")),
     ([.[] | "\(.engine): \(.notices[]?.message, (.error // .detail | values | .error? // .))"] | unique[]);
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 def config:
     [$ARGS.positional | (.[0] | select(test("^https?://")) | section) // question | engines[.name | split("-")[0]] as {$url, $header}
-        | transfer + {url: "\($url)/\(.path // "search")", $header, output: "\(.name).json", json: (.body | del(.[] | select(. == [])) | tojson)}
-        | [to_entries[] | [.key, (.value | select(. != true) | tojson)] | join(" = ")] | join("\n")]
+        | transfer + {url: "\($url)/\(.path // "search")", $header, output: "\(.name).json", json: (.body | del(.[] | select(. == [])) | tojson)} | request]
     | join("\nnext\n");
 
 def files:
     [inputs | .engine = (input_filename | split("-")[0])]
-    | ([.[] | hits] | pages) as $pages
-    | ($pages[] | .file, "# \(.title)\n\n<\(.url)> \(.date)\n\n\(.body)"), ([digest($pages)] | join("\n"))
+    | [.[].output | values | .grounding[].citations[].url | canonical] as $cited
+    | ([.[] | hits] | pages($cited)) as $pages
+    | ($pages[] | .file, "# \(.title)\n\n<\(.url)> \(.date)\n\n\(.body)"), ([digest($pages; $cited)] | join("\n"))
     | gsub("\u0000"; "");
