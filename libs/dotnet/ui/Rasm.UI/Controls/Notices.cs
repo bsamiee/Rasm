@@ -1,4 +1,3 @@
-using System.Numerics;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -23,28 +22,24 @@ public sealed record Notices(Seq<(Key Key, Toast Toast)> Shown, Func<Key, IO<Uni
         Removed = static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None)))),
         DraggedOut = true,
     };
+    private static readonly (NodaTime.Duration Least, NodaTime.Duration Each) s_reading = new Waits().Reading;
 
     public int Limit { get; init; } = 3;
 
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => new View.Stack(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev().Map(held => Noticed(held.Key, held.Toast, context))) {
+        => new View.Stack(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev().Map(held => new Part.Drag<bool>(
+            new Bound<bool>(held.Key, held.Toast.Text, Some(true), edit => edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(held.Key) : unitIO) {
+                Settable = true,
+            },
+            s_swiped).Drawn(PlotPlane.Cartesian.Unit, Faced(held.Key, held.Toast)) with {
+            Key = held.Key,
+        })) {
             Gap = Gap.Float,
         };
 
-    private View Noticed(Key key, Toast toast, Context context)
-        => Timed(key, toast, new Part.Drag<bool>(new Bound<bool>(key, toast.Text, Some(true), edit => edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(key) : unitIO) {
-            Settable = true,
-        }, s_swiped).Drawn(PlotPlane.Cartesian.Unit, Faced(toast, context)));
-
-    private View Timed(Key key, Toast toast, View swiped)
-        => swiped with {
-            Key = key,
-            Behavior = swiped.Behavior with { Expires = Expiring(toast).Map(lifetime => new Expiry(lifetime, Dismissed(key))) },
-        };
-
-    private View Faced(Toast toast, Context context)
+    private View Faced(Key key, Toast toast)
         => new View.Stack(PhysicalAxis.Horizontal,
             toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
             + Seq<View>(new View.Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
@@ -53,12 +48,18 @@ public sealed record Notices(Seq<(Key Key, Toast Toast)> Shown, Func<Key, IO<Uni
                 Behavior = Behavior.None with { Part = new Part.Press(_ => action.Run) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button },
             }).ToSeq()) {
-            Style = new(StyleRole.Strip) { Tint = toast.Hue, States = toast.Progress.Exists(static progress => progress is Progress.Failed) ? [StyleState.Refused] : [] },
+            Style = new(StyleRole.Popover) {
+                Tint = toast.Hue,
+                States = toast.Progress.Exists(static progress => progress is Progress.Failed) ? [StyleState.Refused] : [],
+            },
+            Behavior = Behavior.None with {
+                Expires = toast.Progress.ForAll(static progress => progress switch {
+                    Progress.Done => true,
+                    Progress.Waiting or Progress.Running or Progress.Failed => false,
+                })
+                    ? Some(new Expiry(NodaTime.Duration.Max(s_reading.Least, s_reading.Each * toast.Text.Length), Dismissed(key)))
+                    : None,
+            },
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Interrupts = Some(false) },
         };
-
-    private static Option<NodaTime.Duration> Expiring(Toast toast)
-        => toast.Progress.ForAll(static progress => progress is Progress.Done) ? Some(Read(new Waits().Reading, toast.Text)) : None;
-
-    private static NodaTime.Duration Read((NodaTime.Duration Least, NodaTime.Duration Each) reading, string text) => NodaTime.Duration.Max(reading.Least, reading.Each * text.Length);
 }

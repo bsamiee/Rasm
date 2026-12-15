@@ -81,51 +81,50 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     // --- [LAYOUT]
 
-    public HashMap<Key, Vector2> Layered
-        => Laid(new SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>(
-            Nodes.Map(static node => node.Key).ToBidirectionalGraph(key => Edges.Filter(edge => edge.Source == key), allowParallelEdges: false),
-            Nodes.ToDictionary(static node => node.Key, node => new GraphShape.Size(Size(node).X, Size(node).Y)),
-            new SugiyamaLayoutParameters { Direction = Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = Flow.Of(Cell), SliceGap = Cell.Y }) {
-            Rand = new Random(0),
-        });
+    public HashMap<Key, Vector2> Layered {
+        get {
+            HashMap<Key, Vector2> sizes = toHashMap(Nodes.Map(node => (node.Key, Size(node))));
+            ILookup<Key, SEquatableEdge<Key>> edges = Wired.Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node))
+                .Filter(edge => edge.Source != edge.Target && sizes.ContainsKey(edge.Source) && sizes.ContainsKey(edge.Target))
+                .Distinct()
+                .ToLookup(static edge => edge.Source);
+            SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout = new(
+                Nodes.Map(static node => node.Key).ToBidirectionalGraph(key => edges[key], allowParallelEdges: false),
+                sizes.ToDictionary(static held => held.Key, static held => new GraphShape.Size(held.Value.X, held.Value.Y)),
+                new SugiyamaLayoutParameters { Direction = Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = Flow.Of(Cell), SliceGap = Cell.Y }) {
+                Rand = new Random(0),
+            };
+            layout.Compute();
+            return toHashMap(toSeq(layout.VerticesPositions).Choose(held => sizes.Find(held.Key).Map(size =>
+                (held.Key, Cornered(new Vector2((float)held.Value.X, (float)held.Value.Y) - size / 2f, size)))));
+        }
+    }
 
-    private Seq<SEquatableEdge<Key>> Edges
-        => toSeq(Wired.Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node))
-            .Filter(edge => edge.Source != edge.Target && Nodes.Exists(node => node.Key == edge.Source) && Nodes.Exists(node => node.Key == edge.Target)).Distinct());
-
-    private HashMap<Key, Vector2> Laid(SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout) => Positioned(layout, fun(layout.Compute)());
-
-    private HashMap<Key, Vector2> Positioned(SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout, Unit _)
-        => toHashMap(toSeq(layout.VerticesPositions).Choose(held => Nodes.Find(node => node.Key == held.Key).Map(node =>
-            (held.Key, Cornered(new Vector2((float)held.Value.X, (float)held.Value.Y) - Size(node) / 2f, Size(node))))));
+    private HashMap<Key, Vector2> Arranged
+        => Positions.Bind(static positions => positions.Value).Filter(held => Nodes.ForAll(node => held.ContainsKey(node.Key)))
+            .IfNone(() => Layered.AddOrUpdateRange(Positions.Bind(static positions => positions.Value).IfNone([]).AsIterable()));
 
     private Vector2 Cornered(Vector2 corner, Vector2 size) => new(Directed(PhysicalAxis.Horizontal, corner.X, size.X), Directed(PhysicalAxis.Vertical, corner.Y, size.Y));
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) => Placed(Arranged);
-
-    private HashMap<Key, Vector2> Arranged
-        => Positions.Bind(static positions => positions.Value).Filter(held => Nodes.ForAll(node => held.ContainsKey(node.Key))).IfNone(() => Layered.AddOrUpdateRange(Positions.Bind(static positions => positions.Value).IfNone([]).AsIterable()));
-
-    private View Placed(HashMap<Key, Vector2> positions)
-        => Linked(positions, Nodes.Map(node => (Node: node, Box: SKRect.Create(positions.Find(node.Key).IfNone(Vector2.Zero), new SKSize(Size(node).X, Size(node).Y)))).Strict());
-
-    private View Linked(HashMap<Key, Vector2> positions, Seq<(GraphNode Node, SKRect Box)> placed)
-        => Canvas(positions, placed, placed.Bind(held => Slots(held.Node, held.Box)).Strict());
-
-    private View Canvas(HashMap<Key, Vector2> positions, Seq<(GraphNode Node, SKRect Box)> placed, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots)
-        => Framed(positions, placed, slots, Frames.Choose(frame => frame.Framed(toHashMap(placed.Map(static held => (held.Node.Key, held.Box))), Cell.Y).Map(box => (Frame: frame, Box: box))).Strict());
-
-    private View Framed(HashMap<Key, Vector2> positions, Seq<(GraphNode Node, SKRect Box)> placed, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots,
-        Seq<(NodeFrame Frame, SKRect Box)> frames)
-        => Viewed(Navigation with { Plane = Navigation.Plane with { Default = Fitted(placed.Map(static held => held.Box) + frames.Map(static held => held.Box)) || Navigation.Plane.Default } },
-            placed, slots, frames, positions);
-
-    private View Viewed(Part.Navigate navigation, Seq<(GraphNode Node, SKRect Box)> placed, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots,
-        Seq<(NodeFrame Frame, SKRect Box)> frames, HashMap<Key, Vector2> positions)
-        => new View.Layers(
-            new View.Plotted(Plane, new Pinned(Plane.Center, Dragged(placed, slots, frames, positions))) {
+    public override View Drawn(Context context) {
+        HashMap<Key, Vector2> positions = Arranged;
+        Seq<Placed> placed = Nodes.Map(node => Placing(node, SKRect.Create(positions.Find(node.Key).IfNone(Vector2.Zero), new SKSize(Size(node).X, Size(node).Y)))).Strict();
+        HashMap<Socket, Slot> slots = toHashMap(placed.Bind(static held => held.Slots).Map(static slot => (slot.Socket, slot)));
+        HashMap<Key, SKRect> boxes = toHashMap(placed.Map(static held => (held.Node.Key, held.Box)));
+        Seq<(NodeFrame Frame, SKRect Box)> frames = Frames.Choose(frame => frame.Framed(boxes, Cell.Y).Map(box => (Frame: frame, Box: box))).Strict();
+        Part.Navigate navigation = Navigation with {
+            Plane = Navigation.Plane with { Default = Fitted(placed.Map(static held => held.Box) + frames.Map(static held => held.Box)) || Navigation.Plane.Default },
+        };
+        Option<SKRect> near = from across in Plane.Dimension(PhysicalAxis.Horizontal)
+                              from down in Plane.Dimension(PhysicalAxis.Vertical)
+                              let seen = new SKRect(across.Domain.From, down.Domain.From, across.Domain.To, down.Domain.To).Standardized
+                              select SKRect.Inflate(seen, seen.Width, seen.Height);
+        Option<float> scale = Plane.Dimension(PhysicalAxis.Horizontal).Map(axis => context.Width / float.Abs(axis.Domain.Span));
+        HashMap<Key, View> faces = toHashMap(placed.Map(held => (held.Node.Key, Faced(held, near.ForAll(held.Box.IntersectsWithInclusive) ? Detailed(held, slots) : Ported(held.Slots, slots), scale))));
+        return new View.Layers(
+            new View.Plotted(Plane, new Pinned(Plane.Center, Dragged(positions, faces, slots, frames))) {
                 Style = new(StyleRole.Well),
                 Behavior = Behavior.None with { Part = navigation },
                 Spoken = Accessible.Derived with { Role = AccessRole.Group },
@@ -136,42 +135,51 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                     .Map(region => (View)new View.Mark(region) { Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? [StyleState.Chosen] : [] } })))) {
                     Style = new(StyleRole.Hud),
                     Align = new UnitPoint(Fraction.MaxValue, Fraction.MaxValue),
+                    Spoken = Accessible.Derived with { Role = AccessRole.Group },
                 }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown).Grown;
+    }
 
-    private View Dragged(Seq<(GraphNode Node, SKRect Box)> placed, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots,
-        Seq<(NodeFrame Frame, SKRect Box)> frames, HashMap<Key, Vector2> positions)
+    private View Dragged(HashMap<Key, Vector2> positions, HashMap<Key, View> faces, HashMap<Socket, Slot> slots, Seq<(NodeFrame Frame, SKRect Box)> frames)
         => new Part.Drag<HashMap<Key, Vector2>>(Positions.IfNone(() => new Bound<HashMap<Key, Vector2>>(s_positions, nameof(Positions), Some(positions), static _ => unitIO)), Gripped) {
             Chosen = Chosen,
             Marquee = Marquee,
             Snaps = Snaps,
-            Face = (key, _) => placed.Find(held => held.Node.Key == key).Map(held => Faced(held.Node, slots.Filter(slot => slot.Socket.Node == key))).IfNone(() => new View.Layers()),
+            Face = (key, _) => faces.Find(key).IfNone(() => new View.Layers()),
         }.Drawn(Plane, s_gridlines
-            + frames.Map(static held => (View)new View.Stack(PhysicalAxis.Vertical, new View.Text(held.Frame.Title) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }) {
+            + frames.Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom).Map(region => (View)new View.Layers(
+                new View.Mark(region) { Style = new(StyleRole.Group) },
+                new View.Mark(new Figure.Label(new Figure.Path([new Vector2(held.Box.Left, Headed(held.Box)), new Vector2(held.Box.Right, Headed(held.Box))]), [held.Frame.Title])) {
+                    Style = new(StyleRole.Group),
+                }) {
                 Key = held.Frame.Key,
-                Style = new(StyleRole.Group),
                 Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = held.Frame.Title },
-            })
-            + Wired.Choose(wire => from start in slots.Find(slot => slot.Socket == wire.From && slot.Output)
-                                   from end in slots.Find(slot => slot.Socket == wire.To)
+            }))
+            + Wired.Choose(wire => from start in slots.Find(wire.From).Filter(static slot => slot.Output)
+                                   from end in slots.Find(wire.To)
                                    select (View)Line(start.Anchor, end.Anchor, start.Port.Type, Selected.Holds(wire.From.Node) || Selected.Holds(wire.To.Node) || Hovering.Exists(socket => socket == wire.From || socket == wire.To) ? [StyleState.Highlighted] : []))) with {
             Behavior = Behavior.None with { Drop = Wires.Filter(static wires => wires.Settable).Map(wires => new Drop((transfer, _, _) => Detached(transfer, slots, wires))) },
         };
 
     private Grips<HashMap<Key, Vector2>> Gripped
         => new(held => Nodes.Choose(node => held.Find(node.Key).Map(at => new Grip(node.Key, at))),
-            (held, targets, _) => (Positions.Exists(static positions => positions.Settable) ? targets.Fold(held, static (moved, target) => moved.AddOrUpdate(target.Key, target.At)) : held, []));
+            (held, targets, _) => (Positions.Exists(static positions => positions.Settable) ? held.AddOrUpdateRange(targets.Map(static target => (target.Key, target.At))) : held, []));
 
     // --- [FACES]
 
-    private View Faced(GraphNode node, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots)
-        => new View.Fitted(Detailed(node, Ported(slots)), new View.Layers(Seq(Header(node)) + Ported(slots)), new View.Layers(Ported(slots))) {
-            Along = PhysicalAxis.Vertical,
-            Style = new(StyleRole.Card) { States = Selected.Holds(node.Key) ? node.States.TryAdd(StyleState.Chosen) : node.States },
-            Spoken = Accessible.Derived with { Label = node.Title },
+    private View Faced(Placed held, View content, Option<float> scale)
+        => content with {
+            Sizing = scale.Map(points => new BoxSizing(new Sizing.Fixed(new Length.Points(held.Box.Width * points)), new Sizing.Fixed(new Length.Points(held.Box.Height * points)))).IfNone(BoxSizing.Content),
+            Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? held.Node.States.TryAdd(StyleState.Chosen) : held.Node.States },
+            Spoken = Accessible.Derived with { Label = held.Node.Title },
         };
 
-    private View Detailed(GraphNode node, Seq<View> ports)
-        => new View.Layers(Seq(node.Face.IfNone(() => Labeled(node, Fraction.Clamped(1f / Rows(node))))) + ports);
+    private View Detailed(Placed held, HashMap<Socket, Slot> slots)
+        => new View.Fitted(
+            new View.Layers(held.Node.Face.IfNone(() => Labeled(held.Node, Fraction.Clamped(1f / Rows(held.Node)))), Ported(held.Slots, slots)),
+            new View.Layers(Header(held.Node), Ported(held.Slots, slots)),
+            Ported(held.Slots, slots)) {
+            Along = PhysicalAxis.Vertical,
+        };
 
     private View Labeled(GraphNode node, Fraction share)
         => new View.Stack(PhysicalAxis.Vertical, Seq(Header(node) with { Sizing = BoxSizing.Content with { Height = new Sizing.Share(share) } })
@@ -180,37 +188,32 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 Sizing = BoxSizing.Content with { Height = new Sizing.Share(share) },
             }));
 
-    private View Header(GraphNode node)
+    private static View Header(GraphNode node)
         => new View.Stack(PhysicalAxis.Horizontal,
             node.Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq()
             + Seq<View>(new View.Text(node.Title) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 }, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }.Stretched(PhysicalAxis.Horizontal))
-            + Status(node.States).ToSeq()) {
+            + (node.States.Contains(StyleState.Busy)
+                ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Form = ProgressStyle.Ring })
+                : s_signals.Find(node.States.Contains).Map(static signal => (View)new View.Layers { Style = new(StyleRole.Status) { States = [signal] } })).ToSeq()) {
             Style = new(StyleRole.Header),
         };
-
-    private static Option<View> Status(HashSet<StyleState> states)
-        => states.Contains(StyleState.Busy)
-            ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Form = ProgressStyle.Ring })
-            : s_signals.Find(states.Contains).Map(static signal => (View)new View.Layers { Style = new(StyleRole.Status) { States = [signal] } });
 
     private static View Labeled(Option<Port> port, TextAlignment alignment)
         => port.Bind(static held => held.Name).Map(name => (View)new View.Text(name) { Layout = new TextLayout { MaxLines = 1, Alignment = alignment } }).IfNone(static () => new View.Layers()).Stretched(PhysicalAxis.Horizontal);
 
-    private Seq<View> Ported(Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots)
-        => Seq<View>(new View.Plotted(PlotPlane.Cartesian.Unit, slots.Map(slot => new Pinned(slot.Unit, Socketed(slot, slots)))).Grown);
+    private View Ported(Seq<Slot> owned, HashMap<Socket, Slot> slots) => new View.Plotted(PlotPlane.Cartesian.Unit, owned.Map(slot => new Pinned(slot.Unit, Socketed(slot, slots)) { Align = UnitPoint.Center })).Grown;
 
-    private View Socketed((Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor) slot, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots)
+    private View Socketed(Slot slot, HashMap<Socket, Slot> slots)
         => new View.Layers {
             Key = slot.Socket.Port,
             Style = new(StyleRole.Port) { Series = slot.Port.Type, States = Hovering == Some(slot.Socket) ? [StyleState.Highlighted] : [] },
             Behavior = Behavior.None with {
                 Part = new Part.Choose([slot.Socket.Port], Pressing(slot.Socket)) { Hovered = Hovered.Map<Func<Option<Key>, IO<Unit>>>(hovered => over => hovered.Write(EditPhase.Preview, over.Map(_ => slot.Socket))) },
                 Lift = Wires.Filter(static wires => wires.Settable).Map(_ => Lift.Of(ports => new Transfer.Keys(ports.Map(port => Seq(slot.Socket.Node, port)))) with {
-                    Preview = slots.Find(held => held.Socket == Attached(slot.Socket, slots).Head.Map(static wire => wire.From).IfNone(slot.Socket))
+                    Preview = slots.Find(Attached(slot.Socket, slots).Head.Map(static wire => wire.From).IfNone(slot.Socket))
                         .Map<Func<Vector2, View>>(start => pointer => Line(start.Anchor, pointer, slot.Port.Type, [])),
                 }),
-                Drop = Wires.Filter(static wires => wires.Settable).Map(wires => new Drop((transfer, _, _) =>
-                    Source(transfer).Bind(source => Rewired(source, slot.Socket, slots)).Map(rewired => wires.Write(EditPhase.Commit, rewired)).ToFin(Fault.Of(UIReason.Unfit, transfer)))),
+                Drop = Wires.Filter(static wires => wires.Settable).Map(wires => new Drop((transfer, _, _) => Connected(transfer, slot.Socket, slots, wires))),
             },
             Spoken = Accessible.Derived with { Label = slot.Port.Name },
         };
@@ -228,21 +231,23 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             Style = new(StyleRole.Wire) { Series = type, States = marks },
         };
 
-    private Option<Seq<Wire>> Rewired(Socket source, Socket target, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots)
-        => from wire in Attached(source, slots).Head.Filter(_ => slots.Exists(slot => slot.Socket == target && !slot.Output)).Map(held => new Wire(held.From, target))
-               || Some(slots.Exists(slot => slot.Socket == source && slot.Output) ? new Wire(source, target) : new Wire(target, source))
-           from output in slots.Find(slot => slot.Socket == wire.From && slot.Output)
-           from input in slots.Find(slot => slot.Socket == wire.To && !slot.Output)
+    private Fin<IO<Unit>> Connected(Transfer transfer, Socket target, HashMap<Socket, Slot> slots, Bound<Seq<Wire>> wires)
+        => Source(transfer).Bind(source => Rewired(source, target, slots)).Map(rewired => wires.Write(EditPhase.Commit, rewired)).ToFin(Fault.Of(UIReason.Unfit, transfer));
+
+    private Option<Seq<Wire>> Rewired(Socket source, Socket target, HashMap<Socket, Slot> slots)
+        => from wire in Attached(source, slots).Head.Filter(_ => slots.Find(target).Exists(static slot => !slot.Output)).Map(held => new Wire(held.From, target))
+               || Some(slots.Find(source).Exists(static slot => slot.Output) ? new Wire(source, target) : new Wire(target, source))
+           from output in slots.Find(wire.From).Filter(static slot => slot.Output)
+           from input in slots.Find(wire.To).Filter(static slot => !slot.Output)
            where Accepts(output.Port, input.Port) && !Wired.Exists(held => held == wire)
            select Wired.Filter(held => !Attached(source, slots).Exists(moved => moved == held) && (input.Port.Many || held.To != wire.To)).Add(wire);
 
-    private Fin<IO<Unit>> Detached(Transfer transfer, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots, Bound<Seq<Wire>> wires)
+    private Fin<IO<Unit>> Detached(Transfer transfer, HashMap<Socket, Slot> slots, Bound<Seq<Wire>> wires)
         => Source(transfer).Map(source => Attached(source, slots)).Filter(static attached => !attached.IsEmpty)
             .Map(attached => wires.Write(EditPhase.Commit, Wired.Filter(wire => !attached.Exists(held => held == wire))))
             .ToFin(Fault.Of(UIReason.Unfit, transfer));
 
-    private Seq<Wire> Attached(Socket socket, Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> slots)
-        => slots.Exists(slot => slot.Socket == socket && !slot.Output) ? Wired.Filter(wire => wire.To == socket) : [];
+    private Seq<Wire> Attached(Socket socket, HashMap<Socket, Slot> slots) => slots.Find(socket).Exists(static slot => !slot.Output) ? Wired.Filter(wire => wire.To == socket) : [];
 
     private static Option<Socket> Source(Transfer transfer)
         => transfer switch {
@@ -252,16 +257,19 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     // --- [GEOMETRY]
 
-    private Seq<(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor)> Slots(GraphNode node, SKRect box)
-        => from side in Seq((Ports: node.Inputs, Output: false), (Ports: node.Outputs, Output: true))
-           from held in side.Ports.Map(static (port, index) => (Port: port, Index: index))
-           let at = Flow.Cross.With(Flow.With(Vector2.Zero, side.Output ? 1f : 0f), Flow == PhysicalAxis.Horizontal ? (held.Index + 1.5f) / Rows(node) : (held.Index + 0.5f) / side.Ports.Count)
-           select (new Socket(node.Key, held.Port.Key), held.Port, side.Output, at,
-               new Vector2(Along(PhysicalAxis.Horizontal, box.Left, box.Right, at.X), Along(PhysicalAxis.Vertical, box.Top, box.Bottom, 1f - at.Y)));
+    private Placed Placing(GraphNode node, SKRect box)
+        => new(node, box, (
+            from side in Seq((Ports: node.Inputs, Output: false), (Ports: node.Outputs, Output: true))
+            from held in side.Ports.Map(static (port, index) => (Port: port, Index: index))
+            let at = Flow.Cross.With(Flow.With(Vector2.Zero, side.Output ? 1f : 0f), Flow == PhysicalAxis.Horizontal ? (held.Index + 1.5f) / Rows(node) : (held.Index + 0.5f) / side.Ports.Count)
+            select new Slot(new Socket(node.Key, held.Port.Key), held.Port, side.Output, at,
+                new Vector2(Along(PhysicalAxis.Horizontal, box.Left, box.Right, at.X), Along(PhysicalAxis.Vertical, box.Top, box.Bottom, 1f - at.Y)))).Strict());
 
     private int Rows(GraphNode node) => Flow == PhysicalAxis.Horizontal ? 1 + int.Max(node.Inputs.Count, node.Outputs.Count) : 1;
 
     private Vector2 Size(GraphNode node) => Cell with { Y = Cell.Y * Rows(node) };
+
+    private float Headed(SKRect box) => Rising(PhysicalAxis.Vertical) ? box.Bottom : box.Top;
 
     private Option<PlotPlane> Fitted(Seq<SKRect> boxes)
         => from content in NodeFrame.Enclosing(boxes, Cell.Y)
@@ -283,4 +291,8 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
     private float Directed(PhysicalAxis along, float start, float extent) => Rising(along) == (along == PhysicalAxis.Horizontal) ? start : -(start + extent);
 
     private bool Rising(PhysicalAxis along) => Plane.Dimension(along).Exists(static axis => axis.Domain.Span > 0f);
+
+    private sealed record Slot(Socket Socket, Port Port, bool Output, Vector2 Unit, Vector2 Anchor);
+
+    private sealed record Placed(GraphNode Node, SKRect Box, Seq<Slot> Slots);
 }
