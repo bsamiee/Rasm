@@ -34,21 +34,41 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
     public EffectNeeds Needs
         => Motion.Shake switch { { Still: true } or { Rate: 0f } => EffectNeeds.None,
-            var shake => shake.Clock.Needs,
+            { Clock: var clock } => clock.Needs,
         };
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => ((Travel, Turn, Zoom) != (Default.Travel, Default.Turn, Default.Zoom) || (Motion.Shutter != NodaTime.Duration.Zero && !Motion.Shake.Still),
-                (Offset, Rotation, Scale, SkewX, SkewY) != (Default.Offset, Default.Rotation, Default.Scale, Default.SkewX, Default.SkewY) || !Motion.Shake.Still) switch {
-                    (false, false) => Option<PixelPass>.None,
-                    (var swept, _) => (Pose.Validated(Travel * context.Extent.ShortSide, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, context.Extent.Point(Pivot.Vector)),
-                            Pose.Validated(
-                                Offset * context.Extent.ShortSide, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians), context.Extent.Point(Pivot.Vector)))
-                        .Apply((motion, placed) => Motion.Path(motion, placed.Inverse, Resampling, context))
-                        .As()
-                        .Flatten()
-                        .Map(path => Some<PixelPass>(new PixelPass.Warped(input, swept ? CoordinateMap.Integrated(context.Integration, path) : [path(0d)]))),
-                };
+        => from path in (
+                   Pose.Validated(Travel * context.Extent.ShortSide, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, context.Extent.Point(Pivot.Vector)),
+                   Pose.Validated(
+                       Offset * context.Extent.ShortSide, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians),
+                       context.Extent.Point(Pivot.Vector)))
+               .Apply((motion, placed) => Motion.Path(motion, placed.Inverse, Resampling, context))
+               .As()
+               .Flatten()
+           let samples = (
+                   (Travel, Turn, Zoom) != (Default.Travel, Default.Turn, Default.Zoom),
+                   (Offset, Rotation, Scale, SkewX, SkewY) != (Default.Offset, Default.Rotation, Default.Scale, Default.SkewX, Default.SkewY),
+                   Motion.Shake.Still,
+                   Motion.Shutter == NodaTime.Duration.Zero) switch {
+                       (false, false, true, _) => Option<Seq<WarpSample>>.None,
+                       (true, _, _, _) or (false, _, false, false) => Some(CoordinateMap.Integrated(context.Integration, path)),
+                       (false, true, true, _) or (false, _, false, true) => Some(Seq(path(0d))),
+                   }
+           select samples.Map(PixelPass (held) => new PixelPass.Warped(input, held));
+}
+
+public sealed record CameraShake : IEffect<CameraShake> {
+    public ShutterMotion Motion { get; init; } = ShutterMotion.Default;
+    public Resampling Resampling { get; init; } = Resampling.Default with { Wrap = WrapMode.Periodic };
+
+    public static CameraShake Default { get; } = new();
+
+    private AffineTransform Transform => AffineTransform.Default with { Motion = Motion, Resampling = Resampling };
+
+    public EffectNeeds Needs => Transform.Needs;
+
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => Transform.Pass(input, context);
 }
 
 public sealed record ShutterMotion(float Position = 0.5f) {
@@ -58,15 +78,16 @@ public sealed record ShutterMotion(float Position = 0.5f) {
     public static ShutterMotion Default { get; } = new();
 
     internal Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, EffectContext context)
-        => Shake.Still switch {
-            true => Swept(share => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges)),
-            false => from shake in PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, HashSeed.Of(NoiseStream.CameraShake, Shake.Seed))
+        => (Shake.Still switch {
+            true => Fin.Succ(CoordinateMap (float share) => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges)),
+            false => from shake in PoseShake.Validated(
+                         Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, HashSeed.Of(NoiseStream.CameraShake, Shake.Seed))
                      let start = (float)Shake.Hold.Held(Shake.Clock.At(context)).TotalSeconds
                      let shutter = (float)Shutter.TotalSeconds
-                     select Swept(share => new CoordinateMap.Shaken(shake, start + shutter * share, motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges)),
-        };
-
-    private Func<double, WarpSample> Swept(Func<float, CoordinateMap> map) => time => new WarpSample(map((float)time - Position), Vector4.One);
+                     select CoordinateMap (float share) => new CoordinateMap.Shaken(
+                         shake, start + shutter * share, motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges),
+        })
+            .Map(map => (double time) => new WarpSample(map((float)time - Position), Vector4.One));
 }
 
 public sealed record Shake([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f, float Rate = 5f, int Seed = 0) {

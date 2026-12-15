@@ -19,14 +19,13 @@ public sealed record CornerPin([property: Description("Pulls these points out to
     public static CornerPin Default { get; } = new();
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => ((TopLeft, TopRight, BottomRight, BottomLeft) == (Default.TopLeft, Default.TopRight, Default.BottomRight, Default.BottomLeft)) switch {
-            true => Option<PixelPass>.None,
-            false => from quad in FrameQuad.Validated(
-                         context.Extent.Point(TopLeft.Vector), context.Extent.Point(TopRight.Vector), context.Extent.Point(BottomRight.Vector), context.Extent.Point(BottomLeft.Vector))
-                     select Some(input.Through(Inverse switch {
-                         true => new CoordinateMap.Planar(
-                             Matrix4x4.CreateScale(1f / context.Extent.Width, 1f / context.Extent.Height, 1f) * quad.Homography, Resampling.Sampling, Resampling.Edges),
-                         false => CoordinateMap.Planar.Pinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges),
-                     })),
-        };
+        => from quad in FrameQuad.Validated(
+               context.Extent.Point(TopLeft.Vector), context.Extent.Point(TopRight.Vector), context.Extent.Point(BottomRight.Vector), context.Extent.Point(BottomLeft.Vector))
+           let pinned = ((TopLeft, TopRight, BottomRight, BottomLeft) == (Default.TopLeft, Default.TopRight, Default.BottomRight, Default.BottomLeft), Inverse) switch {
+               (true, _) => Option<CoordinateMap.Planar>.None,
+               (false, false) => Some(CoordinateMap.Planar.Pinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
+               (false, true) => Some(new CoordinateMap.Planar(
+                   Matrix4x4.CreateScale(1f / context.Extent.Width, 1f / context.Extent.Height, 1f) * quad.Homography, Resampling.Sampling, Resampling.Edges)),
+           }
+           select pinned.Map(input.Through);
 }
