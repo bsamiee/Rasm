@@ -27,10 +27,12 @@
     },
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
+        "@rasm/color": "workspace:*",
         "@rasm/darwin": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "colorjs.io": "catalog:",
         "effect": "catalog:",
         "which": "catalog:"
     },

@@ -3580,6 +3580,9 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/graphics/color
       '@rasm/darwin':
         specifier: workspace:*
         version: link:../../../../libs/typescript/macos/darwin
@@ -3592,6 +3595,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      colorjs.io:
+        specifier: 0.7.1
+        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)

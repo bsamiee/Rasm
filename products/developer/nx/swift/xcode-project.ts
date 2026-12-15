@@ -21,7 +21,10 @@ interface Reference {
     readonly path?: string | undefined;
 }
 
-type Assignment = ReturnType<typeof Xcconfig.assignments>[number];
+interface XcconfigSource {
+    readonly reference: Reference;
+    readonly assignments: ReturnType<typeof Xcconfig.assignments>;
+}
 
 interface BuiltProject {
     readonly configuration: string;
@@ -89,12 +92,6 @@ const readPlistString = Effect.fnUntraced(function* (file: string, text: string,
     const value = found === -1 ? undefined : elements[found + 1];
     return value?.name === 'string' ? value.children.filter(Predicate.isString).join('') : undefined;
 });
-
-const loadXcconfig = (workspaceRoot: string, file: string | undefined, owner: string, setting: string) =>
-    UndefinedOr.match(file, {
-        onUndefined: () => Effect.succeed([{ reference: { owner, setting, path: undefined } satisfies Reference, assignments: Array.empty<Assignment>() }]),
-        onDefined: (at) => Effect.map(Xcconfig.layers(workspaceRoot, at), Array.map(({ path, includer, assignments }) => ({ reference: (includer === undefined ? { owner, setting, path } : { owner: includer, setting: '#include', path }) satisfies Reference, assignments }))),
-    });
 
 const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, BuiltProject>) {
     const fs = yield* FileSystem.FileSystem;
@@ -220,8 +217,18 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
         Effect.map(
             Effect.forEach(entries, (entry) =>
                 Predicate.isString(entry) || entry.file === undefined
-                    ? Effect.succeed([Predicate.isString(entry) ? entry : entry.name, Array.empty<{ readonly reference: Reference; readonly assignments: readonly Assignment[] }>()] as const)
-                    : Effect.map(loadXcconfig(workspaceRoot, pathOf(entry.file), owner, 'baseConfigurationReference'), (sources) => [entry.name, sources] as const),
+                    ? Effect.succeed([Predicate.isString(entry) ? entry : entry.name, Array.empty<XcconfigSource>()] as const)
+                    : Effect.map(
+                          UndefinedOr.match(pathOf(entry.file), {
+                              onUndefined: () => Effect.succeed(Array.of<XcconfigSource>({ reference: { owner, setting: 'baseConfigurationReference', path: undefined }, assignments: [] })),
+                              onDefined: (at) =>
+                                  Effect.map(
+                                      Xcconfig.layers(workspaceRoot, at),
+                                      Array.map(({ path, includer, assignments }): XcconfigSource => ({ reference: includer === undefined ? { owner, setting: 'baseConfigurationReference', path } : { owner: includer, setting: '#include', path }, assignments })),
+                                  ),
+                          }),
+                          (sources) => [entry.name, sources] as const,
+                      ),
             ),
             (pairs) => new Map(pairs),
         );

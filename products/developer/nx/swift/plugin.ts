@@ -51,7 +51,6 @@ const C_FAMILY_SOURCES = [
 const C_FAMILY_EXTENSIONS = new Set<string>(C_FAMILY_SOURCES.flatMap(({ extensions }) => extensions));
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
 const CLANG_HEADER_GLOB = `**/*{.h,${CXX_HEADERS.join(',')}}`;
-const ICONOGRAPHY = '@rasm/iconography/platforms/apple.node';
 const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'] as const;
 const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
 
@@ -211,9 +210,9 @@ const plugin = Plugin({
                       [SwiftPackage.open(workspaceRoot, manifests), SwiftPackage.scratch, Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), glob(['**/{Info.plist,*.entitlements}']), SwiftPackage.buildCache(workspaceRoot)],
                       { concurrency: 'unbounded' },
                   );
-                  const iconography = yield* Option.match(Option.fromUndefinedOr(NxWorkspace.findManifest(ICONOGRAPHY, import.meta.url)), {
-                      onNone: () => Effect.succeed(Array.empty<string>()),
-                      onSome: (manifest) =>
+                  const iconography = yield* UndefinedOr.match(NxWorkspace.findManifest('@rasm/iconography/platforms/apple.node', import.meta.url), {
+                      onUndefined: () => Effect.succeed(Array.empty<string>()),
+                      onDefined: (manifest) =>
                           fs.realPath(dirname(manifest)).pipe(
                               Effect.map((real) => [relativize(real)].filter(NxWorkspace.isWorkspacePath)),
                               Effect.orElseSucceed(Array.empty<string>),
@@ -980,7 +979,7 @@ const plugin = Plugin({
                                   Array.dedupeWith(
                                       [
                                           ...hostedEdges(file),
-                                          ...Array.cartesianWith(masters, iconography, (_, target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
+                                          ...(Array.isReadonlyArrayNonEmpty(masters) ? iconography : []).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
                                           ...projects
                                               .flatMap((at) => packageAt(at).map((local) => [local, products[at]] as const))
                                               .filter(([local]) => local.root !== root)
