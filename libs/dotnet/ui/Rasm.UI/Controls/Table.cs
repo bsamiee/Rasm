@@ -4,7 +4,6 @@ using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Parts;
@@ -227,16 +226,9 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
            let limits = column.Width.Limits.Solved(context.Theme)
            from range in AxisRange.Validated(limits.Least, float.Min(limits.Most, float.Max(limits.Least, float.Max(width, context.Width)))).ToOption()
            let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(range))
-           select new Part.Drag<float>(
-               new Bound<float>(column.Key, column.Name, Some(width), edit => sized.Edited(edit.In<HashMap<Key, float>>(_ => Some(width), (widths, next) => widths.AddOrUpdate(column.Key, next)))) {
-                   Settable = true,
-                   Default = column.Width.Definite(context.Theme),
-               },
-               Grips.Along(plane, Lens<float, float>.New(static held => held, static next => _ => next))) {
-               Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
+           select (Form.Resizer(sized, column.Key, column.Name, width, column.Width.Definite(context.Theme), plane) with {
                Face = static (_, _) => new View.Layers { Style = new(StyleRole.Grip) }.Stretched(PhysicalAxis.Vertical),
-               Gearing = Some(1f),
-           }.Drawn(plane) with {
+           }).Drawn(plane) with {
                Sizing = new BoxSizing(Sizing.Content, Sizing.Fill),
            };
 

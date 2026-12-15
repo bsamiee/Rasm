@@ -44,11 +44,8 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         HashMap<Key, (LogEntry Entry, int Count)> keyed = toHashMap(runs.Map(static run => (run.Entry.Key, run)));
         Seq<Key> keys = runs.Map(static run => run.Entry.Key).Strict();
         Func<Key, View> lined = key => Line(culture, found, stamp, keyed[key]);
-        View listed = Chosen.Map(chosen => new Part.Choose(keys, chosen)).Match(
-            Some: choose => Wrap ? choose.Drawn(member => new View.Stack(PhysicalAxis.Vertical, keys.Map(key => member(lined(key), key)))) : choose.Listed(PhysicalAxis.Vertical, lined),
-            None: () => (Wrap ? new View.Stack(PhysicalAxis.Vertical, keys.Map(lined)) : (View)new View.List(PhysicalAxis.Vertical, keys, lined)) with {
-                Spoken = Accessible.Derived with { Role = AccessRole.List },
-            });
+        Part.Choose choose = new(keys, Chosen);
+        View listed = Wrap ? choose.Drawn(member => new View.Stack(PhysicalAxis.Vertical, keys.Map(key => member(lined(key), key)))) : choose.Listed(PhysicalAxis.Vertical, lined);
         return new View.Stack(PhysicalAxis.Vertical,
             Bar(culture).ToSeq().Add(new View.Scroll(PhysicalAxis.Vertical, listed with {
                 Behavior = listed.Behavior with {

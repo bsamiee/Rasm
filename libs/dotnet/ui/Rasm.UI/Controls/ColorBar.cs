@@ -22,7 +22,6 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     private static readonly ColorRamp s_hues = new ColorRamp.Smooth(Fraction.Partition(4).Map(static at => new Stop(new ColorValue.Fixed(Colored(s_turn * (float)at, 1d, 1d, 1d)), at))) {
         Space = ColourSpace.Hsb,
     };
-    private static readonly PlotPlane.Polar s_wheel = new(new Axis.Periodic(AxisRange.Unit, 0, 0), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
 
     public ControlForm Form { get; init; } = ControlForm.Bar;
     public bool Alpha { get; init; } = true;
@@ -53,10 +52,8 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             },
             _ => shown.Map(color => (View)new View.Opening(face, new Lazy<View>(() => Picker(color, offered)))).IfNone(face),
         };
-        return drawn with {
-            Style = drawn.Style with { States = drawn.Style.States.Union(Reading.Marks(Value)) },
+        return Reading.Marked(drawn with { Spoken = drawn.Spoken with { Value = Value.Value.Map(static color => (AccessValue)new AccessValue.Text(Hex(color))) } }, Value) with {
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = drawn.Spoken with { Label = Value.Name, Help = Value.Help, Value = Value.Value.Map(static color => (AccessValue)new AccessValue.Text(Hex(color))) },
         };
     }
 
@@ -99,14 +96,14 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     private View Wheel(Unicolour color)
         => new Part.Drag<Unicolour>(Value, Grips.Fixed(Lens<Unicolour, Vector2>.New(
             static held => new Vector2((float)(Hue(held) / s_turn), (float)held.Hsb.S),
-            static at => held => Colored(at.X * s_turn, at.Y, held.Hsb.B, held.Alpha.A)))).Drawn(s_wheel, Patched([
+            static at => held => Colored(at.X * s_turn, at.Y, held.Hsb.B, held.Alpha.A)))).Drawn(PlotPlane.Polar.Unit, Patched([
             new Material.Gradient(s_hues, new GradientShape.Sweep(UnitPoint.Center, 0f)),
             new Material.Gradient(new ColorRamp.Smooth([
                 new Stop(new ColorValue.Fixed(Colored(0d, 0d, color.Hsb.B, 1d)), Fraction.MinValue),
                 new Stop(new ColorValue.Fixed(Colored(0d, 0d, color.Hsb.B, 0d)), Fraction.MaxValue),
             ]), new GradientShape.Radial(UnitPoint.Center)),
         ])) with {
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = s_wheel.Aspect },
+            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = PlotPlane.Polar.Unit.Aspect },
         };
 
     private View Channel(string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Material ground)
@@ -136,4 +133,93 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     private static Material Spread(ColorValue from, ColorValue to, PhysicalAxis along)
         => new Material.Gradient(new ColorRamp.Smooth([new Stop(from, Fraction.MinValue), new Stop(to, Fraction.MaxValue)]) { Space = ColourSpace.Rgb },
             new GradientShape.Linear(along.Map(horizontal: 0f, vertical: (float)(s_turn / 4d))));
+}
+
+public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
+    public Option<Bound<Selection>> Chosen { get; init; }
+    public Seq<(string Name, ColorRamp Value)> Presets { get; init; }
+
+    // --- [DRAWING]
+
+    public override View Drawn(Context context) {
+        Seq<(string Name, ColorRamp Value)> offered = Presets + (Value.Domain switch {
+            Domain<ColorRamp>.Offered { Items: var items } => items.Map(static ramp => (Item<ColorRamp>.Named(unit, ramp).Name, ramp)),
+            Domain<ColorRamp>.Any or Domain<ColorRamp>.Measured or Domain<ColorRamp>.Text or Domain<ColorRamp>.File => [],
+        });
+        View bar = Value.Value.Map(ramp => new Part.Drag<ColorRamp>(Value, Grips.Ramp) {
+            Chosen = Chosen,
+            Face = (key, _) => Stopped(key),
+        }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(ramp))).IfNone(Reading.Dash) with {
+            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+        };
+        return new View.Stack(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new Choice<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
+            Form = ControlForm.Menu,
+            Offered = offered.Map(static preset => preset.Value),
+            Face = ramp => new Item<ColorRamp>(offered.Find(preset => preset.Value.Equals(ramp)).Map(static preset => preset.Name).IfNone(() => Item<ColorRamp>.Named(unit, ramp).Name)) {
+                Picture = new ItemPicture.Drawn(Painted(ramp)),
+            },
+        }))) {
+            Gap = Gap.Row,
+            Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
+            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Value.Name, Help = Value.Help },
+        };
+    }
+
+    private View Stopped(Key key)
+        => new View.Opening(
+            new View.Layers { Style = new(StyleRole.Stop) { States = Chosen.Bind(static chosen => chosen.Value).Exists(held => held.Holds(key)) ? [StyleState.Chosen] : [] } },
+            new Lazy<View>(() => new ColorBar(Form.Focused(Value, key.Under(Value.Key), Value.Name,
+                ramp => ramp.Stops.At(key).Bind(static stop => stop.Color.Literal),
+                (ramp, color) => FinSucc(ramp.WithStops(ramp.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))))) {
+                Form = ControlForm.Wheel,
+            })) {
+            Trigger = new Trigger.Press(),
+        };
+
+    private static View Painted(ColorRamp ramp) => ColorBar.Patched([new Material.Gradient(ramp, new GradientShape.Linear(0f))]);
+}
+
+public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
+    public ControlForm Form { get; init; } = ControlForm.Bar;
+    public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
+    public Func<ToneCurve, Func<double, double>> Fit { get; init; } = static curve => input => curve.At(Fraction.Clamped((float)input));
+    public Seq<Func<double, double>> References { get; init; }
+    public Option<Samples> Underlay { get; init; }
+    public Seq<View> Behind { get; init; }
+    public Option<Bound<Selection>> Chosen { get; init; }
+
+    // --- [DRAWING]
+
+    public override View Drawn(Context context) {
+        View editor = Value.Value.Map(curve => new Part.Drag<ToneCurve>(Value, Grips.Curve) { Chosen = Chosen }.Drawn(Plane, Ground(curve))).IfNone(Reading.Dash) with {
+            Style = new(StyleRole.Well) { States = Reading.Marks(Value) },
+            Sizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
+        View drawn = Form == ControlForm.Pad
+            ? editor
+            : new View.Opening(Value.Value.Map(curve => (View)new View.Plotted(Plane, new Pinned(Plane.Center, Traced(curve))) {
+                Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
+            }).IfNone(Reading.Dash), new Lazy<View>(() => editor)) {
+                Trigger = new Trigger.Press(),
+            };
+        return drawn with {
+            Sizing = drawn.Sizing with { Width = Sizing.Fill },
+            Spoken = drawn.Spoken with { Label = Value.Name, Help = Value.Help },
+        };
+    }
+
+    private Seq<View> Ground(ToneCurve curve)
+        => Behind
+            + Underlay.Map(underlay => (View)new View.Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = new(StyleRole.Trace) }).ToSeq()
+            + toSeq(PhysicalAxis.Items).Map(static along => (View)new View.Mark(new Figure.Grid(along)) { Style = new(StyleRole.Grid) })
+            + (Plane.X == Plane.Y ? Seq<View>(new View.Mark(new Figure.Path([new Vector2(Plane.X.Domain.From), new Vector2(Plane.X.Domain.To)])) { Style = new(StyleRole.GridFine) }) : [])
+            + References.Map(reference => (View)new View.Mark(new Figure.Graph(Plane.X.Domain, input => (float)reference(input))) { Style = new(StyleRole.Trace) })
+            + Seq(Traced(curve));
+
+    private View Traced(ToneCurve curve) {
+        Func<double, double> fitted = Fit(curve);
+        return new View.Mark(new Figure.Graph(Plane.X.Domain, input => (float)fitted(input))) { Style = new(StyleRole.Series) { Series = Style.Series } };
+    }
 }

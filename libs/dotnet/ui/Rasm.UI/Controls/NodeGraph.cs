@@ -121,10 +121,9 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                               from down in Plane.Dimension(PhysicalAxis.Vertical)
                               let seen = new SKRect(across.Domain.From, down.Domain.From, across.Domain.To, down.Domain.To).Standardized
                               select SKRect.Inflate(seen, seen.Width, seen.Height);
-        Option<float> scale = Plane.Dimension(PhysicalAxis.Horizontal).Map(axis => context.Width / float.Abs(axis.Domain.Span));
-        HashMap<Key, View> faces = toHashMap(placed.Map(held => (held.Node.Key, Faced(held, near.ForAll(held.Box.IntersectsWithInclusive) ? Detailed(held, slots) : Ported(held.Slots, slots), scale))));
+        HashMap<Key, View> faces = toHashMap(placed.Map(held => (held.Node.Key, Faced(held, near.ForAll(held.Box.IntersectsWithInclusive) ? Detailed(held, slots) : Ported(held.Slots, slots)))));
         return new View.Layers(
-            new View.Plotted(Plane, new Pinned(Plane.Center, Dragged(positions, faces, slots, frames))) {
+            new View.Plotted(Plane, new Pinned(Plane.Center, Dragged(positions, faces, boxes, slots, frames))) {
                 Style = new(StyleRole.Well),
                 Behavior = Behavior.None with { Part = navigation },
                 Spoken = Accessible.Derived with { Role = AccessRole.Group },
@@ -139,12 +138,13 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown).Grown;
     }
 
-    private View Dragged(HashMap<Key, Vector2> positions, HashMap<Key, View> faces, HashMap<Socket, Slot> slots, Seq<(NodeFrame Frame, SKRect Box)> frames)
+    private View Dragged(HashMap<Key, Vector2> positions, HashMap<Key, View> faces, HashMap<Key, SKRect> boxes, HashMap<Socket, Slot> slots, Seq<(NodeFrame Frame, SKRect Box)> frames)
         => new Part.Drag<HashMap<Key, Vector2>>(Positions.IfNone(() => new Bound<HashMap<Key, Vector2>>(s_positions, nameof(Positions), Some(positions), static _ => unitIO)), Gripped) {
             Chosen = Chosen,
             Marquee = Marquee,
             Snaps = Snaps,
             Face = (key, _) => faces.Find(key).IfNone(() => new View.Layers()),
+            Span = key => boxes.Find(key).Map(static box => new Vector2(box.Width, box.Height)),
         }.Drawn(Plane, s_gridlines
             + frames.Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom).Map(region => (View)new View.Layers(
                 new View.Mark(region) { Style = new(StyleRole.Group) },
@@ -166,9 +166,8 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     // --- [FACES]
 
-    private View Faced(Placed held, View content, Option<float> scale)
+    private View Faced(Placed held, View content)
         => content with {
-            Sizing = scale.Map(points => new BoxSizing(new Sizing.Fixed(new Length.Points(held.Box.Width * points)), new Sizing.Fixed(new Length.Points(held.Box.Height * points)))).IfNone(BoxSizing.Content),
             Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? held.Node.States.TryAdd(StyleState.Chosen) : held.Node.States },
             Spoken = Accessible.Derived with { Label = held.Node.Title },
         };

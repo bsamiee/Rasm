@@ -13,7 +13,6 @@ using Rasm.UI.Layout;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
-using SkiaSharp;
 
 namespace Rasm.UI.Controls;
 
@@ -77,11 +76,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             },
             _ => new Reading<T>(Value).Drawn(context),
         };
-        return drawn with {
-            Style = drawn.Style with { States = drawn.Style.States.Union(Reading.Marks(Value)) },
-            Sizing = drawn.Sizing with { Width = Sizing.Fill },
-            Spoken = drawn.Spoken with { Label = Value.Name, Help = Value.Help },
-        };
+        return Reading.Marked(drawn, Value) with { Sizing = drawn.Sizing with { Width = Sizing.Fill } };
     }
 
     private View Daily(Bound<LocalDate> date, CalendarSystem system, Context context)
@@ -121,9 +116,9 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
         int weeks = (Period.Between(start, shown.With(DateAdjusters.EndOfMonth), PeriodUnits.Days).Days / s_week) + 1;
         return new View.Stack(PhysicalAxis.Vertical,
             new View.Stack(PhysicalAxis.Horizontal,
-                Turned(bound, days.Set(shown.PlusMonths(-1), held), -1),
+                Controls.Form.Arrow(-1, new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(shown.PlusMonths(-1), held)))),
                 new View.Text(LocalDatePattern.Create("Y", culture).Format(shown)) { Role = TypeRole.Title, Sizing = BoxSizing.Content with { Width = Sizing.Fill } },
-                Turned(bound, days.Set(shown.PlusMonths(1), held), 1)) {
+                Controls.Form.Arrow(1, new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(shown.PlusMonths(1), held))))) {
                 Align = UnitPoint.Center,
             },
             new View.Grid(
@@ -139,13 +134,6 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Spoken = Accessible.Derived with { Role = AccessRole.Grid, Label = bound.Name },
         };
     }
-
-    private static View Turned<TDate>(Bound<TDate> bound, TDate turned, int sign) where TDate : notnull
-        => new View.Layers {
-            Style = new(StyleRole.Chevron) { Transform = sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None },
-            Behavior = Behavior.None with { Part = new Part.Press(_ => bound.Write(EditPhase.Commit, turned)) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
-        };
 
     // --- [VALUES]
 

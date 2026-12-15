@@ -62,6 +62,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
     private static readonly Func<(string Name, Cue Cue), Key> s_cued = static held => new Key.Named(held.Name);
     private static readonly Lens<(string Name, Cue Cue), Cue> s_cue = Lens<(string Name, Cue Cue), Cue>.New(static held => held.Cue, static cue => held => held with { Cue = cue });
     private static readonly Interface<Specimen> s_interface = new(new Tool<Specimen>(nameof(Specimen)));
+    private static readonly Waits s_waits = new();
 
     public Seq<Tier> Tiers { get; init; } = toSeq(Tier.Items);
     public Seq<StyleState> States { get; init; } = [
@@ -101,7 +102,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
                 new ToolPanel<Specimen>(s_interface, Specimen, Shown<Key>(nameof(ToolPanel<>), new Key.Named(nameof(Specimen)))),
                 new Strip<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },
                 new EdgeHandle(Shown<PanelState>(nameof(EdgeHandle), PanelState.Docked), Side.Near),
-                new Notices(keys.Zip(items).Map(static held => (held.First, new Toast(held.Second))), s_refused),
+                new Notices(keys.Zip(items.Map(static item => new Toast(item))).Map(static held => (held.First, held.Second, held.Second.Lifetime(s_waits))), s_refused),
                 new Menu<Specimen>(Group<Specimen>.Derived.Bind(static group => group.Rows), Specimen),
                 new Tabs(keys, s_tab, opened),
                 new Steps(items.Map(static item => new Step(new Key.Named(item), item, new View.Text(item))), opened, s_refused(s_catalog)),

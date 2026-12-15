@@ -71,10 +71,12 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     }
 
     private View Stat(Scale scale, Option<double> number, Option<ColorValue> tint, Context context) {
+        (string Figure, Option<string> Unit) shown = number.Map(held => context.Format.Parts(scale.Quantity, held)).IfNone((Value.Text, None));
         Seq<View> head = [
             new View.Text(Value.Name) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) },
             new View.Stack(PhysicalAxis.Horizontal,
-                Seq<View>(new View.Text(Value.Text) { Role = TypeRole.Figure, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Stat) { States = Reading.Marks(Value) } })
+                Seq<View>(new View.Text(shown.Figure) { Role = TypeRole.Figure, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Stat) { States = Reading.Marks(Value) } })
+                + shown.Unit.Map(static unit => (View)new View.Text(unit) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) }).ToSeq()
                 + (from prior in Numbered(Prior)
                    from held in number
                    let change = held - prior
@@ -111,11 +113,92 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     private static Fraction Fractioned(Scale scale, Option<double> number) => number.Map(scale.Share).IfNone(Fraction.MinValue);
 }
 
+public closed record Content<T> where T : notnull {
+    public sealed record Pending : Content<T> {
+        public Option<T> Prior { get; init; }
+        public Option<Progress> Work { get; init; }
+    }
+
+    public sealed record Ready(T Value) : Content<T>;
+
+    public sealed record Empty(string Reason) : Content<T>;
+
+    public sealed record Failed(Error Error) : Content<T>;
+
+    public Option<T> Current
+        => this switch {
+            Pending pending => pending.Prior,
+            Ready ready => ready.Value,
+            Empty or Failed => None,
+        };
+
+    public HashSet<StyleState> States
+        => this switch {
+            Pending => [StyleState.Busy],
+            Ready or Empty => [],
+            Failed => [StyleState.Refused],
+        };
+
+    public Option<string> Message
+        => this switch {
+            Pending or Ready => None,
+            Empty empty => empty.Reason,
+            Failed { Error: { IsExpected: true } error } => error.Message,
+            Failed => None,
+        };
+
+    public Content<T> Requested(Option<Progress> work) => new Pending { Prior = Current, Work = work };
+
+    public static Content<T> Arrived(Fin<T> arrival) => arrival.Match<Content<T>>(Succ: static value => new Ready(value), Fail: static error => new Failed(error));
+
+    public View Drawn(Func<T, View> ready)
+        => this switch {
+            Pending pending => pending.Prior.Map(value => ready(value).WithState(StyleState.Busy)).IfNone(() => new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))),
+            Ready held => ready(held.Value),
+            Empty or Failed => Message.Map(text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(() => new View.Layers()) with {
+                Style = Style.None with { States = States },
+                Spoken = Accessible.Derived with { Role = AccessRole.Status },
+            },
+        };
+}
+
+[SmartEnum]
+public sealed partial class ProgressStyle {
+    public static readonly ProgressStyle Bar = new(ControlForm.Meter), Ring = new(ControlForm.Gauge);
+
+    internal ControlForm Form { get; }
+}
+
+public sealed record ProgressIndicator(Progress Progress) : View.Component {
+    public ProgressStyle Form { get; init; } = ProgressStyle.Bar;
+
+    public override View Drawn(Context context) => Reading.Of(Progress, Form.Form);
+}
+
+[SmartEnum]
+public sealed partial class Polarity {
+    public static readonly Polarity Positive = new(1), Negative = new(-1);
+
+    internal int Sign { get; }
+}
+
+[SmartEnum]
+public sealed partial class ColorMode {
+    public static readonly ColorMode Value = new(static color => new StyleSheet(HashMap((StyleRole.Stat, ViewStyle.Empty with { Text = Some(color) }))));
+    public static readonly ColorMode Background = new(static color => new StyleSheet(HashMap((StyleRole.Card, ViewStyle.Empty with {
+        Fills = Some(Seq<Material>(new Material.Solid(color))),
+        Text = Some<ColorValue>(new ColorValue.Contrasting(color, [new ColorValue.Ink(Ink.Strong), new ColorValue.Ground()])),
+    }))));
+
+    [UseDelegateFromConstructor]
+    internal partial StyleSheet Sheet(ColorValue color);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Reading {
     internal const float Top = 0.25f;
-    internal static readonly PlotPlane.Polar Turn = new(new Axis.Linear(AxisRange.Unit), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
+    internal static readonly PlotPlane.Polar Turn = PlotPlane.Polar.Unit with { Angle = PlotPlane.Cartesian.Unit.X };
     private static readonly AxisRange s_annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
 
     internal static View Dash { get; } = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
@@ -123,19 +206,23 @@ public static class Reading {
     public static View Of(Progress progress, ControlForm form)
         => progress switch {
             Progress.Running running => running.Share.Match(
-                Some: share => Filled(share, form, running.Work, []),
+                Some: share => Filled(share, form, running.Work),
                 None: () => Busy(form)),
             Progress.Waiting => Busy(form),
-            Progress.Done => Filled(Fraction.MaxValue, form, None, []),
-            Progress.Failed { Reason: var reason } => Filled(Fraction.MaxValue, form, None, [StyleState.Refused]) with {
-                Behavior = Behavior.None with { Help = Some<View>(new View.Text(reason.Message) { Role = TypeRole.Note }) },
-            },
+            Progress.Done => Ended(StyleState.Good, None),
+            Progress.Failed { Reason: var reason } => Ended(StyleState.Refused, Some<View>(new View.Text(reason.Message) { Role = TypeRole.Note })),
         };
 
     internal static HashSet<StyleState> Marks(Bound bound)
         => toHashSet(Seq((Holds: bound.Changed, State: StyleState.Changed), (Holds: bound.Mixed, State: StyleState.Mixed), (Holds: bound.Refused.IsSome, State: StyleState.Refused))
             .Filter(static mark => mark.Holds)
             .Map(static mark => mark.State));
+
+    internal static View Marked(View drawn, Bound bound)
+        => drawn with {
+            Style = drawn.Style with { States = drawn.Style.States.Union(Marks(bound)) },
+            Spoken = drawn.Spoken with { Label = bound.Name, Help = bound.Help },
+        };
 
     internal static View Track(Fraction share, Option<ColorValue> tint, HashSet<StyleState> states, PhysicalAxis along)
         => new View.Plotted(PlotPlane.Track.Unit(along), AxisRange.Validated((float)Fraction.MinValue, (float)share).ToOption()
@@ -161,14 +248,14 @@ public static class Reading {
                };
     }
 
-    private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work, HashSet<StyleState> states) {
+    private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work) {
         View drawn = form == ControlForm.Gauge
-            ? new View.Plotted(Turn, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, states), Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, states))
+            ? new View.Plotted(Turn, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []), Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
                 .Somes().Map(static arc => new Pinned(Turn.Center, arc))) {
-                Style = new(StyleRole.Spinner) { States = states },
+                Style = new(StyleRole.Spinner),
                 Sizing = BoxSizing.Content with { Aspect = Turn.Aspect },
             }
-            : Track(share, None, states, PhysicalAxis.Horizontal);
+            : Track(share, None, [], PhysicalAxis.Horizontal);
         return drawn with {
             Spoken = Accessible.Derived with {
                 Role = AccessRole.ProgressBar,
@@ -177,28 +264,16 @@ public static class Reading {
         };
     }
 
+    private static View Ended(StyleState state, Option<View> help)
+        => new View.Layers {
+            Style = new(StyleRole.Status) { States = [state] },
+            Behavior = Behavior.None with { Help = help },
+            Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar, Value = Some<AccessValue>(new AccessValue.Ranged(1d, 0d, 1d)) },
+        };
+
     private static View Busy(ControlForm form)
         => new View.Layers {
             Style = new(form == ControlForm.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
             Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
         };
-}
-
-[SmartEnum]
-public sealed partial class Polarity {
-    public static readonly Polarity Positive = new(1), Negative = new(-1);
-
-    internal int Sign { get; }
-}
-
-[SmartEnum]
-public sealed partial class ColorMode {
-    public static readonly ColorMode Value = new(static color => new StyleSheet(HashMap((StyleRole.Stat, ViewStyle.Empty with { Text = Some(color) }))));
-    public static readonly ColorMode Background = new(static color => new StyleSheet(HashMap((StyleRole.Card, ViewStyle.Empty with {
-        Fills = Some(Seq<Material>(new Material.Solid(color))),
-        Text = Some<ColorValue>(new ColorValue.Contrasting(color, [new ColorValue.Ink(Ink.Strong), new ColorValue.Ground()])),
-    }))));
-
-    [UseDelegateFromConstructor]
-    internal partial StyleSheet Sheet(ColorValue color);
 }

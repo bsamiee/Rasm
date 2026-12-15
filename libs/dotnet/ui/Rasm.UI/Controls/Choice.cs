@@ -5,6 +5,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
@@ -15,21 +16,23 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnull {
-    private static readonly PlotPlane.Polar s_ring = new(new Axis.Periodic(AxisRange.Unit, 0, 0), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
-
     public Option<ControlForm> Form { get; init; }
     public Option<Arrangement> Arrangement { get; init; }
     public Option<Seq<T>> Offered { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item<T>.Named(unit, value);
     public Option<Bound<string>> Query { get; init; }
+    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
-        Bound held = Value switch {
+    private Bound Held
+        => Value switch {
             Chosen<T>.One { Value: var one } => one,
             Chosen<T>.Many { Values: var many } => many,
         };
+
+    public override View Drawn(Context context) {
+        Bound held = Held;
         Seq<(Key Key, T Item)> offered = Offered.IfNone(() => Choices).Map((item, index) => (Key: new Key.Ordinal((uint)index).Under(held.Key), Item: item)).Strict();
         HashMap<T, Key> keyed = toHashMap(offered.Map(static entry => (entry.Item, entry.Key)));
         Seq<Key> keys = offered.Map(static entry => entry.Key).Strict();
@@ -64,11 +67,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
                     },
                     None: () => Fitted(choose, offered, keyed, context))),
         };
-        return drawn with {
-            Style = drawn.Style with { States = drawn.Style.States.Union(Reading.Marks(held)) },
-            Sizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = drawn.Spoken with { Label = held.Name, Help = held.Help },
-        };
+        return Reading.Marked(drawn, held) with { Sizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }
 
     private View Fitted(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context)
@@ -85,7 +84,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
     private View Menu(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context)
         => new View.Opening(
             new View.Stack(PhysicalAxis.Horizontal,
-                choose.Selection.Value.Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
+                choose.Selection.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
                     Some: chosen => chosen.Count switch {
                         1 => chosen.Head.Map(Faced).IfNone(Reading.Dash),
                         _ => new View.Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } },
@@ -117,25 +116,26 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
         });
 
     private View Ring(Part.Choose choose, Seq<(Key Key, T Item)> offered)
-        => choose.Drawn(member => new View.Plotted(s_ring, offered.Map((entry, index) => new Pinned(
+        => choose.Drawn(member => new View.Plotted(PlotPlane.Polar.Unit, offered.Map((entry, index) => new Pinned(
             new Vector2((float)index / int.Max(offered.Count, 1), (float)Fraction.MaxValue),
             member(Faced(entry.Item), entry.Key)))) {
-            Sizing = BoxSizing.Content with { Aspect = s_ring.Aspect },
+            Sizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
         });
 
     private View Listed(Arrangement arrangement, Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Search find)
         => new Elements<T>(
-            new Bound<Seq<T>>(choose.Selection.Key, choose.Selection.Name, Some(offered.Map(static entry => entry.Item)), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, choose.Selection.Key))),
+            new Bound<Seq<T>>(Held.Key, Held.Name, Some(offered.Map(static entry => entry.Item)), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, Held.Key))),
             Face,
             value => keyed.Find(value).IfNone(() => new Key.Named(Face(value).Name))) {
             Arrangement = arrangement,
-            Chosen = Some(choose.Selection),
+            Chosen = choose.Selection,
             Find = find,
+            Pictures = Pictures,
         };
 
     private View Faced(T value) {
         Item<T> item = Face(value);
-        View face = item.Picture.Map(Elements<T>.Pictured).IfNone(() => new View.Stack(PhysicalAxis.Horizontal,
+        View face = item.Picture.Map(picture => Elements<T>.Pictured(picture, Pictures)).IfNone(() => new View.Stack(PhysicalAxis.Horizontal,
             item.Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq()
             + Seq<View>(new View.Text(item.Name) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } })
             + item.Note.Map(static note => (View)new View.Text(note) { Role = TypeRole.Note, Layout = new() { MaxLines = 1 } }).ToSeq()) {
@@ -170,4 +170,45 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
 public closed record Chosen<T> where T : notnull {
     public sealed record One(Bound<T> Value) : Chosen<T>;
     public sealed record Many(Bound<HashSet<T>> Values) : Chosen<T>;
+}
+
+public sealed record Toggle(Bound<bool> Value) : View.Component {
+    private static readonly View s_spacer = new View.Layers { Style = new(StyleRole.Handle) { Opacity = Fraction.MinValue } };
+
+    public ControlForm Form { get; init; } = ControlForm.Switch;
+    public Option<Icon> Icon { get; init; }
+    public Seq<View> Content { get; init; }
+
+    // --- [DRAWING]
+
+    public override View Drawn(Context context) {
+        Check check = Check.Of(Value.Value);
+        HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Reading.Marks(Value)).Union(Value.Settable ? [] : [StyleState.Disabled]);
+        (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = Form switch {
+            var form when form == ControlForm.Check
+                => (Content.Cons(new View.Stack(PhysicalAxis.Horizontal, new View.Layers { Style = new(StyleRole.Checkmark) { States = states } }) {
+                    Align = UnitPoint.Center,
+                    Style = new(StyleRole.Toggle) { States = states },
+                }), StyleRole.Label, AccessRole.CheckBox),
+            var form when form == ControlForm.Button
+                => (Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq() + Content, StyleRole.Button, AccessRole.CheckBox),
+            _ => (Content.Add(new View.Layers(
+                new View.Stack(PhysicalAxis.Horizontal, s_spacer, s_spacer),
+                new View.Stack(PhysicalAxis.Horizontal, new View.Layers { Style = new(StyleRole.Handle) { States = states } }) {
+                    Align = new UnitPoint(check.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half),
+                    Sizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+                }) {
+                Style = new(StyleRole.Switch) { States = states },
+            }), StyleRole.Label, AccessRole.Switch),
+        };
+        return new View.Stack(PhysicalAxis.Horizontal, shown.Face) {
+            Align = UnitPoint.Center,
+            Style = new(shown.Role) { States = states },
+            Behavior = Behavior.None with { Part = Flipped(Value) },
+            Spoken = Accessible.Derived with { Role = shown.Spoken, Label = Value.Name, Help = Value.Help },
+        };
+    }
+
+    internal static Option<Part> Flipped(Bound<bool> value)
+        => value.Settable ? Some<Part>(new Part.Press(_ => value.Write(EditPhase.Commit, !value.Value.IfNone(false))) { Reset = value.Reset }) : None;
 }

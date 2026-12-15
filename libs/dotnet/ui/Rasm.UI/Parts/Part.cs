@@ -1,7 +1,7 @@
 using System.Numerics;
+using LanguageExt.ClassInstances;
 using NetTopologySuite.Algorithm.Locate;
 using NetTopologySuite.Geometries;
-using LanguageExt.ClassInstances;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -15,6 +15,7 @@ using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Topten.RichTextKit;
+using Wacton.Unicolour;
 
 namespace Rasm.UI.Parts;
 
@@ -141,7 +142,8 @@ public closed record Part {
         // --- [GESTURES]
 
         internal Option<Reply> Grasped(Gesture.Press press, HitTarget aim)
-            => (Under(aim.Owner.Layout, aim.Hit).Map(hit => Picking(hit.Key, aim, Framed(aim))) || (Chosen is Parts.Selection.Many ? Some(Enclosing(aim, Framed(aim))) : None))
+            => (Under(aim.Owner.Layout, aim.Hit).Filter(_ => Selection.IsSome || Reordering.IsSome || Lifted.IsSome).Map(hit => Picking(hit.Key, aim, Framed(aim)))
+                || (Selection.IsSome && Chosen is Parts.Selection.Many ? Some(Enclosing(aim, Framed(aim))) : None))
                 .Bind(tracking => tracking.Began(press));
 
         internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
@@ -213,13 +215,13 @@ public closed record Part {
                     : None,
             };
 
-        private Option<Reply> Stepping(Func<Selection, Selection> next) => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) }));
+        private Option<Reply> Stepping(Func<Selection, Selection> next) => Selection.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
 
         private Option<Reply> Toward(HitTarget aim, Bearing toward, KeyModifiers modifiers)
             => toward.Granularity.Switch(
                     (Choose: this, Tiles: Framed(aim), Toward: toward),
                     step: static held => held.Choose.Chosen.Lead.Match(
-                        Some: lead => held.Tiles.Find(tile => tile.Key == lead).Bind(origin => Routing.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Key != lead), held.Toward)),
+                        Some: lead => held.Tiles.Find(tile => tile.Key == lead).Bind(origin => FocusOrder.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Key != lead), held.Toward)),
                         None: () => held.Choose.Keys.Head),
                     page: static _ => Option<Key>.None,
                     end: static held => held.Toward.Sign < 0 ? held.Choose.Keys.Head : held.Choose.Keys.Last)
@@ -284,6 +286,8 @@ public closed record Part {
         public Option<CursorShape> Ground { get; init; }
         public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = new(StyleRole.Handle) };
         public Option<float> Gearing { get; init; }
+        public Option<Factor> Fine { get; init; }
+        public Func<Key, Option<Vector2>> Span { get; init; } = static _ => None;
         public bool Snaps { get; init; }
 
         private Selection Selected => Chosen.Bind(static chosen => chosen.Value).IfNone(Parts.Selection.Unselected);
@@ -293,7 +297,7 @@ public closed record Part {
         public View Drawn(PlotPlane plane, params Seq<View> ground)
             => new View.Layers(
                 new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node)))) { Key = s_ground }.Grown,
-                new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At, Gripped(grip, plane)))) { Key = s_layer }.Grown) {
+                new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At, Gripped(grip, plane)) { Span = Span(grip.Key) })) { Key = s_layer }.Grown) {
                 Behavior = Behavior.None with { Part = this },
             };
 
@@ -423,7 +427,7 @@ public closed record Part {
         private static Option<Vector2> Snap(Vector2 at, Seq<Vector2> detents, float reach, PlotFrame frame) => frame.Nearest(at, detents, reach).Bind(index => detents.At(index));
 
         private Vector2 Travel(Gesture.Press press, PlotFrame frame)
-            => (press.Modifiers.HasFlag(KeyModifiers.Option) ? (float)Gear.Fine.Factor : 1f) * Gearing
+            => (press.Modifiers.HasFlag(KeyModifiers.Option) ? Fine.Map(static fine => (float)fine).IfNone((float)Gear.Fine.Factor) : 1f) * Gearing
                 .Map(gearing => frame.Plane.Dimensions.Fold(Vector2.Zero, (moved, free) => free.Along.With(moved, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along))))
                 .IfNone(() => frame.Delta(press.From, press.At).IfNone(Vector2.Zero));
 
@@ -678,7 +682,7 @@ public closed record Part {
         private static TextSelection Ranged(LayoutNode.Text text, int clicks, int anchor, int at)
             => clicks switch {
                 <= 1 => new TextSelection(text.Written.Content, anchor, at),
-                2 => Worded(text, toSeq(text.Typeset.Source.WordBoundaryIndicies), int.Min(anchor, at), int.Max(anchor, at)),
+                2 => Worded(text, toSeq(text.Typeset.Source.WordBoundaryIndicies).Map(text.Typeset.Source.CodePointToCharacterIndex), int.Min(anchor, at), int.Max(anchor, at)),
                 _ => Whole(text),
             };
 
@@ -688,7 +692,7 @@ public closed record Part {
         private static TextSelection Whole(LayoutNode.Text text) => new(text.Written.Content, 0, text.Written.Content.Length);
 
         private static int Caret(LayoutNode.Text text, SKPoint origin, SKPoint at)
-            => text.Typeset.HitTest(new SKPoint(at.X - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex;
+            => text.Typeset.Source.CodePointToCharacterIndex(text.Typeset.HitTest(new SKPoint(at.X - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex);
     }
 
     public sealed record Enter(Bound<string> Text, TextRules Rules) : Part {
@@ -730,7 +734,7 @@ public closed record Part {
 
         private static SKRect Placed(SKRect span, SKPoint origin) => SKRect.Create(origin.X + span.Left, origin.Y + span.Top, span.Width, span.Height);
 
-        private static SKRect Caret(LayoutNode.Text text, int index) => text.Typeset.Source.GetCaretInfo(new CaretPosition(index)).CaretRectangle;
+        private static SKRect Caret(LayoutNode.Text text, int index) => text.Typeset.Source.GetCaretInfo(new CaretPosition(text.Typeset.Source.CharacterToCodePointIndex(index))).CaretRectangle;
     }
 
     public sealed record Chord(Bound<Shortcut> Value) : Part {
@@ -866,6 +870,40 @@ public sealed partial class Marquee {
     private static Coordinate Located(StrokePoint point) => new SKPoint(point.At.X, point.At.Y).Coordinate;
 
     private static Func<SKRect, bool> Encircled(IndexedPointInAreaLocator lasso) => frame => lasso.Locate(new SKPoint(frame.MidX, frame.MidY).Coordinate) is Location.Interior;
+}
+
+public closed record Transfer {
+    public sealed record Keys(Seq<Seq<Key>> Paths) : Transfer;
+
+    public sealed record Files(Seq<FileSystemInfo> Entries) : Transfer;
+
+    public sealed record Text(string Value) : Transfer;
+
+    public sealed record Color(Unicolour Value) : Transfer;
+}
+
+[SmartEnum]
+public sealed partial class Placement {
+    public static readonly Placement Before = new(), Inside = new(), After = new();
+
+    internal static Placement At(Fraction along, bool nests) => Banded(nests ? [Before, Inside, After] : [Before, After], along);
+
+    private static Placement Banded(Seq<Placement> bands, Fraction along) => bands[int.Min((int)((float)along * bands.Count), bands.Count - 1)];
+}
+
+public sealed record Lift(Func<Seq<Key>, IO<Transfer>> Payload) {
+    public Option<Func<Vector2, View>> Preview { get; init; }
+
+    public static Lift Of(Func<Seq<Key>, Transfer> payload) => new(keys => IO.pure(payload(keys)));
+
+    public static Lift Text(Func<Key, Option<string>> text) => Of(keys => new Transfer.Text(string.Join('\n', keys.Choose(text))));
+}
+
+public sealed record Drop(Func<Transfer, Option<Key>, Placement, Fin<IO<Unit>>> Accepted) {
+    public bool Nests { get; init; }
+
+    public static Drop Of<TCase>(Func<TCase, Option<Key>, Placement, Fin<IO<Unit>>> accepted) where TCase : Transfer
+        => new((transfer, target, placement) => transfer is TCase held ? accepted(held, target, placement) : Fault.Of(UIReason.Unfit, transfer));
 }
 
 internal sealed record Tracking<TState>(TState Start, Seq<Receiver<TState>> Receivers, CursorShape Cursor) where TState : notnull {
