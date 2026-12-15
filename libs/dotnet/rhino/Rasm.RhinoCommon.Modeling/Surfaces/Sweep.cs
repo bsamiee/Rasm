@@ -42,19 +42,20 @@ public sealed record SweepEnds {
     public Option<Point3d> Start { get; init; }
     public Option<Point3d> End { get; init; }
     public CurveRebuild Fit { get; init; } = new CurveRebuild.AsIs();
+
+    internal bool Open => Start.IsNone && End.IsNone;
+
+    internal SweepRebuild Rebuild
+        => Fit switch {
+            CurveRebuild.AsIs => SweepRebuild.None,
+            CurveRebuild.Points => SweepRebuild.Rebuild,
+            CurveRebuild.Refit => SweepRebuild.Refit,
+        };
 }
 
 public closed record ProfilePlacing {
-    public IO<Seq<(Curve Profile, double At)>> Stations(Conditions conditions, Rail rail, Seq<Curve> profiles)
-        => (this, profiles) switch {
-            (At { Parameters: var parameters }, var given) when given.Count == parameters.Count
-                => IO.pure(given.Zip(parameters, static (profile, at) => (Profile: profile, At: at))),
-            (Driven driven, [var profile])
-                => from placed in IO.lift(() => new FrameArray.Along(rail, driven.Spacing).Placements(conditions.Tolerances, driven.Basis, driven.Placement))
-                   from copies in Products.Acquired(Products.Transfer(placed.Map(row => EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(row.Xform)]))))
-                   select copies.Zip(placed, static (copy, row) => (Profile: copy, At: row.Station.Parameter)),
-            (At or Driven or AsDrawn or OnBoth, var given) => IO.fail<Seq<(Curve Profile, double At)>>(Fault.Of(RhinoReason.Mismatched, (Placing: this, Profiles: given.Count))),
-        };
+
+    // --- [CASES]
 
     public sealed record AsDrawn : ProfilePlacing;
 
@@ -65,15 +66,162 @@ public closed record ProfilePlacing {
     public sealed record Driven(Plane Basis, Spacing Spacing) : ProfilePlacing {
         public LawPlacement Placement { get; init; } = new();
     }
+
+    // --- [STATIONS]
+
+    public IO<Seq<(Curve Profile, double At)>> Stations(Conditions conditions, Rail rail, Seq<Curve> profiles)
+        => (this, profiles) switch {
+            (At { Parameters: var parameters }, var given) when given.Count == parameters.Count
+                => IO.pure(given.Zip(parameters, static (profile, at) => (Profile: profile, At: at))),
+            (Driven { Basis: var basis, Spacing: var spacing, Placement: var placement }, [var profile])
+                => from placed in IO.lift(() => new FrameArray.Along(rail, spacing).Placements(conditions.Tolerances, basis, placement))
+                   from copies in Products.Acquired(Products.Transfer(placed.Map(row => EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(row.Xform)]))))
+                   select copies.Zip(placed, static (copy, row) => (Profile: copy, At: row.Station.Parameter)),
+            (At or Driven or AsDrawn or OnBoth, var given) => IO.fail<Seq<(Curve Profile, double At)>>(Fault.Of(RhinoReason.Mismatched, (Placing: this, Profiles: given.Count))),
+        };
 }
 
 public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
-    public abstract IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles);
 
-    private static IO<Shapes<Brep>> Profiled(Seq<Curve> profiles, Func<Curve, IO<Seq<Brep>>> swept)
-        => Products.Transfer(profiles.Map(swept)).Map(static pieces => new Shapes<Brep>(pieces.Bind(static made => made)) {
-            Sources = pieces.Map(static (made, index) => made.Map(_ => Seq(index))).Bind(static rows => rows),
-        });
+    // --- [CASES]
+
+    public sealed record Straight(Vector3d Direction) : Sweep {
+        public bool BothSides { get; init; }
+        public bool Cap { get; init; }
+        public Option<Taper> Taper { get; init; }
+    }
+
+    public sealed record ToPoint(Point3d Apex) : Sweep {
+        public bool Cap { get; init; }
+    }
+
+    public sealed record AlongPath(Curve Path) : Sweep {
+        public bool Cap { get; init; }
+    }
+
+    public sealed record Revolved(Line Axis) : Sweep {
+        public Interval Angles { get; init; } = new(0d, double.Tau);
+        public bool Cap { get; init; }
+        public Option<Curve> Rail { get; init; }
+        public bool ScaleHeight { get; init; }
+    }
+
+    public sealed record OnRail(Rail Rail) : Sweep {
+        public ProfilePlacing Placing { get; init; } = new ProfilePlacing.AsDrawn();
+        public SweepBlend Blend { get; init; } = SweepBlend.Local;
+        public SweepMiter Miter { get; init; } = SweepMiter.None;
+        public RailUse Use { get; init; } = RailUse.Refit;
+        public SweepEnds Ends { get; init; } = new();
+    }
+
+    public sealed record OnRails(Curve First, Curve Second) : Sweep {
+        public ProfilePlacing Placing { get; init; } = new ProfilePlacing.AsDrawn();
+        public bool MaintainHeight { get; init; }
+        public RailSolve Solve { get; init; } = new RailSolve.Adjusted();
+        public SweepEnds Ends { get; init; } = new();
+    }
+
+    // --- [RUN]
+
+    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
+        => this switch {
+            Straight { BothSides: true, Taper: { IsSome: true } taper } => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Straight.BothSides), taper))),
+            Straight { Direction: var direction, BothSides: var both, Cap: var cap, Taper: var taper } => Profiled(conditions, profiles, cap, profile => taper.Match(
+                Some: held => Products.Many(() => held switch {
+                    Taper.FromBase { Angle: var angle, Corners: var corners, Base: var origin } => Brep.CreateFromTaperedExtrude(
+                        profile, direction.Length, direction, origin.IfNone(profile.PointAtStart), angle, corners, conditions.Tolerances.Absolute, conditions.Tolerances.Angle),
+                    Taper.FromPlane { Angle: var angle, Reference: var reference } => Brep.CreateFromTaperedExtrudeWithRef(
+                        profile, direction, direction.Length, angle, reference, conditions.Tolerances.Absolute),
+                }),
+                None: () => (from start in Products.Retained(profile, both ? EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(Transform.Translation(-direction))]) : IO.pure(profile))
+                             from faced in Faced(Products.Of<Surface>(() => Surface.CreateExtrusion(start, both ? 2d * direction : direction)))
+                             select faced).Bracket())),
+            ToPoint { Apex: var apex, Cap: var cap } => Profiled(conditions, profiles, cap, profile => Faced(Products.Of(() => Surface.CreateExtrusionToPoint(profile, apex)))),
+            AlongPath { Path: var path, Cap: var cap } => Profiled(conditions, profiles, cap, profile => Faced(Products.Of<Surface>(() => SumSurface.Create(profile, path)))),
+            Revolved { Rail.IsSome: true, Angles.Length: < double.Tau } revolved => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Revolved.Rail), revolved.Angles))),
+            Revolved { Axis: var axis, Angles: var angles, Cap: var cap, Rail: var rail, ScaleHeight: var scale } => rail.Match(
+                Some: path => Profiled(conditions, profiles, cap, profile => Faced(Products.Of<Surface>(() => NurbsSurface.CreateRailRevolvedSurface(profile, path, axis, scale)))),
+                None: () => Profiled(conditions, profiles, cap: false, profile => Products.Acquired(Products.Of(() => RevSurface.Create(profile, axis, angles.T0, angles.T1)))
+                    .Bind(surface => Products.Of(() => Brep.CreateFromRevSurface(surface, cap, cap)))
+                    .Map(static brep => Seq(brep))
+                    .Bracket())),
+            OnRail { Rail: var rail, Placing: var placing, Blend: var blend, Miter: var miter, Use: var use, Ends: var ends } =>
+                from frame in IO.lift(Framed(rail))
+                from swept in placing switch {
+                    ProfilePlacing.AsDrawn => Products.Many(() => use.Map(refit: Some(true), kept: Some(false), segmented: Option<bool>.None).Match(
+                        Some: refitRail => Brep.CreateFromSweep(
+                            frame.Path, profiles, Conversions.Unset(ends.Start), Conversions.Unset(ends.End), frame.Frame, frame.Up, ends.Closed, blend, miter,
+                            conditions.Tolerances.Absolute, ends.Rebuild, ends.Fit.Settings.Points, ends.Fit.Settings.Accuracy, refitRail),
+                        None: () => Brep.CreateFromSweepSegmented(
+                            frame.Path, profiles, Conversions.Unset(ends.Start), Conversions.Unset(ends.End), frame.Frame, frame.Up, ends.Closed, blend, miter,
+                            conditions.Tolerances.Absolute, ends.Rebuild, ends.Fit.Settings.Points, ends.Fit.Settings.Accuracy))),
+                    ProfilePlacing.At or ProfilePlacing.Driven or ProfilePlacing.OnBoth =>
+                        (from supported in IO.lift(Fault.Unless(
+                             ends.Open && use.Map(refit: true, kept: false, segmented: false) && frame.Frame is not SweepFrame.AlignWithSurface,
+                             RhinoReason.Unsupported, (placing, ends, use, rail.Alignment)))
+                         from stations in placing.Stations(conditions, rail, profiles)
+                         let shapes = stations.Map(static row => row.Profile)
+                         let parameters = stations.Map(static row => row.At)
+                         from sweeper in IO.lift(() => new SweepOneRail {
+                             SweepTolerance = conditions.Tolerances.Absolute,
+                             AngleToleranceRadians = conditions.Tolerances.Angle,
+                             ClosedSweep = ends.Closed,
+                             GlobalShapeBlending = blend is SweepBlend.Global,
+                             MiterType = (int)miter,
+                         })
+                         from aligned in when(frame.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(frame.Up))).As()
+                         from made in Products.Many(() => ends.Fit switch {
+                             CurveRebuild.AsIs => sweeper.PerformSweep(frame.Path, shapes, parameters),
+                             CurveRebuild.Points { Count: var count } => sweeper.PerformSweepRebuild(frame.Path, shapes, parameters, count),
+                             CurveRebuild.Refit { Accuracy: var accuracy } => sweeper.PerformSweepRefit(frame.Path, shapes, parameters, accuracy),
+                         })
+                         select made).Bracket(),
+                }
+                select new Shapes<Brep>(swept),
+            OnRails { First: var first, Second: var second, Placing: var placing, MaintainHeight: var height, Solve: var solve, Ends: var ends } => ((placing, solve) switch {
+                (ProfilePlacing.AsDrawn, RailSolve.Adjusted { AutoAdjust: var adjust }) => Products.Many(() => Brep.CreateFromSweep(
+                    first, second, profiles, Conversions.Unset(ends.Start), Conversions.Unset(ends.End), ends.Closed, conditions.Tolerances.Absolute,
+                    ends.Rebuild, ends.Fit.Settings.Points, ends.Fit.Settings.Accuracy, height, adjust)),
+                (ProfilePlacing.AsDrawn, RailSolve.Continuous continuous) => Products.Many(() => Brep.CreateFromSweep(
+                    first, second, profiles, continuous.Slashes, Conversions.Unset(ends.Start), Conversions.Unset(ends.End), ends.Closed, conditions.Tolerances.Absolute,
+                    ends.Rebuild, ends.Fit.Settings.Points, ends.Fit.Settings.Accuracy, height, continuous.First, continuous.Second, continuous.PreserveFirstShape, continuous.PreserveLastShape)),
+                (ProfilePlacing.OnBoth { Parameters: var pairs }, RailSolve.Adjusted { AutoAdjust: var adjust })
+                    => from open in IO.lift(Fault.Unless(ends.Open, RhinoReason.Unsupported, (placing, ends)))
+                       let firsts = pairs.Map(static pair => pair.First)
+                       let seconds = pairs.Map(static pair => pair.Second)
+                       from sweeper in IO.lift(() => new SweepTwoRail {
+                           SweepTolerance = conditions.Tolerances.Absolute,
+                           AngleToleranceRadians = conditions.Tolerances.Angle,
+                           ClosedSweep = ends.Closed,
+                           MaintainHeight = height,
+                           AutoAdjust = adjust,
+                           UseLegacySweeper = true,
+                       })
+                       from made in Products.Many(() => ends.Fit switch {
+                           CurveRebuild.AsIs => sweeper.PerformSweep(first, second, profiles, firsts, seconds),
+                           CurveRebuild.Points { Count: var count } => sweeper.PerformSweepRebuild(first, second, profiles, firsts, seconds, count),
+                           CurveRebuild.Refit { Accuracy: var accuracy } => sweeper.PerformSweepRefit(first, second, profiles, firsts, seconds, accuracy),
+                       })
+                       select made,
+                (ProfilePlacing.OnBoth { Parameters: var pairs }, RailSolve.InParts)
+                    => from plain in IO.lift(Fault.Unless(ends is { Open: true, Fit: CurveRebuild.AsIs }, RhinoReason.Unsupported, (placing, ends)))
+                       from made in Products.Many(() => Brep.CreateFromSweepInParts(
+                           first, second, profiles, pairs.Map(static pair => new Point2d(pair.First, pair.Second)), ends.Closed, conditions.Tolerances.Absolute))
+                       select made,
+                (ProfilePlacing.AsDrawn, RailSolve.InParts)
+                    or (ProfilePlacing.OnBoth, RailSolve.Continuous)
+                    or (ProfilePlacing.At or ProfilePlacing.Driven, RailSolve.Adjusted or RailSolve.Continuous or RailSolve.InParts)
+                    => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (placing, solve))),
+            }).Map(static made => new Shapes<Brep>(made)),
+        };
+
+    // --- [PIECES]
+
+    private static IO<Shapes<Brep>> Profiled(Conditions conditions, Seq<Curve> profiles, bool cap, Func<Curve, IO<Seq<Brep>>> swept)
+        => Products.Transfer(profiles.Map(profile => swept(profile).Bind(open => cap ? Capped(conditions, open) : IO.pure(open))))
+            .Map(static pieces => new Shapes<Brep>(pieces.Bind(static made => made)) {
+                Sources = pieces.Map(static (made, index) => made.Map(_ => Seq(index))).Bind(static rows => rows),
+            });
 
     private static IO<Seq<Brep>> Faced(IO<Surface> made)
         => Products.Acquired(made).Bind(static surface => Products.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket();
@@ -84,169 +232,15 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
             .Bind(static capped => IO.lift(capped.ToFin(Fault.Of(RhinoReason.Declined, nameof(Brep.CapPlanarHoles)))))
             .Bracket()));
 
-    private static SweepRebuild Rebuilding(CurveRebuild fit)
-        => fit switch {
-            CurveRebuild.AsIs => SweepRebuild.None,
-            CurveRebuild.Points => SweepRebuild.Rebuild,
-            CurveRebuild.Refit => SweepRebuild.Refit,
+    // --- [RAILS]
+
+    private static Fin<(Curve Path, SweepFrame Frame, Vector3d Up)> Framed(Rail rail)
+        => rail.Alignment switch {
+            Alignment.Freeform => (rail.Path, SweepFrame.Freeform, Vector3d.Unset),
+            Alignment.Roadlike { Up: var up } => (rail.Path, SweepFrame.Roadlike, up),
+            Alignment.Surface { Trim: var trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
+            Alignment.Frenet frenet => Fault.Of(RhinoReason.Unsupported, (frenet, nameof(Sweep))),
         };
-
-    public sealed record Straight(Vector3d Direction) : Sweep {
-        public bool BothSides { get; init; }
-        public bool Cap { get; init; }
-        public Option<Taper> Taper { get; init; }
-
-        public override IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
-            => Taper.Match(
-                Some: taper => BothSides
-                    ? IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(BothSides), taper)))
-                    : Profiled(profiles, profile => Products.Many(() => taper switch {
-                        Surfaces.Taper.FromBase { Angle: var angle, Corners: var corners, Base: var origin } => Brep.CreateFromTaperedExtrude(
-                            profile, Direction.Length, Direction, origin.IfNone(profile.PointAtStart), angle, corners, conditions.Tolerances.Absolute, conditions.Tolerances.Angle),
-                        Surfaces.Taper.FromPlane { Angle: var angle, Reference: var reference } => Brep.CreateFromTaperedExtrudeWithRef(
-                            profile, Direction, Direction.Length, angle, reference, conditions.Tolerances.Absolute),
-                    })
-                        .Bind(open => Cap ? Capped(conditions, open) : IO.pure(open))),
-                None: () => Profiled(profiles, profile =>
-                    (from start in Products.Retained(profile, BothSides ? EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(Transform.Translation(-Direction))]) : IO.pure(profile))
-                     from faced in Faced(Products.Of<Surface>(() => Surface.CreateExtrusion(start, BothSides ? 2d * Direction : Direction)))
-                     select faced).Bracket()
-                    .Bind(open => Cap ? Capped(conditions, open) : IO.pure(open))));
-    }
-
-    public sealed record ToPoint(Point3d Apex) : Sweep {
-        public bool Cap { get; init; }
-
-        public override IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
-            => Profiled(profiles, profile => Faced(Products.Of(() => Surface.CreateExtrusionToPoint(profile, Apex))).Bind(open => Cap ? Capped(conditions, open) : IO.pure(open)));
-    }
-
-    public sealed record AlongPath(Curve Path) : Sweep {
-        public bool Cap { get; init; }
-
-        public override IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
-            => Profiled(profiles, profile => Faced(Products.Of<Surface>(() => SumSurface.Create(profile, Path))).Bind(open => Cap ? Capped(conditions, open) : IO.pure(open)));
-    }
-
-    public sealed record Revolved(Line Axis) : Sweep {
-        public Interval Angles { get; init; } = new(0d, double.Tau);
-        public bool Cap { get; init; }
-        public Option<Curve> Rail { get; init; }
-        public bool ScaleHeight { get; init; }
-
-        public override IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
-            => Rail.Match(
-                Some: rail => Angles.Length switch {
-                    < double.Tau => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Rail), Angles))),
-                    _ => Profiled(profiles, profile => Faced(Products.Of<Surface>(() => NurbsSurface.CreateRailRevolvedSurface(profile, rail, Axis, ScaleHeight)))
-                        .Bind(open => Cap ? Capped(conditions, open) : IO.pure(open))),
-                },
-                None: () => Profiled(profiles, profile => Products.Acquired(Products.Of(() => RevSurface.Create(profile, Axis, Angles.T0, Angles.T1)))
-                    .Bind(surface => Products.Of(() => Brep.CreateFromRevSurface(surface, Cap, Cap)))
-                    .Map(static brep => Seq(brep))
-                    .Bracket()));
-    }
-
-    public sealed record OnRail(Rail Rail) : Sweep {
-        public ProfilePlacing Placing { get; init; } = new ProfilePlacing.AsDrawn();
-        public SweepBlend Blend { get; init; } = SweepBlend.Local;
-        public SweepMiter Miter { get; init; } = SweepMiter.None;
-        public RailUse Use { get; init; } = RailUse.Refit;
-        public SweepEnds Ends { get; init; } = new();
-
-        public override IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
-            => from frame in IO.lift(Framed(Rail))
-               from swept in (Placing, Rail.Alignment) switch {
-                   (ProfilePlacing.AsDrawn, Alignment.Freeform or Alignment.Roadlike or Alignment.Surface or Alignment.Frenet) => Drawn(conditions, profiles, frame),
-                   (ProfilePlacing.At or ProfilePlacing.Driven or ProfilePlacing.OnBoth, Alignment.Freeform or Alignment.Roadlike or Alignment.Frenet) => Placed(conditions, profiles, frame),
-                   (ProfilePlacing.At or ProfilePlacing.Driven or ProfilePlacing.OnBoth, Alignment.Surface) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (Placing, Rail.Alignment))),
-               }
-               select new Shapes<Brep>(swept);
-
-        private static Fin<(Curve Path, SweepFrame Frame, Vector3d Up)> Framed(Rail rail)
-            => rail.Alignment switch {
-                Alignment.Freeform => (rail.Path, SweepFrame.Freeform, Vector3d.Unset),
-                Alignment.Roadlike { Up: var up } => (rail.Path, SweepFrame.Roadlike, up),
-                Alignment.Surface { Trim: var trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
-                Alignment.Frenet frenet => Fault.Of(RhinoReason.Unsupported, (frenet, nameof(Sweep))),
-            };
-
-        private IO<Seq<Brep>> Drawn(Conditions conditions, Seq<Curve> profiles, (Curve Path, SweepFrame Frame, Vector3d Up) frame)
-            => Products.Many(() => Use.Map<Option<bool>>(refit: true, kept: false, segmented: None).Match(
-                Some: refitRail => Brep.CreateFromSweep(
-                    frame.Path, profiles, Conversions.Unset(Ends.Start), Conversions.Unset(Ends.End), frame.Frame, frame.Up, Ends.Closed, Blend, Miter,
-                    conditions.Tolerances.Absolute, Rebuilding(Ends.Fit), Ends.Fit.Settings.Points, Ends.Fit.Settings.Accuracy, refitRail),
-                None: () => Brep.CreateFromSweepSegmented(
-                    frame.Path, profiles, Conversions.Unset(Ends.Start), Conversions.Unset(Ends.End), frame.Frame, frame.Up, Ends.Closed, Blend, Miter,
-                    conditions.Tolerances.Absolute, Rebuilding(Ends.Fit), Ends.Fit.Settings.Points, Ends.Fit.Settings.Accuracy)));
-
-        private IO<Seq<Brep>> Placed(Conditions conditions, Seq<Curve> profiles, (Curve Path, SweepFrame Frame, Vector3d Up) frame)
-            => (from supported in IO.lift(Fault.Unless(
-                    Ends is { Start.IsNone: true, End.IsNone: true } && Use.Map(refit: true, kept: false, segmented: false), RhinoReason.Unsupported, (Placing, Ends, Use)))
-                from stations in Placing.Stations(conditions, Rail, profiles)
-                let shapes = stations.Map(static row => row.Profile)
-                let parameters = stations.Map(static row => row.At)
-                from sweeper in IO.lift(() => new SweepOneRail {
-                    SweepTolerance = conditions.Tolerances.Absolute,
-                    AngleToleranceRadians = conditions.Tolerances.Angle,
-                    ClosedSweep = Ends.Closed,
-                    GlobalShapeBlending = Blend is SweepBlend.Global,
-                    MiterType = (int)Miter,
-                })
-                from aligned in when(frame.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(frame.Up))).As()
-                from swept in Products.Many(() => Ends.Fit switch {
-                    CurveRebuild.AsIs => sweeper.PerformSweep(frame.Path, shapes, parameters),
-                    CurveRebuild.Points { Count: var count } => sweeper.PerformSweepRebuild(frame.Path, shapes, parameters, count),
-                    CurveRebuild.Refit { Accuracy: var accuracy } => sweeper.PerformSweepRefit(frame.Path, shapes, parameters, accuracy),
-                })
-                select swept).Bracket();
-    }
-
-    public sealed record OnRails(Curve First, Curve Second) : Sweep {
-        public ProfilePlacing Placing { get; init; } = new ProfilePlacing.AsDrawn();
-        public bool MaintainHeight { get; init; }
-        public RailSolve Solve { get; init; } = new RailSolve.Adjusted();
-        public SweepEnds Ends { get; init; } = new();
-
-        public override IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
-            => ((Placing, Solve) switch {
-                (ProfilePlacing.AsDrawn, RailSolve.Adjusted { AutoAdjust: var adjust }) => Products.Many(() => Brep.CreateFromSweep(
-                    First, Second, profiles, Conversions.Unset(Ends.Start), Conversions.Unset(Ends.End), Ends.Closed, conditions.Tolerances.Absolute,
-                    Rebuilding(Ends.Fit), Ends.Fit.Settings.Points, Ends.Fit.Settings.Accuracy, MaintainHeight, adjust)),
-                (ProfilePlacing.AsDrawn, RailSolve.Continuous continuous) => Products.Many(() => Brep.CreateFromSweep(
-                    First, Second, profiles, continuous.Slashes, Conversions.Unset(Ends.Start), Conversions.Unset(Ends.End), Ends.Closed, conditions.Tolerances.Absolute,
-                    Rebuilding(Ends.Fit), Ends.Fit.Settings.Points, Ends.Fit.Settings.Accuracy, MaintainHeight,
-                    continuous.First, continuous.Second, continuous.PreserveFirstShape, continuous.PreserveLastShape)),
-                (ProfilePlacing.OnBoth { Parameters: var pairs }, RailSolve.Adjusted { AutoAdjust: var adjust })
-                    => from endless in IO.lift(Fault.Unless(Ends is { Start.IsNone: true, End.IsNone: true }, RhinoReason.Unsupported, (Placing, Ends)))
-                       let firsts = pairs.Map(static pair => pair.First)
-                       let seconds = pairs.Map(static pair => pair.Second)
-                       from sweeper in IO.lift(() => new SweepTwoRail {
-                           SweepTolerance = conditions.Tolerances.Absolute,
-                           AngleToleranceRadians = conditions.Tolerances.Angle,
-                           ClosedSweep = Ends.Closed,
-                           MaintainHeight = MaintainHeight,
-                           AutoAdjust = adjust,
-                           UseLegacySweeper = true,
-                       })
-                       from swept in Products.Many(() => Ends.Fit switch {
-                           CurveRebuild.AsIs => sweeper.PerformSweep(First, Second, profiles, firsts, seconds),
-                           CurveRebuild.Points { Count: var count } => sweeper.PerformSweepRebuild(First, Second, profiles, firsts, seconds, count),
-                           CurveRebuild.Refit { Accuracy: var accuracy } => sweeper.PerformSweepRefit(First, Second, profiles, firsts, seconds, accuracy),
-                       })
-                       select swept,
-                (ProfilePlacing.OnBoth { Parameters: var pairs }, RailSolve.InParts)
-                    => from plain in IO.lift(Fault.Unless(Ends is { Start.IsNone: true, End.IsNone: true, Fit: CurveRebuild.AsIs }, RhinoReason.Unsupported, (Placing, Ends)))
-                       from swept in Products.Many(() => Brep.CreateFromSweepInParts(
-                           First, Second, profiles, pairs.Map(static pair => new Point2d(pair.First, pair.Second)), Ends.Closed, conditions.Tolerances.Absolute))
-                       select swept,
-                (ProfilePlacing.AsDrawn, RailSolve.InParts)
-                    or (ProfilePlacing.OnBoth, RailSolve.Continuous)
-                    or (ProfilePlacing.At or ProfilePlacing.Driven, RailSolve.Adjusted or RailSolve.Continuous or RailSolve.InParts)
-                    => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (Placing, Solve))),
-            })
-            .Map(static swept => new Shapes<Brep>(swept));
-    }
 }
 
 public sealed record Pipe(Law Radius) : IOperation<Curve, Shapes<Brep>> {
@@ -257,12 +251,12 @@ public sealed record Pipe(Law Radius) : IOperation<Curve, Shapes<Brep>> {
     public bool FitRail { get; init; }
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Curve rail)
-        => from stations in IO.lift(() => new FrameArray.Along(new Rail(rail), Spacing).Stations(conditions.Tolerances))
+        => from stations in IO.lift(() => Spacing.Normalized(conditions.Tolerances, rail))
            let parameters = stations.Map(station => rail.Domain.NormalizedParameterAt(station.Parameter))
            let outer = stations.Map(station => Radius.At(station.Normalized))
-           from piped in Inner.Match(
-               Some: inner => Products.Many(() => Brep.CreateThickPipe(
-                   rail, parameters, stations.Map(station => inner.At(station.Normalized)), outer, LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-               None: () => Products.Many(() => Brep.CreatePipe(rail, parameters, outer, LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))
+           from piped in Products.Many(() => Inner.Match(
+               Some: inner => Brep.CreateThickPipe(
+                   rail, parameters, stations.Map(station => inner.At(station.Normalized)), outer, LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle),
+               None: () => Brep.CreatePipe(rail, parameters, outer, LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))
            select new Shapes<Brep>(piped);
 }

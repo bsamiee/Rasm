@@ -6,6 +6,23 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record RecognizedSurface {
+
+    // --- [CASES]
+
+    public sealed record Planar(Plane Value) : RecognizedSurface;
+
+    public sealed record Spherical(Sphere Value) : RecognizedSurface;
+
+    public sealed record Cylindrical(Cylinder Value) : RecognizedSurface;
+
+    public sealed record Conical(Cone Value) : RecognizedSurface;
+
+    public sealed record Toroidal(Torus Value) : RecognizedSurface;
+
+    public sealed record Extruded(Extrusion Value) : RecognizedSurface;
+
+    // --- [RECOGNITION]
+
     public static IO<Option<RecognizedSurface>> Of(Tolerances tolerances, Surface surface)
         => IO.lift(Option<RecognizedSurface> () =>
                 surface.TryGetPlane(out Plane plane, tolerances.Absolute) ? new Planar(plane)
@@ -21,29 +38,14 @@ public closed record RecognizedSurface {
                         ? Products.Maybe(() => attempt.Held).Map(static held => held.Map<RecognizedSurface>(static extrusion => new Extruded(extrusion)))
                         : IO.lift(() => Optional(attempt.Held).Iter(static refused => refused.Dispose()).Return(Option<RecognizedSurface>.None)))));
 
-    public abstract Option<IO<Surface>> ToSurface(bool revolved);
+    // --- [SURFACES]
 
-    public sealed record Planar(Plane Value) : RecognizedSurface {
-        public override Option<IO<Surface>> ToSurface(bool revolved) => None;
-    }
-
-    public sealed record Spherical(Sphere Value) : RecognizedSurface {
-        public override Option<IO<Surface>> ToSurface(bool revolved) => Some(Products.Of<Surface>(() => revolved ? Value.ToRevSurface() : Value.ToNurbsSurface()));
-    }
-
-    public sealed record Cylindrical(Cylinder Value) : RecognizedSurface {
-        public override Option<IO<Surface>> ToSurface(bool revolved) => Some(Products.Of<Surface>(() => revolved ? Value.ToRevSurface() : Value.ToNurbsSurface()));
-    }
-
-    public sealed record Conical(Cone Value) : RecognizedSurface {
-        public override Option<IO<Surface>> ToSurface(bool revolved) => Some(Products.Of<Surface>(() => revolved ? Value.ToRevSurface() : Value.ToNurbsSurface()));
-    }
-
-    public sealed record Toroidal(Torus Value) : RecognizedSurface {
-        public override Option<IO<Surface>> ToSurface(bool revolved) => Some(Products.Of<Surface>(() => revolved ? Value.ToRevSurface() : Value.ToNurbsSurface()));
-    }
-
-    public sealed record Extruded(Extrusion Value) : RecognizedSurface {
-        public override Option<IO<Surface>> ToSurface(bool revolved) => None;
-    }
+    public Option<IO<Surface>> ToSurface(bool revolved)
+        => this switch {
+            Spherical { Value: var sphere } => Products.Of<Surface>(() => revolved ? sphere.ToRevSurface() : sphere.ToNurbsSurface()),
+            Cylindrical { Value: var cylinder } => Products.Of<Surface>(() => revolved ? cylinder.ToRevSurface() : cylinder.ToNurbsSurface()),
+            Conical { Value: var cone } => Products.Of<Surface>(() => revolved ? cone.ToRevSurface() : cone.ToNurbsSurface()),
+            Toroidal { Value: var torus } => Products.Of<Surface>(() => revolved ? torus.ToRevSurface() : torus.ToNurbsSurface()),
+            Planar or Extruded => Option<IO<Surface>>.None,
+        };
 }
