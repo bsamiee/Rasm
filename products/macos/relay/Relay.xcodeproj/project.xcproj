@@ -16,14 +16,12 @@
   "files": [
     { "path": "../../../.artifacts/swift/Relay/AppIcon.icon", "target-membership": [ "Relay/resources" ] },
     { "path": "<PROJECT>/../../../.config/xcode/app.xcconfig" },
-    { "path": "Helpers/AntigravityCapture.swift", "target-membership": [ "relay-antigravity-capture/compile-sources" ] },
     { "path": "RelayMain.swift", "target-membership": [ "Relay/compile-sources" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Relay.app", "id": "DF48A6EC3089FB4E003F171A", "type": "wrapper.application", "index": false },
-        { "path": "<PRODUCTS>/relay-antigravity-capture", "id": "DF72C44B30C2D44C00149ECE", "type": "compiled.mach-o.executable", "index": false, "target-membership": [ { "build-phase": "Relay/copy/Embed Capture Helper", "code-sign-on-copy": true } ] },
       ],
     },
   ],
@@ -33,19 +31,10 @@
       "id": "DF48A6EB3089FB4E003F171A",
       "product": "Products/Relay.app",
       "product-type": "application",
-      "dependencies": [
-        "relay-antigravity-capture",
-      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
-        {
-          "kind": "copy",
-          "name": "Embed Capture Helper",
-          "bundle-base-path": "contents-directory",
-          "relative-path": "Helpers",
-        },
       ],
       "package-product-members": [
         {
@@ -59,18 +48,6 @@
         "INFOPLIST_FILE": "../../../.config/xcode/sparkle-info.plist",
         "INFOPLIST_KEY_LSUIElement": "YES",
         "PRODUCT_MODULE_NAME": "RelayEntry",
-      },
-    }, {
-      "name": "relay-antigravity-capture",
-      "id": "DF72C44A30C2D44C00149ECE",
-      "product": "Products/relay-antigravity-capture",
-      "product-type": "tool",
-      "build-phases": [
-        "compile-sources",
-        "frameworks",
-      ],
-      "build-settings": {
-        "SKIP_INSTALL": "YES",
       },
     },
   ],

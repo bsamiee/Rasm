@@ -100,7 +100,7 @@ struct MenuBarExtraContent: View {
     var body: some View {
         let current = store()
         let activeStore = current?[case: \.success]
-        let hasFooter = activeStore.map { active in !active.accounts.isEmpty || active.authentication != nil || active.antigravityNotice != nil } == true
+        let hasFooter = activeStore.map { active in !active.accounts.isEmpty || active.authentication != nil } == true
         let limit = available.map { max(0, $0.height) }
         let preferredWidth = popoverMetrics.preferredWidth * textScale
         let observedAt = signInObservedAt()
@@ -153,37 +153,33 @@ private struct StatusRow: View {
     let store: AccountStore
 
     var body: some View {
-        Group {
-            switch (store.authentication, store.antigravityNotice) {
-            case (let pending?, _):
-                HStack(spacing: theme.spacing.item) {
-                    switch pending.phase {
-                    case .pending, .cancelling: ProgressView().controlSize(.small).accessibilityHidden(true)
-                    case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
-                    case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
-                    }
-                    Text(description(of: pending)).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: theme.spacing.item)
-                    let help: LocalizedStringKey =
-                        switch pending.phase {
-                        case .refused, .connected: "Dismiss"
-                        case .pending, .cancelling: "Cancel sign-in"
-                        }
-                    Button {
-                        switch pending.phase {
-                        case .refused, .connected: store.dismissAuthentication()
-                        case .pending, .cancelling: store.cancelAuthentication()
-                        }
-                    } label: {
-                        Image(systemName: "xmark").accessibilityHidden(true)
-                    }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
-                }
-            case (nil, let notice?): Label(notice.presentation, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            case (nil, nil):
-                AddAccountMenu(store: store).menuStyle(.button).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .capsule)).fixedSize().frame(
-                    maxWidth: .infinity, alignment: .trailing)
+        HStack(spacing: theme.spacing.item) {
+            switch store.authentication {
+            case let pending?: status(of: pending)
+            case nil: EmptyView()
+            }
+            Spacer(minLength: 0)
+            switch store.authentication?.phase {
+            case .pending?, .cancelling?: EmptyView()
+            case .refused?, .connected?, nil: AddAccountMenu(store: store).menuStyle(.button).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .capsule)).fixedSize()
             }
         }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
+    }
+
+    @ContentBuilder private func status(of pending: AuthenticationPresentation) -> some View {
+        let isRunning = pending.phase.is(\.pending) || pending.phase.is(\.cancelling)
+        let help: LocalizedStringKey = isRunning ? "Cancel sign-in" : "Dismiss"
+        switch pending.phase {
+        case .pending, .cancelling: ProgressView().controlSize(.small).accessibilityHidden(true)
+        case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+        case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
+        }
+        Text(description(of: pending)).fixedSize(horizontal: false, vertical: true)
+        Button {
+            isRunning ? store.cancelAuthentication() : store.dismissAuthentication()
+        } label: {
+            Image(systemName: "xmark").accessibilityHidden(true)
+        }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
     private func description(of pending: AuthenticationPresentation) -> String {
@@ -193,7 +189,6 @@ private struct StatusRow: View {
         case .connected: "Connected \(store.accounts[id: pending.id]?.account.identifyingName ?? pending.provider.name)"
         case .refused(.differentAccount(let email, .none)): "Choose \(email) when signing in"
         case .refused(.differentAccount(let email, let actual?)): "Signed in to \(actual). Choose \(email) when signing in."
-        case .refused(.alreadyConnected(let email)): "\(email) is already connected"
         case .refused(.failure(let error)): error.presentation
         }
     }
@@ -220,12 +215,7 @@ struct AccountCards: View {
         let name = account.identifyingName
         let tool = model.provider.tool
         let wasActive = model.isActive
-        let message: LocalizedStringResource =
-            switch (model.provider, wasActive) {
-            case (.antigravity, _): "Relay stops tracking \(name)."
-            case (.claude, true), (.openAI, true): "Relay deletes the credential for \(name) and signs \(tool) out."
-            case (.claude, false), (.openAI, false): "Relay deletes the credential for \(name)."
-            }
+        let message: LocalizedStringResource = wasActive ? "Relay deletes the credential for \(name) and signs \(tool) out." : "Relay deletes the credential for \(name)."
         let configuration = OverlayConfirmConfiguration("Remove Account", message: message, confirmLabel: "Remove Account", cancelLabel: "Cancel", isDestructive: true)
         switch (removalTask, overlays) {
         case (nil, let controller?) where store.canRemove(model):
@@ -233,8 +223,7 @@ struct AccountCards: View {
                 defer { removalTask = nil }
                 switch await Result(catching: { () async throws(CancellationError) in try await controller.confirm(configuration) }) {
                 case .success(true)
-                where !Task.isCancelled && store.accounts[id: model.id] === model && store.canRemove(model) && model.identity.isSameAccount(as: account.identity)
-                    && (model.provider == .antigravity || model.isActive == wasActive):
+                where !Task.isCancelled && store.accounts[id: model.id] === model && store.canRemove(model) && model.identity.isSameAccount(as: account.identity) && model.isActive == wasActive:
                     store.remove(model.id)
                 default: break
                 }

@@ -250,26 +250,28 @@ struct RelayAlignmentTests {
         expectNoDifference(mismatch?.reason[case: \.usageWorkspaceMismatch], "org-other")
     }
 
-    @Test func antigravityReadingOrdersBucketsFiltersDisabledAndDeduplicatesSafely() throws {
+    @Test func antigravityUsageKeepsGroupWindowsAndHidesShortOnesBesideWeekly() throws {
         let epoch = Date.testEpoch
-        let statusLine = """
+        let report = """
             {
-                "email": "ag@example.com",
-                "plan_tier": "pro",
-                "quota": {
-                    "3p-5h": { "remaining_fraction": 0.95, "reset_in_seconds": 3600 },
-                    "gemini-weekly": { "remaining_fraction": 0.40, "reset_in_seconds": 86400 },
-                    "Gemini weekly": { "remaining_fraction": 0.10, "reset_in_seconds": 86400 },
-                    "3p-weekly": { "remaining_fraction": 0.30, "reset_time": "1970-01-01T00:00:00Z" },
-                    "gemini-5h": { "remaining_fraction": 0.85, "reset_in_seconds": 1800 },
-                    "disabled-bucket": { "remaining_fraction": 0.50, "disabled": true }
-                }
+                "command": { "name": "usage", "data": { "groups": [
+                    { "name": "Gemini Models", "buckets": [
+                        { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.40, "reset_time": "2026-12-20T08:29:20Z" },
+                        { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.85, "reset_time": "2026-12-15T13:12:27Z" }
+                    ] },
+                    { "name": "Claude and GPT models", "buckets": [
+                        { "id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.30, "reset_time": "1970-01-01T00:00:00Z" },
+                        { "id": "3p-5h", "window": "5h", "disabled": true }
+                    ] }
+                ] } }
             }
             """
-        let reading = try #require(try AntigravityReading.decode(Data(statusLine.utf8), observedAt: epoch))
-        expectNoDifference(Array(reading.usage.windows.keys), [.model("Gemini weekly"), .model("Gemini 5h"), .model("Claude and GPT weekly"), .model("Claude and GPT 5h")])
-        expectNoDifference(reading.usage.windows[.model("Gemini weekly")]?.percent, 90)
-        expectNoDifference(reading.usage.windows[.model("Claude and GPT weekly")]?.resetsAt, nil)
+        let usage = try AntigravityUsageReport.decode(Data(report.utf8)).usage(observedAt: epoch)
+        let (gemini, partner) = (RateLimitKind.metered(id: "Gemini Models", minutes: 10_080), RateLimitKind.metered(id: "Claude and GPT models", minutes: 10_080))
+        expectNoDifference(Array(usage.windows.keys), [gemini, .metered(id: "Gemini Models", minutes: 300), partner])
+        expectNoDifference(usage.windows[gemini]?.percent, 60)
+        expectNoDifference(usage.windows[partner]?.resetsAt, nil)
+        expectNoDifference(usage.displayedWindows(at: epoch).map(\.kind), [gemini, partner])
     }
 
     @Test func rateLimitWindowFormattingCoversAllBucketsDeterministically() throws {
@@ -301,73 +303,6 @@ struct RelayAlignmentTests {
         let farOut = try RateLimitWindow(kind: .weekly, percent: 50, resetsAt: epoch.addingTimeInterval(14 * 86_400))
         let hasFarText = farOut.resetText(at: epoch) != nil
         #expect(hasFarText)
-    }
-
-    @Test(.temporaryDirectory) func antigravityObservationTracksAndRestoresJSONValueSettingsWithoutLoss() async throws {
-        let root = try #require(TemporaryDirectory.current)
-        let home = root.appending(path: "home", directoryHint: .isDirectory)
-        let state = root.appending(path: "state", directoryHint: .isDirectory)
-        let helper = root.appending(path: "relay-antigravity-capture")
-        try FileManager.default.createDirectory(at: home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory), withIntermediateDirectories: true)
-        let created = FileManager.default.createFile(atPath: helper.path(percentEncoded: false), contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o700])
-        try #require(created)
-
-        let locations = FileLocations(home: home, stateDirectory: state)
-        let observation = AntigravityObservation(locations: locations, helper: helper)
-        let settingsFile = home.appending(path: ".gemini/antigravity-cli/settings.json")
-        let identity = try AccountIdentity(accountID: "ag@example.com", organizationID: nil, email: "ag@example.com", plan: "pro")
-
-        try Data(#"{"theme":"dark","statusLine":true}"#.utf8).write(to: settingsFile, options: [])
-        try await observation.track(identity)
-        struct ObjectSettings: Decodable {
-            struct Line: Decodable {
-                enum CodingKeys: String, CodingKey {
-                    case command
-                    case stackWithDefault = "stack_with_default"
-                }
-
-                let command: String
-                let stackWithDefault: Bool?
-            }
-
-            let theme: String?
-            let statusLine: Line
-        }
-        struct FlagSettings: Decodable {
-            let theme: String
-            let statusLine: Bool
-        }
-
-        let installed = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
-        expectNoDifference(installed.theme, "dark")
-        let runsCaptureHelper = installed.statusLine.command.contains("relay-antigravity-capture")
-        #expect(runsCaptureHelper)
-        expectNoDifference(installed.statusLine.stackWithDefault, true)
-
-        try await observation.forget(identity)
-        let restored = try JSONDecoder().decode(FlagSettings.self, from: Data(contentsOf: settingsFile))
-        expectNoDifference(restored.theme, "dark")
-        #expect(restored.statusLine)
-
-        try Data(#"{"statusLine":{"command":"echo custom"}}"#.utf8).write(to: settingsFile, options: [])
-        try await observation.track(identity)
-        let wrapped = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
-        let hasPassThrough = wrapped.statusLine.command.contains("--pass-through")
-        let preservesCustomCommand = wrapped.statusLine.command.contains("echo custom")
-        #expect(hasPassThrough)
-        #expect(preservesCustomCommand)
-
-        try await observation.forget(identity)
-        let restoredCommand = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
-        expectNoDifference(restoredCommand.statusLine.command, "echo custom")
-
-        try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
-        let disabled = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-        expectNoDifference(disabled?.reason.is(\.antigravitySettingsDisabled), true)
-
-        try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
-        let invalid = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-        expectNoDifference(invalid?.reason.is(\.antigravityInvalidStatusLine), true)
     }
 
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {

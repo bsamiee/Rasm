@@ -32,8 +32,7 @@ public enum RelayApp {
         case .success(let accounts):
             switch accounts.storageState {
             case .unavailable: true
-            case .available, .loading:
-                accounts.antigravityNotice != nil || accounts.authentication?.phase.is(\.refused) == true || accounts.accounts.contains { $0.signInPresentation(at: signInObservedAt).cause != nil }
+            case .available, .loading: accounts.authentication?.phase.is(\.refused) == true || accounts.accounts.contains { $0.signInPresentation(at: signInObservedAt).cause != nil }
             }
         case nil: false
         }

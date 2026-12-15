@@ -15,26 +15,21 @@ enum StorageState: Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 @Observable final class AccountModel: Identifiable, Codable {
-    private enum CodingKeys: CodingKey { case credentialID, signIn, usage, usageIsStale }
+    private enum CodingKeys: CodingKey { case signIn, usage, usageIsStale }
 
     static let usageReadSpacing: (active: Duration, inactive: Duration) = (.seconds(180), .seconds(1800))
 
     nonisolated let id: UUID
     nonisolated let provider: Provider
-    private let credentialID: UUID?
     private(set) var identity: AccountIdentity
     var account: Account { Account(id: id, provider: provider, identity: identity) }
-    var credential: Account { Account(id: credentialID ?? id, provider: provider, identity: identity) }
     var signIn: SignInCause?
     var usage: UsageState
     var isActive: Bool = false
     var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
     var failure: FailureRecord?
 
-    init(account: Account, usage: UsageState, signIn: SignInCause? = nil, credentialID: UUID? = nil) {
-        (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn)
-        self.credentialID = credentialID
-    }
+    init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn) }
 
     func update(_ current: AccountIdentity) throws(AccountError) {
         switch current {
@@ -44,27 +39,27 @@ enum StorageState: Sendable {
     }
 
     convenience init(from decoder: any Decoder) throws(DecodingError) {
-        let (account, usage, signIn, credentialID) = try DecodingError.converting(at: decoder.codingPath) {
+        let (account, usage, signIn) = try DecodingError.converting(at: decoder.codingPath) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
             let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
             let isStale = (try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false) || signIn != nil
-            return try (Account(from: decoder), usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn, fields.decodeIfPresent(UUID.self, forKey: .credentialID))
+            return try (Account(from: decoder), usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn)
         }
-        self.init(account: account, usage: usage, signIn: signIn, credentialID: credentialID)
+        self.init(account: account, usage: usage, signIn: signIn)
     }
 
     func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
             try account.encode(to: encoder)
-            try fields.encodeIfPresent(credentialID, forKey: .credentialID)
             try fields.encodeIfPresent(signIn, forKey: .signIn)
             try fields.encodeIfPresent(usage.usage, forKey: .usage)
             try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
         }
     }
 
+    var loginStore: LoginStore { isActive ? .active : .saved }
     var isBusy: Bool { running != nil }
     var isConnected: Bool { signInPresentation(at: .now).cause == nil }
     var acceptsOperation: Bool { running.map { running in running.kind == .refresh } ?? true }

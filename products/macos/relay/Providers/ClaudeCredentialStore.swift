@@ -106,8 +106,10 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     // --- [STORE_CONTENT]
 
-    func read() async throws(AccountError) -> ClaudeStoreContent {
-        let item = try await readItem()?.known
+    func read() async throws(AccountError) -> ClaudeStoreContent { try content(of: await readItem()) }
+
+    func content(of document: JSONDocument<ClaudeCredentialItem>?) throws(AccountError) -> ClaudeStoreContent {
+        let item = document?.known
         let oauth = item?.claudeAiOauth
         let token = try oauth.flatMap(ClaudeOAuthToken.init)
         switch (token, token?.loginEnds) {
@@ -182,7 +184,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     func deleteItem() async throws(AccountError) {
-        try await AccountError.catching { try await withTaskCancellationShield { try await Self.itemSuffixes.async.forEach { suffix in try await item(service + suffix).delete() } } }
+        try await AccountError.catching { try await withTaskCancellationShield { _ = try await Self.itemSuffixes.concurrentMap { suffix in try await item(service + suffix).delete() } } }
         try credentialFile.remove()
     }
 

@@ -25,6 +25,7 @@ nonisolated struct FileLocations: Sendable {
     func accountDirectory(_ id: UUID, under accounts: URL? = nil) -> URL { (accounts ?? accountsDirectory).appending(path: id.uuidString, directoryHint: .isDirectory) }
     func claudeDirectory(_ id: UUID, under accounts: URL? = nil) -> URL { accountDirectory(id, under: accounts).appending(path: "Claude", directoryHint: .isDirectory) }
     func codexHome(_ id: UUID) -> URL { accountDirectory(id).appending(path: "Codex", directoryHint: .isDirectory) }
+    func antigravityHome(_ id: UUID) -> URL { accountDirectory(id).appending(path: "Antigravity", directoryHint: .isDirectory) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

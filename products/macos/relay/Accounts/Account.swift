@@ -1,3 +1,4 @@
+internal import Applications
 internal import CasePaths
 internal import CasePathsCore
 internal import Encoding
@@ -18,16 +19,17 @@ nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, 
     case openAI
     case antigravity
 
-    private var traits: (name: String, tool: String) {
+    private var traits: (name: String, tool: String, desktop: String?) {
         switch self {
-        case .claude: ("Claude", "Claude Code")
-        case .openAI: ("OpenAI", "Codex")
-        case .antigravity: ("Antigravity", "Antigravity CLI")
+        case .claude: ("Claude", "Claude Code", nil)
+        case .openAI: ("OpenAI", "Codex", "com.openai.codex")
+        case .antigravity: ("Antigravity", "Antigravity CLI", "com.google.antigravity")
         }
     }
 
     var name: String { traits.name }
     var tool: String { traits.tool }
+    var desktopBundleIdentifier: String? { traits.desktop }
 
     func formattedFact() -> String? { name }
 
@@ -66,30 +68,35 @@ nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, 
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-nonisolated struct ProviderDriver: Sendable {
-    enum Login: Sendable {
-        case identity(AccountIdentity)
-        case antigravity(AntigravityLogin)
-    }
+nonisolated enum LoginStore: Sendable { case active, saved }
 
-    enum UsageRead: Sendable {
-        case reading(AccountUsage)
-        case request(@Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage))
-    }
-
-    enum UsageSource: Sendable {
-        case polling(@Sendable (Account, Bool) async throws(AccountError) -> UsageRead)
-        case statusLine
-    }
-
-    let activeIdentity: @Sendable (Account?) async throws(AccountError) -> AccountIdentity?
-    let activate: @Sendable (Account, Account?, @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountError) -> AccountIdentity
-    let signOut: @Sendable (Account, Bool) async throws(AccountError) -> Void
-    let deletePrivateStore: @Sendable (UUID) async throws(AccountError) -> Void
-    let usage: UsageSource
+nonisolated protocol ProviderClient: Sendable {
+    func activeIdentity(active account: Account?) async throws(AccountError) -> AccountIdentity?
+    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity
+    func relaunchApplications(using account: Account) async throws(AccountError)
+    func signIn(id: UUID, as expected: AccountIdentity?) async throws(AccountError) -> AccountIdentity
+    func renew(_ account: Account, in store: LoginStore, from id: UUID) async throws(AccountError)
+    func signOut(_ account: Account, in store: LoginStore) async throws(AccountError)
+    func deletePrivateStore(id: UUID) async throws(AccountError)
+    func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage)
 }
+
+nonisolated extension Provider {
+    func relaunchDesktop(within limit: Duration = .seconds(10), whileClosed work: () async throws(AccountError) -> Void = {}) async throws(AccountError) {
+        switch desktopBundleIdentifier {
+        case nil: try await work()
+        case let identifier?:
+            let closed = await Result { () async throws(ApplicationError) -> Result<Void, AccountError> in
+                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
+            }
+            try closed.mapError { (error: ApplicationError) -> AccountError in AccountError(error.reason == .refused ? .desktopRunning(self) : .application(error)) }.get().get()
+        }
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case accountID, organizationID, email, plan, workspaceName }
@@ -172,14 +179,8 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
     }
 }
 
-@CasePathable nonisolated enum SignInTarget: Sendable {
-    case newAccount(UUID)
-    case account(Account, isActive: Bool)
-}
-
 @CasePathable enum AuthenticationRefusal: Sendable {
     case differentAccount(expected: String, signedInAs: String? = nil)
-    case alreadyConnected(account: String)
     case failure(AccountError)
 }
 
@@ -234,11 +235,7 @@ struct AuthenticationPresentation: Sendable {
         case keyringStorage
         case forcedWorkspace(JSONValue)
         case desktopRunning(Provider)
-        case antigravitySettingsDisabled
-        case antigravitySettingsChanged(URL?)
-        case antigravityHelperMissing
-        case antigravityInvalidDocument
-        case antigravityInvalidStatusLine
+        case application(ApplicationError)
         indirect case cleanup(operation: AccountError, release: AccountError)
 
         var recoverySuggestion: String? {
@@ -251,13 +248,7 @@ struct AuthenticationPresentation: Sendable {
             case .unmanagedActiveLogin: "Switch Codex to ChatGPT sign-in first"
             case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
             case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
-            case .desktopRunning(let provider): "Quit \(provider.tool) to switch accounts"
-            case .antigravitySettingsDisabled: "Enable the status line in Antigravity CLI settings"
-            case .antigravitySettingsChanged(nil): "Try again"
-            case .antigravitySettingsChanged(let backup?): "Displaced settings saved at \(backup.path(percentEncoded: false))"
-            case .antigravityHelperMissing: "Reinstall Relay"
-            case .antigravityInvalidDocument: "Make Antigravity CLI settings a JSON object"
-            case .antigravityInvalidStatusLine: "Make statusLine in Antigravity CLI settings an object or a Boolean"
+            case .desktopRunning(let provider): "Quit and reopen the \(provider.tool) app to use this account there"
             case .cleanup(let operation, _): operation.recoverySuggestion
             default: nil
             }
@@ -270,6 +261,7 @@ struct AuthenticationPresentation: Sendable {
         case is CancellationError: .cancelled
         case let failure as DecodingError: .decoding(failure)
         case let failure as EncodingError: .encoding(failure)
+        case let failure as ApplicationError: .application(failure)
         case let failure as FileError where failure.reason.is(\.cancelled): .cancelled
         case let failure as FileError: .file(failure)
         case let failure as ProcessError where failure.reason.is(\.cancelled): .cancelled

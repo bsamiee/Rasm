@@ -6,16 +6,25 @@ Relay shows Claude, OpenAI, and Antigravity subscription usage and switches acco
 
 One store owns every trigger and account state change, views call it and provider clients return results to it:
 - Views hold presentation state alone, the store holds sign-in state
+- `ProviderClient` holds every provider operation, so add, switch, renew, remove, and usage take one path in the store for all providers
 - Sign-in takes no pasted code: Claude Code, `codex app-server`, and `agy` each catch their browser callback on a loopback port
+- Sign-ins write a fresh private store outside any turn, then one turn registers a new account or renews the account with the same identity
+- Temporary stores of refused, canceled, and renewing sign-ins are deleted, and a wrong account leaves every saved login alone
+- New accounts switch in only when their provider has no active account
 - Credential-store mutations serialize by provider on one FIFO turn queue, with independent providers running concurrently
-- Active accounts follow each provider's active store, actions re-read them in place of setting them
+- Switches, removals, and finished sign-ins cancel their provider's running usage reads before taking a turn and start them again after it
+- Active accounts follow each provider's active store, and a switch selects its account once the store holds the login
+- Switches quit and reopen the provider's running desktop app after the store changed, and leave a closed app closed
+- Desktop apps reopen with their restored state, and an app refusing to quit shows as a failure on its card
+- Apps that were behind other windows and take the foreground while reopening hand it back to the app in front
+- Switches started during a relaunch cancel it and relaunch once for the last account
 - Account identity is account id with organization id, every identity check compares both
 - Failures needing a new sign-in mark the account for sign-in and its reading stale, every other failure logs and leaves its card connected
 - Accounts marked for sign-in read no usage until their own store holds a matching login that has not expired
 - Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
 - Active stores holding another account move the active account and mark none
 - Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
-- Claude and OpenAI usage reads are spaced 3 minutes for an active account and 30 minutes for an inactive account, or until its next window reset
+- Usage reads are spaced 3 minutes for an active account and 30 minutes for an inactive account, or until its next window reset
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
 - Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
@@ -38,7 +47,7 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Cancel and quit signal a running usage read only while its token expires over 10 minutes out, and a canceled queued read starts no `claude`
 - `/usage` rows are the usage endpoint reply or Claude Code's snapshot under 60 seconds old, and null while the fetch fails
 - Print-mode runs fill a missing account entry from Claude Code's profile fetch
-- Switches first read usage on a store missing its account entry
+- Switches read their stores once under lock, and run usage first only for a store missing its account entry
 - Keychain items trust `/usr/bin/security` alone, reads and writes go through the `security` CLI, never Security framework calls
 - `security find-generic-password -w` prints an item holding a non-ASCII or control byte as hex, which Relay decodes before reading or moving it
 - Security framework writes stamp the item's partition list with Relay's signature, and every later `claude` and Claude Desktop read prompts
@@ -63,9 +72,12 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - `codex` resolves from the login shell's `PATH`, then from the Codex desktop app's bundled `codex-cli`
 - Active account uses the active `CODEX_HOME`, every other account a private home under `Accounts/<id>/Codex`
 - Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file` and `forced_chatgpt_workspace_id` unset
-- Switch refuses to run while the desktop app runs, otherwise stops each affected server and moves `auth.json`
+- Switches hold Codex's exclusive lock on `auth.lock`, save the active `auth.json` into the outgoing home, then write the incoming file byte for byte
+- Codex refreshes tokens by compare-and-swap on `auth.json`, so a running session keeps its account and never overwrites a switch
+- Running sessions keep their account until they restart: CLI sessions on their next start, IDE extensions on a window reload
+- Shared `codex app-server` daemons restart after a switch only while `daemon version` answers, since `restart` starts an absent one
+- `codex login` revokes the login its home holds before it signs in, so a second OpenAI account is added through Relay
 - Sign-in runs in a fresh home, subscribes before `account/login/start`, and cancels a pending login by its returned `loginId`
-- Reauthentication installs the result only for the intended user and workspace. A browser wait holds no provider turn
 - Usage reads prefer weekly limits:
   - Partial responses keep omitted meters as previous readings for the same user and workspace
   - Responses missing every window leave the whole reading stale
@@ -75,27 +87,21 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 
 ## [04]-[ANTIGRAVITY]
 
-Antigravity supplies the email, plan and quota together through the CLI status line:
-- Readings of a CLI login Relay does not track register its account, as active stores do for Claude and OpenAI
-- First menu opens with tracked Antigravity accounts check the CLI login, and later opens use recent live readings
-- Later opens recheck once a reading is due or the last login check is 30 minutes old, at most every 3 minutes
-- Sign-in starts `agy acp` with an empty `--gemini-dir` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`
-- ACP `authenticate` with `oauth-personal` opens Google sign-in and lets `agy` receive its callback
-- ACP reads use the shared JSON-lines transport without a line length limit
+Relay drives `agy` through one-shot commands, each inactive account under its own `HOME`:
+- Active login reads from the `gemini` / `antigravity` Keychain item, then from `~/.gemini/antigravity-cli/antigravity-oauth-token`
+- `agy` and the Antigravity desktop app prefer the Keychain item, and a token refresh writes both, so a switch writes both
+- Every account keeps its login in `Accounts/<id>/Antigravity`, a home with the same folders as the user's own
+- `agy` takes its data directory from `HOME` alone, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` keeps it off the Keychain
+- Sign-in runs `agy acp` in a fresh home, and ACP `authenticate` with `oauth-personal` opens Google sign-in and receives its callback
 - `agy acp --login` waits for a pasted code from a terminal without a browser, so Relay never runs it
-- Sign-in checks the account before replacing the shared login, so a canceled or wrong-account sign-in leaves it alone
-- Relay saves the new credential before activating it, so changes from outside Relay cannot discard it
-- Switches save the outgoing credential under its Relay account before updating the native `gemini` / `antigravity` Keychain item
-- Switches and automatic restoration insert an absent shared item without replacing a login created concurrently
-- Relay remembers the account it selects and restores its saved credential when `agy /logout` clears the shared Keychain item
-- External sign-ins to another account, or removal of the selected account, end automatic restoration
-- Relay leaves running sessions alone; `agy --conversation <id>` reopens a saved local conversation after a switch
-- Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
-- Changed quota reaches Relay at once, and repeats of the displayed quota advance its observation time at most once a minute per account
-- When a native read times out or yields no usable quota, Relay asks the CLI to list sessions in its temporary directory
-- ACP's authentication-required response identifies a missing login, and the CLI renews credentials
-- Each model group's five-hour and weekly gauges show the percentage used. An epoch reset timestamp means no reset is scheduled
-- Remove Account deletes Relay's saved credential, if present, and leaves the native sign-in alone
+- `agy usage --json` in the account's home reports both model groups, the email comes from the login file, and no plan is reported
+- Usage reads of the active account first copy its login into the account's home
+- `agy usage` exits 1 with one message both offline and signed out, so `invalid_grant` in `cli.log` alone marks a login as ended
+- `disabled` buckets show no meter, and an epoch reset timestamp means no reset is scheduled
+- Each model group shows its weekly window, and its five-hour window only while exhausted
+- Antigravity's desktop app rewrites the shared login while it runs, so a switch writes the login again between its quit and reopen
+- Removing the active account runs `agy logout`, and an inactive account's removal deletes its home alone
+- Relay sends no request to Google and calls no Antigravity endpoint
 
 ## [05]-[PROCESSES]
 
@@ -114,8 +120,9 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
-- Populated menus keep Add Account in the footer
-- Sign-in progress, cancellation, refusal, or confirmation takes precedence over an Antigravity notice and the add action
+- Populated menus keep Add Account in the footer, available whenever no sign-in runs
+- Sign-in progress, refusal, or confirmation shows beside Add Account
+- Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
 - Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
