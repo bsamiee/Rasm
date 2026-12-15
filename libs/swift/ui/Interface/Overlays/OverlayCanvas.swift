@@ -757,10 +757,9 @@ private struct OverlayGroupLayout: Layout {
         let alignedX = (size.width - leading - trailing) * xFraction + leading
         let top = (size.height - heights.reduce(0, +)) * yFraction
         return Dictionary(
-            uniqueKeysWithValues: zip(rows, heights.lazy.reductions(top, +)).flatMap { row, top in
-                row.cards.map { id, dimensions in
-                    let origin = CGPoint(x: alignedX - dimensions[horizontal], y: top + row.above - dimensions[vertical])
-                    return (id, Placement(origin: origin, proposal: row.proposal))
+            uniqueKeysWithValues: zip(rows, heights.reductions(top) { offset, height in offset + height }).flatMap { row, top -> [(UUID, Placement)] in
+                row.cards.map { id, dimensions -> (UUID, Placement) in
+                    (id, Placement(origin: CGPoint(x: alignedX - dimensions[horizontal], y: top + row.above - dimensions[vertical]), proposal: row.proposal))
                 }
             })
     }

@@ -5,7 +5,7 @@ public import CasePaths
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreServices.AE
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Processes
 internal import Search

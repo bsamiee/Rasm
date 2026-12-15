@@ -101,7 +101,7 @@ extension InputRoute {
         let stateID: CGEventSourceStateID
         let keyCode: CGKeyCode?
         let modifiers: Set<Modifier>
-        private let terminals: Mutex<[Terminal]>
+        private let terminals: Mutex<Disconnected<[Terminal]>>
         private let deliver: @Sendable (CGEvent, Int64) -> Result<Void, AutomationError>
         private let cursor: CursorController?
 
@@ -115,15 +115,15 @@ extension InputRoute {
                     }
                 }.first
             modifiers = Set(Modifier.allCases.filter { modifier in terminals.contains { terminal in terminal.control.modifier.contains(modifier.key.flag) } })
-            self.terminals = Mutex(terminals)
+            self.terminals = Mutex(Disconnected(terminals))
             self.cursor = cursor
             self.deliver = deliver
         }
 
-        func discard(_ control: Input.Control) { terminals.withLock { pending in pending.removeAll { terminal in terminal.control == control } } }
+        func discard(_ control: Input.Control) { terminals.withLock { pending in pending.withValue { held in held.removeAll { terminal in terminal.control == control } } } }
 
         func post() -> (last: Int64?, errors: [AutomationError]) {
-            let events = terminals.withLock { pending in exchange(&pending, with: []) }
+            let events = terminals.withLock { pending in pending.exchange(newValue: []) }
             let point = events.contains { terminal in !InputRoute.keyed.contains(terminal.event.type) } ? cursor?.cursorLocation() : nil
             let sent: [(id: Int64, failure: AutomationError?)] = events.map { terminal in
                 switch deliver(terminal.event, terminal.id) {

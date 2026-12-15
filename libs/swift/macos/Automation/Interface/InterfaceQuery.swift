@@ -5,7 +5,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import OrderedCollections
 internal import Processes

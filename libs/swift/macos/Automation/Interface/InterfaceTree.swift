@@ -152,9 +152,7 @@ extension InterfaceTree {
                     window: row.number)
             return (head, members, host != nil)
         }
-        let held: [AccessibilityElement.ID: AccessibilityElement] = read.merging(regions.flatMap { region in [region.head] + region.members.map(\.element) }.map { element in (element.id, element) }) {
-            _, drawn in drawn
-        }
+        let held = read.merging(regions.flatMap { region -> [AccessibilityElement] in [region.head] + region.members.map(\.element) }.keyed(by: \.id)) { _, drawn in drawn }
         let synthesized = Set(regions.flatMap { region in (region.hosted ? [] : [region.head.id]) + region.members.map(\.element.id) })
         let heads = Set(regions.map(\.head.id))
         let roots = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })

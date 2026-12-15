@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
 public import Desktop
-public import Encoding
+internal import Encoding
 internal import Files
 public import Foundation
 internal import JSONRPC

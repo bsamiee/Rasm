@@ -57,7 +57,7 @@ Sources of each tool and variable:
 On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in slice `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
-- The default shell links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them
+- Shell `default` links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Xcode and SwiftPM ownership:
 - Select the newest Xcode release, betas included, with `xcode-select`, as it supplies the SDK and the SwiftPM loading manifests in `xcodebuild`
@@ -70,23 +70,23 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                     |
-| :-----: | :---------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                           |
-|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                             |
-|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`           |
-|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors   |
-|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target           |
-|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
-|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` drops: older-standard compat, padding, untyped selector clashes |
-|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources          |
-|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                      |
-|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
-|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
-|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                             |
-|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
-|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`   |
-|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product    |
+| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                               |
+| :-----: | :---------------------- | :---------------------------------------------------------------------------------------------------- |
+|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                                     |
+|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                                       |
+|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`                     |
+|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors             |
+|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target                     |
+|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)                   |
+|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` drops: old-standard compat, padding, selector clashes, unbuilt `-I` paths |
+|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources                    |
+|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                                |
+|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                            |
+|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers                   |
+|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                                       |
+|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition`           |
+|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`             |
+|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product              |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target

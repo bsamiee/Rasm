@@ -4,7 +4,7 @@ public import CasePaths
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Privacy
 internal import Rendering

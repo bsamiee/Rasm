@@ -98,9 +98,20 @@ public import Tagged
 
     // --- [PROJECTIONS]
 
-    package var number: Double? { integer.map(Double.init) ?? real }
+    package var number: Double? {
+        switch scalar {
+        case .number(let number)?: number
+        case .bool?, .text?, .date?, .rect?, nil: nil
+        }
+    }
 
-    package var elements: [AccessibilityElement.ID] { list?.compactMap(\.element) ?? element.map { id in [id] } ?? [] }
+    package var elements: [AccessibilityElement.ID] {
+        switch self {
+        case .list(let values): values.compactMap(\.element)
+        case .element(let id): [id]
+        case .bool, .integer, .real, .text, .date, .url, .point, .size, .rect, .color, .range, .record, .refused: []
+        }
+    }
 
     package var scalar: Scalar? {
         switch self {

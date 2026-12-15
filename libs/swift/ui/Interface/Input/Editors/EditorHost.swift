@@ -173,7 +173,7 @@ internal import os
         contentView.postsBoundsChangedNotifications = true
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         switch (token, tokenObserver) {

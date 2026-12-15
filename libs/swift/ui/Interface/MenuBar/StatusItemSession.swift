@@ -225,7 +225,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
             button.setAccessibilityValue(value)
             switch value {
             case previousValue: break
-            default: unsafe NSAccessibility.post(element: button, notification: .valueChanged)
+            default: NSAccessibility.post(element: button, notification: .valueChanged)
             }
         }
     }

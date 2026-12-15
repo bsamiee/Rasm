@@ -56,13 +56,15 @@ struct ZoneAndTilingTests {
     }
 
     @Test func treeNormalizationIsIdempotentAndCapsLeafMembersAt32() async {
-        await propertyCheck(input: Gen.int(in: 1...40)) { count in
-            let members = Array(1...count)
-            let node = TilingNode<Int>.container(style: .tiles, weights: [1.0], children: [.leaf(members: members, mruOrder: [], activeIndex: count + 5)], activeIndex: 0)
-            let workspace = TilingWorkspace<Int>(root: node)
-            let twice = workspace.root?.normalized()
-            expectNoDifference(workspace.root, twice)
-            expectNoDifference(workspace.root?.windowIDs, Array(members.prefix(workspace.maxLeafMembers)))
-        }
+        await propertyCheck(
+            input: Gen.int(in: 1...40),
+            perform: { count in
+                let members = Array(1...count)
+                let node = TilingNode<Int>.container(style: .tiles, weights: [1.0], children: [.leaf(members: members, mruOrder: [], activeIndex: count + 5)], activeIndex: 0)
+                let workspace = TilingWorkspace<Int>(root: node)
+                let twice = workspace.root?.normalized()
+                expectNoDifference(workspace.root, twice)
+                expectNoDifference(workspace.root?.windowIDs, Array(members.prefix(workspace.maxLeafMembers)))
+            }, sourceLocation: #Testing::sourceLocation)
     }
 }

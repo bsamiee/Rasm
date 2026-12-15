@@ -1,5 +1,5 @@
 public import AppKit
-public import Encoding
+internal import Encoding
 internal import Foundation
 public import UniformTypeIdentifiers
 internal import WindowServer

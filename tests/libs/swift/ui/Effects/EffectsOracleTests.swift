@@ -210,8 +210,8 @@ struct EffectsOracleTests {
         }
         let source = try oracle.makeTexture(width: width, height: height, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
         let field = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
-        let offsets = try #require(oracle.device.makeBuffer(length: 4 * width * height, options: .storageModePrivate))
-        let sites = try #require(oracle.device.makeBuffer(length: 8 * width * height, options: .storageModePrivate))
+        let offsets = try oracle.makeBuffer(of: SIMD2<UInt16>.self, count: foreground.count)
+        let sites = try oracle.makeBuffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
         let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
 
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in

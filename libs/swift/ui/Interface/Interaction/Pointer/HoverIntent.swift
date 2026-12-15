@@ -209,7 +209,7 @@ public struct TrackingHoverSample: Equatable, Sendable {
         setAccessibilityElement(false)
     }
 
-    @available(*, unavailable) public required init?(coder _: NSCoder) { nil }
+    public required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         reconciliation?.cancel()

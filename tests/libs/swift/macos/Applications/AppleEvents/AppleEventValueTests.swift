@@ -56,10 +56,12 @@ private func makeProofFile() throws -> URL {
 struct AppleEventValueTests {
     @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
         let dictionary = try dictionary.get()
-        await propertyCheck(input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list))) { value in
-            let read = AppleEventValue(try value.descriptor(as: [], in: dictionary), in: dictionary)
-            expectNoDifference(try json(read), try json(value))
-        }
+        await propertyCheck(
+            input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list)),
+            perform: { value in
+                let read = AppleEventValue(try value.descriptor(as: [], in: dictionary), in: dictionary)
+                expectNoDifference(try json(read), try json(value))
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(arguments: wire) func encodesAndDecodesTheWireFormOfTheClientContract(value: AppleEventValue, form: String) throws {

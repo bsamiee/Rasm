@@ -103,10 +103,8 @@ struct DarwinExportsTests {
         let native = OSLog(subsystem: subsystem, category: category)
         let maybeLog = subsystem.withCString { subsystem in category.withCString { category in unsafe DarwinExportsABI.openUnifiedLog(subsystem, category) } }
         let log = try unsafe #require(maybeLog, "Expected an open unified log")
-        [OSLogType.default, .info, .debug, .error, .fault].forEach { severity in
-            let enabled = unsafe DarwinExportsABI.isUnifiedLogEnabled(log, severity)
-            #expect(enabled == native.isEnabled(type: severity))
-        }
+        let severities: [OSLogType] = [.default, .info, .debug, .error, .fault]
+        expectNoDifference(severities.map { severity in unsafe DarwinExportsABI.isUnifiedLogEnabled(log, severity) }, severities.map { severity in native.isEnabled(type: severity) })
         let invalidEnabled = unsafe DarwinExportsABI.isUnifiedLogEnabled(log, OSLogType(rawValue: 255))
         #expect(!invalidEnabled)
         let written = "darwin exports smoke log".withCString { message in unsafe DarwinExportsABI.writeUnifiedLog(log, .info, message, .private) }

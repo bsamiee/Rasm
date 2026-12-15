@@ -315,7 +315,7 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
         super.init(nibName: nil, bundle: nil)
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         animation?.stop()

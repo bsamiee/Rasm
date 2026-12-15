@@ -96,7 +96,7 @@ struct EditorParkingState: Equatable, Sendable {
         wantsLayer = true
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     // --- [DRAWING]
 

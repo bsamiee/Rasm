@@ -726,7 +726,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         mountDrawableLayer()
     }
 
-    @available(*, unavailable) public required init?(coder _: NSCoder) { fatalError("init(coder:) is unavailable") }
+    public required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         onPresentation = nil

@@ -8,7 +8,7 @@ public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreMedia
 internal import Desktop
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Processes
 @unsafe @preconcurrency internal import ScreenCaptureKit

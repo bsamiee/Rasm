@@ -239,6 +239,11 @@ package final class MetalOracleHarness: Sendable {
         return buffer
     }
 
+    package func makeBuffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate) throws(MetalOracleError) -> any MTLBuffer {
+        let length = MemoryLayout<Element>.stride * count
+        return try Self.requiredResource(device.makeBuffer(length: length, options: options), .buffer(length: length))
+    }
+
     package func makeTexture(
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
     ) throws(MetalOracleError) -> any MTLTexture {

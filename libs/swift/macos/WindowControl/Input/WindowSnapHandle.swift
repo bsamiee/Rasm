@@ -39,7 +39,7 @@ public struct ZonePreviewHandle: Sendable {
         super.init(frame: .zero)
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     isolated deinit { cancelActiveDrag() }
 

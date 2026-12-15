@@ -152,7 +152,7 @@ private struct Library: Codable, Equatable, Sendable {
         manager: FileManager, manifest: URL, previous: Library?, declared: Set<String>, paths: Set<String>, inputs: [String: Data], driver: Data, version: String, build: String, root: String
     ) async throws(CompilerError) -> Bool {
         let environment = ProcessInfo.processInfo.environment
-        let search = ["CPATH", "CPLUS_INCLUDE_PATH", "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET"].map { environment[$0] ?? "" }
+        let search = ["CPATH", "CPLUS_INCLUDE_PATH", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET"].map { environment[$0] ?? "" }
         let settings: [any MetalSetting.Type] = [MathMode.self, FunctionPrecision.self, DebugInformation.self]
         let compile = options + settings.flatMap { $0.arguments(in: environment) }
         let invocation = [version, build, directory.path(percentEncoded: false)] + search + compile + configuration
@@ -273,8 +273,8 @@ private struct Library: Codable, Equatable, Sendable {
     private func invoke(_ arguments: [String]) async throws(CompilerError) -> (output: String?, diagnostics: String) {
         let result = try await Result { () async throws(any Error) in
             try await Subprocess.run(
-                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: .inherit.updating(["SDKROOT": nil]), workingDirectory: .init(directory.path(percentEncoded: false)),
-                output: .string(limit: .max), error: .string(limit: .max))
+                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: .inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil]),
+                workingDirectory: .init(directory.path(percentEncoded: false)), output: .string(limit: .max), error: .string(limit: .max))
         }.mapError(CompilerError.classifying).get()
         return (result.terminationStatus.isSuccess ? result.standardOutput : nil, result.standardError)
     }

@@ -98,7 +98,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
         self.rootView.resize = { [weak self] height in self?.fitHeight(height) }
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     func replant(into item: NSMenuItem, width: CGFloat? = nil, resolveHeight: (NSFont, CGFloat?, () -> CGFloat) -> CGFloat = { _, _, measure in measure() }) {
         switch self.item {

@@ -305,7 +305,7 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
         wantsRestingTouches = true
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         contacts.detach(unless: newWindow)

@@ -216,7 +216,7 @@ private struct WindowAttachmentProbeView: NSViewRepresentable {
             isHidden = true
         }
 
-        @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+        required init?(coder _: NSCoder) { nil }
 
         override var intrinsicContentSize: NSSize { .zero }
 

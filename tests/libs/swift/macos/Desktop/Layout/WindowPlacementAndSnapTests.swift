@@ -123,11 +123,13 @@ struct WindowPlacementAndSnapTests {
 
     @Test func gridRegionsCoverNormalizedUnitSquareAndPreserveInBounds() async {
         let gen = zip(Gen.int(in: 1...6), Gen.int(in: 1...6), Gen.int(in: 0...5), Gen.int(in: 0...5))
-        await propertyCheck(input: gen) { cols, rows, col, row in
-            let region = WindowPlacement.gridRegion(columns: cols, rows: rows, column: col, row: row)
-            #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(region))
-            #expect(region.width > 0 && region.height > 0)
-        }
+        await propertyCheck(
+            input: gen,
+            perform: { cols, rows, col, row in
+                let region = WindowPlacement.gridRegion(columns: cols, rows: rows, column: col, row: row)
+                #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(region))
+                #expect(region.width > 0 && region.height > 0)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func tilesGridWithConstrainedMinMaxSpansAndResizesSharedBorderCooperatively() {
@@ -194,11 +196,13 @@ struct WindowPlacementAndSnapTests {
     @Test func resolvedNormalizedRegionsAlwaysStayWithinBounds() async {
         let gen = zip(Gen.double(in: 0...0.6), Gen.double(in: 0...0.6), Gen.double(in: 0.1...0.4), Gen.double(in: 0.1...0.4))
         let bounds = CGRect(x: 100, y: 50, width: 1600, height: 900)
-        await propertyCheck(input: gen) { x, y, w, h in
-            let rect = CGRect(x: x, y: y, width: w, height: h)
-            let frame = WindowPlacement.resolve(.region(rect: rect), in: bounds.insetBy(dx: 8, dy: 8), padding: PaddingPolicy(windowGap: 6))?.frame
-            expectNoDifference(frame.map(bounds.contains), true)
-        }
+        await propertyCheck(
+            input: gen,
+            perform: { x, y, w, h in
+                let rect = CGRect(x: x, y: y, width: w, height: h)
+                let frame = WindowPlacement.resolve(.region(rect: rect), in: bounds.insetBy(dx: 8, dy: 8), padding: PaddingPolicy(windowGap: 6))?.frame
+                expectNoDifference(frame.map(bounds.contains), true)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     private func gridOracle(in bounds: CGRect, avoiding obstacles: [CGRect]) -> CGRect? {

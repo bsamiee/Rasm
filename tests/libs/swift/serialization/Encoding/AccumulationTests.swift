@@ -36,23 +36,27 @@ private func refusals<Value>(_ result: Result<Value, AggregateError<SampleError>
 
 struct AccumulationTests {
     @Test func combinesEveryFailureInArgumentOrderElseEverySuccess() async {
-        await propertyCheck(input: zip(rows, rows, rows)) { first, second, third in
-            let combined = AggregateError.combine(outcome(first), outcome(second), outcome(third)).map { first, second, third in [first, second, third] }
-            let refused = (first.0 + second.0 + third.0).map(String.init)
-            expectNoDifference(refusals(combined), refused)
-            expectNoDifference(try? combined.get(), refused.isEmpty ? [first.1, second.1, third.1] : nil)
-        }
+        await propertyCheck(
+            input: zip(rows, rows, rows),
+            perform: { first, second, third in
+                let combined = AggregateError.combine(outcome(first), outcome(second), outcome(third)).map { first, second, third in [first, second, third] }
+                let refused = (first.0 + second.0 + third.0).map(String.init)
+                expectNoDifference(refusals(combined), refused)
+                expectNoDifference(try? combined.get(), refused.isEmpty ? [first.1, second.1, third.1] : nil)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func traversesEveryElementKeepingEveryFailureInOrder() async {
-        await propertyCheck(input: Gen.int(in: -50...50).array(of: 0...20)) { numbers in
-            let traversed = AggregateError.traverse(numbers) { number in
-                number < 0 ? .failure(AggregateError(first: SampleError(field: String(number)), remaining: [SampleError(field: "again \(number)")])) : .success(-number)
-            }
-            let refused = numbers.filter { number in number < 0 }.flatMap { number in [String(number), "again \(number)"] }
-            expectNoDifference(refusals(traversed), refused)
-            expectNoDifference(try? traversed.get(), refused.isEmpty ? numbers.map { number in -number } : nil)
-        }
+        await propertyCheck(
+            input: Gen.int(in: -50...50).array(of: 0...20),
+            perform: { numbers in
+                let traversed = AggregateError.traverse(numbers) { number in
+                    number < 0 ? .failure(AggregateError(first: SampleError(field: String(number)), remaining: [SampleError(field: "again \(number)")])) : .success(-number)
+                }
+                let refused = numbers.filter { number in number < 0 }.flatMap { number in [String(number), "again \(number)"] }
+                expectNoDifference(refusals(traversed), refused)
+                expectNoDifference(try? traversed.get(), refused.isEmpty ? numbers.map { number in -number } : nil)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func holdsAtLeastOneErrorAndBridgesEachAsUnderlying() throws {

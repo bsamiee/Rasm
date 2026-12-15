@@ -88,21 +88,9 @@ public enum MultitouchDevice: Sendable {
         func close() { cleanup.withLock { current in current.take() }?() }
     }
 
-    /// Returns 0 for every frame so system gestures still observe the frames.
-    private static let frameCallback: MTContactFrameCallback = { _, touches, count, timestamp, frame, refcon in
-        let valid = count >= 0 && (0..<Double(Int64.max)).contains(timestamp) && (unsafe (count == 0 || touches != nil))
-        let deliver = valid ? unsafe frames[refcon] : nil
-        switch deliver {
-        case let deliver?:
-            let buffer = unsafe UnsafeBufferPointer(start: touches, count: Int(count))
-            deliver(unsafe buffer.map(MultitouchContact.init), .seconds(timestamp), frame)
-        case nil: ()
-        }
-        return 0
-    }
-
     /// Starts observing contact frames for a single attached trackpad device.
     /// Close stops delivery before modifying the native callback table, and a stopped device reporting `kIOReturnNotOpen` already lacks its callback.
+    /// The native callback returns 0 for every frame so system gestures still observe the frames.
     public static func startStream(
         for attachment: Attachment, handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
     ) throws(TrackpadError) -> @Sendable () -> Void {
@@ -137,6 +125,17 @@ public enum MultitouchDevice: Sendable {
             case (true, false): .success(())
             }
         try verified.get()
+        let frameCallback: MTContactFrameCallback = { _, touches, count, timestamp, frame, refcon in
+            let valid = count >= 0 && (0..<Double(Int64.max)).contains(timestamp) && (unsafe (count == 0 || touches != nil))
+            let deliver = valid ? unsafe MultitouchDevice.frames[refcon] : nil
+            switch deliver {
+            case let deliver?:
+                let buffer = unsafe UnsafeBufferPointer(start: touches, count: Int(count))
+                deliver(unsafe buffer.map(MultitouchContact.init), .seconds(timestamp), frame)
+            case nil: ()
+            }
+            return 0
+        }
         let registration = frames.register(handler)
         let registered: Result<Void, TrackpadError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(.registrationFailed))
         try registered.get()

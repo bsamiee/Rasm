@@ -95,7 +95,7 @@ public enum PanelDismissReason: Hashable, Sendable {
         apply(chrome, tintColor: tintColor)
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     isolated deinit { shadowInvalidationTask?.cancel() }
 

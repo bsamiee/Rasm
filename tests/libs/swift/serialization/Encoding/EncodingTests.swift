@@ -245,10 +245,12 @@ private struct SampleError: ModuleError {
 
 struct HexTests {
     @Test func roundTrip() async {
-        await propertyCheck(input: Gen<UInt8>.value().array(of: 0...64), Gen.bool) { bytes, uppercase in
-            let letterCase: Hex.Case = uppercase ? .upper : .lower
-            expectNoDifference(try Hex.decode(Hex.encode(bytes, letterCase: letterCase)), bytes)
-        }
+        await propertyCheck(
+            input: Gen<UInt8>.value().array(of: 0...64), Gen.bool,
+            perform: { bytes, uppercase in
+                let letterCase: Hex.Case = uppercase ? .upper : .lower
+                expectNoDifference(try Hex.decode(Hex.encode(bytes, letterCase: letterCase)), bytes)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(arguments: [("", ""), ("f", "66"), ("fo", "666F"), ("foo", "666F6F"), ("foob", "666F6F62"), ("fooba", "666F6F6261"), ("foobar", "666F6F626172")] as [(String, String)])
